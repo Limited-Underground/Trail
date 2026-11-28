@@ -169,7 +169,7 @@ class CompanionAuthorityTest {
     }
 
     @Test fun payload_17_over_lifetime() {
-        val record = success.copyOfRange(0, 20) + hex("4f545930010103000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f400100000000000000020000000300000000000000030000000000000004000000000000000403020131750000")
+        val record = success.copyOfRange(0, 20) + hex("4f545930010103000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4001000000000000000200000003000000000000000300000000000000040000000000000004030201915f0100")  // remainingMillis 90_001 > MAX (D-212)
         assertNull(CompanionAuthorityCodec.decodeResponse(record))
     }
 
@@ -208,7 +208,7 @@ class CompanionAuthorityTest {
         assertNull(CompanionAuthorityCodec.deadlineMillis(-1, 30_000, 1000))
         assertNull(CompanionAuthorityCodec.deadlineMillis(Long.MAX_VALUE, 1, Long.MAX_VALUE))
         assertNull(CompanionAuthorityCodec.deadlineMillis(1000, 0, 1000))
-        assertNull(CompanionAuthorityCodec.deadlineMillis(1000, 30_001, 1000))
+        assertNull(CompanionAuthorityCodec.deadlineMillis(1000, 90_001, 1000))
         assertFalse(CompanionAuthorityCodec.isBeforeDeadline(1001, 31_000, 1000))
         assertFalse(CompanionAuthorityCodec.isBeforeDeadline(1001, 31_000, 31_000))
         assertFalse(CompanionAuthorityCodec.isBeforeDeadline(1001, 31_000, 31_001))

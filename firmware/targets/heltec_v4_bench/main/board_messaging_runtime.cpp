@@ -63,7 +63,8 @@ constexpr bool kPhoneTrial = kPhoneText || kPhoneStatus;
 constexpr bool kTextTest = kFixedTextTest || kPhoneText;
 constexpr std::array<std::uint8_t, 4> kStatusCodes{'1', '2', '3', '4'};
 constexpr char kTestText[] = "MeshTrail text test.";
-constexpr std::uint64_t kArmMs=60000, kRetryMs=1000;
+// Bench arm per boot (D-212, 2026-11-28): long enough for an owner to send by hand.
+constexpr std::uint64_t kArmMs=120000, kRetryMs=1000;
 bool same(const security_evaluation::F5RekeySession::Frame& a,
           const security_evaluation::F5RekeySession::Frame& b) {
     return a.size && a.size==b.size && std::memcmp(a.bytes.data(),b.bytes.data(),a.size)==0;

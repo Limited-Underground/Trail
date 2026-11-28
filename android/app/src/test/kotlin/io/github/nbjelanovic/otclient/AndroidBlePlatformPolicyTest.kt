@@ -70,6 +70,9 @@ class AndroidBlePlatformPolicyTest {
         assertEquals(2, AndroidBlePlatformPlan.TRANSPORT_LE)
         assertEquals(2, AndroidBlePlatformPlan.WRITE_TYPE_WITH_RESPONSE)
         assertEquals(30_000L, AndroidBlePlatformPlan.SCAN_WINDOW_MILLIS)
+        // I-138: a saved board is found and connected within the owner's 10-15 s target.
+        assertEquals(5_000L, AndroidBlePlatformPlan.RETURNING_OWNER_SCAN_WINDOW_MILLIS)
+        assertEquals(AndroidBlePlatformPlan.RETURNING_OWNER_SCAN_WINDOW_MILLIS, ANDROID_RETURNING_OWNER_SCAN_WINDOW_MILLIS)
         assertTrue(AndroidBlePlatformPlan.enableIndicationValue().contentEquals(byteArrayOf(0x02, 0x00)))
         assertTrue(OpaqueEndpointTokenPolicy.accepts("opaque", emptyList()))
         assertFalse(OpaqueEndpointTokenPolicy.accepts("", emptyList()))

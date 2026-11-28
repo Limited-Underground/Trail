@@ -73,7 +73,7 @@ ASCII digit from 1 through 4, matching the OTQ0 value above. The board
 encodes and authenticates an OTQ0 frame on the F5 radio session. Send result
 and delivery events use the shared OTXC format and exact request identity.
 
-Each owner-bound proof expires by the earlier of its 30-second proof deadline
+Each owner-bound proof expires by the earlier of its 90-second proof deadline (D-212; 30 s before 2026-11-28)
 and the 60-second board arm. The trial admits one status each way per arm.
 A matching authenticated ACK confirms receipt by the peer board. The peer
 phone separately displays a status from its protected receive event. The

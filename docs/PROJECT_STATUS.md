@@ -7,6 +7,15 @@ including assumptions and older decision checkpoints, is preserved in the
 See [archive navigation](history/README.md) for moved headings, [Architecture](ARCHITECTURE.md)
 for design and the [backlog](../tasks/BACKLOG.md) for every task identifier.
 
+## Bench session 1 fixes
+
+Bench session 1 (2026-11-28) found that Send text could never enable on the real
+app path: the Activity controller dropped the message, quick-status and group state
+from the screen state. That is fixed and tested. Opening the app now finds the saved
+board with a 5 s scan instead of 30 s, and the F7 bench build gives the phone up to
+90 s to send inside a 120 s board window (D-212). Not yet rechecked on the boards and
+phones ([progress entry](PROGRESS_LOG.md#ot-0312-bench-session-1-fixes-send-text-saved-board-reconnect-f7-bench-timing)). Part of #116.
+
 ## App languages
 
 The app has a language framework (D-192): ten languages, a Language choice

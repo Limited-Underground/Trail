@@ -158,7 +158,7 @@ class I086PostRefreshGattTest {
             shadowOf(scanner).scanCallbacks.single().onScanResult(
                 ScanSettings.CALLBACK_TYPE_ALL_MATCHES, ScanResult(device, record, -42, 1L),
             )
-            main.idleFor(Duration.ofMillis(ANDROID_BLE_SCAN_WINDOW_MILLIS))
+            main.idleFor(Duration.ofMillis(ANDROID_RETURNING_OWNER_SCAN_WINDOW_MILLIS))
             check(Owner(device, serviceUuid, runtime, main))
         } finally {
             runtime.close()

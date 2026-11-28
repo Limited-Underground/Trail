@@ -30,6 +30,7 @@ import java.security.SecureRandom
 import java.util.UUID
 
 internal const val ANDROID_BLE_SCAN_WINDOW_MILLIS = AndroidBlePlatformPlan.SCAN_WINDOW_MILLIS
+internal const val ANDROID_RETURNING_OWNER_SCAN_WINDOW_MILLIS = AndroidBlePlatformPlan.RETURNING_OWNER_SCAN_WINDOW_MILLIS
 internal const val ANDROID_FACTORY_RESET_VERIFICATION_WINDOW_MILLIS = 75_000L
 internal const val ANDROID_FACTORY_RESET_RECEIPT_TTL_MILLIS = 120_000L
 internal const val FACTORY_RESET_RECEIPT_SERVICE_DATA_BYTES = 13
@@ -334,11 +335,11 @@ class AndroidBluetoothGattFacade(
     }
 
     override fun createReturningOwnerScan(observer: (BleScanEvent) -> Unit): BleScanLease? {
-        return createReturningOwnerScanWithTimeout(observer, ANDROID_BLE_SCAN_WINDOW_MILLIS)
+        return createReturningOwnerScanWithTimeout(observer, ANDROID_RETURNING_OWNER_SCAN_WINDOW_MILLIS)
     }
 
     override fun createPeriodicReturningOwnerScan(observer: (BleScanEvent) -> Unit): BleScanLease? =
-        createReturningOwnerScanWithTimeout(observer, 5_000L)
+        createReturningOwnerScanWithTimeout(observer, ANDROID_RETURNING_OWNER_SCAN_WINDOW_MILLIS)
 
     private fun createReturningOwnerScanWithTimeout(
         observer: (BleScanEvent) -> Unit,
