@@ -14,6 +14,10 @@ data object AndroidBlePlatformPlan {
     const val TRANSPORT_LE = 2
     const val WRITE_TYPE_WITH_RESPONSE = 2
     const val SCAN_WINDOW_MILLIS = 30_000L
+    /** Saved-board discovery (cold start and periodic reconnect). The single-candidate and
+     *  fail-closed ambiguity rules are unchanged; only the time allowed to see a second board
+     *  shrinks to the window periodic reconnect already used (I-138, 2026-11-28). */
+    const val RETURNING_OWNER_SCAN_WINDOW_MILLIS = 5_000L
     fun enableIndicationValue(): ByteArray = byteArrayOf(0x02, 0x00)
 }
 

@@ -37,15 +37,15 @@ struct TrialTestPort final : Trial::Port {
     }
     bool owner_current(const Link& caller) override { return caller == link; }
     bool observe(std::uint64_t now, Trial::Pair& value) override {
-        if (now >= 60000) return false;
+        if (now >= 120000) return false;  // bench arm kArmMs (D-212)
         value = pair;
-        value.remaining_ms = static_cast<std::uint32_t>(60000 - now);
+        value.remaining_ms = static_cast<std::uint32_t>(120000 - now);
         return true;
     }
     Trial::Submission submit(const Link& caller, std::uint64_t lease, View text,
                              std::uint64_t now, std::uint64_t deadline) override {
         if (caller != link || lease != pair.lease || std::max(now, admission_clock) >= deadline ||
-            now >= 60000 || writes) return {};
+            now >= 120000 || writes) return {};
         ++writes;
         queued.assign(text.data, text.data + text.size);
         return {Trial::Identity{19, 23}, false};
@@ -314,8 +314,8 @@ int main() {
 
     TrialTestPort late(0xb2, 0xa1);
     Trial expiring(late);
-    check(command(expiring, late.link, query(late), out, 55000) == 136, "short approved remaining arm");
-    check(command(expiring, late.link, request(late, text), out, 60000) == 0 && !late.writes,
+    check(command(expiring, late.link, query(late), out, 115000) == 136, "short approved remaining arm");
+    check(command(expiring, late.link, request(late, text), out, 120000) == 0 && !late.writes,
           "expired arm never queues data");
     TrialTestPort missing(0xa1, 0xb2);
     Trial no_ack(missing);
@@ -334,9 +334,9 @@ int main() {
 #endif
     TrialTestPort crossing(0xa1, 0xb2);
     Trial edge(crossing);
-    check(command(edge, crossing.link, query(crossing), out, 100) == 136, "30-second proof starts");
-    crossing.admission_clock = 30100;
-    const auto denied = decode<tc::Result>(out, command(edge, crossing.link, request(crossing, text), out, 30099));
+    check(command(edge, crossing.link, query(crossing), out, 100) == 136, "90-second proof starts");
+    crossing.admission_clock = 90100;
+    const auto denied = decode<tc::Result>(out, command(edge, crossing.link, request(crossing, text), out, 90099));
     check(denied.disposition == 2 && crossing.writes == 0,
           "local clock at admission refuses expired proof even inside RF arm");
     std::cout << "PASS TASK-6 bridge owner, exactly-once, expiry and no-ACK cases\n";

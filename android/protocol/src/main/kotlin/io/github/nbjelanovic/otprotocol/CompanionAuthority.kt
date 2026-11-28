@@ -15,7 +15,7 @@ object CompanionAuthorityCodec {
     const val REQUEST_BYTES = 76
     const val RESPONSE_BYTES = 136
     const val MINIMUM_ATT_MTU = 151
-    const val MAX_REMAINING_MILLIS = 30_000L
+    const val MAX_REMAINING_MILLIS = 90_000L // D-212; firmware PhoneTextTrial::kProofLimitMs
     private val envelopeMagic = byteArrayOf(0x4f, 0x54, 0x43, 0x30)
     private val payloadMagic = byteArrayOf(0x4f, 0x54, 0x59, 0x30)
 

@@ -2,6 +2,26 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-11-28
+
+### OT-0312 Bench session 1 fixes: Send text, saved-board reconnect, F7 bench timing
+
+Bench session 1 (two Heltec V4 boards, Note20 and S24) showed three problems with the
+F7 phone text build. The boards cleared both phones to send, but **Send text** never
+enabled: `TrailActivityController.publishBluetooth()` rebuilt the screen state without
+`textMessages`, `quickStatus` and `groupRoster`, so the screen always saw empty defaults
+(this also blanked quick statuses and the group list). It now passes them through
+unchanged; `ActivityServiceAttachmentTest` checks it and fails without the fix.
+Opening the app waited the full 30 s scan before connecting to the saved board; the
+saved-board scan now uses 5 s, the window periodic reconnect already used, with the
+same single-candidate and fail-closed rules (Add Device keeps 30 s). For the bench
+build the board arms 120 s per boot (was 60) and clears the phone for up to 90 s (was
+30), on both the board and the app (owner decision D-212).
+
+Checks: `:protocol:test` and `:app:testDebugUnitTest` (862 tests, 0 failures);
+`tools/Test-Host.ps1 -SkipSecurityOperators -Shard SecurityNative` passed;
+`tools/check_repository_docs.py` passed. Not yet rechecked on the boards and phones.
+
 ## 2026-11-26
 
 ### OT-0342 App languages framework (D-192)

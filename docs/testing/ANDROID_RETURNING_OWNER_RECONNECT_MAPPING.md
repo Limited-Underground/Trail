@@ -56,7 +56,7 @@ synchronous `connectGatt()` rejection, and ordinary pre-profile disconnect.
    snapshot unreliable, so this discovery gate does not by itself prove that
    the same peer was bonded at scan start. Protected session admission still
    requires the existing application authorization secret.
-3. The runtime waits for scan completion and accepts exactly one candidate.
+3. The runtime waits for scan completion and accepts exactly one candidate. The saved-board scan window is 5 s for both cold start and periodic reconnect (`AndroidBlePlatformPlan.RETURNING_OWNER_SCAN_WINDOW_MILLIS`, I-138, 2026-11-28; it was 30 s for cold start). Add Device keeps 30 s.
    Zero candidates publish Idle; multiple candidates fail with
    RETURNING_OWNER_AMBIGUOUS.
 4. One candidate enters beginConnection with isReconnect=false and purpose

@@ -6,6 +6,28 @@ import kotlin.test.*
 
 /** Real controller/runtime/owner composition; Android binding and GATT I/O are controlled host seams. */
 class ActivityServiceAttachmentTest {
+    /** I-139: the Activity state must carry the service-owned message, status and group state through. */
+    @Test
+    fun activityStateCarriesServiceMessageStatusAndGroupStateUnchanged() {
+        val service = ServiceGraph()
+        val activity = service.activity()
+        service.establishReady(activity)
+        val recipient = V1QuickStatusRecipient()
+        val text = V1TextState(recipient = recipient, received = "Café test 2", currentAttachment = true)
+        val status = V1QuickStatusState(recipient = recipient)
+        val groups = V1BoardGroupState(supported = true, available = true)
+        service.port.decorate = { it.copy(quickStatus = status, textMessages = text, groupRoster = groups) }
+        service.port.callbacks.toList().forEach { it(service.port.state) }
+
+        val shown = activity.state as TrailAppUiState.BluetoothDevice
+        assertSame(text, shown.textMessages)
+        assertSame(recipient, shown.textMessages.recipient)
+        assertSame(status, shown.quickStatus)
+        assertSame(groups, shown.groupRoster)
+        activity.close()
+        service.owner.close()
+    }
+
     @Test
     fun missingLocalControllerCannotInterruptTheBluetoothSession() {
         val service = ServiceGraph()
@@ -1136,9 +1158,10 @@ class ActivityServiceAttachmentTest {
         override fun activateReturningOwner(): Boolean = returningOwnerActivation?.invoke() == true
         override val generation get() = if (deadGeneration) error("host dead binder") else generationOverride ?: owner.generation
         var boundOnly = false
-        override val state get() = if (boundOnly) owner.state.copy(
+        var decorate: ((TrailAppUiState.BluetoothDevice) -> TrailAppUiState.BluetoothDevice)? = null
+        override val state get() = (if (boundOnly) owner.state.copy(
             serviceState = ConnectedDeviceServiceUiState.BOUND_ONLY,
-        ) else owner.state
+        ) else owner.state).let { decorate?.invoke(it) ?: it }
         override fun observe(observer: (TrailAppUiState.BluetoothDevice) -> Unit): ConnectedDeviceStateObservation? {
             callbacks += observer
             if (observeMode == "null") return null

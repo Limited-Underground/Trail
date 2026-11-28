@@ -105,7 +105,7 @@ public:
     }
 
 private:
-    static constexpr std::uint32_t kProofLimitMs = 30000;
+    static constexpr std::uint32_t kProofLimitMs = 90000; // D-212; app CompanionAuthorityCodec.MAX_REMAINING_MILLIS
     static constexpr std::uint8_t kUnavailable = 12;
     static constexpr std::size_t kQueryBytes = 76, kProofBytes = 136, kResultBytes = 68;
 

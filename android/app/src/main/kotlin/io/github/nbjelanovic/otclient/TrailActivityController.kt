@@ -699,6 +699,12 @@ class TrailActivityController(
         val authorization = portState?.authorizationState ?: DeviceAuthorizationUiState.None
         publish(
             TrailAppUiState.BluetoothDevice(
+                // Carry the service-owned message and group state through unchanged (same objects:
+                // submitText checks the recipient by identity). Leaving them out showed empty
+                // defaults, so Send text and quick statuses never enabled (I-139).
+                quickStatus = portState?.quickStatus ?: V1QuickStatusState(),
+                textMessages = portState?.textMessages ?: V1TextState(),
+                groupRoster = portState?.groupRoster ?: V1BoardGroupState(),
                 runtimeState = runtime,
                 permissionState = permissionState,
                 permissionRequestInFlight = permissionRequestInFlight,
