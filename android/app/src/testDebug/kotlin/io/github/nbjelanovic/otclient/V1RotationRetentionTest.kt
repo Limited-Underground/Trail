@@ -110,7 +110,7 @@ class V1RotationRetentionTest {
         ui.onNodeWithText("6-digit pairing code").performScrollTo().performTextInput("123456")
         rotate(app)
         ui.onNodeWithText("123456").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Send to my board").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Send to my device").performScrollTo().assertIsDisplayed()
         ui.runOnIdle { assertEquals(0, pairingRequests) }
     }
 
@@ -121,7 +121,7 @@ class V1RotationRetentionTest {
         val code = shownPairingCode()
         rotate(app)
         ui.onNodeWithText(code).performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Send to my board").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Send to my device").performScrollTo().assertIsDisplayed()
         ui.runOnIdle { assertEquals(0, pairingRequests) }
     }
 

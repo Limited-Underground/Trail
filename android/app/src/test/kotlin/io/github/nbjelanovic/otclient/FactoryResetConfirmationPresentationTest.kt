@@ -22,9 +22,9 @@ class FactoryResetConfirmationPresentationTest {
             BleConfigurationState(deviceName = "", nameRevision = 1u),
             BleConfigurationState(deviceName = "Bad\nname", nameRevision = 1u),
         )) {
-            assertEquals("this MeshTrail board", factoryResetBoardName(session(configuration)))
+            assertEquals("this MeshTrail device", factoryResetBoardName(session(configuration)))
         }
-        assertEquals("this MeshTrail board", factoryResetBoardName(null))
+        assertEquals("this MeshTrail device", factoryResetBoardName(null))
     }
 
     @Test fun describesTheBoardsDataAndExplicitlyExcludesThePhoneAndOtherBoards() {

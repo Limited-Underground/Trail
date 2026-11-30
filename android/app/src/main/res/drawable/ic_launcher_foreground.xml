@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Linked Route symbol (D-091, D-092 artwork), redrawn for the adaptive launcher icon (D-221 Q-10).
+     108 dp canvas; the symbol stays inside the central 66 dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M35.27,71.68C45.62,69.31 46.05,56.17 53.93,53.93C61.82,51.7 64.45,38.88 73.13,36.12"
+        android:strokeColor="#F2F2EE"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#46EDAE"
+        android:pathData="M35.27,71.68m-6.6,0a6.6,6.6 0,1 1,13.2 0a6.6,6.6 0,1 1,-13.2 0" />
+    <path
+        android:fillColor="#46EDAE"
+        android:pathData="M53.93,53.93m-4.4,0a4.4,4.4 0,1 1,8.8 0a4.4,4.4 0,1 1,-8.8 0" />
+    <path
+        android:fillColor="#46EDAE"
+        android:pathData="M73.13,36.12m-6.6,0a6.6,6.6 0,1 1,13.2 0a6.6,6.6 0,1 1,-13.2 0" />
+</vector>

@@ -10,9 +10,6 @@
     <string name="settings_language_choose">Odaberite jezik aplikacije</string>
     <string name="action_cancel">Odustani</string>
     <string name="nav_messages">Poruke</string>
-    <string name="nav_messages_short">P</string>
     <string name="nav_group">Grupa</string>
-    <string name="nav_group_short">G</string>
     <string name="nav_device">Uređaj</string>
-    <string name="nav_device_short">U</string>
 </resources>

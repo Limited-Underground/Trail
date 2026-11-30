@@ -49,7 +49,8 @@ class V1BoardGroupPanelUiTest {
         ui.setContent {
             MaterialTheme { V1BoardGroupPanel(state.value, connected = true, onAction = actions::add) }
         }
-        ui.onNodeWithText("Signed roster · Version 4").assertExists()
+        // D-221 Q-9: the roster version is not shown.
+        ui.onNodeWithText("Signed roster", substring = true).assertDoesNotExist()
         ui.onNodeWithText("Location sharing: Preferred").assertExists()
         ui.onNodeWithText("Admin · Administrator").assertExists()
         ui.onNodeWithText("Scout · Member").assertExists()
@@ -60,7 +61,6 @@ class V1BoardGroupPanelUiTest {
             state.value = readState(current)
         }
         ui.onNodeWithText("Stop trusting").assertDoesNotExist()
-        ui.onNodeWithText("Signed roster · Version 5").assertExists()
         ui.onNodeWithText("Stop trusting this group").performScrollTo().performClick()
         ui.onNodeWithText("Stop trusting").performClick()
         ui.runOnIdle { assertEquals(listOf(V1BoardGroupAction.StopTrust(current)), actions) }
@@ -75,7 +75,6 @@ class V1BoardGroupPanelUiTest {
         ui.onNodeWithText("Stop trusting this group").assertIsNotEnabled()
         ui.runOnIdle { state.value = readState(sampleRoster(4u, distrusted = true)) }
         ui.onNodeWithText("Trust stopped").assertExists()
-        ui.onNodeWithText("Signed roster · Version 4").assertExists()
         ui.onNodeWithText("Stop trusting this group").assertDoesNotExist()
     }
 

@@ -64,10 +64,11 @@ class V1DeviceSettingsScrollTest {
     }
 
     private fun assertSettingsScrollWithStatus() {
-        val status = ui.onNodeWithText("Device status", substring = true)
+        // The status is one item per line now (D-221 Q-9); its radio line stands for the block.
+        ui.onNodeWithText("Device status").assertExists()
+        val status = ui.onNodeWithText("Radio: not reported")
         val settings = ui.onNodeWithText("App settings")
         status.performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("radio status not reported", substring = true).assertIsDisplayed()
         settings.assertIsNotDisplayed()
         settings.performScrollTo().assertIsDisplayed()
         status.assertIsNotDisplayed()

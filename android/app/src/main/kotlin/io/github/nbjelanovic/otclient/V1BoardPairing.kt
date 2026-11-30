@@ -49,36 +49,36 @@ internal fun pairingCodeText(code: Int): String = code.toString().padStart(6, '0
 private fun newPairingCode(): Int = SecureRandom().nextInt(COMPANION_PAIRING_CODE_MAX) + 1
 
 internal fun boardPairingRejection(reason: CompanionActionRejectReason): String = when (reason) {
-    CompanionActionRejectReason.UNSUPPORTED_ACTION -> "Your board does not support this way of pairing."
-    CompanionActionRejectReason.UNAVAILABLE -> "Your board is unavailable for pairing right now."
-    CompanionActionRejectReason.POLICY_DENIED -> "Your board did not allow pairing."
-    CompanionActionRejectReason.BUSY -> "Your board already has a pairing request. Wait before trying again."
-    else -> "Your board couldn't start pairing. Try again."
+    CompanionActionRejectReason.UNSUPPORTED_ACTION -> "Your device does not support this way of pairing."
+    CompanionActionRejectReason.UNAVAILABLE -> "Your device is unavailable for pairing right now."
+    CompanionActionRejectReason.POLICY_DENIED -> "Your device did not allow pairing."
+    CompanionActionRejectReason.BUSY -> "Your device already has a pairing request. Wait before trying again."
+    else -> "Your device couldn't start pairing. Try again."
 }
 
 internal fun boardPairingResultText(result: CompanionPairingResult): Pair<String, String?> {
     val peer = result.peerShortId.toString(16).uppercase().padStart(4, '0')
     return when (result.state) {
-        CompanionPairingState.PAIRED_LOCAL -> "Paired with board $peer" to
-            "Saved on this board. Check the result on the other board."
-        CompanionPairingState.PAIRED_BOTH -> "Both boards paired" to "Paired with board $peer"
+        CompanionPairingState.PAIRED_LOCAL -> "Paired with device $peer" to
+            "Saved on this device. Check the result on the other device."
+        CompanionPairingState.PAIRED_BOTH -> "Both devices paired" to "Paired with device $peer"
         CompanionPairingState.INCOMPLETE -> "Pairing incomplete." to
             "Tap Resume pairing on both phones.\nTap Start pairing on the phone that started it before.\nTap Join pairing on the other phone and enter the same new code."
         CompanionPairingState.CANCELLED -> "Pairing was cancelled." to
             "The phone disconnected before pairing finished."
         CompanionPairingState.FAILED -> when (result.reason) {
             CompanionPairingReason.TIMED_OUT -> "Pairing timed out." to
-                "Start again and confirm on both MeshTrail boards."
-            CompanionPairingReason.NO_REPLY -> "The other board didn't answer." to
-                "Bring the boards closer and check that both phones used the same pairing code."
-            CompanionPairingReason.STORAGE -> "This board couldn't save the pairing." to
-                "Check the board screen before trying again."
-            CompanionPairingReason.RADIO_UNAVAILABLE -> "This board's radio stopped during pairing." to null
-            else -> "Pairing couldn't finish." to "Check the messages on both boards."
+                "Start again and confirm on both MeshTrail devices."
+            CompanionPairingReason.NO_REPLY -> "The other device didn't answer." to
+                "Bring the devices closer and check that both phones used the same pairing code."
+            CompanionPairingReason.STORAGE -> "This device couldn't save the pairing." to
+                "Check the device screen before trying again."
+            CompanionPairingReason.RADIO_UNAVAILABLE -> "This device's radio stopped during pairing." to null
+            else -> "Pairing couldn't finish." to "Check the messages on both devices."
         }
         CompanionPairingState.RUNNING -> "Pairing in progress." to
             "Compare the codes on both devices before confirming."
-        CompanionPairingState.NONE -> "Pairing result unavailable." to "Check your MeshTrail board screen."
+        CompanionPairingState.NONE -> "Pairing result unavailable." to "Check your MeshTrail device screen."
     }
 }
 
@@ -115,8 +115,10 @@ internal fun V1BoardPairingPanel(
     LaunchedEffect(attemptActive) {
         if (!attemptActive) submittedInitiatorCode = null
     }
+    // Codes are read between two phones and two device screens (D-221 Q-13).
+    V1KeepScreenOnWhile(attemptActive || role != null)
 
-    Text("Pair two boards", style = MaterialTheme.typography.titleMedium)
+    Text("Pair two devices", style = MaterialTheme.typography.titleMedium)
     val visibleInitiatorCode = if (onInitiatorCodeSubmitted != null) retainedInitiatorCode else submittedInitiatorCode
     if (attemptActive) visibleInitiatorCode?.let { code ->
         Text(code, style = MaterialTheme.typography.displaySmall)
@@ -124,7 +126,7 @@ internal fun V1BoardPairingPanel(
     when (state) {
         BoardPairingState.Available -> Unit
         BoardPairingState.Waiting -> {
-            Text("Waiting for your board to answer.")
+            Text("Waiting for your device to answer.")
             return
         }
         is BoardPairingState.Ready -> {
@@ -135,12 +137,12 @@ internal fun V1BoardPairingPanel(
                 return
             }
             Text("Pairing result unavailable.")
-            Text("Check your MeshTrail board screen.")
+            Text("Check your MeshTrail device screen.")
         }
         is BoardPairingState.Rejected -> if (role == null) Text(boardPairingRejection(state.reason))
         BoardPairingState.Unknown -> {
             Text("Pairing result unavailable.")
-            Text("Check your MeshTrail board screen.")
+            Text("Check your MeshTrail device screen.")
         }
         is BoardPairingState.Result -> {
             if (state.historical) Text("Last pairing attempt")
@@ -170,7 +172,7 @@ internal fun V1BoardPairingPanel(
         else -> {
             if (selectedRole == CompanionEnrollmentRole.INITIATOR) {
                 Text(codeText, style = MaterialTheme.typography.displaySmall)
-                Text("Tap Join pairing on the other phone and enter this code.\nThen tap Send to my board.")
+                Text("Tap Join pairing on the other phone and enter this code.\nThen tap Send to my device.")
             } else {
                 OutlinedTextField(
                     value = codeText,
@@ -192,7 +194,7 @@ internal fun V1BoardPairingPanel(
                 ))
                 submittedInitiatorCode = starterCode.takeIf { !sendFailed && onInitiatorCodeSubmitted == null }
                 if (sendFailed) onInitiatorCodeSubmitted?.invoke(null)
-            }, enabled = code != null) { Text("Send to my board") }
+            }, enabled = code != null) { Text("Send to my device") }
             TextButton(onClick = {
                 codeText = ""
                 role = null

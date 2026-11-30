@@ -52,9 +52,9 @@ class V1BoardPairingUiTest {
         ui.onNodeWithText("Start pairing").performClick()
         ui.onNodeWithText("000042").assertExists()
         ui.runOnIdle { assertNull(submitted) }
-        ui.onNodeWithText("Send to my board").performClick()
+        ui.onNodeWithText("Send to my device").performClick()
         ui.onNodeWithText("000042").assertExists()
-        ui.onNodeWithText("Waiting for your board to answer.").assertExists()
+        ui.onNodeWithText("Waiting for your device to answer.").assertExists()
         ui.runOnIdle {
             assertEquals(CompanionEnrollmentRole.INITIATOR, submitted?.enrollmentRole)
             assertEquals(42, submitted?.pairingCode)
@@ -67,7 +67,7 @@ class V1BoardPairingUiTest {
         ui.runOnIdle { now += BOARD_PAIRING_WINDOW_MILLIS }
         ui.mainClock.advanceTimeBy(1_100)
         ui.onNodeWithText("Pairing result unavailable.").assertExists()
-        ui.onNodeWithText("Check your MeshTrail board screen.").assertExists()
+        ui.onNodeWithText("Check your MeshTrail device screen.").assertExists()
         ui.onNodeWithText("000042").assertDoesNotExist()
         ui.onNodeWithText("Start pairing").assertExists()
     }
@@ -75,19 +75,19 @@ class V1BoardPairingUiTest {
     @Test fun boardResultPreemptsCountdownAndShowsConfirmedPeerSuffix() {
         show()
         ui.onNodeWithText("Start pairing").performClick()
-        ui.onNodeWithText("Send to my board").performClick()
+        ui.onNodeWithText("Send to my device").performClick()
         ui.runOnIdle { state.value = BoardPairingState.Ready(now + BOARD_PAIRING_WINDOW_MILLIS) }
         val result = CompanionPairingResult(
             CompanionPairingState.PAIRED_LOCAL, peerShortId = 0x000a,
             originExchangeId = 1, originSessionNonce = 2, revision = 1,
         )
         ui.runOnIdle { state.value = BoardPairingState.Result(result) }
-        ui.onNodeWithText("Paired with board 000A").assertExists()
-        ui.onNodeWithText("Saved on this board. Check the result on the other board.").assertExists()
+        ui.onNodeWithText("Paired with device 000A").assertExists()
+        ui.onNodeWithText("Saved on this device. Check the result on the other device.").assertExists()
         ui.onNodeWithText("000042").assertDoesNotExist()
         ui.onNodeWithText("Pairing window: 5:00 left").assertDoesNotExist()
         ui.runOnIdle { state.value = BoardPairingState.Result(result.copy(state = CompanionPairingState.PAIRED_BOTH)) }
-        ui.onNodeWithText("Both boards paired").assertExists()
+        ui.onNodeWithText("Both devices paired").assertExists()
     }
 
     @Test fun failedNoReplyShowsCodeHintAndRetainedIncompleteBlocksAnotherAttempt() {
@@ -97,8 +97,8 @@ class V1BoardPairingUiTest {
         )
         state.value = BoardPairingState.Result(result)
         show()
-        ui.onNodeWithText("The other board didn't answer.").assertExists()
-        ui.onNodeWithText("Bring the boards closer and check that both phones used the same pairing code.").assertExists()
+        ui.onNodeWithText("The other device didn't answer.").assertExists()
+        ui.onNodeWithText("Bring the devices closer and check that both phones used the same pairing code.").assertExists()
         ui.runOnIdle { state.value = BoardPairingState.Result(result.copy(
             state = CompanionPairingState.INCOMPLETE, reason = CompanionPairingReason.NONE,
         ), historical = true) }
@@ -116,13 +116,13 @@ class V1BoardPairingUiTest {
         ui.runOnIdle { assertNull(submitted) }
 
         ui.onNodeWithText("Start pairing").performClick()
-        ui.onNodeWithText("Send to my board").performClick()
+        ui.onNodeWithText("Send to my device").performClick()
         ui.onNodeWithText("000042").assertExists()
         ui.runOnIdle { state.value = BoardPairingState.Rejected(CompanionActionRejectReason.POLICY_DENIED) }
         ui.onNodeWithText("000042").assertDoesNotExist()
 
         ui.onNodeWithText("Start pairing").performClick()
-        ui.onNodeWithText("Send to my board").performClick()
+        ui.onNodeWithText("Send to my device").performClick()
         ui.onNodeWithText("000042").assertExists()
         ui.runOnIdle { state.value = null }
         ui.onNodeWithText("000042").assertDoesNotExist()
@@ -132,7 +132,7 @@ class V1BoardPairingUiTest {
         show()
         ui.onNodeWithText("Join pairing").performClick()
         val field = ui.onNodeWithText("6-digit pairing code")
-        val send = ui.onNodeWithText("Send to my board")
+        val send = ui.onNodeWithText("Send to my device")
         field.performTextReplacement("12345")
         send.assertIsNotEnabled()
         field.performTextReplacement("000000")
@@ -144,11 +144,11 @@ class V1BoardPairingUiTest {
             assertEquals(19, submitted?.pairingCode)
             state.value = BoardPairingState.Rejected(CompanionActionRejectReason.POLICY_DENIED)
         }
-        ui.onNodeWithText("Your board did not allow pairing.").assertExists()
+        ui.onNodeWithText("Your device did not allow pairing.").assertExists()
         ui.runOnIdle { state.value = BoardPairingState.Rejected(CompanionActionRejectReason.BUSY) }
-        ui.onNodeWithText("Your board already has a pairing request. Wait before trying again.").assertExists()
+        ui.onNodeWithText("Your device already has a pairing request. Wait before trying again.").assertExists()
         ui.runOnIdle { state.value = BoardPairingState.Rejected(CompanionActionRejectReason.UNAVAILABLE) }
-        ui.onNodeWithText("Your board is unavailable for pairing right now.").assertExists()
+        ui.onNodeWithText("Your device is unavailable for pairing right now.").assertExists()
         ui.onNodeWithText("000019").assertDoesNotExist()
         ui.runOnIdle { state.value = null }
         ui.onNodeWithText("Join pairing").assertDoesNotExist()

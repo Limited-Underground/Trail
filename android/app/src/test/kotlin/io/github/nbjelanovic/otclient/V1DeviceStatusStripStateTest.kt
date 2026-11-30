@@ -15,8 +15,14 @@ import kotlin.test.assertTrue
 
 class V1DeviceStatusStripStateTest {
     @Test fun ageIsBasedOnLastAcceptedMonotonicRead() {
-        assertEquals("Board status updated 12 s ago", statusAgeLabel(10_000, 22_999))
-        assertEquals("Board status updated 0 s ago", statusAgeLabel(12_000, 12_000))
+        // Fresh readings (refreshed every 30 s) show no age; only a missed refresh shows one.
+        assertNull(statusAgeLabel(10_000, 22_999))
+        assertNull(statusAgeLabel(12_000, 12_000))
+        assertNull(statusAgeLabel(10_000, 84_999))
+        assertEquals("Device status updated 75 s ago", statusAgeLabel(10_000, 85_000))
+        assertEquals("Device status updated 119 s ago", statusAgeLabel(0, 119_999))
+        assertEquals("Device status updated 2 min ago", statusAgeLabel(0, 120_000))
+        assertEquals("Device status updated 61 min ago", statusAgeLabel(0, 3_660_000))
         assertNull(statusAgeLabel(null, 12_000))
         assertNull(statusAgeLabel(12_000, 11_999))
     }

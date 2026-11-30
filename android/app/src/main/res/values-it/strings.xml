@@ -10,9 +10,6 @@
     <string name="settings_language_choose">Scegli la lingua dell\'app</string>
     <string name="action_cancel">Annulla</string>
     <string name="nav_messages">Messaggi</string>
-    <string name="nav_messages_short">M</string>
     <string name="nav_group">Gruppo</string>
-    <string name="nav_group_short">G</string>
     <string name="nav_device">Dispositivo</string>
-    <string name="nav_device_short">D</string>
 </resources>
