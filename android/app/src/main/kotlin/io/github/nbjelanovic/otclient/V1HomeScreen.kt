@@ -97,6 +97,8 @@ internal fun V1HomeScreen(
                 connected = connected,
                 onAction = onBoardGroupAction,
                 locationAuthority = boardGroupLocationAuthority,
+                // Group locations moved here from the Device tab (D-221 Q-11); task 4 redesigns them.
+                locationContent = { readySession?.let { GroupLocationSection(it.groupLocation) } },
             ) {
                 if (confirmation != V1GroupConfirmationState.Unsupported) {
                     V1DeviceGroupConfirmation(confirmation) { action ->
@@ -112,20 +114,15 @@ internal fun V1HomeScreen(
         } },
         device = { retainedPages.SaveableStateProvider("device") {
             var support by rememberSaveable { mutableStateOf(false) }
-            var setupDraft by rememberSaveable { mutableStateOf(false) }
             // Keep the report draft while Support is temporarily replaced by Device.
             val retainedDevicePages = rememberSaveableStateHolder()
             androidx.activity.compose.BackHandler(enabled = support) { support = false }
-            androidx.activity.compose.BackHandler(enabled = setupDraft) { setupDraft = false }
-            if (setupDraft) {
-                retainedDevicePages.SaveableStateProvider("setup-draft") {
-                    V1SetupDraftScreen(onBack = { setupDraft = false })
-                }
-            } else if (support) {
+            if (support) {
                 Column(Modifier.fillMaxSize()) {
-                    TextButton(onClick = { support = false }) { Text("Back to Device") }
+                    TextButton(onClick = { support = false }) { Text("Back to device") }
                     retainedDevicePages.SaveableStateProvider("support") {
-                        V1SupportScreen(v1SupportSnapshot(state), deviceReading = readySession?.deviceParameters)
+                        V1SupportScreen(v1SupportSnapshot(state), deviceReading = readySession?.deviceParameters,
+                            connectionCode = runtime.connectionSupportCode())
                     }
                 }
             } else {
@@ -142,7 +139,6 @@ internal fun V1HomeScreen(
                             { navigation = navigation.select(V1AppDestination.MESSAGES) },
                         )
                     }
-                    TextButton(onClick = { setupDraft = true }) { Text("Prepare setup choices") }
                 }
             }
         } },
@@ -425,4 +421,11 @@ private fun V1QuickStatusChoice(text: String, currentRecipient: Boolean, textRec
     OutlinedButton(onClick = submit, enabled = if (mapped) currentRecipient else textRecipient && refusal == null,
         modifier = Modifier.heightIn(min = 48.dp)) { Text("Send: $text") }
     refusal?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+}
+
+/** The last connection problem as a fixed support code, shown only in Help & support (D-221 Q-9). */
+internal fun BleRuntimeState?.connectionSupportCode(): String? = when (this) {
+    is BleRuntimeState.Reconnecting -> connectionDiagnostic?.supportCode()
+    is BleRuntimeState.Failed -> connectionDiagnostic?.supportCode()
+    else -> null
 }

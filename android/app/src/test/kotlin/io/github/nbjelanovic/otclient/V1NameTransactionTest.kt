@@ -27,10 +27,9 @@ class V1NameTransactionTest {
             .authorize(V1AuthorizationReceipt(label(),token())))
     }
 
-    @Test fun initialReadIsRequiredAndDraftCannotSupplyAuthority() {
+    @Test fun initialReadIsRequiredAndATypedNameCannotSupplyAuthority() {
         val h=Harness()
-        val restored=assertNotNull(V1SetupDraftCodec.decode(V1SetupDraftCodec.encode(assertNotNull(V1SetupDraft.create("Camp")))))
-        assertNull(h.transaction.beginWrite(assertNotNull(restored.deviceName),0u))
+        assertNull(h.transaction.beginWrite(assertNotNull(V1DeviceName.create("Camp")),0u))
         assertNull(h.progress().deviceName)
         h.read()
         assertNotNull(h.transaction.beginWrite(name(),0u))

@@ -55,7 +55,7 @@ internal class BleConfigurationSession(
     private var timeExchange: UInt? = null
     private var challenge: ULong? = null
     private var closed = false
-    var state = BleConfigurationState(available=true,editorSessionId=context.device,regionAvailable=(minorVersion in listOf(3,CompanionPublicProfileCodec.PROFILE,CompanionConfirmationCodec.PROFILE) || allowProfile06 && minorVersion==6),publicProfileAvailable=(minorVersion==CompanionPublicProfileCodec.PROFILE || allowProfile06 && minorVersion==6),notice="Check the saved name before changing it.")
+    var state = BleConfigurationState(available=true,editorSessionId=context.device,regionAvailable=(minorVersion in listOf(3,CompanionPublicProfileCodec.PROFILE,CompanionConfirmationCodec.PROFILE) || allowProfile06 && minorVersion==6),publicProfileAvailable=(minorVersion==CompanionPublicProfileCodec.PROFILE || allowProfile06 && minorVersion==6),notice="")
         private set
     private val groups: BleGroupRosterSession? = if (minorVersion == CompanionPublicProfileCodec.PROFILE) BleGroupRosterSession(
         isCurrent = isCurrent,
@@ -175,7 +175,7 @@ internal class BleConfigurationSession(
         return transmit(6,exchange,checkNotNull(CompanionConfigurationCodec.encodeRegion(request)))
     }
     private fun uncertainRegion() = update(state.copy(busy=false,regionRevision=null,
-        notice="Couldn't confirm the radio region.\nCheck the saved region before trying again."))
+        notice="Couldn't confirm the radio region.\nTry again."))
     private fun clearPublic(value: BleConfigurationState) = value.copy(publicName=null, publiclyDiscoverable=null, publicRevision=null)
     private fun publicPrerequisites(): Boolean = state.available && state.nameRevision?.let { it>0uL }==true &&
         state.deviceName?.let(V1DeviceName::create)!=null && state.regionAvailable &&
@@ -196,7 +196,7 @@ internal class BleConfigurationSession(
         return transmit(CompanionPublicProfileCodec.REQUEST,exchange,payload)
     }
     private fun uncertainPublic() = update(clearPublic(state).copy(busy=false,
-        notice="Couldn't confirm your profile.\nCheck the saved profile before trying again."))
+        notice="Couldn't confirm your profile.\nTry again."))
     fun readName(): Boolean = startName { names.beginRead() }
     fun writeName(name: V1DeviceName): Boolean {
         val revision=state.nameRevision ?: return false
@@ -347,6 +347,6 @@ internal class BleConfigurationSession(
         names.lifecycle(context,V1NameLifecycle.DISCONNECTED)
     }
     private fun uncertain() = update(state.copy(busy=false,nameRevision=null,suggestedDeviceName=null,
-        notice="Couldn't confirm the new name.\nCheck the saved name before trying again."))
+        notice="Couldn't confirm the new name.\nTry again."))
     private fun update(next: BleConfigurationState) { state=next;changed(next) }
 }

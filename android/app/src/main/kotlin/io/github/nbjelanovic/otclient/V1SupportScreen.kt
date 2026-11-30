@@ -8,9 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,6 +15,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,26 +24,51 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+/** Where testers send problem reports (D-220). */
+internal const val V1_SUPPORT_EMAIL = "admin@limitedunderground.com"
+
+internal const val V1_PROBLEM_REPORT_FILE_NAME = "MeshTrail-problem-report.txt"
+
+internal const val V1_STRIP_HELP_TEXT =
+    "Bluetooth symbol: green when your device is connected.\n" +
+        "Crosshair and number: your device's GPS and the satellites it sees.\n" +
+        "Battery: your device's battery, with + on external power.\n" +
+        "Arrows: your device sending and receiving by radio."
+
+/**
+ * Help & support (D-221 Q-9, requirement 9): short help, versions, the last connection code, and
+ * one problem report that carries the support report and the operation log as .txt files.
+ */
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
 internal fun V1SupportScreen(
     snapshot: V1SafeDiagnosticSnapshot,
     modifier: Modifier = Modifier,
     deviceReading: BleDeviceParameterReading? = null,
+    connectionCode: String? = null,
 ) {
     val context = LocalContext.current
+    val logger = remember(context) { MeshTrailOperationLogging.from(context) }
+    val scope = rememberCoroutineScope()
     var problemNote by rememberSaveable { mutableStateOf("") }
     var readingsVisible by rememberSaveable { mutableStateOf(false) }
+    var reportVisible by rememberSaveable { mutableStateOf(false) }
     var pendingSaveText by rememberSaveable { mutableStateOf<String?>(null) }
     var statusMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var preparing by remember { mutableStateOf(false) }
     val report = remember(snapshot, problemNote) {
         V1SupportReportGenerator.create(snapshot, problemNote)
     }
@@ -54,10 +78,31 @@ internal fun V1SupportScreen(
         val text = pendingSaveText
         pendingSaveText = null
         if (destination != null && text != null) {
-            statusMessage = if (saveV1TextDocument(context, destination, text)) {
-                "Support report saved."
-            } else {
-                "Support report could not be saved."
+            preparing = true
+            scope.launch {
+                try {
+                    val saved = withContext(Dispatchers.IO) { saveV1TextDocument(context, destination, text) }
+                    statusMessage = if (saved) "Problem report saved. To use cloud storage, upload the file and share its link."
+                        else "The problem report could not be saved."
+                } finally {
+                    preparing = false
+                }
+            }
+        }
+    }
+
+    /** Reads the operation log off the main thread; a missing log does not stop the report. */
+    fun withLog(onReady: (V1SupportReport, V1SupportReport?) -> Unit) {
+        val current = report ?: return
+        if (preparing || pendingSaveText != null) return
+        preparing = true
+        statusMessage = null
+        scope.launch {
+            try {
+                val log = logger.exportText()?.let(::meshTrailLogAttachment)
+                onReady(current, log)
+            } finally {
+                preparing = false
             }
         }
     }
@@ -69,20 +114,23 @@ internal fun V1SupportScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Help and support")
-        Text("Nothing is sent automatically. Review the report before saving or sharing it.")
-        if (deviceReading != null) {
-            TextButton(onClick = { readingsVisible = !readingsVisible }) {
-                Text(if (readingsVisible) "Hide device readings" else "Show device readings")
-            }
-            if (readingsVisible) {
-                val readings = remember(deviceReading) { meshTrailParameterEntries(deviceReading.snapshot) }
-                for ((kind, values) in readings) {
-                    Text(kind.label + "\n" + values)
-                }
-            }
+        Text("Help & support", style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.semantics { heading() })
+        V1SettingsCard("Pairing your phone") {
+            Text(androidSystemPairingInstructions(DeviceAuthorizationPurpose.AUTHORIZE_THIS_PHONE).beforeActionBody)
         }
-        MeshTrailLogExportAction()
+        V1SettingsCard("The top strip") { Text(V1_STRIP_HELP_TEXT) }
+        V1SettingsCard("Lost or replaced phone") { Text(LOST_PHONE_RECOVERY_PUBLIC_TEXT) }
+        V1SettingsCard("Versions") {
+            Text("App: ${snapshot.appVersion.value}")
+            Text("Device software: ${snapshot.firmwareVersion.value}")
+            connectionCode?.let { Text("Last connection code: $it") }
+        }
+
+        Text("Report a problem", style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { heading() })
+        Text("Describe what happened. The report and the app's operation log are attached as .txt files. " +
+            "Nothing is sent until you send it.")
         OutlinedTextField(
             value = problemNote,
             onValueChange = { value ->
@@ -94,38 +142,73 @@ internal fun V1SupportScreen(
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("Problem description (optional)") },
+            label = { Text("What happened? (optional)") },
             supportingText = { Text("${problemNote.length} / $V1_SUPPORT_NOTE_MAX_CHARS") },
             minLines = 3,
             maxLines = 8,
         )
-        Text("Preview")
-        SelectionContainer {
-            Text(report?.text ?: "The report cannot be generated from the current note.")
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                enabled = report != null,
-                onClick = {
-                    pendingSaveText = report?.text
-                    statusMessage = null
-                    saveLauncher.launch(report?.fileName ?: return@Button)
-                },
-            ) {
-                Text("Save text file")
-            }
-            Button(
-                enabled = report != null,
-                onClick = {
-                    val currentReport = report ?: return@Button
-                    statusMessage = shareSupportReport(context, currentReport)
-                },
-            ) {
-                Text("Share / Email")
-            }
-        }
+        if (report == null) Text("The report can't be made from this text.")
+        Button(
+            enabled = report != null && !preparing && pendingSaveText == null,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                withLog { current, log ->
+                    val result = shareV1TextAttachments(
+                        context,
+                        listOfNotNull(current, log),
+                        subject = "MeshTrail problem report",
+                        chooserTitle = "Send problem report",
+                        recipient = V1_SUPPORT_EMAIL,
+                        displayNames = listOf(null, log?.fileName),
+                    )
+                    statusMessage = when (result) {
+                        V1TextShareResult.OPENED ->
+                            "Choose your email app. The report goes to $V1_SUPPORT_EMAIL." +
+                                if (log == null) "\nThe operation log couldn't be added." else ""
+                        V1TextShareResult.AT_CAPACITY ->
+                            "Several recent reports are still being shared. Save the report to a file instead."
+                        V1TextShareResult.FAILED -> "The report could not be sent. Try Save to file."
+                    }
+                }
+            },
+        ) { Text("Send a problem report") }
+        OutlinedButton(
+            enabled = report != null && !preparing && pendingSaveText == null,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                withLog { current, log ->
+                    pendingSaveText = current.text +
+                        "\n[Operation log]\n" + (log?.text ?: "The operation log couldn't be added.\n")
+                    if (runCatching { saveLauncher.launch(V1_PROBLEM_REPORT_FILE_NAME) }.isFailure) {
+                        pendingSaveText = null
+                        statusMessage = "Couldn't open the file picker."
+                    }
+                }
+            },
+        ) { Text("Save to file") }
+        Text("Saving is for sharing through your own cloud storage: upload the file and send its link.",
+            style = MaterialTheme.typography.bodySmall)
         statusMessage?.let { Text(it) }
+        TextButton(onClick = { reportVisible = !reportVisible }) {
+            Text(if (reportVisible) "Hide what is sent" else "Show what is sent")
+        }
+        if (reportVisible) {
+            SelectionContainer {
+                Text(report?.text ?: "The report can't be made from this text.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (deviceReading != null) {
+            TextButton(onClick = { readingsVisible = !readingsVisible }) {
+                Text(if (readingsVisible) "Hide device readings" else "Show device readings")
+            }
+            if (readingsVisible) {
+                val readings = remember(deviceReading) { meshTrailParameterEntries(deviceReading.snapshot) }
+                for ((kind, values) in readings) {
+                    Text(kind.label + "\n" + values)
+                }
+            }
+        }
     }
 }
 
@@ -153,7 +236,23 @@ internal fun shareV1TextAttachment(
     subject: String,
     chooserTitle: String,
     displayName: String? = null,
+): V1TextShareResult = shareV1TextAttachments(
+    context, listOf(report), subject, chooserTitle, displayNames = listOf(displayName),
+)
+
+/**
+ * Offers one or more text files to Android's share sheet, optionally addressed to [recipient].
+ * The files live in the bounded, reviewed support cache (at most eight recent files).
+ */
+internal fun shareV1TextAttachments(
+    context: Context,
+    reports: List<V1SupportReport>,
+    subject: String,
+    chooserTitle: String,
+    recipient: String? = null,
+    displayNames: List<String?> = emptyList(),
 ): V1TextShareResult = runCatching {
+    require(reports.isNotEmpty())
     val directory = File(context.cacheDir, "support-reports").apply {
         check(isDirectory || mkdirs())
     }
@@ -163,6 +262,7 @@ internal fun shareV1TextAttachment(
             V1SupportCachedReport(it.name, it.lastModified(), it.isFile)
         },
         nowEpochMillis = System.currentTimeMillis(),
+        newFiles = reports.size,
     )
     val expiredNames = when (plan) {
         is V1SupportShareRetentionPlan.CapacityReached -> plan.expiredNames
@@ -172,34 +272,45 @@ internal fun shareV1TextAttachment(
     expiredNames.forEach { name -> check(File(directory, name).delete()) }
     if (plan is V1SupportShareRetentionPlan.CapacityReached) return@runCatching V1TextShareResult.AT_CAPACITY
 
-    val reportFile = File.createTempFile(
-        V1_SUPPORT_SHARED_REPORT_PREFIX,
-        V1_SUPPORT_SHARED_REPORT_SUFFIX,
-        directory,
-    )
+    val created = mutableListOf<File>()
     var handoffAttempted = false
     try {
-        reportFile.writeText(report.text, Charsets.UTF_8)
         val authority = "${context.packageName}.support-files"
-        val uri = if (displayName == null) {
-            FileProvider.getUriForFile(context, authority, reportFile)
-        } else {
-            FileProvider.getUriForFile(context, authority, reportFile, displayName)
+        val uris = reports.mapIndexed { index, report ->
+            val reportFile = File.createTempFile(
+                V1_SUPPORT_SHARED_REPORT_PREFIX,
+                V1_SUPPORT_SHARED_REPORT_SUFFIX,
+                directory,
+            )
+            created += reportFile
+            reportFile.writeText(report.text, Charsets.UTF_8)
+            val displayName = displayNames.getOrNull(index)
+            if (displayName == null) {
+                FileProvider.getUriForFile(context, authority, reportFile)
+            } else {
+                FileProvider.getUriForFile(context, authority, reportFile, displayName)
+            }
         }
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = report.mimeType
+        val sendIntent = (if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).apply { putExtra(Intent.EXTRA_STREAM, uris.single()) }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply { putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris)) }
+        }).apply {
+            type = reports.first().mimeType
             putExtra(Intent.EXTRA_SUBJECT, subject)
-            putExtra(Intent.EXTRA_STREAM, uri)
-            clipData = ClipData.newUri(context.contentResolver, report.fileName, uri)
+            recipient?.let { putExtra(Intent.EXTRA_EMAIL, arrayOf(it)) }
+            clipData = ClipData.newUri(context.contentResolver, reports.first().fileName, uris.first()).also { clip ->
+                uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+            }
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val chooser = Intent.createChooser(sendIntent, chooserTitle)
-        // Dispatch may succeed before startActivity throws; retain that report on uncertainty.
+        // Dispatch may succeed before startActivity throws; retain those files on uncertainty.
         handoffAttempted = true
         context.startActivity(chooser)
         V1TextShareResult.OPENED
     } finally {
-        // Only this newly created, never-offered report is eligible for failure cleanup.
-        if (!handoffAttempted) runCatching { reportFile.delete() }
+        // Only these newly created, never-offered files are eligible for failure cleanup.
+        if (!handoffAttempted) created.forEach { runCatching { it.delete() } }
     }
 }.getOrDefault(V1TextShareResult.FAILED)

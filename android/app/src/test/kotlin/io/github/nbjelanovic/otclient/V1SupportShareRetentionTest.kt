@@ -32,6 +32,19 @@ class V1SupportShareRetentionTest {
     }
 
     @Test
+    fun aTwoFileReportNeedsRoomForBothFiles() {
+        // A problem report carries the report and the operation log (D-220).
+        val six = List(V1_SUPPORT_SHARED_REPORT_MAX_FILES - 2) { report(it.toString(), 100) }
+        assertIs<V1SupportShareRetentionPlan.Accepted>(V1SupportShareRetentionPolicy.plan(six, 101, newFiles = 2))
+        val seven = List(V1_SUPPORT_SHARED_REPORT_MAX_FILES - 1) { report(it.toString(), 100) }
+        assertIs<V1SupportShareRetentionPlan.CapacityReached>(V1SupportShareRetentionPolicy.plan(seven, 101, newFiles = 2))
+        assertIs<V1SupportShareRetentionPlan.Accepted>(V1SupportShareRetentionPolicy.plan(seven, 101, newFiles = 1))
+        listOf(0, -1, V1_SUPPORT_SHARED_REPORT_MAX_FILES + 1).forEach {
+            assertIs<V1SupportShareRetentionPlan.UnsafeDirectoryEntry>(V1SupportShareRetentionPolicy.plan(emptyList(), 101, newFiles = it))
+        }
+    }
+
+    @Test
     fun expiredReportsDoNotConsumeCapacity() {
         val now = V1_SUPPORT_SHARED_REPORT_RETENTION_MILLIS
         val entries = List(V1_SUPPORT_SHARED_REPORT_MAX_FILES) { report(it.toString(), 0) }

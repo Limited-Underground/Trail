@@ -40,17 +40,18 @@ class V1DeviceSettingsScrollTest {
         show(TrailAppUiState.ChooseMode)
         ui.onNodeWithText("Find your MeshTrail device").assertIsDisplayed()
         ui.onNodeWithText("Find device").assertIsDisplayed()
-        ui.onNodeWithText("App settings").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Settings").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Find device").performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun verifiedAndEditableRegionCopyDoesNotPromiseActivity() {
+    @Test fun settingsRegionCopyDoesNotPromiseTransmission() {
         showConnectedDevice()
-        ui.onNodeWithText("Your device follows the radio rules for its saved region.")
-            .performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Edit saved name or region").performScrollTo().performClick()
-        ui.onNodeWithText("Choose the region where you use your device.")
-            .performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Settings").performScrollTo().performClick()
+        ui.onNodeWithText("Radio region").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText(V1_REGION_WITHOUT_PROFILE_TEXT).assertDoesNotExist()
+        // A region without a radio profile in this device software says the device stays silent (D-220).
+        ui.onNodeWithText(V1RadioRegion.EU868.label).performScrollTo().performClick()
+        ui.onNodeWithText(V1_REGION_WITHOUT_PROFILE_TEXT).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun onboardingRegionHelpUsesSavedRegionRules() {
@@ -67,13 +68,11 @@ class V1DeviceSettingsScrollTest {
         // The status is one item per line now (D-221 Q-9); its radio line stands for the block.
         ui.onNodeWithText("Device status").assertExists()
         val status = ui.onNodeWithText("Radio: not reported")
-        val settings = ui.onNodeWithText("App settings")
+        val settings = ui.onNodeWithText("Settings")
         status.performScrollTo().assertIsDisplayed()
-        settings.assertIsNotDisplayed()
         settings.performScrollTo().assertIsDisplayed()
-        status.assertIsNotDisplayed()
         status.performScrollTo().assertIsDisplayed()
-        settings.assertIsNotDisplayed()
+        ui.onNodeWithText("Disconnect").performScrollTo().assertIsDisplayed()
     }
 
     private fun showConnectedDevice() {

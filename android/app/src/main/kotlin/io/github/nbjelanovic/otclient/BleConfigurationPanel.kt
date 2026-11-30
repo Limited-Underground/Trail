@@ -3,25 +3,41 @@
 package io.github.nbjelanovic.otclient
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.Saver
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.nbjelanovic.otprotocol.RegionSelectionCatalog
 import io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec
 
 // UI restoration epoch only: never an identity, protocol field, or persisted preference.
 private val nameEditorProcessEpoch=java.util.UUID.randomUUID().toString()
 
+/** Shown when the chosen region has no radio profile in this device software (D-135, D-220). */
+internal const val V1_REGION_WITHOUT_PROFILE_TEXT =
+    "This device software can only send on the United States 915 MHz plan. " +
+        "In other regions your device stays silent until an update adds that region."
+
+/**
+ * The device's own settings. In setup ([onboarding]) it shows one step at a time (steps 3 to 5 of
+ * 5) with one main button; it reads the device's saved values by itself instead of offering
+ * "Check saved" buttons. Outside setup it is the "This device" part of Settings.
+ * One person name (D-221 Q-5): setup asks for it once and uses it on the device and for people nearby.
+ */
 @Composable
 internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailUiController, onboarding: Boolean = false,
     onSetupComplete: (V1OnboardingScope) -> Unit = {}) {
     val state=session.configuration
     if(!state.available) {
-        if(onboarding) Text("Step 3 of 5 · Your device can't share its settings yet.")
+        Text(if(onboarding) "Step 3 of 5 · Your device can't share its settings yet."
+            else "Your device can't share its settings yet.")
         return
     }
     val scope=remember(session.companion.endpointToken,session.sessionNonce,state.editorSessionId) {
@@ -44,122 +60,233 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
         if(onboarding && stage==V1SetupStage.COMPLETE && !state.busy) completeSetup(scope)
     }
     fun submit(command: V1OnboardingCommand): Boolean = binding.submit(scope,command,onboarding)
+
+    // Read each saved value once by itself (the device answers one request at a time). A write
+    // needs a fresh readback first; "Try again" appears only when a read did not answer.
+    var attemptedNameRead by remember(scope) { mutableStateOf(false) }
     var attemptedRegionRead by remember(scope) { mutableStateOf(false) }
-    LaunchedEffect(scope,stage,state.busy) {
-        if(onboarding && stage==V1SetupStage.CONFIRM_RADIO_REGION && state.regionAvailable &&
-            state.regionRevision==null && !state.busy && !attemptedRegionRead) {
-            attemptedRegionRead=true
-            submit(V1OnboardingCommand.ReadRegion)
+    var attemptedPublicRead by remember(scope) { mutableStateOf(false) }
+    LaunchedEffect(scope,onboarding,stage,state.busy,state.nameRevision,state.regionRevision,state.publicRevision) {
+        if(state.busy) return@LaunchedEffect
+        val wantsName = !onboarding || stage==V1SetupStage.NAME_DEVICE
+        val wantsRegion = state.regionAvailable && V1OnboardingProjection.nameVerified(state) &&
+            (!onboarding || stage==V1SetupStage.CONFIRM_RADIO_REGION)
+        val wantsPublic = state.publicProfileAvailable &&
+            (!onboarding || stage==V1SetupStage.PUBLIC_PROFILE)
+        when {
+            wantsName && state.nameRevision==null && !attemptedNameRead -> {
+                attemptedNameRead=true; submit(V1OnboardingCommand.ReadName)
+            }
+            wantsRegion && state.regionRevision==null && !attemptedRegionRead -> {
+                attemptedRegionRead=true; submit(V1OnboardingCommand.ReadRegion)
+            }
+            wantsPublic && state.publicRevision==null && !attemptedPublicRead -> {
+                attemptedPublicRead=true; submit(V1OnboardingCommand.ReadPublicProfile)
+            }
         }
     }
-    val context=LocalContext.current
-    val draft=remember { V1SetupDraftRepository(AndroidV1SetupDraftStorage(context)).load() }
+    if(onboarding && stage==V1SetupStage.COMPLETE) return
+
     val editorScope="$nameEditorProcessEpoch:${state.editorSessionId}"
     val editorSaver=remember(editorScope) {
         Saver<BleDeviceNameEditor,Any>(
             save={ listOf(editorScope,it.text,it.edited,it.suggestion.orEmpty()) },
-            restore={ BleDeviceNameEditor.restore(it,editorScope,draft?.deviceName?.value.orEmpty()) })
+            restore={ BleDeviceNameEditor.restore(it,editorScope,"") })
     }
     var editor by rememberSaveable(state.editorSessionId,stateSaver=editorSaver) {
-        mutableStateOf(BleDeviceNameEditor(draft?.deviceName?.value.orEmpty()))
+        mutableStateOf(BleDeviceNameEditor(""))
     }
     LaunchedEffect(state.editorSessionId, state.suggestedDeviceName, state.deviceName) {
         editor=editor.suggest(state.suggestedDeviceName, state.deviceName)
+        // In Settings the field starts with the saved name, ready to change.
+        if(!onboarding && !editor.edited && editor.text.isEmpty()) state.deviceName?.let { editor=editor.copy(text=it) }
     }
     val name=editor.text
     var regionChoice by rememberSaveable(session.sessionNonce) { mutableStateOf<Int?>(null) }
-    var regionMenu by remember { mutableStateOf(false) }
-    var publicText by rememberSaveable(editorScope) { mutableStateOf(draft?.publicName?.value.orEmpty()) }
-    var publicVisible by rememberSaveable(editorScope) { mutableStateOf(draft?.publiclyDiscoverable ?: true) }
+    var publicText by rememberSaveable(editorScope) { mutableStateOf("") }
+    var publicVisible by rememberSaveable(editorScope) { mutableStateOf(true) }
     var publicEdited by rememberSaveable(editorScope) { mutableStateOf(false) }
-    var attemptedPublicRead by remember(scope) { mutableStateOf(false) }
-    LaunchedEffect(scope,stage,state.busy,state.publicRevision) {
-        if(onboarding && stage==V1SetupStage.PUBLIC_PROFILE && state.publicProfileAvailable &&
-            state.publicRevision==null && !state.busy && !attemptedPublicRead) {
-            attemptedPublicRead=true
-            submit(V1OnboardingCommand.ReadPublicProfile)
-        }
-    }
     LaunchedEffect(editorScope,state.publicRevision,state.publicName,state.publiclyDiscoverable) {
         if(!publicEdited && state.publicRevision!=null) {
             if(state.publicName!=null) publicText=state.publicName
             state.publiclyDiscoverable?.let { publicVisible=it }
         }
     }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text(if(onboarding && stage==V1SetupStage.COMPLETE) "Device setup complete" else if(onboarding) "Step ${stage.ordinal+1} of 5 · ${when(stage) {
-                V1SetupStage.NAME_DEVICE -> "Name your device"
-                V1SetupStage.CONFIRM_RADIO_REGION -> "Choose your radio region"
-                else -> "Public name and visibility"
-            }}" else "Name, region and profile",style=MaterialTheme.typography.titleMedium)
-            Text(state.notice)
-            if(!onboarding || stage==V1SetupStage.NAME_DEVICE) {
-            state.deviceName?.let { Text("Saved device name: $it") }
-            state.suggestedDeviceName?.let {
-                Text("Suggested device name: $it.",
-                    style=MaterialTheme.typography.bodySmall)
-            }
-            OutlinedTextField(value=name,onValueChange={ editor=editor.edit(it) },label={ Text("Device name") },
-                enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick={ submit(V1OnboardingCommand.ReadName) },enabled=!state.busy) { Text("Check saved name") }
-                Button(onClick={ submit(V1OnboardingCommand.WriteName(name)) },enabled=!state.busy && state.nameRevision!=null && V1DeviceName.create(name)!=null) {
-                    Text("Apply name")
-                }
-            }
-            }
-            OutlinedButton(onClick={ controller.synchronizeDisplayTime() },enabled=!state.busy) { Text("Set clock from phone") }
-            if(state.regionAvailable && V1OnboardingProjection.nameVerified(state) && (!onboarding || stage==V1SetupStage.CONFIRM_RADIO_REGION)) {
-                HorizontalDivider()
-                Text("Radio region",style=MaterialTheme.typography.titleMedium)
-                Text("Saved choice: ${state.regionSelectionId?.let { RegionSelectionCatalog.find(it)?.code } ?: if(state.regionRevision == 0uL) "Not configured" else "Not checked yet"}")
-                Box {
-                    OutlinedButton(onClick={ regionMenu=true },enabled=!state.busy) {
-                        Text(regionChoice?.let { RegionSelectionCatalog.find(it)?.code } ?: "Choose region")
+    val nameWritable = !state.busy && state.nameRevision!=null && state.nameRevision!=ULong.MAX_VALUE &&
+        V1DeviceName.create(name.trim())!=null
+    val regionWritable = !state.busy && state.regionRevision!=null && state.regionRevision!=ULong.MAX_VALUE
+    val publicWritable = !state.busy && state.publicRevision!=null && state.publicRevision!=ULong.MAX_VALUE
+    fun validPublic(value: String) = V1PublicName.create(value)!=null && CompanionPublicProfileCodec.validName(value)
+    val busyNotice: @Composable () -> Unit = {
+        if(state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        // The session's default text describes a session without settings; this panel only runs with them.
+        if(state.notice.isNotBlank() && state.notice!=BleConfigurationState().notice)
+            Text(state.notice, style=MaterialTheme.typography.bodySmall)
+    }
+
+    if(onboarding) {
+        V1SetupStepCard(when(stage) {
+            V1SetupStage.NAME_DEVICE -> "Step 3 of 5 · Your name"
+            V1SetupStage.CONFIRM_RADIO_REGION -> "Step 4 of 5 · Your radio region"
+            else -> "Step 5 of 5 · Who can find you"
+        }) {
+            busyNotice()
+            when(stage) {
+                V1SetupStage.NAME_DEVICE -> {
+                    Text("Your name is shown on your device's screen and to people nearby.")
+                    OutlinedTextField(value=name,onValueChange={ editor=editor.edit(it) },label={ Text("Your name") },
+                        enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
+                    Button(onClick={ submit(V1OnboardingCommand.WriteName(name.trim())) },enabled=nameWritable,
+                        modifier=Modifier.fillMaxWidth()) { Text("Save and continue") }
+                    RetryRead(state.nameRevision==null && attemptedNameRead && !state.busy) {
+                        submit(V1OnboardingCommand.ReadName)
                     }
-                    DropdownMenu(expanded=regionMenu,onDismissRequest={ regionMenu=false }) {
-                        RegionSelectionCatalog.entries.forEach { selection ->
-                            DropdownMenuItem(text={ Text(selection.code) },onClick={ regionChoice=selection.id;regionMenu=false })
+                }
+                V1SetupStage.CONFIRM_RADIO_REGION -> {
+                    if(!state.regionAvailable) {
+                        Text("Your device needs an update before you can choose its radio region.")
+                    } else {
+                        Text("Choose the region where you use your device. It follows the radio rules of that region.")
+                        V1RegionChoices(regionChoice,!state.busy) { regionChoice=it.catalogId }
+                        Button(onClick={ regionChoice?.let { submit(V1OnboardingCommand.WriteRegion(it)) } },
+                            enabled=regionWritable && regionChoice!=null,modifier=Modifier.fillMaxWidth()) { Text("Save region") }
+                        RetryRead(state.regionRevision==null && attemptedRegionRead && !state.busy) {
+                            submit(V1OnboardingCommand.ReadRegion)
                         }
                     }
                 }
-                OutlinedButton(onClick={ submit(V1OnboardingCommand.ReadRegion) },enabled=!state.busy) { Text(if(onboarding) "Check region to continue" else "Check saved region") }
-                Button(onClick={ regionChoice?.let { submit(V1OnboardingCommand.WriteRegion(it)) } },
-                    enabled=!state.busy && regionChoice!=null && state.regionRevision!=null && state.regionRevision!=ULong.MAX_VALUE) {
-                    Text("Save region")
+                else -> {
+                    if(!state.publicProfileAvailable) {
+                        Text("Your device needs an update to finish this step.")
+                    } else {
+                        // One name per person: reuse the name from step 3 when it is valid here too.
+                        val deviceName = state.deviceName?.trim().orEmpty()
+                        val useDeviceName = validPublic(deviceName)
+                        val publicName = if(useDeviceName) deviceName else publicText.trim()
+                        Text("People nearby can find you by your name and ask to chat. They can't see your location or your group.")
+                        if(!useDeviceName) {
+                            OutlinedTextField(value=publicText,onValueChange={ publicText=it;publicEdited=true },
+                                label={ Text("Your name for people nearby") },enabled=!state.busy,singleLine=true,
+                                modifier=Modifier.fillMaxWidth())
+                            if(publicText.isNotEmpty() && !validPublic(publicText.trim()))
+                                Text("Use a shorter name with letters, numbers and ordinary name punctuation.")
+                        }
+                        VisibilitySwitch(publicVisible,!state.busy) { publicVisible=it;publicEdited=true }
+                        Button(onClick={ submit(V1OnboardingCommand.WritePublicProfile(publicName,publicVisible)) },
+                            enabled=publicWritable && validPublic(publicName),modifier=Modifier.fillMaxWidth()) { Text("Finish setup") }
+                        RetryRead(state.publicRevision==null && attemptedPublicRead && !state.busy) {
+                            submit(V1OnboardingCommand.ReadPublicProfile)
+                        }
+                    }
                 }
-                Text("Choose the region where you use your device.",style=MaterialTheme.typography.bodySmall)
             }
-            if(onboarding && stage==V1SetupStage.CONFIRM_RADIO_REGION && !state.regionAvailable) {
-                Text("Your device needs an update before you can check its saved radio region.")
-            }
-            if(stage in listOf(V1SetupStage.PUBLIC_PROFILE,V1SetupStage.COMPLETE)) {
-                HorizontalDivider()
-                Text("Public name and visibility",style=MaterialTheme.typography.titleMedium)
-                if(state.publicProfileAvailable) {
-                    Text("Saved public name: ${state.publicName ?: if(state.publicRevision==0uL) "Not configured" else "Not confirmed"}")
-                    Text("Saved visibility: ${state.publiclyDiscoverable?.let { if(it) "On" else "Off" } ?: "Not confirmed"}")
-                    OutlinedTextField(value=publicText,onValueChange={ publicText=it;publicEdited=true },
-                        label={ Text("Public name") },enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Text("Public visibility")
-                        Switch(checked=publicVisible,onCheckedChange={ publicVisible=it;publicEdited=true },enabled=!state.busy)
-                    }
-                    val validPublic=V1PublicName.create(publicText)!=null && CompanionPublicProfileCodec.validName(publicText)
-                    if(publicText.isNotEmpty() && !validPublic) Text("Use a shorter public name with letters, numbers and ordinary name punctuation.")
-                    // D-219: the two buttons wrap onto two lines when large text leaves no room side by side.
-                    FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick={ submit(V1OnboardingCommand.ReadPublicProfile) },enabled=!state.busy) { Text("Check saved profile") }
-                        Button(onClick={ submit(V1OnboardingCommand.WritePublicProfile(publicText,publicVisible)) },
-                            enabled=!state.busy && validPublic && state.publicRevision!=null && state.publicRevision!=ULong.MAX_VALUE) { Text("Save profile") }
-                    }
-                    Text(if(stage==V1SetupStage.COMPLETE) "Your device confirmed your setup.\nSaving these settings doesn't make you visible yet."
-                        else "Setup continues when your device confirms these settings.\nSaving them doesn't make you visible yet.")
-                } else Text("Your device needs an update to check your profile.\nYour choices stay on this phone for now.")
-                Text("Your device follows the radio rules for its saved region.")
-            }
-            Text("Your device clock follows your phone's time and format.",style=MaterialTheme.typography.bodySmall)
         }
+        return
+    }
+
+    // Settings: "This device".
+    Column(verticalArrangement=Arrangement.spacedBy(16.dp)) {
+        busyNotice()
+        V1SettingsCard("Your name") {
+            Text("Shown on your device's screen.")
+            state.deviceName?.let { Text("Saved: $it") }
+            OutlinedTextField(value=name,onValueChange={ editor=editor.edit(it) },label={ Text("Your name") },
+                enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
+            Button(onClick={ submit(V1OnboardingCommand.WriteName(name.trim())) },enabled=nameWritable) { Text("Save name") }
+            RetryRead(state.nameRevision==null && attemptedNameRead && !state.busy) { submit(V1OnboardingCommand.ReadName) }
+        }
+        V1SettingsCard("Name people nearby see") {
+            if(state.publicProfileAvailable) {
+                Text("People nearby can find you by this name and ask to chat. They can't see your location or your group.")
+                OutlinedTextField(value=publicText,onValueChange={ publicText=it;publicEdited=true },
+                    label={ Text("Name people nearby see") },enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
+                if(publicText.isNotEmpty() && !validPublic(publicText.trim()))
+                    Text("Use a shorter name with letters, numbers and ordinary name punctuation.")
+                VisibilitySwitch(publicVisible,!state.busy) { publicVisible=it;publicEdited=true }
+                Button(onClick={ submit(V1OnboardingCommand.WritePublicProfile(publicText.trim(),publicVisible)) },
+                    enabled=publicWritable && validPublic(publicText.trim())) { Text("Save") }
+                RetryRead(state.publicRevision==null && attemptedPublicRead && !state.busy) {
+                    submit(V1OnboardingCommand.ReadPublicProfile)
+                }
+            } else Text("Your device needs an update to change this.")
+        }
+        V1SettingsCard("Radio region") {
+            if(state.regionAvailable && V1OnboardingProjection.nameVerified(state)) {
+                Text("Saved: ${V1RadioRegion.fromSelectionId(state.regionSelectionId)?.label
+                    ?: if(state.regionRevision==0uL) "Not chosen yet" else "Not checked yet"}")
+                V1RegionChoices(regionChoice ?: state.regionSelectionId,!state.busy) { regionChoice=it.catalogId }
+                Button(onClick={ regionChoice?.let { submit(V1OnboardingCommand.WriteRegion(it)) } },
+                    enabled=regionWritable && regionChoice!=null) { Text("Save region") }
+                RetryRead(state.regionRevision==null && attemptedRegionRead && !state.busy) {
+                    submit(V1OnboardingCommand.ReadRegion)
+                }
+            } else if(!state.regionAvailable) {
+                Text("Your device needs an update before you can choose its radio region.")
+            } else {
+                Text("Save your name first.")
+            }
+        }
+        V1SettingsCard("Device clock") {
+            Text("Your device clock follows your phone's time and format.")
+            OutlinedButton(onClick={ controller.synchronizeDisplayTime() },enabled=!state.busy) { Text("Set clock from phone") }
+        }
+    }
+}
+
+@Composable
+private fun V1SetupStepCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Text(title,style=MaterialTheme.typography.titleLarge,modifier=Modifier.semantics { heading() })
+            content()
+        }
+    }
+}
+
+@Composable
+internal fun V1SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text(title,style=MaterialTheme.typography.titleMedium,modifier=Modifier.semantics { heading() })
+            content()
+        }
+    }
+}
+
+@Composable
+private fun RetryRead(visible: Boolean, retry: () -> Unit) {
+    if(!visible) return
+    Text("Your device didn't answer yet.",style=MaterialTheme.typography.bodySmall)
+    OutlinedButton(onClick=retry) { Text("Try again") }
+}
+
+@Composable
+private fun VisibilitySwitch(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        Text("Visible to nearby people",modifier=Modifier.weight(1f))
+        Switch(checked=checked,onCheckedChange=onChange,enabled=enabled)
+    }
+}
+
+/** All catalog regions (D-220) with plain names; a region without a radio profile says so. */
+@Composable
+private fun V1RegionChoices(selectedId: Int?, enabled: Boolean, onSelect: (V1RadioRegion) -> Unit) {
+    Column(Modifier.selectableGroup()) {
+        V1RadioRegion.entries.forEach { region ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min=48.dp).selectable(
+                    selected=selectedId==region.catalogId,enabled=enabled,role=Role.RadioButton,
+                    onClick={ onSelect(region) },
+                ),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp),
+            ) {
+                RadioButton(selected=selectedId==region.catalogId,onClick=null,enabled=enabled)
+                Text(region.label)
+            }
+        }
+    }
+    val selected=V1RadioRegion.entries.firstOrNull { it.catalogId==selectedId }
+    if(selected!=null && selected !in V1_RADIO_REGIONS_WITH_FIRMWARE_PROFILE) {
+        Text(V1_REGION_WITHOUT_PROFILE_TEXT,style=MaterialTheme.typography.bodySmall)
     }
 }
