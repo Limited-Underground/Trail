@@ -26,6 +26,28 @@ once at the next session. `:protocol:test` (149 tests) and `:app:testDebugUnitTe
 (865 tests) passed offline with 0 failures; `tools/check_repository_docs.py` passed.
 Not yet rechecked on the boards and phones.
 
+### OT-0312 F5 START repeats and app reopen in the F7 bench build
+
+Two findings from the 2026-11-30 bench rerun. I-140: each board sent its rekey START
+only twice right after boot. When board B started first and A 30 s later, B had
+already gone quiet, and B ignores A's equal-epoch START because B wins the tie, so
+no session formed. A START now repeats every 4-5 s (random spread from the board's
+secure random source, so two boards that collide drift apart), at most 12 sends,
+only while the rekey attempt keeps it eligible. Later handshake frames keep two
+sends. The rekey owner already answers an identical repeated START once.
+
+I-142: the phone-text trial gave one OTY0 proof per radio lease, so an app that was
+swiped away and reopened in the same board session timed out at the safety check.
+The limit is now one proof per protected link and lease: a reopened app (a new link
+of the same current owner) gets a fresh proof, the old link gets nothing, and peer
+text already shown is not shown again. One outbound text per board arm still holds.
+
+Checks: `f5_rekey_status_tests.cpp` gains "late peer and resent START, either order"
+(real retained F5 pair; exactly one order needs the resend);
+`companion_phone_text_trial_tests.cpp` gains the reopen cases;
+`heltec_v4_bench_target_tests.py` gains a check of the repeat limits (29 groups).
+Not yet checked on the boards.
+
 ### OT-0312 F7 bench exchange fits the F5 status session limit
 
 The 2026-11-30 bench rerun showed both boards committing the new session and then
