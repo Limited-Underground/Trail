@@ -5,8 +5,31 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 ## 2026-11-30
 
 ### OT-0312 F7 bench exchange fits the F5 status session limit
- 2026-11-30 bench rerun showed both boards committing the new session and then the exchange (`exchange unavailable phase=2`): the 120 s boot arm from D-212 was to `F5StatusSession::start`, which accepts at most 60 s. The arm still covers the; after a commit the exchange and the phone clearance run for at most 60 s
-(`kExchangeMaxMs`). `heltec_v4_bench_target_tests.py` gains a check that fails without clamp; all 28 target groups pass. Bench check with a branch build follows.
+
+The 2026-11-30 bench rerun showed both boards committing the new session and then
+failing the exchange (`exchange unavailable phase=2`): the 120 s boot arm from D-212 was
+passed to `F5StatusSession::start`, which accepts at most 60 s. The arm still covers the
+rekey; after a commit the exchange and the phone clearance run for at most 60 s
+(`kExchangeMaxMs`). `heltec_v4_bench_target_tests.py` gains a check that fails without
+the clamp; all 28 target groups pass. Bench-checked with a build of this branch: one
+text each way, each shown once, Delivered (#327).
+
+### OT-0312 F7 bench record tool
+
+The F7 phone Link Test build talks to the Debug app only when each phone holds a
+private 227-byte record of the board pair's public values (`F7BenchPins.kt`).
+Bench session 1 built them with a scratch script (I-135). That script is now
+`tools/f7_bench_record.py`: it reads each board's saved `ot_state` and default NVS
+dumps, decodes the retained pairing, identity, membership and F5 journal, checks the
+two boards agree, predicts the next lease epoch (max(used A, used B) + 1, or
+`--epoch`), and writes both records to a private folder outside the repository. It
+prints no identity, group or seed value. Usage is in the
+[bench target README](../firmware/targets/heltec_v4_bench/README.md#f7-phone-bench-records).
+
+Checks: `tests/host/f7_bench_record_tests.py` (20 tests on synthetic NVS images in the
+firmware's formats: record bytes, epoch prediction, each refusal, no values printed)
+passed and runs in the `Test-Host.ps1` Python shard. On the same synthetic images the
+tool and the bench-session script wrote identical records. No board or phone was used.
 
 ## 2026-11-28
 
