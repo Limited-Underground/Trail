@@ -432,6 +432,28 @@ receives and logs `lora_link transmit held region=<id>`. RSSI and SNR come from
 the chip's packet status (`lora_packet_status.hpp`), not RadioLib's `getRSSI()`,
 which returns the wrong status byte in 7.7.1.
 
+### F7 phone bench records
+
+A build with `-DOPENTRAIL_LORA_F7_PHONE_TEST=ON` reports protocol profile 6. The
+Android Debug app accepts it only when its private file
+`no_backup/meshtrail-f7-bench-v1.txt` holds the 227-byte record parsed by
+`android/app/src/main/kotlin/io/github/nbjelanovic/otclient/F7BenchPins.kt`.
+Without it every connection ends in `PROTOCOL_INFO_FAILED`. Build the two records
+from saved dumps of both paired boards (`ot_state` at 0xF00000, 1 MiB; default NVS
+at 0xD000, 12 KiB) before writing the F7 image:
+
+```powershell
+python tools\f7_bench_record.py --a-otstate A-flash.bin@0xf00000 --a-nvs A-flash.bin@0xd000 --b-otstate B-flash.bin@0xf00000 --b-nvs B-flash.bin@0xd000 --out <private folder>
+```
+
+The tool reads files only. It checks that both boards hold the same committed
+pairing, group and membership revision and name each other, predicts the next F5
+lease epoch as max(used A, used B) + 1 (`--epoch N` overrides it), and writes
+`f7-record-A.txt` for the phone attached to board A and `f7-record-B.txt` for board
+B. It refuses, writing nothing, on any mismatch or zero value. It prints no identity,
+group or seed value, and refuses an output folder inside the repository: keep the
+records in private storage. Host tests: `tests/host/f7_bench_record_tests.py`.
+
 ## Build gate
 
 Use `tools/Build-HeltecV4BenchTarget.ps1` from an already installed and exported

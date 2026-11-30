@@ -2,6 +2,25 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-11-30
+
+### OT-0312 F7 bench record tool
+
+The F7 phone Link Test build talks to the Debug app only when each phone holds a
+private 227-byte record of the board pair's public values (`F7BenchPins.kt`).
+Bench session 1 built them with a scratch script (I-135). That script is now
+`tools/f7_bench_record.py`: it reads each board's saved `ot_state` and default NVS
+dumps, decodes the retained pairing, identity, membership and F5 journal, checks the
+two boards agree, predicts the next lease epoch (max(used A, used B) + 1, or
+`--epoch`), and writes both records to a private folder outside the repository. It
+prints no identity, group or seed value. Usage is in the
+[bench target README](../firmware/targets/heltec_v4_bench/README.md#f7-phone-bench-records).
+
+Checks: `tests/host/f7_bench_record_tests.py` (20 tests on synthetic NVS images in the
+firmware's formats: record bytes, epoch prediction, each refusal, no values printed)
+passed and runs in the `Test-Host.ps1` Python shard. On the same synthetic images the
+tool and the bench-session script wrote identical records. No board or phone was used.
+
 ## 2026-11-28
 
 ### OT-0312 Bench session 1 fixes: Send text, saved-board reconnect, F7 bench timing
