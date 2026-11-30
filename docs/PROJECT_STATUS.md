@@ -26,6 +26,11 @@ Each phone's private F7 bench record is now built by `tools/f7_bench_record.py`
 from the boards' saved dumps, with host tests on synthetic data
 ([progress entry](PROGRESS_LOG.md#ot-0312-f7-bench-record-tool)). Part of #116.
 
+A message can now be saved as Waiting when the saved board is off from the moment
+the app opens (I-141, found in the 2026-11-30 rerun); it is sent once at the next
+authenticated session. Host-tested, not yet rechecked on devices
+([progress entry](PROGRESS_LOG.md#ot-0343-save-a-message-while-the-saved-board-is-away)). Part of #116.
+
 ## App languages
 
 The app has a language framework (D-192): ten languages, a Language choice
