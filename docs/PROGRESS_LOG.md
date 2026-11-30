@@ -4,6 +4,16 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-11-30
 
+### OT-0312 F7 bench exchange fits the F5 status session limit
+
+The 2026-11-30 bench rerun showed both boards committing the new session and then
+failing the exchange (`exchange unavailable phase=2`): the 120 s boot arm from D-212 was
+passed to `F5StatusSession::start`, which accepts at most 60 s. The arm still covers the
+rekey; after a commit the exchange and the phone clearance run for at most 60 s
+(`kExchangeMaxMs`). `heltec_v4_bench_target_tests.py` gains a check that fails without
+the clamp; all 28 target groups pass. Bench-checked with a build of this branch: one
+text each way, each shown once, Delivered (#327).
+
 ### OT-0312 F7 bench record tool
 
 The F7 phone Link Test build talks to the Debug app only when each phone holds a
