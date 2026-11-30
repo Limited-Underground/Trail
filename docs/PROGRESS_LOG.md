@@ -39,7 +39,12 @@ Checks: `companion_group_owner_tests` gains a case that stops Create at every ca
 write (before and after commit) and after the roster is kept, and checks after a restart that
 the group is either absent or has Preferred (21 cases pass; the case also passes on the old
 code, since Create was already all-or-nothing). `heltec_v4_ble_stack_config_tests` pins 16,384
-and the new guard (fails on the old 8,192). __CHECKS__ Not yet checked on a board.
+and the new guard (fails on the old 8,192). Also run: `security_current_source_ci.py --part native` (75 suites, 695
+commands, 1,367 source pins, passed), `heltec_v4_bench_target_tests.py` (29 groups),
+`durable_group_roster_tests` (12 groups), `f5_pairing_nvs_tests.py` (40 groups) and
+`ble_startup_diagnostics_tests.py`. The groups image (Link Test off, ESP-IDF 6.0.2, offline,
+Build-Bench1 recipe) built from `15581c62` with 0 warnings: 722,288 bytes, app offset
+0x10000, main task 16,384 bytes. Not yet checked on a board.
 
 ### OT-0344 Reconnect to the saved board without a force-stop
 
