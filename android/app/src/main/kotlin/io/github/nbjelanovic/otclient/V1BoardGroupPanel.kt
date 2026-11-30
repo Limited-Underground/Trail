@@ -245,7 +245,7 @@ internal fun V1BoardGroupPanel(
         AlertDialog(
             onDismissRequest = { stopping = null },
             title = { Text("Stop trusting $name?") },
-            text = { Text("This device removes the group's pairings and rejects future roster updates for the group.") },
+            text = { V1DialogText("This device removes the group's pairings and rejects future roster updates for the group.") },
             confirmButton = {
                 TextButton(onClick = {
                     stopping = null
@@ -434,7 +434,8 @@ private fun locationLabel(rule: Int) = when (rule) {
 
 @Composable
 internal fun V1BoardGroupJoin(canChange: Boolean, onJoin: (ByteArray) -> Unit) {
-    var text by remember { mutableStateOf("") }
+    // D-219: a pasted one-time invite code survives a rotation in memory only.
+    var text by rememberAcrossRotation { "" }
     var reviewing by remember { mutableStateOf<Pair<ByteArray, CompanionGroupInvite>?>(null) }
     var invalid by remember { mutableStateOf(false) }
     val qr = V1InviteQrBinding.current
@@ -464,7 +465,7 @@ internal fun V1BoardGroupJoin(canChange: Boolean, onJoin: (ByteArray) -> Unit) {
             onDismissRequest = { reviewing = null },
             title = { Text("Join ${invite.label}?") },
             text = {
-                Text("Location sharing: ${locationLabel(invite.locationRule)}\n" +
+                V1DialogText("Location sharing: ${locationLabel(invite.locationRule)}\n" +
                     "Your device checks the administrator's signature before it accepts.")
             },
             confirmButton = {

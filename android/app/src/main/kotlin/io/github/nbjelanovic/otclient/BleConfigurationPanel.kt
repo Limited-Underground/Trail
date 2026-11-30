@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package io.github.nbjelanovic.otclient
 
 import androidx.compose.foundation.layout.*
@@ -146,7 +148,8 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                     }
                     val validPublic=V1PublicName.create(publicText)!=null && CompanionPublicProfileCodec.validName(publicText)
                     if(publicText.isNotEmpty() && !validPublic) Text("Use a shorter public name with letters, numbers and ordinary name punctuation.")
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    // D-219: the two buttons wrap onto two lines when large text leaves no room side by side.
+                    FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick={ submit(V1OnboardingCommand.ReadPublicProfile) },enabled=!state.busy) { Text("Check saved profile") }
                         Button(onClick={ submit(V1OnboardingCommand.WritePublicProfile(publicText,publicVisible)) },
                             enabled=!state.busy && validPublic && state.publicRevision!=null && state.publicRevision!=ULong.MAX_VALUE) { Text("Save profile") }

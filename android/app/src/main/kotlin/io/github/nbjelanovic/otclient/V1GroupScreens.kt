@@ -512,7 +512,13 @@ private fun V1GroupConfirmation(
     title: String, message: String, confirmLabel: String, enabled: Boolean,
     onDismiss: () -> Unit, onConfirm: () -> Unit,
 ) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = { Text(message) },
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = { V1DialogText(message) },
         confirmButton = { TextButton(onClick = onConfirm, enabled = enabled) { Text(confirmLabel) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+
+/** D-219: dialog text scrolls, so large text or a phone on its side never hides the dialog buttons. */
+@Composable
+internal fun V1DialogText(text: String) {
+    Column(Modifier.verticalScroll(rememberScrollState())) { Text(text) }
 }
