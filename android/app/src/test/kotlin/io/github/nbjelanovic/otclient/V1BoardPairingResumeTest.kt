@@ -51,7 +51,7 @@ class V1BoardPairingResumeTest {
         compose.onNodeWithText("Pairing incomplete.").assertIsDisplayed()
         assertTrue(sent.isEmpty())
         compose.onNodeWithText("Start pairing").performClick()
-        compose.onNodeWithText("Send to my board").performClick()
+        compose.onNodeWithText("Send to my device").performClick()
         assertEquals(listOf(CompanionActionRequest(
             CompanionActionKind.START_ENROLLMENT,
             enrollmentRole = CompanionEnrollmentRole.INITIATOR, pairingCode = 123456,
@@ -66,7 +66,7 @@ class V1BoardPairingResumeTest {
         compose.onNodeWithText("Join pairing").performClick()
         compose.onNodeWithText("6-digit pairing code").performTextInput("123456")
         assertTrue(sent.isEmpty())
-        compose.onNodeWithText("Send to my board").performClick()
+        compose.onNodeWithText("Send to my device").performClick()
         assertEquals(listOf(CompanionActionRequest(
             CompanionActionKind.START_ENROLLMENT,
             enrollmentRole = CompanionEnrollmentRole.RESPONDER, pairingCode = 123456,

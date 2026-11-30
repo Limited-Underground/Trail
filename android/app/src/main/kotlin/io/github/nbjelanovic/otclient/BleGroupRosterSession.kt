@@ -285,11 +285,11 @@ internal class BleGroupRosterSession(
         val message = when (val action = intent) {
             is V1BoardGroupAction.Create -> {
                 if (match == null || match.distrusted || match.locationRule != action.locationRule) return fail()
-                "Group created. Your board confirmed the signed roster."
+                "Group created. Your device confirmed it."
             }
             is V1BoardGroupAction.StopTrust -> {
                 if (match?.distrusted != true) return fail()
-                "Your board confirmed that it stopped trusting this group."
+                "Your device stopped trusting this group."
             }
             is V1BoardGroupAction.Invite -> {
                 if (match == null || match.distrusted || issued == null) return fail()
@@ -335,8 +335,8 @@ internal class BleGroupRosterSession(
             intent is V1BoardGroupAction.Create || intent is V1BoardGroupAction.StopTrust ->
                 "Couldn't confirm the group change. Refresh groups before trying again."
             status == CompanionGroupStatus.UNAVAILABLE ->
-                "Your board can't manage groups right now."
-            else -> "Couldn't read groups from your board. Try refreshing."
+                "Your device can't manage groups right now."
+            else -> "Couldn't read groups from your device. Try refreshing."
         }
         clearTransaction()
         confirmed = emptyList()

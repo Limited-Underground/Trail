@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 class V1TestLogActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureTrailFullscreen(this)
+        configureTrailWindow(this)
 
         setContent { TrailTheme { LogReview() } }
     }
@@ -43,7 +43,8 @@ class V1TestLogActivity : ComponentActivity() {
         }
         LaunchedEffect(runtime) { runtime.read { report = it } }
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+                .verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 TextButton(onClick = { finish() }) { Text("Back") }
                 Text("V1-Test connection log", style = MaterialTheme.typography.headlineSmall)

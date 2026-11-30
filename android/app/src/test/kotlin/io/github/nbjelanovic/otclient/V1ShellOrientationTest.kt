@@ -1,23 +1,25 @@
 package io.github.nbjelanovic.otclient
 
-import android.content.res.Configuration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
+/** D-219 G6: bar or rail follows the window width, never the orientation or the keyboard. */
 class V1ShellOrientationTest {
-    @Test fun portraitNavigationDoesNotDependOnKeyboardReducedHeight() {
-        // The old 411 x 250 usable content aspect would incorrectly select a rail.
-        assertEquals(V1AppNavigationLayout.PORTRAIT_BOTTOM_BAR,
-            v1NavigationForConfiguration(Configuration.ORIENTATION_PORTRAIT))
+    @Test fun phonesHeldUprightUseTheBottomBar() {
+        listOf(320, 360, 411, 599).forEach {
+            assertEquals(V1AppNavigationLayout.BOTTOM_BAR, v1NavigationForWidth(it), "width $it")
+        }
     }
 
-    @Test fun landscapeNavigationUsesRail() {
-        assertEquals(V1AppNavigationLayout.LANDSCAPE_NAVIGATION_RAIL,
-            v1NavigationForConfiguration(Configuration.ORIENTATION_LANDSCAPE))
+    @Test fun windowsFromSixHundredDpUseTheRail() {
+        // A phone on its side (about 640-915 dp), a foldable, a tablet.
+        listOf(600, 640, 891, 1280).forEach {
+            assertEquals(V1AppNavigationLayout.NAVIGATION_RAIL, v1NavigationForWidth(it), "width $it")
+        }
     }
 
-    @Test fun UndefinedOrientationHasStableBottomBarFallback() {
-        assertEquals(V1AppNavigationLayout.PORTRAIT_BOTTOM_BAR,
-            v1NavigationForConfiguration(Configuration.ORIENTATION_UNDEFINED))
+    @Test fun keyboardReducedHeightDoesNotMatter() {
+        // Only the width is an input: an upright 411 dp phone with the keyboard open keeps the bar.
+        assertEquals(V1AppNavigationLayout.BOTTOM_BAR, v1NavigationForWidth(411))
     }
 }
