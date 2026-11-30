@@ -15,11 +15,15 @@ import kotlin.test.assertTrue
 
 class V1SupportRegionProjectionTest {
     @Test
-    fun currentReadyPositiveReadbackUsesOnlyTheRepresentedCatalogRegion() {
+    fun currentReadyPositiveReadbackRepresentsEveryCatalogRegion() {
         assertEquals(V1RadioRegion.US915, project(configuration))
         assertEquals(V1RadioRegion.US915, project(configuration.copy(regionRevision = ULong.MAX_VALUE)))
-        RegionSelectionCatalog.entries.filter { it.code != "US915" }.forEach {
-            assertNull(project(configuration.copy(regionSelectionId = it.id)), it.code)
+        // D-220: all twelve catalog regions, each to the region with the same id and code.
+        assertEquals(RegionSelectionCatalog.entries.size, V1RadioRegion.entries.size)
+        RegionSelectionCatalog.entries.forEach {
+            val region = project(configuration.copy(regionSelectionId = it.id))
+            assertEquals(it.id, region?.catalogId, it.code)
+            assertEquals(it.code, region?.publicCode, it.code)
         }
         listOf(null, 0, -1, 13, 65535).forEach {
             assertNull(project(configuration.copy(regionSelectionId = it)))

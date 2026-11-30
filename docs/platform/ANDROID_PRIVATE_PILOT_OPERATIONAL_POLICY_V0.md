@@ -190,13 +190,14 @@ storage and deliberate support export beyond this historical policy's
 transient-state promise. This addendum records the implementation difference;
 it does not amend the frozen OTAR plan, its identifiers, or its release promises.
 
-- `v1-pending-setup` stores only the versioned, at-most-512-byte pending draft:
-  proposed device/public names, radio region and discovery choice. It is labeled
-  not applied to the device and carries no authorization or readback receipt.
+- `v1-pending-setup` (the "Prepare setup choices" draft) was removed on
+  2026-11-30 (OT-0348, D-221 Q-11). The app no longer reads or writes it; a draft
+  saved by an older version stays unused in app-private storage until the app's
+  data is cleared or the app is reinstalled.
 - `v1-local-templates` stores at most twelve user-authored quick-message
   templates, each bounded to 160 characters. These are local drafts, not received
   device messages or evidence that a message was sent or delivered.
-- Both stores use app-private preferences and remain excluded from backup and
+- The template store uses app-private preferences and remain excluded from backup and
   device transfer. The separately admitted short-lived factory-reset correlation
   receipt remains in its existing dedicated store; no owner binding, pairing
   secret, device address, raw telemetry or received-message store is added.

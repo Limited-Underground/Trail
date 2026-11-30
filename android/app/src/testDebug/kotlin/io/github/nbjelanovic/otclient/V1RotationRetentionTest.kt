@@ -92,10 +92,10 @@ class V1RotationRetentionTest {
         ui.onNodeWithText("Meet at the hut").performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun deviceSettingsStayOpenAfterRotation() {
+    @Test fun settingsStayOpenAfterRotation() {
         val restoration = restorable(app)
         tab("Device")
-        press("Device settings")
+        press("Settings")
         ui.onNodeWithText("Review factory reset").assertExists()
         restoration.emulateSavedInstanceStateRestore()
         settle()

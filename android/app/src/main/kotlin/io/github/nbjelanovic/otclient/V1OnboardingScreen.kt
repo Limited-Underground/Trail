@@ -188,8 +188,8 @@ private fun V1OnboardingFields(
                 state.availableRegions.forEach { region ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f)) {
-                            Text(region.publicCode, style = MaterialTheme.typography.titleMedium)
-                            Text(when (region) { V1RadioRegion.US915 -> "United States · 915 MHz" })
+                            Text(region.plainName, style = MaterialTheme.typography.titleMedium)
+                            Text(region.publicCode)
                         }
                         RadioButton(selected = selectedCode == region.publicCode,
                             onClick = { selectedCode = region.publicCode }, enabled = !state.isBusy)

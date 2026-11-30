@@ -4,6 +4,49 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-11-30
 
+### OT-0349 Device tab, Settings, setup steps, regions and Help & support (I-144 task 2)
+
+Task 2 of the approved MeshTrail V1 app description (`Portfolio/requirements/MESHTRAIL-V1-APP.md`,
+Appendix D; decisions D-220 and D-221).
+
+- Device tab (Q-11): the connected device, a short status (radio, GPS when the device has one,
+  battery, last heard), **Settings**, **Help & support** and **Disconnect**. Removed from it: the
+  quick-status buttons (Messages has them), the board's Share/Stop location buttons (V1 uses the
+  phone's GPS, D-155), "Last device result", "Edit saved name or region" and "Prepare setup
+  choices". Group locations move to the Group tab until task 4 redesigns them. Pair two devices stays
+  until direct chats work (Q-6).
+- Settings (Q-11): one page with *This device* (your name, name people nearby see and visibility,
+  radio region, device clock, erase) and *This app* (language, build label). It opens from the
+  Device tab and from the first-run page, works without a device for the app part, and stays open
+  across rotation. The old session-bound Device settings view is gone.
+- Setup (Q-5): every step shows "Step n of 5" and one main button. The app reads the device's
+  saved name, region and profile by itself ("Try again" only if the device did not answer); no
+  "Check saved" buttons in setup. Step 3 asks for one name; step 5 reuses it for people nearby and
+  asks only about visibility.
+- Regions (D-220): all twelve catalog regions with plain names (for example "Europe · 868 MHz
+  (EU868)") in setup and Settings, and in the support report. A region without a radio profile in
+  this firmware (all but US915, D-135) says the device stays silent until an update adds it.
+- Help & support (Q-9, requirement 9): short help (pairing, the top strip, lost or replaced
+  phone), app and device versions, the last connection support code, and one **Send a problem
+  report** that opens an email to the Limited Underground support address (D-220) with the support report and the
+  operation log as .txt files; **Save to file** writes both into one .txt for cloud upload. The
+  support cache now counts both files against its eight-file limit.
+- Removed the phone-local `v1-pending-setup` draft store with "Prepare setup choices"; the release
+  admission check now admits one store fewer, and the private-pilot policy records it. Erase
+  wording no longer mentions offline maps.
+
+Checks (offline, Windows): `:app:testDebugUnitTest` 908 tests, 0 failures (902 before; the
+removed setup-draft tests went with the feature). New `V1DeviceTabAndSettingsUiTest`: the Device
+tab shows status only, group locations on the Group tab, Settings with both parts (also without a
+device and from the first-run page), erase reviewed from Settings, setup steps 3 to 5 (automatic
+read, one button, all twelve regions, one name reused), Help & support content and the report
+flow. `V1SupportShareFailureTest` checks the problem report intent (to the support address, two
+files, read-only grant) and `V1SupportShareRetentionTest` the two-file cache limit. Tests that
+pinned the old Device settings route, "App settings" on the Device tab and the old region copy were
+updated. `:app:lintDebug` and `:app:lintRelease`: no findings; `:app:compileV1TestKotlin` built;
+`tests/host/android_release_admission_tests.py` passed (23 groups). Local pictures drawn with
+Robolectric for the owner, not committed. Not yet checked on the phones or an emulator.
+
 ### OT-0348 Keep received texts after the link drops
 
 Bench rerun 2 (2026-11-30, step 3d, I-148): "Late 8" reached board B and the S24 while

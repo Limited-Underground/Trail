@@ -79,7 +79,7 @@ class BleConfigurationSessionTest {
 
         assertTrue(f.session.readRegion())
         f.session.lost(f.sent.last().exchangeId)
-        assertEquals("Couldn't confirm the radio region.\nCheck the saved region before trying again.", f.session.state.notice)
+        assertEquals("Couldn't confirm the radio region.\nTry again.", f.session.state.notice)
     }
 
     @Test fun regionUncertaintyLossAndReconnectNeverInventConfirmation() {

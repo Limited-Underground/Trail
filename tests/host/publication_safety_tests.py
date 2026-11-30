@@ -26,6 +26,14 @@ def main() -> int:
     scanner = load_scanner()
     assert not scanner.scan_text("safe.txt", "owner@users.noreply.github.com")
     assert not scanner.scan_text("safe.txt", "security@example.com")
+    # D-220: the approved support address only in the one app file that sends reports.
+    contact = "admin" + "@" + "limitedunderground.com"
+    contact_path = "android/app/src/main/kotlin/io/github/nbjelanovic/otclient/V1SupportScreen.kt"
+    assert not scanner.scan_text(contact_path, contact)
+    assert not scanner.scan_text(contact_path, contact.upper())
+    assert scanner.scan_text("docs/PROGRESS_LOG.md", contact)
+    assert scanner.scan_text(contact_path + ".copy", contact)
+    assert scanner.scan_text(contact_path, "other" + "@" + "limitedunderground.com")
     assert not scanner.scan_text("safe.txt", "ordinary protocol token and private-key policy words")
     upstream_path = scanner.IMMUTABLE_UPSTREAM_ATTRIBUTION_PREFIX + "AUTHORS.md"
     assert not scanner.scan_text(upstream_path, "dlbeer" + "@gmail.com")

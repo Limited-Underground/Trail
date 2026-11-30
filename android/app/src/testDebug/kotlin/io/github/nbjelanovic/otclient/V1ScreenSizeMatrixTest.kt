@@ -84,8 +84,8 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
         tab("Device")
         checkActions("Device")
         if (press("Help & support")) checkActions("Help & support")
-        if (press("Back to Device") && press("Device settings")) {
-            checkActions("Device settings")
+        if (press("Back to device") && press("Settings")) {
+            checkActions("Settings")
             if (press("Review factory reset")) checkActions("Erase confirmation")
         }
         assertNoProblems()

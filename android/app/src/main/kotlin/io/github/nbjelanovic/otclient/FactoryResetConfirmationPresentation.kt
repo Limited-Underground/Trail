@@ -2,7 +2,7 @@ package io.github.nbjelanovic.otclient
 
 internal const val APP_FACTORY_RESET_CONFIRMATION_PUBLIC_TEXT =
     "This erases the device's phone pairing, name, settings, groups, and messages.\n" +
-        "Saved locations and offline maps are also erased.\n" +
+        "Saved locations are also erased.\n" +
         "Your phone and other devices keep their data.\n" +
         "The device software and factory data stay.\n" +
         "You can't undo this."

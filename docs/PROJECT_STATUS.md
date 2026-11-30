@@ -57,6 +57,12 @@ column, uses drawn tab icons, lets the screen time out except during pairing and
 checks, says "device" instead of "board" and gives the app the Linked Route icon. Host-tested,
 not yet on the phones ([progress entry](PROGRESS_LOG.md#ot-0347-app-frame-and-look-i-144-task-1)). Part of #95.
 
+Task 2 makes the Device tab a short status page, puts every setting on one Settings page,
+gives each setup step a number and one main button with one name for the person, offers all
+twelve radio regions with plain names (only US915 has a radio profile yet), and turns Help &
+support into short help plus one problem report emailed to the Limited Underground support address (D-220) with the
+operation log. Host-tested, not yet on the phones
+([progress entry](PROGRESS_LOG.md#ot-0349-device-tab-settings-setup-steps-regions-and-help--support-i-144-task-2)). Part of #95 and #103.
 A received text no longer vanishes when the link drops (I-148, found in bench rerun 2).
 Messages keeps received and sent texts in one saved list, in order, after a disconnect and
 after an app restart (newest 20 each way); a re-delivered text is shown once. Host-tested,

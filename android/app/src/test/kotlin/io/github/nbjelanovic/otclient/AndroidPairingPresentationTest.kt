@@ -68,23 +68,23 @@ class AndroidPairingPresentationTest {
     }
 
     @Test
-    fun factoryResetEntryIsCapabilityGatedBehindTheFullScreenDeviceSettingsRoute() {
+    fun factoryResetEntryIsCapabilityGatedInsideTheSettingsPage() {
         val source = projectFile("src/main/kotlin/io/github/nbjelanovic/otclient/MainActivity.kt").readText()
         val readyStart = source.indexOf("private fun BluetoothReadyPanel(")
-        val settingsStart = source.indexOf("private fun DeviceSettingsScreen(")
+        val settingsStart = source.indexOf("private fun SettingsScreen(")
         val confirmationStart = source.indexOf("private fun FactoryResetConfirmationScreen(")
         assertTrue(readyStart >= 0 && settingsStart > readyStart && confirmationStart > settingsStart)
 
         val readyPanel = source.substring(readyStart, settingsStart)
         val settingsScreen = source.substring(settingsStart, confirmationStart)
-        assertTrue(readyPanel.contains("Text(\"Device settings\")"))
+        // D-221 Q-11: erase lives in the one Settings page, never on the Device tab itself.
         assertFalse(readyPanel.contains("requestFactoryResetConfirmation"))
         assertTrue(settingsScreen.contains("COMPANION_FACTORY_RESET_CAPABILITY"))
         assertTrue(settingsScreen.contains("requestFactoryResetConfirmation"))
-        // D-219: still its own full-screen route, outside the Device tab scroll, but it scrolls
-        // itself so no button is cut off on a sideways phone or with large text.
-        assertTrue(settingsScreen.contains("ScrollingActionScreen("))
-        assertFalse(settingsScreen.contains("verticalScroll"))
+        // D-219: the Settings page scrolls, so no button is cut off on a sideways phone or with large text.
+        assertTrue(settingsScreen.contains("verticalScroll"))
+        val confirmation = source.substring(confirmationStart, source.indexOf("private fun ScrollingActionScreen("))
+        assertTrue(confirmation.contains("ScrollingActionScreen("))
         val helperStart = source.indexOf("private fun ScrollingActionScreen(")
         assertTrue(helperStart > confirmationStart)
         val helper = source.substring(helperStart, source.indexOf("BleRuntimeState.isFactoryResetResolutionState", helperStart))

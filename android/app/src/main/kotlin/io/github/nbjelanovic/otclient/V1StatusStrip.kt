@@ -126,3 +126,45 @@ internal fun V1StatusStrip(
     }
     }
 }
+
+/** The connected device at a glance (D-221 Q-11): radio, GPS when it has one, battery, last heard. */
+@Composable
+internal fun DeviceStatusSummary(session: BleActiveSession) {
+    // A clock tick only: the age is recomputed from the latest reading on every tick.
+    val now by produceState(initialValue = android.os.SystemClock.elapsedRealtime()) {
+        while (true) {
+            value = android.os.SystemClock.elapsedRealtime()
+            delay(1_000)
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text("Device status", style = MaterialTheme.typography.titleMedium)
+        deviceStatusLines(session, now).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
+internal fun deviceStatusLines(session: BleActiveSession, nowMillis: Long): List<String> {
+    val strip = V1DeviceStatusStripProjector.from(
+        TrailAppUiState.BluetoothDevice(
+            BleRuntimeState.Ready(session), NearbyDevicesPermissionState.GRANTED, false, false,
+            DeviceAuthorizationUiState.None,
+        ),
+    )
+    val snapshot = session.snapshot
+    return buildList {
+        add("Radio: " + when (snapshot.radio) {
+            io.github.nbjelanovic.otprotocol.CompanionRadioState.UNAVAILABLE -> "not reported"
+            else -> snapshot.radio.publicLabel()
+        })
+        if (strip.gps != V1DeviceGpsStatus.UNAVAILABLE) add("GPS: ${snapshot.gnss.publicLabel()}")
+        add("Battery: " + (strip.batteryPercent?.let { "$it%" } ?: "not reported") +
+            if (strip.externalPower == true) " · on external power" else "")
+        add("Last heard: " + (session.statusReadAtMillis?.let { lastHeardLabel(nowMillis - it) } ?: "not yet"))
+    }
+}
+
+internal fun lastHeardLabel(ageMillis: Long): String = when {
+    ageMillis < 60_000 -> "just now"
+    ageMillis < 120_000 -> "1 minute ago"
+    else -> "${ageMillis / 60_000} minutes ago"
+}

@@ -21,7 +21,9 @@ internal object V1SupportShareRetentionPolicy {
     fun plan(
         entries: List<V1SupportCachedReport>,
         nowEpochMillis: Long,
+        newFiles: Int = 1,
     ): V1SupportShareRetentionPlan {
+        if (newFiles !in 1..V1_SUPPORT_SHARED_REPORT_MAX_FILES) return V1SupportShareRetentionPlan.UnsafeDirectoryEntry
         if (nowEpochMillis < 0) return V1SupportShareRetentionPlan.UnsafeDirectoryEntry
         val expired = mutableSetOf<String>()
         var recentCount = 0
@@ -40,7 +42,7 @@ internal object V1SupportShareRetentionPolicy {
                 recentCount += 1
             }
         }
-        return if (recentCount >= V1_SUPPORT_SHARED_REPORT_MAX_FILES) {
+        return if (recentCount + newFiles > V1_SUPPORT_SHARED_REPORT_MAX_FILES) {
             V1SupportShareRetentionPlan.CapacityReached(expired)
         } else {
             V1SupportShareRetentionPlan.Accepted(expired)
