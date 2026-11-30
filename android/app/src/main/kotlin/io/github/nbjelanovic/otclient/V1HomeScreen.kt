@@ -269,8 +269,12 @@ internal fun V1MessagesScreen(connectionStatus: String, onConnect: () -> Unit,
                 enabled = textMessages.recipient != null && V1TextComposer.refusal(messageDraft) == null,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Send text") }
         }
-        textMessages.received?.let { Text("Received text: " + it) }
-        textMessages.queued.forEach { message ->
+        // I-148: the saved conversation, both ways, oldest first; it stays after the link drops.
+        val conversation = textMessages.history.ifEmpty {
+            textMessages.queued.map { V1ConversationText(it.text, it.status, incoming = false) }
+        }
+        if (conversation.none { it.incoming }) textMessages.received?.let { Text("Received text: " + it) }
+        conversation.forEach { message ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
                     Text(message.text)

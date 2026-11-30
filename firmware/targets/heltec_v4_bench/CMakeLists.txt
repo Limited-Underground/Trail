@@ -140,6 +140,13 @@ if(NOT CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE MATCHES "^[0-9]+$" OR
     message(FATAL_ERROR "OpenTrail BLE host task requires at least 8192 stack bytes")
 endif()
 # End OT0101e host-stack admission.
+# I-149: every build runs the group commands on the main task; 8192 bytes overflowed on
+# group Create (bench 2026-11-30). Keep at least 16384 bytes.
+if(NOT CONFIG_ESP_MAIN_TASK_STACK_SIZE MATCHES "^[0-9]+$" OR
+   CONFIG_ESP_MAIN_TASK_STACK_SIZE LESS 16384)
+    message(FATAL_ERROR "Group commands require at least 16384 main task stack bytes; "
+        "build with a fresh sdkconfig (-DSDKCONFIG=<build dir>/sdkconfig)")
+endif()
 # I-051: board pairing (link-test builds) needs the 24576-byte main task stack.
 if(OPENTRAIL_LORA_LINK_TEST AND
    (NOT CONFIG_ESP_MAIN_TASK_STACK_SIZE MATCHES "^[0-9]+$" OR

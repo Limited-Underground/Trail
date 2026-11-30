@@ -1489,20 +1489,26 @@ class BleCompanionRuntime(
         val received = textConversation.received.takeIf { liveRecipient != null }
         val outbox = textOutbox
         if (outbox != null) {
+            val queued = outbox.entries.map { entry ->
+                entry.id to V1QueuedText(entry.text, when (entry.state) {
+                    V1TextOutboxPhase.WAITING -> "Waiting"
+                    V1TextOutboxPhase.IN_FLIGHT -> if (outboxAttemptId == entry.id &&
+                        textConversation.phase == BlePacketDeliveryPhase.TRANSMISSION_COMPLETED) "Sent" else "Waiting"
+                    V1TextOutboxPhase.SENT -> "Delivered"
+                    V1TextOutboxPhase.FAILED -> "Failed"
+                    V1TextOutboxPhase.UNCONFIRMED -> "Delivery unconfirmed"
+                })
+            }
+            // I-148: saved received texts stay shown without a live link; unsaved ones only while connected.
+            val saved = outbox.received.takeUnless { outbox.unavailable }.orEmpty()
+            val history = (queued.map { (id, sent) -> id to V1ConversationText(sent.text, sent.status, incoming = false) } +
+                saved.map { it.id to V1ConversationText(it.text, "Received", incoming = true) }).sortedBy { it.first }
             return V1TextState(
                 recipient = outbox.recipient,
-                received = received,
-                queued = outbox.entries.map { entry ->
-                    V1QueuedText(entry.text, when (entry.state) {
-                        V1TextOutboxPhase.WAITING -> "Waiting"
-                        V1TextOutboxPhase.IN_FLIGHT -> if (outboxAttemptId == entry.id &&
-                            textConversation.phase == BlePacketDeliveryPhase.TRANSMISSION_COMPLETED) "Sent" else "Waiting"
-                        V1TextOutboxPhase.SENT -> "Delivered"
-                        V1TextOutboxPhase.FAILED -> "Failed"
-                        V1TextOutboxPhase.UNCONFIRMED -> "Delivery unconfirmed"
-                    })
-                },
+                received = saved.lastOrNull()?.text ?: received,
+                queued = queued.map { it.second },
                 queueUnavailable = outbox.unavailable,
+                history = history.map { it.second },
             )
         }
         return V1TextState(liveRecipient, received, textConversation.phase,
@@ -1586,6 +1592,9 @@ class BleCompanionRuntime(
         }
         if (event) packetEventCursor = record.exchange
         if (receipt > packetReceiptFloor) packetReceiptFloor = receipt
+        if (record is CompanionTextReceived) {
+            textOutbox?.receive(textOutboxRecipient(binding), record.messageId, record.counter, record.text)
+        }
         if (!textConversation.busy) {
             textTimeout?.close()
             textTimeout = null

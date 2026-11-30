@@ -355,6 +355,59 @@ void catalog_commit_interruption_requires_reconciliation() {
     }
 }
 
+// I-149: a create stopped at any storage step (crash or power loss) leaves either
+// no group or the group with exactly the requested location rule. The rule is part
+// of the signed roster record, which is written in one step.
+void interrupted_create_keeps_requested_location_rule() {
+    struct Point {
+        bool catalog;
+        std::size_t at;
+    };
+    const Point points[] = {{true, 1}, {false, 1}, {true, 2}};
+    for (const auto point : points) {
+        for (const auto cut : {MemoryStore::Cut::before_commit, MemoryStore::Cut::after_commit}) {
+            Fixture f;
+            auto& store = point.catalog ? f.catalog : f.rosters;
+            store.cut_at = point.at;
+            store.cut = cut;
+            const auto created = f.execute(f.owner,
+                {Operation::create, static_cast<std::uint8_t>(roster::LocationRule::preferred)});
+            CHECK(created.status == Status::uncertain && created.scope == GroupConfigurationScope{});
+            f.rosters.reboot();
+            f.catalog.reboot();
+
+            ConfigurationGroupOwner reopened{f.authority, f.rosters, f.catalog, f.crypto, f.platform};
+            const auto first = f.execute(reopened, read_roster(0));
+            if (first.status == Status::missing) {
+                CHECK(f.rosters.records.empty());
+                continue;
+            }
+            CHECK(first.status == Status::ok && first.scope.group_id == 11);
+            const auto bytes = reassemble(f, reopened, 0, first.scope, ReadState::active);
+            roster::Roster decoded{};
+            CHECK(roster::decode(bytes.data(), bytes.size(), decoded) == roster::FormatError::none);
+            CHECK(decoded.location_rule == roster::LocationRule::preferred);
+            CHECK(roster::verify_signature(decoded, f.platform.signer.public_key(), f.crypto));
+        }
+    }
+    // A crash right after the roster record is kept, before any reply: the
+    // group comes back after restart with the requested rule.
+    Fixture f;
+    bool kept = false;
+    f.rosters.on_commit = [&] { kept = true; };
+    CHECK(f.execute(f.owner, {Operation::create, static_cast<std::uint8_t>(roster::LocationRule::preferred)})
+              .status == Status::ok && kept);
+    f.rosters.reboot();
+    f.catalog.reboot();
+    ConfigurationGroupOwner reopened{f.authority, f.rosters, f.catalog, f.crypto, f.platform};
+    const auto first = f.execute(reopened, read_roster(0));
+    CHECK(first.status == Status::ok);
+    const auto bytes = reassemble(f, reopened, 0, first.scope, ReadState::active);
+    roster::Roster decoded{};
+    CHECK(roster::decode(bytes.data(), bytes.size(), decoded) == roster::FormatError::none);
+    CHECK(decoded.location_rule == roster::LocationRule::preferred);
+}
+
 void uncertain_stop_trust_recovers_distrusted_state() {
     Fixture f;
     const auto first = f.create(f.owner);
@@ -1068,6 +1121,7 @@ int main() {
     distrust_rejects_old_scope_and_keeps_other_group();
     roster_commit_interruption_requires_readback();
     catalog_commit_interruption_requires_reconciliation();
+    interrupted_create_keeps_requested_location_rule();
     uncertain_stop_trust_recovers_distrusted_state();
     disconnect_before_mutation_refuses();
     deadline_expiry_before_roster_write_refuses();
@@ -1083,5 +1137,5 @@ int main() {
     stop_trust_wipes_group_pair_keys();
     committed_join_member_is_recovered();
     join_progress_reports_the_board_step();
-    std::cout << "PASS: 20 concrete companion group owner cases\n";
+    std::cout << "PASS: 21 concrete companion group owner cases\n";
 }

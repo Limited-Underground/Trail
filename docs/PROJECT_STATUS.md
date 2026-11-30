@@ -38,6 +38,12 @@ on; failures that need the person are still shown and not retried. Host-tested, 
 checked on the phones
 ([progress entry](PROGRESS_LOG.md#ot-0344-reconnect-to-the-saved-board-without-a-force-stop)). Part of #116.
 
+The groups test build no longer overflows the main-task stack on group Create (I-149, found
+in the 2026-11-30 rerun): its main task gets 16,384 bytes instead of 8,192, two large storage
+buffers leave the stack, and each phone command logs the remaining stack. Host-tested and
+built, not yet checked on a board
+([progress entry](PROGRESS_LOG.md#ot-0346-group-create-stack-overflow-on-the-groups-build-i-149)). Part of #116.
+
 The first app layout change from the layout research (D-219, gaps G1-G3) makes Device
 settings and the Erase confirmation scroll, so no button is cut off on a sideways phone or with
 large text, and keeps the message being written, the Device settings view and pairing or invite
@@ -56,7 +62,12 @@ gives each setup step a number and one main button with one name for the person,
 twelve radio regions with plain names (only US915 has a radio profile yet), and turns Help &
 support into short help plus one problem report emailed to admin@limitedunderground.com with the
 operation log. Host-tested, not yet on the phones
-([progress entry](PROGRESS_LOG.md#ot-0348-device-tab-settings-setup-steps-regions-and-help--support-i-144-task-2)). Part of #95 and #103.
+([progress entry](PROGRESS_LOG.md#ot-0349-device-tab-settings-setup-steps-regions-and-help--support-i-144-task-2)). Part of #95 and #103.
+A received text no longer vanishes when the link drops (I-148, found in bench rerun 2).
+Messages keeps received and sent texts in one saved list, in order, after a disconnect and
+after an app restart (newest 20 each way); a re-delivered text is shown once. Host-tested,
+not yet checked on the phones
+([progress entry](PROGRESS_LOG.md#ot-0348-keep-received-texts-after-the-link-drops)). Part of #116.
 
 ## App languages
 
