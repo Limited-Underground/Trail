@@ -16,6 +16,12 @@ board with a 5 s scan instead of 30 s, and the F7 bench build gives the phone up
 90 s to send inside a 120 s board window (D-212); after a session commits the exchange runs at most 60 s, the F5 status session's own limit (#327, found in the 2026-11-30 rerun). Not yet rechecked on the boards and
 phones ([progress entry](PROGRESS_LOG.md#ot-0312-bench-session-1-fixes-send-text-saved-board-reconnect-f7-bench-timing)). Part of #116.
 
+The 2026-11-30 rerun found that a board starting first went quiet after two
+rekey offers (I-140) and that a reopened app could not reattach in the same board
+session (I-142). A START now repeats, bounded, while the attempt is open, and a
+reopened app gets a fresh proof for its new link. Host-tested, not yet on the boards
+([progress entry](PROGRESS_LOG.md#ot-0312-f5-start-repeats-and-app-reopen-in-the-f7-bench-build)). Part of #116.
+
 Each phone's private F7 bench record is now built by `tools/f7_bench_record.py`
 from the boards' saved dumps, with host tests on synthetic data
 ([progress entry](PROGRESS_LOG.md#ot-0312-f7-bench-record-tool)). Part of #116.

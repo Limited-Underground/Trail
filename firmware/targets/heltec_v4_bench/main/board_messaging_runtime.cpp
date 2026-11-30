@@ -68,6 +68,14 @@ constexpr std::uint64_t kArmMs=120000, kRetryMs=1000;
 // F5StatusSession::start accepts at most 60 s (f5_status_session.hpp). The boot arm covers the
 // rekey; once a session commits, the exchange (and the phone clearance) runs at most this long.
 constexpr std::uint64_t kExchangeMaxMs=60000;
+// I-140 (bench 2026-11-30): a board that starts while its peer is off or
+// transmitting must not go quiet after two offers. A START (kind 1) is sent
+// twice 1 s apart, then again every 4-5 s (random spread, so two boards that
+// collide do not stay in step) while the rekey attempt keeps it eligible.
+// The rekey owner already answers an identical repeated START exactly once.
+// Later handshake frames keep the original two sends.
+constexpr unsigned kQuickOffers=2, kMaxStartOffers=12;
+constexpr std::uint64_t kReofferMs=4000, kReofferSpreadMs=1000;
 bool same(const security_evaluation::F5RekeySession::Frame& a,
           const security_evaluation::F5RekeySession::Frame& b) {
     return a.size && a.size==b.size && std::memcmp(a.bytes.data(),b.bytes.data(),a.size)==0;
@@ -216,6 +224,11 @@ bool BoardMessagingRuntime::queued_launch_allowed(std::uint64_t now_ms) {
     if(rekey_ && rekey_->failed()) { fail();return false; }
     const auto fresh=clock(this);
     return valid && fresh<=queued_latest_ms_ && base_permitted(fresh);
+}
+std::uint64_t BoardMessagingRuntime::offer_spread() {
+    std::array<std::uint8_t,2> bytes{};
+    if(!random_.fill(bytes.data(),bytes.size()).ok())return kReofferSpreadMs/2;
+    return ((std::uint64_t{bytes[0]}<<8)|bytes[1])%(kReofferSpreadMs+1);
 }
 void BoardMessagingRuntime::offer(const Rekey::Frame& frame) {
     if(!frame.size || same(frame,pending_))return;
@@ -463,10 +476,13 @@ void BoardMessagingRuntime::service(std::uint64_t now_ms,bool radio_permitted) {
     }
     if(!start_packets())return fail();
     const auto fresh=clock(this);
-    if(pending_.size && accepted_offers_<2 && fresh>=next_offer_ms_ &&
+    const bool start_offer=pending_.size>5 && pending_.bytes[5]==1;
+    const unsigned offer_limit=start_offer?kMaxStartOffers:kQuickOffers;
+    if(pending_.size && accepted_offers_<offer_limit && fresh>=next_offer_ms_ &&
        (!phase_completed_ || fresh>=phase_completed_ms_+kRetryMs)) {
         if(send({pending_.bytes.data(),pending_.size},fresh,false,true).accepted()) {
-            ++accepted_offers_;next_offer_ms_=fresh+kRetryMs;
+            ++accepted_offers_;
+            next_offer_ms_=fresh+(accepted_offers_<kQuickOffers?kRetryMs:kReofferMs+offer_spread());
         }
     }
     if(!packets_)return;
