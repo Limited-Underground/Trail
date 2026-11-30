@@ -2,7 +2,6 @@ package io.github.nbjelanovic.otclient
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -10,12 +9,6 @@ class V1AppNavigationTest {
     @Test
     fun messagesIsTheDefaultDestination() {
         assertEquals(V1AppDestination.MESSAGES, V1AppNavigationState.empty().selectedDestination)
-    }
-
-    @Test
-    fun portraitUsesBottomBarAndLandscapeUsesNavigationRail() {
-        assertEquals(V1AppNavigationLayout.PORTRAIT_BOTTOM_BAR, V1AppLayoutPolicy.navigationFor(V1Viewport(412, 915)))
-        assertEquals(V1AppNavigationLayout.LANDSCAPE_NAVIGATION_RAIL, V1AppLayoutPolicy.navigationFor(V1Viewport(915, 412)))
     }
 
     @Test
@@ -29,8 +22,7 @@ class V1AppNavigationTest {
     }
 
     @Test
-    fun invalidViewportAndUnsafeOrOversizeDraftFailClosed() {
-        assertFailsWith<IllegalArgumentException> { V1Viewport(0, 100) }
+    fun unsafeOrOversizeDraftFailsClosed() {
         val route = groupRoute(3)
         assertNull(V1AppNavigationState.empty().updateDraft(route, "bad\u0000draft"))
         assertNull(V1AppNavigationState.empty().updateDraft(route, "x".repeat(V1_NAVIGATION_DRAFT_MAX_CHARS + 1)))

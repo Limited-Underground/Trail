@@ -1903,7 +1903,7 @@ class BleCompanionRuntimeTest {
         ))
         val local = assertIs<BoardPairingState.Result>(f.pairingState())
         assertFalse(local.historical)
-        assertEquals("Paired with board 000A", boardPairingResultText(local.result).first)
+        assertEquals("Paired with device 000A", boardPairingResultText(local.result).first)
         assertEquals(before, f.readySession().snapshot)
         val localWrites = f.gatt.commands.size
         f.scheduler.advanceBy(PAIRING_STATUS_REFRESH_INTERVAL_MILLIS - 1)
@@ -1912,7 +1912,7 @@ class BleCompanionRuntimeTest {
         assertEquals(localWrites + 1, f.gatt.commands.size)
         assertContentEquals(CompanionSemanticCodec.encodePairingSnapshotRequest(), f.last().payload)
         f.pairingStatus(local.result.copy(state = CompanionPairingState.PAIRED_BOTH, revision = 3))
-        assertEquals("Both boards paired", boardPairingResultText(
+        assertEquals("Both devices paired", boardPairingResultText(
             assertIs<BoardPairingState.Result>(f.pairingState()).result).first)
         val bothWrites = f.gatt.commands.size
         f.scheduler.advanceBy(PAIRING_STATUS_REFRESH_INTERVAL_MILLIS)

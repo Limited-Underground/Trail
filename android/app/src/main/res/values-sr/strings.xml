@@ -10,9 +10,6 @@
     <string name="settings_language_choose">Изаберите језик апликације</string>
     <string name="action_cancel">Откажи</string>
     <string name="nav_messages">Поруке</string>
-    <string name="nav_messages_short">П</string>
     <string name="nav_group">Група</string>
-    <string name="nav_group_short">Г</string>
     <string name="nav_device">Уређај</string>
-    <string name="nav_device_short">У</string>
 </resources>

@@ -4,6 +4,46 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-11-30
 
+### OT-0347 App frame and look (I-144 task 1)
+
+The owner approved the MeshTrail V1 app description (`Portfolio/requirements/MESHTRAIL-V1-APP.md`,
+decisions D-219 to D-221) and asked for its task 1 once the layout fixes (OT-0345) landed.
+
+- Bars (D-219 O5, G8): the app no longer hides Android's status and navigation bars. It draws
+  edge to edge and the whole app keeps clear of the bars, a camera cut-out and the keyboard
+  (`WindowInsets.safeDrawing`). Back and Home are always reachable with 3-button navigation.
+  The MeshTrail strip drops its own clock, which Android's bar now shows.
+- Navigation and width (G6): bottom bar under 600 dp wide, side rail from 600 dp, by window
+  width rather than orientation, so the keyboard never switches it. Content is one centred
+  column of at most 600 dp (also Device settings and the Erase confirmation). The unused
+  width-over-height rule (`V1AppLayoutPolicy`) is removed.
+- Tab icons (G10): drawn speech-bubble, two-people and device icons replace the letters
+  M, G, D; the label names each tab for screen readers. The three `nav_*_short` strings are
+  removed from all eleven language files.
+- Status strip (G11, Q-9, Q-12): icons that are off use 70% of the muted colour (about 6:1
+  against the background instead of about 3:1). The "Board snapshot collected" line is gone;
+  "Device status updated ... ago" shows only after two 30 s refreshes were missed. A device
+  that reports no GPS (`UNAVAILABLE`) shows no GPS icon.
+- Screen on (Q-13): the activity no longer sets `FLAG_KEEP_SCREEN_ON`. The screen stays on only
+  while the phone is being approved, while two devices pair and during a group invite or join
+  check (`V1KeepScreenOnWhile`, the view's `keepScreenOn`, counted per view, no wake lock).
+- Wording (Q-9): "device" instead of "board" in pairing, group and erase texts; no roster
+  version on group cards; no support codes on the connection cards (the operation log still
+  records each diagnostic); the device status run-on line is one item per line.
+- Icon (Q-10): an adaptive launcher icon with the Linked Route symbol (D-092 artwork colours
+  `#071711`, `#F2F2EE`, `#46EDAE`) inside the safe zone, a one-colour layer for Android 13 themed
+  icons, and a white status-bar icon for the background-connection notification. It replaces
+  the old "U" square (D-182). The owner sees the icon before merge.
+
+Checks (offline, Windows): `:app:testDebugUnitTest` 902 tests, 0 failures (898 before; new
+`V1AppFrameUiTest` checks tab names without letter icons, the bar on an upright phone, the rail
+from 600 dp, one 600 dp centred column at 1000 dp and the screen kept on only while the phone is
+approved; the shell, strip-age, wording, roster, support-code, settings-scroll and screen-on
+policy tests were updated to the new behaviour). `:app:lintDebug` and `:app:lintRelease` passed
+with no findings and `:app:compileV1TestKotlin` built (its connection-log screen also shows the
+bars now). Protocol code is unchanged. Local pictures of the icon and frame were drawn with
+Robolectric for the owner and not committed. Not yet checked on the phones or an emulator.
+
 ### OT-0346 Group Create stack overflow on the groups build (I-149)
 
 Bench rerun 2 (2026-11-30, main `de24856b`): on the groups test image (profile 5, Link Test

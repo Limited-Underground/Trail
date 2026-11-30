@@ -2,23 +2,7 @@ package io.github.nbjelanovic.otclient
 
 enum class V1AppDestination { MESSAGES, GROUP, DEVICE }
 
-enum class V1AppNavigationLayout { PORTRAIT_BOTTOM_BAR, LANDSCAPE_NAVIGATION_RAIL }
-
-data class V1Viewport(val widthDp: Int, val heightDp: Int) {
-    init {
-        require(widthDp > 0)
-        require(heightDp > 0)
-    }
-}
-
-object V1AppLayoutPolicy {
-    fun navigationFor(viewport: V1Viewport): V1AppNavigationLayout =
-        if (viewport.widthDp > viewport.heightDp) {
-            V1AppNavigationLayout.LANDSCAPE_NAVIGATION_RAIL
-        } else {
-            V1AppNavigationLayout.PORTRAIT_BOTTOM_BAR
-        }
-}
+enum class V1AppNavigationLayout { BOTTOM_BAR, NAVIGATION_RAIL }
 
 sealed interface V1MessageDraftRoute {
     data class Group(val groupToken: V1GroupToken) : V1MessageDraftRoute

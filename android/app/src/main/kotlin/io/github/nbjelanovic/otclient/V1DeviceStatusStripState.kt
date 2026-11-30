@@ -90,6 +90,14 @@ internal object V1DeviceStatusStripProjector {
     }
 }
 
-internal fun statusAgeLabel(readAtMillis: Long?, nowMillis: Long): String? =
-    if (readAtMillis == null || readAtMillis < 0 || nowMillis < readAtMillis) null
-    else "Board status updated ${(nowMillis - readAtMillis) / 1000} s ago"
+/** The device status refreshes every 30 s; an age shows only after two refreshes were missed. */
+internal const val V1_STATUS_AGE_SHOWN_AFTER_MILLIS = 75_000L
+
+internal fun statusAgeLabel(readAtMillis: Long?, nowMillis: Long): String? {
+    if (readAtMillis == null || readAtMillis < 0 || nowMillis < readAtMillis) return null
+    val age = nowMillis - readAtMillis
+    if (age < V1_STATUS_AGE_SHOWN_AFTER_MILLIS) return null
+    val minutes = age / 60_000
+    return if (minutes < 2) "Device status updated ${age / 1000} s ago"
+    else "Device status updated $minutes min ago"
+}

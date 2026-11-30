@@ -51,6 +51,12 @@ codes being typed when the phone rotates (the codes in memory only). Host-tested
 sideways 640 dp with font up to 200%, not yet on the phones
 ([progress entry](PROGRESS_LOG.md#ot-0345-screens-scroll-and-typed-text-survives-rotation-layout-g1-g3)). Part of #116.
 
+Task 1 of the approved V1 app description (D-219 to D-221) shows Android's status and
+navigation bars again, picks the tab bar or side rail by window width with one centred
+column, uses drawn tab icons, lets the screen time out except during pairing and group join
+checks, says "device" instead of "board" and gives the app the Linked Route icon. Host-tested,
+not yet on the phones ([progress entry](PROGRESS_LOG.md#ot-0347-app-frame-and-look-i-144-task-1)). Part of #95.
+
 ## App languages
 
 The app has a language framework (D-192): ten languages, a Language choice

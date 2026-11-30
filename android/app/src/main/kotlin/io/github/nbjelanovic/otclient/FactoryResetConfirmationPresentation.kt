@@ -10,4 +10,4 @@ internal const val APP_FACTORY_RESET_CONFIRMATION_PUBLIC_TEXT =
 /** Only the current session's validated name readback identifies the board being erased. */
 internal fun factoryResetBoardName(session: BleActiveSession?): String =
     session?.configuration?.takeIf { it.nameRevision != null }?.deviceName
-        ?.let(V1DeviceName::create)?.value ?: "this MeshTrail board"
+        ?.let(V1DeviceName::create)?.value ?: "this MeshTrail device"

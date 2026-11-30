@@ -10,9 +10,6 @@
     <string name="settings_language_choose">App-Sprache wählen</string>
     <string name="action_cancel">Abbrechen</string>
     <string name="nav_messages">Nachrichten</string>
-    <string name="nav_messages_short">N</string>
     <string name="nav_group">Gruppe</string>
-    <string name="nav_group_short">Gr</string>
     <string name="nav_device">Gerät</string>
-    <string name="nav_device_short">Ge</string>
 </resources>

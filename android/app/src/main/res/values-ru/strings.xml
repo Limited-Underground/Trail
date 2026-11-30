@@ -10,9 +10,6 @@
     <string name="settings_language_choose">Выберите язык приложения</string>
     <string name="action_cancel">Отмена</string>
     <string name="nav_messages">Сообщения</string>
-    <string name="nav_messages_short">С</string>
     <string name="nav_group">Группа</string>
-    <string name="nav_group_short">Г</string>
     <string name="nav_device">Устройство</string>
-    <string name="nav_device_short">У</string>
 </resources>
