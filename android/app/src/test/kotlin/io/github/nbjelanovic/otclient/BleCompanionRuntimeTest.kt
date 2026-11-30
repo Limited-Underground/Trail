@@ -2847,6 +2847,44 @@ class BleCompanionRuntimeTest {
         newOwner.close()
     }
 
+    /** I-141: after a cold start the saved recipient takes a message before any session; the next session sends it once. */
+    @Test fun textOutboxQueuedBeforeAnySessionInANewProcessSendsOnceAtTheNextSession() {
+        val storage = MemoryTextOutboxStorage()
+        fun openOwner() = ConfigurationFixture(
+            profile = 6, withSessionOwner = true, outboxStorage = storage,
+            benchTextRecord = f7BenchPinRecord(),
+        )
+        // An earlier app run learned the recipient from a live, authenticated session.
+        val earlier = openOwner()
+        earlier.completeBenchAuthority()
+        earlier.name()
+        earlier.clock()
+        earlier.scheduler.advanceBy(0)
+        checkNotNull(earlier.owner).close()
+
+        val cold = openOwner()
+        val owner = checkNotNull(cold.owner)
+        assertIs<BleRuntimeState.Negotiating>(cold.runtime.state)
+        val draft = "Late 8"
+        assertTrue(owner.submitText(assertNotNull(owner.state.textMessages.recipient), draft))
+        assertEquals(V1QueuedText(draft, "Waiting"), owner.state.textMessages.queued.single())
+        cold.scheduler.advanceBy(0)
+        assertTrue(textOutboxCommands(cold).isEmpty())
+
+        cold.completeBenchAuthority()
+        cold.name()
+        cold.clock()
+        cold.scheduler.advanceBy(0)
+        assertEquals(draft, textOutboxCommands(cold).single().text)
+        textResult(cold)
+        textDelivery(cold, 1u, 2)
+        textDelivery(cold, 2u, 3)
+        assertEquals(V1QueuedText(draft, "Delivered"), owner.state.textMessages.queued.single())
+        cold.scheduler.advanceBy(60_000)
+        assertEquals(1, textOutboxCommands(cold).size)
+        owner.close()
+    }
+
     @Test fun textOutboxDoesNotReplayAWriteInterruptedByDisconnect() {
         val storage = MemoryTextOutboxStorage()
         val first = textOutboxFixture(storage)

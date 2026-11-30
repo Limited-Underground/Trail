@@ -4,6 +4,28 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-11-30
 
+### OT-0343 Save a message while the saved board is away
+
+In the 2026-11-30 bench rerun (step 10) board A was off from the moment the Note20
+app opened. The Messages screen said "This connection can't send text messages yet"
+and Send text stayed grey, so no message could wait for the board (I-141; requirement
+A10). The saved recipient was not lost: the outbox keeps it on the phone after the
+first authenticated session. The cause was in `TrailActivityController.onPortState`:
+when the short saved-board search ended without finding the board, the screen let go
+of the MeshTrail service, so it showed empty message state and had nowhere to save
+a message. It now stays attached when the outbox holds a recipient learned in an
+earlier authenticated session, so the message is saved as Waiting. Phones without
+that recipient still return to first use as before. Saving sends nothing: a message
+still goes out only through a live, authenticated session with the same board, and
+a different board marks waiting messages Failed.
+
+Checks: `ActivityServiceAttachmentTest` gains a cold-start, board-away test that fails
+without the fix and a test that first use is unchanged; `BleCompanionRuntimeTest`
+gains a test that a message saved before any session in a new app run is sent exactly
+once at the next session. `:protocol:test` (149 tests) and `:app:testDebugUnitTest`
+(865 tests) passed offline with 0 failures; `tools/check_repository_docs.py` passed.
+Not yet rechecked on the boards and phones.
+
 ### OT-0312 F7 bench exchange fits the F5 status session limit
 
 The 2026-11-30 bench rerun showed both boards committing the new session and then

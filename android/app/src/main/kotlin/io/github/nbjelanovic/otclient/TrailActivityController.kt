@@ -602,13 +602,17 @@ class TrailActivityController(
             return
         }
         if (bindingRoute == BindingRoute.RETURNING_OWNER) {
-            val runtimeState = try {
-                expectedPort.state.runtimeState
+            val ownerState = try {
+                expectedPort.state
             } catch (_: Exception) {
                 failServiceConnection()
                 return
             }
-            if (runtimeState == BleRuntimeState.Idle) {
+            // I-141: a saved-message recipient exists only after an earlier authenticated session
+            // with the saved board. Keep that owner attached while the board is away so a message
+            // can be saved as Waiting. Saving grants no send authority: the runtime still sends
+            // only through a live, authenticated session bound to the same recipient.
+            if (ownerState.runtimeState == BleRuntimeState.Idle && ownerState.textMessages.recipient == null) {
                 // The bounded D0 scan ended without an owner. First-time setup stays explicit.
                 if (returningOwnerFromModeChoice) mode = null
                 detachServiceAttachment()

@@ -650,6 +650,62 @@ class ActivityServiceAttachmentTest {
         }
     }
 
+    /**
+     * I-141: the saved board is away from the moment the app opens. A recipient learned in an earlier
+     * authenticated session is saved with the outbox, so a message can still wait for the board.
+     */
+    @Test
+    fun coldStartWithSavedBoardAwayStillSavesAMessageAsWaiting() {
+        val storage = SavedOutbox(V1TextOutboxSnapshot(recipient = "ab".repeat(32)))
+        val service = ServiceGraph(outbox = storage)
+        val connector = Connector(service).apply { allowReturningOwner = true }
+        val activity = service.activity(connector)
+        service.enableReturningOwnerBond()
+
+        activity.onLifecycleStart()
+        service.facade.returningOwnerScans.single().emit(BleScanEvent.Complete)
+
+        val away = bluetooth(activity)
+        assertIs<BleRuntimeState.Idle>(away.runtimeState)
+        assertEquals(0, connector.closedBindings)
+        val recipient = assertNotNull(away.textMessages.recipient)
+        assertTrue(activity.submitText(recipient, "Back at camp by six"))
+        assertEquals(V1QueuedText("Back at camp by six", "Waiting"), bluetooth(activity).textMessages.queued.single())
+        assertEquals(V1TextOutboxPhase.WAITING, storage.snapshot.entries.single().state)
+        // Saving is local only: no scan, connection, claim or service start was made for it.
+        assertTrue(service.facade.scans.isEmpty())
+        assertTrue(service.facade.connections.isEmpty())
+        assertEquals(0, service.authorization.claims)
+        assertEquals(0, service.starts)
+
+        // Leaving the app releases the bound owner; the message stays saved for the next session.
+        activity.onLifecycleStop()
+        assertEquals(1, connector.closedBindings)
+        assertEquals(V1TextOutboxPhase.WAITING, storage.snapshot.entries.single().state)
+        activity.close()
+        service.owner.close()
+    }
+
+    /** I-141: without a recipient from an earlier authenticated session, first use stays explicit. */
+    @Test
+    fun coldStartWithoutSavedRecipientStillReturnsToFirstUse() {
+        val storage = SavedOutbox(V1TextOutboxSnapshot())
+        val service = ServiceGraph(outbox = storage)
+        val connector = Connector(service).apply { allowReturningOwner = true }
+        val activity = service.activity(connector)
+        service.enableReturningOwnerBond()
+
+        activity.onLifecycleStart()
+        service.facade.returningOwnerScans.single().emit(BleScanEvent.Complete)
+
+        assertEquals(TrailAppUiState.ChooseMode, activity.state)
+        assertEquals(1, connector.closedBindings)
+        assertNull(service.owner.state.textMessages.recipient)
+        assertTrue(storage.snapshot.entries.isEmpty())
+        activity.close()
+        service.owner.close()
+    }
+
     @Test
     fun delayedReturningOwnerBindingCannotActivateAfterBackgroundOrPermissionRevocation() {
         for (background in listOf(false, true)) {
@@ -1050,6 +1106,14 @@ class ActivityServiceAttachmentTest {
         first.close()
     }
 
+    private class SavedOutbox(var snapshot: V1TextOutboxSnapshot) : V1TextOutboxStorage {
+        override fun load(): V1TextOutboxSnapshot = snapshot
+        override fun save(snapshot: V1TextOutboxSnapshot): Boolean {
+            this.snapshot = snapshot
+            return true
+        }
+    }
+
     private class Permissions(var value: NearbyDevicesPermissionState = NearbyDevicesPermissionState.GRANTED) :
         NearbyDevicesPermissionReader {
         override fun current() = value
@@ -1059,9 +1123,10 @@ class ActivityServiceAttachmentTest {
         generation: Long = 41L,
         val permissions: Permissions = Permissions(),
         val facade: Facade = Facade(),
+        outbox: V1TextOutboxStorage? = null,
     ) {
         val scheduler = Scheduler()
-        val runtime = BleCompanionRuntime(facade, scheduler)
+        val runtime = BleCompanionRuntime(facade, scheduler).also { runtime -> outbox?.let(runtime::attachTextOutbox) }
         val authorization = Authorization()
         val controller = TrailAppController(
             localController = CompanionAppController(FakeCompanionTransport()),
