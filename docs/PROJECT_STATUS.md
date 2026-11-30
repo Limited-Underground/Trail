@@ -57,6 +57,12 @@ column, uses drawn tab icons, lets the screen time out except during pairing and
 checks, says "device" instead of "board" and gives the app the Linked Route icon. Host-tested,
 not yet on the phones ([progress entry](PROGRESS_LOG.md#ot-0347-app-frame-and-look-i-144-task-1)). Part of #95.
 
+A received text no longer vanishes when the link drops (I-148, found in bench rerun 2).
+Messages keeps received and sent texts in one saved list, in order, after a disconnect and
+after an app restart (newest 20 each way); a re-delivered text is shown once. Host-tested,
+not yet checked on the phones
+([progress entry](PROGRESS_LOG.md#ot-0348-keep-received-texts-after-the-link-drops)). Part of #116.
+
 ## App languages
 
 The app has a language framework (D-192): ten languages, a Language choice

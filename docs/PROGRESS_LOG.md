@@ -4,6 +4,31 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-11-30
 
+### OT-0348 Keep received texts after the link drops
+
+Bench rerun 2 (2026-11-30, step 3d, I-148): "Late 8" reached board B and the S24 while
+they were connected (B sent the ACK and the Note20 showed Delivered), but the S24 showed
+nothing because Messages was opened 11 s after the link dropped. Cause: the screen showed a
+received text only while a live recipient was connected (`BleCompanionRuntime.textState()`),
+and a dropped link cleared it (`V1TextConversation.retire()`).
+
+The app now saves each received text in the same private, encrypted outbox file as the
+waiting messages (`v1-text-outbox.bin`, app storage outside Android backups, never sent
+anywhere). Messages shows one list in order, both ways: received texts marked Received and
+sent texts with their last state, after the link drops and after an app restart. A text the
+board delivers again (same message id and counter) is shown once. The app keeps the newest
+20 received texts and the newest 20 sent texts. The file format moves to version 2; a
+version 1 file from the previous app is still read. Time stamps and the conversation list
+(MESHTRAIL-V1-APP gap 1) are not part of this change.
+
+Checks: `BleCompanionRuntimeTest.receivedTextStaysInTheConversationAfterDisconnectAndRestart`
+(failed before the fix: `expected:<Late 8> but was:<null>` after the disconnect);
+`V1TextOutboxTest` gains 2 tests (restart, shown once, 20-text bound, recipient change,
+storage failure); `V1TextOutboxSnapshotCodecTest` gains a version 1 read and the received
+list limits; `V1QuickStatusUiTest` gains the saved list shown with no device connected.
+`:protocol:test :app:testDebugUnitTest :app:compileV1TestKotlin` passed offline. Not yet
+checked on the phones. Part of #116.
+
 ### OT-0347 App frame and look (I-144 task 1)
 
 The owner approved the MeshTrail V1 app description (`Portfolio/requirements/MESHTRAIL-V1-APP.md`,

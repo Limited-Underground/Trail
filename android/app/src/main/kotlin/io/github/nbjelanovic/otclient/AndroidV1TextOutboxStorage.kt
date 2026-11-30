@@ -113,10 +113,14 @@ internal class AndroidV1TextOutboxStorage(context: Context) : V1TextOutboxStorag
 }
 
 internal object V1TextOutboxSnapshotCodec {
-    private const val VERSION = 1
+    /** Version 1 has no received texts; it is still read so an update keeps waiting messages. */
+    private const val VERSION_1 = 1
+    private const val VERSION = 2
     private const val RECIPIENT_BYTES = 64
     private const val ENTRY_BYTES = 8 + 1 + 1 + 1 + OtxtPayloadCodec.MAX_TEXT_UTF8_BYTES
-    const val MAX_BYTES = 3 + RECIPIENT_BYTES + V1_TEXT_OUTBOX_LIMIT * ENTRY_BYTES
+    private const val RECEIVED_BYTES = 8 + 4 + 8 + 1 + OtxtPayloadCodec.MAX_TEXT_UTF8_BYTES
+    const val MAX_BYTES = 4 + RECIPIENT_BYTES + V1_TEXT_OUTBOX_LIMIT * ENTRY_BYTES +
+        V1_TEXT_RECEIVED_LIMIT * RECEIVED_BYTES
     private val digest = Regex("[0-9a-f]{64}")
 
     fun encode(snapshot: V1TextOutboxSnapshot): ByteArray? {
@@ -136,6 +140,15 @@ internal object V1TextOutboxSnapshotCodec {
                 out.writeByte(text.size)
                 out.write(text)
             }
+            out.writeByte(snapshot.received.size)
+            for (entry in snapshot.received) {
+                out.writeLong(entry.id)
+                out.writeInt(entry.messageId.toInt())
+                out.writeLong(entry.counter.toLong())
+                val text = entry.text.toByteArray(Charsets.UTF_8)
+                out.writeByte(text.size)
+                out.write(text)
+            }
         }
         return buffer.toByteArray()
     }
@@ -144,7 +157,8 @@ internal object V1TextOutboxSnapshotCodec {
         if (bytes.size !in 3..MAX_BYTES) return null
         return try {
             DataInputStream(ByteArrayInputStream(bytes)).use { input ->
-                if (input.readUnsignedByte() != VERSION) return null
+                val version = input.readUnsignedByte()
+                if (version != VERSION && version != VERSION_1) return null
                 val recipient = when (input.readUnsignedByte()) {
                     0 -> null
                     RECIPIENT_BYTES -> ByteArray(RECIPIENT_BYTES).also(input::readFully).toString(Charsets.US_ASCII)
@@ -156,13 +170,19 @@ internal object V1TextOutboxSnapshotCodec {
                     val id = input.readLong()
                     val state = phase(input.readUnsignedByte()) ?: return null
                     val attempts = input.readUnsignedByte()
-                    val size = input.readUnsignedByte()
-                    if (size !in 1..OtxtPayloadCodec.MAX_TEXT_UTF8_BYTES) return null
-                    val textBytes = ByteArray(size).also(input::readFully)
-                    val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(textBytes)).toString()
-                    V1TextOutboxEntry(id, text, state, attempts)
+                    V1TextOutboxEntry(id, readText(input) ?: return null, state, attempts)
                 }
-                val snapshot = V1TextOutboxSnapshot(recipient, entries)
+                val received = if (version == VERSION_1) emptyList() else {
+                    val receivedCount = input.readUnsignedByte()
+                    if (receivedCount > V1_TEXT_RECEIVED_LIMIT) return null
+                    List(receivedCount) {
+                        val id = input.readLong()
+                        val messageId = input.readInt().toUInt()
+                        val counter = input.readLong().toULong()
+                        V1ReceivedTextEntry(id, messageId, counter, readText(input) ?: return null)
+                    }
+                }
+                val snapshot = V1TextOutboxSnapshot(recipient, entries, received)
                 snapshot.takeIf { input.read() == -1 && valid(it) }
             }
         } catch (_: java.io.IOException) {
@@ -170,10 +190,27 @@ internal object V1TextOutboxSnapshotCodec {
         }
     }
 
+    private fun readText(input: DataInputStream): String? {
+        val size = input.readUnsignedByte()
+        if (size !in 1..OtxtPayloadCodec.MAX_TEXT_UTF8_BYTES) return null
+        val textBytes = ByteArray(size).also(input::readFully)
+        return Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(textBytes)).toString()
+    }
+
     private fun valid(snapshot: V1TextOutboxSnapshot): Boolean {
         val recipient = snapshot.recipient
-        if (recipient == null) return snapshot.entries.isEmpty()
-        if (!digest.matches(recipient) || snapshot.entries.size > V1_TEXT_OUTBOX_LIMIT) return false
+        if (recipient == null) return snapshot.entries.isEmpty() && snapshot.received.isEmpty()
+        if (!digest.matches(recipient) || snapshot.entries.size > V1_TEXT_OUTBOX_LIMIT ||
+            snapshot.received.size > V1_TEXT_RECEIVED_LIMIT) return false
+        var lastReceivedId = 0L
+        for (entry in snapshot.received) {
+            if (entry.id <= lastReceivedId || entry.messageId == 0u || entry.counter == 0uL ||
+                V1TextComposer.refusal(entry.text) != null) return false
+            lastReceivedId = entry.id
+        }
+        // One shared order: a sent and a received text never share an id, and one radio message is kept once.
+        if (snapshot.entries.any { sent -> snapshot.received.any { it.id == sent.id } } ||
+            snapshot.received.distinctBy { it.messageId to it.counter }.size != snapshot.received.size) return false
         var lastId = 0L
         var hasActiveEntry = false
         for (entry in snapshot.entries) {

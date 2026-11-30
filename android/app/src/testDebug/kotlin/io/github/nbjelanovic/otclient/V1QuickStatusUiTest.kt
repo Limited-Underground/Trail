@@ -94,6 +94,18 @@ class V1QuickStatusUiTest {
             h.close()
         }
     }
+    /** I-148: saved texts are listed both ways in order while no device is connected. */
+    @Test fun savedConversationIsListedWithoutAConnection() {
+        val history=listOf(V1ConversationText("Late 8","Received",incoming=true),
+            V1ConversationText("On my way","Delivered",incoming=false))
+        ui.setContent { MaterialTheme { V1MessagesScreen("No device connected",{},
+            textMessages=V1TextState(received="Late 8",history=history)) } }
+        ui.onNodeWithText("Late 8").performScrollTo().assertExists()
+        ui.onNodeWithText("Received").assertExists()
+        ui.onNodeWithText("On my way").assertExists()
+        ui.onNodeWithText("Delivered").assertExists()
+        ui.onNodeWithText("Received text: Late 8").assertDoesNotExist()
+    }
     @Test fun oversizedTemplateAndDraftHaveVisibleRefusalWithoutSubmission() {
         val tooLong="界".repeat(31);check(prefs.edit().putString("template-0",tooLong).commit())
         val recipient=V1QuickStatusRecipient();var calls=0
