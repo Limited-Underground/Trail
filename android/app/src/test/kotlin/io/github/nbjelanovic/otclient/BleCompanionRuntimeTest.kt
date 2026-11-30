@@ -3863,6 +3863,294 @@ class BleCompanionRuntimeTest {
         runtime.close()
     }
 
+    // Saved-board automatic retry: the owner asked that the app reconnect by itself, without a
+    // force-stop, after any recoverable failure (2026-11-30). Only the bonded D0 route is used.
+
+    @Test
+    fun savedBoardNegotiationFailureRetriesByItselfAndReachesReady() {
+        val f = SavedBoardFixture()
+        f.failNegotiation(f.findBoard())
+        assertEquals(BleRuntimeFailure.NEGOTIATION_TIMEOUT, assertIs<BleRuntimeState.Failed>(f.runtime.state).reason)
+        assertTrue(f.runtime.savedBoardRetryPending)
+        assertEquals(5_000L, f.scheduler.nextOpen().delayMillis)
+
+        f.scheduler.advanceBy(5_000L)
+        assertIs<BleRuntimeState.FindingReturningOwner>(f.runtime.state)
+        assertEquals(2, f.facade.returningOwnerScans.size)
+        val gatt = f.findBoard()
+        assertEquals(BleConnectionPurpose.EXISTING_OWNER, gatt.purpose)
+        f.connect(gatt, sessionNonce = 23)
+        assertEquals(CANDIDATE, assertIs<BleRuntimeState.Ready>(f.runtime.state).session.companion)
+        assertFalse(f.runtime.savedBoardRetryPending)
+        assertTrue(f.facade.scans.isEmpty(), "a retry never enters Add Device")
+    }
+
+    @Test
+    fun savedBoardReconnectFailureAfterLinkDropRetriesAndReconnects() {
+        val f = SavedBoardFixture()
+        f.connect(f.findBoard(), sessionNonce = 17)
+        f.facade.connections.last().emit(BleGattEvent.Disconnected)
+        assertIs<BleRuntimeState.Reconnecting>(f.runtime.state)
+        f.scheduler.advanceBy(1_000L)
+        val restarted = f.facade.connections.last()
+        assertEquals(2, f.facade.connections.size)
+        // The board is still starting: the reconnect stalls in negotiation, which used to end here.
+        f.failNegotiation(restarted)
+        assertEquals(BleRuntimeFailure.NEGOTIATION_TIMEOUT, assertIs<BleRuntimeState.Failed>(f.runtime.state).reason)
+        assertTrue(f.runtime.savedBoardRetryPending)
+
+        f.scheduler.advanceBy(5_000L)
+        f.connect(f.findBoard(), sessionNonce = 29)
+        assertEquals(29, assertIs<BleRuntimeState.Ready>(f.runtime.state).session.sessionNonce)
+        assertEquals(3, f.facade.connections.size)
+    }
+
+    @Test
+    fun savedBoardRetryStopsInBackgroundAndTriesAtOnceBackOnScreen() {
+        val f = SavedBoardFixture()
+        f.findBoard().emit(BleGattEvent.Failed(BleGattFailure.PLATFORM_FAILURE))
+        assertTrue(f.runtime.savedBoardRetryPending)
+        assertTrue(f.scheduler.hasOpenTimers())
+
+        f.runtime.setStatusRefreshForeground(false)
+        assertFalse(f.scheduler.hasOpenTimers(), "no saved-board scan while no screen observes")
+        f.scheduler.advanceBy(10 * 60_000L)
+        assertEquals(1, f.facade.returningOwnerScans.size)
+        assertIs<BleRuntimeState.Failed>(f.runtime.state)
+
+        f.runtime.setStatusRefreshForeground(true)
+        assertEquals(0L, f.scheduler.nextOpen().delayMillis)
+        f.scheduler.runNext()
+        assertIs<BleRuntimeState.FindingReturningOwner>(f.runtime.state)
+        assertEquals(2, f.facade.returningOwnerScans.size)
+        // The backoff starts afresh after the immediate attempt.
+        f.boardAway()
+        assertEquals(5_000L, f.scheduler.nextOpen().delayMillis)
+    }
+
+    @Test
+    fun savedBoardRetryBackoffIsBoundedAndUsesOnlyTheBondedScan() {
+        val f = SavedBoardFixture()
+        f.findBoard().emit(BleGattEvent.Failed(BleGattFailure.PLATFORM_FAILURE))
+        val delays = mutableListOf<Long>()
+        repeat(7) {
+            val timer = f.scheduler.nextOpen()
+            delays += timer.delayMillis
+            assertEquals(1, f.scheduler.pending.count { !it.closed && !it.ran }, "one timer at a time")
+            f.scheduler.advanceBy(timer.delayMillis)
+            f.boardAway()
+            assertIs<BleRuntimeState.Idle>(f.runtime.state)
+            assertTrue(f.runtime.savedBoardRetryPending)
+        }
+        assertEquals(listOf(5_000L, 10_000L, 20_000L, 30_000L, 30_000L, 30_000L, 30_000L), delays)
+        assertEquals(8, f.facade.returningOwnerScans.size)
+        assertTrue(f.facade.scans.isEmpty())
+        assertEquals(1, f.facade.connections.size)
+
+        f.runtime.setStatusRefreshForeground(false)
+        assertFalse(f.scheduler.hasOpenTimers())
+    }
+
+    @Test
+    fun savedBoardFailuresThatNeedThePersonAreNotRetried() {
+        val needsPerson = listOf(
+            BleGattFailure.BOND_REQUIRED,
+            BleGattFailure.SECURITY_REJECTED,
+            BleGattFailure.PERMISSION_REVOKED,
+            BleGattFailure.AUTHORIZATION_REJECTED,
+        )
+        for (failure in needsPerson) {
+            val f = SavedBoardFixture()
+            f.findBoard().emit(BleGattEvent.Failed(failure))
+            f.assertNotRetried("$failure")
+        }
+        run {
+            val f = SavedBoardFixture()
+            f.scan().emit(BleScanEvent.Candidate(CANDIDATE))
+            f.scan().emit(BleScanEvent.Candidate(BleDiscoveredCompanion("second-authorized", "Authorized device 2")))
+            assertEquals(BleRuntimeFailure.RETURNING_OWNER_AMBIGUOUS, assertIs<BleRuntimeState.Failed>(f.runtime.state).reason)
+            f.assertNotRetried("ambiguous")
+        }
+        run {
+            // The board refused this phone's claim.
+            val f = SavedBoardFixture()
+            val gatt = f.findBoard()
+            gatt.emit(BleGattEvent.ProfileReady)
+            gatt.emit(BleGattEvent.ProtectedProtocolInfoRead(authorizationProtocolInfoBytes(17)))
+            gatt.emit(BleGattEvent.MtuChanged(COMPANION_MINIMUM_ATT_MTU))
+            gatt.emit(BleGattEvent.StreamIndicationsSubscribed)
+            gatt.emit(BleGattEvent.StreamIndication(authorizationPendingEnvelope(17)))
+            gatt.emit(BleGattEvent.StreamIndication(authorizationDeniedEnvelope(17)))
+            assertIs<BleRuntimeState.Idle>(f.runtime.state)
+            f.assertNotRetried("denied")
+        }
+        run {
+            // Stop reconnecting is the person's choice.
+            val f = SavedBoardFixture()
+            f.findBoard().emit(BleGattEvent.Failed(BleGattFailure.PLATFORM_FAILURE))
+            assertTrue(f.runtime.savedBoardRetryPending)
+            f.runtime.disconnect()
+            assertIs<BleRuntimeState.Idle>(f.runtime.state)
+            f.assertNotRetried("stop reconnecting")
+            f.runtime.setStatusRefreshForeground(false)
+            f.runtime.setStatusRefreshForeground(true)
+            f.assertNotRetried("stop reconnecting after foreground")
+        }
+    }
+
+    @Test
+    fun firstUseAndAddDeviceFailuresAreNotRetried() {
+        run {
+            // No saved recipient and no saved board seen: first use stays explicit.
+            val f = SavedBoardFixture()
+            f.boardAway()
+            assertIs<BleRuntimeState.Idle>(f.runtime.state)
+            f.assertNotRetried("first use")
+        }
+        run {
+            val f = SavedBoardFixture()
+            f.boardAway()
+            f.runtime.requestScan()
+            f.facade.scans.single().emit(BleScanEvent.Failed(BleGattFailure.PLATFORM_FAILURE))
+            assertEquals(BleRuntimeFailure.SCAN_START_FAILED, assertIs<BleRuntimeState.Failed>(f.runtime.state).reason)
+            f.assertNotRetried("add device")
+            assertEquals(1, f.facade.scans.size)
+        }
+    }
+
+    /** I-141 follow-up: the board was off when the app opened and is switched on later. */
+    @Test
+    fun savedBoardAwayFromAppOpenIsRetriedWhenARecipientIsSaved() {
+        val f = SavedBoardFixture(savedRecipient = true)
+        f.boardAway()
+        assertIs<BleRuntimeState.Idle>(f.runtime.state)
+        assertTrue(f.runtime.savedBoardRetryPending)
+        f.scheduler.advanceBy(5_000L)
+        assertEquals(2, f.facade.returningOwnerScans.size)
+        val gatt = f.findBoard()
+        assertEquals(BleConnectionPurpose.EXISTING_OWNER, gatt.purpose)
+        assertTrue(f.facade.scans.isEmpty())
+    }
+
+    @Test
+    fun bluetoothOnTriesTheSavedBoardAtOnce() {
+        run {
+            val f = SavedBoardFixture(watchBluetooth = true)
+            f.findBoard().emit(BleGattEvent.Failed(BleGattFailure.PLATFORM_FAILURE))
+            // Bluetooth is off when the retry fires: the Blocked card and its recovery take over.
+            f.facade.preflight = BlePreflight(BleRuntimeBlock.BLUETOOTH_DISABLED)
+            f.scheduler.advanceBy(5_000L)
+            assertEquals(BleRuntimeBlock.BLUETOOTH_DISABLED, assertIs<BleRuntimeState.Blocked>(f.runtime.state).reason)
+            assertFalse(f.scheduler.hasOpenTimers())
+            f.facade.preflight = BlePreflight()
+            assertNotNull(f.facade.bluetoothTurnedOn).invoke()
+            assertIs<BleRuntimeState.FindingReturningOwner>(f.runtime.state)
+            assertEquals(2, f.facade.returningOwnerScans.size)
+        }
+        run {
+            val f = SavedBoardFixture(watchBluetooth = true)
+            f.findBoard().emit(BleGattEvent.Failed(BleGattFailure.PLATFORM_FAILURE))
+            f.scheduler.advanceBy(5_000L)
+            f.boardAway()
+            assertEquals(10_000L, f.scheduler.nextOpen().delayMillis)
+            assertNotNull(f.facade.bluetoothTurnedOn).invoke()
+            assertEquals(0L, f.scheduler.pending.last { !it.closed && !it.ran }.delayMillis)
+            f.scheduler.runNext()
+            assertEquals(3, f.facade.returningOwnerScans.size)
+        }
+    }
+
+    @Test
+    fun tryAgainAfterSavedBoardNegotiationFailureSearchesTheSavedBoardNotAddDevice() {
+        val f = SavedBoardFixture()
+        f.failNegotiation(f.findBoard())
+        // The Failed card's button calls this same entry point.
+        f.runtime.requestScan()
+        assertIs<BleRuntimeState.FindingReturningOwner>(f.runtime.state)
+        assertTrue(f.facade.scans.isEmpty())
+        assertEquals(2, f.facade.returningOwnerScans.size)
+    }
+
+    @Test
+    fun savedBoardRetryIsOffUnlessTheOwnerEnablesIt() {
+        val facade = TestBluetoothFacade(returningOwnerScanSupported = true)
+        val scheduler = TestRuntimeScheduler()
+        val runtime = BleCompanionRuntime(facade, scheduler)
+        runtime.onLifecycleStart()
+        runtime.setStatusRefreshForeground(true)
+        facade.returningOwnerScans.single().apply {
+            emit(BleScanEvent.Candidate(CANDIDATE))
+            emit(BleScanEvent.Complete)
+        }
+        facade.connections.single().emit(BleGattEvent.Failed(BleGattFailure.PLATFORM_FAILURE))
+        assertFalse(runtime.savedBoardRetryPending)
+        assertFalse(scheduler.hasOpenTimers())
+    }
+
+    private class SavedRecipientOutbox : V1TextOutboxStorage {
+        private var snapshot = V1TextOutboxSnapshot(recipient = "cd".repeat(32))
+        override fun load(): V1TextOutboxSnapshot = snapshot
+        override fun save(snapshot: V1TextOutboxSnapshot): Boolean {
+            this.snapshot = snapshot
+            return true
+        }
+    }
+
+    private class SavedBoardFixture(savedRecipient: Boolean = false, watchBluetooth: Boolean = false) {
+        val facade = TestBluetoothFacade(returningOwnerScanSupported = true).also { it.watchBluetooth = watchBluetooth }
+        val scheduler = TestRuntimeScheduler()
+        val runtime = BleCompanionRuntime(facade, scheduler, savedBoardAutoRetry = true).also { runtime ->
+            if (savedRecipient) runtime.attachTextOutbox(SavedRecipientOutbox())
+            runtime.onLifecycleStart()
+            // An app screen observes the owner.
+            runtime.setStatusRefreshForeground(true)
+        }
+
+        fun scan() = facade.returningOwnerScans.last()
+
+        fun findBoard(): TestGattLease {
+            val before = facade.connections.size
+            scan().emit(BleScanEvent.Candidate(CANDIDATE))
+            scan().emit(BleScanEvent.Complete)
+            assertEquals(before + 1, facade.connections.size)
+            return facade.connections.last()
+        }
+
+        fun boardAway() = scan().emit(BleScanEvent.Complete)
+
+        fun failNegotiation(gatt: TestGattLease) {
+            gatt.emit(BleGattEvent.ProfileReady)
+            gatt.emit(BleGattEvent.ProtectedProtocolInfoRead(authorizationProtocolInfoBytes(17)))
+            gatt.emit(BleGattEvent.MtuChanged(COMPANION_MINIMUM_ATT_MTU))
+            assertPhase(runtime, BleNegotiationPhase.STREAM_SUBSCRIPTION)
+            val deadline = scheduler.nextOpen()
+            assertEquals(NEGOTIATION_STEP_TIMEOUT_MILLIS, deadline.delayMillis)
+            deadline.run()
+            assertTrue(gatt.closed)
+        }
+
+        fun connect(gatt: TestGattLease, sessionNonce: Long) {
+            gatt.emit(BleGattEvent.ProfileReady)
+            gatt.emit(BleGattEvent.ProtectedProtocolInfoRead(authorizationProtocolInfoBytes(sessionNonce)))
+            gatt.emit(BleGattEvent.MtuChanged(COMPANION_MINIMUM_ATT_MTU))
+            gatt.emit(BleGattEvent.StreamIndicationsSubscribed)
+            gatt.emit(BleGattEvent.StreamIndication(authorizationPendingEnvelope(sessionNonce)))
+            gatt.emit(BleGattEvent.StreamIndication(authorizationAcceptedEnvelope(sessionNonce)))
+            gatt.emit(BleGattEvent.ProtectedProtocolInfoRead(protocolInfoBytes()))
+            gatt.emit(BleGattEvent.StreamIndication(snapshotEnvelope(sessionNonce = sessionNonce, eventId = 1)))
+            assertIs<BleRuntimeState.Ready>(runtime.state)
+        }
+
+        fun assertNotRetried(case: String) {
+            assertFalse(runtime.savedBoardRetryPending, case)
+            val scans = facade.returningOwnerScans.size
+            val connections = facade.connections.size
+            scheduler.advanceBy(10 * 60_000L)
+            assertEquals(scans, facade.returningOwnerScans.size, case)
+            assertEquals(connections, facade.connections.size, case)
+        }
+    }
+
     private class Fixture(
         val facade: TestBluetoothFacade = TestBluetoothFacade(),
         scheduler: TestRuntimeScheduler = TestRuntimeScheduler(),
@@ -3955,6 +4243,16 @@ class BleCompanionRuntimeTest {
         val factoryResetCleanupReceipts = mutableListOf<ULong>()
         var factoryResetCleanupResult = FactoryResetLocalCleanupResult.CLEARED
         var pendingFactoryResetReceipt: ULong? = null
+        var watchBluetooth = false
+        var bluetoothTurnedOn: (() -> Unit)? = null
+
+        override fun watchBluetoothEnabled(callback: () -> Unit): BleReconnectLease? {
+            if (!watchBluetooth) return null
+            bluetoothTurnedOn = callback
+            return object : BleReconnectLease {
+                override fun close() { if (bluetoothTurnedOn === callback) bluetoothTurnedOn = null }
+            }
+        }
 
         override fun preflight(): BlePreflight = preflight
 
@@ -4165,6 +4463,23 @@ class BleCompanionRuntimeTest {
                         CompanionAuthorizationClaimStatus(
                             CompanionAuthorizationPurpose.AUTHORIZE_CONTROLLER,
                             CompanionAuthorizationClaimState.PENDING,
+                            AUTHORIZATION_CORRELATION,
+                        ),
+                    ).value!!,
+                ),
+            ).value!!
+
+        private fun authorizationDeniedEnvelope(sessionNonce: Long): ByteArray =
+            CompanionProtocolCodec.encodeFragment(
+                CompanionFragment(
+                    kind = CompanionFrameKind.AUTHORIZATION_CLAIM_RESULT,
+                    sessionNonce = sessionNonce,
+                    exchangeId = 1,
+                    payload = CompanionAuthorizationWireCodec.encodeClaimResult(
+                        CompanionAuthorizationClaimResult(
+                            CompanionAuthorizationPurpose.AUTHORIZE_CONTROLLER,
+                            CompanionAuthorizationClaimOutcome.DENIED,
+                            CompanionAuthorizationDenyReason.POLICY_DENIED,
                             AUTHORIZATION_CORRELATION,
                         ),
                     ).value!!,

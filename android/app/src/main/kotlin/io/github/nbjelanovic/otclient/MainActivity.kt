@@ -418,6 +418,7 @@ private fun BluetoothAuthorizedRuntimePanel(
             openBluetoothSettings,
             openDeviceSettings,
             onSetupComplete,
+            savedBoardRetryPending = state.savedBoardRetryPending,
         )
         is DeviceAuthorizationUiState.Starting -> {
             val purpose = authorization.purpose
@@ -454,6 +455,7 @@ private fun BluetoothAuthorizedRuntimePanel(
                 openBluetoothSettings = openBluetoothSettings,
                 openDeviceSettings = openDeviceSettings,
                 onSetupComplete = onSetupComplete,
+                savedBoardRetryPending = state.savedBoardRetryPending,
             )
         }
         is DeviceAuthorizationUiState.Denied -> AuthorizationEndedPanel(
@@ -510,6 +512,7 @@ private fun BluetoothRuntimePanel(
     openBluetoothSettings: () -> Unit,
     openDeviceSettings: (BleActiveSession) -> Unit,
     onSetupComplete: (V1OnboardingScope) -> Unit,
+    savedBoardRetryPending: Boolean = false,
 ) {
     when (state) {
         BleRuntimeState.Inactive -> StatusCard(
@@ -517,7 +520,11 @@ private fun BluetoothRuntimePanel(
             "MeshTrail isn't using Bluetooth right now.",
         )
         BleRuntimeState.Idle -> {
-            StatusCard("Bluetooth disconnected", "No device is connected.")
+            StatusCard(
+                "Bluetooth disconnected",
+                if (savedBoardRetryPending) "No device is connected.\n$SAVED_BOARD_RETRY_PUBLIC_TEXT"
+                else "No device is connected.",
+            )
             Button(onClick = controller::scanBluetoothDevices, modifier = Modifier.fillMaxWidth()) {
                 Text("Scan for compatible devices")
             }
@@ -692,9 +699,13 @@ private fun BluetoothRuntimePanel(
             } else {
                 "${state.reason.publicText()}\nSupport code: ${state.connectionDiagnostic.supportCode()}"
             }
-            StatusCard("Couldn't connect to the device", body)
+            StatusCard(
+                "Couldn't connect to the device",
+                if (savedBoardRetryPending) "$body\n$SAVED_BOARD_RETRY_PUBLIC_TEXT" else body,
+            )
+            // For a saved board this button retries that board at once (not Add Device).
             Button(onClick = controller::scanBluetoothDevices, modifier = Modifier.fillMaxWidth()) {
-                Text("Scan again")
+                Text(if (savedBoardRetryPending) "Try again now" else "Scan again")
             }
         }
         BleRuntimeState.Closed -> StatusCard("Bluetooth closed", "Reopen MeshTrail to use Bluetooth again.")
@@ -749,6 +760,9 @@ private fun PairingHelp() {
         LostPhoneGuidance()
     }
 }
+
+internal const val SAVED_BOARD_RETRY_PUBLIC_TEXT =
+    "MeshTrail keeps trying your saved device while the app is open."
 
 internal const val LOST_PHONE_RECOVERY_PUBLIC_TEXT =
     "A new phone needs you to reset your device first.\nThis erases all MeshTrail user data on the device.\nHold the device button for at least 10 seconds.\nRelease it when prompted, then press it briefly within 10 seconds to confirm.\nAfter the reset restarts the device, use its six-digit code to pair within 60 seconds."

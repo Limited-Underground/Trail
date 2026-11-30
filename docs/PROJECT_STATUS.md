@@ -31,6 +31,13 @@ the app opens (I-141, found in the 2026-11-30 rerun); it is sent once at the nex
 authenticated session. Host-tested, not yet rechecked on devices
 ([progress entry](PROGRESS_LOG.md#ot-0343-save-a-message-while-the-saved-board-is-away)). Part of #116.
 
+The app no longer needs a force-stop to reconnect (owner report, 2026-11-30). After a
+recoverable failure it retries the saved board by itself while it is on screen (5 s, 10 s,
+20 s, then every 30 s) and tries at once when it comes back on screen or Bluetooth is turned
+on; failures that need the person are still shown and not retried. Host-tested, not yet
+checked on the phones
+([progress entry](PROGRESS_LOG.md#ot-0344-reconnect-to-the-saved-board-without-a-force-stop)). Part of #116.
+
 ## App languages
 
 The app has a language framework (D-192): ten languages, a Language choice
