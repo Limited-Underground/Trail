@@ -79,8 +79,15 @@ class AndroidPairingPresentationTest {
         assertFalse(readyPanel.contains("requestFactoryResetConfirmation"))
         assertTrue(settingsScreen.contains("COMPANION_FACTORY_RESET_CAPABILITY"))
         assertTrue(settingsScreen.contains("requestFactoryResetConfirmation"))
-        assertTrue(settingsScreen.contains("Modifier.fillMaxSize()"))
+        // D-219: still its own full-screen route, outside the Device tab scroll, but it scrolls
+        // itself so no button is cut off on a sideways phone or with large text.
+        assertTrue(settingsScreen.contains("ScrollingActionScreen("))
         assertFalse(settingsScreen.contains("verticalScroll"))
+        val helperStart = source.indexOf("private fun ScrollingActionScreen(")
+        assertTrue(helperStart > confirmationStart)
+        val helper = source.substring(helperStart, source.indexOf("BleRuntimeState.isFactoryResetResolutionState", helperStart))
+        assertTrue(helper.contains("Modifier.fillMaxSize()"))
+        assertTrue(helper.contains("verticalScroll"))
         assertFalse(source.contains("APP_FACTORY_RESET_UNAVAILABLE"))
     }
 

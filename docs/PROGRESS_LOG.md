@@ -4,6 +4,45 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-11-30
 
+### OT-0345 Screens scroll and typed text survives rotation (layout G1-G3)
+
+On 2026-11-30 the owner accepted the app layout research
+(`Portfolio/requirements/MESHTRAIL-APP-LAYOUT.md`, decision D-219): phones designed at
+360 dp and still working at 320 dp, both orientations, 200% font usable and 100-130% looking
+right. Its recommendation O7 asked for gaps G1, G2 and G3 as one app task (I-145, I-146).
+
+- G1: Device settings and the Erase confirmation now scroll, with their buttons at the bottom
+  when there is room. Before, at 320 dp, at 130% or 200% font and on every sideways phone,
+  "Back to device" or "Cancel" had no room at all and could not be reached. The group
+  confirmation dialogs (stop trusting, join, remove a member, leave or delete, change the
+  location rule) now scroll their text. The new size test also found that "Save profile" on the Device tab was squeezed
+  to 7 dp wide at 200% font; its two buttons now wrap onto two lines. Other screens (Messages,
+  Group, Device, Help & support, setup, pairing, Nearby people, language list) already scrolled.
+- G2: rotating the phone keeps the Messages "Write a message" text and keeps Device settings
+  open (Android saved state; the Device settings view only reopens for the same live
+  connection). The pairing step and its 6-digit code and a group invite code being typed are
+  one-time codes, so they are kept in memory only, across a rotation (`RotationOnlyState.kt`),
+  and never put in Android's saved-state bundle, which can outlive the app process. Leaving the
+  screen, or the app process ending, still forgets them, as before. The per-conversation draft
+  store in `V1AppNavigation.kt` stays unused: the Messages screen has one composer, not
+  conversations; it fits the later conversation screens (I-144).
+- G3: `V1ScreenSizeMatrixTest` opens Messages, Group, Device, Help & support, Device settings,
+  the Erase confirmation and setup start at 320x568 dp (font 1.0 and 2.0), 360x640 dp (1.0, 1.3,
+  2.0) and 640x360 dp (1.0, 2.0). Every button and control must scroll into view, sit inside the
+  window, not be clipped by its container and show its label whole. `V1RotationRetentionTest`
+  checks each text box above: saved-state values with Google's `StateRestorationTester`, the
+  one-time codes with a real Activity rebuild in landscape, plus checks that the codes are not in
+  the saved-state bundle and are still forgotten when the person leaves the Device tab.
+
+Checks: on the original code 11 of the 21 new tests fail (all five rotation checks; Device
+settings and Erase buttons unreachable at 320 dp, 130% and 200% font and in every landscape case;
+"Save profile" squeezed at 200%); with the change all 21 pass. `AndroidPairingPresentationTest`, which pinned the old
+non-scrolling Device settings layout, now checks the scrolling full-screen route. Offline:
+`:protocol:test` (149 tests) and `:app:testDebugUnitTest` (898 tests) passed with 0 failures,
+`:app:compileV1TestKotlin` built, and `tools/check_repository_docs.py` passed. No new
+dependency; Robolectric and Compose UI test were already in the project. Host geometry only:
+no screenshots, emulator or phone check yet.
+
 ### OT-0344 Reconnect to the saved board without a force-stop
 
 Owner report (2026-11-30): on both phones the app often stayed "not connected" or on

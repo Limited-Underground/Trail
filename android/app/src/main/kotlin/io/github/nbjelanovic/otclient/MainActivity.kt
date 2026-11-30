@@ -17,11 +17,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.rememberScrollState
@@ -38,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -116,6 +120,11 @@ private data class DeviceSettingsAuthority(
     val sessionNonce: Long,
 )
 
+private val DeviceSettingsAuthoritySaver = Saver<DeviceSettingsAuthority?, ArrayList<Any>>(
+    save = { authority -> authority?.let { arrayListOf(it.endpointToken, it.sessionNonce) } },
+    restore = { saved -> DeviceSettingsAuthority(saved[0] as String, saved[1] as Long) },
+)
+
 internal enum class NearbyPermissionDenial {
     RETRYABLE,
     SETTINGS_ONLY,
@@ -142,7 +151,11 @@ internal fun nearbyPermissionDenial(
 fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> Unit = {}) {
     var state by remember { mutableStateOf(controller.state) }
     val homeStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-    var deviceSettingsAuthority by remember { mutableStateOf<DeviceSettingsAuthority?>(null) }
+    // D-219: rotating keeps Device settings open. The saved token and number only match the same
+    // live connection, so after a reconnect the settings view closes as before.
+    var deviceSettingsAuthority by rememberSaveable(stateSaver = DeviceSettingsAuthoritySaver) {
+        mutableStateOf<DeviceSettingsAuthority?>(null)
+    }
     val context = LocalContext.current
     val activity = LocalActivity.current
     val pairingCodes = rememberBoardPairingCodeRetention()
@@ -857,11 +870,8 @@ private fun DeviceSettingsScreen(
 ) {
     val supportsFactoryReset =
         (session.protocolInfo.capabilities and COMPANION_FACTORY_RESET_CAPABILITY) != 0
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    ScrollingActionScreen(
+        content = {
             Text("Device settings", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             StatusCard(
                 "Connected device",
@@ -875,8 +885,8 @@ private fun DeviceSettingsScreen(
                     "This device can't be reset from the app."
                 },
             )
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        },
+        actions = {
             if (supportsFactoryReset) {
                 Button(
                     onClick = { controller.requestFactoryResetConfirmation() },
@@ -888,31 +898,53 @@ private fun DeviceSettingsScreen(
             OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
                 Text("Back to device")
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
 private fun FactoryResetConfirmationScreen(session: BleActiveSession?, controller: TrailUiController) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    ScrollingActionScreen(
+        content = {
             Text("Erase ${factoryResetBoardName(session)}?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Text(APP_FACTORY_RESET_CONFIRMATION_PUBLIC_TEXT)
             StatusCard(
                 "Keep the device nearby",
                 "MeshTrail checks that your device resets and restarts.",
             )
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        },
+        actions = {
             Button(onClick = { controller.confirmFactoryReset() }, enabled = session != null, modifier = Modifier.fillMaxWidth()) {
                 Text("Erase this device")
             }
             OutlinedButton(onClick = controller::cancelFactoryResetConfirmation, modifier = Modifier.fillMaxWidth()) {
                 Text("Cancel")
             }
+        },
+    )
+}
+
+/**
+ * D-219: the buttons sit at the bottom when the window has room and scroll into reach when it
+ * does not (a phone on its side, or large text), so no button is ever cut off.
+ */
+@Composable
+private fun ScrollingActionScreen(
+    content: @Composable ColumnScope.() -> Unit,
+    actions: @Composable ColumnScope.() -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .heightIn(min = maxHeight).padding(24.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                content = actions,
+            )
         }
     }
 }

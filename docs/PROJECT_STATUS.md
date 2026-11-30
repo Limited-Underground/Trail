@@ -38,6 +38,13 @@ on; failures that need the person are still shown and not retried. Host-tested, 
 checked on the phones
 ([progress entry](PROGRESS_LOG.md#ot-0344-reconnect-to-the-saved-board-without-a-force-stop)). Part of #116.
 
+The first app layout change from the layout research (D-219, gaps G1-G3) makes Device
+settings and the Erase confirmation scroll, so no button is cut off on a sideways phone or with
+large text, and keeps the message being written, the Device settings view and pairing or invite
+codes being typed when the phone rotates (the codes in memory only). Host-tested at 320, 360 and
+sideways 640 dp with font up to 200%, not yet on the phones
+([progress entry](PROGRESS_LOG.md#ot-0345-screens-scroll-and-typed-text-survives-rotation-layout-g1-g3)). Part of #116.
+
 ## App languages
 
 The app has a language framework (D-192): ten languages, a Language choice
