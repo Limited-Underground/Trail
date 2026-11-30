@@ -51,7 +51,7 @@ class V1PairingCodeNavigationUiTest {
         }
         val code = ui.onNode(matcher).fetchSemanticsNode()
             .config[SemanticsProperties.Text].single().text
-        ui.onNodeWithText("Send to my board").performScrollTo().performClick()
+        ui.onNodeWithText("Send to my device").performScrollTo().performClick()
         ui.onNodeWithText(code).assertExists()
         return code
     }

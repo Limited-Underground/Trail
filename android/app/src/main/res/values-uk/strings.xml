@@ -10,9 +10,6 @@
     <string name="settings_language_choose">Виберіть мову застосунку</string>
     <string name="action_cancel">Скасувати</string>
     <string name="nav_messages">Повідомлення</string>
-    <string name="nav_messages_short">П</string>
     <string name="nav_group">Група</string>
-    <string name="nav_group_short">Г</string>
     <string name="nav_device">Пристрій</string>
-    <string name="nav_device_short">Пр</string>
 </resources>

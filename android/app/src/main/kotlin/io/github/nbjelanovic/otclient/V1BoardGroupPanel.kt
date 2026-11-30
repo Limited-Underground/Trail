@@ -138,6 +138,8 @@ internal fun V1BoardGroupPanel(
             delay(JOIN_PROGRESS_POLL_MS)
         }
     }
+    // The join check compares codes on two device screens (D-221 Q-13).
+    V1KeepScreenOnWhile(watching)
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -326,12 +328,10 @@ private fun V1BoardGroupRoster(
     onStopTrust: () -> Unit,
     locationContent: @Composable () -> Unit,
 ) {
-    val version = group.version
     val location = V1BoardGroupLocation.entries.firstOrNull { it.wireValue == group.locationRule }?.label ?: "Unknown"
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(group.displayName(), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-            Text("Signed roster · Version $version")
             Text("Location sharing: $location")
             if (group.distrusted) Text("Trust stopped")
             group.members.forEach { member ->

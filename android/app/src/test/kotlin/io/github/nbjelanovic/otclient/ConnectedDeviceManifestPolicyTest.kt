@@ -130,19 +130,36 @@ class ConnectedDeviceManifestPolicyTest {
     }
 
     @Test
-    fun activityKeepsScreenOnOnlyThroughItsVisibleWindow() {
+    fun screenStaysOnOnlyDuringCodeChecksThroughTheVisibleWindow() {
+        // D-221 Q-13: normal screen timeout; only pairing and group join checks keep the screen on,
+        // through the visible view's keepScreenOn flag, never a wake lock.
         val activitySource = projectFile(
             "src/main/kotlin/io/github/nbjelanovic/otclient/MainActivity.kt",
         ).readText()
-        val keepScreenOn =
-            "window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)"
-        val superOnCreate = activitySource.indexOf("super.onCreate(savedInstanceState)")
-        val keepScreenOnIndex = activitySource.indexOf(keepScreenOn)
-        val controllerCreation = activitySource.indexOf("appController =")
-        assertTrue(superOnCreate >= 0)
-        assertTrue(keepScreenOnIndex > superOnCreate)
-        assertTrue(controllerCreation > keepScreenOnIndex)
-        assertEquals(1, Regex(Regex.escape(keepScreenOn)).findAll(activitySource).count())
+        val frameSource = projectFile(
+            "src/main/kotlin/io/github/nbjelanovic/otclient/V1AppFrame.kt",
+        ).readText()
+        assertFalse(activitySource.contains("FLAG_KEEP_SCREEN_ON"))
+        assertTrue(frameSource.contains("view.keepScreenOn = true"))
+        assertTrue(frameSource.contains("view.keepScreenOn = false"))
+        val users = listOf("MainActivity.kt", "V1BoardPairing.kt", "V1BoardGroupPanel.kt").sumOf { name ->
+            Regex("V1KeepScreenOnWhile\\(").findAll(
+                projectFile("src/main/kotlin/io/github/nbjelanovic/otclient/$name").readText(),
+            ).count()
+        }
+        assertEquals(6, users)
+        listOf(activitySource, frameSource).forEach { source ->
+            listOf(
+                "PowerManager",
+                "WakeLock",
+                "WAKE_LOCK",
+                "setTurnScreenOn",
+                "FLAG_TURN_SCREEN_ON",
+                "setShowWhenLocked",
+                "FLAG_SHOW_WHEN_LOCKED",
+                "screenBrightness",
+            ).forEach { assertFalse(source.contains(it), it) }
+        }
         listOf(
             "PowerManager",
             "WakeLock",

@@ -24,9 +24,11 @@ class AndroidPairingPresentationTest {
         assertEquals(expected, BleConnectionDiagnostic.entries.associateWith { it.supportCode() })
         assertTrue(expected.values.all { it.matches(Regex("[A-Z0-9-]+")) })
 
+        // D-221 Q-9: codes are not on the connection cards; the operation log keeps the diagnostic.
         val source = projectFile("src/main/kotlin/io/github/nbjelanovic/otclient/MainActivity.kt").readText()
-        assertTrue(source.contains("Support code:"))
-        assertTrue(source.contains("state.connectionDiagnostic.supportCode()"))
+        assertTrue(!source.contains("Support code:"))
+        val logging = projectFile("src/main/kotlin/io/github/nbjelanovic/otclient/MeshTrailOperationLogging.kt").readText()
+        assertTrue(logging.contains("put(MeshTrailLogKind.CONNECTION_DETAIL, it.name)"))
     }
 
     @Test

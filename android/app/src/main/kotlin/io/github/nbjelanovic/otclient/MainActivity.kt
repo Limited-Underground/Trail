@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -26,7 +25,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -84,8 +86,7 @@ open class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureTrailFullscreen(this)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        configureTrailWindow(this)
         val operationLog = MeshTrailOperationLogging.from(applicationContext)
         appController = TrailActivityController(
             localController = createActivityLocalController(),
@@ -226,21 +227,26 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
         } == true
     }
 
-    Column(modifier = Modifier.fillMaxSize().imePadding()) {
+    // D-219 O5: the app draws behind Android's bars; this keeps every screen clear of the status bar,
+    // the navigation bar, a camera cut-out and the keyboard.
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+        .windowInsetsPadding(WindowInsets.safeDrawing)) {
       V1StatusStrip(state, showBuildLabel = showBuildLabel)
       if (!landscape) additionalTools()
       androidx.compose.foundation.layout.Box(modifier = Modifier.weight(1f)) {
       Surface(modifier = Modifier.fillMaxSize()) {
         if (bluetooth?.factoryResetConfirmationVisible == true) {
-            FactoryResetConfirmationScreen(readySession, controller)
+            V1CenteredContent { FactoryResetConfirmationScreen(readySession, controller) }
             return@Surface
         }
         if (settingsSession != null) {
-            DeviceSettingsScreen(
-                session = settingsSession,
-                controller = controller,
-                onBack = { deviceSettingsAuthority = null },
-            )
+            V1CenteredContent {
+                DeviceSettingsScreen(
+                    session = settingsSession,
+                    controller = controller,
+                    onBack = { deviceSettingsAuthority = null },
+                )
+            }
             return@Surface
         }
         homeStateHolder.SaveableStateProvider("home") {
@@ -434,6 +440,8 @@ private fun BluetoothAuthorizedRuntimePanel(
             savedBoardRetryPending = state.savedBoardRetryPending,
         )
         is DeviceAuthorizationUiState.Starting -> {
+            // The person reads the six digits from the device into Android's prompt (D-221 Q-13).
+            V1KeepScreenOnWhile(true)
             val purpose = authorization.purpose
             val instructions = androidSystemPairingInstructions(purpose)
             StatusCard(
@@ -445,6 +453,7 @@ private fun BluetoothAuthorizedRuntimePanel(
             }
         }
         is DeviceAuthorizationUiState.Pending -> {
+            V1KeepScreenOnWhile(true)
             val purpose = authorization.purpose
             val instructions = androidSystemPairingInstructions(purpose)
             StatusCard(
@@ -625,10 +634,13 @@ private fun BluetoothRuntimePanel(
                 Text("Stop reconnecting")
             }
         }
-        is BleRuntimeState.AwaitingAuthorization -> StatusCard(
-            "Connecting",
-            "Waiting for your device to answer.",
-        )
+        is BleRuntimeState.AwaitingAuthorization -> {
+            V1KeepScreenOnWhile(true)
+            StatusCard(
+                "Connecting",
+                "Waiting for your device to answer.",
+            )
+        }
         is BleRuntimeState.Connecting -> {
             StatusCard("Connecting", "Connecting to ${state.companion.publicLabel}.")
             OutlinedButton(onClick = controller::disconnectBluetoothDevice, modifier = Modifier.fillMaxWidth()) {
@@ -636,6 +648,7 @@ private fun BluetoothRuntimePanel(
             }
         }
         is BleRuntimeState.Negotiating -> {
+            V1KeepScreenOnWhile(state.phase == BleNegotiationPhase.AUTHORIZATION_CLAIM)
             StatusCard("Connecting safely", state.phase.publicText())
             OutlinedButton(onClick = controller::disconnectBluetoothDevice, modifier = Modifier.fillMaxWidth()) {
                 Text("Cancel connection")
@@ -692,26 +705,18 @@ private fun BluetoothRuntimePanel(
             } else {
                 "Attempt ${state.attempt} of ${state.maximumAttempts} for ${state.companion.publicLabel}."
             }
-            val body = if (state.connectionDiagnostic == null) {
-                progress
-            } else {
-                progress + "\n" +
-                    "Support code: ${state.connectionDiagnostic.supportCode()}"
-            }
+            // Support codes stay in the operation log, not on this card (D-221 Q-9).
             StatusCard(
                 if (state.periodic) "Waiting for device" else "Reconnecting",
-                body,
+                progress,
             )
             OutlinedButton(onClick = controller::disconnectBluetoothDevice, modifier = Modifier.fillMaxWidth()) {
                 Text("Stop reconnecting")
             }
         }
         is BleRuntimeState.Failed -> {
-            val body = if (state.connectionDiagnostic == null) {
-                state.reason.publicText()
-            } else {
-                "${state.reason.publicText()}\nSupport code: ${state.connectionDiagnostic.supportCode()}"
-            }
+            // Support codes stay in the operation log, not on this card (D-221 Q-9).
+            val body = state.reason.publicText()
             StatusCard(
                 "Couldn't connect to the device",
                 if (savedBoardRetryPending) "$body\n$SAVED_BOARD_RETRY_PUBLIC_TEXT" else body,
@@ -978,13 +983,23 @@ private fun FactoryResetNotVerifiedReason.factoryResetPublicText(): String = whe
 
 @Composable
 internal fun SnapshotSummary(title: String, snapshot: CompanionStatusSnapshot) {
-    Text(
-        "$title · ${snapshot.radio.deviceStatusLabel()} · GPS ${snapshot.gnss.publicLabel()} · " +
-            "power ${snapshot.power.publicLabel()} · location sharing ${snapshot.positionSharing.publicLabel()} · " +
-            "waiting requests: ${snapshot.queuedActionCount}",
-        style = MaterialTheme.typography.bodyMedium,
-    )
+    // One plain item per line instead of one long run-on line (D-221 Q-9).
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        snapshotSummaryLines(snapshot).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+    }
 }
+
+internal fun snapshotSummaryLines(snapshot: CompanionStatusSnapshot): List<String> = listOf(
+    "Radio: " + when (snapshot.radio) {
+        CompanionRadioState.UNAVAILABLE -> "not reported"
+        else -> snapshot.radio.publicLabel()
+    },
+    "GPS: ${snapshot.gnss.publicLabel()}",
+    "Power: ${snapshot.power.publicLabel()}",
+    "Location sharing: ${snapshot.positionSharing.publicLabel()}",
+    "Requests waiting on the device: ${snapshot.queuedActionCount}",
+)
 
 @Composable
 internal fun GroupLocationSection(

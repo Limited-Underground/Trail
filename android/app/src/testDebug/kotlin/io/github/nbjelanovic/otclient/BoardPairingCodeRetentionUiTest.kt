@@ -70,7 +70,7 @@ class BoardPairingCodeRetentionUiTest {
     private fun start() {
         compose.onNodeWithText("Start pairing").performClick()
         compose.onNodeWithText("000042").assertIsDisplayed()
-        compose.onNodeWithText("Send to my board").performClick()
+        compose.onNodeWithText("Send to my device").performClick()
     }
 
     @Test

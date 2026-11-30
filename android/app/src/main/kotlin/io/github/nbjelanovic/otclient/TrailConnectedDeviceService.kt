@@ -190,7 +190,7 @@ class TrailConnectedDeviceService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return Notification.Builder(this, CONNECTED_DEVICE_NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(CONNECTED_DEVICE_NOTIFICATION_TITLE)
             .setContentText(CONNECTED_DEVICE_NOTIFICATION_TEXT)
             .setContentIntent(pendingIntent)
