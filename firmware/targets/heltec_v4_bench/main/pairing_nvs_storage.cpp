@@ -1072,7 +1072,10 @@ GroupNvsStorage::Error GroupNvsStorage::commit(const char* partition_label, cons
         writable_ = true;
     }
     nvs_stats_t stats{};
-    std::array<std::uint8_t, Catalog::kMaximumSerializedBytes> actual{};
+    // I-149: one readback buffer outside the app-task stack, used only under the storage
+    // lock (Guard above), so the four group stores share it.
+    static std::array<std::uint8_t, Catalog::kMaximumSerializedBytes> actual;
+    actual.fill(0);
     std::size_t size = actual.size();
     if (nvs_set_blob(handle_, staged_key_.data(), staged_.data(), staged_size_) != ESP_OK ||
         nvs_commit(handle_) != ESP_OK ||
