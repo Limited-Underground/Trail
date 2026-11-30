@@ -3874,6 +3874,27 @@ def test_f7_phone_text_surface() -> None:
             "the phone test sends only app-submitted payloads and omits the fixture text log")
 
 
+def test_f5_exchange_fits_status_session_cap() -> None:
+    """Bench session 1 rerun (2026-11-30): a 120 s boot arm (D-212) passed to
+    F5StatusSession::start, which accepts at most 60 s, so every exchange failed
+    right after the session committed ("exchange unavailable phase=2")."""
+    runtime = (TARGET / "main/board_messaging_runtime.cpp").read_text(encoding="utf-8")
+    session = (ROOT / "firmware/components/companion/include/opentrail/f5_status_session.hpp").read_text(encoding="utf-8")
+    cap = re.search(r"deadline - now > (\d+)", session)
+    arm = re.search(r"constexpr std::uint64_t kArmMs=(\d+)", runtime)
+    exchange = re.search(r"constexpr std::uint64_t kExchangeMaxMs=(\d+);", runtime)
+    require(cap is not None and arm is not None and exchange is not None,
+            "the status-session cap, boot arm and exchange limit must stay explicit")
+    require(int(exchange.group(1)) <= int(cap.group(1)),
+            "the exchange window must fit the F5 status session's own limit")
+    clamp = "deadline_ms_ = std::min(deadline_ms_, claimed_at + kExchangeMaxMs);"
+    start = "if (!packets_->start(claimed_at, deadline_ms_)) return false;"
+    require(clamp in runtime and start in runtime and runtime.index(clamp) < runtime.index(start),
+            "the deadline is clamped to the exchange limit before the status session starts")
+    require(int(arm.group(1)) <= int(cap.group(1)) or clamp in runtime,
+            "a boot arm longer than the status-session cap needs the clamp")
+
+
 def test_f6_phone_status_surface() -> None:
     cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
     component = (TARGET / "main/CMakeLists.txt").read_text(encoding="utf-8")
@@ -3916,7 +3937,8 @@ def main() -> int:
              test_selected_enrollment_request_route, test_pairing_result_protected_route,
              test_pairing_queued_launch_behavior)
     tests = (*tests, test_f5_messaging_runtime_surface, test_companion_gatt_layout_migration,
-             test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface)
+             test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface,
+             test_f5_exchange_fits_status_session_cap)
     for test in tests:
         test()
         print(f"PASS: {test.__name__}")

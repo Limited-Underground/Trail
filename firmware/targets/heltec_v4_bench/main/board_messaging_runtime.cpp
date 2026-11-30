@@ -65,6 +65,9 @@ constexpr std::array<std::uint8_t, 4> kStatusCodes{'1', '2', '3', '4'};
 constexpr char kTestText[] = "MeshTrail text test.";
 // Bench arm per boot (D-212, 2026-11-28): long enough for an owner to send by hand.
 constexpr std::uint64_t kArmMs=120000, kRetryMs=1000;
+// F5StatusSession::start accepts at most 60 s (f5_status_session.hpp). The boot arm covers the
+// rekey; once a session commits, the exchange (and the phone clearance) runs at most this long.
+constexpr std::uint64_t kExchangeMaxMs=60000;
 bool same(const security_evaluation::F5RekeySession::Frame& a,
           const security_evaluation::F5RekeySession::Frame& b) {
     return a.size && a.size==b.size && std::memcmp(a.bytes.data(),b.bytes.data(),a.size)==0;
@@ -388,6 +391,8 @@ bool BoardMessagingRuntime::start_packets() {
                      stores.data_tx, stores.ack_tx, stores.data_rx, stores.ack_rx,
                      packet_radio_, kTextTest ? &text_arm_ : nullptr,
                      kPhoneStatus ? &status_arm_ : nullptr);
+    if (claimed_at > std::numeric_limits<std::uint64_t>::max() - kExchangeMaxMs) return false;
+    deadline_ms_ = std::min(deadline_ms_, claimed_at + kExchangeMaxMs);
     if (!packets_->start(claimed_at, deadline_ms_)) return false;
     const auto ready_at = clock(this);
     if (!base_permitted(ready_at)) return false;
