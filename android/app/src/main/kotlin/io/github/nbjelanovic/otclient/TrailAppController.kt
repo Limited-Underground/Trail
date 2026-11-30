@@ -39,6 +39,8 @@ sealed interface TrailAppUiState {
         val textMessages: V1TextState = V1TextState(),
         val serviceFailure: ConnectedDeviceServiceStartFailure? = null,
         val groupRoster: V1BoardGroupState = V1BoardGroupState(),
+        /** The saved board will be tried again by itself; presentation only, grants nothing. */
+        val savedBoardRetryPending: Boolean = false,
     ) : TrailAppUiState
 }
 
@@ -651,6 +653,7 @@ class TrailAppController(
                 factoryResetConfirmationVisible = factoryResetConfirmation != null,
                 groupConfirmation = groupConfirmationCoordinator?.state ?: V1GroupConfirmationState.Unsupported,
                 groupRoster = bluetoothRuntime.boardGroupState(),
+                savedBoardRetryPending = bluetoothRuntime.savedBoardRetryPending,
             ),
         )
     }

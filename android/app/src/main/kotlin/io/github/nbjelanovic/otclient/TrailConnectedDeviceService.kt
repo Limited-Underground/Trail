@@ -108,6 +108,8 @@ class TrailConnectedDeviceService : Service() {
                 bluetoothRecoveryObserver = operationLog::recordBluetoothRecovery,
                 deviceParameterObserver = operationLog::recordDeviceParameters,
                 benchTextRecord = applicationContext.readF7BenchRecord(),
+                // Retry the saved board by itself while the app is on screen (no force-stop needed).
+                savedBoardAutoRetry = true,
             ).apply { attachTextOutbox(AndroidV1TextOutboxStorage(applicationContext)) }
             val createdController = TrailAppController(
                 localController = CompanionAppController(UnavailableProductionLocalTransport),

@@ -612,7 +612,11 @@ class TrailActivityController(
             // with the saved board. Keep that owner attached while the board is away so a message
             // can be saved as Waiting. Saving grants no send authority: the runtime still sends
             // only through a live, authenticated session bound to the same recipient.
-            if (ownerState.runtimeState == BleRuntimeState.Idle && ownerState.textMessages.recipient == null) {
+            // The owner also stays attached while it will retry a saved board it has already found
+            // in this run; otherwise leaving would destroy the bound owner and its retry.
+            if (ownerState.runtimeState == BleRuntimeState.Idle && ownerState.textMessages.recipient == null &&
+                !ownerState.savedBoardRetryPending
+            ) {
                 // The bounded D0 scan ended without an owner. First-time setup stays explicit.
                 if (returningOwnerFromModeChoice) mode = null
                 detachServiceAttachment()
@@ -709,6 +713,7 @@ class TrailActivityController(
                 quickStatus = portState?.quickStatus ?: V1QuickStatusState(),
                 textMessages = portState?.textMessages ?: V1TextState(),
                 groupRoster = portState?.groupRoster ?: V1BoardGroupState(),
+                savedBoardRetryPending = portState?.savedBoardRetryPending == true,
                 runtimeState = runtime,
                 permissionState = permissionState,
                 permissionRequestInFlight = permissionRequestInFlight,

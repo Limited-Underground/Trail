@@ -64,6 +64,8 @@ internal const val MAX_PUBLIC_LABEL_CHARS = 64
 internal const val MAX_ENDPOINT_TOKEN_CHARS = 256
 internal const val DEFAULT_MAX_RECONNECT_ATTEMPTS = 3
 internal const val PERIODIC_RECONNECT_DELAY_MILLIS = 15_000L
+/** Saved-board retry after a recoverable failure while the app is visible: 5 s, 10 s, 20 s, then every 30 s. */
+internal val SAVED_BOARD_RETRY_DELAYS_MILLIS = longArrayOf(5_000L, 10_000L, 20_000L, 30_000L)
 internal const val INITIAL_GATT_PROFILE_TIMEOUT_MILLIS = 45_000L
 internal const val NEGOTIATION_STEP_TIMEOUT_MILLIS = 15_000L
 internal const val ACTION_RESULT_TIMEOUT_MILLIS = 10_000L
@@ -474,6 +476,12 @@ class BleCompanionRuntime(
     private val bluetoothRecoveryObserver: (BluetoothRecoveryTrigger) -> Unit = {},
     benchTextRecord: ByteArray? = null,
     private val deviceParameterObserver: (CompanionDeviceParameters) -> Unit = {},
+    /**
+     * Retry the saved (bonded, returning-owner) board by itself after a recoverable failure, with
+     * backoff, only while an app screen observes this runtime. Off by default; the connected-device
+     * service turns it on. It never starts Add Device, pairing or a PIN prompt.
+     */
+    private val savedBoardAutoRetry: Boolean = false,
 ) : AutoCloseable {
     private val benchTextPins = F7BenchPins.decode(benchTextRecord)
     private val benchQuickStatus = benchTextPins?.quickStatus == true
@@ -569,6 +577,18 @@ class BleCompanionRuntime(
     private var pendingSnapshotExchangeId = 0L
     private var statusRefreshForeground = false
     private var statusRefreshTimer: BleReconnectLease? = null
+    // Saved-board automatic retry (see savedBoardAutoRetry). The flags never grant authority: each
+    // retry runs the same bonded D0 scan and protected claim as opening the app.
+    private var savedBoardSeen = false
+    private var savedBoardRetryStopped = false
+    private var savedBoardRetryEligible = false
+    private var savedBoardRetryStep = 0
+    private var savedBoardRetryLease: BleReconnectLease? = null
+    private var savedBoardRetryToken: Any? = null
+
+    /** True while the current Idle or Failed state will be retried by itself for the saved board. */
+    val savedBoardRetryPending: Boolean
+        get() = savedBoardRetryEligible
     private var pendingStatusRefresh: PendingStatusRefresh? = null
     private var lastParameterRequestAtMillis: Long? = null
     private var pairingResultEnabled = false
@@ -758,6 +778,8 @@ class BleCompanionRuntime(
         if (bluetoothPowerToken !== token || closed || !lifecycleActive) return
         observeRecovery(BluetoothRecoveryTrigger.BLUETOOTH_TURNED_ON)
         recoverBlockedDiscovery(explicit = false)
+        // A saved-board retry waiting on its backoff tries at once when Bluetooth comes back.
+        retrySavedBoardSoon()
     }
 
     private fun observeRecovery(trigger: BluetoothRecoveryTrigger) {
@@ -766,7 +788,15 @@ class BleCompanionRuntime(
 
     /** An explicit retry preserves the last discovery route and all protection gates. */
     @Synchronized
-    fun retryDiscovery(): BluetoothRecoveryRefusal? = recoverBlockedDiscovery(explicit = true)
+    fun retryDiscovery(): BluetoothRecoveryRefusal? {
+        requireOwnerThread()
+        if (!deliveringObserver && !closed && lifecycleActive) {
+            // Try again is the person's action: start the saved-board backoff afresh.
+            savedBoardRetryStopped = false
+            savedBoardRetryStep = 0
+        }
+        return recoverBlockedDiscovery(explicit = true)
+    }
 
     private fun recoverBlockedDiscovery(explicit: Boolean): BluetoothRecoveryRefusal? {
         requireOwnerThread()
@@ -825,9 +855,15 @@ class BleCompanionRuntime(
         if (deliveringObserver) return
         if (!lifecycleActive || closed) return
         val failure = (state as? BleRuntimeState.Failed)?.reason
+        // A recoverable saved-board failure keeps the saved-board route: Add Device (D1) would
+        // never show a board that is already paired.
         val retryReturningOwner = retryDiscoveryRoute == DiscoveryRoute.RETURNING_OWNER &&
-            (failure == BleRuntimeFailure.CONNECTION_START_FAILED || failure == BleRuntimeFailure.RECONNECT_EXHAUSTED)
+            (failure == BleRuntimeFailure.CONNECTION_START_FAILED || failure == BleRuntimeFailure.RECONNECT_EXHAUSTED ||
+                (failure != null && savedBoardRetryEligible))
         if (!retryReturningOwner) retryDiscoveryRoute = DiscoveryRoute.ADD_DEVICE
+        // An explicit user action resets the saved-board backoff and any earlier stop.
+        savedBoardRetryStopped = false
+        savedBoardRetryStep = 0
         lifecycleAuthorizationFailure = null
         val resetTarget = factoryResetVerificationTarget ?: facade.loadPendingFactoryResetReceipt()?.let { receipt ->
             if (receipt == 0uL) null else FactoryResetVerificationTarget(receipt, companion = null)
@@ -1016,6 +1052,8 @@ class BleCompanionRuntime(
             state is BleRuntimeState.FactoryResetErasing ||
             state is BleRuntimeState.FactoryResetVerifying
         ) return
+        // Stop reconnecting / Cancel is the person's choice: no automatic saved-board retry after it.
+        if (lifecycleActive) savedBoardRetryStopped = true
         selected = null
         reconnectAttempt = 0
         invalidateAndRelease()
@@ -1037,11 +1075,122 @@ class BleCompanionRuntime(
         requireOwnerThread()
         if (closed || foreground == statusRefreshForeground) return
         statusRefreshForeground = foreground
-        if (foreground) scheduleStatusRefresh(0)
-        else {
+        if (foreground) {
+            scheduleStatusRefresh(0)
+            // Back on screen: a waiting saved-board retry tries at once with a fresh backoff.
+            retrySavedBoardSoon()
+        } else {
             statusRefreshTimer?.close()
             statusRefreshTimer = null
+            // No saved-board retry scans while no app screen observes this runtime.
+            closeSavedBoardRetryTimer()
         }
+    }
+
+    private fun savedBoardRetryAllowed(next: BleRuntimeState): Boolean {
+        if (!savedBoardAutoRetry || closed || !lifecycleActive || savedBoardRetryStopped ||
+            retryDiscoveryRoute != DiscoveryRoute.RETURNING_OWNER || authorizationClaim != null ||
+            factoryResetVerificationTarget != null || lifecycleAuthorizationFailure != null
+        ) return false
+        val recoverable = when (next) {
+            // Board not found: retry only for a board this phone has used before (I-141 recipient or
+            // a bonded saved board seen by this owner). First use stays an explicit Add Device.
+            BleRuntimeState.Idle -> savedBoardSeen || textOutbox?.recipient != null
+            is BleRuntimeState.Failed -> savedBoardFailureRecoverable(next)
+            else -> false
+        }
+        return recoverable && !facade.requiresFreshSetupAfterVerifiedReset()
+    }
+
+    /** Failures that need the person (bond removed, refused, permission, ambiguity, old firmware) stay shown. */
+    private fun savedBoardFailureRecoverable(failed: BleRuntimeState.Failed): Boolean {
+        when (failed.connectionDiagnostic) {
+            BleConnectionDiagnostic.GATT_PERMISSION_REVOKED,
+            BleConnectionDiagnostic.GATT_SECURITY_REJECTED,
+            BleConnectionDiagnostic.GATT_BOND_REQUIRED,
+            BleConnectionDiagnostic.GATT_AUTHORIZATION_REJECTED -> return false
+            else -> Unit
+        }
+        return when (failed.reason) {
+            BleRuntimeFailure.SETUP_LABEL_AMBIGUOUS,
+            BleRuntimeFailure.SETUP_LABEL_CHANGED,
+            BleRuntimeFailure.RETURNING_OWNER_AMBIGUOUS,
+            BleRuntimeFailure.AUTHORIZATION_UNSUPPORTED,
+            BleRuntimeFailure.SESSION_COUNTER_EXHAUSTED -> false
+            else -> true
+        }
+    }
+
+    /** Runs on every published state, before observers see it, so presentation reads a current flag. */
+    private fun updateSavedBoardRetry(next: BleRuntimeState) {
+        if (!savedBoardAutoRetry) return
+        val eligible = savedBoardRetryAllowed(next)
+        savedBoardRetryEligible = eligible
+        closeSavedBoardRetryTimer()
+        if (!eligible) return
+        val delays = SAVED_BOARD_RETRY_DELAYS_MILLIS
+        val delay = delays[savedBoardRetryStep.coerceAtMost(delays.size - 1)]
+        savedBoardRetryStep = (savedBoardRetryStep + 1).coerceAtMost(delays.size)
+        armSavedBoardRetry(delay)
+    }
+
+    /** Foreground return, Bluetooth on: reset the backoff and try at once (through the scheduler). */
+    private fun retrySavedBoardSoon() {
+        // Only schedules; the timer callback rechecks every condition on its own turn.
+        if (!savedBoardAutoRetry || closed || !lifecycleActive) return
+        val current = state
+        if (savedBoardRetryEligible && (current === BleRuntimeState.Idle || current is BleRuntimeState.Failed)) {
+            savedBoardRetryStep = 0
+            armSavedBoardRetry(0)
+            return
+        }
+        // The existing periodic saved-board reconnect also tries at once when the app returns.
+        val waiting = current as? BleRuntimeState.Reconnecting ?: return
+        if (!waiting.periodic || reconnectLease == null || !statusRefreshForeground ||
+            selected?.endpointToken != waiting.companion.endpointToken) return
+        reconnectLease?.close()
+        val scheduleGeneration = generation
+        val attempt = reconnectAttempt
+        reconnectLease = scheduler.schedule(0) { onReconnectTimer(scheduleGeneration, waiting.companion, attempt) }
+    }
+
+    private fun armSavedBoardRetry(delayMillis: Long) {
+        closeSavedBoardRetryTimer()
+        if (!statusRefreshForeground) return
+        val token = Any()
+        savedBoardRetryToken = token
+        savedBoardRetryLease = scheduler.schedule(delayMillis) { onSavedBoardRetryTimer(token) }
+    }
+
+    private fun closeSavedBoardRetryTimer() {
+        savedBoardRetryToken = null
+        val lease = savedBoardRetryLease
+        savedBoardRetryLease = null
+        lease?.close()
+    }
+
+    @Synchronized
+    private fun onSavedBoardRetryTimer(token: Any) {
+        requireOwnerThread()
+        if (savedBoardRetryToken !== token) return
+        savedBoardRetryToken = null
+        savedBoardRetryLease = null
+        val current = state
+        if (deliveringObserver || closed || !lifecycleActive || !statusRefreshForeground || !savedBoardRetryEligible ||
+            authorizationClaim != null || (current !== BleRuntimeState.Idle && current !is BleRuntimeState.Failed)
+        ) return
+        // Same route as opening the app: a bounded bonded D0 scan, then the protected owner claim.
+        selected = null
+        reconnectAttempt = 0
+        periodicReconnect = false
+        invalidateAndRelease()
+        val preflight = facade.preflight()
+        if (!preflight.isReady) {
+            // Bluetooth off or permission gone: the Blocked recovery (Bluetooth on, foreground) owns it.
+            publish(BleRuntimeState.Blocked(preflight.blocker!!))
+            return
+        }
+        beginReturningOwnerDiscoveryOrFail()
     }
 
     private fun scheduleStatusRefresh(delayMillis: Long) {
@@ -1621,6 +1770,8 @@ class BleCompanionRuntime(
         closed = true
         lifecycleActive = false
         releaseBluetoothPowerWatcher()
+        savedBoardRetryEligible = false
+        closeSavedBoardRetryTimer()
         selected = null
         factoryResetVerificationTarget = null
         invalidateAndRelease()
@@ -1711,6 +1862,8 @@ class BleCompanionRuntime(
                         publish(BleRuntimeState.Idle)
                     }
                 } else {
+                    // One bonded board advertising the saved-board service: this owner retries it.
+                    savedBoardSeen = true
                     beginReturningOwnerConnection(candidate, isReconnect = periodicCycle)
                 }
             }
@@ -2865,6 +3018,8 @@ class BleCompanionRuntime(
                     CompanionAuthorizationClaimOutcome.DENIED -> {
                         operationTimeoutLease?.close()
                         operationTimeoutLease = null
+                        // The board refused this phone: that needs the person, never an automatic retry.
+                        if (claim.automaticReturningOwner) savedBoardRetryStopped = true
                         claim.terminal = true
                         emitAuthorizationEvent(claim, DeviceAuthorizationClaimEvent.Denied(claim.publicOperationToken))
                         if (authorizationClaim?.operationId == claim.operationId) authorizationEnded()
@@ -2977,6 +3132,9 @@ class BleCompanionRuntime(
         authorizationClaim = null
         reconnectAttempt = 0
         periodicReconnect = false
+        savedBoardSeen = true
+        savedBoardRetryStopped = false
+        savedBoardRetryStep = 0
         val groupLocation = GroupLocationSnapshot.authoritativeUnavailable(
             snapshot.revision,
             snapshot.positionSharing,
@@ -3690,6 +3848,7 @@ class BleCompanionRuntime(
     }
 
     private fun publish(next: BleRuntimeState) {
+        updateSavedBoardRetry(next)
         state = next
         deliverState(observer, next)
         scheduleTextOutbox()

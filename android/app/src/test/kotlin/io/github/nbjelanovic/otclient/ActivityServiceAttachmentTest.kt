@@ -706,6 +706,80 @@ class ActivityServiceAttachmentTest {
         service.owner.close()
     }
 
+    /**
+     * Owner request 2026-11-30: with the app left open, a saved board that failed once and then went
+     * away is tried again by itself. The screen keeps the owner attached instead of returning to
+     * first use, and the retry uses only the bonded saved-board scan: no service start, no Add Device.
+     */
+    @Test
+    fun openAppKeepsRetryingASavedBoardFoundEarlierInThisRun() {
+        val service = ServiceGraph(savedBoardAutoRetry = true)
+        val connector = Connector(service).apply { allowReturningOwner = true }
+        val activity = service.activity(connector)
+        service.enableReturningOwnerBond()
+
+        activity.onLifecycleStart()
+        service.facade.returningOwnerScans.single().apply {
+            emit(BleScanEvent.Candidate(CANDIDATE))
+            emit(BleScanEvent.Complete)
+        }
+        service.facade.connections.single().emit(BleGattEvent.Failed(BleGattFailure.PLATFORM_FAILURE))
+        assertIs<BleRuntimeState.Failed>(bluetooth(activity).runtimeState)
+        assertTrue(bluetooth(activity).savedBoardRetryPending)
+
+        service.scheduler.callbacks.last()()
+        assertEquals(2, service.facade.returningOwnerScans.size)
+        service.facade.returningOwnerScans.last().emit(BleScanEvent.Complete)
+        val away = bluetooth(activity)
+        assertIs<BleRuntimeState.Idle>(away.runtimeState)
+        assertTrue(away.savedBoardRetryPending)
+        assertEquals(0, connector.closedBindings)
+
+        service.scheduler.callbacks.last()()
+        service.facade.returningOwnerScans.last().apply {
+            emit(BleScanEvent.Candidate(CANDIDATE))
+            emit(BleScanEvent.Complete)
+        }
+        assertEquals(2, service.facade.connections.size)
+        assertEquals(BleConnectionPurpose.EXISTING_OWNER, service.facade.connections.last().purpose)
+        assertTrue(service.facade.scans.isEmpty())
+        assertEquals(0, service.authorization.claims)
+        assertEquals(0, service.starts)
+        activity.close()
+        service.owner.close()
+    }
+
+    /** A running background service left in Failed tries again as soon as the app is back on screen. */
+    @Test
+    fun runningServiceInFailedStateRetriesWhenTheAppReturns() {
+        val service = ServiceGraph(savedBoardAutoRetry = true)
+        val activity = service.activity()
+        service.establishReady(activity)
+        service.facade.allowReturningOwnerScan = true
+        // The board restarts; the automatic reconnect reaches it but fails.
+        service.facade.connections.single().emit(BleGattEvent.Disconnected)
+        assertIs<BleRuntimeState.Reconnecting>(bluetooth(activity).runtimeState)
+        service.scheduler.callbacks.last()()
+        assertEquals(2, service.facade.connections.size)
+        service.facade.connections.last().emit(BleGattEvent.Failed(BleGattFailure.PLATFORM_FAILURE))
+        assertIs<BleRuntimeState.Failed>(bluetooth(activity).runtimeState)
+        val pendingRetry = service.scheduler.callbacks.last()
+
+        activity.onLifecycleStop()
+        pendingRetry()
+        assertTrue(service.facade.returningOwnerScans.isEmpty(), "no retry scan in the background")
+        assertIs<BleRuntimeState.Failed>(service.owner.state.runtimeState)
+
+        activity.onLifecycleStart()
+        service.scheduler.callbacks.last()()
+        assertIs<BleRuntimeState.FindingReturningOwner>(bluetooth(activity).runtimeState)
+        assertEquals(1, service.facade.returningOwnerScans.size)
+        assertEquals(1, service.starts)
+        assertEquals(1, service.facade.scans.size)
+        activity.close()
+        service.owner.close()
+    }
+
     @Test
     fun delayedReturningOwnerBindingCannotActivateAfterBackgroundOrPermissionRevocation() {
         for (background in listOf(false, true)) {
@@ -1124,9 +1198,11 @@ class ActivityServiceAttachmentTest {
         val permissions: Permissions = Permissions(),
         val facade: Facade = Facade(),
         outbox: V1TextOutboxStorage? = null,
+        savedBoardAutoRetry: Boolean = false,
     ) {
         val scheduler = Scheduler()
-        val runtime = BleCompanionRuntime(facade, scheduler).also { runtime -> outbox?.let(runtime::attachTextOutbox) }
+        val runtime = BleCompanionRuntime(facade, scheduler, savedBoardAutoRetry = savedBoardAutoRetry)
+            .also { runtime -> outbox?.let(runtime::attachTextOutbox) }
         val authorization = Authorization()
         val controller = TrailAppController(
             localController = CompanionAppController(FakeCompanionTransport()),

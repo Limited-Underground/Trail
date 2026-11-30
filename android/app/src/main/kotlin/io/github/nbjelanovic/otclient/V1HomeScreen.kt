@@ -81,7 +81,7 @@ internal fun V1HomeScreen(
         is BleRuntimeState.Reconnecting, BleRuntimeState.FindingReturningOwner -> "Reconnecting to device"
         is BleRuntimeState.Connecting, is BleRuntimeState.Negotiating -> "Connecting to device"
         is BleRuntimeState.AwaitingAuthorization -> "Let this phone connect"
-        else -> "No device connected"
+        else -> if (bluetooth?.savedBoardRetryPending == true) "Waiting for device" else "No device connected"
     }
     V1AppShell(
         state = V1AppNavigationState.empty().select(destination),

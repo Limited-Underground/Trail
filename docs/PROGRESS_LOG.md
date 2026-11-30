@@ -4,6 +4,45 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-11-30
 
+### OT-0344 Reconnect to the saved board without a force-stop
+
+Owner report (2026-11-30): on both phones the app often stayed "not connected" or on
+"Couldn't connect to the device", and only a force-stop and reopen brought the board back.
+The owner asked that the app reconnect by itself in every case. Causes found in the code:
+
+- The connection runtime (`BleCompanionRuntime`) treated most saved-board failures as
+  final. A step timeout while the board was still starting, a failed protected check on the
+  reconnect after a board restart, a connection Android could not set up
+  (`GATT_PLATFORM_FAILURE`) or a failed scan ended in `Failed` with nothing scheduled
+  (`failAndRelease`, `finishAuthorizationTransportFailure`, `handleConnectionFailure`). A board
+  not found when the app opened ended in `Idle` (`onReturningOwnerScanEvent`, the I-141 limit).
+- A running background connection service kept that final state. Coming back to the app only
+  showed it again; only a new app process made a fresh connection owner and a fresh search.
+- "Scan again" after most of these failures switched to Add Device, which never shows a board
+  that is already paired.
+
+The runtime now retries the saved (paired) board by itself while the app is on screen: after
+5 s, 10 s, 20 s, then every 30 s, each time with the same short saved-board search and the same
+protected board check as opening the app. It tries at once when the app comes back on screen or
+Bluetooth is turned on, and does no new scans while no screen is open (the existing reconnect
+after a dropped link is unchanged). On a saved-board failure the button reads "Try again now"
+and searches the saved board. These are not retried and stay on screen as before: the pairing
+was removed or rejected, Nearby devices permission was lost, the board refused this phone, two
+saved boards answered, the board firmware is too old, or the person tapped Stop reconnecting.
+First use (no saved recipient and no saved board found in this run) stays the explicit Add
+Device. No security check changed: a retry never pairs, never asks for a PIN and never connects
+to a board that is not already paired with the phone.
+
+Checks: `BleCompanionRuntimeTest` gains 11 tests (retry after a negotiation timeout, link drop
+then failed reconnect, background stop and immediate retry on return, bounded backoff, the
+not-retried cases, first use and Add Device, board away at app open with a saved recipient,
+Bluetooth on, Try again keeps the saved-board route, off unless enabled);
+`ActivityServiceAttachmentTest` gains 2 (open app keeps retrying, running service retries when
+the app returns). With the retry turned off in the runtime, 10 of the new tests fail.
+Offline: `:protocol:test` (149 tests) and `:app:testDebugUnitTest` (877 tests) passed with 0
+failures, `:app:compileV1TestKotlin` built, and `tools/check_repository_docs.py` passed. Not yet
+checked on the phones and boards.
+
 ### OT-0343 Save a message while the saved board is away
 
 In the 2026-11-30 bench rerun (step 10) board A was off from the moment the Note20
