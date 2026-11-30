@@ -99,7 +99,15 @@ open class MainActivity : ComponentActivity() {
 
         operationLog.appOpened()
         inviteQr = ZxingInviteQr { inviteScan.launch(it) }.also { V1InviteQrBinding.current = it }
+        // A tapped message notification opens the conversation (task 3); not again after a rotation.
+        if (savedInstanceState == null) V1ConversationOpenRequests.from(intent)
         setContent { TrailTheme { TrailApp(appController) { AdditionalTools() } } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        V1ConversationOpenRequests.from(intent)
     }
 
     override fun onResume() {
@@ -1233,6 +1241,11 @@ internal fun TrailTheme(content: @Composable () -> Unit) {
             surfaceContainerLow = Color(0xFF0A2017),
             outline = Color(0xFF587E6B),
             outlineVariant = Color(0xFF294C3D),
+            // D-221 Q-3: the one warning colour, for "Need assistance" and failed messages.
+            error = Color(0xFFFFB4AB),
+            onError = Color(0xFF690005),
+            errorContainer = Color(0xFF93000A),
+            onErrorContainer = Color(0xFFFFDAD6),
         ),
         content = content,
     )

@@ -13,16 +13,25 @@ internal data class V1TextOutboxEntry(
     val text: String,
     val state: V1TextOutboxPhase,
     val attempts: Int,
+    /** Phone wall-clock time it was written; 0 for messages saved before times were kept. */
+    val atMillis: Long = 0L,
 ) {
     override fun toString() = "V1TextOutboxEntry(state=$state, attempts=$attempts, text=redacted)"
 }
 
-/** One received text. The board's message id and counter identify a re-delivery of the same radio message. */
+/**
+ * One received text or quick status. For a text, the board's message id and counter identify a
+ * re-delivery of the same radio message. A quick status ([status] 1-4, its wire value) has neither;
+ * its [text] is the status label, so it reads the same in the history.
+ */
 internal data class V1ReceivedTextEntry(
     val id: Long,
     val messageId: UInt,
     val counter: ULong,
     val text: String,
+    /** Phone wall-clock time it arrived; 0 for texts saved before times were kept. */
+    val atMillis: Long = 0L,
+    val status: Int = 0,
 ) {
     override fun toString() = "V1ReceivedTextEntry(text=redacted)"
 }
@@ -44,6 +53,10 @@ internal interface V1TextOutboxStorage {
 /** Owned by the BLE runtime thread. A durable reservation precedes each possible BLE write. */
 internal class V1TextOutbox(
     private val storage: V1TextOutboxStorage,
+    /** Called once for each newly saved received text or status (task 3 notifications). */
+    private val onReceived: (V1ReceivedTextEntry) -> Unit = {},
+    /** Shown next to each message. [nowMillis] is a monotonic clock for retry timing only. */
+    private val wallClockMillis: () -> Long = System::currentTimeMillis,
     private val nowMillis: () -> Long,
 ) {
     private val loaded = storage.load()
@@ -93,7 +106,7 @@ internal class V1TextOutbox(
             if (oldestFinished < 0) return false
             retained.removeAt(oldestFinished)
         }
-        retained.add(V1TextOutboxEntry(id, text, V1TextOutboxPhase.WAITING, attempts = 0))
+        retained.add(V1TextOutboxEntry(id, text, V1TextOutboxPhase.WAITING, attempts = 0, atMillis = wallClockMillis()))
         return commit(snapshot.copy(entries = retained.toList()))
     }
 
@@ -104,9 +117,24 @@ internal class V1TextOutbox(
     fun receive(digest: String, messageId: UInt, counter: ULong, text: String): Boolean {
         if (unavailable || V1TextComposer.refusal(text) != null || !bindRecipient(digest)) return false
         if (received.any { it.messageId == messageId && it.counter == counter }) return true
-        val id = nextId() ?: return false
-        val kept = (received + V1ReceivedTextEntry(id, messageId, counter, text)).takeLast(V1_TEXT_RECEIVED_LIMIT)
-        return commit(snapshot.copy(received = kept))
+        return keep(V1ReceivedTextEntry(nextId() ?: return false, messageId, counter, text, wallClockMillis()))
+    }
+
+    /**
+     * Keeps a quick status the board delivered (task 3), so it shows in the history with its time and a
+     * "Need assistance" stays visible until seen. The runtime accepts each status event once.
+     */
+    fun receiveStatus(digest: String, status: io.github.nbjelanovic.otprotocol.CompanionQuickStatus): Boolean {
+        if (unavailable || !bindRecipient(digest)) return false
+        return keep(V1ReceivedTextEntry(nextId() ?: return false, 0u, 0uL, V1QuickStatusComposer.label(status),
+            wallClockMillis(), status.wireValue))
+    }
+
+    private fun keep(entry: V1ReceivedTextEntry): Boolean {
+        val kept = (received + entry).takeLast(V1_TEXT_RECEIVED_LIMIT)
+        if (!commit(snapshot.copy(received = kept))) return false
+        onReceived(entry)
+        return true
     }
 
     private fun nextId(): Long? {

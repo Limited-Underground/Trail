@@ -1,0 +1,579 @@
+package io.github.nbjelanovic.otclient
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
+
+/** Task 3 (D-221 Q-1): the conversation list, one conversation, the quick-message editor, Nearby people. */
+internal enum class V1MessagesPage { LIST, CONVERSATION, CUSTOMIZE, NEARBY }
+
+internal const val V1_QUICK_MESSAGES_TAG = "quick-messages"
+internal const val V1_CONVERSATION_HISTORY_TAG = "conversation-history"
+
+internal const val V1_NO_CONVERSATIONS_TEXT =
+    "Pair your device with another MeshTrail device on the Device tab. Your conversation shows up here."
+
+@Composable
+internal fun V1MessagesScreen(
+    connectionStatus: String,
+    onConnect: () -> Unit,
+    initiallyEditing: Boolean = false,
+    initiallyOpen: Boolean = false,
+    quickStatus: V1QuickStatusState = V1QuickStatusState(),
+    onSubmitQuickStatus: (V1QuickStatusRecipient, CompanionQuickStatus) -> Boolean = { _, _ -> false },
+    textMessages: V1TextState = V1TextState(),
+    onSubmitText: (V1QuickStatusRecipient, String) -> Boolean = { _, _ -> false },
+    /** The last received message the person saw ([V1ConversationReadMark]). */
+    seenThrough: Long = 0L,
+    onSeen: (Long) -> Unit = {},
+    /** Rises each time a notification or the Need assistance banner asks to open the conversation. */
+    openRequest: Int = 0,
+    nowMillis: () -> Long = System::currentTimeMillis,
+) {
+    var page by rememberSaveable {
+        mutableStateOf(when {
+            initiallyEditing -> V1MessagesPage.CUSTOMIZE
+            initiallyOpen -> V1MessagesPage.CONVERSATION
+            else -> V1MessagesPage.LIST
+        })
+    }
+    var handledOpenRequest by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(openRequest) {
+        if (openRequest > handledOpenRequest) {
+            handledOpenRequest = openRequest
+            page = V1MessagesPage.CONVERSATION
+        }
+    }
+    val hasConversation = textMessages.recipient != null || quickStatus.recipient != null ||
+        textMessages.history.isNotEmpty() || textMessages.queued.isNotEmpty() || textMessages.received != null
+    androidx.activity.compose.BackHandler(enabled = page != V1MessagesPage.LIST) {
+        page = if (page == V1MessagesPage.CUSTOMIZE && hasConversation) V1MessagesPage.CONVERSATION
+            else V1MessagesPage.LIST
+    }
+
+    // Quick messages: the built-in ones plus up to 12 of the person's own, kept on this phone.
+    val context = LocalContext.current
+    val preferences = remember { context.getSharedPreferences("v1-local-templates", 0) }
+    val loadedTemplates = remember {
+        V1QuickMessages.load { index ->
+            check(index in (0 until V1QuickMessages.MAX_CUSTOM))
+            preferences.getString("template-$index", null)?.let(V1QuickMessages::normalize)
+        }
+    }
+    var templates by remember { mutableStateOf(loadedTemplates.orEmpty()) }
+    var saveFailed by rememberSaveable { mutableStateOf(false) }
+    fun persist(value: List<String>): Boolean {
+        if (loadedTemplates == null) return false
+        // Only this dedicated preferences file is replaced; no connection/group state is touched.
+        val saved = V1QuickMessages.save(value) { snapshot ->
+            preferences.edit().clear().also { editor ->
+                snapshot.forEachIndexed { index, text -> editor.putString("template-$index", text) }
+            }.commit()
+        }
+        saveFailed = !saved
+        if (saved) templates = value
+        return saved
+    }
+
+    // D-219: the message being written survives a rotation; one draft per conversation.
+    var drafts by rememberSaveable(stateSaver = V1AppNavigationState.draftSaver) {
+        mutableStateOf(V1AppNavigationState.empty())
+    }
+    var submissionNotice by remember(quickStatus.recipient) { mutableStateOf<String?>(null) }
+    // Chips and buttons can keep an earlier callback; these always read the latest connection state.
+    val currentText by rememberUpdatedState(textMessages)
+    val currentStatus by rememberUpdatedState(quickStatus)
+    val submitText by rememberUpdatedState(onSubmitText)
+    val submitStatus by rememberUpdatedState(onSubmitQuickStatus)
+    fun chooseText(value: String): Boolean {
+        val recipient = currentText.recipient
+        val refusal = V1TextComposer.refusal(value)
+        if (refusal != null || recipient == null) {
+            submissionNotice = refusal ?: V1TextComposer.AUTHORITY_UNAVAILABLE
+            return false
+        }
+        val accepted = submitText(recipient, value)
+        submissionNotice = if (accepted) null else "Couldn't queue this message. Your draft is still here."
+        return accepted
+    }
+    fun chooseStatus(value: String) {
+        val status = V1QuickStatusComposer.fromTemplate(value)
+        val recipient = currentStatus.recipient
+        submissionNotice = when {
+            status == null -> { chooseText(value); return }
+            recipient == null -> V1QuickStatusComposer.AUTHORITY_UNAVAILABLE
+            submitStatus(recipient, status) -> "Waiting for the device to confirm your status."
+            else -> "Check whether your status arrived before sending it again."
+        }
+    }
+
+    when (page) {
+        V1MessagesPage.NEARBY -> V1PeopleScreen(V1PeopleScreenState(
+            statusMessage = "Finding nearby people isn't available yet."),
+            onAction = { if (it == V1PeopleUiAction.Back) page = V1MessagesPage.LIST })
+        V1MessagesPage.CUSTOMIZE -> V1QuickMessageEditor(
+            templates = templates,
+            editable = loadedTemplates != null,
+            saveFailed = saveFailed,
+            persist = ::persist,
+            onDone = { page = if (hasConversation) V1MessagesPage.CONVERSATION else V1MessagesPage.LIST },
+        )
+        V1MessagesPage.CONVERSATION -> V1ConversationScreen(
+            onBack = { page = V1MessagesPage.LIST },
+            quickStatus = quickStatus,
+            textMessages = textMessages,
+            seenThrough = seenThrough,
+            onSeen = onSeen,
+            nowMillis = nowMillis,
+            choices = (V1QuickMessages.builtIn + CompanionQuickStatus.entries.map(V1QuickStatusComposer::label) +
+                templates).distinct(),
+            templatesReadable = loadedTemplates != null,
+            onChoose = ::chooseStatus,
+            onCustomize = { page = V1MessagesPage.CUSTOMIZE },
+            draft = drafts.draftFor(V1MessageDraftRoute.PairedDevice),
+            onDraftChange = { value -> drafts.updateDraft(V1MessageDraftRoute.PairedDevice, value)?.let { drafts = it } },
+            onSend = { value ->
+                if (chooseText(value)) drafts.updateDraft(V1MessageDraftRoute.PairedDevice, "")?.let { drafts = it }
+            },
+            notice = submissionNotice,
+        )
+        V1MessagesPage.LIST -> V1ConversationList(
+            connectionStatus = connectionStatus,
+            onConnect = onConnect,
+            hasConversation = hasConversation,
+            textMessages = textMessages,
+            seenThrough = seenThrough,
+            nowMillis = nowMillis,
+            onOpen = { page = V1MessagesPage.CONVERSATION },
+            onNearby = { page = V1MessagesPage.NEARBY },
+        )
+    }
+}
+
+@Composable
+private fun V1ConversationList(
+    connectionStatus: String,
+    onConnect: () -> Unit,
+    hasConversation: Boolean,
+    textMessages: V1TextState,
+    seenThrough: Long,
+    nowMillis: () -> Long,
+    onOpen: () -> Unit,
+    onNearby: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("Messages", style = MaterialTheme.typography.headlineMedium)
+        TextButton(onClick = onConnect) { Text(connectionStatus) }
+        if (hasConversation) {
+            val history = textMessages.history
+            val last = history.lastOrNull()
+            val unread = V1ConversationRules.unread(history, seenThrough)
+            val urgent = V1ConversationRules.pendingAssistance(history, seenThrough) != null
+            val preview = when {
+                last == null -> textMessages.received ?: "No messages yet"
+                last.quickStatus != null -> "Quick status: ${last.text}"
+                last.incoming -> last.text
+                else -> "You: ${last.text}"
+            }
+            Card(onClick = onOpen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(V1_PAIRED_CONVERSATION_NAME, style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (unread.isNotEmpty()) FontWeight.Bold else null, modifier = Modifier.weight(1f))
+                        if (unread.isNotEmpty()) {
+                            Badge(Modifier.semantics { contentDescription = "${unread.size} unread" }) {
+                                Text("${unread.size}")
+                            }
+                        }
+                    }
+                    val time = last?.let { V1ConversationRules.timeLabel(it.atMillis, nowMillis()) }.orEmpty()
+                    Text(listOf(preview, time).filter { it.isNotEmpty() }.joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("No conversations yet", style = MaterialTheme.typography.titleLarge)
+                    Text(V1_NO_CONVERSATIONS_TEXT)
+                }
+            }
+        }
+        OutlinedButton(onClick = onNearby, modifier = Modifier.heightIn(min = 48.dp)) { Text("Nearby people") }
+    }
+}
+
+@Composable
+private fun V1ConversationScreen(
+    onBack: () -> Unit,
+    quickStatus: V1QuickStatusState,
+    textMessages: V1TextState,
+    seenThrough: Long,
+    onSeen: (Long) -> Unit,
+    nowMillis: () -> Long,
+    choices: List<String>,
+    templatesReadable: Boolean,
+    onChoose: (String) -> Unit,
+    onCustomize: () -> Unit,
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    onSend: (String) -> Unit,
+    notice: String?,
+) {
+    // No notification for messages the person is reading; mark them seen while the screen is in front.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, _ ->
+            V1ConversationOnScreen.open = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycle.addObserver(observer)
+        V1ConversationOnScreen.open = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            V1ConversationOnScreen.open = false
+        }
+    }
+    val lifecycleState by lifecycle.currentStateAsState()
+    val history = textMessages.history
+    val newest = V1ConversationRules.newestIncoming(history)
+    LaunchedEffect(newest, seenThrough, lifecycleState) {
+        if (lifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
+            newest > V1ConversationRules.effectiveSeen(history, seenThrough)) onSeen(newest)
+    }
+
+    // I-148: the saved conversation, both ways, oldest first; it stays after the link drops.
+    val conversation = history.ifEmpty {
+        textMessages.queued.map { V1ConversationText(it.text, it.status, incoming = false) }
+    }
+    val liveReceived = textMessages.received.takeIf { conversation.none { it.incoming } }
+    val historyScroll = rememberScrollState()
+    val count = conversation.size + (if (liveReceived != null) 1 else 0)
+    // Open at the newest message and follow new ones, also when the keyboard shortens the view,
+    // unless the person has scrolled up to read older messages.
+    var followNewest by remember { mutableStateOf(true) }
+    LaunchedEffect(historyScroll) {
+        snapshotFlow { historyScroll.value }.collect { value ->
+            val max = historyScroll.maxValue
+            if (max in 1 until Int.MAX_VALUE) followNewest = value >= max - 4
+        }
+    }
+    LaunchedEffect(count) { followNewest = true }
+    LaunchedEffect(count, historyScroll.maxValue, followNewest) {
+        val max = historyScroll.maxValue
+        if (followNewest && max < Int.MAX_VALUE && historyScroll.value != max) historyScroll.scrollTo(max)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+            Text(V1_PAIRED_CONVERSATION_NAME, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        }
+        Column(Modifier.weight(1f).fillMaxWidth().testTag(V1_CONVERSATION_HISTORY_TAG).verticalScroll(historyScroll)
+            .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (conversation.isEmpty() && liveReceived == null) {
+                Text("No messages yet. Write the first one below.", style = MaterialTheme.typography.bodyMedium)
+            }
+            conversation.forEach { message -> V1MessageBubble(message, nowMillis()) }
+            liveReceived?.let { text -> V1MessageBubble(V1ConversationText(text, "Received", incoming = true), nowMillis()) }
+            run {
+                // What is happening right now; the history above keeps the lasting state of each message.
+                // The connection itself shows in the strip at the top of the app.
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    textMessages.outbound?.let {
+                        Text((if (textMessages.currentAttachment) "Message status: " else "Earlier connection: ") +
+                            V1QuickStatusComposer.evidence(it), style = MaterialTheme.typography.bodySmall)
+                        if (textMessages.reason != 0) Text(V1TextComposer.reason(textMessages.reason),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (quickStatus.recipient != null) {
+                        if (history.none { it.quickStatus != null }) quickStatus.received?.let {
+                            Text("Received status: " + V1QuickStatusComposer.label(it), style = MaterialTheme.typography.bodySmall,
+                                color = if (it == CompanionQuickStatus.NEED_ASSISTANCE) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurface)
+                        }
+                        quickStatus.outbound?.let {
+                            Text("Quick status: " + V1QuickStatusComposer.evidence(it), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    notice?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    if (textMessages.queueUnavailable) Text("Saved messages couldn't be opened or updated.",
+                        style = MaterialTheme.typography.bodySmall)
+                    else if (textMessages.recipient == null) Text(V1TextComposer.AUTHORITY_UNAVAILABLE,
+                        style = MaterialTheme.typography.bodySmall)
+                    if (quickStatus.recipient == null) Text(V1QuickStatusComposer.AUTHORITY_UNAVAILABLE,
+                        style = MaterialTheme.typography.bodySmall)
+                    if (!templatesReadable) Text("MeshTrail couldn’t read your saved quick messages.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        // D-221 Q-2: quick messages as one-tap chips above the box.
+        Row(Modifier.fillMaxWidth().testTag(V1_QUICK_MESSAGES_TAG).horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            choices.forEach { value ->
+                val mapped = V1QuickStatusComposer.fromTemplate(value) != null
+                val enabled = if (mapped) quickStatus.recipient != null
+                    else textMessages.recipient != null && V1TextComposer.refusal(value) == null
+                SuggestionChip(onClick = { onChoose(value) }, enabled = enabled, label = { Text(value) },
+                    modifier = Modifier.semantics { contentDescription = "Send: $value" })
+            }
+            AssistChip(onClick = onCustomize, enabled = templatesReadable, label = { Text("Customize") })
+        }
+        // D-219 rule 8: the box and Send stay at the bottom, above the keyboard.
+        val refusal = V1TextComposer.refusal(draft).takeIf { draft.isNotEmpty() }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = draft, onValueChange = onDraftChange, label = { Text("Message") },
+                minLines = 1, maxLines = 4, isError = refusal != null, modifier = Modifier.weight(1f),
+                supportingText = refusal?.let { { Text(it) } })
+            // The counter sits under Send so the box stays short and the history keeps its room.
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Button(onClick = { onSend(draft) },
+                    enabled = textMessages.recipient != null && V1TextComposer.refusal(draft) == null,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Send") }
+                Text(V1ConversationRules.counter(draft), style = MaterialTheme.typography.bodySmall,
+                    color = if (refusal != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun V1MessageBubble(message: V1ConversationText, nowMillis: Long) {
+    val urgent = message.quickStatus == CompanionQuickStatus.NEED_ASSISTANCE
+    val failed = !message.incoming && message.status == "Failed"
+    val side = if (message.incoming) Alignment.Start else Alignment.End
+    Box(Modifier.fillMaxWidth(), contentAlignment = if (message.incoming) Alignment.CenterStart else Alignment.CenterEnd) {
+        Box(Modifier.fillMaxWidth(0.85f).wrapContentWidth(side)) {
+            Surface(shape = RoundedCornerShape(12.dp), color = when {
+                urgent -> MaterialTheme.colorScheme.errorContainer
+                message.incoming -> MaterialTheme.colorScheme.surfaceVariant
+                else -> MaterialTheme.colorScheme.primaryContainer
+            }) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(when {
+                        !message.incoming -> "You"
+                        message.quickStatus != null -> "$V1_PAIRED_CONVERSATION_NAME · quick status"
+                        else -> V1_PAIRED_CONVERSATION_NAME
+                    }, style = MaterialTheme.typography.labelMedium)
+                    Text(message.text, style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (urgent) FontWeight.Bold else null)
+                    val meta = listOfNotNull(
+                        V1ConversationRules.timeLabel(message.atMillis, nowMillis).takeIf { it.isNotEmpty() },
+                        message.status.takeIf { !message.incoming },
+                    ).joinToString(" · ")
+                    if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall,
+                        color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+/** The quick-message editor (Customize): the built-in messages and up to 12 of the person's own. */
+@Composable
+private fun V1QuickMessageEditor(
+    templates: List<String>,
+    editable: Boolean,
+    saveFailed: Boolean,
+    persist: (List<String>) -> Boolean,
+    onDone: () -> Unit,
+) {
+    val focusManager = LocalFocusManager.current
+    val fieldFocus = remember { FocusRequester() }
+    val saveFocus = remember { FocusRequester() }
+    val cancelFocus = remember { FocusRequester() }
+    var text by rememberSaveable { mutableStateOf("") }
+    var editingIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var editingOriginal by rememberSaveable { mutableStateOf<String?>(null) }
+    var editText by rememberSaveable { mutableStateOf("") }
+    val index = editingIndex
+    val formText = if (index == null) text else editText
+    fun candidate(): List<String>? {
+        if (editingIndex != index) return null
+        return if (index == null) V1QuickMessages.add(templates, text)
+            else editingOriginal?.let { V1QuickMessages.edit(templates, index, it, editText) }
+    }
+    val canSave = editable && candidate() != null
+    // Keep actions outside the scrolling content so the IME cannot push them below it.
+    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Quick messages", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = { if (editingIndex == null) onDone() }, enabled = editable && editingIndex == null) { Text("Done") }
+        }
+        Text("Quick statuses go to the other paired device.\nSaved messages stay on this phone until you send them.",
+            style = MaterialTheme.typography.bodySmall)
+        if (!editable) {
+            Text("MeshTrail couldn’t read your saved quick messages.")
+        } else if (saveFailed) {
+            Text("Your draft is still here because MeshTrail couldn’t confirm the save.")
+        }
+        V1QuickMessages.builtIn.forEach { Text(it) }
+        templates.forEachIndexed { index, template ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(template)
+                    // A saved message longer than one radio message can't be sent until it is shortened.
+                    if (V1QuickStatusComposer.fromTemplate(template) == null) {
+                        V1TextComposer.refusal(template)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    }
+                    TextButton(onClick = {
+                        if (editingIndex == null && templates.getOrNull(index) == template) {
+                            editingIndex = index
+                            editingOriginal = template
+                            editText = template
+                        }
+                    }, enabled = editable && editingIndex == null,
+                        modifier = Modifier.semantics { contentDescription = "Edit quick message ${index + 1}" }) {
+                        Text("Edit")
+                    }
+                    Row {
+                        TextButton(onClick = {
+                            if (editingIndex == null && templates.getOrNull(index) == template)
+                                persist(V1QuickMessages.move(templates, index, -1))
+                        },
+                            enabled = editable && editingIndex == null && index > 0,
+                            modifier = Modifier.semantics { contentDescription = "Move quick message ${index + 1} up" }) { Text("Up") }
+                        TextButton(onClick = {
+                            if (editingIndex == null && templates.getOrNull(index) == template)
+                                persist(V1QuickMessages.move(templates, index, 1))
+                        },
+                            enabled = editable && editingIndex == null && index < templates.lastIndex,
+                            modifier = Modifier.semantics { contentDescription = "Move quick message ${index + 1} down" }) { Text("Down") }
+                        TextButton(onClick = {
+                            if (editingIndex == null && templates.getOrNull(index) == template)
+                                persist(templates.filterIndexed { i, _ -> i != index })
+                        },
+                            enabled = editable && editingIndex == null,
+                            modifier = Modifier.semantics { contentDescription = "Remove quick message ${index + 1}" }) { Text("Remove") }
+                    }
+                }
+            }
+        }
+        val staleEdit = index != null && (index !in templates.indices || templates[index] != editingOriginal)
+        OutlinedTextField(value = formText, onValueChange = {
+            if (it.length <= V1QuickMessages.MAX_CHARS) {
+                if (index == null) text = it else editText = it
+            }
+        }, enabled = editable,
+            label = { Text(if (index == null) "Your quick message" else "Edit quick message") },
+            isError = formText.isNotEmpty() && candidate() == null,
+            // Templates reject control characters. Tab is form navigation here, not text,
+            // while the field still wraps long messages and keeps normal editing shortcuts.
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
+            modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus)
+                .focusProperties {
+                    next = if (canSave) saveFocus else if (index != null) cancelFocus else FocusRequester.Default
+                }
+                .onPreviewKeyEvent { event ->
+                    if (event.key == Key.Tab && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed) {
+                        if (event.type == KeyEventType.KeyDown) {
+                            focusManager.moveFocus(if (event.isShiftPressed) FocusDirection.Previous else FocusDirection.Next)
+                        }
+                        true
+                    } else false
+                }, supportingText = {
+                Text(when {
+                    staleEdit -> "This quick message changed. Cancel the edit before choosing it again."
+                    formText.isNotEmpty() && candidate() == null -> "Enter a different message with 1–160 characters of plain text."
+                    else -> "${formText.length}/160 · ${templates.size}/12 custom messages"
+                })
+            })
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(modifier = Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(saveFocus)
+            .focusProperties { previous = fieldFocus; next = if (index != null) cancelFocus else FocusRequester.Default },
+            onClick = {
+                candidate()?.let { value ->
+                    if (persist(value)) {
+                        if (index == null) text = "" else {
+                            editingIndex = null
+                            editingOriginal = null
+                            editText = ""
+                        }
+                    }
+                }
+            }, enabled = canSave) {
+            Text(if (index == null) "Save quick message" else "Save changes")
+        }
+        if (index != null) {
+            OutlinedButton(modifier = Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(cancelFocus)
+                .focusProperties { previous = if (canSave) saveFocus else fieldFocus },
+                onClick = {
+                    focusManager.clearFocus()
+                    editingIndex = null
+                    editingOriginal = null
+                    editText = ""
+                }) { Text("Cancel edit") }
+        }
+    }
+    }
+}

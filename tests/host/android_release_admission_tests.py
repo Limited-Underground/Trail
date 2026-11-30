@@ -421,6 +421,8 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     # device-transfer exclusion above remains mandatory. OT-175 separately
     # approves phone-local custom templates, never BLE secrets. The OT-171
     # pending-setup draft store was removed with "Prepare setup choices" (OT-0348).
+    # D-221 Q-8 (task 3, OT-0351) adds one read mark: the number of the last
+    # received message the person saw, never message text or identity.
     gatt_facade_path = (
         main
         / "kotlin"
@@ -432,7 +434,8 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     )
     gatt_facade = production_by_path[gatt_facade_path]
     package = gatt_facade_path.parent
-    templates_path = package / "V1HomeScreen.kt"
+    templates_path = package / "V1MessagesScreen.kt"
+    read_mark_path = package / "V1Conversations.kt"
     support_path = package / "V1SupportScreen.kt"
     # D-080 (owner, 2026-11-14) separately approves one phone-local display
     # choice: whether the app build label is shown. Admit only its exact private
@@ -442,8 +445,16 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     assert all(
         "SharedPreferences" not in source
         for path, source in production_by_path.items()
-        if path not in {gatt_facade_path, templates_path, display_path}
+        if path not in {gatt_facade_path, templates_path, display_path, read_mark_path}
     )
+    read_mark = production_by_path[read_mark_path]
+    assert read_mark.count("getSharedPreferences(") == 1
+    assert 'getSharedPreferences("v1-conversation-read", Context.MODE_PRIVATE)' in read_mark
+    assert re.findall(r'getLong\("([^"\n]+)"', read_mark) == ["paired-seen-through"]
+    assert re.findall(r'putLong\("([^"\n]+)"', read_mark) == ["paired-seen-through"]
+    for forbidden in ("getString(", "putString(", "getStringSet(", "putStringSet(",
+                      "getInt(", "putInt(", "getFloat(", "putFloat(", "getBoolean(", "putBoolean("):
+        assert forbidden not in read_mark
     display = production_by_path[display_path]
     assert display.count("getSharedPreferences(") == 1
     assert 'getSharedPreferences("v1-app-settings", Context.MODE_PRIVATE)' in display

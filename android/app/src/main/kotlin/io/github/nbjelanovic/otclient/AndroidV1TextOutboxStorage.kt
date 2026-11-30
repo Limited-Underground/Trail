@@ -115,10 +115,12 @@ internal class AndroidV1TextOutboxStorage(context: Context) : V1TextOutboxStorag
 internal object V1TextOutboxSnapshotCodec {
     /** Version 1 has no received texts; it is still read so an update keeps waiting messages. */
     private const val VERSION_1 = 1
-    private const val VERSION = 2
+    /** Version 2 has no times or received statuses; it is still read so an update keeps the history. */
+    private const val VERSION_2 = 2
+    private const val VERSION = 3
     private const val RECIPIENT_BYTES = 64
-    private const val ENTRY_BYTES = 8 + 1 + 1 + 1 + OtxtPayloadCodec.MAX_TEXT_UTF8_BYTES
-    private const val RECEIVED_BYTES = 8 + 4 + 8 + 1 + OtxtPayloadCodec.MAX_TEXT_UTF8_BYTES
+    private const val ENTRY_BYTES = 8 + 1 + 1 + 8 + 1 + OtxtPayloadCodec.MAX_TEXT_UTF8_BYTES
+    private const val RECEIVED_BYTES = 8 + 4 + 8 + 8 + 1 + 1 + OtxtPayloadCodec.MAX_TEXT_UTF8_BYTES
     const val MAX_BYTES = 4 + RECIPIENT_BYTES + V1_TEXT_OUTBOX_LIMIT * ENTRY_BYTES +
         V1_TEXT_RECEIVED_LIMIT * RECEIVED_BYTES
     private val digest = Regex("[0-9a-f]{64}")
@@ -136,6 +138,7 @@ internal object V1TextOutboxSnapshotCodec {
                 out.writeLong(entry.id)
                 out.writeByte(entry.state.code())
                 out.writeByte(entry.attempts)
+                out.writeLong(entry.atMillis)
                 val text = entry.text.toByteArray(Charsets.UTF_8)
                 out.writeByte(text.size)
                 out.write(text)
@@ -145,6 +148,8 @@ internal object V1TextOutboxSnapshotCodec {
                 out.writeLong(entry.id)
                 out.writeInt(entry.messageId.toInt())
                 out.writeLong(entry.counter.toLong())
+                out.writeLong(entry.atMillis)
+                out.writeByte(entry.status)
                 val text = entry.text.toByteArray(Charsets.UTF_8)
                 out.writeByte(text.size)
                 out.write(text)
@@ -158,7 +163,8 @@ internal object V1TextOutboxSnapshotCodec {
         return try {
             DataInputStream(ByteArrayInputStream(bytes)).use { input ->
                 val version = input.readUnsignedByte()
-                if (version != VERSION && version != VERSION_1) return null
+                if (version != VERSION && version != VERSION_2 && version != VERSION_1) return null
+                val timed = version == VERSION
                 val recipient = when (input.readUnsignedByte()) {
                     0 -> null
                     RECIPIENT_BYTES -> ByteArray(RECIPIENT_BYTES).also(input::readFully).toString(Charsets.US_ASCII)
@@ -170,7 +176,8 @@ internal object V1TextOutboxSnapshotCodec {
                     val id = input.readLong()
                     val state = phase(input.readUnsignedByte()) ?: return null
                     val attempts = input.readUnsignedByte()
-                    V1TextOutboxEntry(id, readText(input) ?: return null, state, attempts)
+                    val at = if (timed) input.readLong() else 0L
+                    V1TextOutboxEntry(id, readText(input) ?: return null, state, attempts, at)
                 }
                 val received = if (version == VERSION_1) emptyList() else {
                     val receivedCount = input.readUnsignedByte()
@@ -179,7 +186,9 @@ internal object V1TextOutboxSnapshotCodec {
                         val id = input.readLong()
                         val messageId = input.readInt().toUInt()
                         val counter = input.readLong().toULong()
-                        V1ReceivedTextEntry(id, messageId, counter, readText(input) ?: return null)
+                        val at = if (timed) input.readLong() else 0L
+                        val status = if (timed) input.readUnsignedByte() else 0
+                        V1ReceivedTextEntry(id, messageId, counter, readText(input) ?: return null, at, status)
                     }
                 }
                 val snapshot = V1TextOutboxSnapshot(recipient, entries, received)
@@ -204,17 +213,24 @@ internal object V1TextOutboxSnapshotCodec {
             snapshot.received.size > V1_TEXT_RECEIVED_LIMIT) return false
         var lastReceivedId = 0L
         for (entry in snapshot.received) {
-            if (entry.id <= lastReceivedId || entry.messageId == 0u || entry.counter == 0uL ||
-                V1TextComposer.refusal(entry.text) != null) return false
+            if (entry.id <= lastReceivedId || entry.atMillis < 0 || V1TextComposer.refusal(entry.text) != null) return false
+            if (entry.status == 0) {
+                if (entry.messageId == 0u || entry.counter == 0uL) return false
+            } else {
+                // A quick status has no radio message id; its text is exactly its label.
+                val status = io.github.nbjelanovic.otprotocol.CompanionQuickStatus.fromWire(entry.status) ?: return false
+                if (entry.messageId != 0u || entry.counter != 0uL || entry.text != V1QuickStatusComposer.label(status)) return false
+            }
             lastReceivedId = entry.id
         }
         // One shared order: a sent and a received text never share an id, and one radio message is kept once.
+        val texts = snapshot.received.filter { it.status == 0 }
         if (snapshot.entries.any { sent -> snapshot.received.any { it.id == sent.id } } ||
-            snapshot.received.distinctBy { it.messageId to it.counter }.size != snapshot.received.size) return false
+            texts.distinctBy { it.messageId to it.counter }.size != texts.size) return false
         var lastId = 0L
         var hasActiveEntry = false
         for (entry in snapshot.entries) {
-            if (entry.id <= lastId || entry.attempts !in 0..V1_TEXT_OUTBOX_MAX_ATTEMPTS ||
+            if (entry.id <= lastId || entry.atMillis < 0 || entry.attempts !in 0..V1_TEXT_OUTBOX_MAX_ATTEMPTS ||
                 V1TextComposer.refusal(entry.text) != null) return false
             when (entry.state) {
                 V1TextOutboxPhase.WAITING -> {

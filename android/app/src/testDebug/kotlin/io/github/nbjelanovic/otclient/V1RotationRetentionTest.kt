@@ -84,12 +84,16 @@ class V1RotationRetentionTest {
     }
 
     @Test fun messageBeingWrittenSurvivesRotation() {
-        val restoration = restorable(app)
+        // Task 3: the message is written inside the conversation with the paired device.
+        val paired = P1UiController(p1BluetoothState(BleRuntimeState.Ready(p1Session()))
+            .copy(textMessages = V1TextState(V1QuickStatusRecipient())))
+        val restoration = restorable { TrailApp(paired) }
         tab("Messages")
-        ui.onNodeWithText("Write a message").performScrollTo().performTextInput("Meet at the hut")
+        press(V1_PAIRED_CONVERSATION_NAME)
+        ui.onNodeWithText("Message").performTextInput("Meet at the hut")
         restoration.emulateSavedInstanceStateRestore()
         settle()
-        ui.onNodeWithText("Meet at the hut").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Meet at the hut").assertIsDisplayed()
     }
 
     @Test fun settingsStayOpenAfterRotation() {

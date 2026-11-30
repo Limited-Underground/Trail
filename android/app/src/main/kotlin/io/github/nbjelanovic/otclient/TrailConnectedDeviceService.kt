@@ -110,7 +110,11 @@ class TrailConnectedDeviceService : Service() {
                 benchTextRecord = applicationContext.readF7BenchRecord(),
                 // Retry the saved board by itself while the app is on screen (no force-stop needed).
                 savedBoardAutoRetry = true,
-            ).apply { attachTextOutbox(AndroidV1TextOutboxStorage(applicationContext)) }
+            ).apply {
+                // Task 3 (D-221 Q-8): one notification per newly received message or status.
+                attachTextOutbox(AndroidV1TextOutboxStorage(applicationContext),
+                    AndroidV1MessageNotifications(applicationContext)::show)
+            }
             val createdController = TrailAppController(
                 localController = CompanionAppController(UnavailableProductionLocalTransport),
                 bluetoothRuntime = runtime,

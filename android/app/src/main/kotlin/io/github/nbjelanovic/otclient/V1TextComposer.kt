@@ -21,7 +21,18 @@ data class V1QueuedText(val text: String, val status: String) {
     override fun toString() = "V1QueuedText(status=$status, text=redacted)"
 }
 
-data class V1ConversationText(val text: String, val status: String, val incoming: Boolean) {
+/**
+ * One message in the conversation history. [id] is its place in the order (the unread mark compares it),
+ * [atMillis] the phone time (0 when unknown), and [quickStatus] set for a received quick status.
+ */
+data class V1ConversationText(
+    val text: String,
+    val status: String,
+    val incoming: Boolean,
+    val id: Long = 0L,
+    val atMillis: Long = 0L,
+    val quickStatus: CompanionQuickStatus? = null,
+) {
     override fun toString() = "V1ConversationText(status=$status, incoming=$incoming, text=redacted)"
 }
 

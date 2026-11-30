@@ -545,11 +545,12 @@ class BleCompanionRuntime(
     private var outboxTimer: BleReconnectLease? = null
     private var outboxAttemptId: Long? = null
 
-    internal fun attachTextOutbox(storage: V1TextOutboxStorage) {
+    /** [onReceived] hears each newly saved received text or status once (task 3 notifications). */
+    internal fun attachTextOutbox(storage: V1TextOutboxStorage, onReceived: (V1ReceivedTextEntry) -> Unit = {}) {
         requireOwnerThread()
         check(state == BleRuntimeState.Inactive && textOutbox == null)
         if (benchQuickStatus) return
-        textOutbox = V1TextOutbox(storage, confirmationClockMillis)
+        textOutbox = V1TextOutbox(storage, onReceived, nowMillis = confirmationClockMillis)
     }
     private var textOperation = 0uL
     private var textHandedOff = false
@@ -1490,7 +1491,7 @@ class BleCompanionRuntime(
         val outbox = textOutbox
         if (outbox != null) {
             val queued = outbox.entries.map { entry ->
-                entry.id to V1QueuedText(entry.text, when (entry.state) {
+                entry to V1QueuedText(entry.text, when (entry.state) {
                     V1TextOutboxPhase.WAITING -> "Waiting"
                     V1TextOutboxPhase.IN_FLIGHT -> if (outboxAttemptId == entry.id &&
                         textConversation.phase == BlePacketDeliveryPhase.TRANSMISSION_COMPLETED) "Sent" else "Waiting"
@@ -1501,8 +1502,12 @@ class BleCompanionRuntime(
             }
             // I-148: saved received texts stay shown without a live link; unsaved ones only while connected.
             val saved = outbox.received.takeUnless { outbox.unavailable }.orEmpty()
-            val history = (queued.map { (id, sent) -> id to V1ConversationText(sent.text, sent.status, incoming = false) } +
-                saved.map { it.id to V1ConversationText(it.text, "Received", incoming = true) }).sortedBy { it.first }
+            val history = (queued.map { (entry, sent) ->
+                entry.id to V1ConversationText(sent.text, sent.status, incoming = false, id = entry.id, atMillis = entry.atMillis)
+            } + saved.map {
+                it.id to V1ConversationText(it.text, "Received", incoming = true, id = it.id, atMillis = it.atMillis,
+                    quickStatus = CompanionQuickStatus.fromWire(it.status))
+            }).sortedBy { it.first }
             return V1TextState(
                 recipient = outbox.recipient,
                 received = saved.lastOrNull()?.text ?: received,
@@ -2819,7 +2824,13 @@ class BleCompanionRuntime(
             5 -> BlePacketDeliveryPhase.FAILED
             else -> BlePacketDeliveryPhase.OUTCOME_UNKNOWN
         })
-        if(event.kind==2) packetDelivery=packetDelivery.copy(receivedStatus=BlePacketReceivedObservation(event.detail))
+        if(event.kind==2) {
+            packetDelivery=packetDelivery.copy(receivedStatus=BlePacketReceivedObservation(event.detail))
+            // Task 3: keep it in the conversation history (with its time), like a received text.
+            val received=CompanionQuickStatus.fromWire(event.detail)
+            val wire=packetBinding?.wireBinding
+            if(received!=null && wire!=null) textOutbox?.receiveStatus(textOutboxRecipient(wire),received)
+        }
         if(event.kind==1) packetOrigin?.observed=true
         if(event.kind==1 && event.state in listOf(3,5,6)) {
             packetOrigin?.terminal=true;packetTimeout?.close();packetTimeout=null
