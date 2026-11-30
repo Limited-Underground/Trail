@@ -3895,6 +3895,35 @@ def test_f5_exchange_fits_status_session_cap() -> None:
             "a boot arm longer than the status-session cap needs the clamp")
 
 
+def test_f5_start_offer_repeats_while_attempt_open() -> None:
+    """Bench session 1 rerun (2026-11-30, I-140): each board sent its START only
+    twice right after boot, so a peer that was off, or transmitting at the same
+    moment, never heard it and no session formed. A START now repeats, bounded,
+    with a random spread, while the rekey attempt keeps it eligible."""
+    runtime = (TARGET / "main/board_messaging_runtime.cpp").read_text(encoding="utf-8")
+    rekey = (ROOT / "firmware/components/security_evaluation/include/opentrail/f5_rekey_session.hpp").read_text(encoding="utf-8")
+    limits = re.search(r"constexpr unsigned kQuickOffers=(\d+), kMaxStartOffers=(\d+);", runtime)
+    spacing = re.search(r"constexpr std::uint64_t kReofferMs=(\d+), kReofferSpreadMs=(\d+);", runtime)
+    attempt = re.search(r"static constexpr std::uint64_t kAttemptMs=(\d+);", rekey)
+    require(limits is not None and spacing is not None and attempt is not None,
+            "the offer limits, spacing and rekey attempt length must stay explicit")
+    quick, most = int(limits.group(1)), int(limits.group(2))
+    every, spread = int(spacing.group(1)), int(spacing.group(2))
+    require(quick == 2 and most > quick, "a START repeats beyond the first two sends")
+    require(spread > 0 and every >= 2000, "repeats are spaced and spread so colliding boards drift apart")
+    require((most - quick) * every <= int(attempt.group(1)),
+            "the repeats stay bounded within one rekey attempt")
+    require("const bool start_offer=pending_.size>5 && pending_.bytes[5]==1;" in runtime and
+            "const unsigned offer_limit=start_offer?kMaxStartOffers:kQuickOffers;" in runtime and
+            "accepted_offers_<offer_limit" in runtime and "accepted_offers_<2" not in runtime,
+            "only START frames repeat; later handshake frames keep two sends")
+    require("send({pending_.bytes.data(),pending_.size},fresh,false,true)" in runtime and
+            "!rekey_->frame_eligible(copy)" in runtime,
+            "every repeat still passes the rekey owner's exact-frame eligibility check")
+    require("random_.fill(bytes.data(),bytes.size())" in runtime,
+            "the spread comes from the board's secure random source")
+
+
 def test_f6_phone_status_surface() -> None:
     cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
     component = (TARGET / "main/CMakeLists.txt").read_text(encoding="utf-8")
@@ -3938,7 +3967,8 @@ def main() -> int:
              test_pairing_queued_launch_behavior)
     tests = (*tests, test_f5_messaging_runtime_surface, test_companion_gatt_layout_migration,
              test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface,
-             test_f5_exchange_fits_status_session_cap)
+             test_f5_exchange_fits_status_session_cap,
+             test_f5_start_offer_repeats_while_attempt_open)
     for test in tests:
         test()
         print(f"PASS: {test.__name__}")

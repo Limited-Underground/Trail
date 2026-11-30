@@ -86,6 +86,7 @@ private:
     void fail();
     bool start_packets();
     void offer(const Rekey::Frame& frame);
+    std::uint64_t offer_spread();
     void fail_pending_phone_text();
     HeltecV4Lora& radio_;
     security::SecureRandomSource& random_;

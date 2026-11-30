@@ -339,5 +339,38 @@ int main() {
     const auto denied = decode<tc::Result>(out, command(edge, crossing.link, request(crossing, text), out, 90099));
     check(denied.disposition == 2 && crossing.writes == 0,
           "local clock at admission refuses expired proof even inside RF arm");
-    std::cout << "PASS TASK-6 bridge owner, exactly-once, expiry and no-ACK cases\n";
+    // I-142 (bench 2026-11-30): the owner swipes the app away and opens it
+    // again inside the same board session. The reopened app is a new protected
+    // link of the same owner and must get a fresh proof for the same lease.
+    TrialTestPort reopen(0xa1, 0xb2);
+    Trial reopened(reopen);
+    check(command(reopened, reopen.link, query(reopen), out, 100) == 136 && out[26] == 3, "first app run gets proof");
+    reopen.inbound = {{19, 23}, {text.data(), text.size()}};
+    check(decode<tc::Received>(out, reopened.next_event(reopen.link, {out.data(), out.size()}, 101)).message_id == 19,
+          "first app run shows the peer text");
+    const auto old_link = reopen.link;
+    reopened.retire(old_link);
+    ++reopen.link.transport_generation;
+    ++reopen.link.session_nonce;
+    check(command(reopened, reopen.link, query(reopen), out, 5000) == 136 && out[26] == 3,
+          "reopened app gets a fresh proof for the same board session");
+    check(reopened.next_event(reopen.link, {out.data(), out.size()}, 5001) == 0,
+          "peer text already shown is not shown again after reopen");
+    check(command(reopened, reopen.link, query(reopen), out, 5002) == 0, "the new link still gets one proof");
+    auto stale = query(reopen);
+    put(stale, 8, old_link.session_nonce, 4);
+    put(stale, 72, old_link.session_nonce, 4);
+    check(command(reopened, old_link, stale, out, 5003) == 0, "the old link gets nothing");
+
+    TrialTestPort unseen(0xb2, 0xa1);
+    Trial late_text(unseen);
+    check(command(late_text, unseen.link, query(unseen), out, 100) == 136, "proof before any peer text");
+    unseen.inbound = {{19, 23}, {text.data(), text.size()}};
+    late_text.retire(unseen.link);
+    ++unseen.link.session_nonce;
+    check(command(late_text, unseen.link, query(unseen), out, 3000) == 136, "reopen before the text was shown");
+    check(decode<tc::Received>(out, late_text.next_event(unseen.link, {out.data(), out.size()}, 3001)).message_id == 19,
+          "peer text not yet shown reaches the reopened app once");
+    check(late_text.next_event(unseen.link, {out.data(), out.size()}, 3002) == 0, "and only once");
+    std::cout << "PASS TASK-6 bridge owner, exactly-once, expiry, no-ACK and reopen cases\n";
 }

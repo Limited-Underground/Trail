@@ -541,6 +541,48 @@ void crossed_starts_have_one_winner() {
     ready_at(initiator, responder, 2);
 }
 
+// I-140 (bench 2026-11-30): one board starts while its peer is still off, so
+// its first START is lost; the peer starts 30 s later for the same epoch. If
+// the first board wins the tie it ignores the late START, so a session forms
+// only if the first board sends its own unchanged START again. Returns true
+// when that resend path was needed.
+bool late_peer_answers_resent_start(bool a_first) {
+    Pair pair;
+    auto& first = a_first ? pair.a : pair.b;
+    auto& second = a_first ? pair.b : pair.a;
+    const auto early = start(first);
+    first.now += 30000;
+    second.now += 30000;
+    const auto late = start(second);
+    Frame out{};
+    const bool first_answers = first.rekey->receive(late, out);
+    auto& initiator = first_answers ? second : first;
+    auto& responder = first_answers ? first : second;
+    Frame frame{};
+    if (first_answers) {
+        frame = out;
+    } else {
+        CHECK(out.size == 0);
+        Frame again{};
+        CHECK(first.rekey->start(again) && again.size == early.size && again.bytes == early.bytes);
+        CHECK(first.rekey->frame_eligible(early));
+        frame = receive(second, early);
+    }
+    for (unsigned kind = 2; kind <= 7; ++kind) {
+        CHECK(frame.size && frame.bytes[5] == kind);
+        frame = receive(kind % 2 ? responder : initiator, frame);
+    }
+    CHECK(frame.size == 0);
+    ready_at(initiator, responder, 2);
+    return !first_answers;
+}
+
+void late_peer_either_order() {
+    const bool a_needed_resend = late_peer_answers_resent_start(true);
+    const bool b_needed_resend = late_peer_answers_resent_start(false);
+    CHECK(a_needed_resend != b_needed_resend);
+}
+
 void expiry_does_not_close_old_lease_or_extend_attempt() {
     Pair pair;
     finish(pair.a, pair.b, start(pair.a), 2);
@@ -1221,6 +1263,7 @@ int main(int argc, char** argv) {
     scenario("reentry_contains_authority", reentry_contains_authority);
     scenario("duplicates_tampering_and_acks", duplicates_tampering_and_acks);
     scenario("retries_use_identical_packet_bytes", retries_use_identical_packet_bytes);
+    scenario("I-140 late peer and resent START, either order", late_peer_either_order);
     CHECK(calls > 0);
     std::cout << "PASS " << calls << " real retained F5 rekey/status groups ("
               << cuts << " journal I/O cuts, " << phase_cuts << " phase mutation cuts";

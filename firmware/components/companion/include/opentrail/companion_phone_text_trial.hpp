@@ -77,7 +77,7 @@ public:
             if (exact.text.data) {
                 const auto n = text_carrier::encode(text_carrier::Received{
                     header, exact.identity.message_id, exact.identity.counter, exact.text}, response, true);
-                if (n) { received_emitted_ = true; ++cursor_; }
+                if (n) { received_emitted_ = lease_received_done_ = true; ++cursor_; }
                 return n;
             }
         }
@@ -156,14 +156,23 @@ private:
         if (response.size < kProofBytes) return 0;
         Pair pair{};
         const bool observed = port_.observe(now, pair) && valid_pair(pair);
-        if (observed && pair.lease == exported_lease_) return 0;
+        // One proof per protected link and radio lease. I-142 (bench
+        // 2026-11-30): a reopened app is a new link of the same current owner
+        // and may attach to the same lease again; the old link is no longer
+        // current and gets nothing. Peer text already shown stays shown once.
+        const bool reexport = observed && pair.lease == exported_lease_;
+        if (reexport && exported_link_ && *exported_link_ == link) return 0;
         if (!port_.owner_current(link)) return 0;
 
         const auto remaining = std::min(pair.remaining_ms, kProofLimitMs);
         const bool agreed = observed && now <= std::numeric_limits<std::uint64_t>::max() - remaining &&
             std::memcmp(input.data + 28, pair.remote.data(), pair.remote.size()) == 0 &&
             read_le(input.data + 60, 8) == pair.group && read_le(input.data + 68, 4) == pair.epoch;
-        if (observed) exported_lease_ = pair.lease;
+        if (observed) {
+            if (!reexport) lease_received_done_ = false;
+            exported_lease_ = pair.lease;
+            exported_link_ = link;
+        }
         std::array<std::uint8_t, kProofBytes> proof{};
         std::copy_n(input.data, 20, proof.data());
         proof[6] = 0x8b;
@@ -190,7 +199,9 @@ private:
             proof_deadline_ = now + remaining;
             last_exchange_ = static_cast<std::uint32_t>(read_le(input.data + 12, 4));
             reference_ = {link.session_nonce, last_exchange_, pair.device_generation};
-            received_emitted_ = port_.incoming(pair.lease).text.data != nullptr;
+            received_emitted_ = reexport ? lease_received_done_
+                                         : port_.incoming(pair.lease).text.data != nullptr;
+            lease_received_done_ = received_emitted_;
         }
         std::copy(proof.begin(), proof.end(), response.data);
         return proof.size();
@@ -224,13 +235,13 @@ private:
     }
 
     Port& port_;
-    std::optional<DeviceNameContext> attached_;
+    std::optional<DeviceNameContext> attached_, exported_link_;
     std::optional<text_carrier::Result> accepted_;
     Pair grant_{};
     text_carrier::Reference reference_{};
     std::uint64_t exported_lease_{}, started_ms_{}, proof_deadline_{}, last_operation_{};
     std::uint32_t last_exchange_{}, cursor_{};
-    bool received_emitted_{}, transmitted_emitted_{}, terminal_emitted_{};
+    bool received_emitted_{}, transmitted_emitted_{}, terminal_emitted_{}, lease_received_done_{};
 };
 
 } // namespace opentrail::companion
