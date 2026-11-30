@@ -83,8 +83,9 @@ class BleStackAdmissionTests(unittest.TestCase):
     def test_defaults_preserve_separate_main_and_evaluation_budgets(self):
         ordinary = config(TARGET / "sdkconfig.defaults")
         evaluation = config(TARGET / "sdkconfig.confirmation-eval.defaults")
+        # I-149: group Create overflowed the 8192-byte main task; 16384 is the floor.
         self.assertEqual((ordinary[HOST], ordinary["CONFIG_ESP_MAIN_TASK_STACK_SIZE"]),
-                         ("8192", "8192"))
+                         ("8192", "16384"))
         self.assertEqual((evaluation[HOST], evaluation["CONFIG_ESP_MAIN_TASK_STACK_SIZE"]),
                          ("8192", "24576"))
         # I-051: board pairing in link-test builds needs the same main-task budget.
@@ -93,6 +94,7 @@ class BleStackAdmissionTests(unittest.TestCase):
         cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("sdkconfig.lora-link-test.defaults", cmake)
         self.assertIn("CONFIG_ESP_MAIN_TASK_STACK_SIZE LESS 24576", cmake)
+        self.assertIn("CONFIG_ESP_MAIN_TASK_STACK_SIZE LESS 16384", cmake)
 
     @unittest.skipUnless(AUDIT_ARTIFACTS, "private retained-build audit not requested")
     def test_seed_changes_only_the_three_host_stack_names(self):

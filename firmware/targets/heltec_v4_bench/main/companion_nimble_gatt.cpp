@@ -25,6 +25,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "host/ble_att.h"
 #include "host/ble_gap.h"
 #include "host/ble_gatt.h"
@@ -1595,6 +1596,12 @@ void service_companion_configuration() {
         g_configuration_region_cache = region;
     release_companion_factory_reset_serialization();
     if (!work.occupied) return;
+    // I-149: the app task's stack low-water mark after each phone command, so a
+    // bench log shows which command took the headroom. Logged here, at the
+    // shallowest point of the command path, never from inside the work.
+    ESP_LOGI(kLogTag, "command kind=%u app_stack minimum_free_bytes=%u",
+             static_cast<unsigned>(work.request_kind),
+             static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
     {
     GattLock lock;
     if (!lock || !g_configuration_lane.occupied || g_configuration_lane.token != work.token) return;

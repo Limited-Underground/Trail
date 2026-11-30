@@ -2,6 +2,8 @@
 #include "opentrail/durable_group_roster.hpp"
 
 #include <algorithm>
+#include <memory>
+#include <new>
 
 #include "opentrail/configuration_store.hpp"
 
@@ -146,7 +148,9 @@ bool DurableGroupRoster::decode_record(const Record& record, RosterState& state)
     }
 
     auto& parsed = workspace_.parsed;
-    parsed = Roster{};
+    // I-149: reset in place; a temporary would sit on the caller's stack.
+    std::destroy_at(&parsed);
+    ::new (static_cast<void*>(&parsed)) Roster();
     if (decode(signed_roster, size, parsed) != FormatError::none) return false;
     const auto* self = member(parsed, local_);
     if (stored == State::awaiting_roster || (stored == State::left && self) ||
@@ -276,7 +280,9 @@ DurableRosterError DurableGroupRoster::open(bool create, const std::uint8_t* ini
     const char* vacant = nullptr;
     const char* matched = nullptr;
     auto& next = workspace_.next;
-    next = RosterState{};
+    // I-149: reset in place, as above.
+    std::destroy_at(&next);
+    ::new (static_cast<void*>(&next)) RosterState();
     for (const char* key : kKeys) {
         auto& record = workspace_.readback;
         const auto loaded = read(backend_, key, record);
