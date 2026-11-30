@@ -4,6 +4,37 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-11-30
 
+### OT-0350 Turning the phone keeps the board link (I-150)
+
+Bench run 3 (2026-11-30, steps L4-L7, Note20, app `6e1b6222`, I-150): every time the phone
+turned between upright and sideways, the app closed its own Bluetooth link to the board
+(`BluetoothGatt cancelOpen()`, then `clientDisconnect` by the app, no crash) and reconnected
+6-7 s later. The new connection had a new session number, so Device settings closed and the
+Device tab showed.
+
+Cause: when the app reconnects to the saved board by itself (OT-0344), the connected-device
+service runs only while the screen is bound to it; it is not a started foreground service.
+Turning the phone makes Android rebuild the Activity. The old Activity's stop unbound the
+service and its close released the controller, so Android destroyed the service and with it
+the Bluetooth session, and the rebuilt Activity started a new one.
+
+The screen's controller (`TrailActivityController`) is now kept for the rebuilt Activity in a
+`ViewModel` (`RetainedTrailController`), and `TrailAppLifecycleBinding` neither stops nor closes
+it while Android is rebuilding the Activity for a configuration change. The binding, the
+service and the board session therefore stay as they are, and Device settings stays open by
+itself (same session number). Going to the background or closing the app still lets go of the
+binding exactly as before; a service the person started still keeps running.
+
+Checks: `V1RotationKeepsBoardLinkTest` rebuilds the real `MainActivity` twice by a configuration
+change in front of a stand-in service: one binding, never released, no service stop, no
+disconnect, no new session, Device settings still open. Two more cases check that leaving the
+app (before and after a turn) still releases the binding once. On the old code both rotation
+cases fail (`expected:<1> but was:<3>` bindings after two turns: a new session each turn); with
+the change all three pass. Offline: `:protocol:test` (149 tests) and `:app:testDebugUnitTest`
+(910 tests) passed with 0 failures, `:app:compileV1TestKotlin` built, and
+`tools/check_repository_docs.py` passed. No new dependency (`ViewModel` was already used).
+No device or phone check yet: bench steps L4 and L7. Part of #116.
+
 ### OT-0348 Keep received texts after the link drops
 
 Bench rerun 2 (2026-11-30, step 3d, I-148): "Late 8" reached board B and the S24 while

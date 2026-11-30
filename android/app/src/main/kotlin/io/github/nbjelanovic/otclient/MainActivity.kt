@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -88,15 +89,18 @@ open class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         configureTrailWindow(this)
         val operationLog = MeshTrailOperationLogging.from(applicationContext)
-        appController = TrailActivityController(
+        // I-150: turning the phone rebuilds this Activity. The controller (and with it the binding
+        // that keeps the board link) is kept for the rebuilt Activity, so the link stays up.
+        val retained = ViewModelProvider(this)[RetainedTrailController::class.java]
+        appController = retained.controller ?: TrailActivityController(
             localController = createActivityLocalController(),
             permissionReader = AndroidNearbyDevicesPermissionReader(applicationContext),
             notificationPermissionReader = AndroidNotificationPermissionReader(applicationContext),
             serviceConnector = createConnectedDeviceServiceConnector(),
             serviceStartupScheduler = AndroidMainThreadBleRuntimeScheduler(),
             bluetoothRetryRefusalObserver = operationLog::recordBluetoothRetryRefusal,
-        )
-        lifecycleBinding = TrailAppLifecycleBinding(lifecycle, appController)
+        ).also { retained.controller = it }
+        lifecycleBinding = TrailAppLifecycleBinding(lifecycle, appController) { isChangingConfigurations }
 
         operationLog.appOpened()
         inviteQr = ZxingInviteQr { inviteScan.launch(it) }.also { V1InviteQrBinding.current = it }
