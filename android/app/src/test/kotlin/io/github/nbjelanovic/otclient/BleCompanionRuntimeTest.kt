@@ -2885,6 +2885,48 @@ class BleCompanionRuntimeTest {
         owner.close()
     }
 
+    /** I-148: a text received while connected is still shown after the link drops and after an app restart. */
+    @Test fun receivedTextStaysInTheConversationAfterDisconnectAndRestart() {
+        val storage = MemoryTextOutboxStorage()
+        val first = textOutboxFixture(storage)
+        val owner = checkNotNull(first.owner)
+        first.scheduler.advanceBy(0)
+        val late = CompanionTextReceived(CompanionTextReference(17u, 0x05060708u, 3uL), 1u, 4097u, 1uL, "Late 8")
+        textEmit(first, late)
+        assertEquals("Late 8", owner.state.textMessages.received)
+        first.gatt.emit(BleGattEvent.Disconnected)
+        first.now += 11_000
+        first.scheduler.advanceBy(11_000)
+        assertEquals("Late 8", owner.state.textMessages.received)
+        owner.close()
+
+        val reopened = textOutboxFixture(storage)
+        val newOwner = checkNotNull(reopened.owner)
+        reopened.scheduler.advanceBy(0)
+        assertEquals("Late 8", newOwner.state.textMessages.received)
+        val lateShown = V1ConversationText("Late 8", "Received", incoming = true)
+        assertEquals(listOf(lateShown), newOwner.state.textMessages.history)
+
+        // The board delivers the same radio message again in the new session: it is shown once.
+        textEmit(reopened, late)
+        assertEquals(listOf(lateShown), newOwner.state.textMessages.history)
+        val reply = "On my way"
+        assertTrue(newOwner.submitText(assertNotNull(newOwner.state.textMessages.recipient), reply))
+        reopened.scheduler.advanceBy(0)
+        textResult(reopened)
+        textDelivery(reopened, 2u, 2)
+        textDelivery(reopened, 3u, 3)
+        textEmit(reopened, late.copy(exchange = 4u, messageId = 4098u, counter = 2uL, text = "Camp at 6"))
+        val conversation = listOf(lateShown, V1ConversationText(reply, "Delivered", incoming = false),
+            V1ConversationText("Camp at 6", "Received", incoming = true))
+        assertEquals(conversation, newOwner.state.textMessages.history)
+        reopened.gatt.emit(BleGattEvent.Disconnected)
+        assertEquals(conversation, newOwner.state.textMessages.history)
+        assertEquals("Camp at 6", newOwner.state.textMessages.received)
+        assertFalse("Camp at 6" in newOwner.state.textMessages.toString())
+        newOwner.close()
+    }
+
     @Test fun textOutboxDoesNotReplayAWriteInterruptedByDisconnect() {
         val storage = MemoryTextOutboxStorage()
         val first = textOutboxFixture(storage)

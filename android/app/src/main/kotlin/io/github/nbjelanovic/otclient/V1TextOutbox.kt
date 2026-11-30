@@ -2,6 +2,8 @@ package io.github.nbjelanovic.otclient
 
 internal const val V1_TEXT_OUTBOX_LIMIT = 20
 internal const val V1_TEXT_OUTBOX_MAX_ATTEMPTS = 3
+/** I-148: received texts kept in the conversation history; the oldest is dropped first. */
+internal const val V1_TEXT_RECEIVED_LIMIT = 20
 
 internal enum class V1TextOutboxPhase { WAITING, IN_FLIGHT, SENT, FAILED, UNCONFIRMED }
 internal enum class V1TextOutboxResult { SENT, FAILED, RETRYABLE, UNCONFIRMED }
@@ -15,11 +17,23 @@ internal data class V1TextOutboxEntry(
     override fun toString() = "V1TextOutboxEntry(state=$state, attempts=$attempts, text=redacted)"
 }
 
+/** One received text. The board's message id and counter identify a re-delivery of the same radio message. */
+internal data class V1ReceivedTextEntry(
+    val id: Long,
+    val messageId: UInt,
+    val counter: ULong,
+    val text: String,
+) {
+    override fun toString() = "V1ReceivedTextEntry(text=redacted)"
+}
+
+/** Sent and received entries share one rising id, which is their order in the conversation. */
 internal data class V1TextOutboxSnapshot(
     val recipient: String? = null,
     val entries: List<V1TextOutboxEntry> = emptyList(),
+    val received: List<V1ReceivedTextEntry> = emptyList(),
 ) {
-    override fun toString() = "V1TextOutboxSnapshot(count=${entries.size})"
+    override fun toString() = "V1TextOutboxSnapshot(count=${entries.size}, received=${received.size})"
 }
 
 internal interface V1TextOutboxStorage {
@@ -39,6 +53,7 @@ internal class V1TextOutbox(
     private var recipientToken = snapshot.recipient?.let { V1QuickStatusRecipient() }
     val recipient: V1QuickStatusRecipient? get() = recipientToken.takeUnless { unavailable }
     val entries: List<V1TextOutboxEntry> get() = snapshot.entries
+    val received: List<V1ReceivedTextEntry> get() = snapshot.received
     private var retryReadyAt = 0L
 
     init {
@@ -61,7 +76,7 @@ internal class V1TextOutbox(
                 else -> it
             }
         }
-        if (!commit(V1TextOutboxSnapshot(digest, rebound))) return false
+        if (!commit(snapshot.copy(recipient = digest, entries = rebound))) return false
         recipientToken = V1QuickStatusRecipient()
         retryReadyAt = 0
         return true
@@ -69,8 +84,7 @@ internal class V1TextOutbox(
 
     fun enqueue(recipient: V1QuickStatusRecipient, text: String): Boolean {
         if (recipient !== this.recipient || V1TextComposer.refusal(text) != null) return false
-        val lastId = entries.lastOrNull()?.id ?: 0L
-        if (lastId == Long.MAX_VALUE) return false
+        val id = nextId() ?: return false
         val retained = entries.toMutableList()
         if (retained.size >= V1_TEXT_OUTBOX_LIMIT) {
             val oldestFinished = retained.indexOfFirst {
@@ -79,8 +93,25 @@ internal class V1TextOutbox(
             if (oldestFinished < 0) return false
             retained.removeAt(oldestFinished)
         }
-        retained.add(V1TextOutboxEntry(lastId + 1, text, V1TextOutboxPhase.WAITING, attempts = 0))
+        retained.add(V1TextOutboxEntry(id, text, V1TextOutboxPhase.WAITING, attempts = 0))
         return commit(snapshot.copy(entries = retained.toList()))
+    }
+
+    /**
+     * Keeps a text the board delivered so it stays shown after the link drops and after a restart (I-148).
+     * A re-delivery of the same radio message is kept once. Returns true when the text is in the history.
+     */
+    fun receive(digest: String, messageId: UInt, counter: ULong, text: String): Boolean {
+        if (unavailable || V1TextComposer.refusal(text) != null || !bindRecipient(digest)) return false
+        if (received.any { it.messageId == messageId && it.counter == counter }) return true
+        val id = nextId() ?: return false
+        val kept = (received + V1ReceivedTextEntry(id, messageId, counter, text)).takeLast(V1_TEXT_RECEIVED_LIMIT)
+        return commit(snapshot.copy(received = kept))
+    }
+
+    private fun nextId(): Long? {
+        val last = maxOf(entries.lastOrNull()?.id ?: 0L, received.lastOrNull()?.id ?: 0L)
+        return if (last == Long.MAX_VALUE) null else last + 1
     }
 
     fun nextDelayMillis(): Long? {

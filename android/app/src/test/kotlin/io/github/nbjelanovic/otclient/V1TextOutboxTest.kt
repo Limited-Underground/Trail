@@ -215,6 +215,47 @@ class V1TextOutboxTest {
         assertEquals(V1TextOutboxPhase.WAITING, outbox.entries.last().state)
     }
 
+    /** I-148: received texts survive a restart, are kept once per radio message and are bounded. */
+    @Test
+    fun receivedTextsSurviveRestartAreKeptOnceAndDropTheOldestPastTheLimit() {
+        val storage = MemoryStorage()
+        val outbox = V1TextOutbox(storage) { 0L }
+        assertTrue(outbox.receive(RECIPIENT, 7u, 1uL, "Late 8"))
+        assertTrue(outbox.receive(RECIPIENT, 7u, 1uL, "Late 8"))
+        assertEquals(listOf("Late 8"), outbox.received.map { it.text })
+        assertNotNull(outbox.recipient)
+        assertTrue(outbox.enqueue(assertNotNull(outbox.recipient), "Reply"))
+        assertTrue(outbox.entries.single().id > outbox.received.single().id)
+
+        val restored = V1TextOutbox(storage) { 0L }
+        assertEquals(listOf("Late 8"), restored.received.map { it.text })
+        assertTrue(restored.receive(RECIPIENT, 7u, 1uL, "Late 8"))
+        assertEquals(1, restored.received.size)
+        repeat(V1_TEXT_RECEIVED_LIMIT) { index ->
+            assertTrue(restored.receive(RECIPIENT, 8u + index.toUInt(), 1uL, "Text $index"))
+        }
+        assertEquals(V1_TEXT_RECEIVED_LIMIT, restored.received.size)
+        assertEquals((0 until V1_TEXT_RECEIVED_LIMIT).map { "Text $it" }, restored.received.map { it.text })
+        assertEquals("Reply", restored.entries.single().text)
+        assertEquals(restored.received, storage.snapshot?.received)
+        assertEquals(restored.received.map { it.id }.sorted(), restored.received.map { it.id })
+    }
+
+    @Test
+    fun receivedTextKeepsHistoryWhenTheRecipientChangesAndIsRefusedWhenStorageFails() {
+        val storage = MemoryStorage()
+        val outbox = V1TextOutbox(storage) { 0L }
+        assertTrue(outbox.receive(RECIPIENT, 1u, 1uL, "First"))
+        assertTrue(outbox.receive(OTHER_RECIPIENT, 1u, 2uL, "Second"))
+        assertEquals(listOf("First", "Second"), outbox.received.map { it.text })
+        assertEquals(OTHER_RECIPIENT, storage.snapshot?.recipient)
+        assertFalse(outbox.receive(OTHER_RECIPIENT, 1u, 3uL, ""))
+        storage.accepting = false
+        assertFalse(outbox.receive(OTHER_RECIPIENT, 1u, 4uL, "Not saved"))
+        assertTrue(outbox.unavailable)
+        assertEquals(listOf("First", "Second"), storage.snapshot?.received?.map { it.text })
+    }
+
     private class MemoryStorage : V1TextOutboxStorage {
         var snapshot: V1TextOutboxSnapshot? = V1TextOutboxSnapshot()
             private set

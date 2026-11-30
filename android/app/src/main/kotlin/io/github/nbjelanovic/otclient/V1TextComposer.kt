@@ -11,12 +11,18 @@ data class V1TextState(
     val currentAttachment: Boolean = false,
     val queued: List<V1QueuedText> = emptyList(),
     val queueUnavailable: Boolean = false,
+    /** I-148: sent and received texts in conversation order, kept after the link drops and across restarts. */
+    val history: List<V1ConversationText> = emptyList(),
 ) {
     override fun toString() = "V1TextState(outbound=$outbound, reason=$reason, content=redacted)"
 }
 
 data class V1QueuedText(val text: String, val status: String) {
     override fun toString() = "V1QueuedText(status=$status, text=redacted)"
+}
+
+data class V1ConversationText(val text: String, val status: String, val incoming: Boolean) {
+    override fun toString() = "V1ConversationText(status=$status, incoming=$incoming, text=redacted)"
 }
 
 object V1TextComposer {
