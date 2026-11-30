@@ -158,7 +158,8 @@ internal fun V1MessagesScreen(connectionStatus: String, onConnect: () -> Unit,
     onSubmitText: (V1QuickStatusRecipient, String) -> Boolean = { _, _ -> false }) {
     val context = LocalContext.current
     var submissionNotice by remember(quickStatus.recipient) { mutableStateOf<String?>(null) }
-    var messageDraft by remember { mutableStateOf("") }
+    // D-219: the message being written survives a rotation.
+    var messageDraft by rememberSaveable { mutableStateOf("") }
     fun chooseText(value: String): Boolean {
         val recipient = textMessages.recipient
         val refusal = V1TextComposer.refusal(value)

@@ -91,8 +91,10 @@ internal fun V1BoardPairingPanel(
     onInitiatorCodeSubmitted: ((String?) -> Unit)? = null,
     submit: (CompanionActionRequest) -> Boolean,
 ) {
-    var role by remember { mutableStateOf<CompanionEnrollmentRole?>(null) }
-    var codeText by remember { mutableStateOf("") }
+    // D-219: the step and code survive a rotation in memory only; the one-time code is never put
+    // in the saved-state bundle.
+    var role by rememberAcrossRotation<CompanionEnrollmentRole?> { null }
+    var codeText by rememberAcrossRotation { "" }
     var submittedInitiatorCode by remember { mutableStateOf<String?>(null) }
     var sendFailed by remember { mutableStateOf(false) }
     var resumeRequested by remember(state) { mutableStateOf(false) }
