@@ -44,6 +44,48 @@ with no findings and `:app:compileV1TestKotlin` built (its connection-log screen
 bars now). Protocol code is unchanged. Local pictures of the icon and frame were drawn with
 Robolectric for the owner and not committed. Not yet checked on the phones or an emulator.
 
+### OT-0346 Group Create stack overflow on the groups build (I-149)
+
+Bench rerun 2 (2026-11-30, main `de24856b`): on the groups test image (profile 5, Link Test
+off) board A stopped with "A stack overflow in task main" when the Note20 created a group with
+Location sharing Preferred, and restarted. The main-task free stack had fallen 4,360 to 2,280
+to 1,656 bytes during connect and Refresh groups. That build gave the main task 8,192 bytes;
+the Link Test and evaluation builds already give it 24,576.
+
+Cause, from a build of the same image with GCC's per-function stack report
+(`-fstack-usage -fcallgraph-info=su`, local only): every phone command runs on the main task,
+and Create needs about 4.4 KB just to reach the group code (`app_main` 1,088, configuration
+service 608, dispatcher 1,504, group owner 384, create 576 bytes) and then either signs the new
+roster (board signer 752, identity wrapper 944, Ed25519 about 2 KB: about 4.2 KB more) or writes
+it (roster open 1,648, storage commit 1,504, NVS about 0.8 KB: about 4 KB more). Both branches
+pass 8 KB.
+
+Fix: the storage commit readback (1.4 KB) moves to one buffer used only under the storage
+lock, and the roster owner resets its working roster and roster state in place instead of through a temporary; the
+ordinary build's main task gets 16,384 bytes, and the target's CMake refuses any build below
+16,384 (as it already refuses Link Test below 24,576). After the fix the report gives roster open 208 bytes
+(was 1,648), roster decode 256 (was 704) and storage commit 64 (was 1,504), so the write side of
+Create needs about 1.1 KB instead of about 4 KB. The deepest Create path is now the signing
+side, about 8.7 KB, leaving about 7.5 KB of the 16,384. Each phone command now logs `command kind=<n> app_stack minimum_free_bytes=<n>` so a
+bench log shows which command used the headroom.
+
+Location rule: it is part of the signed roster, which is written in one storage step, so a
+crash leaves either no group or the group with the rule that was asked for. The board's storage
+is encrypted, so the rule kept on board A could not be read from the saved copy. The phone's
+"Create a group" choice starts at Off each time the screen opens, which may be what was seen
+after the restart; the next bench run checks the group card itself.
+
+Checks: `companion_group_owner_tests` gains a case that stops Create at every catalog and roster
+write (before and after commit) and after the roster is kept, and checks after a restart that
+the group is either absent or has Preferred (21 cases pass; the case also passes on the old
+code, since Create was already all-or-nothing). `heltec_v4_ble_stack_config_tests` pins 16,384
+and the new guard (fails on the old 8,192). Also run: `security_current_source_ci.py --part native` (75 suites, 695
+commands, 1,367 source pins, passed), `heltec_v4_bench_target_tests.py` (29 groups),
+`durable_group_roster_tests` (12 groups), `f5_pairing_nvs_tests.py` (40 groups) and
+`ble_startup_diagnostics_tests.py`. The groups image (Link Test off, ESP-IDF 6.0.2, offline,
+Build-Bench1 recipe) built from `15581c62` with 0 warnings: 722,288 bytes, app offset
+0x10000, main task 16,384 bytes. Not yet checked on a board.
+
 ### OT-0345 Screens scroll and typed text survives rotation (layout G1-G3)
 
 On 2026-11-30 the owner accepted the app layout research

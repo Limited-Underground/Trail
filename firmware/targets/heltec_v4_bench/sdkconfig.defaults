@@ -3,7 +3,9 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 CONFIG_LOG_MAXIMUM_LEVEL=3
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# I-149: group Create (roster signing plus a durable write) needs about 9 KB of app-task
+# stack in the ordinary build; 16384 keeps more than 6 KB spare (OT-0346 stack report).
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
 # OT0101e: ordinary/diagnostic BLE callbacks need the OT225 host-stack budget.
 CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=8192
 CONFIG_APP_COMPILE_TIME_DATE=n

@@ -38,6 +38,12 @@ on; failures that need the person are still shown and not retried. Host-tested, 
 checked on the phones
 ([progress entry](PROGRESS_LOG.md#ot-0344-reconnect-to-the-saved-board-without-a-force-stop)). Part of #116.
 
+The groups test build no longer overflows the main-task stack on group Create (I-149, found
+in the 2026-11-30 rerun): its main task gets 16,384 bytes instead of 8,192, two large storage
+buffers leave the stack, and each phone command logs the remaining stack. Host-tested and
+built, not yet checked on a board
+([progress entry](PROGRESS_LOG.md#ot-0346-group-create-stack-overflow-on-the-groups-build-i-149)). Part of #116.
+
 The first app layout change from the layout research (D-219, gaps G1-G3) makes Device
 settings and the Erase confirmation scroll, so no button is cut off on a sideways phone or with
 large text, and keeps the message being written, the Device settings view and pairing or invite
