@@ -141,7 +141,7 @@ class V1SupportShareFailureTest {
     }
 
     @Test fun problemReportGoesToTheSupportAddressWithReportAndLog() = withHostSharePath {
-        // D-220: one report to admin@limitedunderground.com carrying the report and the operation log.
+        // D-220: one report to the support address carrying the report and the operation log.
         val host = HostContext(context, missingProvider = false)
         val reviewed = report()
         val log = requireNotNull(meshTrailLogAttachment("+0 app opened"))

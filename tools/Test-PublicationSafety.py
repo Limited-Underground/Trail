@@ -41,6 +41,16 @@ IMMUTABLE_UPSTREAM_ATTRIBUTION_EMAIL_SHA256 = frozenset(
     }
 )
 
+# D-220 (owner, 2026-11-30): the public Limited Underground support address that
+# testers' problem reports go to. Only this exact address, and only in the one app
+# file that sends the report; documentation names it without writing the address.
+APPROVED_PUBLIC_CONTACT_EMAIL_SHA256 = frozenset(
+    {"9f0b365d1c05d6b5a121da15f8f31126e72ed8b1ee66d6c07ebcabcc5ce5a583"}
+)
+APPROVED_PUBLIC_CONTACT_PATHS = frozenset(
+    {"android/app/src/main/kotlin/io/github/nbjelanovic/otclient/V1SupportScreen.kt"}
+)
+
 # Exact supplier-attribution aggregate pinned by the OT-209 SDK inventory.
 # Only email findings are exempt; changed bytes or another path lose the exemption.
 IMMUTABLE_UPSTREAM_NOTICE_SHA256 = {
@@ -63,8 +73,14 @@ def scan_text(path: str, text: str) -> list[str]:
             and hashlib.sha256(address.encode("utf-8")).hexdigest()
             in IMMUTABLE_UPSTREAM_ATTRIBUTION_EMAIL_SHA256
         )
+        approved_public_contact = (
+            path in APPROVED_PUBLIC_CONTACT_PATHS
+            and hashlib.sha256(address.encode("utf-8")).hexdigest()
+            in APPROVED_PUBLIC_CONTACT_EMAIL_SHA256
+        )
         if (not address.endswith(ALLOWED_EMAIL_SUFFIXES)
-                and not exact_upstream_attribution and not exact_upstream_notice):
+                and not exact_upstream_attribution and not exact_upstream_notice
+                and not approved_public_contact):
             line = text.count("\n", 0, match.start()) + 1
             findings.append(f"{path}:{line}: unmasked email address")
     for label, pattern in PATTERNS:

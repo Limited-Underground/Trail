@@ -28,7 +28,7 @@ Appendix D; decisions D-220 and D-221).
   this firmware (all but US915, D-135) says the device stays silent until an update adds it.
 - Help & support (Q-9, requirement 9): short help (pairing, the top strip, lost or replaced
   phone), app and device versions, the last connection support code, and one **Send a problem
-  report** that opens an email to admin@limitedunderground.com with the support report and the
+  report** that opens an email to the Limited Underground support address (D-220) with the support report and the
   operation log as .txt files; **Save to file** writes both into one .txt for cloud upload. The
   support cache now counts both files against its eight-file limit.
 - Removed the phone-local `v1-pending-setup` draft store with "Prepare setup choices"; the release

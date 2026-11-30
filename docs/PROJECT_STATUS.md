@@ -60,7 +60,7 @@ not yet on the phones ([progress entry](PROGRESS_LOG.md#ot-0347-app-frame-and-lo
 Task 2 makes the Device tab a short status page, puts every setting on one Settings page,
 gives each setup step a number and one main button with one name for the person, offers all
 twelve radio regions with plain names (only US915 has a radio profile yet), and turns Help &
-support into short help plus one problem report emailed to admin@limitedunderground.com with the
+support into short help plus one problem report emailed to the Limited Underground support address (D-220) with the
 operation log. Host-tested, not yet on the phones
 ([progress entry](PROGRESS_LOG.md#ot-0349-device-tab-settings-setup-steps-regions-and-help--support-i-144-task-2)). Part of #95 and #103.
 A received text no longer vanishes when the link drops (I-148, found in bench rerun 2).
