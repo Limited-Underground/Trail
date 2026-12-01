@@ -5,6 +5,8 @@ import io.github.nbjelanovic.otprotocol.CompanionActionRequest
 /**
  * Activity-scoped presentation owner. Local test state lives here; real Bluetooth authority lives
  * only behind [ConnectedDeviceSessionPort]. Unbinding or Activity destruction never stops it.
+ * One controller serves the Activity across a configuration change (I-150), so its binding, and a
+ * bound-only owner behind it, survive turning the phone.
  */
 class TrailActivityController(
     private val localController: CompanionAppController?,
