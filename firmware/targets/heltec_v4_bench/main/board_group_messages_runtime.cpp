@@ -56,7 +56,7 @@ bool BoardGroupMessagesRuntime::begin() {
     }
     const auto filled = random_.fill(reinterpret_cast<std::uint8_t*>(&boot_), sizeof boot_);
     if (!filled.ok() || filled.bytes_written != sizeof boot_ || boot_ == 0) boot_ = 1;
-    messenger_.emplace(*this, air_);
+    messenger_.emplace(static_cast<companion::GroupMessengerPort&>(*this), air_);
     ESP_LOGI(kTag, "ready");
     return true;
 }
