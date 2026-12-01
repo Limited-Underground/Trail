@@ -4,6 +4,25 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-01
 
+### OT-0360 Wio Tracker L1 Pro radio-off build target
+
+Issue #344 (Wio port, D-045; not V1, D-123; no-hardware work, D-234).
+
+- The Wio Tracker L1 Pro is a Nordic nRF52840 board (Seeed wiki, schematic Rev v1.3), so the ESP-IDF Heltec
+  application does not carry over. New build-only target `firmware/targets/wio_tracker_l1_radio_off` on the
+  same pinned PlatformIO/Seeed nRF52 platform as the SenseCAP P1-Pro target.
+- It compiles, unchanged, the 41 shared component sources of the Heltec V4 default build (a host test keeps
+  the lists equal), with its own board definition and Arduino variant: an identity pin map, and a pin map
+  traced from Seeed's schematic. The Seeed XIAO variant was not reused: its start-up drives pins that are
+  the GNSS line, OLED SDA and LoRa SCK on the Wio.
+- Radio off: `initVariant()` holds the SX1262 reset line low before `setup()`; the SoftDevice is never
+  enabled, so Bluetooth is off. USB serial prints a boot line, a shared-code self-check (device-name codec
+  round trip) and a heartbeat. Upload is refused.
+- Build: 48,812 bytes flash, 7,604 bytes static RAM; three builds (two from empty build folders) gave
+  identical ELF and HEX; only the 7 newlib stub link warnings the P1-Pro target also has.
+- Host: `wio_l1_board_tests.cpp` and `wio_tracker_l1_target_tests.py` pass and are registered in
+  `tools/Test-Host.ps1`. Not flashed; the unit's SKU and PCB revision are unconfirmed.
+
 ### OT-0355 Direct conversations: pairing on the board radio (F9)
 
 V1 requirement 5; checklist F9, A6; issue #100. D-230 (a chat starts with a code one phone shows and

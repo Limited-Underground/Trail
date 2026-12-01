@@ -258,6 +258,10 @@ retained bond. See the [component guide](../firmware/components/device_parameter
 ## MeshTrail Repeater pre-device work
 
 The seven RadioLib command-header warning sites on the P1-Pro receive path have a source-bound bounds proof and host checks (I-011 closed for this exact candidate). The branch also documents keyless Repeater admission for current MeshTrail frames, a conditional US915 review profile (transmission still refused, I-012), the battery planning target and a receive-only power session kit. No device was touched; the bench power measurement needs a separate owner-approved session. See the [bounds review entry](PROGRESS_LOG.md#ot-0266b-limited-underground-meshtrail-repeater-radiolib-bounds-review-i-011).
+## Wio Tracker L1 Pro radio-off build target
+
+The Seeed Wio Tracker L1 Pro is an nRF52840 board, so the ESP-IDF Heltec application does not carry over. `firmware/targets/wio_tracker_l1_radio_off` is a build-only first step (D-045, D-234): the 41 shared component sources of the Heltec V4 default build compile unchanged for the nRF52840, with a board layer read from Seeed's Rev v1.3 schematic. The SX1262 is held in reset from `initVariant()` and Bluetooth is never started; nothing transmits. Bluetooth, storage, display, buttons, GNSS, battery and radio are not ported. Never upload; the unit's SKU and PCB revision are unconfirmed. See the [target README](../firmware/targets/wio_tracker_l1_radio_off/README.md).
+
 ## Capture runner host verification
 
 The I-027/I-048 change reduces path verification work by reading Windows file
