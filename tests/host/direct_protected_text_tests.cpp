@@ -142,8 +142,8 @@ class AuthenticatedPairing final : public DirectPairingPort {
 public:
     AuthenticatedPairing(Side& side, target::DirectNvsStorage* native_scope)
         : side_(side), native_scope_(native_scope) {}
-    bool begin(const Ticket& ticket) override {
-        return side_.board.request.pending() && exact(ticket);
+    bool begin(const Ticket& ticket, std::size_t slot) override {
+        return slot < target::DirectNvsStorage::kScopeCount && side_.board.request.pending() && exact(ticket);
     }
     std::optional<DirectBinding> reviewed(const Ticket& ticket) override {
         if (!exact(ticket)) return std::nullopt;

@@ -108,9 +108,12 @@ struct Pairing final : DirectPairingPort {
             pending.admitted_ms == request.admitted_ms && pending.deadline_ms == request.deadline_ms;
     }
 
-    bool begin(const SelectedEnrollmentRequest& request) override {
+    std::optional<std::size_t> slot;
+
+    bool begin(const SelectedEnrollmentRequest& request, std::size_t reserved) override {
         if (!route) return false;
         pending = request;
+        slot = reserved;
         local_vote = false;
         return true;
     }
@@ -486,6 +489,34 @@ void interrupted_retirement_reconciles_on_restart() {
     CHECK(ambiguous.owner->activate(binding) != DirectResult::ok);
 }
 
+void accept_uses_the_slot_reserved_at_begin() {
+    Fixture f;
+    const auto first = contact(1), second = contact(2);
+    f.pairing.review = first;
+    CHECK(f.begin() == DirectResult::ok && f.pairing.slot == 0u);
+    CHECK(f.owner->accept(f.authority, f.owner->request()) == DirectResult::ok);
+    f.pairing.peer_vote = true;
+    CHECK(f.owner->finish(f.authority, f.owner->request()) == DirectResult::ok);
+    f.pairing.peer_vote = false;
+    // The second attempt's pairing writes into slot 1. Slot 0 frees up before
+    // accept; the conversation still lands where its records are.
+    const auto request = f.review(second);
+    CHECK(f.pairing.slot == 1u);
+    CHECK(f.owner->end(first) == DirectResult::ok);
+    CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);
+    CHECK(f.owner->scope_slot(second) == 1u);
+    // A declined attempt releases its reservation; the next one reserves again.
+    CHECK(f.begin() == DirectResult::busy);  // second attempt still pending
+    f.pairing.peer_vote = true;
+    CHECK(f.owner->finish(f.authority, request) == DirectResult::ok);
+    const auto third = f.review(contact(3));
+    CHECK(f.pairing.slot == 0u);
+    CHECK(f.owner->decline(f.authority, third) == DirectResult::ok);
+    const auto fourth = f.review(contact(4));
+    CHECK(f.pairing.slot == 0u);
+    CHECK(f.owner->accept(f.authority, fourth) == DirectResult::ok);
+    CHECK(f.owner->scope_slot(contact(4)) == 0u);
+}
 void capacity_reuses_ended_slots_and_preserves_blocks() {
     Fixture full;
     std::uint64_t previous_generation = 0;
@@ -502,8 +533,11 @@ void capacity_reuses_ended_slots_and_preserves_blocks() {
     }
     CHECK(full.packets.claims.size() == DirectConversationOwner::kConversations);
     const auto ninth = contact(99);
-    const auto request = full.review(ninth);
-    CHECK(full.owner->accept(full.authority, request) == DirectResult::full);
+    // A full board refuses at the code step, before any radio work.
+    full.pairing.review = ninth;
+    const auto begins = full.pairing.slot;
+    CHECK(full.begin() == DirectResult::full);
+    CHECK(full.pairing.slot == begins && !full.owner->request().exchange_id);
     CHECK(full.owner->end(contact(1)) == DirectResult::ok);
     full.accept(ninth);
     CHECK(full.owner->scope_slot(ninth) == 0);
@@ -648,6 +682,7 @@ int main() {
         {"fresh session after restart", &retained_consent_needs_fresh_session},
         {"exact persistent retirement", &retirement_is_exact_and_persistent},
         {"interrupted retirement recovery", &interrupted_retirement_reconciles_on_restart},
+        {"slot reserved at begin", &accept_uses_the_slot_reserved_at_begin},
         {"bounded capacity", &capacity_reuses_ended_slots_and_preserves_blocks},
         {"scope cleanup before reuse", &scope_clear_precedes_slot_reuse},
         {"earlier catalog rows", &catalog_migrates_earlier_rows_once},
