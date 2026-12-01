@@ -11,7 +11,7 @@
 
 namespace {
 
-namespace board = meshtrail::wio_l1;
+namespace board = opentrail::wio_l1;
 
 int failures = 0;
 

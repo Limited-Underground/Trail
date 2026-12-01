@@ -5,7 +5,7 @@
     },
     "core": "nRF5",
     "cpu": "cortex-m4",
-    "extra_flags": "-DNRF52840_XXAA -DMESHTRAIL_WIO_TRACKER_L1",
+    "extra_flags": "-DNRF52840_XXAA -DWIO_TRACKER_L1_RADIO_OFF",
     "f_cpu": "64000000L",
     "hwids": [
       [
@@ -14,7 +14,7 @@
       ]
     ],
     "mcu": "nrf52840",
-    "variant": "meshtrail_wio_tracker_l1",
+    "variant": "wio_tracker_l1_radio_off",
     "softdevice": {
       "sd_flags": "-DS140",
       "sd_name": "s140",

@@ -16,7 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace meshtrail::wio_l1 {
+namespace opentrail::wio_l1 {
 
 constexpr std::uint8_t p0(std::uint8_t pin) { return pin; }
 constexpr std::uint8_t p1(std::uint8_t pin) { return static_cast<std::uint8_t>(32U + pin); }
@@ -116,4 +116,4 @@ inline constexpr std::array<PinAction, 1> kRadioOffHold{{
 inline constexpr const char* kBootLine = "MeshTrail Firmware - Wio Tracker L1 Pro. Radio off. Bluetooth off.";
 inline constexpr const char* kBuildIdentity = "wio_tracker_l1_radio_off";
 
-} // namespace meshtrail::wio_l1
+} // namespace opentrail::wio_l1

@@ -14,10 +14,10 @@ const uint32_t g_ADigitalPinMap[] = {
 };
 
 // Called by the core before setup(). Holds the LoRa radio in reset before
-// anything else runs; see meshtrail_wio_l1_hold_radio_off() in main.cpp.
-extern "C" void meshtrail_wio_l1_hold_radio_off(void);
+// anything else runs; see wio_l1_hold_radio_off() in main.cpp.
+extern "C" void wio_l1_hold_radio_off(void);
 
 void initVariant()
 {
-    meshtrail_wio_l1_hold_radio_off();
+    wio_l1_hold_radio_off();
 }

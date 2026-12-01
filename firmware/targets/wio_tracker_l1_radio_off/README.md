@@ -11,9 +11,12 @@ rebuilt for it. Instead this target:
 - compiles, unchanged, the same 41 shared `firmware/components` sources that
   the Heltec V4 default build compiles (a host test keeps the two lists equal);
 - adds a board layer of its own: a pin map read from Seeed's schematic, its
-  own Arduino variant (identity pin map) and a radio-off start-up;
+  own Arduino variant (identity pin map) and a radio-off start-up; technical
+  identifiers carry no product name (AGENTS.md);
 - holds the SX1262 reset line low from `initVariant()`, before `setup()`, so
-  the LoRa radio stays in reset for the whole run;
+  the LoRa radio stays in reset for the rest of the run (before that, from
+  power-on through the bootloader, the radio sits in standby and is never
+  commanded);
 - never enables the SoftDevice, so Bluetooth stays off;
 - runs one shared-code self-check (companion device-name codec round trip) and
   prints a boot line and a heartbeat on USB serial.

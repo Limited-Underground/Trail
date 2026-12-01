@@ -18,10 +18,12 @@ Issue #344 (Wio port, D-045; not V1, D-123; no-hardware work, D-234).
 - Radio off: `initVariant()` holds the SX1262 reset line low before `setup()`; the SoftDevice is never
   enabled, so Bluetooth is off. USB serial prints a boot line, a shared-code self-check (device-name codec
   round trip) and a heartbeat. Upload is refused.
-- Build: 48,812 bytes flash, 7,604 bytes static RAM; three builds (two from empty build folders) gave
+- Build: 48,828 bytes flash, 7,604 bytes static RAM; two builds from empty build folders gave
   identical ELF and HEX; only the 7 newlib stub link warnings the P1-Pro target also has.
 - Host: `wio_l1_board_tests.cpp` and `wio_tracker_l1_target_tests.py` pass and are registered in
-  `tools/Test-Host.ps1`. Not flashed; the unit's SKU and PCB revision are unconfirmed.
+  `tools/Test-Host.ps1`. Review fixes: neutral technical identifiers (no product name in board, variant,
+  namespace or function names), and the heartbeat also checks the reset pin is still an output.
+  Not flashed; the unit's SKU and PCB revision are unconfirmed.
 
 ### OT-0355 Direct conversations: pairing on the board radio (F9)
 

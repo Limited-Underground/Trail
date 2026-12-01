@@ -16,7 +16,7 @@
 
 namespace {
 
-namespace board = meshtrail::wio_l1;
+namespace board = opentrail::wio_l1;
 namespace companion = opentrail::companion;
 
 constexpr unsigned long kSerialWaitMs = 2000;
@@ -50,6 +50,11 @@ bool shared_code_self_check()
 bool radio_reset_held()
 {
     for (const auto& action : board::kRadioOffHold) {
+        // Both the latch level and the output direction must still hold:
+        // a pin switched back to input would let the SX1262 pull-up release reset.
+        if (nrf_gpio_pin_dir_get(action.gpio) != NRF_GPIO_PIN_DIR_OUTPUT) {
+            return false;
+        }
         const bool high = nrf_gpio_pin_out_read(action.gpio) != 0;
         if (high != (action.level == board::PinLevel::high)) {
             return false;
@@ -61,8 +66,10 @@ bool radio_reset_held()
 } // namespace
 
 // Called from initVariant(), before setup(): preset each latch, then make the
-// pin an output, so the SX1262 reset line never floats or glitches high.
-extern "C" void meshtrail_wio_l1_hold_radio_off(void)
+// pin an output, so the line is driven low without a high glitch. Before this
+// (power-on, bootloader) the line floats high on the SX1262 pull-up and the
+// radio sits in standby; nothing commands it, so it cannot transmit.
+extern "C" void wio_l1_hold_radio_off(void)
 {
     for (const auto& action : board::kRadioOffHold) {
         if (action.level == board::PinLevel::low) {

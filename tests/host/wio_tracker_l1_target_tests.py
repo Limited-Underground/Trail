@@ -12,9 +12,9 @@ TARGET = ROOT / "firmware" / "targets" / "wio_tracker_l1_radio_off"
 INI = TARGET / "platformio.ini"
 MAIN = TARGET / "src" / "main.cpp"
 BOARD_HEADER = TARGET / "src" / "wio_l1_board.hpp"
-VARIANT_H = TARGET / "variants" / "meshtrail_wio_tracker_l1" / "variant.h"
-VARIANT_CPP = TARGET / "variants" / "meshtrail_wio_tracker_l1" / "variant.cpp"
-BOARD_JSON = TARGET / "boards" / "meshtrail-wio-tracker-l1-nrf52840.json"
+VARIANT_H = TARGET / "variants" / "wio_tracker_l1_radio_off" / "variant.h"
+VARIANT_CPP = TARGET / "variants" / "wio_tracker_l1_radio_off" / "variant.cpp"
+BOARD_JSON = TARGET / "boards" / "wio-tracker-l1-nrf52840-radio-off.json"
 HELTEC_CMAKE = ROOT / "firmware" / "targets" / "heltec_v4_bench" / "main" / "CMakeLists.txt"
 
 FAILURES: list[str] = []
@@ -58,12 +58,14 @@ def heltec_shared_sources() -> list[str]:
 
 def test_upload_refused_and_no_radio_library() -> None:
     text = INI.read_text(encoding="utf-8")
-    check("upload_protocol = custom" in text, "upload protocol must be the refusing custom command")
+    check(re.search(r"^upload_protocol = custom$", text, flags=re.M) is not None,
+          "upload protocol must be the refusing custom command")
     check(re.search(r"^upload_command = python -c \"raise SystemExit\(", text, flags=re.M) is not None,
           "upload command must refuse")
     check("lib_deps" not in text, "radio-off build must not pull libraries (no RadioLib)")
     check("RadioLib" not in text, "radio-off build must not reference RadioLib")
-    check("board = meshtrail-wio-tracker-l1-nrf52840" in text, "target must use its own board definition")
+    check(re.search(r"^board = wio-tracker-l1-nrf52840-radio-off$", text, flags=re.M) is not None,
+          "target must use its own board definition")
     check("a6fd41debbbcda13b5340fff50c9092ed3289194" in text, "Seeed platform must stay pinned")
     board = BOARD_JSON.read_text(encoding="utf-8")
     check('"protocol": "custom"' in board, "board definition must not offer a real upload protocol")
@@ -88,10 +90,12 @@ def test_main_starts_nothing_that_transmits() -> None:
     for forbidden in ("bluefruit", "Bluefruit", "RadioLib", "SPI.begin", "SPI.h", "sd_softdevice_enable",
                       "Wire.begin", "Serial1.begin"):
         check(forbidden not in text, f"main.cpp must not use {forbidden}")
-    check("nrf_gpio_pin_clear(action.gpio);" in text, "latch must be preset before the pin becomes an output")
-    clear = text.index("nrf_gpio_pin_clear(action.gpio);")
-    output = text.index("nrf_gpio_cfg_output(action.gpio);")
-    check(clear < output, "latch preset must come before nrf_gpio_cfg_output")
+    clear = text.find("nrf_gpio_pin_clear(action.gpio);")
+    output = text.find("nrf_gpio_cfg_output(action.gpio);")
+    check(clear >= 0, "the radio-off hold must preset the latch low")
+    check(output >= 0, "the radio-off hold must make the pin an output")
+    check(0 <= clear < output, "latch preset must come before nrf_gpio_cfg_output")
+    check("nrf_gpio_pin_dir_get" in text, "the heartbeat must check the reset pin is still an output")
 
 
 def test_variant_matches_board_header() -> None:
@@ -124,7 +128,7 @@ def test_variant_is_identity_and_holds_radio_first() -> None:
         values = [int(v) for v in re.findall(r"\d+", table.group(1))]
         check(values == list(range(48)), "g_ADigitalPinMap must be the identity 0..47")
     body = re.search(r"void initVariant\(\)\s*\{(.*?)\}", text, flags=re.S)
-    check(body is not None and body.group(1).strip() == "meshtrail_wio_l1_hold_radio_off();",
+    check(body is not None and body.group(1).strip() == "wio_l1_hold_radio_off();",
           "initVariant must only hold the radio off")
 
 

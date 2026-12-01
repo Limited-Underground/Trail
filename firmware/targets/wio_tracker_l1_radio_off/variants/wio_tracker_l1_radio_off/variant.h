@@ -5,8 +5,8 @@
 // Arduino pin numbers equal absolute nRF52840 GPIO numbers
 // (P0.n = n, P1.n = 32 + n), so g_ADigitalPinMap is the identity.
 
-#ifndef MESHTRAIL_WIO_TRACKER_L1_VARIANT_H
-#define MESHTRAIL_WIO_TRACKER_L1_VARIANT_H
+#ifndef WIO_TRACKER_L1_RADIO_OFF_VARIANT_H
+#define WIO_TRACKER_L1_RADIO_OFF_VARIANT_H
 
 #define VARIANT_MCK (64000000ul)
 #define USE_LFXO
