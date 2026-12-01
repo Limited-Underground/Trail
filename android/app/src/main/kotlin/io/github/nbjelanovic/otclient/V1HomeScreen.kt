@@ -107,8 +107,8 @@ internal fun V1HomeScreen(
                 connected = connected,
                 onAction = onBoardGroupAction,
                 locationAuthority = boardGroupLocationAuthority,
-                // Group locations moved here from the Device tab (D-221 Q-11); task 4 redesigns them.
-                locationContent = { readySession?.let { GroupLocationSection(it.groupLocation) } },
+                // Where people are: a list from the device's group locations (task 4, D-221 Q-6b).
+                locations = readySession?.groupLocation,
             ) {
                 if (confirmation != V1GroupConfirmationState.Unsupported) {
                     V1DeviceGroupConfirmation(confirmation) { action ->

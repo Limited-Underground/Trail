@@ -66,10 +66,12 @@ class V1DeviceTabAndSettingsUiTest {
             "App settings").forEach(::absent)
     }
 
-    @Test fun groupLocationsMovedToTheGroupTab() {
+    @Test fun groupTabShowsWherePeopleAreAsAListNotCoordinates() {
+        // Task 4 (D-221 Q-6b): the old coordinate list is gone; V1BoardGroupPanelUiTest covers the new list.
         open(ready())
         ui.onAllNodesWithText("Group", useUnmergedTree = true).onLastTab().performClick()
-        ui.onNodeWithText("Show group locations").performScrollTo()
+        ui.onNodeWithText("Groups").assertExists()
+        ui.onNodeWithText("Show group locations").assertDoesNotExist()
     }
 
     @Test fun settingsHoldsThisDeviceAndThisApp() {

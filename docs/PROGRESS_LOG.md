@@ -4,6 +4,41 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-11-30
 
+### OT-0352 Group: names, joining under the location rule, leave and delete, where people are (I-144 task 4)
+
+Task 4 of the approved MeshTrail V1 app description (`Portfolio/requirements/MESHTRAIL-V1-APP.md`,
+Appendix D; requirement 6; D-221 Q-4, Q-5, Q-6b, Q-7; D-229).
+
+- Check first (Q-4): the device keeps no group name. Create carries only the location rule, the
+  signed roster has no name field, and a joining device does not keep the invitation's label. Its
+  members are listed as "Admin", "Member 2" and so on, not by public name, and there is no command
+  that ends a group for everyone. The owner chose to build now with an interim (D-229); the three
+  device changes are listed as firmware work.
+- Group names: **Create group** asks for a group name (up to 40 characters, and no more than the
+  47 bytes an invitation label carries). The phone keeps it with the group and sends it as the
+  invitation label; a joining phone keeps the label of the invitation it accepted. Groups show it
+  instead of "Group 3fa2…"; a group with no name on this phone shows "MeshTrail group". Stored in
+  `v1-group-names` (app-private, outside backups): the name and whether this phone's device
+  created the group.
+- Members: "Members (n of 6)", the administrator as "Administrator" ("You · Administrator" on the
+  phone that created the group) and the others as the device lists them. Only the administrator's
+  phone shows **Invite someone**.
+- Joining follows the location rule (requirement 6), as designed in `V1GroupScreens`: Off →
+  **Join group**; Preferred → **Share and join** or **Join without sharing**; Required → **Agree to
+  share**, then the phone must find its GPS position before **Join group** is enabled. Cancel never
+  joins. After a join with sharing chosen, sharing starts by itself once the group shows on the
+  device.
+- Leave and delete (Q-7): **Leave group** for a member and **Delete group** for the administrator
+  replace **Stop trusting**. Both remove the group from this device; the delete dialog says the
+  other members keep it until they leave (D-229). A removed group shows "Removed from this device."
+- Where people are (Q-6b): a list per member with distance and direction from the phone ("1.1 km
+  north · 2 min ago"), worked out on the phone from its own GPS, which is read only while the list
+  is shown and never sent to the device. No coordinates and no map. Without phone location the
+  list shows how old each location is and offers **Allow phone location**.
+- The invitation shows a countdown ("2:41 left") and says when it has expired. The tab reads the
+  device's groups by itself when it opens, when the device connects and when a join finishes. The
+  invite code box is one line, so a pasted code no longer grows taller than a small screen.
+
 ### OT-0351 Messages: conversations, history, composer, notifications (I-144 task 3)
 
 Task 3 of the approved MeshTrail V1 app description (`Portfolio/requirements/MESHTRAIL-V1-APP.md`,

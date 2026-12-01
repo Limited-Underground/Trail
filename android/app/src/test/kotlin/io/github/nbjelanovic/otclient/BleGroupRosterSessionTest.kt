@@ -60,6 +60,10 @@ class BleGroupRosterSessionTest {
         h.missing(3)
         assertEquals(wire.GROUP_ID, h.session.state.groups.single().groupId)
         assertTrue(assertNotNull(h.session.state.notice).contains("Group created"))
+        // The phone keeps the typed name for the group the device created (D-229).
+        assertEquals(wire.GROUP_ID, h.session.state.createdGroup)
+        h.refresh()
+        assertNull(h.session.state.createdGroup)
         assertEquals(1, h.sent.count { it.payload[5] == wire.CREATE.toByte() })
     }
 
@@ -89,7 +93,7 @@ class BleGroupRosterSessionTest {
 
         val distrusted = h.session.state.groups.single()
         assertTrue(distrusted.distrusted)
-        assertTrue(assertNotNull(h.session.state.notice).contains("stopped trusting"))
+        assertTrue(assertNotNull(h.session.state.notice).contains("removed from this device"))
         assertFalse(h.session.submit(V1BoardGroupAction.StopTrust(distrusted)))
         assertEquals(1, h.sent.count { it.payload[5] == wire.STOP_TRUST.toByte() })
     }
