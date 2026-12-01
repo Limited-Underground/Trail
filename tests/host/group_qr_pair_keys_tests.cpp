@@ -1,5 +1,6 @@
 // F8 step 2d-3 (D-179): the QR-joined pair keys kept on the board.
 #include "opentrail/group_qr_pair_keys.hpp"
+#include "opentrail/configuration_store.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -204,10 +205,17 @@ void lanes_started_mark() {
     kv.cut = MemoryKv::Cut::before_commit;
     CHECK(reopened.mark_lanes_started(0, 0, entry(2).transaction) == Error::storage_failure);
     CHECK(reopened.reopen() == Error::none && reopened.at(0, 0, group, found) && !found.lanes_started);
-    // An unknown flag value is a damaged record.
+    // An unknown flag value is a damaged record, even with a matching CRC.
     const auto good = kv.records.at("qk0");
-    kv.records.at("qk0")[8 + 32 + 8 + 133] = 3;
+    auto& flagged = kv.records.at("qk0");
+    flagged[8 + 32 + 8 + 133] = 3;
+    const auto crc = p::configuration_crc32({flagged.data(), flagged.size() - 4});
+    for (std::size_t i = 0; i < 4; ++i) flagged[flagged.size() - 4 + i] = static_cast<std::uint8_t>(crc >> (8 * i));
     CHECK(reopened.reopen() == Error::invalid_record);
+    flagged[8 + 32 + 8 + 133] = 2;
+    const auto crc2 = p::configuration_crc32({flagged.data(), flagged.size() - 4});
+    for (std::size_t i = 0; i < 4; ++i) flagged[flagged.size() - 4 + i] = static_cast<std::uint8_t>(crc2 >> (8 * i));
+    CHECK(flagged == good);  // the CRC rewrite reproduces the real record
     kv.records.at("qk0") = good;
     // Stop Trust takes the mark with the keys; a new join starts unmarked.
     CHECK(reopened.reopen() == Error::none && reopened.wipe_group(7) == Error::none);

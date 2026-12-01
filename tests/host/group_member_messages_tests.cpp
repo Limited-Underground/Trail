@@ -683,7 +683,8 @@ unsigned run_counting(World& w, Board& from, unsigned steps) {
 }
 
 // The key record says the lanes have started after the first open; then a
-// lost lane record, one or all four, stops that pair: nothing is sent.
+// lost lane record stops that pair and nothing is sent. Only the mark can
+// tell: the last lane (ack_rx) alone, or all four.
 void test_lost_lane_stops_pair() {
     for (const bool all : {false, true}) {
         Board a(14), b(24);
@@ -699,7 +700,7 @@ void test_lost_lane_stops_pair() {
         std::size_t removed = 0;
         const std::string prefix = std::string(persistence::GroupQrPairLanes::kNamespace) + "/q";
         for (auto it = a.kv.committed.begin(); it != a.kv.committed.end();) {
-            if (it->first.compare(0, prefix.size(), prefix) == 0 && (all || it->first.back() == '0')) {
+            if (it->first.compare(0, prefix.size(), prefix) == 0 && (all || it->first.back() == '3')) {
                 it = a.kv.committed.erase(it);
                 ++removed;
             } else {
