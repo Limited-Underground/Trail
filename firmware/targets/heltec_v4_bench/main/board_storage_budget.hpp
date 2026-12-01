@@ -4,6 +4,9 @@
 
 #include "opentrail/durable_group_roster.hpp"
 #include "opentrail/group_join_claims.hpp"
+#include "opentrail/group_message_numbers.hpp"
+#include "opentrail/group_qr_pair_lanes.hpp"
+#include "opentrail/group_receive_state.hpp"
 #include "opentrail/group_qr_pair_keys.hpp"
 #include "opentrail/group_qr_receipts.hpp"
 #include "opentrail/persistent_storage.hpp"
@@ -74,14 +77,33 @@ static_assert(kQrReceiptEntries == 47 && kQrReceiptEntries + 1 <= kReceiptEntrie
 inline constexpr std::size_t kQrPairKeyEntries =
     persistence::GroupQrPairKeys::kGroups * blob_entries(persistence::GroupQrPairKeys::kRecordBytes);
 static_assert(kQrPairKeyEntries == 104 && kQrPairKeyEntries + 1 <= kGroupPairEntries);
+// F8 member messages.
+// - The four counter and replay lanes of each QR-joined pair (ot_group_lane).
+//   A pair is either QR-joined or introduced, so these lanes take the place
+//   of that pair's lanes in the group pair reserve; only their namespace is new.
+inline constexpr std::size_t kQrLaneEntries = persistence::GroupPairIndex::kMaximumPairs *
+    persistence::GroupQrPairLanes::kLanes * blob_entries(persistence::GroupQrPairLanes::kRecordBytes);
+static_assert(blob_entries(persistence::GroupQrPairLanes::kRecordBytes) <= blob_entries(kGroupPairLaneBytes));
+static_assert(kQrLaneEntries == 880 && kQrLaneEntries + kQrPairKeyEntries + 2 <= kGroupPairEntries);
+inline constexpr std::size_t kQrLaneNamespaceEntries = 1;
+// - Each group's sender number reservation (ot_group_num) and each retained
+//   sender's receive history (ot_group_rx), designed in OT-0305 step 3a and
+//   counted in the model from here on.
+inline constexpr std::size_t kGroupNumberEntries =
+    delivery::GroupMessageNumbers::kRecords * blob_entries(delivery::GroupMessageNumbers::kRecordBytes) + 1;
+inline constexpr std::size_t kGroupReceiveEntries =
+    delivery::GroupReceiveState::kRetainedSenders * blob_entries(delivery::GroupReceiveState::kStorageRecordBytes) + 1;
+static_assert(kGroupNumberEntries == 25 && kGroupReceiveEntries == 301);
+inline constexpr std::size_t kMessagingEntries = kQrLaneNamespaceEntries + kGroupNumberEntries + kGroupReceiveEntries;
 inline constexpr std::size_t kStagingEntries = 512;
 inline constexpr std::size_t kResidentEntries =
-    kActiveEntries - kFormatSealEntries + kGroupPairEntries + kDirectEntries;
+    kActiveEntries - kFormatSealEntries + kGroupPairEntries + kDirectEntries + kMessagingEntries;
 inline constexpr std::size_t kPlanningEntries = kResidentEntries + kReceiptEntries + kStagingEntries;
 
 static_assert(kPairingTupleCount == 899 && kPairingEntries == 4'495);
 static_assert(kJoinClaimEntries == 19 && kActiveEntries == 4'707);
-static_assert(kResidentEntries == 11'569 && kPlanningEntries == 12'441);
+static_assert(kMessagingEntries == 327);
+static_assert(kResidentEntries == 11'896 && kPlanningEntries == 12'768);
 static_assert(kFormatSealEntries <= kStagingEntries && kPlanningEntries < kLimit);
 
 // used and available are validated native partition statistics. A replacement

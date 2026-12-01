@@ -209,8 +209,10 @@ Both boards [review the join on their screen and button](PROGRESS_LOG.md#ot-0306
 The admin board then [adds the joiner as roster N+1](PROGRESS_LOG.md#ot-0306-add-the-qr-joined-member-to-the-admin-boards-roster).
 Both boards then [keep the pair's keys](PROGRESS_LOG.md#ot-0306-keep-the-keys-of-a-qr-joined-group-pair-on-the-board) (D-179).
 The app [shows the join's progress](PROGRESS_LOG.md#ot-0306-show-qr-group-join-progress-in-the-meshtrail-app).
-Member messaging and real phone and board acceptance remain
-open.
+[Group texts now travel over the QR-joined pairs](PROGRESS_LOG.md#ot-0353-group-member-messages-on-the-board-f8)
+(Link Test only): the admin reaches every joined member, a member reaches the admin, and the
+admin's signed roster reaches each joiner. Member-to-member texts wait for introduced pairs.
+Host-tested; real phone and board acceptance remain open.
 
 ## V1 tester build guards
 

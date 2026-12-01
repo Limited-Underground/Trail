@@ -35,6 +35,8 @@
 #include "board_pairing_runtime.hpp"
 #include "board_messaging_runtime.hpp"
 #include "board_group_join_runtime.hpp"
+#include "board_group_messages_runtime.hpp"
+#include "companion_group_runtime.hpp"
 #include "pairing_nvs_storage.hpp"
 #endif
 #if OPENTRAIL_LORA_F7_PHONE_TEST || OPENTRAIL_LORA_F6_PHONE_TEST
@@ -158,6 +160,13 @@ bool g_pairing_frame_queued = false;
 opentrail::target::heltec_v4_bench::BoardGroupJoinRuntime g_group_join{
     g_factory_reset_input, g_board_pairing_random};
 bool g_join_frame_queued = false;
+// F8 member messages over the QR-joined pairs (Link Test only, like the join).
+opentrail::target::heltec_v4_bench::BoardGroupMessagesRuntime g_group_messages{
+    g_lora, g_board_pairing_random};
+opentrail::companion::GroupConfigurationResult group_message_command(
+    void*, const opentrail::companion::GroupConfigurationCommand& command) {
+    return g_group_messages.command(command);
+}
 
 // Board tag for the link test: the low four bytes of the factory MAC.
 std::uint32_t lora_link_test_tag() {
@@ -173,8 +182,9 @@ std::uint32_t lora_link_test_tag() {
 bool lora_transmit_permitted(void*) {
     if (!link_test::transmit_allowed(
             opentrail::target::heltec_v4_bench::companion_configuration_region().selection_id)) return false;
-    // The queued frame is the join's own copy: the same region grant covers it.
-    if (g_join_frame_queued) return true;
+    // The queued frame is the join's own copy, or a group message frame: the
+    // same region grant covers it.
+    if (g_join_frame_queued || g_group_messages.frame_queued()) return true;
     if (g_board_messaging.owns_radio()) return g_board_messaging.queued_launch_allowed(
         static_cast<std::uint64_t>(esp_timer_get_time() / 1000));
     if (!g_pairing_frame_queued) return true;
@@ -380,6 +390,7 @@ bool run_companion_codec_self_check() {
 [[noreturn]] void contain_runtime_failure(const char* site, unsigned code) {
 #if OPENTRAIL_LORA_LINK_TEST
     g_group_join.close();
+    g_group_messages.close();
     g_board_messaging.close();
     g_board_pairing.close();
     g_lora.stop();
@@ -570,6 +581,7 @@ extern "C" void app_main() {
     link_test::Beaconer beaconer{lora_link_test_tag()};
     g_lora.set_transmit_permission(&lora_transmit_permitted, nullptr);
     g_group_join.attach(&g_board_pairing, &g_board_messaging);
+    opentrail::target::heltec_v4_bench::register_group_message_handler(&group_message_command, nullptr);
     const bool lora_started = g_lora.start();
     if (lora_started) {
         ESP_LOGI(kLogTag, "lora_link start ok tag=%08lx period_ms=%llu",
@@ -660,6 +672,7 @@ extern "C" void app_main() {
             // intent is reconciled, and known no-change restores old state.
 #if OPENTRAIL_LORA_LINK_TEST
             g_group_join.close();
+            g_group_messages.close();
             g_board_messaging.close();
             g_board_pairing.close();
 #endif
@@ -737,7 +750,8 @@ extern "C" void app_main() {
                              static_cast<int>(got.metadata.rssi_dbm),
                              static_cast<int>(got.metadata.snr_db_quarter),
                              static_cast<unsigned long>(beaconer.heard_count()));
-                } else if (!g_group_join.on_receive(rx.data(), got.received_bytes, elapsed_ms)) {
+                } else if (!g_group_join.on_receive(rx.data(), got.received_bytes, elapsed_ms) &&
+                           !g_group_messages.on_receive(rx.data(), got.received_bytes, elapsed_ms)) {
                     if (g_board_messaging.owns_radio()) {
                         g_board_messaging.on_receive(rx.data(), got.received_bytes, elapsed_ms);
                     } else {
@@ -769,6 +783,7 @@ extern "C" void app_main() {
             if (g_lora.status().transmit_queue_depth == 0) {
                 g_pairing_frame_queued = false;
                 g_join_frame_queued = false;
+                g_group_messages.queue_drained();
             }
             if (pairing_size != 0) {
                 // A drop changes the send count. Recompute any offer on the
@@ -798,8 +813,16 @@ extern "C" void app_main() {
                              static_cast<unsigned>(join_frame.size), static_cast<unsigned>(accepted));
                 }
             }
+            // F8 member messages: one frame at a time into an empty queue,
+            // never during first pairing or a QR join.
+            const bool group_may_send = pairing_size == 0 && tx_allowed && !g_board_pairing.active() &&
+                !g_pairing_frame_queued && !g_group_join.active() && !g_join_frame_queued &&
+                g_lora.status().transmit_queue_depth == 0 &&
+                g_lora.status().state != opentrail::radio::RadioState::transmitting;
+            g_group_messages.service(elapsed_ms, group_may_send);
             if (pairing_size == 0 && tx_allowed && !g_board_pairing.active() && !g_board_messaging.owns_radio() &&
-                !g_group_join.active() && !g_join_frame_queued) {
+                !g_group_join.active() && !g_join_frame_queued && !g_group_messages.frame_queued() &&
+                !g_group_messages.has_work()) {
                 link_test::Beacon outgoing{};
                 if (beaconer.due(elapsed_ms, outgoing)) {
                     const auto frame = link_test::encode(outgoing);
@@ -813,6 +836,7 @@ extern "C" void app_main() {
             }
         } else if (!lora_fault_logged) {
             g_group_join.close();
+            g_group_messages.close();
             g_board_messaging.close();
             g_board_pairing.radio_lost();
             ESP_LOGE(kLogTag, "lora_link stopped state=%u error=%u",

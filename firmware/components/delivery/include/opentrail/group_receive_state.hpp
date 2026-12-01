@@ -39,6 +39,10 @@ struct GroupReceiveGaps {
 class GroupReceiveState {
 public:
     static constexpr std::size_t kRetainedSenders = 4 * kGroupOtherMembers;
+    // One record per retained sender in ot_group_rx (keys r00 to r19).
+    static constexpr std::size_t kStorageRecordBytes =
+        4 + 3 * kGroupMemberIdBytes + sizeof(std::uint64_t) + 4 * sizeof(std::uint32_t) +
+        kGroupInboxWindow * sizeof(std::uint64_t);
 
     GroupReceiveState(persistence::PersistentKvBackend& backend, const identity::roster::GroupName& group,
                       const GroupMemberId& local, const GroupMemberId& sender);
@@ -62,6 +66,7 @@ private:
     static constexpr std::size_t kRecordBytes =
         4 + kScopeBytes + 4 * sizeof(std::uint32_t) + kGroupInboxWindow * sizeof(std::uint64_t);
     using Record = std::array<std::uint8_t, kRecordBytes>;
+    static_assert(kRecordBytes == kStorageRecordBytes && kStorageRecordBytes == 380);
 
     [[nodiscard]] GroupReceiveStateError read(const char* key, Record& record, Window& window);
     [[nodiscard]] GroupReceiveStateError load(Window& window, const char*& free_key);

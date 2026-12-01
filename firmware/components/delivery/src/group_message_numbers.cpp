@@ -22,6 +22,8 @@ constexpr std::size_t kSenderOffset = kIdOffset + sizeof(std::uint64_t);
 constexpr std::size_t kThroughOffset = kSenderOffset + identity::roster::kFingerprintBytes;
 constexpr std::size_t kChecksumOffset = kThroughOffset + sizeof(std::uint32_t);
 using Record = std::array<std::uint8_t, kChecksumOffset + sizeof(std::uint32_t)>;
+static_assert(sizeof(Record) == GroupMessageNumbers::kRecordBytes);
+static_assert(sizeof(kKeys) / sizeof(kKeys[0]) == GroupMessageNumbers::kRecords);
 
 void encode_be(std::uint8_t* out, std::size_t size, std::uint64_t value) {
     for (std::size_t i = size; i > 0; --i) {

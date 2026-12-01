@@ -360,6 +360,9 @@ std::size_t group_command_size(GroupConfigurationOperation operation, std::uint1
     case GroupConfigurationOperation::read_invite:
     case GroupConfigurationOperation::join:
     case GroupConfigurationOperation::join_progress:
+    case GroupConfigurationOperation::send_group_text:
+    case GroupConfigurationOperation::read_group_messages:
+    case GroupConfigurationOperation::group_delivery:
         return 0;  // Sized by the invite and join progress codecs below.
     }
     return 0;
@@ -701,10 +704,223 @@ ConfigurationDecodeResult<GroupConfigurationResult> decode_invite_result(const s
     if (size != invite_result_size(r)) return {ConfigurationCodecError::malformed, {}};
     return {ConfigurationCodecError::none, r};
 }
+
+// ---- F8 member messages (operations 10 to 12), little-endian ----
+constexpr std::size_t kTextCommandFixed = kGroupHeaderBytes + 8 + 1;
+constexpr std::size_t kReadMessagesCommandBytes = kGroupHeaderBytes + 4;
+constexpr std::size_t kDeliveryCommandBytes = kGroupHeaderBytes + 8 + 4;
+constexpr std::size_t kDeliveryResultBytes = kGroupHeaderBytes + 8 + 4 + 4;
+constexpr std::size_t kSendResultBytes = kGroupHeaderBytes + 8 + 4 + 2;
+constexpr std::size_t kMessageResultFixed = kGroupHeaderBytes + 4 + 4 + 8 + kConfigurationSenderAliasBytes + 4 + 3;
+static_assert(kTextCommandFixed + kConfigurationGroupTextBytes <= kConfigurationPayloadBytes);
+static_assert(kMessageResultFixed + kConfigurationGroupTextBytes <= kConfigurationPayloadBytes);
+
+bool message_operation(std::uint8_t operation) {
+    return operation >= static_cast<std::uint8_t>(GroupConfigurationOperation::send_group_text) &&
+        operation <= static_cast<std::uint8_t>(GroupConfigurationOperation::group_delivery);
+}
+
+bool message_command_clean(const GroupConfigurationCommand& c) {
+    return c.location_rule == 0 && c.scope == GroupConfigurationScope{} && c.read.slot == 0 &&
+        c.read.state == GroupConfigurationRosterState::none && c.read.offset == 0 &&
+        c.label == GroupConfigurationLabel{} && c.invite.size == 0 && c.invite.offset == 0 &&
+        c.invite.total_bytes == 0 && c.invite.invite_id == GroupConfigurationInvitePage{}.invite_id;
+}
+
+bool zero_from(const std::array<std::uint8_t, kConfigurationGroupTextBytes>& bytes, std::size_t from) {
+    for (std::size_t i = from; i < bytes.size(); ++i)
+        if (bytes[i] != 0) return false;
+    return true;
+}
+
+bool message_text_valid(const GroupConfigurationTextCommand& t, GroupConfigurationOperation operation) {
+    switch (operation) {
+    case GroupConfigurationOperation::send_group_text:
+        return t.group_id != 0 && t.number == 0 && t.after == 0 && t.size >= 1 &&
+            t.size <= kConfigurationGroupTextBytes && zero_from(t.bytes, t.size);
+    case GroupConfigurationOperation::read_group_messages:
+        return t.group_id == 0 && t.number == 0 && t.size == 0 && zero_from(t.bytes, 0);
+    case GroupConfigurationOperation::group_delivery:
+        return t.group_id != 0 && t.number != 0 && t.after == 0 && t.size == 0 && zero_from(t.bytes, 0);
+    default:
+        return false;
+    }
+}
+
+ConfigurationEncodeResult encode_message_command(const GroupConfigurationCommand& c, std::uint8_t* out,
+                                                 std::size_t capacity) {
+    if (!message_command_clean(c) || !message_text_valid(c.text, c.operation))
+        return {ConfigurationCodecError::malformed, 0};
+    std::array<std::uint8_t, kConfigurationPayloadBytes> b{'O','T','G','C',1, static_cast<std::uint8_t>(c.operation)};
+    std::size_t size = 0;
+    switch (c.operation) {
+    case GroupConfigurationOperation::send_group_text:
+        write(b.data() + kGroupHeaderBytes, c.text.group_id);
+        b[kGroupHeaderBytes + 8] = c.text.size;
+        std::copy_n(c.text.bytes.begin(), c.text.size, b.data() + kTextCommandFixed);
+        size = kTextCommandFixed + c.text.size;
+        break;
+    case GroupConfigurationOperation::read_group_messages:
+        write(b.data() + kGroupHeaderBytes, c.text.after);
+        size = kReadMessagesCommandBytes;
+        break;
+    default:
+        write(b.data() + kGroupHeaderBytes, c.text.group_id);
+        write(b.data() + kGroupHeaderBytes + 8, c.text.number);
+        size = kDeliveryCommandBytes;
+        break;
+    }
+    return emit(b.data(), size, out, capacity);
+}
+
+ConfigurationDecodeResult<GroupConfigurationCommand> decode_message_command(const std::uint8_t* b,
+                                                                            std::size_t size) {
+    GroupConfigurationCommand c{static_cast<GroupConfigurationOperation>(b[5])};
+    auto& t = c.text;
+    switch (c.operation) {
+    case GroupConfigurationOperation::send_group_text:
+        if (size < kTextCommandFixed + 1 || size > kTextCommandFixed + kConfigurationGroupTextBytes)
+            return {ConfigurationCodecError::malformed, {}};
+        t.group_id = read<std::uint64_t>(b + kGroupHeaderBytes);
+        t.size = b[kGroupHeaderBytes + 8];
+        if (size != kTextCommandFixed + t.size) return {ConfigurationCodecError::malformed, {}};
+        std::copy_n(b + kTextCommandFixed, t.size, t.bytes.begin());
+        break;
+    case GroupConfigurationOperation::read_group_messages:
+        if (size != kReadMessagesCommandBytes) return {ConfigurationCodecError::malformed, {}};
+        t.after = read<std::uint32_t>(b + kGroupHeaderBytes);
+        break;
+    default:
+        if (size != kDeliveryCommandBytes) return {ConfigurationCodecError::malformed, {}};
+        t.group_id = read<std::uint64_t>(b + kGroupHeaderBytes);
+        t.number = read<std::uint32_t>(b + kGroupHeaderBytes + 8);
+        break;
+    }
+    if (!message_text_valid(t, c.operation)) return {ConfigurationCodecError::malformed, {}};
+    return {ConfigurationCodecError::none, c};
+}
+
+// Missing means: no newer text (Read Group Messages), no such sent text
+// (Group Delivery) or no such group (Send Group Text).
+bool message_status_valid(GroupConfigurationStatus status) {
+    return status <= GroupConfigurationStatus::missing;
+}
+
+bool message_result_clean(const GroupConfigurationResult& r) {
+    return r.scope == GroupConfigurationScope{} && r.fragment.slot == 0 && r.fragment.offset == 0 &&
+        r.fragment.total_bytes == 0 && r.fragment.size == 0 &&
+        r.fragment.state == GroupConfigurationRosterState::none && r.invite.size == 0 && r.invite.offset == 0 &&
+        r.invite.total_bytes == 0 && r.invite.invite_id == GroupConfigurationInvitePage{}.invite_id &&
+        r.progress == GroupJoinProgress{};
+}
+
+bool delivery_valid(const GroupConfigurationDelivery& d, bool send) {
+    return d.group_id != 0 && d.number != 0 && d.delivered + d.failed <= d.total && d.total + d.no_pair <= 5 &&
+        (!send || (d.delivered == 0 && d.failed == 0));
+}
+
+bool message_valid(const GroupConfigurationMessage& m) {
+    return m.serial != 0 && m.group_id != 0 && m.number != 0 && m.size >= 1 &&
+        m.size <= kConfigurationGroupTextBytes && zero_from(m.bytes, m.size);
+}
+
+ConfigurationEncodeResult encode_message_result(const GroupConfigurationResult& r, std::uint8_t* out,
+                                                std::size_t capacity) {
+    if (!message_result_clean(r) || !message_status_valid(r.status))
+        return {ConfigurationCodecError::malformed, 0};
+    std::array<std::uint8_t, kConfigurationPayloadBytes> b{'O','T','G','C',1,
+        static_cast<std::uint8_t>(r.operation), static_cast<std::uint8_t>(r.status)};
+    if (r.status != GroupConfigurationStatus::ok) {
+        if (!(r.delivery == GroupConfigurationDelivery{}) || !(r.message == GroupConfigurationMessage{}))
+            return {ConfigurationCodecError::malformed, 0};
+        return emit(b.data(), kGroupHeaderBytes, out, capacity);
+    }
+    std::size_t size = 0;
+    auto* p = b.data() + kGroupHeaderBytes;
+    if (r.operation == GroupConfigurationOperation::read_group_messages) {
+        const auto& m = r.message;
+        if (!(r.delivery == GroupConfigurationDelivery{}) || !message_valid(m))
+            return {ConfigurationCodecError::malformed, 0};
+        write(p, m.boot);
+        write(p + 4, m.serial);
+        write(p + 8, m.group_id);
+        std::copy(m.sender.begin(), m.sender.end(), p + 16);
+        write(p + 16 + kConfigurationSenderAliasBytes, m.number);
+        p += 20 + kConfigurationSenderAliasBytes;
+        p[0] = m.conflict ? 1 : 0;
+        p[1] = m.missing_before;
+        p[2] = m.size;
+        std::copy_n(m.bytes.begin(), m.size, p + 3);
+        size = kMessageResultFixed + m.size;
+    } else {
+        const bool send = r.operation == GroupConfigurationOperation::send_group_text;
+        const auto& d = r.delivery;
+        if (!(r.message == GroupConfigurationMessage{}) || !delivery_valid(d, send))
+            return {ConfigurationCodecError::malformed, 0};
+        write(p, d.group_id);
+        write(p + 8, d.number);
+        p[12] = d.total;
+        p[13] = d.no_pair;
+        if (!send) {
+            p[14] = d.delivered;
+            p[15] = d.failed;
+        }
+        size = send ? kSendResultBytes : kDeliveryResultBytes;
+    }
+    return emit(b.data(), size, out, capacity);
+}
+
+ConfigurationDecodeResult<GroupConfigurationResult> decode_message_result(const std::uint8_t* b,
+                                                                          std::size_t size) {
+    GroupConfigurationResult r{static_cast<GroupConfigurationOperation>(b[5]),
+        static_cast<GroupConfigurationStatus>(b[6])};
+    if (!message_status_valid(r.status) || size > kConfigurationPayloadBytes)
+        return {ConfigurationCodecError::malformed, {}};
+    if (r.status != GroupConfigurationStatus::ok) {
+        if (size != kGroupHeaderBytes) return {ConfigurationCodecError::malformed, {}};
+        return {ConfigurationCodecError::none, r};
+    }
+    const auto* p = b + kGroupHeaderBytes;
+    if (r.operation == GroupConfigurationOperation::read_group_messages) {
+        if (size < kMessageResultFixed + 1) return {ConfigurationCodecError::malformed, {}};
+        auto& m = r.message;
+        m.boot = read<std::uint32_t>(p);
+        m.serial = read<std::uint32_t>(p + 4);
+        m.group_id = read<std::uint64_t>(p + 8);
+        std::copy_n(p + 16, kConfigurationSenderAliasBytes, m.sender.begin());
+        m.number = read<std::uint32_t>(p + 16 + kConfigurationSenderAliasBytes);
+        p += 20 + kConfigurationSenderAliasBytes;
+        if (p[0] > 1) return {ConfigurationCodecError::malformed, {}};
+        m.conflict = p[0] == 1;
+        m.missing_before = p[1];
+        m.size = p[2];
+        if (m.size > kConfigurationGroupTextBytes || size != kMessageResultFixed + m.size)
+            return {ConfigurationCodecError::malformed, {}};
+        std::copy_n(p + 3, m.size, m.bytes.begin());
+        if (!message_valid(m)) return {ConfigurationCodecError::malformed, {}};
+        return {ConfigurationCodecError::none, r};
+    }
+    const bool send = r.operation == GroupConfigurationOperation::send_group_text;
+    if (size != (send ? kSendResultBytes : kDeliveryResultBytes)) return {ConfigurationCodecError::malformed, {}};
+    auto& d = r.delivery;
+    d.group_id = read<std::uint64_t>(p);
+    d.number = read<std::uint32_t>(p + 8);
+    d.total = p[12];
+    d.no_pair = p[13];
+    if (!send) {
+        d.delivered = p[14];
+        d.failed = p[15];
+    }
+    if (!delivery_valid(d, send)) return {ConfigurationCodecError::malformed, {}};
+    return {ConfigurationCodecError::none, r};
+}
 } // namespace
 
 ConfigurationEncodeResult encode_group_configuration_command(const GroupConfigurationCommand& command,
     std::uint8_t* out, std::size_t capacity) {
+    if (message_operation(static_cast<std::uint8_t>(command.operation)))
+        return encode_message_command(command, out, capacity);
+    if (!(command.text == GroupConfigurationTextCommand{})) return {ConfigurationCodecError::malformed, 0};
     if (command.operation == GroupConfigurationOperation::join_progress) {
         if (!join_progress_command_clean(command)) return {ConfigurationCodecError::malformed, 0};
         const std::array<std::uint8_t, kGroupHeaderBytes> bytes{'O','T','G','C',1,
@@ -734,6 +950,10 @@ ConfigurationEncodeResult encode_group_configuration_command(const GroupConfigur
 ConfigurationDecodeResult<GroupConfigurationCommand> decode_group_configuration_command(
     const std::uint8_t* b, std::size_t size) {
     if (!group_header_valid(b, size) || b[6] != 0) return {ConfigurationCodecError::malformed, {}};
+    if (message_operation(b[5])) {
+        if (size > kConfigurationPayloadBytes) return {ConfigurationCodecError::malformed, {}};
+        return decode_message_command(b, size);
+    }
     if (b[5] == static_cast<std::uint8_t>(GroupConfigurationOperation::join_progress)) {
         if (size != kGroupHeaderBytes) return {ConfigurationCodecError::malformed, {}};
         return {ConfigurationCodecError::none, GroupConfigurationCommand{GroupConfigurationOperation::join_progress}};
@@ -757,6 +977,10 @@ ConfigurationDecodeResult<GroupConfigurationCommand> decode_group_configuration_
 
 ConfigurationEncodeResult encode_group_configuration_result(const GroupConfigurationResult& result,
     std::uint8_t* out, std::size_t capacity) {
+    if (message_operation(static_cast<std::uint8_t>(result.operation)))
+        return encode_message_result(result, out, capacity);
+    if (!(result.delivery == GroupConfigurationDelivery{}) || !(result.message == GroupConfigurationMessage{}))
+        return {ConfigurationCodecError::malformed, 0};
     if (result.operation == GroupConfigurationOperation::join_progress) {
         const bool ok = result.status == GroupConfigurationStatus::ok;
         if (!join_progress_result_clean(result) || !invite_result_status_valid(result.status) ||
@@ -793,6 +1017,7 @@ ConfigurationEncodeResult encode_group_configuration_result(const GroupConfigura
 ConfigurationDecodeResult<GroupConfigurationResult> decode_group_configuration_result(
     const std::uint8_t* b, std::size_t size) {
     if (!group_header_valid(b, size)) return {ConfigurationCodecError::malformed, {}};
+    if (message_operation(b[5])) return decode_message_result(b, size);
     if (b[5] == static_cast<std::uint8_t>(GroupConfigurationOperation::join_progress)) {
         GroupConfigurationResult r{GroupConfigurationOperation::join_progress,
             static_cast<GroupConfigurationStatus>(b[6])};

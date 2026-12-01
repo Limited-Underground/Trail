@@ -31,6 +31,11 @@ struct GroupMessageNumberResult {
 class GroupMessageNumbers {
 public:
     static constexpr std::uint32_t kLeaseSize = 32;
+    // One record per group in ot_group_num (keys g0 to g3).
+    static constexpr std::size_t kRecords = 4;
+    static constexpr std::size_t kRecordBytes = 4 + identity::roster::kFingerprintBytes + 8 +
+        identity::roster::kFingerprintBytes + 4 + 4;
+    static_assert(kRecordBytes == 84);
 
     GroupMessageNumbers(persistence::PersistentKvBackend& backend,
                         const identity::roster::GroupName& group, const identity::roster::Fingerprint& sender);

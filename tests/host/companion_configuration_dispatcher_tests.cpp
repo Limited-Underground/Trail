@@ -619,6 +619,68 @@ void group_backend_availability_is_protected() {
     EXPECT(backend.executions == 0 && backend.availability_checks == 2);
 }
 
+// F8 member messages: answers must name the same group and number, or a text
+// after the phone's last serial; any other answer is dropped.
+void group_member_message_results_correlate() {
+    GroupBackend backend;
+    Harness h(kPublicProfileMinor, &backend);
+    h.ready();
+    const auto message_frame = [&](std::uint32_t exchange, const GroupConfigurationCommand& command) {
+        auto frame = h.frame(kConfigurationGroupCommandKind, exchange);
+        const auto encoded = encode_group_configuration_command(command, frame.payload.data(), frame.payload.size());
+        EXPECT(encoded.encoded());
+        frame.payload_bytes = static_cast<std::uint16_t>(encoded.encoded_bytes);
+        return frame;
+    };
+    GroupConfigurationCommand send{GroupOp::send_group_text};
+    send.text.group_id = 77;
+    send.text.size = 1;
+    send.text.bytes[0] = 'x';
+    backend.result = {GroupOp::send_group_text, GroupStatus::ok};
+    backend.result.delivery = {77, 4, 1, 0, 0, 0};
+    auto frame = message_frame(2, send);
+    EXPECT(h.submit(frame).code == Dispatch::accepted);
+    const auto ok = group_result(h.owner.execute(), frame, 22);
+    EXPECT(ok.status == GroupStatus::ok && ok.delivery.number == 4 && backend.command.text == send.text);
+    backend.result.delivery.group_id = 78;  // another group: dropped
+    frame = message_frame(3, send);
+    EXPECT(h.submit(frame).code == Dispatch::accepted);
+    EXPECT(h.owner.execute().bytes == 0);
+
+    GroupConfigurationCommand read{GroupOp::read_group_messages};
+    read.text.after = 9;
+    backend.result = {GroupOp::read_group_messages, GroupStatus::ok};
+    auto& m = backend.result.message;
+    m.boot = 1;
+    m.serial = 9;  // not after 9: dropped
+    m.group_id = 77;
+    m.number = 1;
+    m.size = 1;
+    m.bytes[0] = 'y';
+    frame = message_frame(4, read);
+    EXPECT(h.submit(frame).code == Dispatch::accepted);
+    EXPECT(h.owner.execute().bytes == 0);
+    m.serial = 10;
+    frame = message_frame(5, read);
+    EXPECT(h.submit(frame).code == Dispatch::accepted);
+    const auto got = group_result(h.owner.execute(), frame, 40);
+    EXPECT(got.status == GroupStatus::ok && got.message.serial == 10 && got.message.bytes[0] == 'y');
+
+    GroupConfigurationCommand delivery{GroupOp::group_delivery};
+    delivery.text.group_id = 77;
+    delivery.text.number = 4;
+    backend.result = {GroupOp::group_delivery, GroupStatus::ok};
+    backend.result.delivery = {77, 5, 1, 1, 0, 0};  // another number: dropped
+    frame = message_frame(6, delivery);
+    EXPECT(h.submit(frame).code == Dispatch::accepted);
+    EXPECT(h.owner.execute().bytes == 0);
+    backend.result = {GroupOp::group_delivery, GroupStatus::missing};
+    frame = message_frame(7, delivery);
+    EXPECT(h.submit(frame).code == Dispatch::accepted);
+    const auto missing = group_result(h.owner.execute(), frame, 8);
+    EXPECT(missing.status == GroupStatus::missing);
+}
+
 void group_codec_requires_canonical_version_and_length() {
     GroupBackend backend;
     Harness h(kPublicProfileMinor, &backend);
@@ -1214,7 +1276,7 @@ void protected_location_frames_drive_the_actual_board_lease_owner() {
 
 int main(){location_configuration_codec_uses_profile_five_and_canonical_bytes();
     protected_location_frames_drive_the_actual_board_lease_owner();
-    parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();group_backend_availability_is_protected();group_codec_requires_canonical_version_and_length();group_mutations_correlate_and_replay_once();group_execution_respects_expiry_and_disconnect();direct_backend_absence_is_reported_after_ready();direct_results_correlate_and_replay_once();direct_execution_respects_expiry_and_disconnect();pairing_read_requires_selected_v0_ready_and_matching_response();public_profile_dispatch_composition();protected_snapshot_phone_ready();selected_enrollment_requires_exact_ready_lane();ready_capacity_and_exact_fence();shared_challenge_slot_and_replay();deadline_and_queue_consumption();ambiguity_reconciliation_and_authority_loss();lifecycle_and_malformed_snapshot();challenge_expiry_and_disconnect_clock();exhausted_exchange_and_postcommit_deadline();actual_target_lane_composes_with_dispatcher();region_versions_lane_and_catalog();region_uncertainty_lifecycle_and_queue();
+    parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();group_backend_availability_is_protected();group_member_message_results_correlate();group_codec_requires_canonical_version_and_length();group_mutations_correlate_and_replay_once();group_execution_respects_expiry_and_disconnect();direct_backend_absence_is_reported_after_ready();direct_results_correlate_and_replay_once();direct_execution_respects_expiry_and_disconnect();pairing_read_requires_selected_v0_ready_and_matching_response();public_profile_dispatch_composition();protected_snapshot_phone_ready();selected_enrollment_requires_exact_ready_lane();ready_capacity_and_exact_fence();shared_challenge_slot_and_replay();deadline_and_queue_consumption();ambiguity_reconciliation_and_authority_loss();lifecycle_and_malformed_snapshot();challenge_expiry_and_disconnect_clock();exhausted_exchange_and_postcommit_deadline();actual_target_lane_composes_with_dispatcher();region_versions_lane_and_catalog();region_uncertainty_lifecycle_and_queue();
     if(failures) return 1;
     std::cout<<"PASS: composed configuration dispatcher groups, including protected location and direct conversation flows\n";
     return 0;

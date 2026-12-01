@@ -299,7 +299,8 @@ def run(output, cached_component=None, part="all"):
             suite("f5_pairing_nvs_tests",
                   [f5_target / "pairing_nvs_storage.cpp", f5_components / "companion/src/direct_conversation_owner.cpp",
                    ROOT / "tests/host/f5_pairing_nvs_tests.cpp"],
-                  [ROOT / "tests/host/f5_pairing_nvs_stubs", f5_target, f5_components / "companion/include", *base, f5_components / "identity/include"],
+                  [ROOT / "tests/host/f5_pairing_nvs_stubs", f5_target, f5_components / "companion/include", *base,
+                   f5_components / "identity/include", f5_components / "delivery/include"],
                   (), " actual F5 pairing NVS host groups")
             suite("direct_conversation_owner_tests",
                   [f5_components / "companion/src/direct_conversation_owner.cpp",
@@ -315,6 +316,22 @@ def run(output, cached_component=None, part="all"):
                   [ROOT / "tests/host/f5_pairing_nvs_stubs", f5_target, *base, *f5_includes,
                    f5_components / "identity/include"], (), " direct protected text groups",
                   defines=("-DOPENTRAIL_HOST_F5_NVS_FIXTURE=1",))
+            # F8 member messages: pair links over the kept QR pair keys, the
+            # messenger, roster delivery and the lanes (real libsodium).
+            suite("group_member_messages_tests",
+                  [*common, *f5_sources,
+                   f5_components / "companion/src/group_member_messenger.cpp",
+                   f5_components / "companion/src/group_pair_channel.cpp",
+                   f5_components / "persistence/src/group_qr_pair_lanes.cpp",
+                   f5_components / "persistence/src/group_qr_pair_keys.cpp",
+                   f5_components / "persistence/src/configuration_store.cpp",
+                   f5_components / "delivery/src/group_frame.cpp",
+                   f5_components / "delivery/src/group_inbox.cpp",
+                   f5_components / "delivery/src/group_receive_state.cpp",
+                   f5_components / "delivery/src/group_message_numbers.cpp",
+                   f5_components / "identity/src/group_roster.cpp",
+                   ROOT / "tests/host/group_member_messages_tests.cpp"],
+                  [*base, *f5_includes, f5_components / "identity/include"], (), " F8 member message groups")
             suite("companion_direct_configuration_tests",
                   [f5_components / "companion/src/companion_direct_configuration.cpp",
                    ROOT / "tests/host/companion_direct_configuration_tests.cpp"],
