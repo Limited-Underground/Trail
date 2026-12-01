@@ -185,6 +185,7 @@ void DirectConversationOwner::cancel() {
     const auto pending = request_.request();
     if (request_.cancel_exact(pending)) pairing_.cancel(pending);
     local_vote_.reset();
+    reserved_.reset();
 }
 
 void DirectConversationOwner::observe(const DeviceNameAuthority& current,
@@ -193,6 +194,7 @@ void DirectConversationOwner::observe(const DeviceNameAuthority& current,
     if (request_.pending() && !request_.observe(current, handle)) {
         pairing_.cancel(pending);
         local_vote_.reset();
+        reserved_.reset();
     }
 }
 
@@ -217,7 +219,19 @@ DirectResult DirectConversationOwner::begin(
     // The protected configuration lane issues monotonically increasing
     // delivery tokens for this runtime. Consume it even if F5 cannot start.
     last_delivery_ = delivery;
-    if (pairing_.begin(request_.request())) return DirectResult::ok;
+    // Reserve the conversation's storage slot before any radio work: the
+    // pairing records of this attempt live in that slot's scope.
+    const auto end = records_.begin() + kConversations;
+    const auto slot = std::find_if(records_.begin(), end, [](const Record& r) {
+        return r.state == State::empty;
+    });
+    if (slot == end) {
+        // The pairing never saw this request: release it here only.
+        (void)request_.cancel_exact(request_.request());
+        return DirectResult::full;
+    }
+    reserved_ = static_cast<std::size_t>(slot - records_.begin());
+    if (pairing_.begin(request_.request(), *reserved_)) return DirectResult::ok;
     cancel();
     return DirectResult::unavailable;
 }
@@ -275,14 +289,11 @@ DirectResult DirectConversationOwner::accept(const DeviceNameAuthority& current,
         }
     } else {
         const auto end = records_.begin() + kConversations;
-        const auto slot = std::find_if(records_.begin(), end, [](const Record& r) {
-            return r.state == State::empty;
-        });
-        if (slot == end) { cancel(); return DirectResult::full; }
+        if (!reserved_ || records_[*reserved_].state != State::empty) { cancel(); return DirectResult::stale; }
         for (auto other = records_.begin(); other != end; ++other) {
             if (other->binding.scope == binding->scope) { cancel(); return DirectResult::refused; }
         }
-        *slot = {*binding, 0, 0, State::local_accepted};
+        records_[*reserved_] = {*binding, 0, 0, State::local_accepted};
         if (!save()) { cancel(); return DirectResult::unavailable; }
     }
     if (!pairing_.commit_local_vote(pending, *binding)) {
@@ -316,6 +327,7 @@ DirectResult DirectConversationOwner::finish(const DeviceNameAuthority& current,
     if (!save()) { cancel(); return DirectResult::unavailable; }
     request_.cancel_exact(pending);
     local_vote_.reset();
+    reserved_.reset();
     return DirectResult::ok;
 }
 

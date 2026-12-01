@@ -56,7 +56,7 @@ public:
         DirectNvsStorage& owner_;
         const unsigned slot_;
         View denied_;
-        std::array<View, 5> external_;
+        std::array<View, 6> external_;
         std::array<std::optional<View>, PairingNvsStorage::kCapacity> archives_{};
     };
 

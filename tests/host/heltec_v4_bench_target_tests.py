@@ -243,6 +243,9 @@ def admitted_target_sources(cmake: str) -> list[str]:
                                  "${OPENTRAIL_COMPONENT_ROOT}/protocol/src/quick_status_codec.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/companion/src/direct_conversation_owner.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/companion/src/direct_text_session.cpp",
+                                 # F9 direct conversations (Link Test only, D-232).
+                                 "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_direct_owner.cpp",
+                                 "board_direct_runtime.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/delivery_controller.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/location/src/v1_location_frame.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/location/src/v1_location_sharing.cpp",
@@ -252,7 +255,7 @@ def admitted_target_sources(cmake: str) -> list[str]:
                                  "${OPENTRAIL_COMPONENT_ROOT}/security/src/aead_nonce.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/persistent_storage_kv.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/outbound_counter_lease_store.cpp"} and
-            len(lora_tokens) == 27 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
+            len(lora_tokens) == 29 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
             "LoRa link test sources must remain exact and opt-in")
     ordinary = ordinary[:lora_start] + ordinary[lora_end:]
     ordinary_tokens = re.findall(pattern, ordinary)
@@ -404,6 +407,8 @@ def test_contract() -> None:
         "main/board_group_join_runtime.hpp",
         "main/board_group_messages_runtime.cpp",  # F8 member messages, Link Test only (D-170 b)
         "main/board_group_messages_runtime.hpp",
+        "main/board_direct_runtime.cpp",  # F9 direct conversations, Link Test only (D-232)
+        "main/board_direct_runtime.hpp",
         "main/board_phone_text_backend.hpp",  # D-143 opt-in app-task F7 bridge
         "main/companion_phone_text_gatt.hpp",  # D-143 route on existing protected attributes
         "main/board_pairing_result.hpp",  # D-111: guarded pure result projection, real-session tested

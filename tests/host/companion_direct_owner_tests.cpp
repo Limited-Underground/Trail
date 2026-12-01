@@ -76,8 +76,10 @@ struct Pairing final : DirectPairingPort {
             pending.delivery_token == r.delivery_token && pending.connection_handle == r.connection_handle &&
             pending.role == r.role && pending.pairing_code == r.pairing_code;
     }
-    bool begin(const SelectedEnrollmentRequest& r) override {
+    std::optional<std::size_t> slot;
+    bool begin(const SelectedEnrollmentRequest& r, std::size_t reserved) override {
         ++begins;
+        slot = reserved;
         pending = r;
         return true;
     }

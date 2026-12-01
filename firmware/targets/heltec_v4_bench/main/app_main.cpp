@@ -35,6 +35,7 @@
 #include "board_pairing_runtime.hpp"
 #include "board_messaging_runtime.hpp"
 #include "board_group_join_runtime.hpp"
+#include "board_direct_runtime.hpp"
 #include "board_group_messages_runtime.hpp"
 #include "companion_group_runtime.hpp"
 #include "pairing_nvs_storage.hpp"
@@ -581,6 +582,8 @@ extern "C" void app_main() {
     link_test::Beaconer beaconer{lora_link_test_tag()};
     g_lora.set_transmit_permission(&lora_transmit_permitted, nullptr);
     g_group_join.attach(&g_board_pairing, &g_board_messaging);
+    // F9: a conversation's pairing runs in the board pairing runtime (D-232).
+    opentrail::target::heltec_v4_bench::attach_direct_runtime(g_board_pairing, g_board_messaging);
     opentrail::target::heltec_v4_bench::register_group_message_handler(&group_message_command, nullptr);
     const bool lora_started = g_lora.start();
     if (lora_started) {

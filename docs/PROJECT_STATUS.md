@@ -356,11 +356,10 @@ for a Ready conversation. The dispatcher carries it as profile 5 kinds
 0x0c and 0x90. The board-side command owner (`ConfigurationDirectOwner`) now
 answers every OTDC command from the consent owner: invite, review, accept and
 finish only for the exact peer the attempt reviewed, read and read-blocked from
-the catalog, end, block and unblock. Host-tested; not yet built into the board,
-whose dispatcher still has no direct backend. Still open: the board composition
-(direct pairing and text on the Link Test radio, the received and delivery
-events to the phone), the screens and device validation
-([progress entry](PROGRESS_LOG.md#ot-0354-board-command-owner-for-direct-conversations-f9)).
+the catalog, end, block and unblock. Host-tested; Link Test boards use it since OT-0355. Still open: text and rekeys on
+the Link Test radio, the received and delivery events to the phone, the screens
+and device validation
+([progress entry](PROGRESS_LOG.md#ot-0354-board-command-owner-for-direct-conversations-f9)). Link Test boards now run a conversation's pairing by code in the board pairing runtime, in that conversation's storage scope, only on a board without a board pair (D-232); text and rekeys follow, and the bench waits for app task 6 ([progress entry](PROGRESS_LOG.md#ot-0355-direct-conversations-pairing-on-the-board-radio-f9)).
 
 ## F12 host validation
 

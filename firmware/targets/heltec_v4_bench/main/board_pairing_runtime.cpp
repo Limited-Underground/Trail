@@ -12,21 +12,34 @@ namespace {
 constexpr char kTag[] = "pairing";
 }  // namespace
 
+bool BoardPairingRuntime::same_request(const companion::SelectedEnrollmentRequest& a,
+                                       const companion::SelectedEnrollmentRequest& r) {
+    return r.connection_handle == a.connection_handle &&
+           r.delivery_token == a.delivery_token && r.exchange_id == a.exchange_id &&
+           r.admitted_ms == a.admitted_ms && r.deadline_ms == a.deadline_ms &&
+           r.role == a.role && r.pairing_code == a.pairing_code &&
+           r.authority.transport_generation == a.authority.transport_generation &&
+           r.authority.session_nonce == a.authority.session_nonce;
+}
+
 bool BoardPairingRuntime::same_phone_request(const companion::SelectedEnrollmentRequest& r) const {
-    return have_phone_ && r.connection_handle == phone_.connection_handle &&
-           r.delivery_token == phone_.delivery_token && r.exchange_id == phone_.exchange_id &&
-           r.admitted_ms == phone_.admitted_ms && r.deadline_ms == phone_.deadline_ms &&
-           r.role == phone_.role && r.pairing_code == phone_.pairing_code &&
-           r.authority.transport_generation == phone_.authority.transport_generation &&
-           r.authority.session_nonce == phone_.authority.session_nonce;
+    return have_phone_ && same_request(phone_, r);
 }
 
 // The session's only authority source: a fresh, locked GATT snapshot, valid
 // only while the very phone request this attempt started from is still pending.
+// F9: for a direct attempt, the consent owner's pending request governs instead.
 companion::DeviceNameAuthority BoardPairingRuntime::current() noexcept {
     companion::SelectedEnrollmentRequest phone{};
     companion::DeviceNameAuthority authority{};
-    const bool pending = companion_pairing_request_snapshot(phone, authority);
+    bool pending = false;
+    if (direct_) {
+        phone = phone_;
+        if (direct_source_ != nullptr) authority = direct_source_->authority(phone_);
+        pending = authority.phase == companion::DeviceNamePhase::connected;
+    } else {
+        pending = companion_pairing_request_snapshot(phone, authority);
+    }
     if (authority.now_ms < last_ms_ && clock_seen_) return {};
     clock_seen_ = true;
     last_ms_ = authority.now_ms;
@@ -113,8 +126,91 @@ bool BoardPairingRuntime::start(const companion::SelectedEnrollmentRequest& phon
     return successful_start_;
 }
 
+bool BoardPairingRuntime::start_direct(const companion::SelectedEnrollmentRequest& phone, std::size_t slot,
+                                       std::uint64_t now_ms) {
+    using security_evaluation::InvitationRole;
+    phone_ = phone;
+    have_phone_ = true;
+    direct_ = true;
+    direct_slot_ = slot;
+    direct_done_.reset();
+    successful_start_ = false;
+    saw_peer_ = false;
+    sent_any_ = false;
+    failure_reason_ = companion::CompanionPairingReason::unavailable;
+    auto* scope = direct_source_ != nullptr ? direct_source_->scope(slot) : nullptr;
+    const auto authority = current();
+    if (scope == nullptr || authority.phase != companion::DeviceNamePhase::connected) {
+        ESP_LOGW(kTag, "direct start refused: request or scope unavailable");
+        return false;
+    }
+    if (request_.admit(authority, phone.connection_handle, phone.delivery_token, phone.exchange_id,
+                       phone.role, phone.pairing_code) != companion::SelectedEnrollmentRequestResult::admitted) {
+        ESP_LOGW(kTag, "direct start refused: request not admitted");
+        return false;
+    }
+    // The session becomes the only owner of the board identity, as for board pairing.
+    targets::heltec_v4_bench::hand_off_retained_enrollment_identity();
+    identity_.emplace();
+    device_.emplace(input_);
+    companion::DeviceNameAuthoritySource& authority_source = *this;  // private base
+    // The conversation's own scope holds every pairing record of this attempt.
+    session_.emplace(request_, authority_source, *device_, random_, *identity_,
+                     scope->external(PairingNvsStorage::Store::journal),
+                     scope->external(PairingNvsStorage::Store::binding), *scope,
+                     scope->archive_capacity(), kDirectClockDomain,
+                     &scope->external(PairingNvsStorage::Store::boot), nullptr,
+                     &scope->external(PairingNvsStorage::Store::completion), scope);
+    if (!session_->set_invitation_window(security_evaluation::kBoardPairingInvitationWindowMs)) {
+        ESP_LOGW(kTag, "direct start refused: invitation window");
+        return false;
+    }
+    const bool initiator = phone.role == companion::CompanionEnrollmentRole::initiator;
+    if (!session_->start_direct_pairing(initiator ? InvitationRole::initiator : InvitationRole::responder,
+                                        phone.pairing_code)) {
+        ESP_LOGW(kTag, "direct start refused: session reason=%u allocator=%u",
+                 static_cast<unsigned>(session_->start_refusal()),
+                 static_cast<unsigned>(session_->generation_failure()));
+        return false;
+    }
+    adapter_.emplace(*session_, phone.deadline_ms);
+    protocol::pairing::Limits limits{};
+    limits.peer_confirmed_completion = true;
+    limits.direct_completion = true;
+    coordinator_.emplace(*adapter_, initiator, phone.pairing_code, limits);
+    successful_start_ = coordinator_->begin(now_ms);
+    return successful_start_;
+}
+
+std::optional<BoardPairingRuntime::DirectEvidence> BoardPairingRuntime::direct_reviewed(
+    const companion::SelectedEnrollmentRequest& r) const {
+    if (direct_done_ && same_request(direct_done_->request, r)) return direct_done_->evidence;
+    if (!same_direct(r) || !session_ || busy_) return std::nullopt;
+    return session_->direct_reviewed();
+}
+
+bool BoardPairingRuntime::commit_direct_vote(const companion::SelectedEnrollmentRequest& r,
+                                             const DirectEvidence& evidence) {
+    if (direct_done_ && same_request(direct_done_->request, r)) return direct_done_->evidence == evidence;
+    return same_direct(r) && session_ && !busy_ && session_->commit_direct_vote(evidence);
+}
+
+bool BoardPairingRuntime::direct_peer_committed(const companion::SelectedEnrollmentRequest& r,
+                                                const DirectEvidence& evidence) const {
+    if (direct_done_ && same_request(direct_done_->request, r)) return direct_done_->evidence == evidence;
+    return same_direct(r) && session_ && !busy_ && session_->direct_peer_committed(evidence);
+}
+
+void BoardPairingRuntime::cancel_direct(const companion::SelectedEnrollmentRequest& r) {
+    if (direct_done_ && same_request(direct_done_->request, r)) direct_done_.reset();
+    if (!same_direct(r) || (phase_ != Phase::running && !lingering_)) return;
+    // Never re-enter a running service tick; the next tick ends the attempt.
+    direct_cancel_requested_ = true;
+}
+
 void BoardPairingRuntime::publish_result(companion::CompanionPairingState fallback,
                                         companion::CompanionPairingReason reason) {
+    if (direct_) return;  // a conversation's progress is read through OTDC
     const auto record = session_ ? session_->pairing_completion() :
                                   security_evaluation::PairingCompletionSnapshot{};
     const auto projection = project_board_pairing_result(
@@ -123,7 +219,7 @@ void BoardPairingRuntime::publish_result(companion::CompanionPairingState fallba
 }
 
 void BoardPairingRuntime::end(Phase result) {
-    if (have_phone_ && result == Phase::failed) {
+    if (have_phone_ && !direct_ && result == Phase::failed) {
         const auto state = failure_reason_ == companion::CompanionPairingReason::request_ended
             ? companion::CompanionPairingState::cancelled : companion::CompanionPairingState::failed;
         publish_result(state, failure_reason_);
@@ -155,8 +251,12 @@ void BoardPairingRuntime::end(Phase result) {
     device_.reset();
     identity_.reset();
     if (request_.pending()) (void)request_.cancel_exact(request_.request());
-    if (have_phone_) companion_pairing_request_complete(phone_);
-    if (phase_ != Phase::closed) phase_ = result;
+    if (have_phone_ && !direct_) companion_pairing_request_complete(phone_);
+    // A direct attempt ends idle: it is not a retained board pair, so the
+    // retained-pair messaging owner never starts from it (D-232).
+    if (phase_ != Phase::closed) phase_ = direct_ && result == Phase::paired ? Phase::idle : result;
+    direct_ = false;
+    direct_cancel_requested_ = false;
 }
 
 void BoardPairingRuntime::service(std::uint64_t now_ms, bool radio_ready,
@@ -164,6 +264,13 @@ void BoardPairingRuntime::service(std::uint64_t now_ms, bool radio_ready,
     out_size = 0;
     if (busy_ || phase_ == Phase::closed) return;
     busy_ = true;
+    if (direct_cancel_requested_ && direct_) {
+        ESP_LOGI(kTag, "direct attempt cancelled by the phone");
+        failure_reason_ = companion::CompanionPairingReason::request_ended;
+        end(lingering_ ? Phase::paired : Phase::failed);
+        busy_ = false;
+        return;
+    }
     if (lingering_) {
         // Answer the peer's repeats only; the session is already committed.
         if (now_ms >= linger_until_ms_ || !coordinator_) {
@@ -186,6 +293,16 @@ void BoardPairingRuntime::service(std::uint64_t now_ms, bool radio_ready,
                 ESP_LOGW(kTag, "start refused");
                 end(Phase::failed);
             }
+        }
+    }
+    if (phase_ != Phase::running && radio_ready && direct_source_ != nullptr) {
+        companion::SelectedEnrollmentRequest direct{};
+        std::size_t slot = 0;
+        if (direct_source_->pending_start(direct, slot)) {
+            phase_ = Phase::running;
+            ESP_LOGI(kTag, "direct start role=%u slot=%u", static_cast<unsigned>(direct.role),
+                     static_cast<unsigned>(slot));
+            if (!start_direct(direct, slot, now_ms)) end(Phase::failed);
         }
     }
     if (phase_ == Phase::running && coordinator_) {
@@ -230,6 +347,11 @@ void BoardPairingRuntime::service(std::uint64_t now_ms, bool radio_ready,
             }
         }
         const auto outcome = coordinator_->outcome();
+        if (outcome == protocol::pairing::Outcome::paired && direct_ && session_) {
+            // Keep the verified result for the phone's Finish after the session closes.
+            const auto evidence = session_->direct_reviewed();
+            if (evidence && session_->direct_peer_committed(*evidence)) direct_done_ = DirectDone{phone_, *evidence};
+        }
         if (outcome == protocol::pairing::Outcome::paired) {
             ESP_LOGI(kTag, "paired here; answering the peer for %llu ms",
                      static_cast<unsigned long long>(kLingerMs));
@@ -278,10 +400,13 @@ void BoardPairingRuntime::on_receive(const std::uint8_t* data, std::size_t size)
     if (busy_ || !active() || !coordinator_) return;
     busy_ = true;
     protocol::pairing::Frame frame{};
-    if (protocol::pairing::decode(data, size, phone_.pairing_code, frame,
-                                 protocol::pairing::kCompletionVersion) == protocol::pairing::DecodeResult::ok) {
+    const auto version = direct_ ? protocol::pairing::kDirectCompletionVersion
+                                 : protocol::pairing::kCompletionVersion;
+    if (protocol::pairing::decode(data, size, phone_.pairing_code, frame, version) ==
+        protocol::pairing::DecodeResult::ok) {
         saw_peer_ = true;
-        if (session_) {
+        // A direct attempt has no archived board-pair history to answer.
+        if (session_ && !direct_) {
             const auto route = security_evaluation::route_pairing_archive_challenge(*session_, frame, [&] {
                 coordinator_.reset();
                 adapter_.reset();

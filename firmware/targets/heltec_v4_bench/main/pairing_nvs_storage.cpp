@@ -117,7 +117,9 @@ struct DirectKey {
             generation > kDirectAttemptSlots || domain >= pairing_key::kDomains ||
             slot >= pairing_key::kSlots || (physical == 0) != (generation == 0)) return false;
         if (generation) return store < 5 || store == 11;
-        return store < 7 || (store >= 8 && store <= 10) || journal();
+        // Generation 0 holds the live D-112 records of the conversation's
+        // pairing, its completion record (11) included, within the fixed cap.
+        return store < 7 || (store >= 8 && store <= 11) || journal();
     }
 
     bool journal() const { return store == 12 || store == 17; }
@@ -1398,7 +1400,8 @@ DirectNvsStorage::Scope::Scope(DirectNvsStorage& owner, unsigned slot)
     : owner_(owner), slot_(slot), denied_(*this, kDirectStoreCount),
       external_{{{*this, static_cast<unsigned>(Store::journal)}, {*this, static_cast<unsigned>(Store::binding)},
                   {*this, static_cast<unsigned>(Store::boot)}, {*this, static_cast<unsigned>(Store::f5_state)},
-                  {*this, static_cast<unsigned>(Store::f5_state_tail)}}} {}
+                  {*this, static_cast<unsigned>(Store::f5_state_tail)},
+                  {*this, static_cast<unsigned>(Store::completion)}}} {}
 
 persistence::PersistentStorage& DirectNvsStorage::Scope::external(Store store) {
     switch (store) {
@@ -1407,6 +1410,7 @@ persistence::PersistentStorage& DirectNvsStorage::Scope::external(Store store) {
     case Store::boot: return external_[2];
     case Store::f5_state: return external_[3];
     case Store::f5_state_tail: return external_[4];
+    case Store::completion: return external_[5];
     default: return denied_;
     }
 }

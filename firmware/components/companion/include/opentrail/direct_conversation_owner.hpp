@@ -48,7 +48,10 @@ struct DirectEntry {
 class DirectPairingPort {
 public:
     virtual ~DirectPairingPort() = default;
-    virtual bool begin(const SelectedEnrollmentRequest&) = 0;
+    // The slot is the conversation's reserved board storage index. The pairing
+    // writes only into that slot's scope and clears what an earlier,
+    // unfinished attempt left there first.
+    virtual bool begin(const SelectedEnrollmentRequest&, std::size_t slot) = 0;
     virtual std::optional<DirectBinding> reviewed(const SelectedEnrollmentRequest&) = 0;
     virtual bool commit_local_vote(const SelectedEnrollmentRequest&, const DirectBinding&) = 0;
     virtual bool peer_committed(const SelectedEnrollmentRequest&, const DirectBinding&) = 0;
@@ -150,6 +153,8 @@ private:
     DirectPacketPort& packets_;
     SelectedEnrollmentRequestOwner request_{SelectedEnrollmentRequestOwner::kBoardPairingLimitMs};
     std::optional<DirectBinding> local_vote_;
+    // The empty slot an invitation reserved at begin; accept uses only this one.
+    std::optional<std::size_t> reserved_;
     std::array<bool, kConversations + kBlocked> live_{};
     Records records_{};
     std::uint64_t sequence_{};

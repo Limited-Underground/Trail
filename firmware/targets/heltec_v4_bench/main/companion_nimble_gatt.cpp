@@ -7,6 +7,9 @@
 #include "companion_nimble_runtime.hpp"
 #include "companion_configuration_lane.hpp"
 #include "companion_group_runtime.hpp"
+#if OPENTRAIL_LORA_LINK_TEST
+#include "board_direct_runtime.hpp"
+#endif
 #include "opentrail/selected_enrollment_request_owner.hpp"
 #include "opentrail/pairing_result_owner.hpp"
 #include "confirmation_evaluation_config.hpp"
@@ -1384,21 +1387,31 @@ bool initialize_companion_configuration(DeviceNamePersistence& storage, Configur
     g_configuration_mutex = xSemaphoreCreateRecursiveMutexStatic(&g_configuration_mutex_storage);
     if (g_configuration_mutex == nullptr) return false;
     ConfigurationGroupBackend* group = nullptr;
+    ConfigurationDirectBackend* direct = nullptr;
 #if OPENTRAIL_CONFIRMATION_EVALUATION
     g_confirmation_backend = &confirmation_evaluation_backend(g_confirmation_source);
 #else
     group = &companion_group_backend(g_configuration_source);
 #if OPENTRAIL_LORA_LINK_TEST
     g_location_backend = &companion_location_backend(g_location_source);
+    // F9: conversations outside a group (D-230, D-232), Link Test only.
+    direct = &companion_direct_backend(g_configuration_source);
 #endif
 #endif
     static ConfigurationDispatcher dispatcher{g_configuration_source, storage, base, &region_storage,
         kSelectedConfigurationMinor, g_confirmation_backend,
-        kSelectedConfigurationMinor == kPublicProfileMinor ? public_profile : nullptr, group, g_location_backend};
+        kSelectedConfigurationMinor == kPublicProfileMinor ? public_profile : nullptr, group, g_location_backend,
+        direct};
     g_configuration_dispatcher = &dispatcher;
     g_configuration_storage = &storage;
     g_configuration_region_storage = &region_storage;
     return true;
+}
+
+std::uint16_t companion_configuration_connection() {
+    GattLock lock;
+    if (!lock || !g_configuration_lane.occupied) return 0xffff;
+    return g_configuration_lane.connection;
 }
 
 bool close_companion_confirmation() {

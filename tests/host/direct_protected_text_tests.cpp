@@ -142,8 +142,8 @@ class AuthenticatedPairing final : public DirectPairingPort {
 public:
     AuthenticatedPairing(Side& side, target::DirectNvsStorage* native_scope)
         : side_(side), native_scope_(native_scope) {}
-    bool begin(const Ticket& ticket) override {
-        return side_.board.request.pending() && exact(ticket);
+    bool begin(const Ticket& ticket, std::size_t slot) override {
+        return slot < target::DirectNvsStorage::kScopeCount && side_.board.request.pending() && exact(ticket);
     }
     std::optional<DirectBinding> reviewed(const Ticket& ticket) override {
         if (!exact(ticket)) return std::nullopt;
@@ -221,6 +221,58 @@ Packet offer(Text& session, QueuedRadio& radio, std::uint32_t id, const Packet& 
     changed.back() ^= 1;
     CHECK(!session.frame_eligible(view(changed), now));
     return radio.launch(session, now);
+}
+
+// The direct pairing writes its live records, completion included, into the
+// conversation's own scope on the target storage, and End clears them.
+void native_scope_pairing() {
+    f5_test::active_case = "direct pairing over a native conversation scope";
+    fake::reset();
+    target::DirectNvsStorage native;
+    CHECK(native.ready());
+    auto& scope = *native.scope(0);
+    const pairing_adapter_test::SessionStores stores{&scope.external(Store::journal),
+        &scope.external(Store::binding), &scope.external(Store::boot), &scope.external(Store::completion),
+        &scope, &scope, scope.archive_capacity()};
+    MemoryCatalog catalog_a, catalog_b;
+    Board board_a(InvitationRole::initiator, 1, 100, true, &stores);
+    Board board_b(InvitationRole::responder, 81, 50100, true);
+    Side a(board_a, 31), b(board_b, 131);
+    QueuedRadio radio_a, radio_b;
+    PacketClaims lanes_a(radio_a, nullptr), lanes_b(radio_b, nullptr);
+    AuthenticatedPairing pairing_a(a, &native), pairing_b(b, nullptr);
+    Owner owner_a(catalog_a, pairing_a, lanes_a), owner_b(catalog_b, pairing_b, lanes_b);
+    begin(owner_a, board_a);
+    begin(owner_b, board_b);
+    const auto ticket_a = owner_a.request(), ticket_b = owner_b.request();
+    std::optional<DirectBinding> binding_a, binding_b;
+    Limits limits{};
+    limits.direct_completion = true;
+    const auto result = pairing_adapter_test::drive(board_a, board_b, -1, -1, f5_test::pairing_code,
+        pairing_adapter_test::TailFault::none, limits, false, [&](std::uint64_t) {
+            if (binding_a) return;
+            const auto review_a = pairing_a.reviewed(ticket_a), review_b = pairing_b.reviewed(ticket_b);
+            if (!review_a || !review_b) return;
+            CHECK(owner_a.accept(board_a.authority.value, ticket_a) == DirectResult::ok);
+            CHECK(owner_b.accept(board_b.authority.value, ticket_b) == DirectResult::ok);
+            binding_a = review_a;
+            binding_b = review_b;
+        });
+    CHECK(result.a == Outcome::paired && result.b == Outcome::paired && binding_a && binding_b);
+    CHECK(owner_a.scope_slot(*binding_a) == std::optional<std::size_t>{0});
+    {
+        PairingCompletionJournal live(scope.external(Store::completion));
+        CHECK(live.initialize() && live.snapshot().phase == PairingCompletionPhase::peer_confirmed);
+        CHECK(live.snapshot().peer == binding_a->peer && live.snapshot().transaction == binding_a->scope);
+    }
+    CHECK(owner_a.finish(board_a.authority.value, ticket_a) == DirectResult::ok);
+    CHECK(owner_b.finish(board_b.authority.value, ticket_b) == DirectResult::ok);
+    board_a.adapter.reset();
+    (void)board_a.session->close();
+    board_a.session.reset();
+    CHECK(owner_a.end(*binding_a) == DirectResult::ok && !owner_a.scope_slot(*binding_a));
+    PairingCompletionJournal cleared(scope.external(Store::completion));
+    CHECK(cleared.initialize() && cleared.snapshot().phase == PairingCompletionPhase::none);
 }
 
 void exercise() {
@@ -360,7 +412,8 @@ void exercise() {
 }  // namespace direct_text_test
 
 int main() {
+    direct_text_test::native_scope_pairing();
     direct_text_test::exercise();
-    std::cout << "PASS 3 direct protected text groups\n";
+    std::cout << "PASS 4 direct protected text groups\n";
     return 0;
 }

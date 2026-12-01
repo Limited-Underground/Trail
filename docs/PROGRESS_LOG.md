@@ -4,6 +4,31 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-01
 
+### OT-0355 Direct conversations: pairing on the board radio (F9)
+
+V1 requirement 5; checklist F9, A6; issue #100. D-230 (a chat starts with a code one phone shows and
+the other enters) and D-232 (direct chats only on a board without a "Pair two boards" pair).
+
+- The board now answers the app's direct-chat commands in Link Test builds: the dispatcher gets
+  the direct command owner from OT-0354.
+- Entering the code reserves the conversation's storage slot at once; accept uses exactly that slot.
+  A board with eight conversations refuses at the code step, before any radio work.
+- The pairing runs in the existing board pairing runtime, in a direct mode: the same radio exchange,
+  board review on the screen and button press, in the conversation's own storage scope, with the
+  direct frame version. It ends idle, publishes no board-pair result and never starts the
+  retained-pair messaging. The verified result is kept for the phone's Finish after the session
+  closes; until the phone cancels, the board keeps answering the other board's repeats.
+- D-232: a new chat is refused while the board has a retained board pair (its messaging owns the
+  radio and identity), and once a board pair finished pairing in this boot.
+- Storage: the direct scope now has the live completion record of its pairing (generation 0,
+  store 11), inside the fixed 47-record cap per conversation that D-163 models; it was missing,
+  so no direct pairing could have run on the board's storage.
+- Host: a new group pairs board A over a real direct scope (fake NVS) with board B, checks the
+  live completion record is peer-confirmed in that scope and that End clears it; the owner groups
+  cover the reserved slot. Text and rekeys of a ready conversation are the next step: until then a
+  conversation reaches Accepted, not Ready, and Send answers unavailable.
+- Bench needs app task 6 ("Start a chat" / "Enter code"): no app screen sends these commands yet.
+
 ### OT-0354 Board command owner for direct conversations (F9)
 
 V1 requirement 5 (conversations outside a group); checklist F9, A6; issue #100. A chat starts

@@ -68,6 +68,14 @@ struct Archive final : PairingCompletionArchive {
     }
     std::uint64_t archive_capacity() const override { return generations.size() - 1; }
 };
+// Pairing stores supplied by the caller instead of the board's own (for
+// example one direct conversation's scope on the target storage).
+struct SessionStores {
+    persistence::PersistentStorage *journal{}, *binding{}, *boot{}, *completion{};
+    EvaluationGenerationBackend* backend{};
+    PairingCompletionArchive* archive{};
+    std::uint64_t capacity{};
+};
 struct Board {
     CallbackStorage identity, journal, binding, boot;
     CompletionStorage completion;
@@ -80,6 +88,7 @@ struct Board {
     std::optional<EnrollmentCandidateSession> session;
     std::optional<PairingSessionAdapter> adapter;
     InvitationRole role;
+    const SessionStores* stores{};
     std::uint64_t clock_base_ms{}, signed_deadline_ms{};
     // simulated person
     bool pressing{};
@@ -95,6 +104,12 @@ struct Board {
         random.set_state(security::EntropyState::ready);
     }
     void construct() {
+        if (stores) {
+            session.emplace(request, authority, device, random, identity, *stores->journal, *stores->binding,
+                            *stores->backend, stores->capacity, 41, stores->boot, nullptr, stores->completion,
+                            stores->archive);
+            return;
+        }
         session.emplace(request, authority, device, random, identity, journal, binding, backend, 4, 41, &boot, nullptr, &completion, &archive);
     }
     void reconstruct(unsigned seed) {
@@ -113,7 +128,8 @@ struct Board {
         construct();
     }
 
-    Board(InvitationRole r, unsigned seed, std::uint64_t now, bool direct = false) : role(r) {
+    Board(InvitationRole r, unsigned seed, std::uint64_t now, bool direct = false,
+          const SessionStores* supplied = nullptr) : role(r), stores(supplied) {
         authority.value.now_ms = now;
         clock_base_ms = now;
         authority.value.context.device = seed;
