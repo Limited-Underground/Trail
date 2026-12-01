@@ -23,8 +23,11 @@ static_assert(budget::kDirectEntries == 5'466);
 static_assert(budget::kReceiptEntries == 360);
 static_assert(budget::kStagingEntries == 512);
 static_assert(budget::kJoinClaimEntries == 19);
-static_assert(budget::kResidentEntries == 11'569 && budget::kPlanningEntries == 12'441);
-static_assert(kRoomAtPlanningLimit == 3'686);
+// F8 member messages: QR pair lanes inside the group pair reserve (namespace
+// only), sender numbers and receive histories now counted (+327).
+static_assert(budget::kQrLaneEntries == 880 && budget::kMessagingEntries == 327);
+static_assert(budget::kResidentEntries == 11'896 && budget::kPlanningEntries == 12'768);
+static_assert(kRoomAtPlanningLimit == 3'359);
 
 static_assert(budget::can_write(budget::kPlanningEntries, kRoomAtPlanningLimit,
                                 0, kRoomAtPlanningLimit, kRoomAtPlanningLimit));
