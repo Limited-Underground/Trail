@@ -14,6 +14,22 @@ public partial class App : Application
         ApplyCurrentTheme();
         SystemParameters.StaticPropertyChanged += HandleSystemParametersChanged;
 
+        if (e.Args.SequenceEqual(["--sample-conversations"], StringComparer.Ordinal))
+        {
+            MainWindow = new Window
+            {
+                Title = ConsoleSampleStrings.WindowTitle,
+                Content = new ConsoleSampleConversations(),
+                Width = 824,
+                Height = 520,
+                MinWidth = 784,
+                MinHeight = 480,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            };
+            MainWindow.Show();
+            return;
+        }
+
         SimulatorStartupComposition? composition = null;
         VirtualLcdWindow? windowA = null;
         VirtualLcdWindow? windowB = null;
@@ -41,8 +57,8 @@ public partial class App : Application
             windowA?.Hide();
             DisposeQuietly(composition);
             MessageBox.Show(
-                "The two native portable UI sessions could not be started safely. No device connection was opened.",
-                "OpenTrail Simulator",
+                ConsoleSampleStrings.StartupError,
+                ConsoleSampleStrings.SimulatorTitle,
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
             Shutdown(-1);

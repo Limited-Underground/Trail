@@ -7,6 +7,11 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Shared wire fixtures, also checked by the firmware host tests. -->
+    <EmbeddedResource Include="..\..\fixtures\companion_direct_configuration_v1.tsv" LogicalName="companion_direct_configuration_v1.tsv" />
+    <EmbeddedResource Include="..\..\fixtures\companion_group_messages_v1.tsv" LogicalName="companion_group_messages_v1.tsv" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\..\tools\windows-simulator\OpenTrail.Simulator.Core\OpenTrail.Simulator.Core.csproj" />
   </ItemGroup>
 </Project>
