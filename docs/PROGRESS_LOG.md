@@ -6,7 +6,9 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ### OT-0353 Board command owner for direct conversations (F9)
 
-V1 requirement 5 (conversations outside a group); checklist F9, A6; issue #100.
+V1 requirement 5 (conversations outside a group); checklist F9, A6; issue #100. A chat starts
+with a short code one phone shows and the other enters (D-230, which replaces the Nearby people
+request of D-221 Q-6 for V1; design in `docs/security/DIRECT_CONVERSATIONS_V1.md`).
 
 - Check first: the consent owner, D-163 storage, direct pairing, scoped text and the OTDC
   codec and dispatcher route are on main (#304, #313), but the board passes no direct
