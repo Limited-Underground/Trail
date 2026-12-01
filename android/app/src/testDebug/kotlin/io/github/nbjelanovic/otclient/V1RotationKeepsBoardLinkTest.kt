@@ -27,7 +27,7 @@ import org.robolectric.annotation.LooperMode
 /**
  * I-150 (bench run 3): turning the phone rebuilt the Activity, which unbound the connected-device
  * service. A service the app had bound by itself (reconnecting to the saved board) was then destroyed
- * with its Bluetooth link, the app reconnected with a new session, and Device settings closed.
+ * with its Bluetooth link, the app reconnected with a new session, and the settings page closed.
  * Here the real MainActivity is rebuilt by a configuration change in front of a stand-in service.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -50,9 +50,9 @@ class V1RotationKeepsBoardLinkTest {
         RotationLink.reset()
     }
 
-    @Test fun turningThePhoneKeepsTheBoardLinkAndDeviceSettingsOpen() {
+    @Test fun turningThePhoneKeepsTheBoardLinkAndSettingsOpen() {
         tab("Device")
-        press("Device settings")
+        press("Settings")
         ui.onNodeWithText("Review factory reset").performScrollTo().assertIsDisplayed()
 
         rotate()

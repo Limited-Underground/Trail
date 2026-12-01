@@ -75,17 +75,38 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
     }
 
     @Test fun connectedScreensKeepEveryActionReachable() {
-        val controller = P1UiController(p1BluetoothState(BleRuntimeState.Ready(p1Session())))
+        val earlier = System.currentTimeMillis() - 3_600_000L
+        // Task 3: a conversation with a long message both ways and an unseen Need assistance (banner shown).
+        val history = listOf(
+            V1ConversationText("Leaving the hut now, see you at the second bridge before dark", "Delivered",
+                incoming = false, id = 1, atMillis = earlier),
+            V1ConversationText("Late 8, the river is higher than expected", "Received", incoming = true, id = 2,
+                atMillis = earlier),
+            V1ConversationText("Need assistance", "Received", incoming = true, id = 3, atMillis = earlier,
+                quickStatus = io.github.nbjelanovic.otprotocol.CompanionQuickStatus.NEED_ASSISTANCE),
+        )
+        val controller = P1UiController(p1BluetoothState(BleRuntimeState.Ready(p1Session())).copy(
+            textMessages = V1TextState(V1QuickStatusRecipient(), history = history),
+            quickStatus = V1QuickStatusState(V1QuickStatusRecipient()),
+        ))
         show(controller)
         tab("Messages")
         checkActions("Messages")
+        if (press(V1_PAIRED_CONVERSATION_NAME)) {
+            checkActions("Conversation")
+            if (press("Customize")) {
+                checkActions("Quick messages")
+                press("Done")
+            }
+            press("Back")
+        }
         tab("Group")
         checkActions("Group")
         tab("Device")
         checkActions("Device")
         if (press("Help & support")) checkActions("Help & support")
-        if (press("Back to Device") && press("Device settings")) {
-            checkActions("Device settings")
+        if (press("Back to device") && press("Settings")) {
+            checkActions("Settings")
             if (press("Review factory reset")) checkActions("Erase confirmation")
         }
         assertNoProblems()

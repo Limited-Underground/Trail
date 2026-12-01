@@ -43,7 +43,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -104,7 +103,15 @@ open class MainActivity : ComponentActivity() {
 
         operationLog.appOpened()
         inviteQr = ZxingInviteQr { inviteScan.launch(it) }.also { V1InviteQrBinding.current = it }
+        // A tapped message notification opens the conversation (task 3); not again after a rotation.
+        if (savedInstanceState == null) V1ConversationOpenRequests.from(intent)
         setContent { TrailTheme { TrailApp(appController) { AdditionalTools() } } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        V1ConversationOpenRequests.from(intent)
     }
 
     override fun onResume() {
@@ -119,16 +126,6 @@ open class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 }
-
-private data class DeviceSettingsAuthority(
-    val endpointToken: String,
-    val sessionNonce: Long,
-)
-
-private val DeviceSettingsAuthoritySaver = Saver<DeviceSettingsAuthority?, ArrayList<Any>>(
-    save = { authority -> authority?.let { arrayListOf(it.endpointToken, it.sessionNonce) } },
-    restore = { saved -> DeviceSettingsAuthority(saved[0] as String, saved[1] as Long) },
-)
 
 internal enum class NearbyPermissionDenial {
     RETRYABLE,
@@ -156,11 +153,9 @@ internal fun nearbyPermissionDenial(
 fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> Unit = {}) {
     var state by remember { mutableStateOf(controller.state) }
     val homeStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-    // D-219: rotating keeps Device settings open. The saved token and number only match the same
-    // live connection, so after a reconnect the settings view closes as before.
-    var deviceSettingsAuthority by rememberSaveable(stateSaver = DeviceSettingsAuthoritySaver) {
-        mutableStateOf<DeviceSettingsAuthority?>(null)
-    }
+    // D-221 Q-11: one Settings page (this device and this app). It stays open when the phone rotates.
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = settingsOpen) { settingsOpen = false }
     val context = LocalContext.current
     val activity = LocalActivity.current
     val pairingCodes = rememberBoardPairingCodeRetention()
@@ -224,11 +219,12 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
         if (bluetooth?.permissionState == NearbyDevicesPermissionState.GRANTED) nearbyDenial = null
     }
     val readySession = (bluetooth?.runtimeState as? BleRuntimeState.Ready)?.session
-    val settingsSession = readySession?.takeIf { session ->
-        deviceSettingsAuthority?.let { authority ->
-            authority.endpointToken == session.companion.endpointToken &&
-                authority.sessionNonce == session.sessionNonce
-        } == true
+    val appSettings: @Composable () -> Unit = {
+        AppDisplaySettings(showBuildLabel, { show ->
+            val saved = displayPreferences.setShowBuildLabel(show)
+            displaySettingSaveFailed = !saved
+            if (saved) showBuildLabel = show
+        }, displaySettingSaveFailed)
     }
 
     // D-219 O5: the app draws behind Android's bars; this keeps every screen clear of the status bar,
@@ -243,23 +239,22 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
             V1CenteredContent { FactoryResetConfirmationScreen(readySession, controller) }
             return@Surface
         }
-        if (settingsSession != null) {
+        if (settingsOpen) {
             V1CenteredContent {
-                DeviceSettingsScreen(
-                    session = settingsSession,
+                SettingsScreen(
+                    session = readySession,
                     controller = controller,
-                    onBack = { deviceSettingsAuthority = null },
+                    appSettings = appSettings,
+                    onBack = { settingsOpen = false },
                 )
             }
             return@Surface
         }
         homeStateHolder.SaveableStateProvider("home") {
-        val appSettings: @Composable () -> Unit = {
-            AppDisplaySettings(showBuildLabel, { show ->
-                val saved = displayPreferences.setShowBuildLabel(show)
-                displaySettingSaveFailed = !saved
-                if (saved) showBuildLabel = show
-            }, displaySettingSaveFailed)
+        val openSettings: @Composable () -> Unit = {
+            OutlinedButton(onClick = { settingsOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Settings")
+            }
         }
         V1HomeScreen(
             state = state,
@@ -280,7 +275,7 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
                 onAction = { action ->
                     if (action == V1OnboardingUiAction.Back) onSetUpLater()
                 },
-                footer = appSettings,
+                footer = openSettings,
                 showStepNumber = false,
                 connectionContent = {
                     Button(onClick = findBluetoothDevice, modifier = Modifier.fillMaxWidth()) {
@@ -311,15 +306,9 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
                     openAppSettings = openAppSettings,
                     openBluetoothSettings = openBluetoothSettings,
                     onSetupComplete = onSetupComplete,
-                    openDeviceSettings = { session ->
-                        deviceSettingsAuthority = DeviceSettingsAuthority(
-                            session.companion.endpointToken,
-                            session.sessionNonce,
-                        )
-                    },
                 )
             }
-            appSettings()
+            openSettings()
           }
           }
         }
@@ -339,7 +328,6 @@ private fun BluetoothDevicePanel(
     requestNotificationPermission: () -> Unit,
     openAppSettings: () -> Unit,
     openBluetoothSettings: () -> Unit,
-    openDeviceSettings: (BleActiveSession) -> Unit,
     onSetupComplete: (V1OnboardingScope) -> Unit,
 ) {
     Text("Bluetooth", style = MaterialTheme.typography.bodySmall)
@@ -415,7 +403,6 @@ private fun BluetoothDevicePanel(
                 requestNearbyPermissions,
                 openAppSettings,
                 openBluetoothSettings,
-                openDeviceSettings,
                 onSetupComplete,
             )
         }
@@ -429,7 +416,6 @@ private fun BluetoothAuthorizedRuntimePanel(
     requestNearbyPermissions: () -> Unit,
     openAppSettings: () -> Unit,
     openBluetoothSettings: () -> Unit,
-    openDeviceSettings: (BleActiveSession) -> Unit,
     onSetupComplete: (V1OnboardingScope) -> Unit,
 ) {
     when (val authorization = state.authorizationState) {
@@ -439,7 +425,6 @@ private fun BluetoothAuthorizedRuntimePanel(
             requestNearbyPermissions,
             openAppSettings,
             openBluetoothSettings,
-            openDeviceSettings,
             onSetupComplete,
             savedBoardRetryPending = state.savedBoardRetryPending,
         )
@@ -479,7 +464,6 @@ private fun BluetoothAuthorizedRuntimePanel(
                 requestNearbyPermissions = requestNearbyPermissions,
                 openAppSettings = openAppSettings,
                 openBluetoothSettings = openBluetoothSettings,
-                openDeviceSettings = openDeviceSettings,
                 onSetupComplete = onSetupComplete,
                 savedBoardRetryPending = state.savedBoardRetryPending,
             )
@@ -536,7 +520,6 @@ private fun BluetoothRuntimePanel(
     requestNearbyPermissions: () -> Unit,
     openAppSettings: () -> Unit,
     openBluetoothSettings: () -> Unit,
-    openDeviceSettings: (BleActiveSession) -> Unit,
     onSetupComplete: (V1OnboardingScope) -> Unit,
     savedBoardRetryPending: Boolean = false,
 ) {
@@ -658,7 +641,7 @@ private fun BluetoothRuntimePanel(
                 Text("Cancel connection")
             }
         }
-        is BleRuntimeState.Ready -> BluetoothReadyPanel(state.session, controller, openDeviceSettings, onSetupComplete)
+        is BleRuntimeState.Ready -> BluetoothReadyPanel(state.session, controller, onSetupComplete)
         is BleRuntimeState.FactoryResetRequesting -> StatusCard(
             "Reset request sent",
             "Waiting for your device to accept the reset.",
@@ -805,10 +788,10 @@ internal fun androidSystemPairingInstructions(
         beforeActionTitle = "Pair a new phone",
         beforeActionBody =
             "Restart a device ready for setup if the code is missing.\nThe device shows the code for 60 seconds after it starts.\nTap Pair this phone and enter the six digits only in Android's pairing prompt.\nMeshTrail never sees your code.",
-        startingTitle = "Pairing with Android",
+        startingTitle = "Step 2 of 5 · Approve this phone",
         startingBody =
             "You have 60 seconds after the device starts.\nEnter the six digits from your device only in Android's pairing prompt.\nIf the code disappears, cancel and restart the device, then try again.",
-        pendingTitle = "Bluetooth paired",
+        pendingTitle = "Step 2 of 5 · Waiting for your device",
         pendingBody =
             "Wait for the device to approve this phone.\nYou don't need to press the device button again.",
     )
@@ -818,12 +801,11 @@ internal fun androidSystemPairingInstructions(
 private fun BluetoothReadyPanel(
     session: BleActiveSession,
     controller: TrailUiController,
-    openDeviceSettings: (BleActiveSession) -> Unit,
     onSetupComplete: (V1OnboardingScope) -> Unit,
 ) {
     val device = connectedDevicePresentation(session.configuration)
     StatusCard(device.title, device.detail)
-    SnapshotSummary("Device status", session.snapshot)
+    DeviceStatusSummary(session)
     if (session.boardPairing != null) {
         androidx.compose.runtime.key(session.companion.endpointToken, session.sessionNonce, session.configuration.editorSessionId) {
             val pairingCodes = rememberBoardPairingCodeRetention()
@@ -845,70 +827,58 @@ private fun BluetoothReadyPanel(
             }
         }
     }
-    var editConfiguration by remember(session.companion.endpointToken, session.sessionNonce, session.configuration.editorSessionId) {
-        mutableStateOf(false)
-    }
-    if(editConfiguration || V1OnboardingProjection.nameVerified(session.configuration)) {
-        androidx.compose.material3.TextButton(onClick={ editConfiguration=!editConfiguration }) {
-            Text(if(editConfiguration) "Resume setup" else "Edit saved name or region")
-        }
-    }
-    BleConfigurationPanel(session,controller,onboarding=!editConfiguration,onSetupComplete=onSetupComplete)
-    GroupLocationSection(session.groupLocation)
-    ActionControls { controller.submitBluetoothAction(it) }
-    OutlinedButton(
-        onClick = { openDeviceSettings(session) },
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text("Device settings")
-    }
+    // Setup steps 3 to 5 show here until the device confirms them; afterwards they live in Settings.
+    BleConfigurationPanel(session, controller, onboarding = true, onSetupComplete = onSetupComplete)
     if (session.snapshot.pendingCriticalAlertId != 0uL) {
         AcknowledgeAlertButton(session.snapshot.pendingCriticalAlertId) { controller.submitBluetoothAction(it) }
     }
-    session.lastActionResult?.let { StatusCard("Last device result", it.bluetoothPublicOutcome()) }
     OutlinedButton(onClick = controller::disconnectBluetoothDevice, modifier = Modifier.fillMaxWidth()) {
-        Text("Disconnect Bluetooth device")
+        Text("Disconnect")
     }
 }
 
+/** One Settings page (D-221 Q-11): this device when one is connected, then this app. */
 @Composable
-private fun DeviceSettingsScreen(
-    session: BleActiveSession,
+private fun SettingsScreen(
+    session: BleActiveSession?,
     controller: TrailUiController,
+    appSettings: @Composable () -> Unit,
     onBack: () -> Unit,
 ) {
-    val supportsFactoryReset =
-        (session.protocolInfo.capabilities and COMPANION_FACTORY_RESET_CAPABILITY) != 0
-    ScrollingActionScreen(
-        content = {
-            Text("Device settings", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            StatusCard(
-                "Connected device",
-                connectedDevicePresentation(session.configuration).title,
-            )
-            StatusCard(
-                "Factory reset",
-                if (supportsFactoryReset) {
-                    APP_FACTORY_RESET_CONFIRMATION_PUBLIC_TEXT
-                } else {
-                    "This device can't be reset from the app."
-                },
-            )
-        },
-        actions = {
-            if (supportsFactoryReset) {
-                Button(
-                    onClick = { controller.requestFactoryResetConfirmation() },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Review factory reset")
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        androidx.compose.material3.TextButton(onClick = onBack) { Text("Back to device") }
+        Text("Settings", style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.semantics { heading() })
+        Text("This device", style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { heading() })
+        if (session == null) {
+            Text("Connect your device to change its name, region and visibility.")
+        } else {
+            androidx.compose.runtime.key(session.companion.endpointToken, session.sessionNonce) {
+                Text(connectedDevicePresentation(session.configuration).title)
+                BleConfigurationPanel(session, controller, onboarding = false)
+                val supportsFactoryReset =
+                    (session.protocolInfo.capabilities and COMPANION_FACTORY_RESET_CAPABILITY) != 0
+                V1SettingsCard("Erase this device") {
+                    Text(
+                        if (supportsFactoryReset) APP_FACTORY_RESET_CONFIRMATION_PUBLIC_TEXT
+                        else "This device can't be reset from the app.",
+                    )
+                    if (supportsFactoryReset) {
+                        Button(onClick = { controller.requestFactoryResetConfirmation() }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Review factory reset")
+                        }
+                    }
                 }
             }
-            OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-                Text("Back to device")
-            }
-        },
-    )
+        }
+        Text("This app", style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { heading() })
+        appSettings()
+    }
 }
 
 @Composable
@@ -1141,21 +1111,6 @@ private fun ActionButton(label: String, modifier: Modifier, action: () -> Unit) 
     Button(onClick = action, modifier = modifier) { Text(label) }
 }
 
-private fun CompanionActionResult.bluetoothPublicOutcome(): String = when (disposition) {
-    CompanionActionDisposition.QUEUED -> "Your device queued the request."
-    CompanionActionDisposition.ADMITTED -> "Your device applied the request."
-    CompanionActionDisposition.REJECTED -> when (rejectReason) {
-        CompanionActionRejectReason.NONE -> "Your device refused the request."
-        CompanionActionRejectReason.UNSUPPORTED_ACTION -> "Your device can't do that."
-        CompanionActionRejectReason.STALE_ALERT -> "That alert is no longer current."
-        CompanionActionRejectReason.UNAVAILABLE -> "That feature isn't available right now."
-        CompanionActionRejectReason.QUEUE_FULL -> "Your device has too many requests waiting."
-        CompanionActionRejectReason.POLICY_DENIED -> "Your device didn't allow this request."
-        CompanionActionRejectReason.INTERNAL_FAILURE -> "Your device hit an error while handling the request."
-        CompanionActionRejectReason.BUSY -> "Your device is busy, so try again in a moment."
-    }
-}
-
 private fun BleRuntimeBlock.publicText(): String = when (this) {
     BleRuntimeBlock.ADAPTER_IMPLEMENTATION_MISSING -> "This version of MeshTrail can't use Bluetooth."
     BleRuntimeBlock.PLATFORM_UNSUPPORTED -> "Bluetooth needs Android 12 or newer."
@@ -1290,6 +1245,11 @@ internal fun TrailTheme(content: @Composable () -> Unit) {
             surfaceContainerLow = Color(0xFF0A2017),
             outline = Color(0xFF587E6B),
             outlineVariant = Color(0xFF294C3D),
+            // D-221 Q-3: the one warning colour, for "Need assistance" and failed messages.
+            error = Color(0xFFFFB4AB),
+            onError = Color(0xFF690005),
+            errorContainer = Color(0xFF93000A),
+            onErrorContainer = Color(0xFFFFDAD6),
         ),
         content = content,
     )

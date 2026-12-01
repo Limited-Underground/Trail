@@ -23,11 +23,15 @@ class V1QuickStatusUiTest {
         check(data.startsWith(java.io.File(requireNotNull(System.getProperty("java.io.tmpdir"))).canonicalFile.toPath()))
         check(prefs.edit().clear().commit())
     }
+    /** A quick message chip, scrolled into the chip row first (task 3, D-221 Q-2). */
+    private fun chip(text: String): SemanticsNodeInteraction {
+        return ui.onNodeWithContentDescription("Send: $text").performScrollTo()
+    }
     @Test fun absentAuthorityKeepsFixedAndTypedSendsDisabledWithVisibleReasons() {
         check(prefs.edit().putString("template-0","Free text fixture").commit())
-        ui.setContent { MaterialTheme { V1MessagesScreen("No device connected",{}) } }
-        ui.onNodeWithText("Send: I'm OK").performScrollTo().assertIsNotEnabled()
-        ui.onNodeWithText("Send: Free text fixture").performScrollTo().assertIsNotEnabled()
+        ui.setContent { MaterialTheme { V1MessagesScreen("No device connected",{},initiallyOpen=true) } }
+        chip("I'm OK").assertIsNotEnabled()
+        chip("Free text fixture").assertIsNotEnabled()
         ui.onAllNodesWithText(V1QuickStatusComposer.TEXT_UNAVAILABLE).assertCountEquals(0)
         ui.onNodeWithText(V1TextComposer.AUTHORITY_UNAVAILABLE).assertExists()
         ui.onNodeWithText(V1QuickStatusComposer.AUTHORITY_UNAVAILABLE).assertExists()
@@ -36,9 +40,11 @@ class V1QuickStatusUiTest {
     @Test fun mappedSavedTemplateSubmitsOnlyItsExactStatusAndShowsHonestRefusal() {
         check(prefs.edit().putString("template-0","Need assistance").commit())
         val recipient=V1QuickStatusRecipient();val calls=mutableListOf<Pair<V1QuickStatusRecipient,CompanionQuickStatus>>()
-        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected",{},quickStatus=V1QuickStatusState(recipient),
+        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected",{},initiallyOpen=true,quickStatus=V1QuickStatusState(recipient),
             onSubmitQuickStatus={r,s->calls.add(r to s);false}) } }
-        ui.onAllNodesWithText("Send: Need assistance")[1].performScrollTo().performClick()
+        // The saved copy of a built-in status is one chip, not two.
+        ui.onAllNodesWithContentDescription("Send: Need assistance").assertCountEquals(1)
+        chip("Need assistance").performClick()
         ui.runOnIdle { assertEquals(listOf(recipient to CompanionQuickStatus.NEED_ASSISTANCE),calls) }
         ui.onNodeWithText("Check whether your status arrived before sending it again.").assertExists()
         assertEquals("Need assistance",prefs.getString("template-0",null))
@@ -46,29 +52,29 @@ class V1QuickStatusUiTest {
     @Test fun receivedAndDeliveryEvidenceStayCurrentAndQueueIsNeverAck() {
         val recipient=V1QuickStatusRecipient()
         val state=mutableStateOf(V1QuickStatusState(recipient,CompanionQuickStatus.OK,BlePacketDeliveryPhase.QUEUE_ACCEPTED))
-        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected",{},quickStatus=state.value) } }
+        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected",{},initiallyOpen=true,quickStatus=state.value) } }
         ui.onNodeWithText("Received status: I'm OK").assertExists()
-        ui.onNodeWithText("Your device is waiting to send it.").assertExists()
-        ui.onAllNodesWithText(V1QuickStatusComposer.evidence(BlePacketDeliveryPhase.PROTECTED_PEER_ACK)).assertCountEquals(0)
+        ui.onNodeWithText("Quick status: Your device is waiting to send it.").assertExists()
+        ui.onAllNodesWithText("Quick status: "+V1QuickStatusComposer.evidence(BlePacketDeliveryPhase.PROTECTED_PEER_ACK)).assertCountEquals(0)
         ui.runOnIdle { state.value=V1QuickStatusState(null,CompanionQuickStatus.OK,BlePacketDeliveryPhase.PROTECTED_PEER_ACK) }
         ui.onAllNodesWithText("Received status: I'm OK").assertCountEquals(0)
-        ui.onAllNodesWithText(V1QuickStatusComposer.evidence(BlePacketDeliveryPhase.PROTECTED_PEER_ACK)).assertCountEquals(0)
+        ui.onAllNodesWithText("Quick status: "+V1QuickStatusComposer.evidence(BlePacketDeliveryPhase.PROTECTED_PEER_ACK)).assertCountEquals(0)
     }
 
     @Test fun composedTextAndFreeTemplateUseTheRealOtyOwnerGraphAndDeliveryEvidence() {
         check(prefs.edit().putString("template-0","Free text fixture").commit())
         val state=mutableStateOf(V1TextState())
         lateinit var h: TextCarrierHostFixture
-        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected",{},textMessages=state.value,
+        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected",{},initiallyOpen=true,textMessages=state.value,
             onSubmitText={r,t->h.owner.submitText(r,t)}) } }
         ui.runOnIdle {
             h=BleCompanionRuntimeTest().textCarrierHostFixture()
             checkNotNull(h.owner.observe { state.value=it.textMessages })
         }
-        ui.onNodeWithText("Write a message").performScrollTo().performTextInput("Café 界")
-        ui.onNodeWithText("Send text").performScrollTo().performClick()
+        ui.onNodeWithText("Message").performTextInput("Café 界")
+        ui.onNodeWithText("Send").performClick()
         ui.runOnIdle { assertEquals("Café 界",h.command().text) }
-        ui.onNodeWithText("Message status: Waiting for your device to accept it.").assertExists()
+        ui.onNodeWithText("Message status: Waiting for your device to accept it.").performScrollTo().assertExists()
         ui.runOnIdle {
             val r=h.command()
             h.emit(io.github.nbjelanovic.otprotocol.CompanionTextResult(r.reference,r.exchange,r.operation,1,0,100uL,4097u,1uL))
@@ -85,8 +91,8 @@ class V1QuickStatusUiTest {
             h.emit(io.github.nbjelanovic.otprotocol.CompanionTextReceived(r.reference,3u,4098u,2uL,"real host event"))
         }
         ui.onNodeWithText("Message status: " + V1QuickStatusComposer.evidence(BlePacketDeliveryPhase.PROTECTED_PEER_ACK)).assertExists()
-        ui.onNodeWithText("Received text: real host event").assertExists()
-        ui.onNodeWithText("Send: Free text fixture").performScrollTo().performClick()
+        ui.onNodeWithText("real host event").performScrollTo().assertExists()
+        chip("Free text fixture").assertIsEnabled().performClick()
         ui.runOnIdle {
             assertEquals("Free text fixture",h.command().text)
             assertEquals(2uL,h.command().operation)
@@ -96,25 +102,29 @@ class V1QuickStatusUiTest {
     }
     /** I-148: saved texts are listed both ways in order while no device is connected. */
     @Test fun savedConversationIsListedWithoutAConnection() {
-        val history=listOf(V1ConversationText("Late 8","Received",incoming=true),
-            V1ConversationText("On my way","Delivered",incoming=false))
+        val history=listOf(V1ConversationText("Late 8","Received",incoming=true,id=1),
+            V1ConversationText("On my way","Delivered",incoming=false,id=2))
         ui.setContent { MaterialTheme { V1MessagesScreen("No device connected",{},
-            textMessages=V1TextState(received="Late 8",history=history)) } }
-        ui.onNodeWithText("Late 8").performScrollTo().assertExists()
-        ui.onNodeWithText("Received").assertExists()
-        ui.onNodeWithText("On my way").assertExists()
-        ui.onNodeWithText("Delivered").assertExists()
-        ui.onNodeWithText("Received text: Late 8").assertDoesNotExist()
+            textMessages=V1TextState(received="Late 8",history=history),seenThrough=1) } }
+        // Task 3: the list shows the conversation with its last message; tapping it opens the history.
+        ui.onNodeWithText("You: On my way", substring = true).assertExists()
+        ui.onNodeWithText(V1_PAIRED_CONVERSATION_NAME).performClick()
+        val inHistory = hasAnyAncestor(hasTestTag(V1_CONVERSATION_HISTORY_TAG))
+        ui.onNode(hasText("Late 8") and inHistory).assertExists()
+        ui.onNode(hasText("On my way") and inHistory).assertExists()
+        ui.onNode(hasText("Delivered") and inHistory).assertExists()
+        ui.onAllNodesWithText("Received text: Late 8").assertCountEquals(0)
     }
     @Test fun oversizedTemplateAndDraftHaveVisibleRefusalWithoutSubmission() {
         val tooLong="界".repeat(31);check(prefs.edit().putString("template-0",tooLong).commit())
         val recipient=V1QuickStatusRecipient();var calls=0
-        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected",{},textMessages=V1TextState(recipient),
+        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected",{},initiallyOpen=true,textMessages=V1TextState(recipient),
             onSubmitText={_,_->calls++;true}) } }
-        ui.onNodeWithText("Send: $tooLong").performScrollTo().assertIsNotEnabled()
-        ui.onNodeWithText("Write a message").performScrollTo().performTextInput("界".repeat(30)+"x")
-        ui.onNodeWithText("Send text").performScrollTo().assertIsNotEnabled()
-        ui.onAllNodesWithText("Shorten your message before sending.").assertCountEquals(2)
+        chip(tooLong).assertIsNotEnabled()
+        ui.onNodeWithText("Message").performTextInput("界".repeat(30)+"x")
+        ui.onNodeWithText("Send").assertIsNotEnabled()
+        ui.onNodeWithText("91/90").assertExists()
+        ui.onAllNodesWithText("Shorten your message before sending.").assertCountEquals(1)
         ui.runOnIdle { assertEquals(0,calls);assertEquals(tooLong,prefs.getString("template-0",null)) }
     }
 }

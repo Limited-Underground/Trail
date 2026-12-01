@@ -61,9 +61,39 @@ class V1PublicName private constructor(val value: String) {
     }
 }
 
-enum class V1RadioRegion(val publicCode: String) {
-    US915("US915"),
+/**
+ * Every region of the shared selection catalog (D-220), in catalog order, with the plain name shown
+ * on screen. [catalogId] and [publicCode] must equal the generated RegionSelectionCatalog entry.
+ */
+enum class V1RadioRegion(val catalogId: Int, val publicCode: String, val plainName: String) {
+    US915(1, "US915", "United States · 915 MHz"),
+    EU868(2, "EU868", "Europe · 868 MHz"),
+    AU915(3, "AU915", "Australia and New Zealand · 915 MHz"),
+    EU433(4, "EU433", "Europe · 433 MHz"),
+    CN470(5, "CN470", "China · 470 MHz"),
+    AS923_1(6, "AS923-1", "Asia-Pacific · 923 MHz, plan 1"),
+    AS923_2(7, "AS923-2", "Asia-Pacific · 923 MHz, plan 2"),
+    AS923_3(8, "AS923-3", "Asia-Pacific · 923 MHz, plan 3"),
+    AS923_4(9, "AS923-4", "Asia-Pacific · 923 MHz, plan 4"),
+    KR920(10, "KR920", "South Korea · 920 MHz"),
+    IN865(11, "IN865", "India · 865 MHz"),
+    RU864(12, "RU864", "Russia · 864 MHz"),
+    ;
+
+    /** Shown with the code so it can be matched to the device and its documents. */
+    val label: String get() = "$plainName ($publicCode)"
+
+    companion object {
+        fun fromSelection(selection: io.github.nbjelanovic.otprotocol.RegionSelection): V1RadioRegion? =
+            entries.singleOrNull { it.catalogId == selection.id && it.publicCode == selection.code }
+
+        fun fromSelectionId(id: Int?): V1RadioRegion? =
+            id?.let(io.github.nbjelanovic.otprotocol.RegionSelectionCatalog::find)?.let(::fromSelection)
+    }
 }
+
+/** The interim radio profile in this firmware transmits only on the US plan (D-135). */
+internal val V1_RADIO_REGIONS_WITH_FIRMWARE_PROFILE = setOf(V1RadioRegion.US915)
 
 class V1SetupSessionToken private constructor(private val bytes: ByteArray) {
     override fun equals(other: Any?): Boolean =

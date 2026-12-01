@@ -306,12 +306,11 @@ class V1OnboardingBindingTest {
         assertTrue(f.submit(V1OnboardingCommand.WriteRegion(RegionSelectionCatalog.entries.last().id)))
     }
 
-    @Test fun localDraftAndPhoneLocaleCannotProvideVerificationOrTransmitPermission() {
+    @Test fun phoneLocaleCannotProvideVerificationOrTransmitPermission() {
         val previous=Locale.getDefault()
         try {
             for(locale in listOf(Locale.US,Locale.JAPAN,Locale.FRANCE)) {
                 Locale.setDefault(locale)
-                assertNotNull(V1SetupDraft.create("Camp","Brian",V1RadioRegion.US915,false))
                 val f=Fixture()
                 assertEquals(V1SetupStage.NAME_DEVICE,f.stage)
                 assertTrue(f.sent.isEmpty())

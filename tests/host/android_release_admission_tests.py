@@ -418,8 +418,11 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
 
     # OT-168 has one deliberately durable, non-identifying reset-correlation
     # receipt. Admit only its exact MODE_PRIVATE synchronous backend. Backup and
-    # device-transfer exclusion above remains mandatory. OT-171/175 separately
-    # approve phone-local pending setup and custom templates, never BLE secrets.
+    # device-transfer exclusion above remains mandatory. OT-175 separately
+    # approves phone-local custom templates, never BLE secrets. The OT-171
+    # pending-setup draft store was removed with "Prepare setup choices" (OT-0348).
+    # D-221 Q-8 (task 3, OT-0351) adds one read mark: the number of the last
+    # received message the person saw, never message text or identity.
     gatt_facade_path = (
         main
         / "kotlin"
@@ -431,8 +434,8 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     )
     gatt_facade = production_by_path[gatt_facade_path]
     package = gatt_facade_path.parent
-    draft_path = package / "V1SetupDraftScreen.kt"
-    templates_path = package / "V1HomeScreen.kt"
+    templates_path = package / "V1MessagesScreen.kt"
+    read_mark_path = package / "V1Conversations.kt"
     support_path = package / "V1SupportScreen.kt"
     # D-080 (owner, 2026-11-14) separately approves one phone-local display
     # choice: whether the app build label is shown. Admit only its exact private
@@ -442,8 +445,16 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     assert all(
         "SharedPreferences" not in source
         for path, source in production_by_path.items()
-        if path not in {gatt_facade_path, draft_path, templates_path, display_path}
+        if path not in {gatt_facade_path, templates_path, display_path, read_mark_path}
     )
+    read_mark = production_by_path[read_mark_path]
+    assert read_mark.count("getSharedPreferences(") == 1
+    assert 'getSharedPreferences("v1-conversation-read", Context.MODE_PRIVATE)' in read_mark
+    assert re.findall(r'getLong\("([^"\n]+)"', read_mark) == ["paired-seen-through"]
+    assert re.findall(r'putLong\("([^"\n]+)"', read_mark) == ["paired-seen-through"]
+    for forbidden in ("getString(", "putString(", "getStringSet(", "putStringSet(",
+                      "getInt(", "putInt(", "getFloat(", "putFloat(", "getBoolean(", "putBoolean("):
+        assert forbidden not in read_mark
     display = production_by_path[display_path]
     assert display.count("getSharedPreferences(") == 1
     assert 'getSharedPreferences("v1-app-settings", Context.MODE_PRIVATE)' in display
@@ -453,33 +464,9 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
                       "getLong(", "putLong(", "getInt(", "putInt(", "getFloat(", "putFloat("):
         assert forbidden not in display
 
-    draft = production_by_path[draft_path]
-    assert draft.count("getSharedPreferences(") == 1
-    assert 'getSharedPreferences("v1-pending-setup", Context.MODE_PRIVATE)' in draft
-    assert re.findall(r'preferences\.getString\("([^"\n]+)"', draft) == ["draft"]
-    assert re.findall(r'\.putString\("([^"\n]+)"', draft) == ["draft"]
-    assert re.findall(r'\.remove\("([^"\n]+)"', draft) == ["draft"]
-    for required in (
-        "encoded.length > 1024",
-        "encoded.size <= V1SetupDraftCodec.MAX_BYTES",
-        "Base64.encodeToString(encoded, Base64.NO_WRAP)).commit()",
-        'preferences.edit().remove("draft").commit()',
-        "Saving this choice won't change your device.",
-        "Setup choices saved on this phone only.",
-    ):
-        assert required in draft, required
-    draft_model = production_by_path[package / "V1SetupDraft.kt"]
-    fields = re.search(r"class V1SetupDraft private constructor\((.*?)\n\)", draft_model, re.DOTALL)
-    assert fields is not None
-    assert re.findall(r"val (\w+):", fields.group(1)) == [
-        "deviceName", "publicName", "radioRegion", "publiclyDiscoverable"
-    ]
-    for required in ("const val MAX_BYTES = 512", "private const val VERSION = 1",
-                     "V1DeviceName.create", "V1PublicName.create", "CodingErrorAction.REPORT"):
-        assert required in draft_model
-    assert "V1AuthorizationReceipt(" not in draft_model
-    assert "V1NameReadbackReceipt(" not in draft_model
-    assert "V1RegionReadbackReceipt(" not in draft_model
+    assert all("v1-pending-setup" not in source for source in production_by_path.values())
+    assert package / "V1SetupDraft.kt" not in production_by_path
+    assert package / "V1SetupDraftScreen.kt" not in production_by_path
 
     templates = production_by_path[templates_path]
     assert templates.count("getSharedPreferences(") == 1
@@ -492,7 +479,7 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     quick_model = production_by_path[package / "V1QuickMessages.kt"]
     assert "const val MAX_CUSTOM = 12" in quick_model
     assert "const val MAX_CHARS = 160" in quick_model
-    for source in (draft, templates):
+    for source in (templates,):
         for forbidden in ("putLong(", "putInt(", "putBoolean(", "putFloat(", "putStringSet(",
                           "receipt_bits", "issued_at_epoch_millis", "expires_at_epoch_millis"):
             assert forbidden not in source

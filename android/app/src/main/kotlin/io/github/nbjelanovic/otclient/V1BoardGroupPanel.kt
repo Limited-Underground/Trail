@@ -58,6 +58,7 @@ internal fun V1BoardGroupPanel(
     connected: Boolean,
     onAction: (V1BoardGroupAction) -> Boolean,
     locationAuthority: ((V1BoardGroupSummary) -> V1GroupLocationAuthority?)? = null,
+    locationContent: @Composable () -> Unit = {},
     confirmationContent: @Composable () -> Unit = {},
 ) {
     val canRead = connected && !state.busy
@@ -239,6 +240,7 @@ internal fun V1BoardGroupPanel(
                 Text("Create group")
             }
         }
+        locationContent()
         GroupScreenVariantContent()
     }
 

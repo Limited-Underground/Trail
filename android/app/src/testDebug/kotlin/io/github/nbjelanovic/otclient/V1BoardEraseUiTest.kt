@@ -22,8 +22,8 @@ class V1BoardEraseUiTest {
         ui.setContent { MaterialTheme { TrailApp(controller) } }
         ui.mainClock.advanceTimeBy(2_000)
         ui.onNodeWithText("Device").performClick()
-        ui.onNodeWithText("Device settings").performScrollTo().performClick()
-        ui.onNodeWithText("Review factory reset").performClick()
+        ui.onNodeWithText("Settings").performScrollTo().performClick()
+        ui.onNodeWithText("Review factory reset").performScrollTo().performClick()
         ui.onNodeWithText("Erase Camp board?").assertExists()
         ui.onNodeWithText(APP_FACTORY_RESET_CONFIRMATION_PUBLIC_TEXT).assertExists()
         ui.onNodeWithText("Erase this device").assertExists()

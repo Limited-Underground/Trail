@@ -140,6 +140,25 @@ class V1SupportShareFailureTest {
         assertEquals("Previously offered synthetic report", previous.readText(Charsets.UTF_8))
     }
 
+    @Test fun problemReportGoesToTheSupportAddressWithReportAndLog() = withHostSharePath {
+        // D-220: one report to the support address carrying the report and the operation log.
+        val host = HostContext(context, missingProvider = false)
+        val reviewed = report()
+        val log = requireNotNull(meshTrailLogAttachment("+0 app opened"))
+        val result = shareV1TextAttachments(host, listOf(reviewed, log), subject = "MeshTrail problem report",
+            chooserTitle = "Send problem report", recipient = V1_SUPPORT_EMAIL, displayNames = listOf(null, log.fileName))
+        assertEquals(V1TextShareResult.OPENED, result)
+        assertEquals(1, host.launchCalls)
+        assertEquals(setOf(reviewed.text, log.text), requireNotNull(directory.listFiles()).map { it.readText(Charsets.UTF_8) }.toSet())
+        val send = requireNotNull(requireNotNull(host.capturedChooser).getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
+        assertEquals(Intent.ACTION_SEND_MULTIPLE, send.action)
+        assertEquals(listOf(V1_SUPPORT_EMAIL), requireNotNull(send.getStringArrayExtra(Intent.EXTRA_EMAIL)).toList())
+        assertEquals("MeshTrail problem report", send.getStringExtra(Intent.EXTRA_SUBJECT))
+        assertEquals(2, requireNotNull(send.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)).size)
+        assertEquals(2, requireNotNull(send.clipData).itemCount)
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
     @Test fun successfulHandoffRetainsReviewedBytesAndReadOnlyGrant() = withHostSharePath {
         val previous = File(directory, "trail-support-previous.txt")
         previous.writeText("Previously offered synthetic report", Charsets.UTF_8)

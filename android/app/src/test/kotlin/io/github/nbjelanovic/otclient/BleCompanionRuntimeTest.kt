@@ -2905,11 +2905,11 @@ class BleCompanionRuntimeTest {
         reopened.scheduler.advanceBy(0)
         assertEquals("Late 8", newOwner.state.textMessages.received)
         val lateShown = V1ConversationText("Late 8", "Received", incoming = true)
-        assertEquals(listOf(lateShown), newOwner.state.textMessages.history)
+        assertEquals(listOf(lateShown), newOwner.state.textMessages.history.shown())
 
         // The board delivers the same radio message again in the new session: it is shown once.
         textEmit(reopened, late)
-        assertEquals(listOf(lateShown), newOwner.state.textMessages.history)
+        assertEquals(listOf(lateShown), newOwner.state.textMessages.history.shown())
         val reply = "On my way"
         assertTrue(newOwner.submitText(assertNotNull(newOwner.state.textMessages.recipient), reply))
         reopened.scheduler.advanceBy(0)
@@ -2919,9 +2919,9 @@ class BleCompanionRuntimeTest {
         textEmit(reopened, late.copy(exchange = 4u, messageId = 4098u, counter = 2uL, text = "Camp at 6"))
         val conversation = listOf(lateShown, V1ConversationText(reply, "Delivered", incoming = false),
             V1ConversationText("Camp at 6", "Received", incoming = true))
-        assertEquals(conversation, newOwner.state.textMessages.history)
+        assertEquals(conversation, newOwner.state.textMessages.history.shown())
         reopened.gatt.emit(BleGattEvent.Disconnected)
-        assertEquals(conversation, newOwner.state.textMessages.history)
+        assertEquals(conversation, newOwner.state.textMessages.history.shown())
         assertEquals("Camp at 6", newOwner.state.textMessages.received)
         assertFalse("Camp at 6" in newOwner.state.textMessages.toString())
         newOwner.close()
@@ -2980,9 +2980,40 @@ class BleCompanionRuntimeTest {
         owner.close()
     }
 
-    private fun textOutboxFixture(storage: V1TextOutboxStorage) = ConfigurationFixture(
+    /** Task 3: a received quick status joins the history with its time and order, and is heard once. */
+    @Test fun receivedQuickStatusIsKeptInTheConversationAndHeardOnce() {
+        val storage = MemoryTextOutboxStorage()
+        val heard = mutableListOf<V1ReceivedTextEntry>()
+        val before = System.currentTimeMillis()
+        val f = textOutboxFixture(storage, heard::add)
+        val owner = checkNotNull(f.owner)
+        f.scheduler.advanceBy(0)
+        textEmit(f, CompanionTextReceived(CompanionTextReference(17u, 0x05060708u, 3uL), 1u, 4097u, 1uL, "Late 8"))
+        // The received text above took event 1 on the shared stream.
+        f.packetEvent(2u, 4, kind = 2, generation = 3u, receipt = 101u, detail = CompanionQuickStatus.NEED_ASSISTANCE.wireValue)
+        val history = owner.state.textMessages.history
+        assertEquals(listOf("Late 8", "Need assistance"), history.map { it.text })
+        assertEquals(listOf(null, CompanionQuickStatus.NEED_ASSISTANCE), history.map { it.quickStatus })
+        assertTrue(history.all { it.incoming && it.atMillis >= before })
+        assertTrue(history[0].id < history[1].id)
+        assertEquals(listOf(0, CompanionQuickStatus.NEED_ASSISTANCE.wireValue), heard.map { it.status })
+        owner.close()
+
+        // After a restart the status is still there; nothing is heard again.
+        val reopened = textOutboxFixture(storage, heard::add)
+        val newOwner = checkNotNull(reopened.owner)
+        reopened.scheduler.advanceBy(0)
+        assertEquals(history, newOwner.state.textMessages.history)
+        assertEquals(2, heard.size)
+        newOwner.close()
+    }
+
+    private fun List<V1ConversationText>.shown() = map { V1ConversationText(it.text, it.status, it.incoming) }
+
+    private fun textOutboxFixture(storage: V1TextOutboxStorage, onReceived: (V1ReceivedTextEntry) -> Unit = {}) =
+        ConfigurationFixture(
         profile = 6, packetOptIn = true, wireAuthority = true, withSessionOwner = true,
-        outboxStorage = storage,
+        outboxStorage = storage, onReceived = onReceived,
     ).also {
         it.name()
         it.clock()
@@ -3380,7 +3411,8 @@ class BleCompanionRuntimeTest {
         wireAuthority: Boolean = false, wireResponse: (ByteArray) -> ByteArray = { it },
         pairingResults: Boolean = false, outboxStorage: V1TextOutboxStorage? = null,
         private val benchTextRecord: ByteArray? = null, parameterSupport: Boolean = false,
-        onParameters: (io.github.nbjelanovic.otprotocol.CompanionDeviceParameters) -> Unit = {}) {
+        onParameters: (io.github.nbjelanovic.otprotocol.CompanionDeviceParameters) -> Unit = {},
+        onReceived: (V1ReceivedTextEntry) -> Unit = {}) {
         val facade=TestBluetoothFacade(returningOwnerScanSupported=true,enforceOperationGate=true)
         val scheduler=TestRuntimeScheduler()
         var now=100L
@@ -3398,7 +3430,7 @@ class BleCompanionRuntimeTest {
                 proofCalls++;proofHook?.invoke()
                 if(!packetAdmission) null else proofTransform(BlePacketAuthority(query.lease,query.callbackGeneration,
                     query.nonce,query.peer,21u,22u,99u,100000L))
-            }, benchTextRecord=benchTextRecord).also { runtime -> outboxStorage?.let(runtime::attachTextOutbox) }
+            }, benchTextRecord=benchTextRecord).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) } }
         val controller=if(withController || withSessionOwner) TrailAppController(CompanionAppController(FakeCompanionTransport()),runtime,
             NearbyDevicesPermissionReader { NearbyDevicesPermissionState.GRANTED },RuntimeDeviceAuthorizationClaimClient(runtime),scheduler,
             groupConfirmationAdapter=RuntimeV1GroupConfirmationAdapter(runtime),groupConfirmationClock={now}) else null

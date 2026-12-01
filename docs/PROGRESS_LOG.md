@@ -4,6 +4,57 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-11-30
 
+### OT-0351 Messages: conversations, history, composer, notifications (I-144 task 3)
+
+Task 3 of the approved MeshTrail V1 app description (`Portfolio/requirements/MESHTRAIL-V1-APP.md`,
+Appendix D; D-219 rule 8, D-221 Q-1, Q-2, Q-3, Q-8).
+
+- Conversations (Q-1): Messages is a list of conversations. V1 has one today, with the paired
+  device ("Paired device"): its last message, time and an unread count. Tapping it opens the
+  conversation. Group (task 5) and direct chats (task 6) join the same list later. **Nearby
+  people** stays on the list; its screen no longer says "needs a device update".
+- History: the whole conversation both ways, oldest first, with each message's time and, for sent
+  messages, its delivery state (Waiting, Sent, Delivered, Failed in the warning colour, Delivery
+  unconfirmed). Received quick statuses are now kept in the history too, so they survive a
+  disconnect and an app restart. The saved file (`v1-text-outbox.bin`, encrypted, outside
+  backups) moves to version 3, which adds the phone time of each message and the status of a
+  received quick status; versions 1 and 2 are still read, and their messages show no time.
+- Composer (D-219 rule 8): the box and **Send** stay at the bottom, above the keyboard; the tab
+  bar steps aside while the keyboard is open. A counter shows the space used as the device counts
+  it ("42/90"). The draft is kept per conversation, when going back to the list and across a
+  rotation, using the existing draft store.
+- Quick messages (Q-2): one-tap chips above the box (the built-in ones and the person's own, no
+  duplicates); **Customize** opens the editor for up to 12 own messages.
+- Need assistance (Q-3): a received "Need assistance" shows a red banner across the top of every
+  tab, with **Open**, until the conversation is opened; in the history and in the list it uses the
+  new warning colour (the theme now has one).
+- Notifications (Q-8): one per newly received message or quick status, posted by the
+  connected-device service: the sender ("Paired device") and the text in the notification shade;
+  the lock screen shows only "New message" or "Urgent message". "Need assistance" uses its own
+  high-importance channel. Tapping one opens the conversation. None is posted while the
+  conversation is open on screen, or without notification permission. A dot on the Messages tab
+  marks unread messages; the app remembers only the number of the last message seen
+  (`v1-conversation-read`, admitted in the release check).
+- English text stays in the code like the rest of these screens: string resources need all nine
+  translations (lint MissingTranslation) and D-211 keeps the app English-only before V1.
+
+Checks (offline, Windows): `:app:testDebugUnitTest` 937 tests, 0 failures (913 before). New
+`V1MessagesUiTest`: list with unread count and the read mark, Need assistance banner on every tab
+and the unread dot until the conversation is opened, composer counter and Send, one-tap chips,
+draft kept per conversation, no-conversation text, tab bar hidden with the keyboard open, box and
+Send and the newest message visible in a window shortened by the keyboard (360 x 330 dp), a tapped
+notification opening the conversation, notifications posted (text private, lock-screen wording,
+high-importance channel for Need assistance) and not posted while the conversation is open or
+without permission. New `V1ConversationRulesTest` (unread, banner, times, counter, notification
+wording); `V1TextOutboxTest` (times, statuses, heard once) and `V1TextOutboxSnapshotCodecTest`
+(versions 1 and 2 still read, version 3 round trip, bad status entries refused);
+`BleCompanionRuntimeTest` keeps a received Need assistance in the history across a restart.
+`V1ScreenSizeMatrixTest` now also walks the conversation and the quick-message editor on all
+seven sizes. Tests that pinned the old one-page Messages were updated. `:app:lintDebug` and
+`:app:lintRelease`: no findings; `:app:compileV1TestKotlin` built;
+`tests/host/android_release_admission_tests.py` passed (23 groups, the read mark admitted).
+Not yet checked on the phones or an emulator.
+
 ### OT-0350 Turning the phone keeps the board link (I-150)
 
 Bench run 3 (2026-11-30, steps L4-L7, Note20, app `6e1b6222`, I-150): every time the phone
@@ -21,19 +72,65 @@ the Bluetooth session, and the rebuilt Activity started a new one.
 The screen's controller (`TrailActivityController`) is now kept for the rebuilt Activity in a
 `ViewModel` (`RetainedTrailController`), and `TrailAppLifecycleBinding` neither stops nor closes
 it while Android is rebuilding the Activity for a configuration change. The binding, the
-service and the board session therefore stay as they are, and Device settings stays open by
+service and the board session therefore stay as they are, and Settings stays open by
 itself (same session number). Going to the background or closing the app still lets go of the
 binding exactly as before; a service the person started still keeps running.
 
 Checks: `V1RotationKeepsBoardLinkTest` rebuilds the real `MainActivity` twice by a configuration
 change in front of a stand-in service: one binding, never released, no service stop, no
-disconnect, no new session, Device settings still open. Two more cases check that leaving the
+disconnect, no new session, Settings still open. Two more cases check that leaving the
 app (before and after a turn) still releases the binding once. On the old code both rotation
 cases fail (`expected:<1> but was:<3>` bindings after two turns: a new session each turn); with
 the change all three pass. Offline: `:protocol:test` (149 tests) and `:app:testDebugUnitTest`
 (910 tests) passed with 0 failures, `:app:compileV1TestKotlin` built, and
 `tools/check_repository_docs.py` passed. No new dependency (`ViewModel` was already used).
+After merging main (`faa1e3be`, OT-0349 Settings page and OT-0351 Messages) the test opens
+Settings; `:app:testDebugUnitTest` (940 tests) and `:protocol:test` (149) passed with 0 failures and
+`:app:lintDebug` and `:app:lintRelease` found no issues.
 No device or phone check yet: bench steps L4 and L7. Part of #116.
+
+### OT-0349 Device tab, Settings, setup steps, regions and Help & support (I-144 task 2)
+
+Task 2 of the approved MeshTrail V1 app description (`Portfolio/requirements/MESHTRAIL-V1-APP.md`,
+Appendix D; decisions D-220 and D-221).
+
+- Device tab (Q-11): the connected device, a short status (radio, GPS when the device has one,
+  battery, last heard), **Settings**, **Help & support** and **Disconnect**. Removed from it: the
+  quick-status buttons (Messages has them), the board's Share/Stop location buttons (V1 uses the
+  phone's GPS, D-155), "Last device result", "Edit saved name or region" and "Prepare setup
+  choices". Group locations move to the Group tab until task 4 redesigns them. Pair two devices stays
+  until direct chats work (Q-6).
+- Settings (Q-11): one page with *This device* (your name, name people nearby see and visibility,
+  radio region, device clock, erase) and *This app* (language, build label). It opens from the
+  Device tab and from the first-run page, works without a device for the app part, and stays open
+  across rotation. The old session-bound Device settings view is gone.
+- Setup (Q-5): every step shows "Step n of 5" and one main button. The app reads the device's
+  saved name, region and profile by itself ("Try again" only if the device did not answer); no
+  "Check saved" buttons in setup. Step 3 asks for one name; step 5 reuses it for people nearby and
+  asks only about visibility.
+- Regions (D-220): all twelve catalog regions with plain names (for example "Europe · 868 MHz
+  (EU868)") in setup and Settings, and in the support report. A region without a radio profile in
+  this firmware (all but US915, D-135) says the device stays silent until an update adds it.
+- Help & support (Q-9, requirement 9): short help (pairing, the top strip, lost or replaced
+  phone), app and device versions, the last connection support code, and one **Send a problem
+  report** that opens an email to the Limited Underground support address (D-220) with the support report and the
+  operation log as .txt files; **Save to file** writes both into one .txt for cloud upload. The
+  support cache now counts both files against its eight-file limit.
+- Removed the phone-local `v1-pending-setup` draft store with "Prepare setup choices"; the release
+  admission check now admits one store fewer, and the private-pilot policy records it. Erase
+  wording no longer mentions offline maps.
+
+Checks (offline, Windows): `:app:testDebugUnitTest` 908 tests, 0 failures (902 before; the
+removed setup-draft tests went with the feature). New `V1DeviceTabAndSettingsUiTest`: the Device
+tab shows status only, group locations on the Group tab, Settings with both parts (also without a
+device and from the first-run page), erase reviewed from Settings, setup steps 3 to 5 (automatic
+read, one button, all twelve regions, one name reused), Help & support content and the report
+flow. `V1SupportShareFailureTest` checks the problem report intent (to the support address, two
+files, read-only grant) and `V1SupportShareRetentionTest` the two-file cache limit. Tests that
+pinned the old Device settings route, "App settings" on the Device tab and the old region copy were
+updated. `:app:lintDebug` and `:app:lintRelease`: no findings; `:app:compileV1TestKotlin` built;
+`tests/host/android_release_admission_tests.py` passed (23 groups). Local pictures drawn with
+Robolectric for the owner, not committed. Not yet checked on the phones or an emulator.
 
 ### OT-0348 Keep received texts after the link drops
 

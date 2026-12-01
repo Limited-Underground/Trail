@@ -1,0 +1,204 @@
+package io.github.nbjelanovic.otclient
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Intent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** Task 3 (D-221 Q-1, Q-2, Q-3, Q-8): conversation list, history, composer, banner, unread mark, notifications. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h640dp-port")
+class V1MessagesUiTest {
+    @get:Rule val ui = createComposeRule()
+    private val app get() = RuntimeEnvironment.getApplication()
+    private val earlier = System.currentTimeMillis() - 600_000L
+    private val history = listOf(
+        V1ConversationText("On my way", "Delivered", incoming = false, id = 1, atMillis = earlier),
+        V1ConversationText("Late 8", "Received", incoming = true, id = 2, atMillis = earlier),
+        V1ConversationText("Need assistance", "Received", incoming = true, id = 3, atMillis = earlier,
+            quickStatus = CompanionQuickStatus.NEED_ASSISTANCE),
+    )
+
+    @Before fun isolated() {
+        check(app.getSharedPreferences("v1-conversation-read", 0).edit().clear().commit())
+        check(app.getSharedPreferences("v1-local-templates", 0).edit().clear().commit())
+        V1ConversationOpenRequests.consume()
+        V1ConversationOnScreen.open = false
+    }
+
+    @After fun closed() {
+        V1ConversationOnScreen.open = false
+    }
+
+    private fun pairedApp(history: List<V1ConversationText> = this.history) = P1UiController(
+        p1BluetoothState(BleRuntimeState.Ready(p1Session())).copy(
+            textMessages = V1TextState(V1QuickStatusRecipient(), history = history),
+            quickStatus = V1QuickStatusState(V1QuickStatusRecipient()),
+        ))
+
+    private fun showApp(controller: P1UiController) {
+        ui.setContent { MaterialTheme { TrailApp(controller) } }
+        ui.mainClock.advanceTimeBy(2_000)
+        ui.waitForIdle()
+    }
+
+    @Test fun listShowsTheConversationWithUnreadCountAndOpeningMarksItSeen() {
+        val seen = mutableListOf<Long>()
+        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {},
+            textMessages = V1TextState(V1QuickStatusRecipient(), history = history), onSeen = { seen += it }) } }
+        ui.onNodeWithText("Quick status: Need assistance", substring = true).assertExists()
+        ui.onNodeWithContentDescription("2 unread").assertExists()
+        ui.onNodeWithText(V1_PAIRED_CONVERSATION_NAME).performClick()
+        ui.onNodeWithText("Late 8").assertExists()
+        ui.runOnIdle { assertEquals(listOf(3L), seen) }
+    }
+
+    @Test fun needAssistanceBannerAndUnreadDotStayUntilTheConversationIsOpened() {
+        showApp(pairedApp())
+        ui.onNodeWithText("Need assistance").assertIsDisplayed()
+        ui.onNodeWithContentDescription(V1_UNREAD_MESSAGES_DESCRIPTION, useUnmergedTree = true).assertExists()
+        // The banner shows on every tab.
+        ui.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab) and
+            androidx.compose.ui.test.hasText("Device")).performClick()
+        ui.onNodeWithText("Open").assertIsDisplayed()
+        ui.onNodeWithText("Open").performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Back").assertIsDisplayed()
+        ui.onAllNodesWithText("Open").assertCountEquals(0)
+        ui.onAllNodesWithContentDescription(V1_UNREAD_MESSAGES_DESCRIPTION, useUnmergedTree = true).assertCountEquals(0)
+        assertEquals(3L, V1ConversationReadMark(app).load())
+        assertTrue(V1ConversationOnScreen.open)
+    }
+
+    @Test fun composerCountsSendsAndClearsTheDraft() {
+        val sent = mutableListOf<String>()
+        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {}, initiallyOpen = true,
+            textMessages = V1TextState(V1QuickStatusRecipient()), onSubmitText = { _, text -> sent += text; true }) } }
+        ui.onNodeWithText("0/90").assertExists()
+        ui.onNodeWithText("Message").performTextInput("Hello")
+        ui.onNodeWithText("5/90").assertExists()
+        ui.onNodeWithText("Send").performClick()
+        ui.runOnIdle { assertEquals(listOf("Hello"), sent) }
+        ui.onNodeWithText("0/90").assertExists()
+    }
+
+    @Test fun oneTapOnAQuickMessageChipSendsIt() {
+        val statuses = mutableListOf<CompanionQuickStatus>()
+        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {}, initiallyOpen = true,
+            quickStatus = V1QuickStatusState(V1QuickStatusRecipient()),
+            onSubmitQuickStatus = { _, status -> statuses += status; true }) } }
+        ui.onNodeWithContentDescription("Send: Need assistance").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(listOf(CompanionQuickStatus.NEED_ASSISTANCE), statuses) }
+    }
+
+    @Test fun theDraftStaysWithTheConversationWhenGoingBackToTheList() {
+        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {}, initiallyOpen = true,
+            textMessages = V1TextState(V1QuickStatusRecipient())) } }
+        ui.onNodeWithText("Message").performTextInput("Half written")
+        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithText(V1_PAIRED_CONVERSATION_NAME).performClick()
+        ui.onNodeWithText("Half written").assertExists()
+    }
+
+    @Test fun noConversationYetSaysHowToStartOne() {
+        ui.setContent { MaterialTheme { V1MessagesScreen("No device connected", {}) } }
+        ui.onNodeWithText("No conversations yet").assertExists()
+        ui.onNodeWithText(V1_NO_CONVERSATIONS_TEXT).assertExists()
+        ui.onNodeWithText("Nearby people").assertExists()
+    }
+
+    /** D-219 rule 8 (G7): with the keyboard open the tab bar steps aside. */
+    @Test fun theTabBarStepsAsideWhileTheKeyboardIsOpen() {
+        ui.setContent { MaterialTheme { V1AppShell(V1AppNavigationState.empty(), {}, { Text("m") }, { Text("g") },
+            { Text("d") }, imeVisible = true) } }
+        ui.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).assertCountEquals(0)
+    }
+
+    @Test fun theTabBarShowsWhenTheKeyboardIsClosed() {
+        ui.setContent { MaterialTheme { V1AppShell(V1AppNavigationState.empty(), {}, { Text("m") }, { Text("g") },
+            { Text("d") }, imeVisible = false) } }
+        ui.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).assertCountEquals(3)
+    }
+
+    /** A window shortened by the keyboard (360 x 330 dp) still shows the box and Send at the bottom. */
+    @Config(qualifiers = "w360dp-h330dp-port")
+    @Test fun theBoxAndSendStayVisibleAboveTheKeyboard() {
+        val long = List(12) { index ->
+            V1ConversationText("Message number $index on the way down", "Delivered", incoming = index % 2 == 0,
+                id = index + 1L, atMillis = earlier)
+        }
+        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {}, initiallyOpen = true,
+            textMessages = V1TextState(V1QuickStatusRecipient(), history = long)) } }
+        ui.onNodeWithText("Message").assertIsDisplayed()
+        ui.onNodeWithText("Send").assertIsDisplayed()
+        ui.onNodeWithText("Message number 11 on the way down").assertIsDisplayed()
+    }
+
+    @Test fun aTappedNotificationOpensTheConversation() {
+        V1ConversationOpenRequests.from(Intent(V1ConversationOpenRequests.ACTION_OPEN_CONVERSATION))
+        showApp(pairedApp(history.take(2)))
+        ui.onNodeWithText("Back").assertIsDisplayed()
+        ui.onNodeWithText("Late 8").assertIsDisplayed()
+        assertFalse(V1ConversationOpenRequests.pending.value)
+    }
+
+    @Test fun eachNewMessagePostsOneNotificationWithTheTextOffTheLockScreen() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notifications = AndroidV1MessageNotifications(app)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        notifications.show(V1ReceivedTextEntry(2, 4097u, 1uL, "Late 8", earlier))
+        notifications.show(V1ReceivedTextEntry(3, 0u, 0uL, "Need assistance", earlier, status = 2))
+        val posted = shadowOf(manager).allNotifications
+        assertEquals(2, posted.size)
+        val text = posted.single { it.channelId == AndroidV1MessageNotifications.MESSAGES_CHANNEL_ID }
+        assertEquals(V1_PAIRED_CONVERSATION_NAME, text.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Late 8", text.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(Notification.VISIBILITY_PRIVATE, text.visibility)
+        assertEquals("New message", text.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(V1ConversationOpenRequests.ACTION_OPEN_CONVERSATION,
+            shadowOf(text.contentIntent).savedIntent.action)
+        val urgent = posted.single { it.channelId == AndroidV1MessageNotifications.ASSISTANCE_CHANNEL_ID }
+        assertEquals("Urgent message", urgent.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(NotificationManager.IMPORTANCE_HIGH,
+            manager.getNotificationChannel(AndroidV1MessageNotifications.ASSISTANCE_CHANNEL_ID).importance)
+    }
+
+    @Test fun noNotificationForAConversationOnScreenOrWithoutPermission() {
+        val notifications = AndroidV1MessageNotifications(app)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        notifications.show(V1ReceivedTextEntry(2, 4097u, 1uL, "Late 8", earlier))
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        V1ConversationOnScreen.open = true
+        notifications.show(V1ReceivedTextEntry(3, 4098u, 2uL, "Camp at 6", earlier))
+        assertEquals(0, shadowOf(manager).allNotifications.size)
+    }
+}

@@ -2,8 +2,13 @@ package io.github.nbjelanovic.otclient
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -19,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 /** Windows this wide or wider get the side rail (D-219 rule 2, Material's medium width class). */
 internal const val V1_NAVIGATION_RAIL_MIN_WIDTH_DP = 600
@@ -31,6 +38,10 @@ internal fun v1NavigationForWidth(windowWidthDp: Int): V1AppNavigationLayout =
     if (windowWidthDp >= V1_NAVIGATION_RAIL_MIN_WIDTH_DP) V1AppNavigationLayout.NAVIGATION_RAIL
     else V1AppNavigationLayout.BOTTOM_BAR
 
+/** Words for the unread dot on the Messages tab, read by screen readers. */
+internal const val V1_UNREAD_MESSAGES_DESCRIPTION = "Unread messages"
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun V1AppShell(
     state: V1AppNavigationState,
@@ -38,6 +49,10 @@ internal fun V1AppShell(
     messages: @Composable () -> Unit,
     group: @Composable () -> Unit,
     device: @Composable () -> Unit,
+    /** Task 3 (D-221 Q-8): a dot on the Messages tab while a received message is unseen. */
+    unreadMessages: Boolean = false,
+    /** D-219 rule 8 (G7): the tab bar steps aside while the keyboard is open. */
+    imeVisible: Boolean = WindowInsets.isImeVisible,
 ) {
     val layout = v1NavigationForWidth(LocalConfiguration.current.screenWidthDp)
     Box(modifier = Modifier.fillMaxSize()) {
@@ -51,13 +66,13 @@ internal fun V1AppShell(
         val retainedContent = remember { movableContentOf { V1CenteredContent { currentContent() } } }
         if (layout == V1AppNavigationLayout.NAVIGATION_RAIL) {
             Row(modifier = Modifier.fillMaxSize()) {
-                V1NavigationRail(state.selectedDestination, onDestinationSelected)
+                V1NavigationRail(state.selectedDestination, onDestinationSelected, unreadMessages)
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) { retainedContent() }
             }
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) { retainedContent() }
-                V1NavigationBar(state.selectedDestination, onDestinationSelected)
+                if (!imeVisible) V1NavigationBar(state.selectedDestination, onDestinationSelected, unreadMessages)
             }
         }
     }
@@ -67,6 +82,7 @@ internal fun V1AppShell(
 private fun V1NavigationBar(
     selected: V1AppDestination,
     onDestinationSelected: (V1AppDestination) -> Unit,
+    unreadMessages: Boolean,
 ) {
     NavigationBar {
         V1AppDestination.entries.forEach { destination ->
@@ -74,7 +90,7 @@ private fun V1NavigationBar(
                 selected = destination == selected,
                 onClick = { onDestinationSelected(destination) },
                 // The label names the tab for screen readers; the icon is decoration (D-219 G10).
-                icon = { Icon(destination.icon, contentDescription = null) },
+                icon = { V1DestinationIcon(destination, unreadMessages) },
                 label = { Text(stringResource(destination.publicLabel)) },
             )
         }
@@ -85,16 +101,28 @@ private fun V1NavigationBar(
 private fun V1NavigationRail(
     selected: V1AppDestination,
     onDestinationSelected: (V1AppDestination) -> Unit,
+    unreadMessages: Boolean,
 ) {
     NavigationRail {
         V1AppDestination.entries.forEach { destination ->
             NavigationRailItem(
                 selected = destination == selected,
                 onClick = { onDestinationSelected(destination) },
-                icon = { Icon(destination.icon, contentDescription = null) },
+                icon = { V1DestinationIcon(destination, unreadMessages) },
                 label = { Text(stringResource(destination.publicLabel)) },
             )
         }
+    }
+}
+
+@Composable
+private fun V1DestinationIcon(destination: V1AppDestination, unreadMessages: Boolean) {
+    if (destination == V1AppDestination.MESSAGES && unreadMessages) {
+        BadgedBox(badge = {
+            Badge(Modifier.semantics { contentDescription = V1_UNREAD_MESSAGES_DESCRIPTION })
+        }) { Icon(destination.icon, contentDescription = null) }
+    } else {
+        Icon(destination.icon, contentDescription = null)
     }
 }
 
