@@ -32,6 +32,14 @@ enum class DirectResult : std::uint8_t {
     ok, busy, refused, blocked, full, expired, stale, unavailable
 };
 
+// What the protected app may read about one conversation slot. Traffic
+// readiness is a separate, live question (traffic_grant).
+enum class DirectEntryState : std::uint8_t { empty, waiting_for_peer, accepted, ending };
+struct DirectEntry {
+    DirectEntryState state{DirectEntryState::empty};
+    DirectBinding binding{};
+};
+
 // A board-owned adapter over F5. The request gives routing and timing only.
 // Review and commit evidence must come from the authenticated direct-purpose
 // endpoint with local peer/transcript confirmation. A recovered committed vote
@@ -90,6 +98,15 @@ public:
     DirectResult finish(const DeviceNameAuthority&, const SelectedEnrollmentRequest&);
     void observe(const DeviceNameAuthority&, std::uint16_t handle);
     SelectedEnrollmentRequest request() const { return request_.request(); }
+    // The peer and scope the authenticated pending attempt reached. Busy while
+    // the exchange has not reviewed a peer yet. A blocked peer ends the attempt.
+    DirectResult review(const DeviceNameAuthority&, DirectBinding& out);
+
+    // Read-only views for the protected app. Empty when the catalog is not healthy.
+    [[nodiscard]] bool healthy() const { return loaded_ && healthy_; }
+    [[nodiscard]] DirectEntry entry(std::size_t slot) const;
+    // Block list row 0..kBlocked-1: the blocked peer, or an all-zero identity.
+    [[nodiscard]] DirectIdentity blocked_peer(std::size_t row) const;
 
     // A durable consent reserves one stable board storage index. Local consent
     // alone permits that slot to hold pairing records, never protected traffic.

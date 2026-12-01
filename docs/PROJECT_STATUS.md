@@ -351,7 +351,14 @@ OTDC v1 command set gives the MeshTrail App invite, review, accept, decline,
 finish, read, end, block, unblock and one-frame text, checked by the board
 and the app against the same vectors. The app model opens the composer only
 for a Ready conversation. The dispatcher carries it as profile 5 kinds
-0x0c and 0x90. The board backend and screens remain open.
+0x0c and 0x90. The board-side command owner (`ConfigurationDirectOwner`) now
+answers every OTDC command from the consent owner: invite, review, accept and
+finish only for the exact peer the attempt reviewed, read and read-blocked from
+the catalog, end, block and unblock. Host-tested; not yet built into the board,
+whose dispatcher still has no direct backend. Still open: the board composition
+(direct pairing and text on the Link Test radio, the received and delivery
+events to the phone), the screens and device validation
+([progress entry](PROGRESS_LOG.md#ot-0353-board-command-owner-for-direct-conversations-f9)).
 
 ## F12 host validation
 

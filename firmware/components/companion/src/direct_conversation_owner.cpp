@@ -222,6 +222,39 @@ DirectResult DirectConversationOwner::begin(
     return DirectResult::unavailable;
 }
 
+DirectResult DirectConversationOwner::review(const DeviceNameAuthority& current, DirectBinding& out) {
+    if (!healthy_) return DirectResult::unavailable;
+    if (!request_.pending()) return DirectResult::stale;
+    const auto checked = check(current, request_.request());
+    if (checked != DirectResult::ok) return checked;
+    const auto binding = pairing_.reviewed(request_.request());
+    if (!binding || !valid(*binding)) return DirectResult::busy;
+    if (blocked(binding->peer)) {
+        cancel();
+        return DirectResult::blocked;
+    }
+    out = *binding;
+    return DirectResult::ok;
+}
+
+DirectEntry DirectConversationOwner::entry(std::size_t slot) const {
+    if (!healthy() || slot >= kConversations) return {};
+    const auto& record = records_[slot];
+    switch (record.state) {
+    case State::local_accepted: return {DirectEntryState::waiting_for_peer, record.binding};
+    case State::accepted: return {DirectEntryState::accepted, record.binding};
+    case State::retiring_end:
+    case State::retiring_block: return {DirectEntryState::ending, record.binding};
+    default: return {};
+    }
+}
+
+DirectIdentity DirectConversationOwner::blocked_peer(std::size_t row) const {
+    if (!healthy() || row >= kBlocked) return {};
+    const auto& record = records_[kConversations + row];
+    return record.state == State::blocked ? record.binding.peer : DirectIdentity{};
+}
+
 DirectResult DirectConversationOwner::accept(const DeviceNameAuthority& current,
                                              const SelectedEnrollmentRequest& ticket) {
     const auto checked = check(current, ticket);

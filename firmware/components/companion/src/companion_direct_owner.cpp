@@ -1,0 +1,146 @@
+#include "opentrail/companion_direct_owner.hpp"
+
+namespace opentrail::companion {
+namespace {
+
+using Op = DirectConfigurationOperation;
+using Status = DirectConfigurationStatus;
+using State = DirectConfigurationState;
+
+static_assert(static_cast<int>(DirectResult::ok) == static_cast<int>(Status::ok) &&
+              static_cast<int>(DirectResult::busy) == static_cast<int>(Status::busy) &&
+              static_cast<int>(DirectResult::refused) == static_cast<int>(Status::refused) &&
+              static_cast<int>(DirectResult::blocked) == static_cast<int>(Status::blocked) &&
+              static_cast<int>(DirectResult::full) == static_cast<int>(Status::full) &&
+              static_cast<int>(DirectResult::expired) == static_cast<int>(Status::expired) &&
+              static_cast<int>(DirectResult::stale) == static_cast<int>(Status::stale) &&
+              static_cast<int>(DirectResult::unavailable) == static_cast<int>(Status::unavailable),
+              "OTDC status order follows DirectResult");
+static_assert(DirectConversationOwner::kConversations == kDirectConfigurationConversations &&
+              DirectConversationOwner::kBlocked == kDirectConfigurationBlocked);
+
+Status status(DirectResult result) { return static_cast<Status>(result); }
+
+DirectBinding to_owner(const DirectConfigurationBinding& binding) { return {binding.peer, binding.scope}; }
+DirectConfigurationBinding to_wire(const DirectBinding& binding) { return {binding.peer, binding.scope}; }
+
+// The command must still belong to the live protected attachment that admitted it.
+bool current(const DeviceNameAuthority& authority, const DeviceNameContext& context, std::uint64_t admitted_ms) {
+    return context.session_nonce != 0 && authority.context == context &&
+           authority.now_ms >= admitted_ms &&
+           authority.now_ms - admitted_ms < DeviceNameOwner::admission_lifetime_ms &&
+           (authority.phase == DeviceNamePhase::connected || authority.phase == DeviceNamePhase::ready);
+}
+
+}  // namespace
+
+DirectConfigurationResult ConfigurationDirectOwner::execute(
+    const DeviceNameContext& context, const DirectConfigurationCommand& command,
+    std::uint64_t admitted_ms) noexcept {
+    DirectConfigurationResult result{command.operation, Status::refused};
+    auto authority = authority_.current();
+    if (!current(authority, context, admitted_ms)) return result;
+    if (!owner_.load()) {
+        result.status = Status::unavailable;
+        return result;
+    }
+    // A ready protected attachment is also a connected one for the pending
+    // invitation request, which binds the same context and handle.
+    authority.phase = DeviceNamePhase::connected;
+    return run(authority, command);
+}
+
+DirectResult ConfigurationDirectOwner::reviewed_exactly(const DeviceNameAuthority& authority,
+                                                        const DirectConfigurationBinding& named) {
+    DirectBinding reviewed{};
+    const auto checked = owner_.review(authority, reviewed);
+    if (checked != DirectResult::ok) return checked;
+    return reviewed == to_owner(named) ? DirectResult::ok : DirectResult::stale;
+}
+
+DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthority& authority,
+                                                        const DirectConfigurationCommand& command) {
+    DirectConfigurationResult result{command.operation, Status::refused};
+    switch (command.operation) {
+    case Op::begin: {
+        const auto role = command.role == 1 ? CompanionEnrollmentRole::initiator
+                        : command.role == 2 ? CompanionEnrollmentRole::responder
+                                            : CompanionEnrollmentRole::none;
+        if (role == CompanionEnrollmentRole::none) return result;
+        const auto handle = link_.connection_handle();
+        if (handle == 0xffff) {
+            result.status = Status::unavailable;
+            return result;
+        }
+        // Each admitted begin gets a fresh, increasing delivery token and a
+        // nonzero exchange identifier, as the Bluetooth pairing request does.
+        ++delivery_;
+        if (++exchange_ == 0) exchange_ = 1;
+        result.status = status(owner_.begin(authority, handle, delivery_, exchange_, role, command.code));
+        return result;
+    }
+    case Op::review: {
+        DirectBinding reviewed{};
+        result.status = status(owner_.review(authority, reviewed));
+        if (result.status == Status::ok) result.binding = to_wire(reviewed);
+        return result;
+    }
+    case Op::accept: {
+        const auto checked = reviewed_exactly(authority, command.binding);
+        result.status = status(checked == DirectResult::ok ? owner_.accept(authority, owner_.request()) : checked);
+        return result;
+    }
+    case Op::decline:
+        result.status = status(owner_.decline(authority, owner_.request()));
+        return result;
+    case Op::finish: {
+        const auto checked = reviewed_exactly(authority, command.binding);
+        result.status = status(checked == DirectResult::ok ? owner_.finish(authority, owner_.request()) : checked);
+        return result;
+    }
+    case Op::read: {
+        if (command.slot >= kDirectConfigurationConversations) return result;
+        const auto entry = owner_.entry(command.slot);
+        result.status = Status::ok;
+        result.slot = command.slot;
+        result.binding = to_wire(entry.binding);
+        switch (entry.state) {
+        case DirectEntryState::empty: result.binding = {}; break;
+        case DirectEntryState::waiting_for_peer: result.state = State::waiting_for_peer; break;
+        case DirectEntryState::ending: result.state = State::ending; break;
+        case DirectEntryState::accepted: {
+            const auto grant = owner_.traffic_grant(entry.binding);
+            result.state = grant ? State::ready : State::accepted;
+            result.generation = grant ? grant->generation : 0;
+            break;
+        }
+        }
+        return result;
+    }
+    case Op::end:
+        result.status = status(owner_.end(to_owner(command.binding)));
+        return result;
+    case Op::block:
+        result.status = status(owner_.block(to_owner(command.binding)));
+        return result;
+    case Op::unblock:
+        result.status = status(owner_.unblock(command.binding.peer));
+        return result;
+    case Op::read_blocked:
+        if (command.slot >= kDirectConfigurationBlocked) return result;
+        result.status = Status::ok;
+        result.slot = command.slot;
+        result.binding.peer = owner_.blocked_peer(command.slot);
+        return result;
+    case Op::send:
+        // Needs the board radio route for this conversation (F9, next step).
+        result.status = Status::unavailable;
+        return result;
+    case Op::received:
+    case Op::delivery:
+        return result;  // board-to-app events, never commands
+    }
+    return result;
+}
+
+}  // namespace opentrail::companion
