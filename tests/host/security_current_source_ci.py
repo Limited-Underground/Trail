@@ -337,6 +337,16 @@ def run(output, cached_component=None, part="all"):
                    ROOT / "tests/host/companion_direct_configuration_tests.cpp"],
                   [f5_components / "companion/include", *base], (), " direct configuration vectors",
                   [str(ROOT / "tests/fixtures/companion_direct_configuration_v1.tsv")])
+            # Group member message records (OTGC 10 to 12): the vectors the Console simulator also reads.
+            suite("companion_group_messages_vectors_tests",
+                  [f5_components / "companion/src/companion_configuration_codec.cpp",
+                   f5_components / "companion/src/companion_device_name_codec.cpp",
+                   f5_components / "companion/src/companion_direct_configuration.cpp",
+                   f5_components / "companion/src/companion_public_profile_codec.cpp",
+                   f5_components / "companion/src/companion_confirmation_codec.cpp",
+                   ROOT / "tests/host/companion_group_messages_vectors_tests.cpp"],
+                  [f5_components / "companion/include", *base], (), " group message vectors",
+                  [str(ROOT / "tests/fixtures/companion_group_messages_v1.tsv")])
             suite("companion_direct_owner_tests",
                   [f5_components / "companion/src/companion_direct_owner.cpp",
                    f5_components / "companion/src/direct_conversation_owner.cpp",

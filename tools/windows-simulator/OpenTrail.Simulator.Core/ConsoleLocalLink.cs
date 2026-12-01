@@ -14,6 +14,10 @@ internal enum LocalLinkReset
 internal enum LocalLinkWrite { Unavailable, InvalidRecord, Busy, Queued }
 internal enum LocalLinkTransfer { None, Queued, AwaitingBufferAck, BufferAccepted, Canceled, Unknown }
 
+// Which companion profile 5 records the link may carry (feature bits 8 and 16).
+// Consent covers starting, accepting, ending and blocking direct conversations.
+internal enum LocalLinkMessaging { None, Messages, MessagesAndConsent }
+
 // The external owner supplies and rechecks admission for the specific attachment.
 // Wire bytes never substitute for that decision. Implementations run on the single link owner.
 internal interface ILocalLinkAdmission
@@ -25,13 +29,18 @@ internal interface ILocalLinkAdmission
 
 internal sealed class ConsoleLocalLink(
     LocalLinkRole role, ILocalLinkAdmission? admission = null, bool supportsTypedText = false,
-    Func<Guid>? newAttachment = null)
+    Func<Guid>? newAttachment = null, LocalLinkMessaging messaging = LocalLinkMessaging.None)
 {
-    private const ushort Required = 5;
-    private const ushort Text = 2;
+    private const ushort Required = LocalLinkCodec.FeatureRequired;
+    private const ushort Text = LocalLinkCodec.FeatureText;
     private readonly LocalLinkReader reader = new();
     private readonly Queue<LocalLinkKind> controls = new(2);
-    private readonly ushort features = supportsTypedText ? (ushort)(Required | Text) : Required;
+    private readonly ushort features = (ushort)((supportsTypedText ? Required | Text : Required) | messaging switch
+    {
+        LocalLinkMessaging.Messages => LocalLinkCodec.FeatureMessages,
+        LocalLinkMessaging.MessagesAndConsent => LocalLinkCodec.FeatureMessages | LocalLinkCodec.FeatureConsent,
+        _ => 0,
+    });
     private Guid attachment;
     private Guid lastAttachment;
     private ushort agreed;
@@ -40,6 +49,7 @@ internal sealed class ConsoleLocalLink(
     private long stageStart;
     private long scanWindow = -1;
     private int scanned;
+    private long discardedAtWindow;
     private ulong tx;
     private ulong rx;
     private byte[]? outgoing;
@@ -55,6 +65,10 @@ internal sealed class ConsoleLocalLink(
     internal LocalLinkReset LastReset { get; private set; }
     internal LocalLinkTransfer Transfer { get; private set; }
     internal bool TypedTextNegotiated => State == LocalLinkState.LinkReady && (agreed & Text) != 0;
+    internal bool MessagesNegotiated => State == LocalLinkState.LinkReady && (agreed & LocalLinkCodec.FeatureMessages) != 0;
+    internal bool ConsentNegotiated => State == LocalLinkState.LinkReady && (agreed & LocalLinkCodec.FeatureConsent) != 0;
+    // Profile 5 records name this session: the first four wire bytes of the attachment, little-endian.
+    internal uint SessionNonce => State == LocalLinkState.LinkReady ? LocalLinkCodec.SessionNonce(attachment) : 0;
     // Capture this value when registering transport callbacks.
     internal ulong CallbackGeneration { get; private set; } = 1;
     internal int BufferedBytes => reader.BufferedBytes;
@@ -103,6 +117,7 @@ internal sealed class ConsoleLocalLink(
         {
             scanWindow = now;
             scanned = 0;
+            discardedAtWindow = reader.Discarded;
         }
         var resetDuringFrame = false;
         bool Collect(LocalLinkFrame frame)
@@ -112,7 +127,7 @@ internal sealed class ConsoleLocalLink(
         }
         foreach (var value in bytes)
         {
-            if (++scanned > 1024)
+            if (++scanned > LocalLinkCodec.InputBudget)
             {
                 Reset(LocalLinkReset.ScanLimit);
                 return;
@@ -124,6 +139,11 @@ internal sealed class ConsoleLocalLink(
             }
             if (resetDuringFrame)
                 return;
+            if (reader.Discarded - discardedAtWindow > LocalLinkCodec.NoiseBudget)
+            {
+                Reset(LocalLinkReset.ScanLimit);
+                return;
+            }
         }
     }
 
@@ -131,7 +151,7 @@ internal sealed class ConsoleLocalLink(
     {
         if (!Advance(now) || State != LocalLinkState.LinkReady)
             return LocalLinkWrite.Unavailable;
-        if (!LocalLinkCodec.ValidInner(record, role == LocalLinkRole.Panel, TypedTextNegotiated))
+        if (!LocalLinkCodec.ValidInner(record, role == LocalLinkRole.Panel, agreed, SessionNonce))
             return LocalLinkWrite.InvalidRecord;
         if (outgoing is not null || dataAwaitingAck != 0)
             return LocalLinkWrite.Busy;
@@ -212,7 +232,7 @@ internal sealed class ConsoleLocalLink(
 
         if (frame.Kind == LocalLinkKind.Data)
         {
-            if (!LocalLinkCodec.ValidInner(frame.Payload, role == LocalLinkRole.Tracker, TypedTextNegotiated))
+            if (!LocalLinkCodec.ValidInner(frame.Payload, role == LocalLinkRole.Tracker, agreed, SessionNonce))
                 return Reset(LocalLinkReset.InvalidFrame);
             if (incoming is not null || ackToSend != 0 || controls.Count == 2)
                 return Reset(LocalLinkReset.ReceiveFull);
@@ -297,7 +317,8 @@ internal sealed class ConsoleLocalLink(
 
     private bool Admit(Guid candidate)
     {
-        if (candidate == Guid.Empty || candidate == lastAttachment || admission?.TryAdmit(role, candidate) != true)
+        if (candidate == Guid.Empty || LocalLinkCodec.SessionNonce(candidate) == 0 || candidate == lastAttachment ||
+            admission?.TryAdmit(role, candidate) != true)
             return Reset(LocalLinkReset.AdmissionRefused);
         attachment = candidate;
         lastAttachment = candidate;
@@ -338,7 +359,8 @@ internal sealed class ConsoleLocalLink(
         if (bytes.Length != 8 || !bytes[..6].SequenceEqual(Options(0).AsSpan(0, 6)))
             return false;
         mask = BinaryPrimitives.ReadUInt16LittleEndian(bytes[6..]);
-        return mask == Required || mask == (Required | Text);
+        return (mask & Required) == Required && (mask & ~LocalLinkCodec.FeatureKnown) == 0 &&
+            ((mask & LocalLinkCodec.FeatureConsent) == 0 || (mask & LocalLinkCodec.FeatureMessages) != 0);
     }
 
     private bool Reset(LocalLinkReset reason)

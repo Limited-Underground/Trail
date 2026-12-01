@@ -878,6 +878,7 @@ await using (var bridge = ScriptedBridge(lateAckFactory))
 }
 
 groups += ConsoleLocalLinkTests.Run(Expect);
+groups += ConsoleCompanionTests.Run(Expect);
 
 Console.WriteLine($"OpenTrail simulator core: {groups} groups, {failures} failures");
 return failures == 0 ? 0 : 1;
