@@ -34,6 +34,38 @@ class V1TextOutboxTest {
         assertNull(restored.beginAttempt())
     }
 
+    /** Task 3: each message keeps the phone time it was written or arrived; each new arrival is heard once. */
+    @Test
+    fun messagesKeepTheirTimeAndEachNewArrivalIsHeardOnce() {
+        val storage = MemoryStorage()
+        val heard = mutableListOf<V1ReceivedTextEntry>()
+        var wall = 1_764_500_000_000L
+        val outbox = V1TextOutbox(storage, heard::add, { wall }) { 0L }
+        assertTrue(outbox.bindRecipient(RECIPIENT))
+        assertTrue(outbox.enqueue(assertNotNull(outbox.recipient), "Leaving now"))
+        assertEquals(1_764_500_000_000L, outbox.entries.single().atMillis)
+        wall += 60_000
+        assertTrue(outbox.receive(RECIPIENT, 4097u, 1uL, "Late 8"))
+        assertTrue(outbox.receive(RECIPIENT, 4097u, 1uL, "Late 8"))
+        wall += 60_000
+        assertTrue(outbox.receiveStatus(RECIPIENT, io.github.nbjelanovic.otprotocol.CompanionQuickStatus.NEED_ASSISTANCE))
+        assertEquals(listOf("Late 8", "Need assistance"), heard.map { it.text })
+        assertEquals(listOf(0, 2), heard.map { it.status })
+        assertEquals(listOf(1_764_500_060_000L, 1_764_500_120_000L), outbox.received.map { it.atMillis })
+        assertEquals(outbox.received, V1TextOutbox(storage) { 0L }.received)
+    }
+
+    @Test
+    fun aStatusThatCannotBeSavedIsNotHeard() {
+        val storage = MemoryStorage()
+        val heard = mutableListOf<V1ReceivedTextEntry>()
+        val outbox = V1TextOutbox(storage, heard::add) { 0L }
+        assertTrue(outbox.bindRecipient(RECIPIENT))
+        storage.accepting = false
+        assertFalse(outbox.receiveStatus(RECIPIENT, io.github.nbjelanovic.otprotocol.CompanionQuickStatus.OK))
+        assertTrue(heard.isEmpty())
+    }
+
     @Test
     fun explicitRetryableRefusalsWaitFiveThenFifteenSecondsAndStopAtThreeAttempts() {
         var now = 10_000L

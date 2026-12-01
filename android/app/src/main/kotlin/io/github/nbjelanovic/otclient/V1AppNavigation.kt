@@ -7,6 +7,8 @@ enum class V1AppNavigationLayout { BOTTOM_BAR, NAVIGATION_RAIL }
 sealed interface V1MessageDraftRoute {
     data class Group(val groupToken: V1GroupToken) : V1MessageDraftRoute
     data class Direct(val peerToken: V1DirectPeerToken) : V1MessageDraftRoute
+    /** Task 3: the conversation with the paired device. */
+    data object PairedDevice : V1MessageDraftRoute
 }
 
 class V1AppNavigationState private constructor(
@@ -32,6 +34,16 @@ class V1AppNavigationState private constructor(
 
     companion object {
         fun empty(): V1AppNavigationState = V1AppNavigationState(V1AppDestination.MESSAGES, emptyMap())
+
+        /**
+         * Keeps the paired-device draft across a rotation (D-219). Group and direct drafts join when
+         * those conversations exist (tasks 5 and 6); their tokens are not written to saved state yet.
+         */
+        internal val draftSaver: androidx.compose.runtime.saveable.Saver<V1AppNavigationState, String> =
+            androidx.compose.runtime.saveable.Saver(
+                save = { it.draftFor(V1MessageDraftRoute.PairedDevice) },
+                restore = { empty().updateDraft(V1MessageDraftRoute.PairedDevice, it) ?: empty() },
+            )
     }
 }
 

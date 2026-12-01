@@ -4,6 +4,57 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-11-30
 
+### OT-0351 Messages: conversations, history, composer, notifications (I-144 task 3)
+
+Task 3 of the approved MeshTrail V1 app description (`Portfolio/requirements/MESHTRAIL-V1-APP.md`,
+Appendix D; D-219 rule 8, D-221 Q-1, Q-2, Q-3, Q-8).
+
+- Conversations (Q-1): Messages is a list of conversations. V1 has one today, with the paired
+  device ("Paired device"): its last message, time and an unread count. Tapping it opens the
+  conversation. Group (task 5) and direct chats (task 6) join the same list later. **Nearby
+  people** stays on the list; its screen no longer says "needs a device update".
+- History: the whole conversation both ways, oldest first, with each message's time and, for sent
+  messages, its delivery state (Waiting, Sent, Delivered, Failed in the warning colour, Delivery
+  unconfirmed). Received quick statuses are now kept in the history too, so they survive a
+  disconnect and an app restart. The saved file (`v1-text-outbox.bin`, encrypted, outside
+  backups) moves to version 3, which adds the phone time of each message and the status of a
+  received quick status; versions 1 and 2 are still read, and their messages show no time.
+- Composer (D-219 rule 8): the box and **Send** stay at the bottom, above the keyboard; the tab
+  bar steps aside while the keyboard is open. A counter shows the space used as the device counts
+  it ("42/90"). The draft is kept per conversation, when going back to the list and across a
+  rotation, using the existing draft store.
+- Quick messages (Q-2): one-tap chips above the box (the built-in ones and the person's own, no
+  duplicates); **Customize** opens the editor for up to 12 own messages.
+- Need assistance (Q-3): a received "Need assistance" shows a red banner across the top of every
+  tab, with **Open**, until the conversation is opened; in the history and in the list it uses the
+  new warning colour (the theme now has one).
+- Notifications (Q-8): one per newly received message or quick status, posted by the
+  connected-device service: the sender ("Paired device") and the text in the notification shade;
+  the lock screen shows only "New message" or "Urgent message". "Need assistance" uses its own
+  high-importance channel. Tapping one opens the conversation. None is posted while the
+  conversation is open on screen, or without notification permission. A dot on the Messages tab
+  marks unread messages; the app remembers only the number of the last message seen
+  (`v1-conversation-read`, admitted in the release check).
+- English text stays in the code like the rest of these screens: string resources need all nine
+  translations (lint MissingTranslation) and D-211 keeps the app English-only before V1.
+
+Checks (offline, Windows): `:app:testDebugUnitTest` 937 tests, 0 failures (913 before). New
+`V1MessagesUiTest`: list with unread count and the read mark, Need assistance banner on every tab
+and the unread dot until the conversation is opened, composer counter and Send, one-tap chips,
+draft kept per conversation, no-conversation text, tab bar hidden with the keyboard open, box and
+Send and the newest message visible in a window shortened by the keyboard (360 x 330 dp), a tapped
+notification opening the conversation, notifications posted (text private, lock-screen wording,
+high-importance channel for Need assistance) and not posted while the conversation is open or
+without permission. New `V1ConversationRulesTest` (unread, banner, times, counter, notification
+wording); `V1TextOutboxTest` (times, statuses, heard once) and `V1TextOutboxSnapshotCodecTest`
+(versions 1 and 2 still read, version 3 round trip, bad status entries refused);
+`BleCompanionRuntimeTest` keeps a received Need assistance in the history across a restart.
+`V1ScreenSizeMatrixTest` now also walks the conversation and the quick-message editor on all
+seven sizes. Tests that pinned the old one-page Messages were updated. `:app:lintDebug` and
+`:app:lintRelease`: no findings; `:app:compileV1TestKotlin` built;
+`tests/host/android_release_admission_tests.py` passed (23 groups, the read mark admitted).
+Not yet checked on the phones or an emulator.
+
 ### OT-0349 Device tab, Settings, setup steps, regions and Help & support (I-144 task 2)
 
 Task 2 of the approved MeshTrail V1 app description (`Portfolio/requirements/MESHTRAIL-V1-APP.md`,

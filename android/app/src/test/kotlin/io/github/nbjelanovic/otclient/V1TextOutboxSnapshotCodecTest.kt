@@ -10,11 +10,69 @@ class V1TextOutboxSnapshotCodecTest {
     private val sample = V1TextOutboxEntry(1, "See you at camp", V1TextOutboxPhase.WAITING, 0)
     private val heard = V1ReceivedTextEntry(2, 4097u, 1uL, "Late 8")
 
+    /** The byte layout of files saved by earlier app versions (1: no received texts; 2: no times or statuses). */
+    private fun olderFile(version: Int, entries: List<V1TextOutboxEntry>, received: List<V1ReceivedTextEntry>): ByteArray {
+        val buffer = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(buffer).use { out ->
+            out.writeByte(version)
+            out.writeByte(64)
+            out.write(recipient.toByteArray(Charsets.US_ASCII))
+            out.writeByte(entries.size)
+            for (entry in entries) {
+                out.writeLong(entry.id)
+                out.writeByte(1)
+                out.writeByte(entry.attempts)
+                entry.text.toByteArray(Charsets.UTF_8).let { out.writeByte(it.size); out.write(it) }
+            }
+            if (version == 2) {
+                out.writeByte(received.size)
+                for (entry in received) {
+                    out.writeLong(entry.id)
+                    out.writeInt(entry.messageId.toInt())
+                    out.writeLong(entry.counter.toLong())
+                    entry.text.toByteArray(Charsets.UTF_8).let { out.writeByte(it.size); out.write(it) }
+                }
+            }
+        }
+        return buffer.toByteArray()
+    }
+
     @Test
     fun readsAVersionOneFileSavedBeforeReceivedTextsWereKept() {
-        val current = checkNotNull(V1TextOutboxSnapshotCodec.encode(V1TextOutboxSnapshot(recipient, listOf(sample))))
-        val versionOne = current.copyOf(current.size - 1).apply { this[0] = 1 }
-        assertEquals(V1TextOutboxSnapshot(recipient, listOf(sample)), V1TextOutboxSnapshotCodec.decode(versionOne))
+        assertEquals(V1TextOutboxSnapshot(recipient, listOf(sample)),
+            V1TextOutboxSnapshotCodec.decode(olderFile(1, listOf(sample), emptyList())))
+    }
+
+    /** Task 3: an update keeps the history saved before times and statuses were kept; those show no time. */
+    @Test
+    fun readsAVersionTwoFileSavedBeforeTimesWereKept() {
+        assertEquals(V1TextOutboxSnapshot(recipient, listOf(sample), listOf(heard)),
+            V1TextOutboxSnapshotCodec.decode(olderFile(2, listOf(sample), listOf(heard))))
+    }
+
+    @Test
+    fun roundTripsTimesAndReceivedQuickStatuses() {
+        val snapshot = V1TextOutboxSnapshot(recipient, listOf(sample.copy(atMillis = 1_764_500_000_000L)), listOf(
+            heard.copy(atMillis = 1_764_500_100_000L),
+            V1ReceivedTextEntry(3, 0u, 0uL, "Need assistance", 1_764_500_200_000L, status = 2),
+            V1ReceivedTextEntry(4, 0u, 0uL, "Need assistance", 1_764_500_300_000L, status = 2),
+        ))
+        val encoded = checkNotNull(V1TextOutboxSnapshotCodec.encode(snapshot))
+        assertEquals(3, encoded[0].toInt())
+        assertEquals(snapshot, V1TextOutboxSnapshotCodec.decode(encoded))
+    }
+
+    @Test
+    fun rejectsQuickStatusEntriesThatDoNotMatchTheirStatus() {
+        val status = V1ReceivedTextEntry(3, 0u, 0uL, "Need assistance", status = 2)
+        listOf(
+            status.copy(status = 5),
+            status.copy(text = "I'm OK"),
+            status.copy(messageId = 4097u),
+            status.copy(counter = 1uL),
+            status.copy(atMillis = -1L),
+        ).forEach { assertNull(V1TextOutboxSnapshotCodec.encode(V1TextOutboxSnapshot(recipient, received = listOf(it)))) }
+        assertNull(V1TextOutboxSnapshotCodec.encode(V1TextOutboxSnapshot(recipient, listOf(sample.copy(atMillis = -1L)))))
     }
 
     @Test
@@ -83,7 +141,7 @@ class V1TextOutboxSnapshotCodecTest {
             assertNull(V1TextOutboxSnapshotCodec.decode(bytes.copyOf(size)))
         }
         assertNull(V1TextOutboxSnapshotCodec.decode(bytes + 0.toByte()))
-        assertNull(V1TextOutboxSnapshotCodec.decode(bytes.copyOf().apply { this[0] = 3 }))
+        assertNull(V1TextOutboxSnapshotCodec.decode(bytes.copyOf().apply { this[0] = 4 }))
         assertNull(V1TextOutboxSnapshotCodec.decode(bytes.copyOf().apply { this[lastIndex] = 0x80.toByte() }))
     }
 }
