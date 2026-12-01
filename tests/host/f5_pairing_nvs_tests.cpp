@@ -13,6 +13,9 @@
 #include "direct_nvs_storage.hpp"
 #include "opentrail/direct_conversation_owner.hpp"
 #include "pairing_nvs_storage.hpp"
+#include "opentrail/group_message_numbers.hpp"
+#include "opentrail/group_qr_pair_lanes.hpp"
+#include "opentrail/group_receive_state.hpp"
 #include "nvs_flash.h"
 #include "opentrail/durable_group_roster.hpp"
 
@@ -1640,6 +1643,59 @@ int main(int argc,char** argv) {
  refuse_unknown_seal_or_legacy_extra(); ++groups;
  direct_scope_budget(); ++groups;
  reject_direct_media_and_mutation_growth(); ++groups;
+ // F8 member messages: the QR pair lanes, sender numbers and receive
+ // histories are admitted at their exact sizes and keys, and written by
+ // their own owners.
+ {
+  constexpr std::size_t lane_bytes=opentrail::persistence::GroupQrPairLanes::kRecordBytes;
+  constexpr std::size_t number_bytes=opentrail::delivery::GroupMessageNumbers::kRecordBytes;
+  constexpr std::size_t receive_bytes=opentrail::delivery::GroupReceiveState::kStorageRecordBytes;
+  fake::reset();
+  fake::seed("q000",lane_bytes,"ot_group_lane"); fake::seed("q343",lane_bytes,"ot_group_lane");
+  fake::seed("g3",number_bytes,"ot_group_num"); fake::seed("r19",receive_bytes,"ot_group_rx");
+  const auto before=fake::media;
+  { Storage s; CHECK(s.ready()); CHECK(fake::media==before && fake::changes()==0); }
+  fake::refused("q400",lane_bytes,"ot_group_lane");
+  fake::refused("q050",lane_bytes,"ot_group_lane");
+  fake::refused("q004",lane_bytes,"ot_group_lane");
+  fake::refused("q00",lane_bytes,"ot_group_lane");
+  fake::refused("q000",lane_bytes+1,"ot_group_lane");
+  fake::refused("g4",number_bytes,"ot_group_num");
+  fake::refused("g0",number_bytes-1,"ot_group_num");
+  fake::refused("r20",receive_bytes,"ot_group_rx");
+  fake::refused("r0",receive_bytes,"ot_group_rx");
+  fake::refused("r00",receive_bytes,"ot_group_rx",7);
+  ++groups;
+
+  fake::reset();
+  Storage pairing; CHECK(pairing.ready());
+  GroupStore lanes(GroupStore::Store::qr_lanes), numbers(GroupStore::Store::numbers),
+             receive(GroupStore::Store::receive);
+  CHECK(lanes.ready() && numbers.ready() && receive.ready());
+  GroupStore second(GroupStore::Store::qr_lanes); CHECK(!second.ready());
+  std::vector<std::uint8_t> lane(lane_bytes,0x11), number(number_bytes,0x22), history(receive_bytes,0x33);
+  CHECK(lanes.write_blob(kPartition,"ot_group_lane","q121",lane.data(),lane.size())==GroupError::none);
+  CHECK(lanes.commit(kPartition,"ot_group_lane")==GroupError::none);
+  CHECK(numbers.write_blob(kPartition,"ot_group_num","g1",number.data(),number.size())==GroupError::none);
+  CHECK(numbers.commit(kPartition,"ot_group_num")==GroupError::none);
+  CHECK(receive.write_blob(kPartition,"ot_group_rx","r07",history.data(),history.size())==GroupError::none);
+  CHECK(receive.commit(kPartition,"ot_group_rx")==GroupError::none);
+  std::vector<std::uint8_t> back(lane_bytes); std::size_t got=0;
+  CHECK(lanes.read_blob(kPartition,"ot_group_lane","q121",back.data(),back.size(),got)==GroupError::none &&
+        got==lane_bytes && back==lane);
+  // Wrong key, wrong size, or another owner's namespace: refused.
+  CHECK(lanes.write_blob(kPartition,"ot_group_lane","q999",lane.data(),lane.size())!=GroupError::none ||
+        lanes.commit(kPartition,"ot_group_lane")!=GroupError::none);
+  GroupStore lanes2(GroupStore::Store::qr_lanes);
+  CHECK(!lanes2.ready());
+  CHECK(numbers.write_blob(kPartition,"ot_group_lane","q000",lane.data(),lane.size())!=GroupError::none);
+  ++groups;
+
+ }
+ {
+  Storage again; CHECK(again.ready());
+  ++groups;
+ }
  // Terminal reset latch: fake flash is deliberately preserved here to detect post-latch mutations.
  {
   fake::reset(); Storage s; CHECK(s.ready() && target::register_pairing_storage(&s));

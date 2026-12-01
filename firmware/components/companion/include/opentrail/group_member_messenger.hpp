@@ -1,0 +1,238 @@
+#pragma once
+// F8 member messages (GROUP_PAIRWISE_V1.md, "Member messages on the board").
+//
+// A group text is sent once to each other member over that member's own pair
+// link (GroupPairChannel). On V1 boards the only pairs are the QR-joined ones
+// (D-179): the admin has one with every joined member, and each member has
+// one with the admin. Introduced pairs between two members are not built yet,
+// so a member's text reaches the admin only; the result says how many members
+// have no pair yet. There is no relaying.
+//
+// Inside each DATA plaintext the first byte names the content:
+//   3  group text: the 14-byte group header and 1 to 80 bytes of UTF-8;
+//   6  roster piece: roster version (4), total size (2), offset (2), bytes.
+// The admin board sends its current signed roster to each member over the
+// pair, in order, one piece at a time, until each piece is acknowledged. The
+// member offers the complete roster to its durable roster owner, which checks
+// the admin signature and the chain. A partial roster is never used.
+//
+// Receiving (the admission gate runs before the replay floor moves, so a
+// refused frame gets no ACK and its sender tries again):
+// - texts only from a member of this board's current roster, with this board
+//   on it too, naming no newer roster and no other roster of the same version;
+// - roster pieces only on a member board, from the pair with the admin;
+// - each text is shown once per sender and number (GroupReceiveState), with
+//   missing numbers and conflicts reported.
+//
+// One instance, on the app task, owns every group pair link. Nothing here is
+// thread safe. The port supplies identity, rosters, kept pair keys and
+// storage; it is the only authority the messenger has.
+#include <array>
+#include <cstdint>
+#include <optional>
+
+#include "opentrail/group_frame.hpp"
+#include "opentrail/group_message_numbers.hpp"
+#include "opentrail/group_pair_channel.hpp"
+#include "opentrail/group_qr_pair_keys.hpp"
+#include "opentrail/group_qr_pair_lanes.hpp"
+#include "opentrail/group_receive_state.hpp"
+
+namespace opentrail::companion {
+
+namespace group_member_wire {
+inline constexpr std::uint8_t kText = 3;
+inline constexpr std::uint8_t kRosterPiece = 6;
+inline constexpr std::size_t kRosterHeader = 1 + 4 + 2 + 2;
+inline constexpr std::size_t kRosterPieceBytes = GroupPairChannel::kPlaintextBytes - kRosterHeader;
+inline constexpr std::size_t kTextPlaintext = 1 + delivery::kGroupFrameHeaderBytes + delivery::kGroupBodyMaxBytes;
+static_assert(kRosterPieceBytes == 94 && kTextPlaintext == 95 && kTextPlaintext <= GroupPairChannel::kPlaintextBytes);
+}  // namespace group_member_wire
+
+// This board's view of one group, from its durable roster.
+struct GroupMemberView {
+    identity::roster::PublicKey admin{};
+    std::uint32_t version{0};
+    identity::roster::Digest digest{};
+    identity::roster::LocationRule rule{identity::roster::LocationRule::off};
+    std::size_t member_count{0};
+    std::array<identity::roster::PublicKey, identity::roster::kMaximumMembers> members{};
+};
+
+class GroupMessengerPort {
+public:
+    virtual ~GroupMessengerPort() = default;
+    // This board's identity public key, or false while unavailable.
+    [[nodiscard]] virtual bool local(identity::roster::PublicKey& out) = 0;
+    [[nodiscard]] virtual bool fingerprint(const identity::roster::PublicKey&, identity::roster::Fingerprint&) = 0;
+    // The kept QR pair at a fixed position (GroupQrPairKeys::at).
+    [[nodiscard]] virtual bool pair_at(std::size_t group_slot, std::size_t peer_slot, std::uint64_t& group,
+                                       persistence::GroupQrPairKeys::Entry& out) = 0;
+    // True when this board is the admin of that group (it holds a roster slot
+    // it created). Read from slot metadata; grants nothing by itself.
+    [[nodiscard]] virtual bool owns_group(std::uint64_t group) = 0;
+    // The active roster this board holds for that group; false when none.
+    [[nodiscard]] virtual bool view(std::uint64_t group, GroupMemberView& out) = 0;
+    // Admin board: the exact signed bytes of its current roster of that group.
+    [[nodiscard]] virtual std::size_t signed_roster(std::uint64_t group, std::uint8_t* out, std::size_t capacity) = 0;
+    // Member board: a complete roster received from that group's admin.
+    // True once it is this board's durable roster (accepted or a duplicate).
+    [[nodiscard]] virtual bool offer_roster(std::uint64_t group, const identity::roster::PublicKey& admin,
+                                            const std::uint8_t* bytes, std::size_t size) = 0;
+    [[nodiscard]] virtual persistence::PersistentKvBackend& lane_storage() = 0;
+    [[nodiscard]] virtual persistence::PersistentKvBackend& number_storage() = 0;
+    [[nodiscard]] virtual persistence::PersistentKvBackend& receive_storage() = 0;
+};
+
+class GroupMemberMessenger final {
+public:
+    static constexpr std::size_t kPairs =
+        persistence::GroupQrPairKeys::kGroups * persistence::GroupQrPairKeys::kPeers;
+    static constexpr std::size_t kLive = 3;      // pair links open at once
+    static constexpr std::size_t kSent = 8;      // sent texts tracked
+    static constexpr std::size_t kInbox = 16;    // received texts kept for the phone
+    static constexpr std::uint64_t kRefreshMs = 2000;
+    static constexpr std::uint64_t kViewMs = 10000;
+    static constexpr std::uint64_t kRetryMs = 15000;
+
+    enum class Status : std::uint8_t { ok, unavailable, refused, missing, uncertain };
+    struct SendResult {
+        Status status{Status::unavailable};
+        std::uint32_t number{0};
+        std::uint8_t recipients{0};  // members with a pair, sent to
+        std::uint8_t no_pair{0};     // other members without a pair yet
+    };
+    struct Delivery {
+        std::uint8_t delivered{0}, total{0}, failed{0}, no_pair{0};
+    };
+    struct Inbound {
+        std::uint32_t serial{0};
+        std::uint64_t group{0};
+        identity::roster::PublicKey sender{};
+        std::uint32_t number{0};
+        bool conflict{false};
+        std::uint8_t missing_before{0};
+        std::uint8_t size{0};
+        std::array<std::uint8_t, delivery::kGroupBodyMaxBytes> text{};
+    };
+    struct Counters {
+        std::uint32_t sent{0}, delivered{0}, failed{0}, received{0}, refused{0}, rosters_sent{0},
+            rosters_received{0}, storage_errors{0};
+    };
+
+    GroupMemberMessenger(GroupMessengerPort& port, radio::RadioTransport& radio);
+    GroupMemberMessenger(const GroupMemberMessenger&) = delete;
+    GroupMemberMessenger& operator=(const GroupMemberMessenger&) = delete;
+
+    // Phone commands (app task).
+    [[nodiscard]] SendResult send_text(std::uint64_t group, const std::uint8_t* text, std::size_t size,
+                                       std::uint64_t now_ms);
+    [[nodiscard]] std::optional<Delivery> delivery(std::uint64_t group, std::uint32_t number) const;
+    // The oldest kept text with a serial above `after`.
+    [[nodiscard]] bool next_inbound(std::uint32_t after, Inbound& out) const;
+
+    // Radio: true when a group pair link took the frame.
+    bool on_receive(const std::uint8_t* frame, std::size_t size, std::uint64_t now_ms);
+    void service(std::uint64_t now_ms);
+    // Drops every link and all memory state (Stop Trust, factory reset, radio loss).
+    void reset();
+    // A roster or a pair key changed: look again on the next poll.
+    void invalidate() {
+        refresh_at_ = 0;
+        views_at_ = 0;
+    }
+    [[nodiscard]] bool has_work() const;
+    [[nodiscard]] const Counters& counters() const { return counters_; }
+
+private:
+    enum class Flight : std::uint8_t { none, text, roster };
+    struct Pair {
+        bool used{false};
+        std::uint64_t group{0};
+        identity::roster::PublicKey peer{};
+        identity::roster::Digest transaction{};
+        bool local_is_admin{false};
+        // Admin side: the roster version fully delivered on this boot.
+        std::uint32_t roster_done{0};
+        std::uint32_t roster_version{0};
+        std::uint16_t roster_offset{0};
+        Flight flight{Flight::none};
+        std::uint32_t flight_id{0}, flight_number{0};
+        std::uint16_t flight_bytes{0};
+        std::uint64_t retry_at{0};
+    };
+    struct Live {
+        Live(GroupMemberMessenger& messenger, std::size_t pair_index, persistence::PersistentKvBackend& kv,
+             const persistence::GroupQrPairLanes::Binding& binding)
+            : owner(messenger), pair(pair_index), lanes(kv, binding) {}
+        GroupMemberMessenger& owner;
+        const std::size_t pair;
+        persistence::GroupQrPairLanes lanes;
+        std::optional<GroupPairChannel> channel;
+        std::uint64_t used_at{0};
+    };
+    struct Sent {
+        bool used{false};
+        std::uint64_t group{0};
+        std::uint32_t number{0};
+        std::uint32_t recipients{0}, delivered{0}, failed{0};  // bit per pair position
+        std::uint8_t no_pair{0};
+        std::uint8_t size{0};
+        std::uint32_t order{0};
+        std::array<std::uint8_t, group_member_wire::kTextPlaintext> plain{};
+    };
+    struct Assembly {  // member side, one per group record
+        std::uint64_t group{0};
+        std::uint32_t version{0};
+        std::uint16_t total{0}, received{0};
+        std::array<std::uint8_t, identity::roster::kMaximumRosterBytes> bytes{};
+    };
+    struct Numbers {
+        std::uint64_t group{0};
+        std::optional<delivery::GroupMessageNumbers> owner;
+    };
+
+    static bool admit(void* context, protocol::v1::View plain);
+    [[nodiscard]] bool admit_plain(std::size_t pair, protocol::v1::View plain);
+    void delivered(std::size_t pair, protocol::v1::View plain);
+    [[nodiscard]] bool provision_history(const Pair& state);
+    void refresh(std::uint64_t now_ms);
+    [[nodiscard]] bool cached_view(std::uint64_t group, GroupMemberView& out);
+    [[nodiscard]] bool group_name(std::uint64_t group, const GroupMemberView& view, identity::roster::GroupName& out);
+    [[nodiscard]] Live* live_for(std::size_t pair, std::uint64_t now_ms, bool evict);
+    void drop_live(std::size_t index);
+    void finish(std::size_t pair, bool acknowledged);
+    void pump(std::size_t pair, std::uint64_t now_ms);
+    [[nodiscard]] bool send_roster_piece(std::size_t pair, Live& live, std::uint64_t now_ms);
+    [[nodiscard]] Sent* sent_for(std::uint64_t group, std::uint32_t number);
+    [[nodiscard]] const Sent* sent_for(std::uint64_t group, std::uint32_t number) const;
+    [[nodiscard]] Sent& claim_sent();
+    [[nodiscard]] Assembly* assembly_for(std::uint64_t group);
+    [[nodiscard]] std::optional<std::uint32_t> next_number(std::uint64_t group, const identity::roster::GroupName&);
+    void push_inbound(std::uint64_t group, const identity::roster::PublicKey& sender, std::uint32_t number,
+                      bool conflict, std::uint32_t missing, const std::uint8_t* text, std::size_t size);
+
+    GroupMessengerPort& port_;
+    radio::RadioTransport& radio_;
+    std::array<Pair, kPairs> pairs_{};
+    std::array<std::optional<Live>, kLive> live_{};
+    std::array<Sent, kSent> sent_{};
+    std::array<Inbound, kInbox> inbox_{};
+    std::array<Assembly, persistence::GroupQrPairKeys::kGroups> assemblies_{};
+    std::array<Numbers, persistence::GroupQrPairKeys::kGroups> numbers_{};
+    struct ViewCache {
+        std::uint64_t group{0};
+        bool held{false};
+        GroupMemberView view{};
+    };
+    std::array<ViewCache, persistence::GroupQrPairKeys::kGroups> views_{};
+    std::array<std::uint8_t, identity::roster::kMaximumRosterBytes> roster_scratch_{};
+    identity::roster::PublicKey local_{};
+    bool have_local_{false};
+    std::uint64_t refresh_at_{0}, views_at_{0}, now_ms_{0};
+    std::uint32_t next_id_{1}, next_serial_{1}, inbox_head_{0};
+    std::uint32_t sent_clock_{0};
+    Counters counters_{};
+};
+
+}  // namespace opentrail::companion

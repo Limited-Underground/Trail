@@ -60,6 +60,10 @@ public:
     // The kept keys of one pair, in the loaded image.
     [[nodiscard]] bool find(std::uint64_t group, const identity::roster::PublicKey& peer, Entry& out) const;
     [[nodiscard]] std::size_t count(std::uint64_t group) const;
+    // F8 member messages: the kept pair at a fixed record and peer position,
+    // in the loaded image. The position names that pair's counter and replay
+    // records (GroupQrPairLanes); a new join with new keys rebinds them.
+    [[nodiscard]] bool at(std::size_t group_slot, std::size_t peer_slot, std::uint64_t& group, Entry& out) const;
     // Stop Trust: every key of that group is overwritten.
     [[nodiscard]] GroupQrPairKeyError wipe_group(std::uint64_t group);
 

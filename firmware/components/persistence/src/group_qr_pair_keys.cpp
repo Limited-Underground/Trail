@@ -198,6 +198,16 @@ std::size_t GroupQrPairKeys::count(std::uint64_t group) const {
     return 0;
 }
 
+bool GroupQrPairKeys::at(std::size_t group_slot, std::size_t peer_slot, std::uint64_t& group, Entry& out) const {
+    if (!loaded_ || group_slot >= kGroups || peer_slot >= kPeers) return false;
+    const auto& g = groups_[group_slot];
+    const auto& slot = g.peers[peer_slot];
+    if (!g.present || g.id == 0 || !slot.used) return false;
+    group = g.id;
+    out = slot.entry;
+    return true;
+}
+
 GroupQrPairKeyError GroupQrPairKeys::wipe_group(std::uint64_t group) {
     if (!loaded_) return Error::storage_failure;
     if (group == 0) return Error::invalid;

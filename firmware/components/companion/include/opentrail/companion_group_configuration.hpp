@@ -25,7 +25,13 @@ enum class GroupConfigurationOperation : std::uint8_t {
     invite = 5, read_invite = 6, join = 7,
     // F8 step 2e: what the board's QR join is doing now, for the app to show.
     join_progress = 8,
+    // 9 is kept for the I-158 group commands.
+    // F8 member messages: send a text to the group, read received texts in
+    // order, and read the delivery of a sent text.
+    send_group_text = 10, read_group_messages = 11, group_delivery = 12,
 };
+inline constexpr std::size_t kConfigurationGroupTextBytes = 80;
+inline constexpr std::size_t kConfigurationSenderAliasBytes = 8;
 // The step a board's QR group join is at. The app tells the person what to do;
 // it never shows the comparison values, which stay on the boards' screens.
 enum class GroupJoinStep : std::uint8_t {
@@ -101,6 +107,52 @@ struct GroupConfigurationLabel {
     }
 };
 
+// Send Group Text: group and text. Read Group Messages: `after`, the last
+// serial the phone has (0 for the oldest kept). Group Delivery: group and
+// number.
+struct GroupConfigurationTextCommand {
+    std::uint64_t group_id{0};
+    std::uint32_t number{0};
+    std::uint32_t after{0};
+    std::uint8_t size{0};
+    std::array<std::uint8_t, kConfigurationGroupTextBytes> bytes{};
+    bool operator==(const GroupConfigurationTextCommand& o) const {
+        return group_id == o.group_id && number == o.number && after == o.after && size == o.size &&
+               bytes == o.bytes;
+    }
+};
+// Send Group Text result: the number given and how many members it goes to.
+// Group Delivery result: the same group and number with the counts so far.
+struct GroupConfigurationDelivery {
+    std::uint64_t group_id{0};
+    std::uint32_t number{0};
+    std::uint8_t total{0};      // members with a pair, sent to
+    std::uint8_t delivered{0};  // acknowledged by their boards
+    std::uint8_t failed{0};     // gave up after the retries
+    std::uint8_t no_pair{0};    // other members with no pair yet
+    bool operator==(const GroupConfigurationDelivery& o) const {
+        return group_id == o.group_id && number == o.number && total == o.total && delivered == o.delivered &&
+               failed == o.failed && no_pair == o.no_pair;
+    }
+};
+// Read Group Messages result: one received text. `boot` changes when the
+// board restarts (serials start again and earlier texts are gone).
+struct GroupConfigurationMessage {
+    std::uint32_t boot{0}, serial{0};
+    std::uint64_t group_id{0};
+    std::array<std::uint8_t, kConfigurationSenderAliasBytes> sender{};  // first 8 bytes of its public key
+    std::uint32_t number{0};
+    bool conflict{false};          // the same number came with other content
+    std::uint8_t missing_before{0};  // numbers from this sender not received before this one
+    std::uint8_t size{0};
+    std::array<std::uint8_t, kConfigurationGroupTextBytes> bytes{};
+    bool operator==(const GroupConfigurationMessage& o) const {
+        return boot == o.boot && serial == o.serial && group_id == o.group_id && sender == o.sender &&
+               number == o.number && conflict == o.conflict && missing_before == o.missing_before &&
+               size == o.size && bytes == o.bytes;
+    }
+};
+
 struct GroupConfigurationCommand {
     GroupConfigurationOperation operation{GroupConfigurationOperation::discover};
     std::uint8_t location_rule{0};
@@ -110,6 +162,8 @@ struct GroupConfigurationCommand {
     // Invite: label shown to the joiner. Read Invite and Join: page.
     GroupConfigurationLabel label{};
     GroupConfigurationInvitePage invite{};
+    // Member message operations only.
+    GroupConfigurationTextCommand text{};
 };
 
 struct GroupConfigurationResult {
@@ -122,6 +176,10 @@ struct GroupConfigurationResult {
     GroupConfigurationInvitePage invite{};
     // Join Progress only.
     GroupJoinProgress progress{};
+    // Send Group Text and Group Delivery.
+    GroupConfigurationDelivery delivery{};
+    // Read Group Messages.
+    GroupConfigurationMessage message{};
 };
 
 [[nodiscard]] ConfigurationEncodeResult encode_group_configuration_command(
