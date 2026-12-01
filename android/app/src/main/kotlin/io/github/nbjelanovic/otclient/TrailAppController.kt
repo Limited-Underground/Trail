@@ -39,6 +39,8 @@ sealed interface TrailAppUiState {
         val textMessages: V1TextState = V1TextState(),
         val serviceFailure: ConnectedDeviceServiceStartFailure? = null,
         val groupRoster: V1BoardGroupState = V1BoardGroupState(),
+        /** Task 5: the group conversation the service keeps while the app runs. */
+        val groupChat: V1GroupChatState = V1GroupChatState(),
         /** The saved board will be tried again by itself; presentation only, grants nothing. */
         val savedBoardRetryPending: Boolean = false,
     ) : TrailAppUiState
@@ -329,6 +331,10 @@ class TrailAppController(
     override fun submitBoardGroupAction(action: V1BoardGroupAction): Boolean {
         requireOwnerThread()
         return mode == TrailConnectionMode.BLUETOOTH_DEVICE && canMutate() && bluetoothRuntime.submitBoardGroupAction(action)
+    }
+    override fun submitGroupText(groupId: ULong, text: String): Boolean {
+        requireOwnerThread()
+        return mode == TrailConnectionMode.BLUETOOTH_DEVICE && canMutate() && bluetoothRuntime.submitGroupText(groupId, text)
     }
     override fun groupLocationAuthority(group: V1BoardGroupSummary): V1GroupLocationAuthority? {
         requireOwnerThread()
@@ -653,6 +659,7 @@ class TrailAppController(
                 factoryResetConfirmationVisible = factoryResetConfirmation != null,
                 groupConfirmation = groupConfirmationCoordinator?.state ?: V1GroupConfirmationState.Unsupported,
                 groupRoster = bluetoothRuntime.boardGroupState(),
+                groupChat = bluetoothRuntime.groupChatState(),
                 savedBoardRetryPending = bluetoothRuntime.savedBoardRetryPending,
             ),
         )

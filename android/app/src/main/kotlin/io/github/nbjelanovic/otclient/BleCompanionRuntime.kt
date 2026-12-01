@@ -69,6 +69,7 @@ internal val SAVED_BOARD_RETRY_DELAYS_MILLIS = longArrayOf(5_000L, 10_000L, 20_0
 internal const val INITIAL_GATT_PROFILE_TIMEOUT_MILLIS = 45_000L
 internal const val NEGOTIATION_STEP_TIMEOUT_MILLIS = 15_000L
 internal const val ACTION_RESULT_TIMEOUT_MILLIS = 10_000L
+internal const val GROUP_CHAT_POLL_MILLIS = 5_000L
 private const val F7_TEXT_DELIVERY_TIMEOUT_MILLIS = 30_000L
 private const val CARRIER_DOMAIN_OFFSET = 22
 private val QUICK_STATUS_CARRIER_DOMAIN = byteArrayOf('Q'.code.toByte(), 'S'.code.toByte())
@@ -527,6 +528,14 @@ class BleCompanionRuntime(
     private var displayTimeChanges: BleReconnectLease? = null
     private var automaticNameReadPending = false
     private var automaticTimeSyncPending = false
+    // Task 5: the group conversation outlives each connection; the board has no push, so the phone asks.
+    private val groupChatStore = V1GroupChatStore()
+    private var onGroupChatReceived: (V1GroupChatMessage) -> Unit = {}
+    // Off until the connected-device service turns it on: the automatic group read and polling use the lane.
+    private var groupChatEnabled = false
+    private var groupChatTimer: BleReconnectLease? = null
+    private var groupChatDue = false
+    private var automaticGroupReadPending = false
     private var pumpingAutomaticConfiguration = false
     private var normalProfileConfirmedAfterPromotion = false
     private var activeSessionNonce = 0L
@@ -544,6 +553,46 @@ class BleCompanionRuntime(
     private var outboxBinding: io.github.nbjelanovic.otprotocol.CompanionAuthorityResponse? = null
     private var outboxTimer: BleReconnectLease? = null
     private var outboxAttemptId: Long? = null
+
+    /**
+     * Turns the group chat on for the connections that follow: the board's groups are read once after
+     * each connection and its group texts are asked for. [onReceived] hears each newly received text once.
+     */
+    internal fun attachGroupChat(onReceived: (V1GroupChatMessage) -> Unit = {}) {
+        requireOwnerThread()
+        check(state == BleRuntimeState.Inactive)
+        groupChatEnabled = true
+        onGroupChatReceived = onReceived
+    }
+
+    fun submitGroupText(groupId: ULong, text: String): Boolean {
+        requireOwnerThread()
+        return configurationOperation { it.sendGroupText(groupId, text) }
+    }
+
+    internal fun groupChatState(): V1GroupChatState {
+        requireOwnerThread()
+        val session = configurationSession
+        return if (state is BleRuntimeState.Ready && session != null) session.groupChatState()
+        else V1GroupChatState(groupChatStore.available, groupChatStore.messages)
+    }
+
+    /** Asks the board for group texts every few seconds while it holds a group. */
+    private fun scheduleGroupChat() {
+        if (!groupChatEnabled || groupChatTimer != null || closed || state !is BleRuntimeState.Ready) return
+        val session = configurationSession ?: return
+        if (!session.groupChatPollable && !automaticGroupReadPending) return
+        val callbackGeneration = generation
+        groupChatTimer = scheduler.schedule(GROUP_CHAT_POLL_MILLIS) {
+            requireOwnerThread()
+            groupChatTimer = null
+            if (accepts(callbackGeneration) && configurationSession === session && state is BleRuntimeState.Ready) {
+                groupChatDue = true
+                pumpAutomaticConfiguration()
+                scheduleGroupChat()
+            }
+        }
+    }
 
     /** [onReceived] hears each newly saved received text or status once (task 3 notifications). */
     internal fun attachTextOutbox(storage: V1TextOutboxStorage, onReceived: (V1ReceivedTextEntry) -> Unit = {}) {
@@ -2348,7 +2397,11 @@ class BleCompanionRuntime(
         if(pumpingAutomaticConfiguration || deliveringObserver || state !is BleRuntimeState.Ready ||
             pendingAction!=null || pendingStatusRefresh!=null || groupConfirmationSession?.busy==true) return
         val session=configurationSession ?: return
-        if (session.busy || (!session.hasLocationCleanup && !automaticNameReadPending && !automaticTimeSyncPending)) return
+        if (session.busy || (!session.hasLocationCleanup && !automaticNameReadPending && !automaticTimeSyncPending &&
+                !automaticGroupReadPending && !groupChatDue && !session.groupMessagesWaiting)) {
+            scheduleGroupChat()
+            return
+        }
         pumpingAutomaticConfiguration=true
         try {
             while(configurationSession===session && state is BleRuntimeState.Ready && pendingAction==null &&
@@ -2357,12 +2410,19 @@ class BleCompanionRuntime(
                     session.flushLocationCleanup() -> Unit
                     automaticNameReadPending -> { automaticNameReadPending=false;session.readName() }
                     automaticTimeSyncPending -> { automaticTimeSyncPending=false;session.synchronizeTime() }
+                    // Task 5: read the board's groups once per connection so the group chat can show.
+                    automaticGroupReadPending -> {
+                        automaticGroupReadPending=false
+                        session.submitBoardGroupAction(V1BoardGroupAction.Refresh)
+                    }
+                    groupChatDue || session.groupMessagesWaiting -> { groupChatDue=false;session.pollGroupMessages() }
                     else -> break
                 }
                 // Consume before sending, including an uncertain write: no automatic retry loop.
             }
             armConfigurationTimeout()
         } finally { pumpingAutomaticConfiguration=false }
+        scheduleGroupChat()
     }
     private fun configurationOperation(operation: (BleConfigurationSession)->Boolean): Boolean {
         if(deliveringObserver || state !is BleRuntimeState.Ready || pendingAction!=null ||
@@ -2401,6 +2461,8 @@ class BleCompanionRuntime(
                     } else sent
                 }
             },
+            groupChat = groupChatStore.takeIf { groupChatEnabled },
+            onGroupReceived = { message -> onGroupChatReceived(message) },
             sendImmediateLocation = { bytes ->
                 info.minorVersion == CompanionPublicProfileCodec.PROFILE &&
                     gattLease?.writeImmediateCommandWithResponse(bytes) == true
@@ -2414,6 +2476,8 @@ class BleCompanionRuntime(
         val session=checkNotNull(configurationSession)
         automaticNameReadPending=true
         automaticTimeSyncPending=true
+        automaticGroupReadPending=groupChatEnabled && info.minorVersion==CompanionPublicProfileCodec.PROFILE
+        groupChatStore.available=null
         publish(BleRuntimeState.Ready(ready.session.copy(configuration=session.state)))
         if(!accepts(callbackGeneration) || configurationSession!==session || state !is BleRuntimeState.Ready) return
         val watcher=facade.watchDisplayTimeChanges {
@@ -3834,6 +3898,10 @@ class BleCompanionRuntime(
         displayTimeChanges=null
         automaticNameReadPending=false
         automaticTimeSyncPending=false
+        automaticGroupReadPending=false
+        groupChatDue=false
+        groupChatTimer?.close()
+        groupChatTimer=null
         configurationSession?.close()
         configurationSession = null
         configurationTimeout?.close()

@@ -92,6 +92,8 @@ class ConnectedDeviceSessionOwner(
     override fun writeRadioRegion(selectionId: Int): Boolean = !closed && controller.writeRadioRegion(selectionId)
     override fun submitBoardGroupAction(action: V1BoardGroupAction): Boolean =
         !closed && controller.submitBoardGroupAction(action)
+    override fun submitGroupText(groupId: ULong, text: String): Boolean =
+        !closed && controller.submitGroupText(groupId, text)
     override fun groupLocationAuthority(group: V1BoardGroupSummary): V1GroupLocationAuthority? =
         if (closed) null else controller.groupLocationAuthority(group)
     override fun readPublicProfile(): Boolean = !closed && controller.readPublicProfile()

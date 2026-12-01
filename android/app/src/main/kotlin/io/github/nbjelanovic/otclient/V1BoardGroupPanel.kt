@@ -63,6 +63,8 @@ internal fun V1BoardGroupPanel(
     locationAuthority: ((V1BoardGroupSummary) -> V1GroupLocationAuthority?)? = null,
     /** Where group members are, from the device (task 4, D-221 Q-6b). */
     locations: GroupLocationSnapshot? = null,
+    /** Task 5: opens the group's chat in Messages; null while the device can't send group messages. */
+    onOpenChat: ((V1BoardGroupSummary) -> Unit)? = null,
     confirmationContent: @Composable () -> Unit = {},
 ) {
     val canRead = connected && !state.busy
@@ -221,6 +223,7 @@ internal fun V1BoardGroupPanel(
                 canChange = canChange,
                 onInvite = { send(V1BoardGroupAction.Invite(group, nameOf(group))) },
                 onRemove = { removing = group },
+                onOpenChat = onOpenChat?.let { open -> { open(group) } },
             ) {
                 if (!group.distrusted && group.locationRule in 1..2) {
                     if (selected != null && selected.group === group) {
@@ -294,7 +297,7 @@ internal fun V1BoardGroupPanel(
                 enabled = canChange,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Text("Location sharing")
+            Text("New group's location rule")
             Column(Modifier.selectableGroup()) {
                 V1BoardGroupLocation.entries.forEach { option ->
                     Row(
@@ -428,6 +431,7 @@ private fun V1BoardGroupRoster(
     canChange: Boolean,
     onInvite: () -> Unit,
     onRemove: () -> Unit,
+    onOpenChat: (() -> Unit)?,
     locationContent: @Composable () -> Unit,
 ) {
     val location = V1BoardGroupLocation.entries.firstOrNull { it.wireValue == group.locationRule }?.label ?: "Unknown"
@@ -438,7 +442,9 @@ private fun V1BoardGroupRoster(
                 Text("Removed from this device.")
                 return@Column
             }
-            Text("Location sharing: $location")
+            // I-151: the group's rule, the new-group choice and this device's status are labelled apart.
+            Text("Group rule: location sharing ${location.lowercase()}")
+            if (onOpenChat != null) Button(onClick = onOpenChat) { Text("Open group chat") }
             Text("Members (${group.members.size} of $MAX_GROUP_MEMBERS)", style = MaterialTheme.typography.titleSmall)
             group.members.forEach { member -> Text(groupMemberLine(member, administrator)) }
             // Only the administrator's device can invite; a member's phone hides the button.

@@ -4,6 +4,39 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-01
 
+### OT-0356 Group chat in Messages (I-144 task 5, F8 member messages)
+
+Task 5 of the approved MeshTrail V1 app description (`Portfolio/requirements/MESHTRAIL-V1-APP.md`,
+Appendix D; D-221 Q-1, Q-3, Q-8), on the F8 board commands from PR #340 (OTGC 10 Send Group Text,
+11 Read Group Messages, 12 Group Delivery). Also I-151.
+
+- The phone asks, the board doesn't push: once the device reports a group, the app asks every
+  5 seconds for the next received text (Read Group Messages after the last serial it has) and, while
+  a sent text is under 90 seconds old and not settled, for its delivery counts. A changed boot token
+  means the board restarted: the app reads its kept texts from the start of that boot. The app reads
+  the device's groups once after each connection so the conversation can show.
+- Messages lists one conversation per group the device holds (when its software has group
+  messages; an ordinary build answers "unavailable" and nothing shows), with the last message, time
+  and unread count. The conversation shows each text with the sender as the Group tab names
+  members ("Administrator", "Member 2"), the time, and for sent texts the delivery the board reports
+  ("Delivered to all 2", "Delivered to 1 of 2, still sending", "Not delivered", "1 member has no pair
+  yet"). A line at the top says who texts reach today: the administrator reaches each joined member,
+  a member reaches the administrator only (member-to-member pairs don't exist yet).
+- Sending: the box (80 bytes, counter "n/80") and Send, and the quick-message chips, which go to the
+  group as text. A send is never repeated by itself; if the board doesn't answer, the conversation
+  says so. "Not sent" notices for a board without the member list yet (a joiner before the roster
+  arrives) or a refused text.
+- A received "Need assistance" in a group shows the red banner on every tab and opens that group's
+  conversation; group texts count for the unread dot; each new group text posts one notification
+  titled with the group name ("Member 2: …", text off the lock screen), tapping it opens that group.
+- The Group tab has **Open group chat** on each group card when the device has group messages.
+- Group texts are kept in the phone's memory while the app runs (across reconnects), not in a
+  file: an app restart starts the conversation again with what the board still keeps (its last 16
+  received texts).
+- I-151: the three "Location sharing" lines are labelled apart: "Group rule: location sharing
+  preferred" on a group card, "New group's location rule" above the Create choices, and "This
+  device: not sharing its location" in the Device status.
+
 ### OT-0355 Direct conversations: pairing on the board radio (F9)
 
 V1 requirement 5; checklist F9, A6; issue #100. D-230 (a chat starts with a code one phone shows and

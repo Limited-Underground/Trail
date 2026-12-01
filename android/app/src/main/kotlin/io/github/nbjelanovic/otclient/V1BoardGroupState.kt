@@ -37,7 +37,12 @@ data class V1BoardGroupSummary(
     override fun toString() = "V1BoardGroupSummary(slot=$slot, version=$version, distrusted=$distrusted)"
 }
 
-data class V1BoardGroupMember(val alias: String, val administrator: Boolean) {
+data class V1BoardGroupMember(
+    val alias: String,
+    val administrator: Boolean,
+    /** Hex of the first 8 bytes of the member's key: how group texts name their sender (task 5). */
+    val senderTag: String = "",
+) {
     override fun toString() = "V1BoardGroupMember(administrator=$administrator)"
 }
 

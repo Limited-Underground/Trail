@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -90,7 +91,13 @@ internal fun V1MessagesScreen(
     onSeen: (Long) -> Unit = {},
     /** Rises each time a notification or the Need assistance banner asks to open the conversation. */
     openRequest: Int = 0,
+    /** Which conversation [openRequest] opens ([V1ConversationKey.key]). */
+    openTarget: String = V1ConversationKey.Paired.key,
     nowMillis: () -> Long = System::currentTimeMillis,
+    /** Task 5: the group conversations, the groups read from the device, and sending to a group. */
+    groupChat: V1GroupChatState = V1GroupChatState(),
+    groups: V1BoardGroupState = V1BoardGroupState(),
+    onSubmitGroupText: (ULong, String) -> Boolean = { _, _ -> false },
 ) {
     var page by rememberSaveable {
         mutableStateOf(when {
@@ -99,13 +106,33 @@ internal fun V1MessagesScreen(
             else -> V1MessagesPage.LIST
         })
     }
+    var selected by rememberSaveable { mutableStateOf(V1ConversationKey.Paired.key) }
     var handledOpenRequest by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(openRequest) {
         if (openRequest > handledOpenRequest) {
             handledOpenRequest = openRequest
+            selected = openTarget
             page = V1MessagesPage.CONVERSATION
         }
     }
+    // Task 5: one conversation per group the device holds (when its software has group messages),
+    // and per group that already has messages.
+    val names = rememberV1GroupNames()
+    val groupSeen by V1GroupChatReadMarks.seen.collectAsState()
+    val groupEntries = remember(groups, groupChat, names) {
+        val active = groups.groups.filter { !it.distrusted }
+        val ids = (if (groupChat.available == true) active.map { it.groupId } else emptyList()) +
+            groupChat.messages.map { it.groupId }
+        ids.distinct().map { id ->
+            V1GroupConversationEntry(id, names.name(id) ?: V1GroupNameRules.FALLBACK, active.firstOrNull { it.groupId == id },
+                names.administrator(id))
+        }
+    }
+    val selectedGroup = (V1ConversationKey.parse(selected) as? V1ConversationKey.Group)?.let { key ->
+        groupEntries.firstOrNull { it.groupId == key.groupId }
+    }
+    // D-219: a group draft survives a rotation in memory; group IDs stay out of the saved state.
+    var groupDrafts by rememberAcrossRotation { emptyMap<ULong, String>() }
     val hasConversation = textMessages.recipient != null || quickStatus.recipient != null ||
         textMessages.history.isNotEmpty() || textMessages.queued.isNotEmpty() || textMessages.received != null
     androidx.activity.compose.BackHandler(enabled = page != V1MessagesPage.LIST) {
@@ -178,9 +205,28 @@ internal fun V1MessagesScreen(
             editable = loadedTemplates != null,
             saveFailed = saveFailed,
             persist = ::persist,
-            onDone = { page = if (hasConversation) V1MessagesPage.CONVERSATION else V1MessagesPage.LIST },
+            onDone = {
+                page = if (hasConversation || selectedGroup != null) V1MessagesPage.CONVERSATION else V1MessagesPage.LIST
+            },
         )
-        V1MessagesPage.CONVERSATION -> V1ConversationScreen(
+        V1MessagesPage.CONVERSATION -> if (selectedGroup != null) V1GroupConversationScreen(
+            entry = selectedGroup,
+            chat = groupChat,
+            onBack = { page = V1MessagesPage.LIST },
+            nowMillis = nowMillis,
+            choices = (V1QuickMessages.builtIn + CompanionQuickStatus.entries.map(V1QuickStatusComposer::label) +
+                templates).distinct(),
+            templatesReadable = loadedTemplates != null,
+            onCustomize = { page = V1MessagesPage.CUSTOMIZE },
+            draft = groupDrafts[selectedGroup.groupId].orEmpty(),
+            onDraftChange = { value ->
+                if (value.length <= V1_NAVIGATION_DRAFT_MAX_CHARS) {
+                    groupDrafts = if (value.isEmpty()) groupDrafts - selectedGroup.groupId
+                        else groupDrafts + (selectedGroup.groupId to value)
+                }
+            },
+            onSend = { value -> onSubmitGroupText(selectedGroup.groupId, value) },
+        ) else V1ConversationScreen(
             onBack = { page = V1MessagesPage.LIST },
             quickStatus = quickStatus,
             textMessages = textMessages,
@@ -206,8 +252,12 @@ internal fun V1MessagesScreen(
             textMessages = textMessages,
             seenThrough = seenThrough,
             nowMillis = nowMillis,
-            onOpen = { page = V1MessagesPage.CONVERSATION },
+            onOpen = { selected = V1ConversationKey.Paired.key; page = V1MessagesPage.CONVERSATION },
             onNearby = { page = V1MessagesPage.NEARBY },
+            groupEntries = groupEntries,
+            groupChat = groupChat,
+            groupSeen = groupSeen,
+            onOpenGroup = { entry -> selected = entry.key.key; page = V1MessagesPage.CONVERSATION },
         )
     }
 }
@@ -222,6 +272,10 @@ private fun V1ConversationList(
     nowMillis: () -> Long,
     onOpen: () -> Unit,
     onNearby: () -> Unit,
+    groupEntries: List<V1GroupConversationEntry> = emptyList(),
+    groupChat: V1GroupChatState = V1GroupChatState(),
+    groupSeen: Map<ULong, Long> = emptyMap(),
+    onOpenGroup: (V1GroupConversationEntry) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -255,13 +309,16 @@ private fun V1ConversationList(
                         color = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        } else {
+        } else if (groupEntries.isEmpty()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("No conversations yet", style = MaterialTheme.typography.titleLarge)
                     Text(V1_NO_CONVERSATIONS_TEXT)
                 }
             }
+        }
+        groupEntries.forEach { entry ->
+            V1GroupConversationCard(entry, groupChat.conversation(entry.groupId), groupSeen, nowMillis) { onOpenGroup(entry) }
         }
         OutlinedButton(onClick = onNearby, modifier = Modifier.heightIn(min = 48.dp)) { Text("Nearby people") }
     }
