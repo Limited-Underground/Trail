@@ -83,10 +83,24 @@ void fields() {
     check(back.decoded() && back.value.text.slot == 3 && back.value.text.message_id == 0x0a0b0c0dU &&
           back.value.text.generation == 0x0807060504030201ULL, "send fields");
 
-    // Commands the board alone emits are never accepted from the app.
+    // The phone's polls carry no text; a received poll with text is refused.
     DirectConfigurationCommand event{DirectConfigurationOperation::received};
     event.text = send.text;
-    check(!encode_direct_configuration_command(event, out.data(), out.size()).encoded(), "received command refused");
+    check(!encode_direct_configuration_command(event, out.data(), out.size()).encoded(), "received with text refused");
+    DirectConfigurationCommand poll{DirectConfigurationOperation::delivery};
+    poll.text.slot = 3;
+    poll.text.generation = 0x0807060504030201ULL;
+    poll.text.message_id = 7;
+    const auto polled = encode_direct_configuration_command(poll, out.data(), out.size());
+    check(polled.encoded() && polled.encoded_bytes == 24, "delivery poll size");
+    const auto poll_back = decode_direct_configuration_command(out.data(), polled.encoded_bytes);
+    check(poll_back.decoded() && poll_back.value.text.message_id == 7 && poll_back.value.text.size == 0,
+          "delivery poll fields");
+    poll.text.message_id = 0;
+    check(!encode_direct_configuration_command(poll, out.data(), out.size()).encoded(), "delivery poll id 0 refused");
+    DirectConfigurationResult nothing{DirectConfigurationOperation::received, DirectConfigurationStatus::busy};
+    const auto none = encode_direct_configuration_result(nothing, out.data(), out.size());
+    check(none.encoded() && none.encoded_bytes == 8, "received busy is a header");
 
     // Unblock carries the peer only.
     DirectConfigurationCommand unblock{DirectConfigurationOperation::unblock};

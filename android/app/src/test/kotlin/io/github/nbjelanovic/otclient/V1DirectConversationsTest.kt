@@ -142,6 +142,35 @@ class V1DirectConversationsTest {
     }
 
     @Test
+    fun pollsFollowTheBoardCursorAndTheSendOutcome() {
+        val model = V1DirectConversations()
+        assertNull(model.pollReceived(alice))
+        model.onResult(read(0, CompanionDirectState.READY, alice, 8uL))
+        assertEquals(CompanionDirectCommand.PollReceived(0, 8uL, 0u), model.pollReceived(alice))
+        model.onResult(CompanionDirectResult.Received(CompanionDirectText(0, 8uL, 1u, "one")))
+        assertEquals(CompanionDirectCommand.PollReceived(0, 8uL, 1u), model.pollReceived(alice))
+        // A repeat of the same serial is not shown twice.
+        model.onResult(CompanionDirectResult.Received(CompanionDirectText(0, 8uL, 1u, "one")))
+        assertEquals(listOf("one"), model.messages(alice).map { it.text })
+        model.onResult(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
+        assertNull(model.pollDelivery(alice))
+        val first = model.send(alice, "out") as CompanionDirectCommand.Send
+        model.onResult(plain(CompanionDirectOperation.SEND))
+        assertEquals(CompanionDirectDelivery.QUEUED, model.messages(alice).last().delivery)
+        assertEquals(CompanionDirectCommand.PollDelivery(0, 8uL, first.text.messageId), model.pollDelivery(alice))
+        model.onResult(CompanionDirectResult.Delivery(0, 8uL, first.text.messageId, CompanionDirectDelivery.DELIVERED))
+        assertNull(model.pollDelivery(alice))
+        model.send(alice, "refused")
+        model.onResult(plain(CompanionDirectOperation.SEND, CompanionDirectStatus.BUSY))
+        assertEquals(CompanionDirectDelivery.FAILED, model.messages(alice).last().delivery)
+        // A new traffic generation starts the cursor again.
+        model.onResult(read(0, CompanionDirectState.READY, alice, 9uL))
+        assertEquals(CompanionDirectCommand.PollReceived(0, 9uL, 0u), model.pollReceived(alice))
+        model.onResult(read(0, CompanionDirectState.ACCEPTED, alice))
+        assertNull(model.pollReceived(alice))
+    }
+
+    @Test
     fun disconnectForgetsBoardStateAndOpenInvites() {
         val model = V1DirectConversations()
         model.onResult(read(0, CompanionDirectState.READY, alice, 8uL))

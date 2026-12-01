@@ -3,6 +3,7 @@
 #include <cstring>
 #include <optional>
 
+#include "board_direct_runtime.hpp"
 #include "board_messaging_runtime.hpp"
 #include "board_pairing_runtime.hpp"
 #include "companion_group_runtime.hpp"
@@ -114,6 +115,8 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
         NoiseStart start{binding, side, peer, ephemeral, scope};
         if (owner.messaging_ && owner.messaging_->owns_enrollment_identity())
             return owner.messaging_->use_group_join_static(&begin_with_static, &start);
+        // F9: a live direct chat holds it; use that live copy (one owner).
+        if (auto* direct = ::opentrail::target::heltec_v4_bench::direct_identity_holder()) return direct->use_group_join_static(&begin_with_static, &start);
         return targets::heltec_v4_bench::use_retained_group_join_static(&begin_with_static, &start);
     }
 
@@ -123,6 +126,8 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
         if (!runtime.identity_free()) return false;
         if (runtime.messaging_ && runtime.messaging_->owns_enrollment_identity())
             return runtime.messaging_->read_group_roster_key(key);
+        // F9: a live direct chat holds it; use that live copy (one owner).
+        if (auto* direct = ::opentrail::target::heltec_v4_bench::direct_identity_holder()) return direct->read_group_roster_key(key);
         return targets::heltec_v4_bench::read_retained_group_roster_key(key);
     }
     static bool sign_frame(void* context, const std::uint8_t* bytes, std::size_t size, roster::Signature& out) {
@@ -130,6 +135,8 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
         if (!runtime.identity_free()) return false;
         if (runtime.messaging_ && runtime.messaging_->owns_enrollment_identity())
             return runtime.messaging_->sign_qr_join_frame(bytes, size, out);
+        // F9: a live direct chat holds it; use that live copy (one owner).
+        if (auto* direct = ::opentrail::target::heltec_v4_bench::direct_identity_holder()) return direct->sign_qr_join_frame(bytes, size, out);
         return targets::heltec_v4_bench::sign_retained_qr_join_frame(bytes, size, out);
     }
 

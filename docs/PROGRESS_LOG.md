@@ -4,6 +4,43 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-01
 
+### OT-0357 Direct conversations: text on the board radio (F9)
+
+V1 requirement 5; checklist F9, A6; issue #100. D-059 part 2 (direct pairs renew their keys by
+themselves after a restart), D-230, D-232 (Link Test boards without a "Pair two boards" pair).
+
+- New `DirectConversationRadio` (companion component, host-tested): one accepted conversation on
+  the radio at a time. It opens that conversation's F5 rekey over the conversation's own D-163
+  scope, renews the keys by itself after Finish and after every restart, activates the traffic
+  generation in the consent owner and runs one `DirectTextSession` on the fresh lease. Trust stays
+  where it was: the rekey verifies the scope's D-112 record and every frame, the consent owner
+  alone grants traffic, the text session checks both again for every frame.
+- Pacing as the retained-pair messaging owner: a START twice 1 s apart, then every 4-5 s while the
+  attempt lasts; a new attempt every 65 s; after two unanswered attempts another accepted
+  conversation gets the radio. A peer's START for another conversation switches over only while
+  the current one is idle, at most every 5 s, and only to the conversation whose own verified
+  rekey scope matches the frame.
+- Packet lanes: in the shared pairing storage, owned by the conversation scope, claimed and
+  retired through the consent owner (activate, end, block). A new read-only check,
+  `packet_owner_absent`, lets a conversation seed its first key only when no packet record names
+  it (the whole-board check would refuse the second conversation).
+- Phone (OTDC): Send now queues one text on the live conversation (busy while one is in flight;
+  stale for an old generation). Ops 12 and 13 become the phone's polls, as F8's group chat: Received
+  returns the first text after the phone's cursor (the board's receive serial; busy when nothing is
+  new), Delivery returns the phase of one sent message (queued, delivered, failed). The board keeps
+  up to 8 texts until the phone has them; when full, further DATA is refused and the sender's
+  delivery fails. Codec, shared vectors and the app model (`V1DirectConversations`) updated.
+- Radio loop (Link Test only): receive order join, group messages, direct chats, then F5 or
+  pairing; direct frames one at a time into an empty queue, never during first pairing or a QR
+  join, after group messages, and only while the exact queued copy is still current at launch.
+- Board identity: a live chat's rekey holds it; group signing goes through that live copy (as it
+  does through the retained-pair messaging owner), and any pairing attempt first stops the chat.
+- Host: a new group pairs board A over a real direct scope and native packet storage with board B,
+  then without any further step: keys renewed by themselves, text both ways with delivery,
+  cursor polls, B restarts and both renew again into a new generation, the peer goes away and the
+  send ends failed, End stops the chat and frees the identity and the lanes.
+- Bench still needs app task 6 ("Start a chat" / "Enter code" and the chat screen).
+
 ### OT-0266b MeshTrail Repeater: relay over protected frames (host candidate)
 
 Issue #281. No hardware, nothing transmits; the P1-Pro image is unchanged and still refuses.

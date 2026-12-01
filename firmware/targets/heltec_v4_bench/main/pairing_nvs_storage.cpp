@@ -590,6 +590,16 @@ bool PairingNvsStorage::f5_packet_footprint_absent() {
     return true;
 }
 
+bool PairingNvsStorage::packet_owner_absent(const PacketOwner& owner) {
+    Guard guard;
+    if (!good_ || g_media_uncertain || owner == PacketOwner{}) return false;
+    for (unsigned slot = 1; slot <= kCapacity; ++slot) {
+        const auto& record = packet_records_[slot - 1];
+        if (record.state != PacketState::absent && record.owner == owner) return false;
+    }
+    return true;
+}
+
 PairingNvsStorage::Bytes PairingNvsStorage::encode_packet_record(unsigned slot, const PacketRecord& record) {
     Bytes bytes{};
     std::memcpy(bytes.data(), "OTP1", 4);

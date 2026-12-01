@@ -1,29 +1,42 @@
 #pragma once
 
 // F9: conversations outside a group on the board (requirement 5; D-230 code
-// invite; D-232). Link Test builds only: the pairing frames go over the radio
-// only there, like the QR group join (D-170 b, until I-079 is settled).
+// invite; D-232; D-059 part 2). Link Test builds only: direct frames go over
+// the radio only there, like the QR group join (D-170 b, until I-079 is settled).
 //
 // One app-task owner of the direct catalog and its eight storage scopes, the
-// consent owner and the protected app's OTDC commands. The pairing of a
-// conversation runs in BoardPairingRuntime's direct mode, and only on a board
-// with no retained board pair: while the retained-pair messaging owner holds
-// the radio and the board identity, a new chat is refused (D-232).
-// Protected text and rekeys of a ready conversation are a later step: until
-// then a conversation reaches Accepted, never Ready, and Send is unavailable.
+// consent owner, the protected app's OTDC commands and the chats' radio side.
+// The pairing of a conversation runs in BoardPairingRuntime's direct mode, and
+// only on a board with no retained board pair: while the retained-pair
+// messaging owner holds the radio and the board identity, a new chat is refused
+// and no chat uses the radio (D-232).
+//
+// Text runs in DirectConversationRadio: one accepted conversation on the radio
+// at a time, its keys renewed automatically, its packet lanes in the shared
+// pairing storage under the conversation's own scope.
 
 #include "opentrail/companion_configuration_dispatcher.hpp"
+#include "opentrail/direct_conversation_radio.hpp"
 
 namespace opentrail::target::heltec_v4_bench {
 
 class BoardPairingRuntime;
 class BoardMessagingRuntime;
+class HeltecV4Lora;
 
-// App task, once, before Bluetooth starts: the two radio owners.
-void attach_direct_runtime(BoardPairingRuntime& pairing, BoardMessagingRuntime& messaging);
+// App task, once, before Bluetooth starts: the two radio owners and the radio.
+void attach_direct_runtime(BoardPairingRuntime& pairing, BoardMessagingRuntime& messaging, HeltecV4Lora& radio,
+                           security::SecureRandomSource& random);
 
 // Constructed with the real GATT authority source. Construction performs no I/O.
 companion::ConfigurationDirectBackend& companion_direct_backend(
     companion::DeviceNameAuthoritySource& authority);
+
+// The chats' radio side, for the app task's radio loop. Valid after attach.
+companion::DirectConversationRadio& direct_radio();
+
+// The live chat's rekey while it holds the board identity, or null. The group
+// signers go through it, as they go through the retained-pair messaging owner.
+security_evaluation::F5RekeySession* direct_identity_holder();
 
 }  // namespace opentrail::target::heltec_v4_bench

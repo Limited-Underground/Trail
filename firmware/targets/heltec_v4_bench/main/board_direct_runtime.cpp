@@ -6,7 +6,11 @@
 #include "board_pairing_runtime.hpp"
 #include "companion_nimble_gatt.hpp"
 #include "direct_nvs_storage.hpp"
+#include "enrollment_identity_nvs_storage.hpp"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "heltec_enrollment_identity_owner.hpp"
+#include "heltec_v4_lora.hpp"
 #include "opentrail/companion_direct_owner.hpp"
 #include "opentrail/direct_conversation_owner.hpp"
 
@@ -20,6 +24,8 @@ using companion::DeviceNamePhase;
 using companion::DirectBinding;
 using companion::DirectIdentity;
 using companion::SelectedEnrollmentRequest;
+using Store = PairingNvsStorage::Store;
+using Namespace = security_evaluation::EvaluationNamespace;
 
 bool same_request(const SelectedEnrollmentRequest& a, const SelectedEnrollmentRequest& b) {
     return a.authority == b.authority && a.connection_handle == b.connection_handle &&
@@ -28,21 +34,73 @@ bool same_request(const SelectedEnrollmentRequest& a, const SelectedEnrollmentRe
            a.pairing_code == b.pairing_code;
 }
 
-// The board side of the consent owner's ports, over the pairing runtime's
-// direct mode and the D-163 direct storage. App task only.
+// The scope's live (generation 0) records of one evaluation namespace, read only.
+class LiveView final : public persistence::PersistentStorage {
+public:
+    LiveView(security_evaluation::EvaluationGenerationBackend& scope, Namespace space)
+        : scope_(scope), space_(space) {}
+    persistence::StorageReadResult read_slot(persistence::StorageDomain d, std::size_t s,
+                                             persistence::MutableStorageByteView out) override {
+        return scope_.read(0, space_, d, s, out);
+    }
+    persistence::StorageError erase_slot(persistence::StorageDomain, std::size_t) override { return denied; }
+    persistence::StorageError write_slot(persistence::StorageDomain, std::size_t, std::size_t,
+                                         persistence::StorageByteView) override { return denied; }
+    persistence::StorageError sync_slot(persistence::StorageDomain, std::size_t) override { return denied; }
+
+private:
+    static constexpr auto denied = persistence::StorageError::invalid_argument;
+    security_evaluation::EvaluationGenerationBackend& scope_;
+    Namespace space_;
+};
+
+// The radio and the random source, attached later than the companion runtime
+// constructs the backend. Offline and empty until attached.
+class RadioProxy final : public radio::RadioTransport {
+public:
+    void attach(HeltecV4Lora& lora) { lora_ = &lora; }
+    std::size_t mtu() const override { return lora_ ? lora_->mtu() : 0; }
+    radio::TransportStatus status() const override { return lora_ ? lora_->status() : radio::TransportStatus{}; }
+    radio::SendResult send(radio::ByteView frame, std::uint64_t now) override {
+        return lora_ ? lora_->send(frame, now) : radio::SendResult{radio::RadioError::not_ready, 0};
+    }
+    radio::ReceiveResult receive(radio::MutableByteView) override { return {}; }
+    void service(std::uint64_t) override {}
+private:
+    HeltecV4Lora* lora_{nullptr};
+};
+class RandomProxy final : public security::SecureRandomSource {
+public:
+    void attach(security::SecureRandomSource& random) { random_ = &random; }
+    security::EntropyState state() const override {
+        return random_ ? random_->state() : security::EntropyState::not_ready;
+    }
+    security::RandomFillResult fill(std::uint8_t* out, std::size_t size) override {
+        return random_ ? random_->fill(out, size)
+                       : security::RandomFillResult{security::RandomFillError::entropy_failed, 0};
+    }
+private:
+    security::SecureRandomSource* random_{nullptr};
+};
+
+// The board side of the consent owner's pairing and link ports, the pairing
+// runtime's direct source and the chats' radio port. App task only.
 class DirectPorts final : public companion::DirectPairingPort,
-                          public companion::DirectPacketPort,
                           public companion::DirectLinkPort,
+                          public companion::DirectRadioPort,
                           public DirectPairingSource {
 public:
-    void attach(BoardPairingRuntime& pairing, BoardMessagingRuntime& messaging) {
+    void attach(BoardPairingRuntime& pairing, BoardMessagingRuntime& messaging, HeltecV4Lora& lora) {
         pairing_ = &pairing;
         messaging_ = &messaging;
+        lora_ = &lora;
         pairing.attach_direct(this);
     }
-    void bind(companion::DeviceNameAuthoritySource& authority, companion::DirectConversationOwner& owner) {
+    void bind(companion::DeviceNameAuthoritySource& authority, companion::DirectConversationOwner& owner,
+              companion::DirectConversationRadio& radio) {
         authority_ = &authority;
         owner_ = &owner;
+        radio_ = &radio;
     }
     DirectNvsStorage& storage() { return storage_; }
 
@@ -62,6 +120,7 @@ public:
             return false;
         // The slot is empty in the catalog. Clear whatever an unfinished
         // earlier attempt left in its scope before this attempt writes there.
+        if (radio_) radio_->release_slot(slot);
         if (!storage_.ready() || storage_.scope(slot) == nullptr || !storage_.clear_scope(slot)) return false;
         pending_ = Start{request, slot};
         return true;
@@ -84,14 +143,13 @@ public:
     }
     bool retire_scope(std::size_t slot, const DirectBinding&) override {
         if (pairing_ && pairing_->direct_slot() == std::optional<std::size_t>{slot}) return false;
+        // The live chat's rekey borrows the scope: it stops first.
+        if (radio_) radio_->release_slot(slot);
         return storage_.ready() && storage_.clear_scope(slot);
     }
-    // No rekey yet: a conversation is never Ready, so no traffic lease exists.
-    std::uint64_t ready_session(const DirectBinding&) const override { return 0; }
-
-    // DirectPacketPort: no packet lanes are claimed before the text step.
-    bool claim(const DirectIdentity&, std::uint64_t) override { return false; }
-    bool quiesce_and_retire(const DirectIdentity&, std::uint64_t) override { return false; }
+    std::uint64_t ready_session(const DirectBinding& binding) const override {
+        return radio_ ? radio_->ready_session(binding) : 0;
+    }
 
     // DirectLinkPort
     std::uint16_t connection_handle() noexcept override { return companion_configuration_connection(); }
@@ -99,6 +157,8 @@ public:
     // DirectPairingSource
     bool pending_start(SelectedEnrollmentRequest& request, std::size_t& slot) override {
         if (!pending_) return false;
+        // The new pairing takes the radio and the board identity.
+        release_radio();
         request = pending_->request;
         slot = pending_->slot;
         active_ = request;
@@ -121,17 +181,103 @@ public:
     DirectNvsStorage::Scope* scope(std::size_t slot) override {
         return storage_.ready() ? storage_.scope(slot) : nullptr;
     }
+    void release_radio() override {
+        if (radio_) radio_->close();
+    }
+
+    // DirectRadioPort
+    std::uint64_t now_ms() override { return static_cast<std::uint64_t>(esp_timer_get_time() / 1000); }
+    bool scope_stores(std::size_t slot, companion::DirectScopeStores& out) override {
+        auto* scope = storage_.ready() ? storage_.scope(slot) : nullptr;
+        if (scope == nullptr) return false;
+        membership_.emplace(*scope, Namespace::membership);
+        evidence_.emplace(*scope, Namespace::enrollment);
+        out = {&scope->external(Store::journal), &scope->external(Store::binding),
+               &scope->external(Store::completion), &*membership_, &*evidence_,
+               &scope->external(Store::f5_state), &scope->external(Store::f5_state_tail)};
+        return true;
+    }
+    persistence::PersistentStorage* acquire_identity() override {
+        // First pairing and the retained-pair messaging owner hold it alone.
+        if (identity_ || (pairing_ && pairing_->owns_enrollment_identity()) ||
+            (messaging_ && messaging_->owns_enrollment_identity())) return nullptr;
+        targets::heltec_v4_bench::hand_off_retained_enrollment_identity();
+        identity_.emplace();
+        ESP_LOGI(kTag, "chat radio open");
+        return &*identity_;
+    }
+    void release_identity() override {
+        if (identity_) {
+            identity_->retire_cache();
+            ESP_LOGI(kTag, "chat radio closed");
+        }
+        identity_.reset();
+    }
+    bool claim_lanes(const DirectIdentity& scope, std::uint64_t generation) override {
+        auto* packets = pairing_ ? pairing_->shared_storage() : nullptr;
+        if (packets == nullptr) return false;
+        // Views of another conversation's claim: its borrower already stopped
+        // when that conversation left the radio. Its durable claim stays and is
+        // retired when it activates again or ends.
+        lanes_.reset();
+        claim_.reset();
+        const auto claimed = packets->claim_packets(scope, generation);
+        if (!claimed) return false;
+        claim_.emplace(*claimed);
+        claim_scope_ = scope;
+        claim_generation_ = generation;
+        lanes_.emplace(*packets, *claim_);
+        ESP_LOGI(kTag, "chat lanes claimed generation=%llu", static_cast<unsigned long long>(generation));
+        return true;
+    }
+    companion::DirectTextStoragePort::Lanes lanes(const DirectIdentity& scope, std::uint64_t generation) override {
+        if (!lanes_ || scope != claim_scope_ || generation != claim_generation_) return {};
+        return {&lanes_->data_tx, &lanes_->ack_tx, &lanes_->data_rx, &lanes_->ack_rx};
+    }
+    bool retire_lanes(const DirectIdentity& scope, std::uint64_t generation) override {
+        auto* packets = pairing_ ? pairing_->shared_storage() : nullptr;
+        if (packets == nullptr) return false;
+        if (claim_ && scope == claim_scope_ && generation == claim_generation_) {
+            lanes_.reset();
+            const bool retired = packets->retire_packets(*claim_);
+            claim_.reset();
+            return retired;
+        }
+        // Restart reconciliation: the claim may be absent, retired or replaced.
+        return packets->retire_packets(scope, generation);
+    }
+    bool lanes_absent(const DirectIdentity& scope) override {
+        auto* packets = pairing_ ? pairing_->shared_storage() : nullptr;
+        return packets != nullptr && packets->packet_owner_absent(scope);
+    }
+    void discard_queued() override {
+        if (lora_) lora_->discard_queued();
+    }
 
 private:
     struct Start {
         SelectedEnrollmentRequest request;
         std::size_t slot;
     };
+    struct PacketLanes {
+        PacketLanes(PairingNvsStorage& storage, const PairingNvsStorage::PacketClaim& claim)
+            : data_tx(storage, Store::packet_data_tx, claim), ack_tx(storage, Store::packet_ack_tx, claim),
+              data_rx(storage, Store::packet_data_rx, claim), ack_rx(storage, Store::packet_ack_rx, claim) {}
+        PairingNvsStorage::PacketView data_tx, ack_tx, data_rx, ack_rx;
+    };
     BoardPairingRuntime* pairing_{nullptr};
     BoardMessagingRuntime* messaging_{nullptr};
+    HeltecV4Lora* lora_{nullptr};
     companion::DeviceNameAuthoritySource* authority_{nullptr};
     companion::DirectConversationOwner* owner_{nullptr};
+    companion::DirectConversationRadio* radio_{nullptr};
     DirectNvsStorage storage_;
+    std::optional<LiveView> membership_, evidence_;
+    std::optional<targets::heltec_v4_bench::EnrollmentIdentityNvsStorage> identity_;
+    std::optional<PairingNvsStorage::PacketClaim> claim_;
+    DirectIdentity claim_scope_{};
+    std::uint64_t claim_generation_{0};
+    std::optional<PacketLanes> lanes_;
     std::optional<Start> pending_;
     std::optional<SelectedEnrollmentRequest> active_;
 };
@@ -140,19 +286,39 @@ DirectPorts& ports() {
     static DirectPorts instance;
     return instance;
 }
+RadioProxy& radio_proxy() {
+    static RadioProxy instance;
+    return instance;
+}
+RandomProxy& random_proxy() {
+    static RandomProxy instance;
+    return instance;
+}
 
 }  // namespace
 
-void attach_direct_runtime(BoardPairingRuntime& pairing, BoardMessagingRuntime& messaging) {
-    ports().attach(pairing, messaging);
+companion::DirectConversationRadio& direct_radio() {
+    static companion::DirectConversationRadio instance{ports(), radio_proxy(), random_proxy()};
+    return instance;
 }
+
+void attach_direct_runtime(BoardPairingRuntime& pairing, BoardMessagingRuntime& messaging, HeltecV4Lora& radio,
+                           security::SecureRandomSource& random) {
+    radio_proxy().attach(radio);
+    random_proxy().attach(random);
+    ports().attach(pairing, messaging, radio);
+}
+
+security_evaluation::F5RekeySession* direct_identity_holder() { return direct_radio().identity_holder(); }
 
 companion::ConfigurationDirectBackend& companion_direct_backend(
     companion::DeviceNameAuthoritySource& authority) {
     auto& p = ports();
-    static companion::DirectConversationOwner owner{p.storage(), p, p};
-    static companion::ConfigurationDirectOwner backend{authority, owner, p};
-    p.bind(authority, owner);
+    auto& radio = direct_radio();
+    static companion::DirectConversationOwner owner{p.storage(), p, radio};
+    static companion::ConfigurationDirectOwner backend{authority, owner, p, &radio};
+    radio.bind(owner);
+    p.bind(authority, owner, radio);
     return backend;
 }
 

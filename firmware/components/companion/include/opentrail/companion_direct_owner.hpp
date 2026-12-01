@@ -4,6 +4,7 @@
 
 #include "opentrail/companion_configuration_dispatcher.hpp"
 #include "opentrail/direct_conversation_owner.hpp"
+#include "opentrail/direct_traffic_port.hpp"
 
 namespace opentrail::companion {
 
@@ -18,13 +19,13 @@ public:
 // owner. It binds each command to the live attachment and admission time, then
 // asks the DirectConversationOwner, which alone decides consent and storage.
 // A binding the app names must be exactly the one the authenticated attempt
-// reviewed. Text sending needs the board radio route and answers unavailable
-// until that route exists.
+// reviewed. Text goes through the board radio route (DirectTrafficPort); with
+// none, send and the polls answer unavailable.
 class ConfigurationDirectOwner final : public ConfigurationDirectBackend {
 public:
     ConfigurationDirectOwner(DeviceNameAuthoritySource& authority, DirectConversationOwner& owner,
-                             DirectLinkPort& link)
-        : authority_(authority), owner_(owner), link_(link) {}
+                             DirectLinkPort& link, DirectTrafficPort* traffic = nullptr)
+        : authority_(authority), owner_(owner), link_(link), traffic_(traffic) {}
     ConfigurationDirectOwner(const ConfigurationDirectOwner&) = delete;
     ConfigurationDirectOwner& operator=(const ConfigurationDirectOwner&) = delete;
 
@@ -39,6 +40,7 @@ private:
     DeviceNameAuthoritySource& authority_;
     DirectConversationOwner& owner_;
     DirectLinkPort& link_;
+    DirectTrafficPort* traffic_;
     std::uint64_t delivery_{0};
     std::uint32_t exchange_{0};
 };

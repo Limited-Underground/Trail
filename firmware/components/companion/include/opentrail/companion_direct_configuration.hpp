@@ -31,8 +31,13 @@ enum class DirectConfigurationOperation : std::uint8_t {
     unblock = 9,       // peer
     read_blocked = 10, // block slot
     send = 11,         // slot + generation + message id + text
-    received = 12,     // board to app: slot + generation + message id + text
-    delivery = 13,     // board to app: slot + generation + message id + phase
+    // The phone's polls (F9, like F8's group chat). Request: slot + generation
+    // + message id, no text. received: the id is the cursor (the last receive
+    // serial the phone has, 0 for none); ok returns the next text with its
+    // serial in the id field, busy means nothing new. delivery: the id is a
+    // sent message; ok returns its phase. Other statuses carry no body.
+    received = 12,
+    delivery = 13,
 };
 
 // Same order as DirectResult.

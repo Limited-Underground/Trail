@@ -55,6 +55,9 @@ class V1DirectConversations {
     private val slots = arrayOfNulls<V1DirectConversation>(CompanionDirectConfigurationCodec.CONVERSATIONS)
     private val drafts = HashMap<CompanionDirectBinding, String>()
     private val messages = HashMap<CompanionDirectBinding, MutableList<V1DirectMessage>>()
+    // The board's receive serial the phone has, per conversation and traffic generation.
+    private val cursors = HashMap<CompanionDirectBinding, Pair<ULong, UInt>>()
+    private var lastSend: Pair<CompanionDirectBinding, UInt>? = null
     private var nextMessageId = 1u
 
     val conversations: List<V1DirectConversation> get() = slots.filterNotNull()
@@ -113,7 +116,27 @@ class V1DirectConversations {
         nextMessageId = if (id == UInt.MAX_VALUE) 1u else id + 1u
         messages.getOrPut(binding) { mutableListOf() } += V1DirectMessage(id, true, text, null)
         drafts.remove(binding)
+        lastSend = binding to id
         return command
+    }
+
+    /**
+     * The board keeps new texts until the phone has them: poll while a conversation is Ready.
+     * The cursor starts again at 0 when the traffic generation changes.
+     */
+    fun pollReceived(binding: CompanionDirectBinding): CompanionDirectCommand? {
+        val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
+        val cursor = cursors[binding]?.takeIf { it.first == conversation.generation }?.second ?: 0u
+        return CompanionDirectCommand.PollReceived(conversation.slot, conversation.generation, cursor)
+    }
+
+    /** Ask for the oldest sent message still without a final phase, if any. */
+    fun pollDelivery(binding: CompanionDirectBinding): CompanionDirectCommand? {
+        val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
+        val waiting = messages[binding]?.firstOrNull {
+            it.outgoing && (it.delivery == null || it.delivery == CompanionDirectDelivery.QUEUED)
+        } ?: return null
+        return CompanionDirectCommand.PollDelivery(conversation.slot, conversation.generation, waiting.messageId)
     }
 
     /** The protected connection dropped: board state must be read again, and invites start over. */
@@ -135,8 +158,12 @@ class V1DirectConversations {
         is CompanionDirectResult.Received -> {
             val conversation = slots.getOrNull(result.text.slot)
             if (conversation != null && conversation.composerEnabled && conversation.generation == result.text.generation) {
-                messages.getOrPut(conversation.binding) { mutableListOf() } +=
-                    V1DirectMessage(result.text.messageId, false, result.text.text, null)
+                val cursor = cursors[conversation.binding]?.takeIf { it.first == conversation.generation }?.second ?: 0u
+                if (result.text.messageId > cursor) {
+                    messages.getOrPut(conversation.binding) { mutableListOf() } +=
+                        V1DirectMessage(result.text.messageId, false, result.text.text, null)
+                    cursors[conversation.binding] = conversation.generation to result.text.messageId
+                }
             }
             null
         }
@@ -171,7 +198,15 @@ class V1DirectConversations {
             CompanionDirectOperation.FINISH -> if (invite is V1DirectInvite.Finishing && status != CompanionDirectStatus.BUSY) {
                 invite = V1DirectInvite.Ended(if (status == CompanionDirectStatus.OK) V1DirectOutcome.CONNECTED else outcome(status))
             }
-            CompanionDirectOperation.SEND -> Unit  // delivery events carry the outcome
+            CompanionDirectOperation.SEND -> lastSend?.let { (binding, id) ->
+                // The board took it (queued) or refused it (failed); later phases come from delivery polls.
+                val phase = if (status == CompanionDirectStatus.OK) CompanionDirectDelivery.QUEUED else CompanionDirectDelivery.FAILED
+                messages[binding]?.let { list ->
+                    val index = list.indexOfFirst { it.outgoing && it.messageId == id }
+                    if (index >= 0 && list[index].delivery == null) list[index] = list[index].copy(delivery = phase)
+                }
+                lastSend = null
+            }
             else -> Unit
         }
         return null
@@ -192,6 +227,7 @@ class V1DirectConversations {
     private fun forget(binding: CompanionDirectBinding) {
         drafts.remove(binding)
         messages.remove(binding)
+        cursors.remove(binding)
     }
 
     private fun outcome(status: CompanionDirectStatus) = when (status) {
