@@ -112,6 +112,11 @@ internal class V1GroupChatStore(private val nowMillis: () -> Long = System::curr
         private set
     var lastSerial: UInt = 0u
         private set
+    /**
+     * True while the texts a board already kept when this app first reached it are read. They are
+     * shown but not notified: after an app restart they are old news. A board restart's texts are new.
+     */
+    var catchingUp = false
     private var nextId = 1L
 
     fun received(boot: UInt, serial: UInt, groupId: ULong, sender: String, number: UInt, text: String,
@@ -128,6 +133,7 @@ internal class V1GroupChatStore(private val nowMillis: () -> Long = System::curr
 
     /** The board restarted (or this is the first answer): read its kept texts from the start. */
     fun restarted(boot: UInt) {
+        catchingUp = this.boot == null
         this.boot = boot
         lastSerial = 0u
     }
@@ -252,11 +258,13 @@ internal class BleGroupMessageSession(
                         return true
                     }
                     store.received(message.boot, message.serial, message.groupId, V1GroupChatRules.tag(message.sender),
-                        message.number, message.text, message.missingBefore, message.conflict)?.let(onReceived)
+                        message.number, message.text, message.missingBefore, message.conflict)
+                        ?.takeIf { !store.catchingUp }?.let(onReceived)
                     changed()
                     more(true)
                     return true
                 }
+                if (result.status == CompanionGroupStatus.MISSING) store.catchingUp = false
             }
             else -> Unit
         }

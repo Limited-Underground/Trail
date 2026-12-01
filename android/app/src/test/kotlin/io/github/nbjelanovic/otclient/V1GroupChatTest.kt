@@ -47,7 +47,8 @@ class V1GroupChatTest {
         h.session.poll()
         h.reply(message(boot = 7u, serial = 2u, text = "On my way"))
         assertEquals(listOf("Hi", "On my way"), h.store.messages.map { it.text })
-        assertEquals(listOf("Hi", "On my way"), h.received.map { it.text })
+        // Texts the board already kept when the app first reached it are shown, not notified.
+        assertTrue(h.received.isEmpty())
         assertEquals("0102030405060708", h.store.messages.first().senderTag)
         // Nothing newer: wait for the next poll.
         h.session.poll()
@@ -61,6 +62,8 @@ class V1GroupChatTest {
         assertEquals(0, after(h.sent.last().second))
         h.reply(message(boot = 8u, serial = 1u, text = "Back"))
         assertEquals(listOf("Hi", "On my way", "Back"), h.store.messages.map { it.text })
+        // After a board restart the texts are new: notified.
+        assertEquals(listOf("Back"), h.received.map { it.text })
     }
 
     @Test fun sendingRecordsTheTextAndFollowsItsDelivery() {

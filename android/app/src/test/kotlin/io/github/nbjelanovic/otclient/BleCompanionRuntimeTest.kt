@@ -3418,7 +3418,8 @@ class BleCompanionRuntimeTest {
         f.respond(0x8f, groupText(boot = 7, serial = 1, group = wire.GROUP_ID, text = "Hi"))
         assertEquals(1, readAfter(f.last().payload))
         f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, 11, 5, 0))
-        assertEquals(listOf("Hi"), received.map { it.text })
+        // Texts the board kept before the app reached it are shown but not notified.
+        assertTrue(received.isEmpty())
         assertEquals(listOf("Hi"), owner.state.groupChat.messages.map { it.text })
         assertEquals(true, owner.state.groupChat.available)
         // Sending goes out once; an unanswered send is never repeated by itself.

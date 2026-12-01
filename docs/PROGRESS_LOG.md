@@ -32,7 +32,8 @@ Appendix D; D-221 Q-1, Q-3, Q-8), on the F8 board commands from PR #340 (OTGC 10
 - The Group tab has **Open group chat** on each group card when the device has group messages.
 - Group texts are kept in the phone's memory while the app runs (across reconnects), not in a
   file: an app restart starts the conversation again with what the board still keeps (its last 16
-  received texts).
+  received texts). Those kept texts are shown without notifications; texts after a board restart
+  are new and notified.
 - I-151: the three "Location sharing" lines are labelled apart: "Group rule: location sharing
   preferred" on a group card, "New group's location rule" above the Create choices, and "This
   device: not sharing its location" in the Device status.
