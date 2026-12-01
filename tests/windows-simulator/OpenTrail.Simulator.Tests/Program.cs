@@ -40,9 +40,11 @@ internal static partial class Program
         Run("sample direct conversation requires acceptance with independent sharing", SampleDirectInvitationAndSharing);
         Run("all sample button labels fit across simulator sizes", SampleConversationButtonsFit);
         Run("sample screens render at 800 by 480 without opening windows", SampleConversationScreensRender);
+        Run("console delivery wording repeats only what the Tracker reported", ConsoleDeliveryWording);
+        Run("sample replies show their delivery line", SampleRepliesShowDelivery);
         if (!hostOnly)
             Run("second native session failure rolls startup back", SecondNativeSessionFailureRollsStartupBack);
-        Console.WriteLine($"Trail simulator UI tests passed: {passed}/{(hostOnly ? 23 : 24)}" +
+        Console.WriteLine($"Trail simulator UI tests passed: {passed}/{(hostOnly ? 25 : 26)}" +
             (hostOnly ? " (host-only; hardware runtime composition excluded)" : string.Empty));
         return 0;
     }

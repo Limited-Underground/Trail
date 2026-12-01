@@ -22,7 +22,7 @@ public partial class ConsoleSampleConversations : UserControl
     private readonly List<SampleMessage> groupMessages = [];
     private readonly List<SampleMessage> directMessages = [];
 
-    private sealed record SampleMessage(string Sender, string Text, bool Outgoing = false);
+    private sealed record SampleMessage(string Sender, string Text, bool Outgoing = false, string? Status = null);
 
     public ConsoleSampleConversations()
     {
@@ -155,7 +155,8 @@ public partial class ConsoleSampleConversations : UserControl
         if (viewingGroup ? groupRole == GroupRole.Visitor : directStage != DirectStage.Accepted) return;
         var messages = viewingGroup ? groupMessages : directMessages;
         if (messages.Count == MaxMessagesPerThread) messages.RemoveAt(0);
-        messages.Add(new(ConsoleSampleStrings.SampleSelf, ConsoleSampleStrings.SampleReply, Outgoing: true));
+        messages.Add(new(ConsoleSampleStrings.SampleSelf, ConsoleSampleStrings.SampleReply, Outgoing: true,
+            viewingGroup ? ConsoleSampleDelivery.Group : ConsoleSampleDelivery.Direct));
         UpdateView();
         ThreadScroll.ScrollToEnd();
     }
@@ -241,6 +242,12 @@ public partial class ConsoleSampleConversations : UserControl
             var content = new StackPanel();
             content.Children.Add(sender);
             content.Children.Add(body);
+            if (!string.IsNullOrEmpty(message.Status))
+            {
+                var status = new TextBlock { Text = message.Status, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) };
+                status.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+                content.Children.Add(status);
+            }
             var bubble = new Border
             {
                 Child = content,

@@ -59,4 +59,28 @@ public static class ConsoleSampleStrings
     public const string SampleDirectFirst = "I found the turnoff by the wooden bridge.";
     public const string SampleReply = "Got it. Thanks for the update.";
     public const string NewGroupHint = "Your sample group is ready for a conversation.";
+
+    // Delivery wording under a sent message. It says only what the Tracker reported.
+    public const string DeliverySending = "Sending…";
+    public const string DeliverySentGroupFormat = "Sent to {0} · {1} delivered";
+    public const string DeliveryNotReachableFormat = " · {0} can't receive yet";
+    public const string DeliveryAllFormat = "Delivered to all {0}";
+    public const string DeliveryPartialFormat = "Delivered to {0} of {1}";
+    public const string DeliveryNobodyReachable = "Not sent · nobody in the group can receive yet";
+    public const string DeliverySentDirect = "Sent · waiting for delivery";
+    public const string DeliveryDelivered = "Delivered";
+    public const string DeliveryFailed = "Not delivered";
+    public const string DeliveryUnknown = "Not confirmed · the Tracker didn't answer. Check before sending again.";
+    public const string DeliveryRefusedFormat = "Not sent · {0}";
+    public const string ReasonUnavailable = "the Tracker can't send right now";
+    public const string ReasonRefused = "the Tracker refused it";
+    public const string ReasonStaleGroup = "the group changed";
+    public const string ReasonMissingGroup = "this group isn't on the Tracker";
+    public const string ReasonBusy = "the Tracker is busy";
+    public const string ReasonBlocked = "this person is blocked";
+    public const string ReasonFull = "the Tracker has no room";
+    public const string ReasonExpired = "the conversation expired";
+    public const string ReasonStaleDirect = "the conversation changed";
+    public const string ReceivedConflict = "This message number arrived before with different text.";
+    public const string ReceivedMissingFormat = "{0} earlier from this person didn't arrive.";
 }

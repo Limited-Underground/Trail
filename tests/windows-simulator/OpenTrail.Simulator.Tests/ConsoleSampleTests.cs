@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using OpenTrail.Simulator;
+using OpenTrail.Simulator.Core;
 
 internal static partial class Program
 {
@@ -198,6 +199,58 @@ internal static partial class Program
         }
     }
 
+    private static void ConsoleDeliveryWording()
+    {
+        ConsoleGroupEntry Group(ConsoleSendState state, GroupDelivery? counts = null, GroupStatus? refusal = null) =>
+            new(1, true, "hi", 7, state, counts, Refusal: refusal);
+        ConsoleDirectEntry Direct(ConsoleSendState state, DirectStatus? refusal = null) =>
+            new(1, true, "hi", 9, 1, state, refusal);
+        var cases = new (string Actual, string Expected)[]
+        {
+            (ConsoleDeliveryText.For(Group(ConsoleSendState.Waiting)), "Sending…"),
+            (ConsoleDeliveryText.For(Group(ConsoleSendState.Sent, new(1, 7, 3, 1, 0, 0))), "Sent to 3 · 1 delivered"),
+            (ConsoleDeliveryText.For(Group(ConsoleSendState.Sent, new(1, 7, 3, 0, 0, 2))), "Sent to 3 · 0 delivered · 2 can't receive yet"),
+            (ConsoleDeliveryText.For(Group(ConsoleSendState.Delivered, new(1, 7, 4, 4, 0, 0))), "Delivered to all 4"),
+            (ConsoleDeliveryText.For(Group(ConsoleSendState.Partial, new(1, 7, 3, 2, 1, 0))), "Delivered to 2 of 3"),
+            (ConsoleDeliveryText.For(Group(ConsoleSendState.Failed, new(1, 7, 0, 0, 0, 3))), "Not sent · nobody in the group can receive yet"),
+            (ConsoleDeliveryText.For(Group(ConsoleSendState.Refused, refusal: GroupStatus.Missing)), "Not sent · this group isn't on the Tracker"),
+            (ConsoleDeliveryText.For(Group(ConsoleSendState.Unknown)), "Not confirmed · the Tracker didn't answer. Check before sending again."),
+            (ConsoleDeliveryText.For(new ConsoleGroupEntry(2, false, "x", 3, ConsoleSendState.Received, Conflict: true, MissingBefore: 2)),
+                "2 earlier from this person didn't arrive. This message number arrived before with different text."),
+            (ConsoleDeliveryText.For(Direct(ConsoleSendState.Sent)), "Sent · waiting for delivery"),
+            (ConsoleDeliveryText.For(Direct(ConsoleSendState.Delivered)), "Delivered"),
+            (ConsoleDeliveryText.For(Direct(ConsoleSendState.Failed)), "Not delivered"),
+            (ConsoleDeliveryText.For(Direct(ConsoleSendState.Refused, DirectStatus.Blocked)), "Not sent · this person is blocked"),
+            (ConsoleDeliveryText.For(Direct(ConsoleSendState.Unknown)), "Not confirmed · the Tracker didn't answer. Check before sending again."),
+            (ConsoleDeliveryText.For(new ConsoleDirectEntry(2, false, "x", 9, 4, ConsoleSendState.Received)), ""),
+        };
+        foreach (var (actual, expected) in cases)
+            Require(actual == expected, $"Delivery wording '{actual}' should be '{expected}'.");
+    }
+
+    private static void SampleRepliesShowDelivery()
+    {
+        var screen = new ConsoleSampleConversations();
+        ClickSampleControl(screen.CreateGroupButton);
+        ClickSampleControl(screen.SampleReplyButton);
+        Require(VisibleTexts(screen).Contains(ConsoleSampleDelivery.Group) &&
+            ConsoleSampleDelivery.Group == "Sent to 3 · 2 delivered · 1 can't receive yet",
+            "The sample group reply did not show its delivery line.");
+        ClickSampleControl(screen.DirectTabButton);
+        ClickSampleControl(screen.SendInviteButton);
+        ClickSampleControl(screen.AcceptInviteButton);
+        ClickSampleControl(screen.SampleReplyButton);
+        Require(VisibleTexts(screen).Contains("Delivered"), "The sample direct reply did not show its delivery line.");
+        Require(!VisibleTexts(screen).Contains(ConsoleSampleDelivery.Group), "The group delivery line leaked into the direct thread.");
+    }
+
+    private static HashSet<string> VisibleTexts(ConsoleSampleConversations screen)
+    {
+        LayoutSample(screen, new Size(800, 480));
+        return screen.ThreadMessages.Children.OfType<Border>()
+            .SelectMany(b => ((StackPanel)b.Child).Children.OfType<TextBlock>()).Select(t => t.Text).ToHashSet();
+    }
+
     private static void LayoutSample(ConsoleSampleConversations screen, Size size)
     {
         screen.Measure(size);
@@ -216,6 +269,10 @@ internal static partial class Program
         ClickSampleControl(screen.PolicyRequired);
         ClickSampleControl(screen.JoinWithoutSharingButton);
         RenderSample(screen, "console-group-location-required.png");
+        var created = new ConsoleSampleConversations();
+        ClickSampleControl(created.CreateGroupButton);
+        ClickSampleControl(created.SampleReplyButton);
+        RenderSample(created, "console-group-delivery.png");
         ClickSampleControl(screen.DirectTabButton);
         SetSampleChoice(screen.DirectLocalSharing, true);
         ClickSampleControl(screen.SendInviteButton);
