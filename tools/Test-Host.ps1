@@ -1736,6 +1736,13 @@ $builds = @(
         )
     },
     @{
+        Name = 'MeshTrail region radio plans (I-155)'
+        Output = Join-Path $buildDirectory 'region_radio_plan_tests.exe'
+        Sources = @(
+            (Join-Path $projectRoot 'tests\host\region_radio_plan_tests.cpp')
+        )
+    },
+    @{
         Name = 'MeshTrail hopping ledger and radio ordering'
         Output = Join-Path $buildDirectory 'hopping_tx_tests.exe'
         Sources = @(

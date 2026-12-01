@@ -246,6 +246,11 @@ a separately qualified timing/storage adapter, the permitted burst length
 and the authorization basis for the exact configuration. See the
 [OT-0005i host progress entry](PROGRESS_LOG.md#ot-0005i-prepare-us-hopping-profile-and-dwell-accounting).
 
+OT-0361 adds the region plans for every region the app offers, as data and
+validation only: only US915 transmits, on the bench profile; the other eleven stay
+silent until the radio review (I-012). EU433 and CN470 are outside the Heltec V4
+high-power model's band. See [radio regions](firmware/RADIO_REGIONS.md).
+
 ## Device parameters for logging
 
 The Heltec V4 app task collects live readings with per-source age. A Ready
