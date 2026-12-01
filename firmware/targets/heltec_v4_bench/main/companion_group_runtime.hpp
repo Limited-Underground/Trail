@@ -2,6 +2,7 @@
 
 #include "opentrail/companion_configuration_dispatcher.hpp"
 #include "opentrail/companion_group_configuration.hpp"
+#include "opentrail/group_roster.hpp"
 #include "opentrail/secure_random.hpp"
 
 namespace opentrail::companion { class ConfigurationGroupOwner; }
@@ -37,6 +38,13 @@ persistence::GroupQrPairKeys* companion_group_pair_keys();
 // F8 step 2e: the QR join runtime publishes its step for the app (app task only).
 void publish_group_join_progress(const companion::GroupJoinProgress&);
 void companion_group_pair_keys_reopen();
+// F8 member messages (app task only): this board's identity public key from
+// its current identity owner, false while first pairing holds it.
+bool companion_group_local_key(identity::roster::PublicKey&);
+// The handler for OTGC 10 to 12 (Link Test: the board's messenger). Without
+// one the commands report unavailable.
+using GroupMessageHandler = companion::GroupConfigurationResult (*)(void*, const companion::GroupConfigurationCommand&);
+void register_group_message_handler(GroupMessageHandler handler, void* context);
 
 #if OPENTRAIL_LORA_LINK_TEST
 companion::ConfigurationLocationBackend& companion_location_backend(

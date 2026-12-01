@@ -30,6 +30,15 @@ if(OPENTRAIL_LORA_LINK_TEST)
     list(APPEND OPENTRAIL_LORA_SOURCES "heltec_v4_lora.cpp" "${OPENTRAIL_RADIOLIB_HAL}/esp32_radiolib_hal.cpp"
         "board_pairing_runtime.cpp" "board_messaging_runtime.cpp" "board_group_join_runtime.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/group_qr_receipts.cpp"
+        # F8 member messages over the QR-joined pairs (Link Test only, D-170 b).
+        "board_group_messages_runtime.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_pair_channel.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_member_messenger.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/group_qr_pair_lanes.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_frame.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_inbox.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_receive_state.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_message_numbers.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/protocol/src/packet_v1.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/protocol/src/quick_status_codec.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/direct_conversation_owner.cpp"
@@ -129,6 +138,8 @@ idf_component_register(
     INCLUDE_DIRS
         "${OPENTRAIL_COMPONENT_ROOT}/persistence/include"
         "${OPENTRAIL_COMPONENT_ROOT}/identity/include"
+        # The storage inventory sizes the F8 message records in every build.
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/include"
         "${OPENTRAIL_COMPONENT_ROOT}/security_evaluation/include"
         ${OPENTRAIL_CONFIRMATION_INCLUDES}
         ${OPENTRAIL_LORA_INCLUDES}

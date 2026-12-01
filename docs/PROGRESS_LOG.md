@@ -4,7 +4,7 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-01
 
-### OT-0353 Board command owner for direct conversations (F9)
+### OT-0354 Board command owner for direct conversations (F9)
 
 V1 requirement 5 (conversations outside a group); checklist F9, A6; issue #100. A chat starts
 with a short code one phone shows and the other enters (D-230, which replaces the Nearby people
@@ -30,6 +30,27 @@ request of D-221 Q-6 for V1; design in `docs/security/DIRECT_CONVERSATIONS_V1.md
 - Not on the board yet: the board composition (direct pairing and text over the Link Test
   radio, received and delivery events to the phone) follows once the multi-peer messaging
   path is settled with F8.
+### OT-0353 Group member messages on the board (F8)
+
+Group texts now go from board to board over the group's pairs (Link Test builds only, D-170 b).
+The only pairs so far are the QR-joined ones (D-179). So the admin's text reaches every joined
+member, a member's text reaches the admin, and the sender is told how many members have no pair
+yet. Member-to-member texts wait for introduced pairs. There is no relaying.
+
+- **Link.** Each pair is the F5 Packet-v1 engine, unchanged, over the pair's kept Noise XK keys.
+  Lane keys come from HKDF with the join transaction as salt and the group, both identities, the
+  epoch and the direction in the info.
+- **Counters and replay.** Kept in `ot_group_lane`: durable leases of 16 for sending, and durable
+  floors for receiving. A restart never reuses a counter and refuses an old frame.
+- **Roster to the joiner.** The joiner held no roster after the join. The admin now sends its
+  signed roster in acknowledged pieces, and the joiner's roster owner checks it before keeping it.
+  The joiner's phone then reads the group with Read Roster.
+- **Phone.** OTGC 10 Send Group Text, 11 Read Group Messages, 12 Group Delivery.
+- **Storage.** The D-163 model rises by 327 entries to 12,768 of 16,128 (`ot_group_num` and
+  `ot_group_rx` now counted); layout and limit unchanged.
+- **Tests.** Host: `group_member_messages_tests` (9 groups, real libsodium),
+  `companion_group_owner_tests` (24 cases), the storage inventory and target admission. Bench steps
+  M1 to M9 are in the owner's F8 playbook; texts need the app's group chat (task 5).
 
 ## 2026-11-30
 

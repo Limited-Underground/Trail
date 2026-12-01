@@ -32,6 +32,11 @@ public:
     [[nodiscard]] virtual bool wipe_group_pair_keys(std::uint64_t /*group*/) noexcept { return true; }
     // F8 step 2e: where this board's QR group join is now. The default has none.
     [[nodiscard]] virtual GroupJoinProgress join_progress() noexcept { return {}; }
+    // F8 member messages: Send Group Text, Read Group Messages and Group
+    // Delivery, answered by the board's messenger. The default has none.
+    [[nodiscard]] virtual GroupConfigurationResult group_messages(const GroupConfigurationCommand& command) noexcept {
+        return {command.operation, GroupConfigurationStatus::unavailable};
+    }
     [[nodiscard]] virtual const identity::roster::RosterSigner* successor_signer(
         const identity::roster::Roster& /*previous*/, const identity::roster::Roster& /*next*/) noexcept {
         return nullptr;
@@ -101,8 +106,30 @@ public:
                                                    std::array<char, identity::roster::kMaximumAliasBytes>& out,
                                                    std::size_t& size) noexcept;
 
+    // F8 member messages, app task only, outside any phone command.
+    // The active signed roster this board holds for `group`, decoded, with
+    // its digest; `owned` is true when this board is its admin.
+    [[nodiscard]] bool messaging_roster(std::uint64_t group, identity::roster::Roster& out,
+                                        identity::roster::Digest& digest, bool& owned) noexcept;
+    // True when this board holds a roster slot for `group` that it administers.
+    [[nodiscard]] bool messaging_owns_group(std::uint64_t group) noexcept;
+    // Admin board: the exact signed bytes of its current roster of `group`.
+    [[nodiscard]] std::size_t messaging_signed_roster(std::uint64_t group, std::uint8_t* out,
+                                                      std::size_t capacity) noexcept;
+    // Member board: a complete roster received over the pair with `admin`.
+    // It is checked in memory first (admin signature, this board listed,
+    // version 2 or later); only then is a member slot made for the group,
+    // and the durable owner checks it again against what it holds. True when
+    // the durable roster is now exactly these bytes (accepted or duplicate).
+    [[nodiscard]] bool offer_member_roster(std::uint64_t group, const identity::roster::PublicKey& admin,
+                                           const std::uint8_t* bytes, std::size_t size) noexcept;
+
 private:
     using Slot = identity::roster::DurableRosterSlot;
+    // Opens the shared pair index and reads every slot for this board.
+    // `commission` creates a missing index when no slot is in use.
+    [[nodiscard]] bool open_slots(const identity::roster::PublicKey& local, bool commission) noexcept;
+    [[nodiscard]] const Slot* slot_for(std::uint64_t group) const noexcept;
     using Slots = std::array<Slot, kConfigurationGroupSlots>;
 
     [[nodiscard]] bool current(const DeviceNameContext&, std::uint64_t admitted_ms) const noexcept;
@@ -139,6 +166,8 @@ private:
     // Fixed scratch on the serialized app owner, outside the main-task stack.
     Slots slots_{};
     identity::roster::Roster candidate_{};
+    // F8 member messages: an offered roster is checked here before any slot.
+    identity::roster::RosterState trial_{};
     std::optional<persistence::GroupPairIndex> index_;
     std::optional<identity::roster::DurableGroupRoster> roster_;
     std::array<std::uint8_t, identity::roster::kMaximumRosterBytes> roster_bytes_{};

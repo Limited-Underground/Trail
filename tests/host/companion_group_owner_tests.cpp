@@ -166,6 +166,14 @@ public:
     }
     GroupJoinProgress join_progress() noexcept override { return progress; }
     GroupJoinProgress progress{};
+    GroupConfigurationResult group_messages(const GroupConfigurationCommand& command) noexcept override {
+        last_message_command = command;
+        ++message_commands;
+        return message_result;
+    }
+    GroupConfigurationCommand last_message_command{};
+    unsigned message_commands{};
+    GroupConfigurationResult message_result{Operation::send_group_text, Status::unavailable};
 
     bool wipe_group_pair_keys(std::uint64_t group) noexcept override {
         wiped.push_back(group);
@@ -1115,6 +1123,179 @@ void invite_codec_round_trips_and_rejects_bad_sizes() {
 }
 } // namespace
 
+// F8 member messages: the joiner board keeps the roster its admin sends.
+void member_roster_from_admin() {
+    Fixture admin;
+    const auto created = admin.create(admin.owner);
+    CHECK(created.status == Status::ok);
+    const auto group = created.scope.group_id;
+    std::array<std::uint8_t, roster::kMaximumRosterBytes> v1{};
+    const auto v1_size = admin.owner.messaging_signed_roster(group, v1.data(), v1.size());
+    CHECK(v1_size != 0 && admin.owner.messaging_owns_group(group));
+
+    const auto d = issued_descriptor(admin, created.scope);
+    const roster::PublicKey joiner_key{9, 9, 9};
+    std::array<std::uint8_t, roster::kMaximumRosterBytes> v2{};
+    std::size_t v2_size = 0;
+    CHECK(admin.owner.add_qr_join_member(d, joiner_key, "Member 2", v2.data(), v2.size(), v2_size) == Status::ok);
+    std::array<std::uint8_t, roster::kMaximumRosterBytes> sent{};
+    CHECK(admin.owner.messaging_signed_roster(group, sent.data(), sent.size()) == v2_size &&
+          std::equal(v2.begin(), v2.begin() + v2_size, sent.begin()));
+
+    Fixture joiner;
+    joiner.platform.signer.key = joiner_key;
+    const auto admin_key = admin.platform.signer.key;
+    // Version 1 does not list the joiner: refused, and nothing is written.
+    const auto writes = joiner.rosters.commit_attempts;
+    CHECK(!joiner.owner.offer_member_roster(group, admin_key, v1.data(), v1_size));
+    CHECK(joiner.rosters.commit_attempts == writes && !joiner.owner.messaging_owns_group(group));
+    // A damaged roster or another admin's key: refused before any slot.
+    auto damaged = v2;
+    damaged[10] ^= 1;
+    CHECK(!joiner.owner.offer_member_roster(group, admin_key, damaged.data(), v2_size));
+    CHECK(!joiner.owner.offer_member_roster(group, roster::PublicKey{7, 7}, v2.data(), v2_size));
+    CHECK(!joiner.owner.offer_member_roster(group + 1, admin_key, v2.data(), v2_size));
+    CHECK(!joiner.owner.offer_member_roster(group, joiner_key, v2.data(), v2_size));
+    CHECK(joiner.rosters.commit_attempts == writes);
+
+    CHECK(joiner.owner.offer_member_roster(group, admin_key, v2.data(), v2_size));
+    roster::Roster held{};
+    roster::Digest digest{};
+    bool owned = true;
+    CHECK(joiner.owner.messaging_roster(group, held, digest, owned));
+    CHECK(!owned && held.version == 2 && held.member_count == 2 && held.members[1].key == joiner_key);
+    CHECK(!joiner.owner.messaging_owns_group(group));
+    CHECK(joiner.owner.messaging_signed_roster(group, sent.data(), sent.size()) == 0);
+    roster::Roster admin_view{};
+    roster::Digest admin_digest{};
+    CHECK(admin.owner.messaging_roster(group, admin_view, admin_digest, owned) && owned &&
+          admin_digest == digest && admin_view.version == 2);
+    // The same roster again is a duplicate; an older one is refused.
+    CHECK(joiner.owner.offer_member_roster(group, admin_key, v2.data(), v2_size));
+    // The phone on the joiner reads the same roster through Read Roster.
+    const auto first = joiner.execute(joiner.owner, read_roster(0));
+    CHECK(first.status == Status::ok && first.scope.group_id == group && first.fragment.total_bytes == v2_size);
+    // After a restart the joiner still holds it.
+    ConfigurationGroupOwner rebooted{joiner.authority, joiner.rosters, joiner.catalog, joiner.joins, joiner.crypto,
+                                     joiner.platform};
+    CHECK(rebooted.messaging_roster(group, held, digest, owned) && held.version == 2);
+    // Stop Trust on the joiner: no roster for messaging, later offers refused.
+    CHECK(joiner.execute(joiner.owner, {Operation::stop_trust, 0, first.scope}).status == Status::ok);
+    CHECK(!joiner.owner.messaging_roster(group, held, digest, owned));
+    CHECK(!joiner.owner.offer_member_roster(group, admin_key, v2.data(), v2_size));
+}
+
+// Operations 10 to 12 go to the board's messenger, after the session check.
+void member_message_operations_reach_the_platform() {
+    Fixture f;
+    GroupConfigurationCommand send{Operation::send_group_text};
+    send.text.group_id = 11;
+    send.text.size = 2;
+    send.text.bytes[0] = 'h';
+    send.text.bytes[1] = 'i';
+    f.platform.message_result = {Operation::send_group_text, Status::ok};
+    f.platform.message_result.delivery = {11, 1, 1, 0, 0, 0};
+    const auto result = f.execute(f.owner, send);
+    CHECK(result.status == Status::ok && result.delivery.number == 1 && f.platform.message_commands == 1);
+    CHECK(f.platform.last_message_command.text == send.text);
+    // A stale session never reaches the messenger.
+    f.authority.state.now_ms += DeviceNameOwner::admission_lifetime_ms + 1;
+    CHECK(f.owner.execute(f.session, send, 100).status == Status::refused && f.platform.message_commands == 1);
+}
+
+void member_message_codec_round_trips() {
+    std::array<std::uint8_t, kConfigurationPayloadBytes> wire{};
+    GroupConfigurationCommand send{Operation::send_group_text};
+    send.text.group_id = 0x0102030405060708ULL;
+    send.text.size = 80;
+    send.text.bytes.fill('x');
+    auto encoded = encode_group_configuration_command(send, wire.data(), wire.size());
+    CHECK(encoded.error == ConfigurationCodecError::none && encoded.encoded_bytes == 8 + 9 + 80);
+    auto decoded = decode_group_configuration_command(wire.data(), encoded.encoded_bytes);
+    CHECK(decoded.error == ConfigurationCodecError::none && decoded.value.text == send.text);
+    CHECK(decode_group_configuration_command(wire.data(), encoded.encoded_bytes - 1).error !=
+          ConfigurationCodecError::none);
+    auto empty = send;
+    empty.text.size = 0;
+    empty.text.bytes = {};
+    CHECK(encode_group_configuration_command(empty, wire.data(), wire.size()).error != ConfigurationCodecError::none);
+    auto no_group = send;
+    no_group.text.group_id = 0;
+    CHECK(encode_group_configuration_command(no_group, wire.data(), wire.size()).error !=
+          ConfigurationCodecError::none);
+
+    GroupConfigurationCommand read{Operation::read_group_messages};
+    read.text.after = 77;
+    encoded = encode_group_configuration_command(read, wire.data(), wire.size());
+    CHECK(encoded.error == ConfigurationCodecError::none && encoded.encoded_bytes == 12);
+    decoded = decode_group_configuration_command(wire.data(), encoded.encoded_bytes);
+    CHECK(decoded.error == ConfigurationCodecError::none && decoded.value.text.after == 77);
+
+    GroupConfigurationCommand delivery{Operation::group_delivery};
+    delivery.text.group_id = 5;
+    delivery.text.number = 9;
+    encoded = encode_group_configuration_command(delivery, wire.data(), wire.size());
+    CHECK(encoded.error == ConfigurationCodecError::none && encoded.encoded_bytes == 20);
+    decoded = decode_group_configuration_command(wire.data(), encoded.encoded_bytes);
+    CHECK(decoded.error == ConfigurationCodecError::none && decoded.value.text == delivery.text);
+    delivery.text.number = 0;
+    CHECK(encode_group_configuration_command(delivery, wire.data(), wire.size()).error !=
+          ConfigurationCodecError::none);
+
+    GroupConfigurationResult sent{Operation::send_group_text, Status::ok};
+    sent.delivery = {5, 9, 2, 0, 0, 1};
+    auto out = encode_group_configuration_result(sent, wire.data(), wire.size());
+    CHECK(out.error == ConfigurationCodecError::none && out.encoded_bytes == 22);
+    auto back = decode_group_configuration_result(wire.data(), out.encoded_bytes);
+    CHECK(back.error == ConfigurationCodecError::none && back.value.delivery == sent.delivery);
+    auto claimed = sent;
+    claimed.delivery.delivered = 1;  // a send result reports no deliveries yet
+    CHECK(encode_group_configuration_result(claimed, wire.data(), wire.size()).error !=
+          ConfigurationCodecError::none);
+
+    GroupConfigurationResult progress{Operation::group_delivery, Status::ok};
+    progress.delivery = {5, 9, 2, 1, 1, 1};
+    out = encode_group_configuration_result(progress, wire.data(), wire.size());
+    CHECK(out.error == ConfigurationCodecError::none && out.encoded_bytes == 24);
+    back = decode_group_configuration_result(wire.data(), out.encoded_bytes);
+    CHECK(back.error == ConfigurationCodecError::none && back.value.delivery == progress.delivery);
+    auto over = progress;
+    over.delivery.delivered = 2;  // delivered + failed above total
+    CHECK(encode_group_configuration_result(over, wire.data(), wire.size()).error !=
+          ConfigurationCodecError::none);
+
+    GroupConfigurationResult message{Operation::read_group_messages, Status::ok};
+    auto& m = message.message;
+    m.boot = 0xa1b2c3d4;
+    m.serial = 3;
+    m.group_id = 5;
+    m.sender = {1, 2, 3, 4, 5, 6, 7, 8};
+    m.number = 33;
+    m.conflict = true;
+    m.missing_before = 2;
+    m.size = 3;
+    m.bytes[0] = 'a';
+    m.bytes[1] = 'b';
+    m.bytes[2] = 'c';
+    out = encode_group_configuration_result(message, wire.data(), wire.size());
+    CHECK(out.error == ConfigurationCodecError::none && out.encoded_bytes == 39 + 3);
+    back = decode_group_configuration_result(wire.data(), out.encoded_bytes);
+    CHECK(back.error == ConfigurationCodecError::none && back.value.message == message.message);
+    wire[8 + 4 + 4 + 8 + 8 + 4] = 2;  // conflict flag must be 0 or 1
+    CHECK(decode_group_configuration_result(wire.data(), out.encoded_bytes).error != ConfigurationCodecError::none);
+
+    GroupConfigurationResult none{Operation::read_group_messages, Status::missing};
+    out = encode_group_configuration_result(none, wire.data(), wire.size());
+    CHECK(out.error == ConfigurationCodecError::none && out.encoded_bytes == 8);
+    back = decode_group_configuration_result(wire.data(), out.encoded_bytes);
+    CHECK(back.error == ConfigurationCodecError::none && back.value.status == Status::missing);
+    // Other operations refuse message fields.
+    GroupConfigurationCommand discover{Operation::discover};
+    discover.text.after = 1;
+    CHECK(encode_group_configuration_command(discover, wire.data(), wire.size()).error !=
+          ConfigurationCodecError::none);
+}
+
 int main() {
     discover_and_create_confirmed_signed_roster();
     bounded_randomness_and_collision();
@@ -1137,5 +1318,8 @@ int main() {
     stop_trust_wipes_group_pair_keys();
     committed_join_member_is_recovered();
     join_progress_reports_the_board_step();
-    std::cout << "PASS: 21 concrete companion group owner cases\n";
+    member_roster_from_admin();
+    member_message_operations_reach_the_platform();
+    member_message_codec_round_trips();
+    std::cout << "PASS: 24 concrete companion group owner cases\n";
 }

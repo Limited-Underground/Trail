@@ -181,7 +181,8 @@ Trail record, including:
   roster watermarks), `ot_group_num` (sender number reservations), and
   `ot_group_rx` (receive history);
 - the `ot_group_pair` namespace in `ot_state` (group enrollment evidence,
-  activation, epochs and scoped counter/replay records);
+  activation, epochs and scoped counter/replay records), and `ot_group_lane`
+  (the counter and replay lanes of QR-joined group pairs);
 - saved positions, breadcrumbs, archives, routes, location history, and
   location-bearing diagnostic or audit records;
 - user-selected or user-transferred offline map packages, selectors, indexes,

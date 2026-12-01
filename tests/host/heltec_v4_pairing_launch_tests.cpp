@@ -73,6 +73,12 @@ struct MessagingLaunchRuntime {
 MessagingLaunchRuntime g_board_messaging;
 bool g_pairing_frame_queued=false;
 bool g_join_frame_queued=false;
+// F8 member messages: a queued group frame launches under the region grant.
+struct GroupMessagesLaunchRuntime {
+    bool queued{};
+    bool frame_queued() const { return queued; }
+};
+GroupMessagesLaunchRuntime g_group_messages;
 unsigned g_region_id=1;
 namespace opentrail::target::heltec_v4_bench {
 struct TestRegion { unsigned selection_id; };
@@ -237,6 +243,27 @@ void join_launch_cases() {
         CHECK(g_board_messaging.queries == 0);
         radio.stop();
         g_join_frame_queued = false;
+        g_board_messaging = {};
+    }
+    // F8 member message frame: the same rule as the join copy.
+    for (unsigned region : {1U, 2U}) {
+        ++groups;
+        mock::reset();
+        Random random;
+        HeltecV4Lora radio{random};
+        g_region_id = region;
+        g_pairing_frame_queued = false;
+        g_group_messages.queued = true;
+        g_board_messaging = {true, 0, 0, false};
+        const std::array<std::uint8_t, 4> frame{'O', 'T', 1, 1};
+        radio.set_transmit_permission(&lora_transmit_permitted, nullptr);
+        CHECK(radio.start());
+        CHECK(radio.send({frame.data(), frame.size()}, 100).accepted());
+        radio.launch_queued(100);
+        CHECK((mock::count("start_tx") != 0) == (region == 1));
+        CHECK(g_board_messaging.queries == 0);
+        radio.stop();
+        g_group_messages.queued = false;
         g_board_messaging = {};
     }
 }

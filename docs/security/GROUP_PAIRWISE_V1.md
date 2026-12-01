@@ -885,7 +885,171 @@ Under D-170 (b) the join runs only in Link Test builds
   - At-rest protection is the same as the F5 pairing keys: plain `ot_state`,
     no flash encryption.
   - Writing happens only in Link Test builds (D-170 b). Every build can wipe.
-  - Member messaging over these keys comes later.
+  - Member messages use these keys: see
+    [Member messages on the board](#member-messages-on-the-board-f8-step-3b).
+
+## Member messages on the board (F8 step 3b)
+
+Group texts travel over the board's group pairs (`group_pair_channel.hpp`,
+`group_member_messenger.hpp`). Like the QR join, they run only in Link Test
+builds until the US radio question (I-079) is settled (D-170 b, D-163).
+
+**Who can reach whom today.** The only group pairs on V1 boards so far are the
+QR-joined ones (D-179): the admin board has one with each member it let in,
+and each member has one with the admin. Introduced pairs between two members
+are not built yet. So:
+
+- the admin's text goes to every joined member;
+- a member's text goes to the admin only;
+- the sender is told how many members have no pair yet;
+- the admin never passes a member's text on (no relaying, as designed).
+
+When introduced pairs are built, they plug into the same link and messenger,
+and member-to-member texts follow with no change to the text format.
+
+**The link.** Each pair is one protected Packet-v1 link, the F5 packet engine
+unchanged, over the pair's kept keys:
+
+- Each lane's key, nonce domain and prefix come from HKDF-SHA256 over the
+  pair's Noise XK split key:
+  - the salt is the committed QR join transaction;
+  - the info binds both identities, the group ID, the epoch, the direction
+    (0 from the admin, 1 from the member) and the purpose;
+  - the label is the group pair's own (`OpenTrail Packet-v1 QR group pair
+    binding HKDF-SHA256 v1`), so no F5 or direct binding can come out of it.
+- Every frame's Packet-v1 context names both identities, the transaction,
+  the group ID, the epoch and the direction.
+- One DATA at a time per pair, acknowledged by the 8-byte Packet-v1 ACK
+  (unchanged; the proposed 16-byte group ACK is not used).
+- Retries: up to 4 sends, 5 seconds apart, within 40 seconds.
+
+**Counters and replay (consistent with F5 and F7).** The keys stay on the
+board across restarts (D-179), so the counters do too
+(`group_qr_pair_lanes.hpp`, namespace `ot_group_lane`):
+
+- each pair keeps its four lanes (data and ACK, each way), one record each,
+  bound to this board, the group, the peer and the join transaction;
+- transmit counters come from durable leases of 16, the F5 lease store. A
+  restart skips the rest of a lease and never reuses a counter;
+- each received counter must be above its lane's durable floor (the F5 replay
+  store); an exact repeat gets the cached ACK while the link is open, and is
+  refused after a restart;
+- a lane record of an earlier pair at the same position (its keys wiped by
+  Stop Trust) reads as blank, so a new join starts new lanes;
+- a damaged or unreadable record is never reset: the link stays closed.
+
+**Inside each DATA.** The first byte names the content, using the type values
+proposed above:
+
+| First byte | Content | Size |
+|---:|---|---|
+| 3 | Group text: the 14-byte group header, then 1 to 80 bytes of UTF-8 | 16 to 95 |
+| 6 | Roster piece: roster version (4), total size (2), offset (2), up to 94 bytes | up to 103 |
+
+The plaintext limit is 103 bytes (the engine's 163-byte frame).
+
+**Roster delivery to members.** A joiner has no roster after the join. The
+admin board sends its current signed roster to each pair:
+
+- in pieces, in order, one at a time, each acknowledged;
+- again after each restart, and whenever the roster version changes;
+- again when a text to that member fails (it may not hold the roster yet).
+
+The member board:
+
+- takes pieces only on its pair with the admin;
+- puts them together in memory and never uses a partial roster;
+- offers the complete roster to its roster owner
+  (`ConfigurationGroupOwner::offer_member_roster`), which:
+  - checks it in memory first: admin signature, this board listed, version 2
+    or later;
+  - only then makes a member slot for the group (the first time);
+  - keeps it under the existing acceptance rules.
+
+The phone on the joiner then reads the group with Read Roster. This makes
+roster transfer pieces of protected DATA rather than Packet-v1 fragments
+(D-060 allows splitting rosters; each piece is authenticated and acknowledged
+on its own).
+
+**Receiving a text.** A refused text gets no ACK, so its sender tries again.
+The board refuses a text unless:
+
+- the sender and this board are both on this board's current roster;
+- it names no newer roster, and no other roster of the same version.
+
+Then the receive history (`ot_group_rx`, step 3a) shows each sender's number
+once, reports skipped numbers and flags a number reused with other content.
+A receive history starts only with a new pair's keys, before their first
+frame.
+
+**Sending a text.** The sender's numbers come from `ot_group_num` (32 at a
+time). The board keeps the last 8 sent texts with delivery per member and the
+last 16 received texts for the phone, in memory only.
+
+**Phone commands (OTGC, profile 5).** Integers little-endian after the header.
+Operation 9 is kept for I-158.
+
+| Operation | Code | Command body | Successful result body |
+|---|---:|---|---|
+| Send Group Text | 10 | Group ID (8), size (1, 1 to 80), text | Group ID (8), number (4), members sent to (1), members with no pair (1) |
+| Read Group Messages | 11 | After serial (4) | Boot (4), serial (4), group ID (8), sender (first 8 bytes of its key), number (4), conflict (1), missing before (1), size (1), text |
+| Group Delivery | 12 | Group ID (8), number (4) | Group ID (8), number (4), sent to (1), no pair (1), delivered (1), failed (1) |
+
+- Read Group Messages returns the oldest kept text after the given serial, or
+  `missing` when there is none. `boot` changes when the board restarts;
+  serials then start again and earlier texts are gone.
+- Group Delivery returns `missing` for a number no longer kept.
+- Send Group Text returns `missing` for a group this board holds no roster
+  for (a joiner before the roster arrives), `refused` for bad UTF-8 or a
+  board not on the roster.
+- Ordinary builds answer `unavailable`.
+- The sender is matched to a member by the first 8 bytes of its key, from the
+  roster the phone reads with Read Roster.
+
+**Board wiring** (`board_group_messages_runtime.cpp`, app task):
+
+- received frames go to the QR join first, then the group pairs, then F5
+  messaging and first pairing; only authentic frames are taken;
+- a group frame goes out only into an empty radio queue, never during first
+  pairing or a QR join, under the same transmit grant;
+- beacons pause while group frames are waiting;
+- at most 3 pair links are open at once; idle ones close and reopen from
+  their kept lanes;
+- the messenger (about 30 KB) is made once in PSRAM at first use, so internal
+  RAM stays as before. The pair keys it holds are also kept in plain flash
+  (D-179), so this weakens nothing.
+
+**Storage (D-163).** The layout and the 16,128-entry limit do not change.
+
+- `ot_group_lane` takes 80 records of 241 bytes at most (880 entries). These
+  take the place of those pairs' lanes in the group pair reserve; only the
+  namespace is new.
+- `ot_group_num` (4 records, 24 entries) and `ot_group_rx` (20 records, 300
+  entries) were designed in step 3a and are now counted, each with its
+  namespace.
+- The modeled total rises by 327 to 12,768 of 16,128.
+- Factory reset erases the whole partition, these namespaces included.
+
+**Host tests.**
+
+- `group_member_messages_tests`, 9 groups, real libsodium: roster then texts
+  both ways, replay and tampering, restarts on either side, a roster update
+  before the next text with three boards, a refused roster and failed
+  deliveries, strangers, phone input checks, the lanes, and Stop Trust ending
+  the pair.
+- `companion_group_owner_tests`, 24 cases: the joiner's roster slot, the
+  three commands and their codec.
+- `f5_pairing_nvs_tests`: the three new stores' keys and sizes.
+
+**Not yet:**
+
+- introduced pairs, so member-to-member texts;
+- the 16-byte group ACK;
+- group positions and statuses;
+- a removed member's notice;
+- reclaiming `ot_group_num` and `ot_group_rx` records after Stop Trust (both
+  hold a fixed number of records and never free one);
+- board acceptance.
 
 ## Implementation order
 

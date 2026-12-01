@@ -17,6 +17,8 @@ namespace opentrail::target::heltec_v4_bench {
 namespace {
 // F8 step 2e: the QR join runtime's latest step (app task only).
 companion::GroupJoinProgress g_join_progress{};
+GroupMessageHandler g_message_handler = nullptr;
+void* g_message_context = nullptr;
 
 class BoardGroupPlatform final : public companion::GroupConfigurationPlatform {
 public:
@@ -61,6 +63,14 @@ public:
     }
 
     companion::GroupJoinProgress join_progress() noexcept override { return g_join_progress; }
+
+    companion::GroupConfigurationResult group_messages(const companion::GroupConfigurationCommand& command) noexcept
+        override {
+        if (g_message_handler == nullptr) return {command.operation, companion::GroupConfigurationStatus::unavailable};
+        return g_message_handler(g_message_context, command);
+    }
+
+    bool local_key(identity::roster::PublicKey& out) noexcept { return read_key(&inputs_, out); }
 
     bool wipe_group_pair_keys(std::uint64_t group) noexcept override {
         auto* keys = pair_keys();
@@ -203,6 +213,15 @@ persistence::GroupQrPairKeys* companion_group_pair_keys() { return g_platform ? 
 
 void companion_group_pair_keys_reopen() {
     if (g_platform) g_platform->pair_keys_reopen();
+}
+
+bool companion_group_local_key(identity::roster::PublicKey& out) {
+    return g_platform != nullptr && g_platform->local_key(out);
+}
+
+void register_group_message_handler(GroupMessageHandler handler, void* context) {
+    g_message_context = context;
+    g_message_handler = handler;
 }
 
 #if OPENTRAIL_LORA_LINK_TEST

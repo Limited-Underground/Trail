@@ -22,7 +22,7 @@ def run() -> int:
     includes=[ROOT/'tests/host/f5_pairing_nvs_stubs',ROOT/'firmware/targets/heltec_v4_bench/main',
         ROOT/'firmware/components/security_evaluation/include',ROOT/'firmware/components/security/include',
         ROOT/'firmware/components/persistence/include',ROOT/'firmware/components/identity/include',
-        ROOT/'firmware/components/companion/include',
+        ROOT/'firmware/components/companion/include',ROOT/'firmware/components/delivery/include',
         component/'libsodium/src/libsodium/include',component/'port_include']
     command=[compiler,'-std=c++17','-O2','-Wall','-Wextra','-Werror','-fno-rtti','-fno-exceptions','-DSODIUM_STATIC']
     for include in includes:

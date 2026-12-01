@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <memory>
 
 namespace opentrail::companion {
 namespace {
@@ -100,6 +101,9 @@ GroupConfigurationResult ConfigurationGroupOwner::execute(
         result.progress = platform_.join_progress();
         return result;
     }
+    if (request.operation == Operation::send_group_text || request.operation == Operation::read_group_messages ||
+        request.operation == Operation::group_delivery)
+        return platform_.group_messages(request);
 
     roster_.reset();
     index_.emplace(catalog_, fingerprint);
@@ -395,6 +399,98 @@ Error ConfigurationGroupOwner::open_qr_group(const roster::qr::Descriptor& d, ro
     if (opened != Error::none) return opened;
     if (snapshot.state != roster::State::active || snapshot.group.group_id != d.group) return Error::refused;
     return Error::none;
+}
+
+bool ConfigurationGroupOwner::open_slots(const roster::PublicKey& local, bool commission) noexcept {
+    roster::Fingerprint fingerprint{};
+    if (!crypto_.fingerprint(local, fingerprint) || fingerprint == roster::Fingerprint{}) return false;
+    roster_.reset();
+    index_.emplace(catalog_, fingerprint);
+    const auto catalog = index_->reopen();
+    slots_ = {};
+    if (!inspect(local, slots_)) return false;
+    if (catalog == IndexError::none) return true;
+    const bool blank =
+        std::none_of(slots_.begin(), slots_.end(), [](const Slot& slot) { return slot.group_id != 0; });
+    return catalog == IndexError::missing && blank && commission && index_->initialize() == IndexError::none;
+}
+
+const ConfigurationGroupOwner::Slot* ConfigurationGroupOwner::slot_for(std::uint64_t group) const noexcept {
+    if (group == 0) return nullptr;
+    const auto found = std::find_if(slots_.begin(), slots_.end(),
+                                    [group](const Slot& slot) { return slot.group_id == group; });
+    return found == slots_.end() ? nullptr : &*found;
+}
+
+bool ConfigurationGroupOwner::messaging_roster(std::uint64_t group, roster::Roster& out, roster::Digest& digest,
+                                               bool& owned) noexcept {
+    const auto* signer = platform_.prepare();
+    if (!signer || !open_slots(signer->public_key(), false)) return false;
+    const auto* slot = slot_for(group);
+    roster::DurableRosterSnapshot snapshot{};
+    if (!slot || load_snapshot(*slot, snapshot) != Error::none || snapshot.state != roster::State::active ||
+        snapshot.group.group_id != group)
+        return false;
+    roster::Roster decoded{};
+    if (roster::decode(roster_bytes_.data(), snapshot.bytes, decoded) != roster::FormatError::none ||
+        decoded.version != snapshot.version || decoded.group_id != group)
+        return false;
+    out = decoded;
+    digest = snapshot.digest;
+    owned = slot->admin == signer->public_key();
+    return true;
+}
+
+bool ConfigurationGroupOwner::messaging_owns_group(std::uint64_t group) noexcept {
+    const auto* signer = platform_.prepare();
+    if (!signer || !open_slots(signer->public_key(), false)) return false;
+    const auto* slot = slot_for(group);
+    return slot && slot->admin == signer->public_key();
+}
+
+std::size_t ConfigurationGroupOwner::messaging_signed_roster(std::uint64_t group, std::uint8_t* out,
+                                                             std::size_t capacity) noexcept {
+    const auto* signer = platform_.prepare();
+    if (!out || !signer || !open_slots(signer->public_key(), false)) return 0;
+    const auto* slot = slot_for(group);
+    roster::DurableRosterSnapshot snapshot{};
+    if (!slot || slot->admin != signer->public_key() || load_snapshot(*slot, snapshot) != Error::none ||
+        snapshot.state != roster::State::active || snapshot.bytes == 0 || snapshot.bytes > capacity)
+        return 0;
+    std::copy_n(roster_bytes_.data(), snapshot.bytes, out);
+    return snapshot.bytes;
+}
+
+bool ConfigurationGroupOwner::offer_member_roster(std::uint64_t group, const roster::PublicKey& admin,
+                                                  const std::uint8_t* bytes, std::size_t size) noexcept {
+    // Version 1 lists only the admin, so a joiner's first roster is 2 or later.
+    constexpr std::uint32_t kFirstMemberVersion = 2;
+    const auto* signer = platform_.prepare();
+    if (!signer || group == 0 || !bytes || size == 0 || size > roster::kMaximumRosterBytes ||
+        admin == signer->public_key() || admin == roster::PublicKey{})
+        return false;
+    const auto local = signer->public_key();
+    // Check in memory before any slot is made for it.
+    auto& trial = trial_;
+    std::destroy_at(&trial);
+    ::new (static_cast<void*>(&trial)) roster::RosterState();
+    if (!trial.initialize(admin, group, local, kFirstMemberVersion) ||
+        trial.offer(bytes, size, crypto_) != roster::Outcome::accepted)
+        return false;
+    if (!open_slots(local, true)) return false;
+    const auto* slot = slot_for(group);
+    if (slot && slot->admin != admin) return false;  // another admin under this group ID
+    if (slot) {
+        auto& owner = roster_.emplace(rosters_, *index_, crypto_, slot->admin, group, slot->local,
+                                      slot->minimum_version);
+        if (owner.reopen() != Error::none) return false;
+    } else {
+        auto& owner = roster_.emplace(rosters_, *index_, crypto_, admin, group, local, kFirstMemberVersion);
+        if (owner.initialize() != Error::none) return false;
+    }
+    const auto offered = roster_->offer(bytes, size);
+    return offered.error == Error::none &&
+           (offered.outcome == roster::Outcome::accepted || offered.outcome == roster::Outcome::duplicate);
 }
 
 bool ConfigurationGroupOwner::qr_join_roster(const roster::qr::Descriptor& d, roster::Roster& out) noexcept {
