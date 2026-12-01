@@ -337,6 +337,15 @@ def run(output, cached_component=None, part="all"):
                    ROOT / "tests/host/companion_direct_configuration_tests.cpp"],
                   [f5_components / "companion/include", *base], (), " direct configuration vectors",
                   [str(ROOT / "tests/fixtures/companion_direct_configuration_v1.tsv")])
+            suite("companion_direct_owner_tests",
+                  [f5_components / "companion/src/companion_direct_owner.cpp",
+                   f5_components / "companion/src/direct_conversation_owner.cpp",
+                   f5_components / "companion/src/companion_direct_configuration.cpp",
+                   f5_components / "companion/src/companion_device_name_owner.cpp",
+                   f5_components / "companion/src/companion_device_name_codec.cpp",
+                   ROOT / "tests/host/companion_direct_owner_tests.cpp"],
+                  [f5_components / "companion/include", f5_components / "time/include", *base], (),
+                  " direct configuration backend groups")
             suite("pairing_completion_journal_tests", [*common, ROOT / "tests/host/pairing_completion_journal_tests.cpp"],
                   base, (), " pairing completion journal groups")
             suite("pairing_completion_archive_tests", [*common, ROOT / "tests/host/pairing_completion_archive_tests.cpp"],

@@ -1,0 +1,46 @@
+#pragma once
+
+#include <cstdint>
+
+#include "opentrail/companion_configuration_dispatcher.hpp"
+#include "opentrail/direct_conversation_owner.hpp"
+
+namespace opentrail::companion {
+
+// The board's live Bluetooth link for the protected app. 0xffff when none.
+class DirectLinkPort {
+public:
+    virtual ~DirectLinkPort() = default;
+    [[nodiscard]] virtual std::uint16_t connection_handle() noexcept = 0;
+};
+
+// F9/A6: the protected app's OTDC commands on the board. Serialized app-task
+// owner. It binds each command to the live attachment and admission time, then
+// asks the DirectConversationOwner, which alone decides consent and storage.
+// A binding the app names must be exactly the one the authenticated attempt
+// reviewed. Text sending needs the board radio route and answers unavailable
+// until that route exists.
+class ConfigurationDirectOwner final : public ConfigurationDirectBackend {
+public:
+    ConfigurationDirectOwner(DeviceNameAuthoritySource& authority, DirectConversationOwner& owner,
+                             DirectLinkPort& link)
+        : authority_(authority), owner_(owner), link_(link) {}
+    ConfigurationDirectOwner(const ConfigurationDirectOwner&) = delete;
+    ConfigurationDirectOwner& operator=(const ConfigurationDirectOwner&) = delete;
+
+    [[nodiscard]] bool available() const noexcept override { return true; }
+    [[nodiscard]] DirectConfigurationResult execute(
+        const DeviceNameContext&, const DirectConfigurationCommand&, std::uint64_t admitted_ms) noexcept override;
+
+private:
+    [[nodiscard]] DirectConfigurationResult run(const DeviceNameAuthority&, const DirectConfigurationCommand&);
+    DirectResult reviewed_exactly(const DeviceNameAuthority&, const DirectConfigurationBinding&);
+
+    DeviceNameAuthoritySource& authority_;
+    DirectConversationOwner& owner_;
+    DirectLinkPort& link_;
+    std::uint64_t delivery_{0};
+    std::uint32_t exchange_{0};
+};
+
+}  // namespace opentrail::companion

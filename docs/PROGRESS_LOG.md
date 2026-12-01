@@ -4,6 +4,32 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-01
 
+### OT-0354 Board command owner for direct conversations (F9)
+
+V1 requirement 5 (conversations outside a group); checklist F9, A6; issue #100. A chat starts
+with a short code one phone shows and the other enters (D-230, which replaces the Nearby people
+request of D-221 Q-6 for V1; design in `docs/security/DIRECT_CONVERSATIONS_V1.md`).
+
+- Check first: the consent owner, D-163 storage, direct pairing, scoped text and the OTDC
+  codec and dispatcher route are on main (#304, #313), but the board passes no direct
+  backend to the dispatcher, so every OTDC command answers unavailable.
+- New `ConfigurationDirectOwner` (`firmware/components/companion`): the board side of the
+  OTDC commands. Each command must come from the live protected attachment within the
+  admission lifetime. Begin opens one invitation request with the phone's role and code on
+  the live Bluetooth link. Review reports the peer the authenticated attempt reached (busy
+  until then; a blocked peer ends the attempt without a prompt). Accept and finish act only
+  for exactly that reviewed peer and scope. Read reports empty, waiting for the other person,
+  accepted, ready (only with a live traffic grant) or ending; read-blocked lists the block
+  list. End, block (also an unwanted invitation, I-105) and unblock go to the consent owner.
+  Send answers unavailable until the board radio route exists.
+- `DirectConversationOwner` gains a review step and read-only views of its slots and block list.
+- Host: `companion_direct_owner_tests` (9 groups) in the native security part; every result
+  it returns is checked against the OTDC encoder. Three deliberate breaks (accepting a
+  different peer, reporting ready without a grant, skipping the attachment check) each fail a
+  group.
+- Not on the board yet: the board composition (direct pairing and text over the Link Test
+  radio, received and delivery events to the phone) follows once the multi-peer messaging
+  path is settled with F8.
 ### OT-0353 Group member messages on the board (F8)
 
 Group texts now go from board to board over the group's pairs (Link Test builds only, D-170 b).

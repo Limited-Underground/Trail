@@ -1,0 +1,374 @@
+// F9/A6: the board's OTDC backend over the direct-conversation owner.
+// Synthetic pairing evidence stands in for the radio exchange; the owner and
+// the wire codec are the real ones.
+#include "opentrail/companion_direct_owner.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <optional>
+
+namespace {
+using namespace opentrail::companion;
+using namespace opentrail::persistence;
+using Op = DirectConfigurationOperation;
+using Status = DirectConfigurationStatus;
+using State = DirectConfigurationState;
+
+const char* scenario = "setup";
+
+void check(bool condition, const char* expression, int line) {
+    if (condition) return;
+    std::cerr << scenario << " at line " << line << ": " << expression << '\n';
+    std::exit(EXIT_FAILURE);
+}
+
+#define CHECK(value) check(static_cast<bool>(value), #value, __LINE__)
+
+struct Kv final : PersistentKvBackend {
+    using Blob = std::array<std::uint8_t, DirectConversationOwner::kCatalogBytes>;
+    std::optional<Blob> durable, staged;
+    bool fail_read{false};
+    unsigned commits{0};
+
+    PersistentKvBackendError read_blob(const char*, const char*, const char*, std::uint8_t* out,
+                                       std::size_t capacity, std::size_t& size) override {
+        size = 0;
+        if (fail_read) return PersistentKvBackendError::io_failure;
+        if (!durable) return PersistentKvBackendError::not_found;
+        CHECK(capacity >= durable->size());
+        size = durable->size();
+        std::copy(durable->begin(), durable->end(), out);
+        return PersistentKvBackendError::none;
+    }
+    PersistentKvBackendError write_blob(const char*, const char*, const char*, const std::uint8_t* data,
+                                        std::size_t size) override {
+        CHECK(!staged && size == Blob{}.size());
+        staged.emplace();
+        std::copy_n(data, size, staged->begin());
+        return PersistentKvBackendError::none;
+    }
+    PersistentKvBackendError erase_key(const char*, const char*, const char*) override {
+        return PersistentKvBackendError::invalid_argument;
+    }
+    PersistentKvBackendError commit(const char*, const char*) override {
+        CHECK(staged);
+        ++commits;
+        durable = staged;
+        staged.reset();
+        return PersistentKvBackendError::none;
+    }
+};
+
+struct Pairing final : DirectPairingPort {
+    SelectedEnrollmentRequest pending{};
+    std::optional<DirectBinding> review;
+    std::map<DirectIdentity, std::uint64_t> sessions;
+    bool peer_vote{false};
+    unsigned begins{0}, votes{0}, cancellations{0};
+    std::optional<std::size_t> retired_slot;
+
+    bool matches(const SelectedEnrollmentRequest& r) const {
+        return pending.exchange_id != 0 && pending.exchange_id == r.exchange_id &&
+            pending.delivery_token == r.delivery_token && pending.connection_handle == r.connection_handle &&
+            pending.role == r.role && pending.pairing_code == r.pairing_code;
+    }
+    bool begin(const SelectedEnrollmentRequest& r) override {
+        ++begins;
+        pending = r;
+        return true;
+    }
+    std::optional<DirectBinding> reviewed(const SelectedEnrollmentRequest& r) override {
+        return matches(r) ? review : std::nullopt;
+    }
+    bool commit_local_vote(const SelectedEnrollmentRequest& r, const DirectBinding& b) override {
+        if (!matches(r) || !review || !(*review == b)) return false;
+        ++votes;
+        return true;
+    }
+    bool peer_committed(const SelectedEnrollmentRequest& r, const DirectBinding& b) override {
+        return matches(r) && review && *review == b && peer_vote;
+    }
+    void cancel(const SelectedEnrollmentRequest& r) override {
+        if (!matches(r)) return;
+        ++cancellations;
+        pending = {};
+    }
+    bool retire_scope(std::size_t slot, const DirectBinding& b) override {
+        retired_slot = slot;
+        sessions.erase(b.scope);
+        return true;
+    }
+    std::uint64_t ready_session(const DirectBinding& b) const override {
+        const auto found = sessions.find(b.scope);
+        return found == sessions.end() ? 0 : found->second;
+    }
+};
+
+struct Packets final : DirectPacketPort {
+    std::map<DirectIdentity, std::uint64_t> claims;
+    bool claim(const DirectIdentity& scope, std::uint64_t generation) override {
+        return generation != 0 && claims.emplace(scope, generation).second;
+    }
+    bool quiesce_and_retire(const DirectIdentity& scope, std::uint64_t generation) override {
+        const auto found = claims.find(scope);
+        if (found == claims.end()) return true;
+        if (found->second != generation) return false;
+        claims.erase(found);
+        return true;
+    }
+};
+
+struct Authority final : DeviceNameAuthoritySource {
+    DeviceNameAuthority value{DeviceNamePhase::connected, {1, 2, 3, 4, 5, 6, 7}, 1000};
+    DeviceNameAuthority current() noexcept override { return value; }
+};
+
+struct Link final : DirectLinkPort {
+    std::uint16_t handle{9};
+    std::uint16_t connection_handle() noexcept override { return handle; }
+};
+
+DirectBinding contact(std::uint8_t peer) {
+    DirectBinding binding{};
+    binding.peer[0] = peer;
+    binding.scope[0] = peer;
+    binding.scope[1] = 0x5c;
+    return binding;
+}
+
+DirectConfigurationBinding wire(const DirectBinding& b) { return {b.peer, b.scope}; }
+
+struct Fixture {
+    Kv storage;
+    Pairing pairing;
+    Packets packets;
+    Authority authority;
+    Link link;
+    DirectConversationOwner owner{storage, pairing, packets};
+    ConfigurationDirectOwner backend{authority, owner, link};
+
+    // Every result the backend returns must be one the OTDC encoder accepts.
+    DirectConfigurationResult run(DirectConfigurationCommand command,
+                                  std::optional<std::uint64_t> admitted = std::nullopt) {
+        ++authority.value.now_ms;
+        const auto result = backend.execute(authority.value.context, command,
+                                            admitted ? *admitted : authority.value.now_ms);
+        CHECK(result.operation == command.operation);
+        std::array<std::uint8_t, kConfigurationPayloadBytes> bytes{};
+        CHECK(encode_direct_configuration_result(result, bytes.data(), bytes.size()).encoded());
+        return result;
+    }
+    DirectConfigurationResult begin(std::uint8_t role = 1, std::uint32_t code = 123456) {
+        DirectConfigurationCommand c{Op::begin};
+        c.role = role;
+        c.code = code;
+        return run(c);
+    }
+    DirectConfigurationResult with_binding(Op op, const DirectBinding& b) {
+        DirectConfigurationCommand c{op};
+        c.binding = wire(b);
+        return run(c);
+    }
+    DirectConfigurationResult read(std::uint8_t slot, Op op = Op::read) {
+        DirectConfigurationCommand c{op};
+        c.slot = slot;
+        return run(c);
+    }
+    void accepted(const DirectBinding& b) {
+        CHECK(begin().status == Status::ok);
+        pairing.review = b;
+        CHECK(with_binding(Op::accept, b).status == Status::ok);
+        pairing.peer_vote = true;
+        CHECK(with_binding(Op::finish, b).status == Status::ok);
+        pairing.peer_vote = false;
+    }
+};
+
+void attachment_and_storage_gate_every_command() {
+    scenario = "attachment and storage gate every command";
+    Fixture f;
+    const auto stale_admission = f.authority.value.now_ms;
+    f.authority.value.now_ms += DeviceNameOwner::admission_lifetime_ms + 10;
+    CHECK(f.run({Op::review}, stale_admission).status == Status::refused);
+    auto other = f.authority.value.context;
+    ++other.session_nonce;
+    CHECK(f.backend.execute(other, {Op::review}, f.authority.value.now_ms).status == Status::refused);
+    f.authority.value.phase = DeviceNamePhase::disconnected;
+    CHECK(f.begin().status == Status::refused);
+    CHECK(f.pairing.begins == 0 && f.storage.commits == 0);
+
+    Fixture broken;
+    broken.storage.fail_read = true;
+    CHECK(broken.begin().status == Status::unavailable);
+    CHECK(broken.read(0).status == Status::unavailable);
+    CHECK(broken.pairing.begins == 0);
+}
+
+void begin_routes_only_a_valid_role_and_code() {
+    scenario = "begin routes only a valid role and code";
+    Fixture f;
+    CHECK(f.begin(0).status == Status::refused);
+    f.link.handle = 0xffff;
+    CHECK(f.begin().status == Status::unavailable);
+    f.link.handle = 9;
+    CHECK(f.pairing.begins == 0);
+    // A Ready attachment counts as connected for the invitation request.
+    f.authority.value.phase = DeviceNamePhase::ready;
+    CHECK(f.begin(2, 654321).status == Status::ok);
+    CHECK(f.pairing.begins == 1 && f.pairing.pending.role == CompanionEnrollmentRole::responder &&
+          f.pairing.pending.pairing_code == 654321 && f.pairing.pending.connection_handle == 9);
+    CHECK(f.begin().status == Status::busy);
+    CHECK(f.storage.commits == 0);
+}
+
+void review_and_accept_name_exactly_the_reviewed_peer() {
+    scenario = "review and accept name exactly the reviewed peer";
+    Fixture f;
+    const auto b = contact(0x21);
+    CHECK(f.run({Op::review}).status == Status::stale);  // no invitation yet
+    CHECK(f.begin().status == Status::ok);
+    CHECK(f.run({Op::review}).status == Status::busy);  // exchange still running
+    CHECK(f.with_binding(Op::accept, b).status == Status::busy);
+    f.pairing.review = b;
+    const auto review = f.run({Op::review});
+    CHECK(review.status == Status::ok && review.binding == wire(b));
+    auto wrong = b;
+    wrong.scope[5] ^= 1;
+    CHECK(f.with_binding(Op::accept, wrong).status == Status::stale);
+    CHECK(f.pairing.votes == 0 && f.storage.commits == 0);
+    CHECK(f.with_binding(Op::accept, b).status == Status::ok);
+    CHECK(f.pairing.votes == 1 && f.storage.commits == 1);
+    const auto waiting = f.read(0);
+    CHECK(waiting.status == Status::ok && waiting.state == State::waiting_for_peer &&
+          waiting.binding == wire(b) && waiting.generation == 0);
+    CHECK(f.with_binding(Op::finish, wrong).status == Status::stale);
+    CHECK(f.with_binding(Op::finish, b).status == Status::busy);  // peer not committed
+    f.pairing.peer_vote = true;
+    CHECK(f.with_binding(Op::finish, b).status == Status::ok);
+    const auto accepted = f.read(0);
+    CHECK(accepted.status == Status::ok && accepted.state == State::accepted && accepted.generation == 0);
+    CHECK(f.with_binding(Op::finish, b).status == Status::stale);  // request already finished
+}
+
+void read_reports_ready_only_with_a_live_traffic_grant() {
+    scenario = "read reports ready only with a live traffic grant";
+    Fixture f;
+    const auto b = contact(0x31);
+    f.accepted(b);
+    CHECK(f.read(0).state == State::accepted);
+    f.pairing.sessions[b.scope] = 4;
+    CHECK(f.read(0).state == State::accepted);  // a session alone is not a grant
+    CHECK(f.owner.activate(b) == DirectResult::ok);
+    const auto ready = f.read(0);
+    CHECK(ready.state == State::ready && ready.generation != 0 && ready.binding == wire(b));
+    f.pairing.sessions.erase(b.scope);  // rekey lost
+    CHECK(f.read(0).state == State::accepted);
+    const auto empty = f.read(1);
+    CHECK(empty.status == Status::ok && empty.state == State::empty && empty.binding == DirectConfigurationBinding{});
+    CHECK(f.read(8).status == Status::refused);
+}
+
+void decline_ends_the_attempt_without_storage() {
+    scenario = "decline ends the attempt without storage";
+    Fixture f;
+    CHECK(f.run({Op::decline}).status == Status::stale);
+    CHECK(f.begin().status == Status::ok);
+    f.pairing.review = contact(0x41);
+    CHECK(f.run({Op::decline}).status == Status::ok);
+    CHECK(f.pairing.cancellations == 1 && f.storage.commits == 0);
+    CHECK(f.run({Op::review}).status == Status::stale);
+    CHECK(f.read(0).state == State::empty);
+}
+
+void block_from_invitation_then_unblock() {
+    scenario = "block from invitation then unblock";
+    Fixture f;
+    const auto b = contact(0x51);
+    CHECK(f.begin().status == Status::ok);
+    f.pairing.review = b;
+    CHECK(f.with_binding(Op::block, b).status == Status::ok);  // I-105, before any consent
+    const auto row = f.read(0, Op::read_blocked);
+    CHECK(row.status == Status::ok && row.slot == 0 && row.binding.peer == b.peer &&
+          row.binding.scope == DirectIdentity{});
+    CHECK(f.read(0).state == State::empty);
+    // A fresh invitation that reaches the blocked person ends without a prompt.
+    CHECK(f.begin().status == Status::ok);
+    CHECK(f.run({Op::review}).status == Status::blocked);
+    CHECK(f.run({Op::review}).status == Status::stale);
+    DirectConfigurationCommand unblock{Op::unblock};
+    unblock.binding.peer = b.peer;
+    CHECK(f.run(unblock).status == Status::ok);
+    CHECK(f.read(0, Op::read_blocked).binding.peer == DirectIdentity{});
+    CHECK(f.run(unblock).status == Status::stale);
+    CHECK(f.read(16, Op::read_blocked).status == Status::refused);
+}
+
+void end_and_block_retire_an_accepted_conversation() {
+    scenario = "end and block retire an accepted conversation";
+    Fixture f;
+    const auto first = contact(0x61), second = contact(0x62);
+    f.accepted(first);
+    f.accepted(second);
+    CHECK(f.read(1).binding == wire(second));
+    auto wrong = first;
+    wrong.scope[3] ^= 1;
+    CHECK(f.with_binding(Op::end, wrong).status == Status::stale);
+    CHECK(f.with_binding(Op::end, first).status == Status::ok);
+    CHECK(f.pairing.retired_slot && *f.pairing.retired_slot == 0 && f.read(0).state == State::empty);
+    CHECK(f.read(0, Op::read_blocked).binding.peer == DirectIdentity{});
+    CHECK(f.with_binding(Op::block, second).status == Status::ok);
+    CHECK(f.read(1).state == State::empty && f.read(0, Op::read_blocked).binding.peer == second.peer);
+}
+
+void send_waits_for_the_radio_route() {
+    scenario = "send waits for the radio route";
+    Fixture f;
+    const auto b = contact(0x71);
+    f.accepted(b);
+    f.pairing.sessions[b.scope] = 2;
+    CHECK(f.owner.activate(b) == DirectResult::ok);
+    DirectConfigurationCommand send{Op::send};
+    send.text.slot = 0;
+    send.text.generation = f.read(0).generation;
+    send.text.message_id = 1;
+    send.text.size = 2;
+    send.text.bytes[0] = 'h';
+    send.text.bytes[1] = 'i';
+    CHECK(f.run(send).status == Status::unavailable);
+}
+
+void catalog_survives_a_restart() {
+    scenario = "catalog survives a restart";
+    Fixture f;
+    const auto b = contact(0x81);
+    f.accepted(b);
+    DirectConversationOwner restarted{f.storage, f.pairing, f.packets};
+    ConfigurationDirectOwner backend{f.authority, restarted, f.link};
+    ++f.authority.value.now_ms;
+    DirectConfigurationCommand read{Op::read};
+    const auto result = backend.execute(f.authority.value.context, read, f.authority.value.now_ms);
+    CHECK(result.status == Status::ok && result.state == State::accepted && result.binding == wire(b));
+}
+
+}  // namespace
+
+int main() {
+    void (*const tests[])() = {
+        attachment_and_storage_gate_every_command,
+        begin_routes_only_a_valid_role_and_code,
+        review_and_accept_name_exactly_the_reviewed_peer,
+        read_reports_ready_only_with_a_live_traffic_grant,
+        decline_ends_the_attempt_without_storage,
+        block_from_invitation_then_unblock,
+        end_and_block_retire_an_accepted_conversation,
+        send_waits_for_the_radio_route,
+        catalog_survives_a_restart,
+    };
+    for (const auto test : tests) test();
+    std::cout << "PASS " << std::size(tests) << " direct configuration backend groups\n";
+    return 0;
+}
