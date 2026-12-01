@@ -1,6 +1,8 @@
 package io.github.nbjelanovic.otclient
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import io.github.nbjelanovic.otprotocol.CompanionPositionSharingState
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -19,6 +21,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
@@ -111,6 +114,63 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
         }
         assertNoProblems()
     }
+
+    @Test fun groupScreensKeepEveryActionReachable() {
+        // Task 4: an administrator's group with a live invitation, a member's group, where people are,
+        // the create form, Delete, and joining under the Preferred and Required location rules.
+        val names = object : V1GroupNameStore {
+            val saved = mapOf(1uL to ("Ridge crew on the long weekend trip" to true), 2uL to ("Valley friends" to false))
+            override fun name(groupId: ULong) = saved[groupId]?.first
+            override fun administrator(groupId: ULong) = saved[groupId]?.second
+            override fun save(groupId: ULong, name: String, administrator: Boolean) = false
+        }
+        fun group(id: ULong, slot: Int) = V1BoardGroupSummary(slot, id, 2u, 1, listOf(
+            V1BoardGroupMember("Admin", true), V1BoardGroupMember("Member 2", false),
+            V1BoardGroupMember("Member 3", false),
+        ), distrusted = false)
+        val position = GroupLocationPosition.available(
+            GroupPositionState.CURRENT, GroupLocationCoordinate.create(451_000_000, 190_000_000)!!, 120, null,
+        )!!
+        val snapshot = GroupLocationSnapshot.create(
+            GroupLocationProvenance.DEVICE_AUTHORITATIVE_SNAPSHOT, 1, CompanionPositionSharingState.ACTIVE,
+            GroupLocationPosition.unavailable(), listOf(GroupLocationPeer.create("Member 2", position)!!),
+        )!!
+        val state = V1BoardGroupState(
+            supported = true, available = true, canCreate = true, groups = listOf(group(1uL, 0), group(2uL, 1)),
+            invite = V1BoardGroupInvite(1uL, "Ridge crew on the long weekend trip",
+                "MESHTRAIL-INVITE-1:" + "A".repeat(200), System.currentTimeMillis()),
+        )
+        ui.setContent {
+            CompositionLocalProvider(
+                LocalV1GroupNames provides names,
+                LocalV1PhoneGps provides { active ->
+                    V1PhoneGpsReading(if (active) V1PhoneGpsState.ALLOW else V1PhoneGpsState.OFF)
+                },
+            ) {
+                MaterialTheme { V1BoardGroupPanel(state, connected = true, onAction = { false }, locations = snapshot) }
+            }
+        }
+        ui.waitForIdle()
+        checkActions("Group")
+        if (press("Delete group")) {
+            checkActions("Delete group")
+            press("Cancel")
+        }
+        for (rule in 1..2) {
+            ui.onNodeWithText("Invite code").performScrollTo().performTextReplacement(V1InviteCodeText.encode(invite(rule)))
+            if (press("Review invitation")) {
+                if (rule == 2) press("Agree to share")
+                checkActions("Join, location rule $rule")
+                press("Cancel")
+            }
+        }
+        assertNoProblems()
+    }
+
+    private fun invite(rule: Int): ByteArray = (
+        "4f54475101010200" + "23".repeat(32) + "f102030405060708" + "00000001" + "86".repeat(32) +
+            "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf" + "%02x01".format(rule) + "04" + "43726577" + "5c".repeat(64)
+        ).chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     /** Scrolls to a button and presses it; records a problem when that is not possible. */
     private fun press(text: String): Boolean = try {

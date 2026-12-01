@@ -204,6 +204,12 @@ it does not amend the frozen OTAR plan, its identifiers, or its release promises
   the text in the notification shade; it is private, so the lock screen shows only "New message"
   or "Urgent message". This is the owner-approved exception to the fixed-text notification rule
   above, limited to these message notifications.
+- Group (OT-0352, D-229): `v1-group-names` stores, per group, the name typed at Create or the
+  label of the accepted invitation, and whether this phone's device created the group. No keys,
+  rosters, members or locations. The Group tab reads the phone's GPS only while "Where people are"
+  shows a member location (or while a person joining a Required group is asked for a fix), to show
+  distance and direction; it is never stored or sent to the device. Sending the phone's location to
+  the group stays the existing **Share my location** lane.
 - The template store uses app-private preferences and remain excluded from backup and
   device transfer. The separately admitted short-lived factory-reset correlation
   receipt remains in its existing dedicated store; no owner binding, pairing

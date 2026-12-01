@@ -1,0 +1,76 @@
+package io.github.nbjelanovic.otclient
+
+import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
+
+/**
+ * Group names typed at Create (D-221 Q-4). The device keeps no group name yet (D-229), so this
+ * phone keeps the name for each group it created or joined, and the invitation carries it to the
+ * person joining. Only the name and whether this phone's device created the group are kept.
+ */
+internal object V1GroupNameRules {
+    const val MAX_CHARS = 40
+    /** The invitation label limit on the device link, in UTF-8 bytes. */
+    const val MAX_BYTES = 47
+    const val FALLBACK = "MeshTrail group"
+
+    /** What the name box accepts while typing: no control characters, at most 40 characters. */
+    fun limit(input: String): String {
+        val text = input.filterNot { it.isISOControl() }
+        return if (text.codePointCount(0, text.length) <= MAX_CHARS) text
+        else text.substring(0, text.offsetByCodePoints(0, MAX_CHARS))
+    }
+
+    /** The name to keep and send, or null when it can't be used as an invitation label. */
+    fun clean(input: String): String? {
+        val text = input.trim()
+        return text.takeIf {
+            it.isNotEmpty() && it.none(Char::isISOControl) && it.codePointCount(0, it.length) <= MAX_CHARS &&
+                it.encodeToByteArray().size <= MAX_BYTES
+        }
+    }
+
+    fun tooLong(input: String) = input.trim().encodeToByteArray().size > MAX_BYTES
+}
+
+internal interface V1GroupNameStore {
+    fun name(groupId: ULong): String?
+    /** True when this phone's device created the group, false when it joined, null when unknown. */
+    fun administrator(groupId: ULong): Boolean?
+    fun save(groupId: ULong, name: String, administrator: Boolean): Boolean
+}
+
+internal class AndroidV1GroupNames(context: Context) : V1GroupNameStore {
+    private val preferences = context.applicationContext.getSharedPreferences("v1-group-names", Context.MODE_PRIVATE)
+
+    override fun name(groupId: ULong): String? =
+        V1GroupNameRules.clean(preferences.getString("name-" + key(groupId), null).orEmpty())
+
+    override fun administrator(groupId: ULong): Boolean? {
+        val role = "admin-" + key(groupId)
+        return if (preferences.contains(role)) preferences.getBoolean(role, false) else null
+    }
+
+    override fun save(groupId: ULong, name: String, administrator: Boolean): Boolean {
+        val clean = V1GroupNameRules.clean(name) ?: return false
+        return preferences.edit()
+            .putString("name-" + key(groupId), clean)
+            .putBoolean("admin-" + key(groupId), administrator)
+            .commit()
+    }
+
+    private fun key(groupId: ULong) = groupId.toString(16)
+}
+
+/** Tests and previews supply their own store. */
+internal val LocalV1GroupNames = staticCompositionLocalOf<V1GroupNameStore?> { null }
+
+@Composable
+internal fun rememberV1GroupNames(): V1GroupNameStore {
+    LocalV1GroupNames.current?.let { return it }
+    val context = LocalContext.current
+    return remember(context) { AndroidV1GroupNames(context) }
+}

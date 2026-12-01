@@ -93,7 +93,8 @@ internal class BleGroupRosterSession(
         intent = action
         expectedScope = target?.scope
         confirmed = emptyList()
-        state = state.copy(busy = true, canCreate = false, groups = emptyList(), notice = null, invite = null)
+        state = state.copy(busy = true, canCreate = false, groups = emptyList(), notice = null, invite = null,
+            createdGroup = null)
         return request(operation, payload, announce = true)
     }
 
@@ -289,7 +290,7 @@ internal class BleGroupRosterSession(
             }
             is V1BoardGroupAction.StopTrust -> {
                 if (match?.distrusted != true) return fail()
-                "Your device stopped trusting this group."
+                "The group was removed from this device."
             }
             is V1BoardGroupAction.Invite -> {
                 if (match == null || match.distrusted || issued == null) return fail()
@@ -304,6 +305,7 @@ internal class BleGroupRosterSession(
         }
         confirmed = discovered.toList()
         val invite = issued.takeIf { intent is V1BoardGroupAction.Invite }
+        val created = match?.groupId?.takeIf { intent is V1BoardGroupAction.Create }
         clearTransaction()
         state = V1BoardGroupState(
             supported = true,
@@ -313,6 +315,7 @@ internal class BleGroupRosterSession(
             notice = message,
             invite = invite,
             joinProgress = state.joinProgress,
+            createdGroup = created,
         )
         changed()
     }

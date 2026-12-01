@@ -74,6 +74,12 @@ above the keyboard with a length counter, one-tap quick-message chips, a red Nee
 until seen, one notification per received message (text off the lock screen) and an unread dot.
 Host-tested, not yet on the phones
 ([progress entry](PROGRESS_LOG.md#ot-0351-messages-conversations-history-composer-notifications-i-144-task-3)). Part of #118 and #117.
+Task 4 makes the Group tab plain: a group name typed at Create (kept on the phone and carried by
+the invitation, because the device keeps no name yet, D-229), members with the administrator
+marked, joining that follows the group's location rule (Off, Preferred, Required with a phone GPS
+fix), Leave group and Delete group instead of Stop trusting, an invitation countdown, and "Where
+people are" as distance, direction and age from the phone. Host-tested, not yet on the phones
+([progress entry](PROGRESS_LOG.md#ot-0352-group-names-joining-under-the-location-rule-leave-and-delete-where-people-are-i-144-task-4)). Part of #99 and #102.
 A received text no longer vanishes when the link drops (I-148, found in bench rerun 2).
 Messages keeps received and sent texts in one saved list, in order, after a disconnect and
 after an app restart (newest 20 each way); a re-delivered text is shown once. Host-tested,

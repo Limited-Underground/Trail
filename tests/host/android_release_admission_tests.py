@@ -423,6 +423,9 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     # pending-setup draft store was removed with "Prepare setup choices" (OT-0348).
     # D-221 Q-8 (task 3, OT-0351) adds one read mark: the number of the last
     # received message the person saw, never message text or identity.
+    # D-229 (task 4, OT-0352) adds group names: per group, the name typed at
+    # Create or carried by the accepted invitation, and whether this phone's
+    # device created it. Never keys, rosters, members or locations.
     gatt_facade_path = (
         main
         / "kotlin"
@@ -436,6 +439,7 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     package = gatt_facade_path.parent
     templates_path = package / "V1MessagesScreen.kt"
     read_mark_path = package / "V1Conversations.kt"
+    group_names_path = package / "V1GroupNames.kt"
     support_path = package / "V1SupportScreen.kt"
     # D-080 (owner, 2026-11-14) separately approves one phone-local display
     # choice: whether the app build label is shown. Admit only its exact private
@@ -445,8 +449,18 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     assert all(
         "SharedPreferences" not in source
         for path, source in production_by_path.items()
-        if path not in {gatt_facade_path, templates_path, display_path, read_mark_path}
+        if path not in {gatt_facade_path, templates_path, display_path, read_mark_path, group_names_path}
     )
+    group_names = production_by_path[group_names_path]
+    assert group_names.count("getSharedPreferences(") == 1
+    assert 'getSharedPreferences("v1-group-names", Context.MODE_PRIVATE)' in group_names
+    assert re.findall(r'getString\("([^"\n]+)"', group_names) == ["name-"]
+    assert re.findall(r'putString\("([^"\n]+)"', group_names) == ["name-"]
+    assert re.findall(r'getBoolean\(([^,\n]+),', group_names) == ["role"]
+    assert re.findall(r'putBoolean\("([^"\n]+)"', group_names) == ["admin-"]
+    for forbidden in ("getStringSet(", "putStringSet(", "getLong(", "putLong(",
+                      "getInt(", "putInt(", "getFloat(", "putFloat("):
+        assert forbidden not in group_names
     read_mark = production_by_path[read_mark_path]
     assert read_mark.count("getSharedPreferences(") == 1
     assert 'getSharedPreferences("v1-conversation-read", Context.MODE_PRIVATE)' in read_mark
