@@ -4,6 +4,31 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-01
 
+### OT-0262a MeshTrail Console: messages over the local link
+
+Not V1; issue #345. Windows simulator only, no board or panel used.
+
+- The five Console host commits move onto main unchanged in content.
+- The Console's serial link model now carries companion profile 5 group member
+  messages (OTGC 10 to 12) and direct conversations (OTDC v1), behind two
+  negotiated feature bits: messages (8) and conversation consent (16). Records
+  carry the link session; Tracker events use exchange numbers from 0x80000000.
+  Group setup stays on the phone.
+- New shared fixture `tests/fixtures/companion_group_messages_v1.tsv` (39 rows),
+  written by `tools/companion_group_message_vectors.py` and checked by the
+  firmware codec (`companion_group_messages_vectors_tests`) and the Console codec.
+  Direct records use the existing OTDC fixture.
+- Receive budget: noise at most 1,024 bytes a second, all input at most 16,384.
+  The earlier 1,024-byte cap on all input dropped the link during ordinary chat
+  reading at 115,200 baud; with it restored three new host groups fail.
+- A conversation client matches results to requests, follows group delivery
+  counts, restarts reading after a board restart, applies direct events by
+  generation, never resends and shows lost requests as unknown. The screens show
+  one delivery line from the Tracker's answer.
+- Host: Core 59 groups, WPF 25 of 25, Windows bridge 23, IPC 11, shell passed.
+- Open: owner approval of the link and trust policy, board revisions, the
+  Tracker-side serial link in firmware, and a board push path for direct events.
+
 ### OT-0355 Direct conversations: pairing on the board radio (F9)
 
 V1 requirement 5; checklist F9, A6; issue #100. D-230 (a chat starts with a code one phone shows and
