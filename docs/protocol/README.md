@@ -26,7 +26,7 @@ The November 2 attempt `981e43cff4914a948386933fb3edb7fb` demonstrated a fixed-s
 | Phone/radio diagnostic DATA/ACK lane | Custom fixed-test traffic and bounded console/opt-in control. | November 2 bidirectional success is diagnostic unauthenticated RF; kept separate from protected Packet-v1 and production delivery. |
 | [Delivery policy v0](DELIVERY_POLICY_V0.md), [priority handoff](PRIORITY_DELIVERY_HANDOFF_V0.md) | Custom software policy above transport. | Host retry/expiry numbers are not firmware/regulatory defaults. Caller authentication/ACK correlation obligations remain separate; packet-v0 gains no generic ACK by documentation. |
 | [Simulator/USB helper](../testing/DUAL_VIRTUAL_LCD_SIMULATOR_V0.md) | Custom unauthenticated `OTS0` host test traffic and presentation. | No production wire, physical LoRa, authenticated peer or target UI acceptance. |
-| [Forwarding](FORWARDING_POLICY_V0.md), [single repeater](SINGLE_REPEATER_FORWARDING_V0.md) | Custom future routing/relay policy. | Preserved later-scope work; direct V1 makes no relay claim and no mutable/mesh contract is introduced here. |
+| [Forwarding](FORWARDING_POLICY_V0.md), [single repeater](SINGLE_REPEATER_FORWARDING_V0.md), [relay envelope candidate](REPEATER_RELAY_ENVELOPE_V1.md) | Custom future routing/relay policy. | Preserved later-scope work; direct V1 makes no relay claim and no mutable/mesh contract is introduced here. |
 
 ## Trace existing requirements to source and validation
 

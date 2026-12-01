@@ -8,7 +8,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "tools"))
-from repeater_power_session import analyze, battery_model
+from repeater_power_session import analyze, battery_model, lora_airtime_ms, relay_budget
 
 
 HEADER = "elapsed_s,battery_v,current_ma,state\n"
@@ -89,6 +89,47 @@ class PlanningModelTests(unittest.TestCase):
         self.assertAlmostEqual(rows[41.0, 120]["drawn_wh_72h"], 15.7982304)
         self.assertEqual([row["nominal_mah_rounded_up_100"] for row in rows.values()], [9000, 9200, 2700, 2900])
         self.assertAlmostEqual(result["assumed_pack_screening_mean_ma"], 86.85185185)
+
+
+class RelayBudgetTests(unittest.TestCase):
+    def test_airtime_matches_the_us915_review_table(self):
+        # REVIEW-US915.md: 70, 194 and 255 bytes at the dispatch contract PHY.
+        self.assertAlmostEqual(lora_airtime_ms(70), 128.256)
+        self.assertAlmostEqual(lora_airtime_ms(194), 307.456)
+        self.assertAlmostEqual(lora_airtime_ms(255), 399.616)
+        self.assertAlmostEqual(lora_airtime_ms(255, bandwidth_hz=500_000), 99.904)
+        for bad in (0, 256):
+            with self.assertRaises(ValueError):
+                lora_airtime_ms(bad)
+
+    def test_envelope_frames_fit_one_frame_and_the_dwell_limit(self):
+        result = relay_budget()
+        frames = result["frames"]
+        self.assertEqual(frames["signature_envelope_v1"]["data_bytes"], 232)
+        self.assertEqual(frames["signature_envelope_v1"]["ack_bytes"], 137)
+        self.assertAlmostEqual(frames["signature_envelope_v1"]["data_ms"], 363.776)
+        self.assertAlmostEqual(frames["signature_envelope_v1"]["ack_ms"], 225.536)
+        self.assertAlmostEqual(frames["group_mac_alternative"]["data_ms"], 297.216)
+        self.assertAlmostEqual(frames["direct_no_envelope"]["data_ms"], 266.496)
+        self.assertLess(result["largest_envelope_ms"], result["dwell_limit_ms"])
+        self.assertAlmostEqual(result["relayed_exchange_tx_seconds"], 0.589312)
+
+    def test_relay_cases_against_the_d098_target(self):
+        rows = {(row["gnss_ma"], row["relayed_exchanges_per_hour"], row["copies_per_frame"]): row
+                for row in relay_budget()["cases"]}
+        self.assertEqual(len(rows), 12)
+        self.assertEqual(rows[41.0, 60, 2]["repeater_transmissions_per_hour"], 240)
+        self.assertAlmostEqual(rows[41.0, 60, 2]["mean_current_ma"], 60.013849, places=5)
+        self.assertEqual(rows[41.0, 15, 1]["nominal_mah_rounded_up_100"], 9000)
+        self.assertEqual(rows[41.0, 60, 2]["nominal_mah_rounded_up_100"], 9300)
+        self.assertEqual(rows[0.0, 60, 2]["nominal_mah_rounded_up_100"], 3000)
+        self.assertEqual(rows[41.0, 60, 4]["nominal_mah_rounded_up_100"], 9700)
+        self.assertEqual(rows[0.0, 60, 4]["nominal_mah_rounded_up_100"], 3300)
+        # GNSS left on is the only reason a case misses the 9,000 mAh target;
+        # every case stays inside the assumed 13,400 mAh pack.
+        self.assertTrue(all(row["within_assumed_pack"] for row in rows.values()))
+        self.assertTrue(all(row["within_d098_target_9000"] for key, row in rows.items() if key[0] == 0.0))
+        self.assertFalse(rows[41.0, 60, 1]["within_d098_target_9000"])
 
 
 if __name__ == "__main__":

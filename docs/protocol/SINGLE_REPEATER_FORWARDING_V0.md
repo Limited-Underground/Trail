@@ -142,6 +142,15 @@ or radio uncertainty never recreates the volatile queue or refunds airtime.
 This work adds a wire-shaped FIFO test using synthetic authorization; it adds
 no admission adapter, second queue, or transmitter.
 
+### Relay envelope v1 candidate (2026-12-01)
+
+[REPEATER_RELAY_ENVELOPE_V1.md](REPEATER_RELAY_ENVELOPE_V1.md) is a host
+candidate for the protected-packet adapter above: the sender signs the exact
+Packet-v1 frame and the group with its identity key, and the Repeater checks it
+against the admin-signed roster's public keys. The "Protected endpoint traffic"
+row stays "Refuse" on every target until the owner accepts a relay authority
+and the receive path, radio profile and persistence are wired.
+
 ## Remaining gates
 
 This host policy plus coordinator does not prove source authentication, packet
