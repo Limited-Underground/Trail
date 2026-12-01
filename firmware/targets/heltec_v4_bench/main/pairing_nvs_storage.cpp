@@ -73,6 +73,13 @@ constexpr std::array<Scope, kScopeCount> kScopes{{
     {"ot_group_rx", Receive::kStorageRecordBytes, budget::kGroupReceiveEntries - 1},
 }};
 
+// A roster record written by an image before I-158 (OTR1) is smaller. It is
+// admitted and read so DurableGroupRoster can expand it; writes use the new size.
+constexpr bool admitted_size(std::size_t scope, std::size_t size) {
+    return size == kScopes[scope].record_bytes ||
+           (scope == kRosterScope && size == Roster::kLegacyStorageRecordBytes);
+}
+
 // The existing storage lock protects this registry, the partition mount, and
 // each namespace handle. The pairing pointer covers construction through
 // retirement, including the interval before register_pairing_storage().
@@ -346,7 +353,7 @@ bool valid_entry(const nvs_entry_info_t& info, const ReadOnlyHandles& handles) {
     std::size_t size = 0;
     if (nvs_get_blob(handles.values[scope], info.key, nullptr, &size) != ESP_OK) return false;
     if (scope == kDirectScope) return direct_inventory_entry(info.key, size);
-    if (size != kScopes[scope].record_bytes) return false;
+    if (!admitted_size(scope, size)) return false;
     if (scope == kPairingScope) return pairing_key_valid(info.key);
     const auto slot = group_record_slot(scope, info.key);
     if (slot == kGroupKeys || g_group_records[slot]) return false;
@@ -1073,8 +1080,8 @@ GroupNvsStorage::Error GroupNvsStorage::read_blob(const char* partition_label, c
     std::size_t size = 0;
     const auto status = nvs_get_blob(handle_, key, nullptr, &size);
     if (status == ESP_ERR_NVS_NOT_FOUND && !g_group_records[slot]) return Error::not_found;
-    if (status != ESP_OK || !g_group_records[slot] || size != kScopes[scope].record_bytes ||
-        nvs_get_blob(handle_, key, data, &size) != ESP_OK || size != kScopes[scope].record_bytes) return fault();
+    if (status != ESP_OK || !g_group_records[slot] || !admitted_size(scope, size) ||
+        nvs_get_blob(handle_, key, data, &size) != ESP_OK || !admitted_size(scope, size)) return fault();
     actual = size;
     return Error::none;
 }
@@ -1111,10 +1118,13 @@ GroupNvsStorage::Error GroupNvsStorage::commit(const char* partition_label, cons
     std::size_t prior_size = 0;
     const auto prior = handle_ == 0 ? ESP_ERR_NVS_NOT_FOUND
         : nvs_get_blob(handle_, staged_key_.data(), nullptr, &prior_size);
-    if (g_group_records[slot] ? (prior != ESP_OK || prior_size != staged_size_)
+    // write_blob() stages only the current size; the prior record may be an older,
+    // smaller roster record (I-158), and replacing it grows the namespace.
+    if (g_group_records[slot] ? (prior != ESP_OK || !admitted_size(scope, prior_size))
                               : prior != ESP_ERR_NVS_NOT_FOUND) return fault();
+    const bool grows = !g_group_records[slot] || prior_size != staged_size_;
 
-    if (!authorize_write(scope, handle_, staged_size_, !g_group_records[slot])) {
+    if (!authorize_write(scope, handle_, staged_size_, grows)) {
         staged_size_ = 0;
         staged_.fill(0);
         staged_key_.fill(0);

@@ -45,6 +45,9 @@ bool companion_group_local_key(identity::roster::PublicKey&);
 // one the commands report unavailable.
 using GroupMessageHandler = companion::GroupConfigurationResult (*)(void*, const companion::GroupConfigurationCommand&);
 void register_group_message_handler(GroupMessageHandler handler, void* context);
+// I-158: this board's roster alias from its stored public name, cut to a whole
+// character within the alias limit. False when no usable name is stored.
+bool board_public_alias(std::array<char, identity::roster::kMaximumAliasBytes>& out, std::size_t& size);
 
 #if OPENTRAIL_LORA_LINK_TEST
 companion::ConfigurationLocationBackend& companion_location_backend(

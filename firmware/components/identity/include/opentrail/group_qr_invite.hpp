@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
 #include "opentrail/group_pair.hpp"
 
@@ -16,6 +17,10 @@ inline constexpr std::size_t kHeaderBytes = 8;
 inline constexpr std::size_t kStartBytes = 220;
 inline constexpr std::size_t kReplyBytes = 184;
 inline constexpr std::size_t kBindingBytes = 104;
+// I-158: an admission frame also carries the sender's public name for the
+// roster: length (1, 0..32) then the name, zero-padded to 32 bytes.
+inline constexpr std::size_t kAdmissionBytes = kBindingBytes + 1 + kMaximumAliasBytes;
+using MemberName = std::array<std::uint8_t, kMaximumAliasBytes>;
 inline constexpr std::size_t kReceiptBytes = 168;
 inline constexpr std::size_t kRecoveryChallengeBytes = 152;
 inline constexpr std::size_t kRecoveryReplyBytes = 200;
@@ -175,6 +180,9 @@ public:
     virtual bool persist(const Retained&, std::uint64_t original_deadline) = 0;
     virtual bool readback(const Retained&) const = 0;
     virtual bool successor_readback(const std::uint8_t*, std::size_t) const = 0;
+    // I-158: this board's name for the roster, a valid alias of 1..32 bytes,
+    // or 0 for none. Sent in this board's admission frame.
+    virtual std::size_t local_name(MemberName& /*out*/) const { return 0; }
 };
 
 class Session {
@@ -195,6 +203,11 @@ public:
     // Admin's proposal is still not membership. Membership evidence requires
     // the exact verified signed successor and the authoritative readback.
     bool successor(const Roster& current, std::string_view alias, Roster& out);
+    // I-158: the name the peer signed into its admission frame (empty if none
+    // or not yet received). Display text only: it grants nothing.
+    [[nodiscard]] std::string_view peer_name() const {
+        return {reinterpret_cast<const char*>(peer_name_.data()), peer_name_bytes_};
+    }
     bool membership(const Roster& previous, std::string_view alias,
                     const std::uint8_t* signed_successor, std::size_t bytes);
 
@@ -235,6 +248,8 @@ private:
     std::optional<Decision> local_decision_, peer_decision_;
     RadioFrame staged_receipt_{}, peer_receipt_{};
     Digest successor_digest_{};
+    MemberName peer_name_{};
+    std::uint8_t peer_name_bytes_{};
     bool active_{}, failed_{}, busy_{}, peer_admission_{}, peer_confirmation_{}, membership_complete_{};
 };
 

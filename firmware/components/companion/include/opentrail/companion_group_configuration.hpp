@@ -8,7 +8,7 @@ inline constexpr std::uint8_t kConfigurationGroupResultKind = 0x8f;
 
 inline constexpr std::size_t kConfigurationGroupSlots = 4;
 inline constexpr std::size_t kConfigurationRosterFragmentBytes = 42;
-inline constexpr std::size_t kConfigurationGroupRosterBytes = 439;
+inline constexpr std::size_t kConfigurationGroupRosterBytes = 584;  // I-158 roster format 2
 inline constexpr std::size_t kConfigurationInviteIdBytes = 16;
 // qr::kDescriptorBaseBytes, and that plus the longest label (qr::kNameBytes).
 inline constexpr std::size_t kConfigurationInviteMinimumBytes = 167;
@@ -25,7 +25,10 @@ enum class GroupConfigurationOperation : std::uint8_t {
     invite = 5, read_invite = 6, join = 7,
     // F8 step 2e: what the board's QR join is doing now, for the app to show.
     join_progress = 8,
-    // 9 is kept for the I-158 group commands.
+    // I-158 / D-231: the admin board ends the group for everyone. It signs and
+    // keeps the "group ended" roster (resent to members over F8's group pair
+    // channel). Scope in, the ended roster's scope out.
+    end_group = 9,
     // F8 member messages: send a text to the group, read received texts in
     // order, and read the delivery of a sent text.
     send_group_text = 10, read_group_messages = 11, group_delivery = 12,
@@ -59,6 +62,7 @@ enum class GroupConfigurationStatus : std::uint8_t {
 };
 enum class GroupConfigurationRosterState : std::uint8_t {
     none = 0, active = 1, distrusted = 2,
+    ended = 3,  // I-158 / D-231: the admin ended the group
 };
 
 struct GroupConfigurationScope {
@@ -159,7 +163,8 @@ struct GroupConfigurationCommand {
     GroupConfigurationScope scope{};
     // Offset zero opens a read by slot. Continuations pin scope and state.
     GroupConfigurationReadRequest read{};
-    // Invite: label shown to the joiner. Read Invite and Join: page.
+    // Invite: label shown to the joiner. Create: the group's name (optional,
+    // kept in the signed roster). Read Invite and Join: page.
     GroupConfigurationLabel label{};
     GroupConfigurationInvitePage invite{};
     // Member message operations only.

@@ -345,6 +345,16 @@ constexpr std::size_t kGroupReadResultBytes = kGroupReadResultScopeOffset + kGro
 static_assert(kGroupScopeBytes == 72);
 static_assert(kGroupReadResultBytes + kConfigurationRosterFragmentBytes == kConfigurationPayloadBytes);
 
+// I-158: Create may carry the group's name: label size (1) then 1..47 bytes.
+// Without a name it stays the original 9-byte command.
+bool create_label_valid(const GroupConfigurationLabel& label) {
+    return label.size <= kConfigurationInviteLabelBytes &&
+        std::all_of(label.bytes.begin() + label.size, label.bytes.end(), [](std::uint8_t b) { return b == 0; });
+}
+std::size_t create_command_size(const GroupConfigurationLabel& label) {
+    return label.size == 0 ? kGroupHeaderBytes + 1 : kGroupHeaderBytes + 2 + label.size;
+}
+
 bool group_header_valid(const std::uint8_t* b, std::size_t size) {
     return b != nullptr && size >= kGroupHeaderBytes && magic(b, "OTGC") && b[4] == 1 && b[7] == 0;
 }
@@ -353,7 +363,8 @@ std::size_t group_command_size(GroupConfigurationOperation operation, std::uint1
     switch (operation) {
     case GroupConfigurationOperation::discover: return kGroupHeaderBytes;
     case GroupConfigurationOperation::create: return kGroupHeaderBytes + 1;
-    case GroupConfigurationOperation::stop_trust: return kGroupScopedBytes;
+    case GroupConfigurationOperation::stop_trust:
+    case GroupConfigurationOperation::end_group: return kGroupScopedBytes;
     case GroupConfigurationOperation::read_roster:
         return kGroupReadCommandBytes + (offset == 0 ? 0 : kGroupScopeBytes);
     case GroupConfigurationOperation::invite:
@@ -407,7 +418,8 @@ bool group_position_valid(std::uint8_t slot, std::uint16_t offset) {
 
 bool group_roster_state_valid(GroupConfigurationRosterState state) {
     return state == GroupConfigurationRosterState::active ||
-        state == GroupConfigurationRosterState::distrusted;
+        state == GroupConfigurationRosterState::distrusted ||
+        state == GroupConfigurationRosterState::ended;
 }
 
 bool group_command_valid(const GroupConfigurationCommand& command) {
@@ -424,7 +436,8 @@ bool group_command_valid(const GroupConfigurationCommand& command) {
         position.offset != 0) return false;
     const auto max_rule = command.operation == GroupConfigurationOperation::create ? 2 : 0;
     return command.location_rule <= max_rule &&
-        (command.operation == GroupConfigurationOperation::stop_trust ?
+        (command.operation == GroupConfigurationOperation::stop_trust ||
+         command.operation == GroupConfigurationOperation::end_group ?
             group_scope_valid(command.scope) : command.scope == GroupConfigurationScope{});
 }
 
@@ -929,15 +942,27 @@ ConfigurationEncodeResult encode_group_configuration_command(const GroupConfigur
     }
     if (invite_operation(static_cast<std::uint8_t>(command.operation)))
         return encode_invite_command(command, out, capacity);
-    if (!(command.label == GroupConfigurationLabel{}) || command.invite.size != 0 || command.invite.offset != 0 ||
+    const bool create = command.operation == GroupConfigurationOperation::create;
+    if ((create ? !create_label_valid(command.label) : !(command.label == GroupConfigurationLabel{})) ||
+        command.invite.size != 0 || command.invite.offset != 0 ||
         command.invite.total_bytes != 0) return {ConfigurationCodecError::malformed, 0};
-    const auto size = group_command_size(command.operation, command.read.offset);
+    const auto size = create ? create_command_size(command.label) :
+        group_command_size(command.operation, command.read.offset);
     if (size == 0 || !group_command_valid(command)) return {ConfigurationCodecError::malformed, 0};
 
-    std::array<std::uint8_t, kGroupReadCommandBytes + kGroupScopeBytes> bytes{'O','T','G','C',1,
+    std::array<std::uint8_t, kConfigurationPayloadBytes> bytes{'O','T','G','C',1,
         static_cast<std::uint8_t>(command.operation)};
-    if (command.operation == GroupConfigurationOperation::create) bytes[kGroupHeaderBytes] = command.location_rule;
-    if (command.operation == GroupConfigurationOperation::stop_trust)
+    static_assert(kGroupReadCommandBytes + kGroupScopeBytes <= kConfigurationPayloadBytes &&
+                  kGroupHeaderBytes + 2 + kConfigurationInviteLabelBytes <= kConfigurationPayloadBytes);
+    if (create) {
+        bytes[kGroupHeaderBytes] = command.location_rule;
+        if (command.label.size != 0) {
+            bytes[kGroupHeaderBytes + 1] = command.label.size;
+            std::copy_n(command.label.bytes.begin(), command.label.size, bytes.data() + kGroupHeaderBytes + 2);
+        }
+    }
+    if (command.operation == GroupConfigurationOperation::stop_trust ||
+        command.operation == GroupConfigurationOperation::end_group)
         write_group_scope(command.scope, bytes.data() + kGroupHeaderBytes);
     if (command.operation == GroupConfigurationOperation::read_roster) {
         const auto& position = command.read;
@@ -964,10 +989,17 @@ ConfigurationDecodeResult<GroupConfigurationCommand> decode_group_configuration_
         if (size < kGroupReadCommandBytes) return {ConfigurationCodecError::malformed, {}};
         command.read = read_group_position(b + kGroupHeaderBytes);
     }
-    if (size != group_command_size(command.operation, command.read.offset))
+    if (command.operation == GroupConfigurationOperation::create && size > kGroupHeaderBytes + 1) {
+        command.label.size = b[kGroupHeaderBytes + 1];
+        if (command.label.size == 0 || command.label.size > kConfigurationInviteLabelBytes ||
+            size != create_command_size(command.label)) return {ConfigurationCodecError::malformed, {}};
+        std::copy_n(b + kGroupHeaderBytes + 2, command.label.size, command.label.bytes.begin());
+    } else if (size != group_command_size(command.operation, command.read.offset)) {
         return {ConfigurationCodecError::malformed, {}};
+    }
     if (command.operation == GroupConfigurationOperation::create) command.location_rule = b[kGroupHeaderBytes];
-    if (command.operation == GroupConfigurationOperation::stop_trust)
+    if (command.operation == GroupConfigurationOperation::stop_trust ||
+        command.operation == GroupConfigurationOperation::end_group)
         command.scope = read_group_scope(b + kGroupHeaderBytes);
     if (command.operation == GroupConfigurationOperation::read_roster && command.read.offset != 0)
         command.scope = read_group_scope(b + kGroupReadCommandBytes);

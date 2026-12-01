@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -128,6 +129,13 @@ Signed removed(const Signed& cur, const PublicKey& k) {
 
 Outcome offer(RosterState& s, const Signed& r) { return s.offer(r.bytes.data(), r.bytes.size(), crypto); }
 
+bool set_alias_for_test(Roster& r, std::string_view alias) {
+    if (alias.size() > kMaximumAliasBytes) return false;
+    r.members[0].alias.fill(0);
+    std::memcpy(r.members[0].alias.data(), alias.data(), alias.size());
+    r.members[0].alias_bytes = static_cast<std::uint8_t>(alias.size());
+    return true;
+}
 RosterState member_state(const PublicKey& own) {
     RosterState s;
     EXPECT(s.initialize(kAdmin, kGroup, own));
@@ -151,9 +159,11 @@ void test_round_trip_and_size_budget() {
     // Seventh member refused.
     Roster seventh{};
     EXPECT(!add_member(v.roster, crypto, kG, "gina", seventh));
-    // Six members with maximum aliases: the design's 5-fragment budget at a 94-byte frame.
-    EXPECT(kMaximumRosterBytes == 439);
-    EXPECT(kMaximumRosterBytes <= 5 * 94);
+    // Six members with maximum aliases and the longest name (format 2, I-158): 7 fragments
+    // at a 94-byte frame, within the 16-fragment limit (D-060). Format 1 was 5.
+    EXPECT(kMaximumRosterBytes == 584);
+    EXPECT(kMaximumRosterBytes <= 7 * 94);
+    EXPECT(kLegacyMaximumRosterBytes == 439);
 }
 
 void test_strict_decode_rejects_malformed() {
@@ -166,16 +176,22 @@ void test_strict_decode_rejects_malformed() {
     };
     Roster r{};
     EXPECT(mutate(0, 'X') == FormatError::magic);
-    EXPECT(mutate(4, 2) == FormatError::format_version);
+    EXPECT(mutate(4, 3) == FormatError::format_version);
+    EXPECT(mutate(4, 0) == FormatError::format_version);
     EXPECT(decode(v.bytes.data(), v.bytes.size() - 1, r) == FormatError::length);
     std::vector<std::uint8_t> longer = v.bytes; longer.push_back(0);
     EXPECT(decode(longer.data(), longer.size(), r) == FormatError::length);
     EXPECT(mutate(49, 3) == FormatError::location_rule);
-    EXPECT(mutate(50, 0) == FormatError::member_count);
-    EXPECT(mutate(50, 7) == FormatError::member_count);
-    EXPECT(mutate(51, 2) == FormatError::role);               // admin not first
-    EXPECT(mutate(51, 9) == FormatError::role);
-    EXPECT(mutate(55, 2) == FormatError::added_in);           // admin added-in must be 1
+    EXPECT(mutate(50, 2) == FormatError::flags);              // reserved flags
+    EXPECT(mutate(50, 0x80) == FormatError::flags);
+    EXPECT(mutate(50, kFlagEnded) == FormatError::none);      // "ended" (signature not checked here)
+    EXPECT(mutate(51, 48) == FormatError::label);             // name longer than 47
+    EXPECT(mutate(51, 3) != FormatError::none);               // name length shifts the body
+    EXPECT(mutate(52, 0) == FormatError::member_count);
+    EXPECT(mutate(52, 7) == FormatError::member_count);
+    EXPECT(mutate(53, 2) == FormatError::role);               // admin not first
+    EXPECT(mutate(53, 9) == FormatError::role);
+    EXPECT(mutate(57, 2) == FormatError::added_in);           // admin added-in must be 1
     // Version 0, and version 1 with a previous digest.
     EXPECT(mutate(16, 0) != FormatError::none);
     Signed one = first();
@@ -202,8 +218,8 @@ void test_structural_rules() {
     // Aliases: empty, too long, control character, invalid UTF-8, overlong, surrogate.
     Roster bad{};
     EXPECT(!create_first(kGroup, kAdmin, "", LocationRule::off, bad));
-    EXPECT(!create_first(kGroup, kAdmin, "seventeen-bytes!!", LocationRule::off, bad));
-    EXPECT(create_first(kGroup, kAdmin, "sixteen-bytes!!!", LocationRule::off, bad));
+    EXPECT(!create_first(kGroup, kAdmin, "thirty-three-bytes-for-an-alias!!", LocationRule::off, bad));
+    EXPECT(create_first(kGroup, kAdmin, "thirty-two-bytes-for-an-alias!!!", LocationRule::off, bad));
     EXPECT(!create_first(kGroup, kAdmin, std::string_view("a\nb"), LocationRule::off, bad));
     EXPECT(!create_first(kGroup, kAdmin, "\xC3", LocationRule::off, bad));
     EXPECT(!create_first(kGroup, kAdmin, "\xC0\xAF", LocationRule::off, bad));
@@ -616,22 +632,26 @@ void test_join_minimum_version_refuses_old_roster() {
 void test_literal_encoding_and_full_size() {
     const Signed v = first();
     const std::vector<std::uint8_t>& b = v.bytes;
-    EXPECT(b.size() == kHeaderBytes + kMemberFixedBytes + 5 + kSignatureBytes);
-    const std::uint8_t head[] = {'O', 'T', 'G', 'R', 1, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0, 0, 0, 1};
+    EXPECT(b.size() == kHeaderBytes + kExtensionBytes + kMemberFixedBytes + 5 + kSignatureBytes);
+    const std::uint8_t head[] = {'O', 'T', 'G', 'R', 2, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0, 0, 0, 1};
     EXPECT(std::memcmp(b.data(), head, sizeof(head)) == 0);
     EXPECT(std::all_of(b.begin() + 17, b.begin() + 49, [](std::uint8_t x) { return x == 0; }));
-    EXPECT(b[49] == 0 && b[50] == 1);                // location rule off, one member
+    EXPECT(b[49] == 0 && b[50] == 0 && b[51] == 0);  // location rule off, no flags, no name
+    EXPECT(b[52] == 1);                              // one member
     const std::uint8_t member[] = {1, 0, 0, 0, 1};   // admin, added in version 1
-    EXPECT(std::memcmp(b.data() + 51, member, sizeof(member)) == 0);
-    EXPECT(std::equal(kAdmin.begin(), kAdmin.end(), b.begin() + 56));
-    EXPECT(b[88] == 5 && std::memcmp(b.data() + 89, "admin", 5) == 0);
-    EXPECT(std::equal(v.roster.signature.begin(), v.roster.signature.end(), b.begin() + 94));
-    // Six members, each with a 16-byte alias, on the wire; every shorter prefix refused.
+    EXPECT(std::memcmp(b.data() + 53, member, sizeof(member)) == 0);
+    EXPECT(std::equal(kAdmin.begin(), kAdmin.end(), b.begin() + 58));
+    EXPECT(b[90] == 5 && std::memcmp(b.data() + 91, "admin", 5) == 0);
+    EXPECT(std::equal(v.roster.signature.begin(), v.roster.signature.end(), b.begin() + 96));
+    // A 47-byte name and six members, each with a 32-byte alias, on the wire; every
+    // shorter prefix refused.
     Roster big{};
-    EXPECT(create_first(kGroup, kAdmin, "aaaaaaaaaaaaaaaa", LocationRule::off, big));
+    EXPECT(create_first(kGroup, kAdmin, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", LocationRule::off,
+                        "Name of the group, forty-seven bytes long. 1234", big));
     Signed cur = seal(big);
-    const char* names[] = {"bbbbbbbbbbbbbbbb", "cccccccccccccccc", "dddddddddddddddd",
-                           "eeeeeeeeeeeeeeee", "ffffffffffffffff"};
+    const char* names[] = {"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccccc",
+                           "dddddddddddddddddddddddddddddddd", "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                           "ffffffffffffffffffffffffffffffff"};
     const PublicKey keys[] = {kB, kC, kD, kE, kF};
     for (std::size_t i = 0; i < 5; ++i) cur = added(cur, keys[i], names[i]);
     EXPECT(cur.bytes.size() == kMaximumRosterBytes);
@@ -651,6 +671,135 @@ void test_literal_encoding_and_full_size() {
     in.resize(possession.size() + body);
     TestSigner(kAdmin).sign(in.data(), in.size(), other.signature);
     EXPECT(!verify_signature(other, kAdmin, crypto));
+}
+
+// I-158: the group's name rides in the signed roster, every successor keeps it, and
+// it is covered by the signature and digest.
+void test_group_label() {
+    const std::string_view name{"Camp \xF0\x9F\x8C\xB2"};
+    Roster r{};
+    EXPECT(create_first(kGroup, kAdmin, "admin", LocationRule::off, name, r));
+    const Signed one = seal(r);
+    EXPECT(one.bytes[51] == 9 && std::memcmp(one.bytes.data() + 52, name.data(), 9) == 0);
+    Roster back{};
+    EXPECT(decode(one.bytes.data(), one.bytes.size(), back) == FormatError::none);
+    EXPECT(back.label_bytes == 9 && std::memcmp(back.label.data(), name.data(), 9) == 0);
+    const Signed two = added(one, kB, "bob");
+    EXPECT(two.roster.label_bytes == 9 && two.roster.label == one.roster.label);
+    // Changing the name changes what the admin signed.
+    Roster renamed = one.roster;
+    renamed.label[0] = 'D';
+    EXPECT(!verify_signature(renamed, kAdmin, crypto));
+    // Name rules: at most 47 bytes, display text only. Empty means no name.
+    Roster bad{};
+    EXPECT(!create_first(kGroup, kAdmin, "admin", LocationRule::off,
+                         "Name of the group, forty-eight bytes long. 12345", bad));
+    EXPECT(!create_first(kGroup, kAdmin, "admin", LocationRule::off, std::string_view("a\tb"), bad));
+    EXPECT(!create_first(kGroup, kAdmin, "admin", LocationRule::off, "\xC3", bad));
+    EXPECT(create_first(kGroup, kAdmin, "admin", LocationRule::off, "", bad) && bad.label_bytes == 0);
+    // A member board reads the name from the roster it accepts.
+    RosterState b = member_state(kB);
+    EXPECT(offer(b, two) == Outcome::accepted);
+    EXPECT(b.roster().label_bytes == 9);
+}
+
+// I-158: rosters written before format 2 still decode, verify and chain; their
+// successors are written in format 2 with the same aliases.
+void test_format_one_rosters_still_read() {
+    Roster r{};
+    EXPECT(create_first(kGroup, kAdmin, "admin", LocationRule::preferred, r));
+    r.format = kLegacyFormatVersion;
+    const Signed old1 = seal(r);
+    EXPECT(old1.bytes[4] == 1 && old1.bytes.size() == kHeaderBytes + kMemberFixedBytes + 5 + kSignatureBytes);
+    EXPECT(old1.bytes[49] == 1 && old1.bytes[50] == 1);  // rule, then member count (no flags or name)
+    Roster back{};
+    EXPECT(decode(old1.bytes.data(), old1.bytes.size(), back) == FormatError::none);
+    EXPECT(back.format == kLegacyFormatVersion && back.label_bytes == 0);
+    std::vector<std::uint8_t> again(kMaximumRosterBytes);
+    again.resize(encode(back, again.data(), again.size()));
+    EXPECT(again == old1.bytes);  // exact bytes, so its digest is unchanged
+    Roster legacy = back;         // format 1 keeps its 16-byte alias limit and has no name
+    EXPECT(set_alias_for_test(legacy, "seventeen-bytes!!") && validate(legacy) == FormatError::alias);
+    legacy = back;
+    legacy.label_bytes = 1;
+    legacy.label[0] = 'x';
+    EXPECT(validate(legacy) == FormatError::label);
+
+    const Signed next = added(old1, kB, "Robert Bobsworth the Third");  // 26 bytes
+    EXPECT(next.roster.format == kFormatVersion && next.bytes[4] == 2);
+    EXPECT(next.roster.previous == old1.digest);
+    RosterState admin;
+    EXPECT(admin.initialize(kAdmin, kGroup, kAdmin));
+    EXPECT(offer(admin, old1) == Outcome::accepted);
+    EXPECT(offer(admin, next) == Outcome::accepted);
+    RosterState b = member_state(kB);
+    EXPECT(offer(b, next) == Outcome::accepted);
+}
+
+void test_alias_prefix_cuts_whole_characters() {
+    EXPECT(alias_prefix("") == 0);
+    EXPECT(alias_prefix("Ana") == 3);
+    EXPECT(alias_prefix(std::string_view("a\nb")) == 0);  // control character
+    EXPECT(alias_prefix("\xC3") == 0);                    // broken UTF-8
+    const std::string forty(40, 'x');
+    EXPECT(alias_prefix(forty) == kMaximumAliasBytes);
+    // 31 ASCII bytes then a two-byte character: the cut drops the whole character.
+    std::string cut(31, 'y');
+    cut += "\xC3\xAB tail";
+    EXPECT(alias_prefix(cut) == 31);
+    // Ten four-byte characters (40 bytes): the first eight fit exactly.
+    std::string trees;
+    for (int i = 0; i < 10; ++i) trees += "\xF0\x9F\x8C\xB2";
+    EXPECT(alias_prefix(trees) == 32);
+}
+
+// I-158 / D-231: the "group ended" roster is the last version. Members that accept
+// it end the group; nothing may follow it.
+void test_end_group() {
+    Roster named{};
+    EXPECT(create_first(kGroup, kAdmin, "admin", LocationRule::off, "Lake", named));
+    const Signed v1 = seal(named);
+    const Signed v2 = added(v1, kB, "bob");
+    Roster last{};
+    EXPECT(end_group(v2.roster, crypto, last));
+    EXPECT(ended(last) && last.version == 3 && last.member_count == 2 && last.label == v2.roster.label);
+    EXPECT(last.previous == v2.digest);
+    const Signed v3 = seal(last);
+    EXPECT(v3.bytes[50] == kFlagEnded);
+    // Nothing is built on an ended roster.
+    Roster after{};
+    EXPECT(!add_member(v3.roster, crypto, kC, "carol", after));
+    EXPECT(!end_group(v3.roster, crypto, after));
+    EXPECT(!change_location_rule(v3.roster, crypto, LocationRule::required, after));
+    // A version-1 or format-1 roster cannot be an ended one.
+    Roster bad = v1.roster;
+    bad.flags = kFlagEnded;
+    EXPECT(validate(bad) == FormatError::flags);
+    bad = v2.roster;
+    bad.flags = kFlagEnded;
+    bad.format = kLegacyFormatVersion;
+    bad.label_bytes = 0;
+    EXPECT(validate(bad) == FormatError::flags);
+    // A member accepts it once and refuses everything after it.
+    RosterState b = member_state(kB);
+    EXPECT(offer(b, v2) == Outcome::accepted);
+    EXPECT(offer(b, v3) == Outcome::accepted_ended);
+    EXPECT(b.state() == State::ended && b.roster().version == 3);
+    EXPECT(offer(b, v3) == Outcome::not_member);
+    EXPECT(!b.accept_member(kAdmin));
+    b.stop_trusting();
+    EXPECT(b.state() == State::distrusted);
+    // A board that first hears of the group through its ended roster ends it too.
+    RosterState late = member_state(kB);
+    EXPECT(offer(late, v3) == Outcome::accepted_ended);
+    // Only the admin can end it: a forged ended roster is refused.
+    Roster forged{};
+    EXPECT(end_group(v2.roster, crypto, forged));
+    const Signed fake = seal(forged, kC);
+    RosterState c = member_state(kB);
+    EXPECT(offer(c, v2) == Outcome::accepted);
+    EXPECT(offer(c, fake) == Outcome::rejected_signature);
+    EXPECT(c.state() == State::active);
 }
 
 void test_terminal_states_refuse_newer_rosters() {
@@ -693,10 +842,14 @@ int main() {
     test_join_minimum_version_refuses_old_roster();
     test_literal_encoding_and_full_size();
     test_terminal_states_refuse_newer_rosters();
+    test_group_label();
+    test_format_one_rosters_still_read();
+    test_alias_prefix_cuts_whole_characters();
+    test_end_group();
     if (failures != 0) {
         std::cerr << failures << " group roster assertion(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "PASS: 23 group roster scenario groups\n";
+    std::cout << "PASS: 27 group roster scenario groups\n";
     return EXIT_SUCCESS;
 }

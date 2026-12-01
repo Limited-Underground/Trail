@@ -566,6 +566,131 @@ void transaction_reentry() {
 
 }  // namespace
 
+// I-158: a record written before roster format 2 ("OTR1", 439-byte roster area)
+// still opens. It reads as the current record; the next change writes "OTR2".
+void legacy_record_still_opens() {
+    Kv kv;
+    GroupPairIndex index(kv, admin);
+    CHECK(index.initialize() == GroupPairIndexError::none);
+    DurableGroupRoster owner(kv, index, crypto, admin, group, admin);
+    Roster first{};
+    CHECK(create_first(group, admin, "Admin", LocationRule::preferred, first));
+    first.format = kLegacyFormatVersion;
+    const auto initial = seal(first);
+    CHECK(initial[4] == 1);
+    CHECK(owner.create_owned(initial.data(), initial.size()) == Err::none);
+
+    // Rewrite the stored record in the old layout, as an older build left it.
+    auto& stored = kv.disk.at({kRosterNs, "g0"});
+    CHECK(stored.size() == DurableGroupRoster::kStorageRecordBytes);
+    constexpr auto kLegacyBody = DurableGroupRoster::kLegacyStorageRecordBytes - sizeof(std::uint32_t);
+    CHECK(std::all_of(stored.begin() + kLegacyBody, stored.end() - 4, [](std::uint8_t b) { return b == 0; }));
+    Bytes legacy(stored.begin(), stored.begin() + kLegacyBody);
+    legacy[3] = '1';
+    const auto crc = configuration_crc32({legacy.data(), legacy.size()});
+    for (int shift = 24; shift >= 0; shift -= 8) legacy.push_back(static_cast<std::uint8_t>(crc >> shift));
+    CHECK(legacy.size() == DurableGroupRoster::kLegacyStorageRecordBytes);
+    const Bytes good_legacy = legacy;
+
+    // A damaged old record is refused like any damaged record.
+    legacy[10] ^= 1;
+    stored = legacy;
+    DurableRosterSlot slot{};
+    CHECK(DurableGroupRoster::inspect_slot(kv, 0, slot) == Err::invalid_record);
+    kv.disk.at({kRosterNs, "g0"}) = good_legacy;
+    CHECK(DurableGroupRoster::inspect_slot(kv, 0, slot) == Err::none);
+    CHECK(slot.admin == admin && slot.group_id == group);
+
+    GroupPairIndex reopened_index(kv, admin);
+    CHECK(reopened_index.reopen() == GroupPairIndexError::none);
+    DurableGroupRoster reopened(kv, reopened_index, crypto, admin, group, admin);
+    CHECK(reopened.reopen() == Err::none);
+    std::array<std::uint8_t, kMaximumRosterBytes> bytes{};
+    DurableRosterSnapshot snapshot{};
+    CHECK(reopened.snapshot(snapshot, bytes.data(), bytes.size()) == Err::none);
+    CHECK(snapshot.state == State::active && snapshot.version == 1 && snapshot.bytes == initial.size());
+    CHECK(std::equal(initial.begin(), initial.end(), bytes.begin()));
+    CHECK(kv.disk.at({kRosterNs, "g0"}).size() == DurableGroupRoster::kLegacyStorageRecordBytes);
+
+    // The next change writes the current record, with a format-2 roster and a long name.
+    Roster next{};
+    CHECK(add_member(first, crypto, peer, "A member name of 30 bytes long", next));
+    const auto successor = seal(next);
+    CHECK(successor[4] == 2);
+    CHECK(offer(reopened, successor).outcome == Outcome::accepted);
+    const auto& rewritten = kv.disk.at({kRosterNs, "g0"});
+    CHECK(rewritten.size() == DurableGroupRoster::kStorageRecordBytes && rewritten[3] == '2');
+    GroupPairIndex third_index(kv, admin);
+    CHECK(third_index.reopen() == GroupPairIndexError::none);
+    DurableGroupRoster third(kv, third_index, crypto, admin, group, admin);
+    CHECK(third.reopen() == Err::none);
+    CHECK(third.snapshot(snapshot, bytes.data(), bytes.size()) == Err::none);
+    CHECK(snapshot.version == 2 && snapshot.bytes == successor.size());
+}
+
+// I-158 / D-231: the admin's ended group is stored as ended, survives a restart,
+// keeps its last roster readable for resending, and Stop trust still works on it.
+void ended_group_persists() {
+    Kv kv;
+    GroupPairIndex index(kv, admin);
+    CHECK(index.initialize() == GroupPairIndexError::none);
+    DurableGroupRoster owner(kv, index, crypto, admin, group, admin);
+    Roster first{}, second{}, last{};
+    CHECK(create_first(group, admin, "Admin", LocationRule::off, "Lake", first));
+    const auto initial = seal(first);
+    CHECK(owner.create_owned(initial.data(), initial.size()) == Err::none);
+    CHECK(add_member(first, crypto, peer, "Peer", second));
+    CHECK(offer(owner, seal(second)).outcome == Outcome::accepted);
+    CHECK(end_group(second, crypto, last));
+    const auto ended_bytes = seal(last);
+    CHECK(offer(owner, ended_bytes).outcome == Outcome::accepted_ended);
+    std::array<std::uint8_t, kMaximumRosterBytes> bytes{};
+    CHECK(owner.copy_signed_roster(bytes.data(), bytes.size()) == ended_bytes.size());
+    CHECK(std::equal(ended_bytes.begin(), ended_bytes.end(), bytes.begin()));
+
+    GroupPairIndex reopened_index(kv, admin);
+    CHECK(reopened_index.reopen() == GroupPairIndexError::none);
+    DurableGroupRoster reopened(kv, reopened_index, crypto, admin, group, admin);
+    CHECK(reopened.reopen() == Err::none);
+    DurableRosterSnapshot snapshot{};
+    CHECK(reopened.snapshot(snapshot, bytes.data(), bytes.size()) == Err::none);
+    CHECK(snapshot.state == State::ended && snapshot.version == 3 && snapshot.bytes == ended_bytes.size());
+    CHECK(offer(reopened, ended_bytes).outcome == Outcome::not_member);
+    GroupPairIndex unopened(kv, admin);
+    DurableGroupRoster read_only(kv, unopened, crypto, admin, group, admin);
+    CHECK(!read_only.read_active_location_rule(0, 3, admin, snapshot.digest));  // no sharing once ended
+    // A stored "active" state holding an ended roster is refused as damaged.
+    auto& stored = kv.disk.at({kRosterNs, "g0"});
+    const auto good = stored;
+    stored[4 + 8 + 64 + 4] = static_cast<std::uint8_t>(State::active);
+    const auto crc_at = stored.size() - 4;
+    const auto crc = configuration_crc32({stored.data(), crc_at});
+    for (int i = 0; i < 4; ++i) stored[crc_at + i] = static_cast<std::uint8_t>(crc >> (24 - 8 * i));
+    GroupPairIndex damaged_index(kv, admin);
+    CHECK(damaged_index.reopen() == GroupPairIndexError::none);
+    DurableGroupRoster damaged(kv, damaged_index, crypto, admin, group, admin);
+    CHECK(damaged.reopen() == Err::invalid_record);
+    stored = good;
+    // The admin stops resending: Stop trust moves it to distrusted.
+    CHECK(reopened.stop_trusting() == Err::none);
+    CHECK(reopened.snapshot(snapshot, bytes.data(), bytes.size()) == Err::none);
+    CHECK(snapshot.state == State::distrusted && snapshot.version == 3);
+}
+
+// A board removed in a version it missed, then sent the ended roster, holds the
+// group as left, and that record opens again after a restart.
+void removed_then_ended() {
+    Fixture f;
+    Roster ended_roster{};
+    CHECK(end_group(f.rosters.removed_self, crypto, ended_roster));
+    const auto ended_bytes = seal(ended_roster);
+    CHECK(offer(f.owner, ended_bytes).outcome == Outcome::accepted_removed_self);
+    GroupPairIndex index(f.kv, local);
+    DurableGroupRoster restored(f.kv, index, crypto, admin, group, local);
+    CHECK(restored.reopen() == Err::none && !restored.find_pair(peer));
+    CHECK(offer(restored, ended_bytes).outcome == Outcome::not_member);
+}
+
 int main() {
     publish_and_reopen();
     conflict_history();
@@ -576,8 +701,11 @@ int main() {
     malformed_records();
     transaction_reentry();
     owned_creation_and_snapshot();
+    legacy_record_still_opens();
+    ended_group_persists();
+    removed_then_ended();
     interrupted_owned_creation();
     terminal_pair_retirement();
     interrupted_distrust_retirement();
-    std::cout << "PASS: 12 durable group roster scenario groups\n";
+    std::cout << "PASS: 15 durable group roster scenario groups\n";
 }

@@ -18,6 +18,9 @@ bool group_result_matches(const GroupConfigurationCommand& command, const GroupC
     if (result.status != GroupConfigurationStatus::ok) return true;
     if (command.operation == GroupConfigurationOperation::stop_trust ||
         command.operation == GroupConfigurationOperation::invite) return result.scope == command.scope;
+    // End Group returns the ended roster's scope: same group, new digest.
+    if (command.operation == GroupConfigurationOperation::end_group)
+        return result.scope.admin == command.scope.admin && result.scope.group_id == command.scope.group_id;
     if (command.operation == GroupConfigurationOperation::read_invite)
         return result.invite.invite_id == command.invite.invite_id && result.invite.offset == command.invite.offset;
     if (command.operation == GroupConfigurationOperation::join)

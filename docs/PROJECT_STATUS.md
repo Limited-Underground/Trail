@@ -217,6 +217,9 @@ The app [shows the join's progress](PROGRESS_LOG.md#ot-0306-show-qr-group-join-p
 (Link Test only): the admin reaches every joined member, a member reaches the admin, and the
 admin's signed roster reaches each joiner. Member-to-member texts wait for introduced pairs.
 Host-tested; real phone and board acceptance remain open.
+Rosters now [keep the group's name and members' public names](PROGRESS_LOG.md#ot-0362-group-name-member-names-and-ending-a-group-for-everyone-i-158),
+and the admin board can end a group with a signed last roster (OTGC op 9). Delivering it to
+every member with resend (D-231) follows F8; host-tested, bench and app screens open.
 
 ## V1 tester build guards
 

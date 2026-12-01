@@ -18,6 +18,8 @@ constexpr std::size_t kHashInputLimit = 640;
 static_assert(kStartBytes == kHeaderBytes + 32 + 4 + 32 + 32 + 32 + 16 + 64);
 static_assert(kReplyBytes == kHeaderBytes + 32 + 32 + 32 + 16 + 64);
 static_assert(kBindingBytes == kHeaderBytes + 32 + 64);
+static_assert(kAdmissionBytes == kHeaderBytes + 32 + 1 + kMaximumAliasBytes + 64 && kAdmissionBytes <= kRadioLimit);
+constexpr std::size_t kNameOffset = kHeaderBytes + 32;
 static_assert(kReceiptBytes == kHeaderBytes + 3 * 32 + 64);
 static_assert(kRecoveryChallengeBytes == kHeaderBytes + 2 * 32 + 16 + 64);
 static_assert(kRecoveryReplyBytes == kHeaderBytes + 3 * 32 + 2 * 16 + 64);
@@ -30,7 +32,8 @@ std::size_t size_of(Kind kind) {
     switch (kind) {
     case Kind::start: return kStartBytes;
     case Kind::reply: return kReplyBytes;
-    case Kind::admission: case Kind::confirmed: return kBindingBytes;
+    case Kind::admission: return kAdmissionBytes;
+    case Kind::confirmed: return kBindingBytes;
     case Kind::prepared: case Kind::committed: case Kind::aborted: return kReceiptBytes;
     case Kind::recovery_challenge: return kRecoveryChallengeBytes;
     case Kind::recovery_prepared: case Kind::recovery_committed: case Kind::recovery_aborted:
@@ -47,7 +50,7 @@ std::string_view domain(Kind kind) {
     switch (kind) {
     case Kind::start: return "OpenTrail QR PairStart v1";
     case Kind::reply: return "OpenTrail QR PairReply v1";
-    case Kind::admission: return "OpenTrail QR Admission v1";
+    case Kind::admission: return "OpenTrail QR Admission v2";
     case Kind::confirmed: return "OpenTrail QR Confirmed v1";
     case Kind::prepared: return "OpenTrail QR Prepared v1";
     case Kind::committed: return "OpenTrail QR Committed v1";
@@ -569,6 +572,14 @@ bool Session::local_binding(Kind kind, const Digest& digest, RadioFrame& out) {
         return false;
     auto next = frame(kind, local_);
     put(next.bytes.data() + 8, digest);
+    if (kind == Kind::admission) {
+        MemberName name{};
+        const auto size = authority_.local_name(name);
+        if (size > name.size() || (size != 0 && !valid_display_text(name.data(), size, kMaximumAliasBytes)))
+            return false;
+        next.bytes[kNameOffset] = static_cast<std::uint8_t>(size);
+        std::copy_n(name.begin(), size, next.bytes.begin() + kNameOffset + 1);
+    }
     RadioFrame signed_message{};
     if (!signed_frame(next, kind, signer_, signed_message) || !live(reserve)) return false;
     stored = signed_message;
@@ -583,8 +594,16 @@ bool Session::peer_binding(Kind kind, const Digest& digest, const RadioFrame& in
         !std::equal(digest.begin(), digest.end(), value.bytes.begin() + 8) || !live()) return false;
     if (kind == Kind::admission) {
         if (peer_admission_ && !same(peer_admission_frame_, value)) return false;
+        const auto* name = value.bytes.data() + kNameOffset + 1;
+        const std::size_t size = value.bytes[kNameOffset];
+        if (size > kMaximumAliasBytes || (size != 0 && !valid_display_text(name, size, kMaximumAliasBytes)) ||
+            std::any_of(name + size, name + kMaximumAliasBytes, [](std::uint8_t b) { return b != 0; }))
+            return false;
         peer_admission_frame_ = value;
         peer_admission_ = true;
+        peer_name_.fill(0);
+        std::copy_n(name, size, peer_name_.begin());
+        peer_name_bytes_ = static_cast<std::uint8_t>(size);
     } else {
         if (peer_confirmation_ && !same(peer_confirmation_frame_, value)) return false;
         peer_confirmation_frame_ = value;

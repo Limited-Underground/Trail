@@ -16,11 +16,14 @@
 // - fingerprint() must be the same derivation enrollment uses, and must map distinct
 //   accepted public keys to distinct fingerprints.
 //
-// Body layout (big-endian integers):
+// Body layout (big-endian integers), format 2 (I-158):
 //   magic "OTGR" (4) | format version (1) | group ID (8, never 0) | roster version (4) |
-//   previous roster digest (32) | location rule (1) | member count (1) |
+//   previous roster digest (32) | location rule (1) | flags (1: bit 0 "ended", others 0) |
+//   label length (1) | label (UTF-8 display name of the group, 0..47) | member count (1) |
 //   per member: role (1) | added-in version (4) | identity public key (32) |
-//               alias length (1) | alias (UTF-8, 1..16)
+//               alias length (1) | alias (UTF-8, 1..32)
+// Format 1 (still read, never written by a successor): no flags and no label, aliases 1..16.
+// A successor of a format-1 roster is written in format 2 and keeps the members' aliases.
 // Encoded roster = body | signature (64).
 // Signature input = kSignatureDomain | body.
 // Roster digest   = digest(kDigestDomain | body | signature), the complete signed roster.
@@ -52,8 +55,16 @@ inline constexpr std::size_t kSignatureBytes = 64;
 inline constexpr std::size_t kDigestBytes = 32;
 inline constexpr std::size_t kFingerprintBytes = 32;
 inline constexpr std::size_t kDigestPrefixBytes = 4;
-inline constexpr std::size_t kMaximumAliasBytes = 16;
-inline constexpr std::uint8_t kFormatVersion = 1;
+inline constexpr std::size_t kMaximumAliasBytes = 32;
+inline constexpr std::size_t kLegacyMaximumAliasBytes = 16;  // format 1
+// The group's display name. 47 bytes is the Invite label limit, so the roster's
+// name can always be the invitation's label.
+inline constexpr std::size_t kMaximumLabelBytes = 47;
+inline constexpr std::uint8_t kFormatVersion = 2;
+inline constexpr std::uint8_t kLegacyFormatVersion = 1;
+// I-158 / D-231: the admin ended the group. A roster with this flag is the last
+// version: same members, version + 1, and nothing may follow it.
+inline constexpr std::uint8_t kFlagEnded = 0x01;
 
 // Bounded memory of seen (version, digest) pairs and of conflicts the user dismissed.
 inline constexpr std::size_t kKnownDigests = 8;
@@ -61,9 +72,14 @@ inline constexpr std::size_t kResolvedConflicts = 4;
 
 inline constexpr std::size_t kHeaderBytes = 4 + 1 + 8 + 4 + kDigestBytes + 1 + 1;
 inline constexpr std::size_t kMemberFixedBytes = 1 + 4 + kPublicKeyBytes + 1;
-inline constexpr std::size_t kMaximumBodyBytes =
-    kHeaderBytes + kMaximumMembers * (kMemberFixedBytes + kMaximumAliasBytes);
+// Format 2 adds flags and the label length after the location rule.
+inline constexpr std::size_t kExtensionBytes = 2;
+inline constexpr std::size_t kMaximumBodyBytes = kHeaderBytes + kExtensionBytes + kMaximumLabelBytes +
+    kMaximumMembers * (kMemberFixedBytes + kMaximumAliasBytes);
 inline constexpr std::size_t kMaximumRosterBytes = kMaximumBodyBytes + kSignatureBytes;
+inline constexpr std::size_t kLegacyMaximumRosterBytes =
+    kHeaderBytes + kMaximumMembers * (kMemberFixedBytes + kLegacyMaximumAliasBytes) + kSignatureBytes;
+static_assert(kLegacyMaximumRosterBytes == 439 && kMaximumRosterBytes == 584);
 
 // Domain labels (retained technical prefix; no product name in protocol fields).
 inline constexpr std::string_view kSignatureDomain{"OpenTrail group roster signature v1"};
@@ -87,10 +103,14 @@ struct Member {
 };
 
 struct Roster {
+    std::uint8_t format{kFormatVersion};
     std::uint64_t group_id{0};
     std::uint32_t version{0};
     Digest previous{};
     LocationRule location_rule{LocationRule::off};
+    std::uint8_t flags{0};  // kFlagEnded or 0
+    std::array<std::uint8_t, kMaximumLabelBytes> label{};
+    std::uint8_t label_bytes{0};
     std::array<Member, kMaximumMembers> members{};
     std::uint8_t member_count{0};
     Signature signature{};
@@ -134,6 +154,8 @@ enum class FormatError : std::uint8_t {
     alias,
     duplicate_identity,
     duplicate_alias,
+    flags,
+    label,
 };
 
 // Structural rules every roster must meet (independent of signature and history):
@@ -142,7 +164,19 @@ enum class FormatError : std::uint8_t {
 // only admin and was added in version 1; added-in versions strictly increase and none is
 // higher than the roster's version; aliases are 1..16 bytes of UTF-8 without C0 or C1
 // control characters or DEL; no duplicate public keys or aliases (exact bytes).
+// Format 2: aliases up to 32 bytes; the label is 0..47 bytes of the same text rule; flags
+// only kFlagEnded, and an ended roster has version >= 2.
+// Format 1: aliases up to 16 bytes, no label, flags 0.
 [[nodiscard]] FormatError validate(const Roster& roster);
+
+// True for the admin's "group ended" roster (D-231).
+[[nodiscard]] inline bool ended(const Roster& roster) { return (roster.flags & kFlagEnded) != 0; }
+
+// Display text rule shared by aliases and the group label (1..max bytes).
+[[nodiscard]] bool valid_display_text(const std::uint8_t* bytes, std::size_t size, std::size_t max);
+// The longest prefix of `text`, at most kMaximumAliasBytes and ending on a character
+// boundary, that is a valid alias; 0 if none (empty or invalid text).
+[[nodiscard]] std::size_t alias_prefix(std::string_view text);
 
 // Returns the number of bytes written, or 0 (writing nothing) if the roster is invalid or
 // the whole result does not fit.
@@ -166,12 +200,18 @@ bool verify_signature(const Roster& roster, const PublicKey& admin, const Roster
 // resends those bytes and never signs a different roster with the same version.
 bool create_first(std::uint64_t group_id, const PublicKey& admin, std::string_view alias,
                   LocationRule rule, Roster& out);
+// As above, with the group's display name (empty: none).
+bool create_first(std::uint64_t group_id, const PublicKey& admin, std::string_view alias,
+                  LocationRule rule, std::string_view label, Roster& out);
 bool add_member(const Roster& current, const RosterCrypto& crypto, const PublicKey& key,
                 std::string_view alias, Roster& out);
 bool remove_member(const Roster& current, const RosterCrypto& crypto, const PublicKey& key,
                    Roster& out);
 bool change_location_rule(const Roster& current, const RosterCrypto& crypto,
                           LocationRule rule, Roster& out);
+// I-158 / D-231: the "group ended" roster: version + 1, same members and name,
+// kFlagEnded set. No successor can be built from an ended roster.
+bool end_group(const Roster& current, const RosterCrypto& crypto, Roster& out);
 bool sign(Roster& roster, const RosterSigner& signer);
 
 // ---- Member board: acceptance. ----
@@ -192,6 +232,7 @@ enum class Outcome : std::uint8_t {
     not_initialized,
     busy,                   // refused while a pair step is running (GroupState)
     crypto_failure,         // a primitive failed; nothing changed
+    accepted_ended,         // stored; the admin ended the group (D-231)
 };
 
 enum class ConflictKind : std::uint8_t {
@@ -202,7 +243,9 @@ enum class ConflictKind : std::uint8_t {
     known_version_mismatch,  // disagrees with a version and digest this board has seen
 };
 
-enum class State : std::uint8_t { uninitialized = 0, awaiting_roster, active, conflict, left, distrusted };
+// ended: this board holds the admin's "group ended" roster. Terminal like left;
+// Stop trust still moves it to distrusted (on the admin: stop resending).
+enum class State : std::uint8_t { uninitialized = 0, awaiting_roster, active, conflict, left, distrusted, ended };
 
 class RosterState {
 public:

@@ -10,7 +10,9 @@ enum class CompanionGroupOperation(val wire: Int) {
     INVITE(5), READ_INVITE(6), JOIN(7),
     /** F8 step 2e: the step this board's QR join is at. */
     JOIN_PROGRESS(8),
-    /** F8 member messages (9 is kept for I-158): send a group text, read received texts, read a delivery. */
+    /** I-158 / D-231: the admin board ends the group for everyone and keeps the "group ended" roster. */
+    END_GROUP(9),
+    /** F8 member messages: send a group text, read received texts, read a delivery. */
     SEND_GROUP_TEXT(10), READ_GROUP_MESSAGES(11), GROUP_DELIVERY(12),
 }
 
@@ -99,6 +101,8 @@ enum class CompanionGroupStatus(val wire: Int) {
 
 enum class CompanionGroupRosterState(val wire: Int) {
     ACTIVE(1), DISTRUSTED(2),
+    /** I-158 / D-231: the administrator ended the group. */
+    ENDED(3),
 }
 
 /** The Heltec uses the administrator's raw Ed25519 public key as its fingerprint. */
@@ -155,6 +159,10 @@ data class CompanionGroupRoster(
     val version: UInt,
     val locationRule: Int,
     val members: List<CompanionGroupRosterMember>,
+    /** I-158: the group's name from the signed roster; empty for none (and for older rosters). */
+    val name: String = "",
+    /** I-158 / D-231: this is the administrator's "group ended" roster. */
+    val ended: Boolean = false,
 )
 
 /** Mirrors the firmware OTGC payload carried in negotiated OTC0 minor 5. */
@@ -282,10 +290,30 @@ object CompanionGroupConfigurationCodec {
         return CompanionGroupResult(operation, status, delivery = delivery)
     }
 
-    fun create(locationRule: Int): ByteArray? {
+    /**
+     * Create a group. [name] (optional, I-158) is kept in the signed roster so every member's
+     * device reads it; same rules as an invitation label. Without a name the command is the
+     * original 9 bytes.
+     */
+    fun create(locationRule: Int, name: String? = null): ByteArray? {
         if (locationRule !in 0..2) return null
-        return command(HEADER_BYTES + 1, CompanionGroupOperation.CREATE).also {
+        val text = name?.encodeToByteArray() ?: ByteArray(0)
+        if (name != null && !labelValid(name, text)) return null
+        val size = if (text.isEmpty()) HEADER_BYTES + 1 else HEADER_BYTES + 2 + text.size
+        return command(size, CompanionGroupOperation.CREATE).also {
             it[HEADER_BYTES] = locationRule.toByte()
+            if (text.isNotEmpty()) {
+                it[HEADER_BYTES + 1] = text.size.toByte()
+                text.copyInto(it, HEADER_BYTES + 2)
+            }
+        }
+    }
+
+    /** I-158 / D-231: admin board only. The result carries the ended roster's scope (new digest). */
+    fun endGroup(scope: CompanionGroupScope): ByteArray? {
+        if (!scope.valid()) return null
+        return command(HEADER_BYTES + SCOPE_BYTES, CompanionGroupOperation.END_GROUP).also {
+            writeScope(it, HEADER_BYTES, scope)
         }
     }
 
@@ -461,8 +489,10 @@ object CompanionGroupConfigurationCodec {
             CompanionGroupOperation.READ_GROUP_MESSAGES -> bytes.size == READ_MESSAGES_COMMAND_BYTES
             CompanionGroupOperation.GROUP_DELIVERY -> bytes.size == DELIVERY_COMMAND_BYTES &&
                 littleEndian(bytes).getLong(HEADER_BYTES) != 0L && littleEndian(bytes).getInt(HEADER_BYTES + 8) != 0
-            CompanionGroupOperation.CREATE -> bytes.size == HEADER_BYTES + 1 && u8(bytes[HEADER_BYTES]) in 0..2
-            CompanionGroupOperation.STOP_TRUST ->
+            CompanionGroupOperation.CREATE -> bytes.size > HEADER_BYTES && u8(bytes[HEADER_BYTES]) in 0..2 && (bytes.size == HEADER_BYTES + 1 ||
+                bytes.size > HEADER_BYTES + 2 && u8(bytes[HEADER_BYTES + 1]) in 1..MAX_INVITE_LABEL_BYTES &&
+                bytes.size == HEADER_BYTES + 2 + u8(bytes[HEADER_BYTES + 1]))
+            CompanionGroupOperation.STOP_TRUST, CompanionGroupOperation.END_GROUP ->
                 bytes.size == HEADER_BYTES + SCOPE_BYTES && readScope(bytes, HEADER_BYTES) != null
             CompanionGroupOperation.READ_ROSTER -> {
                 if (bytes.size < READ_COMMAND_BYTES) return false
@@ -531,6 +561,8 @@ object CompanionGroupConfigurationCodec {
             roster.members.map { member ->
                 CompanionGroupRosterMember(member.alias, member.role == GroupRosterRole.ADMIN, member.publicKey())
             },
+            roster.label,
+            roster.ended,
         )
     }
 

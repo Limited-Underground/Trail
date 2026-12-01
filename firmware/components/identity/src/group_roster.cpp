@@ -15,8 +15,8 @@ bool all_zero(const Digest& digest) {
 
 // UTF-8 per RFC 3629: no overlong forms, no surrogates, at most U+10FFFF.
 // C0 controls, DEL and C1 controls (U+0080..U+009F) are refused (aliases are display text).
-bool valid_alias(const std::uint8_t* bytes, std::size_t size) {
-    if (size == 0 || size > kMaximumAliasBytes) return false;
+bool valid_text(const std::uint8_t* bytes, std::size_t size, std::size_t max) {
+    if (size == 0 || size > max) return false;
     std::size_t i = 0;
     while (i < size) {
         const std::uint8_t b = bytes[i];
@@ -57,8 +57,13 @@ std::uint64_t get64(const std::uint8_t* p) {
     return (static_cast<std::uint64_t>(get32(p)) << 32) | get32(p + 4);
 }
 
+std::size_t alias_limit(const Roster& roster) {
+    return roster.format == kLegacyFormatVersion ? kLegacyMaximumAliasBytes : kMaximumAliasBytes;
+}
+
 std::size_t body_size(const Roster& roster) {
     std::size_t size = kHeaderBytes;
+    if (roster.format != kLegacyFormatVersion) size += kExtensionBytes + roster.label_bytes;
     for (std::size_t i = 0; i < roster.member_count; ++i) {
         size += kMemberFixedBytes + roster.members[i].alias_bytes;
     }
@@ -82,20 +87,21 @@ bool set_alias(Member& member, std::string_view alias) {
     member.alias.fill(0);
     std::memcpy(member.alias.data(), alias.data(), alias.size());
     member.alias_bytes = static_cast<std::uint8_t>(alias.size());
-    return valid_alias(member.alias.data(), member.alias_bytes);
+    return valid_text(member.alias.data(), member.alias_bytes, kMaximumAliasBytes);
 }
 
 // Common start of every successor: version + 1, chained to the digest of the supplied
 // signed roster (its own admin's signature is checked, so it is a real signed record).
 bool successor(const Roster& current, const RosterCrypto& crypto, Roster& out) {
     Digest current_digest{};
-    if (validate(current) != FormatError::none ||
+    if (validate(current) != FormatError::none || ended(current) ||
         current.version == std::numeric_limits<std::uint32_t>::max() ||
         !verify_signature(current, current.members[0].key, crypto) ||
         !roster_digest(current, crypto, current_digest)) {
         return false;
     }
     out = current;
+    out.format = kFormatVersion;  // successors are always written in the current format
     out.version = current.version + 1;
     out.previous = current_digest;
     out.signature.fill(0);
@@ -104,7 +110,30 @@ bool successor(const Roster& current, const RosterCrypto& crypto, Roster& out) {
 
 }  // namespace
 
+bool valid_display_text(const std::uint8_t* bytes, std::size_t size, std::size_t max) {
+    return bytes != nullptr && valid_text(bytes, size, max);
+}
+
+std::size_t alias_prefix(std::string_view text) {
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(text.data());
+    std::size_t size = std::min(text.size(), kMaximumAliasBytes);
+    // Step back off a cut character: never end on a UTF-8 continuation byte's lead.
+    if (size < text.size()) {
+        while (size > 0 && (bytes[size] & 0xC0) == 0x80) --size;
+    }
+    return size != 0 && valid_text(bytes, size, kMaximumAliasBytes) ? size : 0;
+}
+
 FormatError validate(const Roster& roster) {
+    if (roster.format != kFormatVersion && roster.format != kLegacyFormatVersion)
+        return FormatError::format_version;
+    if ((roster.flags & ~kFlagEnded) != 0 ||
+        (roster.flags != 0 && (roster.format == kLegacyFormatVersion || roster.version < 2)))
+        return FormatError::flags;
+    if (roster.label_bytes > kMaximumLabelBytes ||
+        (roster.format == kLegacyFormatVersion && roster.label_bytes != 0) ||
+        (roster.label_bytes != 0 && !valid_text(roster.label.data(), roster.label_bytes, kMaximumLabelBytes)))
+        return FormatError::label;
     if (roster.group_id == 0) return FormatError::group_id;
     if (roster.version == 0) return FormatError::version;
     if ((roster.version == 1) != all_zero(roster.previous)) return FormatError::previous_digest;
@@ -125,7 +154,7 @@ FormatError validate(const Roster& roster) {
             return FormatError::added_in;
         }
         previous_added = m.added_in;
-        if (!valid_alias(m.alias.data(), m.alias_bytes)) return FormatError::alias;
+        if (!valid_text(m.alias.data(), m.alias_bytes, alias_limit(roster))) return FormatError::alias;
         for (std::size_t j = 0; j < i; ++j) {
             if (roster.members[j].key == m.key) return FormatError::duplicate_identity;
             if (same_alias(roster.members[j], m)) return FormatError::duplicate_alias;
@@ -140,11 +169,16 @@ std::size_t encode_body(const Roster& roster, std::uint8_t* out, std::size_t cap
     if (out == nullptr || capacity < size) return 0;
     std::uint8_t* p = out;
     std::memcpy(p, kMagic.data(), kMagic.size()); p += kMagic.size();
-    *p++ = kFormatVersion;
+    *p++ = roster.format;
     put64(p, roster.group_id); p += 8;
     put32(p, roster.version); p += 4;
     std::memcpy(p, roster.previous.data(), kDigestBytes); p += kDigestBytes;
     *p++ = static_cast<std::uint8_t>(roster.location_rule);
+    if (roster.format != kLegacyFormatVersion) {
+        *p++ = roster.flags;
+        *p++ = roster.label_bytes;
+        std::memcpy(p, roster.label.data(), roster.label_bytes); p += roster.label_bytes;
+    }
     *p++ = roster.member_count;
     for (std::size_t i = 0; i < roster.member_count; ++i) {
         const Member& m = roster.members[i];
@@ -174,13 +208,27 @@ FormatError decode(const std::uint8_t* bytes, std::size_t size, Roster& out) {
     const std::uint8_t* const body_end = bytes + size - kSignatureBytes;
     if (std::memcmp(p, kMagic.data(), kMagic.size()) != 0) return FormatError::magic;
     p += kMagic.size();
-    if (*p++ != kFormatVersion) return FormatError::format_version;
+    r.format = *p++;
+    if (r.format != kFormatVersion && r.format != kLegacyFormatVersion) return FormatError::format_version;
+    if (r.format == kLegacyFormatVersion && size > kLegacyMaximumRosterBytes) return FormatError::length;
     r.group_id = get64(p); p += 8;
     r.version = get32(p); p += 4;
     std::memcpy(r.previous.data(), p, kDigestBytes); p += kDigestBytes;
     const std::uint8_t rule = *p++;
     if (rule > static_cast<std::uint8_t>(LocationRule::required)) return FormatError::location_rule;
     r.location_rule = static_cast<LocationRule>(rule);
+    if (r.format != kLegacyFormatVersion) {
+        // The fixed header is at most 47 bytes and size >= header + signature, so the
+        // two extension bytes are in range; the label is bounded against the body end.
+        if (static_cast<std::size_t>(body_end - p) < kExtensionBytes + 1) return FormatError::length;
+        r.flags = *p++;
+        if ((r.flags & ~kFlagEnded) != 0) return FormatError::flags;
+        r.label_bytes = *p++;
+        if (r.label_bytes > kMaximumLabelBytes) return FormatError::label;
+        if (static_cast<std::size_t>(body_end - p) < r.label_bytes + 1u) return FormatError::length;
+        std::memcpy(r.label.data(), p, r.label_bytes); p += r.label_bytes;
+    }
+    if (body_end - p < 1) return FormatError::length;
     r.member_count = *p++;
     if (r.member_count == 0 || r.member_count > kMaximumMembers) return FormatError::member_count;
     for (std::size_t i = 0; i < r.member_count; ++i) {
@@ -194,7 +242,7 @@ FormatError decode(const std::uint8_t* bytes, std::size_t size, Roster& out) {
         m.added_in = get32(p); p += 4;
         std::memcpy(m.key.data(), p, kPublicKeyBytes); p += kPublicKeyBytes;
         m.alias_bytes = *p++;
-        if (m.alias_bytes == 0 || m.alias_bytes > kMaximumAliasBytes) return FormatError::alias;
+        if (m.alias_bytes == 0 || m.alias_bytes > alias_limit(r)) return FormatError::alias;
         if (static_cast<std::size_t>(body_end - p) < m.alias_bytes) return FormatError::length;
         std::memcpy(m.alias.data(), p, m.alias_bytes); p += m.alias_bytes;
     }
@@ -248,7 +296,15 @@ bool verify_signature(const Roster& roster, const PublicKey& admin, const Roster
 
 bool create_first(std::uint64_t group_id, const PublicKey& admin, std::string_view alias,
                   LocationRule rule, Roster& out) {
+    return create_first(group_id, admin, alias, rule, {}, out);
+}
+
+bool create_first(std::uint64_t group_id, const PublicKey& admin, std::string_view alias,
+                  LocationRule rule, std::string_view label, Roster& out) {
+    if (label.size() > kMaximumLabelBytes) return false;
     Roster r{};
+    r.label_bytes = static_cast<std::uint8_t>(label.size());
+    std::memcpy(r.label.data(), label.data(), label.size());
     r.group_id = group_id;
     r.version = 1;
     r.location_rule = rule;
@@ -299,6 +355,15 @@ bool change_location_rule(const Roster& current, const RosterCrypto& crypto,
     Roster next{};
     if (!successor(current, crypto, next)) return false;
     next.location_rule = rule;
+    if (validate(next) != FormatError::none) return false;
+    out = next;
+    return true;
+}
+
+bool end_group(const Roster& current, const RosterCrypto& crypto, Roster& out) {
+    Roster next{};
+    if (!successor(current, crypto, next)) return false;
+    next.flags = kFlagEnded;
     if (validate(next) != FormatError::none) return false;
     out = next;
     return true;
@@ -368,7 +433,8 @@ Outcome RosterState::offer(const std::uint8_t* bytes, std::size_t size, const Ro
     switch (state_) {
         case State::uninitialized: return Outcome::not_initialized;
         case State::left:
-        case State::distrusted: return Outcome::not_member;
+        case State::distrusted:
+        case State::ended: return Outcome::not_member;
         case State::conflict: return Outcome::blocked_by_conflict;
         case State::awaiting_roster:
         case State::active: break;
@@ -433,6 +499,10 @@ Outcome RosterState::offer(const std::uint8_t* bytes, std::size_t size, const Ro
     if (!listed) {
         state_ = State::left;
         return Outcome::accepted_removed_self;
+    }
+    if (ended(next)) {
+        state_ = State::ended;
+        return Outcome::accepted_ended;
     }
     state_ = State::active;
     return Outcome::accepted;

@@ -789,13 +789,13 @@ void group_roster_readback_requires_canonical_fragment() {
         first.value.read.slot == 3 && first.value.read.state == GroupState::none && first.value.read.offset == 0);
 
     const auto scope = group_scope();
-    const auto tail = group_frame(h, 3, GroupOp::read_roster, 0, scope, {3, GroupState::distrusted, 420});
+    const auto tail = group_frame(h, 3, GroupOp::read_roster, 0, scope, {3, GroupState::distrusted, 546});
     EXPECT(tail.payload_bytes == 84 && tail.payload[9] == 2);
-    EXPECT(tail.payload[10] == 0xa4 && tail.payload[11] == 1);
+    EXPECT(tail.payload[10] == 0x22 && tail.payload[11] == 2);  // 546, last page of 584 (I-158)
     EXPECT(tail.payload[12] == scope.admin.front() && tail.payload[43] == scope.admin.back());
     EXPECT(tail.payload[44] == 1 && tail.payload[51] == 8 && tail.payload[83] == scope.roster_digest.back());
     const auto follow = decode_group_configuration_command(tail.payload.data(), tail.payload_bytes);
-    EXPECT(follow.decoded() && follow.value.scope == scope && follow.value.read.offset == 420 &&
+    EXPECT(follow.decoded() && follow.value.scope == scope && follow.value.read.offset == 546 &&
         follow.value.read.state == GroupState::distrusted);
 
     auto bad_command = initial.payload;
@@ -820,23 +820,23 @@ void group_roster_readback_requires_canonical_fragment() {
     const auto result = roster_fragment(3, GroupState::active, 0);
     const auto encoded = encode_group_configuration_result(result, payload.data(), payload.size());
     EXPECT(encoded.encoded() && encoded.encoded_bytes == kConfigurationPayloadBytes);
-    EXPECT(payload[8] == 3 && payload[9] == 1 && payload[12] == 0xb7 && payload[13] == 1);
+    EXPECT(payload[8] == 3 && payload[9] == 1 && payload[12] == 0x48 && payload[13] == 2);  // 584
     EXPECT(payload[14] == scope.admin.front() && payload[85] == scope.roster_digest.back());
     EXPECT(payload[86] == 0 && payload.back() == 41);
     const auto complete = decode_group_configuration_result(payload.data(), encoded.encoded_bytes);
     EXPECT(complete.decoded() && complete.value.fragment.bytes == result.fragment.bytes &&
         complete.value.fragment.total_bytes == kConfigurationGroupRosterBytes && complete.value.scope == scope);
 
-    const auto final = roster_fragment(3, GroupState::distrusted, 420);
+    const auto final = roster_fragment(3, GroupState::distrusted, 546);
     const auto last = encode_group_configuration_result(final, payload.data(), payload.size());
-    EXPECT(last.encoded() && last.encoded_bytes == 105);
+    EXPECT(last.encoded() && last.encoded_bytes == 124);
     const auto decoded_last = decode_group_configuration_result(payload.data(), last.encoded_bytes);
-    EXPECT(decoded_last.decoded() && decoded_last.value.fragment.offset == 420 &&
-        decoded_last.value.fragment.size == 19 && decoded_last.value.fragment.bytes == final.fragment.bytes);
+    EXPECT(decoded_last.decoded() && decoded_last.value.fragment.offset == 546 &&
+        decoded_last.value.fragment.size == 38 && decoded_last.value.fragment.bytes == final.fragment.bytes);
     EXPECT(!decode_group_configuration_result(payload.data(), last.encoded_bytes - 1).decoded());
     EXPECT(!decode_group_configuration_result(payload.data(), last.encoded_bytes + 1).decoded());
     auto bad_result = payload;
-    ++bad_result[12]; // 440 exceeds the maximum signed roster size.
+    ++bad_result[12]; // 585 exceeds the maximum signed roster size.
     EXPECT(!decode_group_configuration_result(bad_result.data(), last.encoded_bytes).decoded());
     bad_result = payload;
     bad_result[9] = 0;

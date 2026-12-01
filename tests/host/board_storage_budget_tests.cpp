@@ -16,7 +16,7 @@ static_assert(budget::blob_entries(33) == 5);
 static_assert(budget::blob_entries(64) == 5);
 static_assert(budget::blob_entries(kMax) == 4 + kMax / 32);
 
-static_assert(budget::kRosterEntries == 136);
+static_assert(budget::kRosterEntries == 156);  // I-158 roster format 2
 static_assert(budget::kCatalogEntries == 48);
 static_assert(budget::kGroupPairEntries == 1'401);
 static_assert(budget::kDirectEntries == 5'466);
@@ -26,8 +26,9 @@ static_assert(budget::kJoinClaimEntries == 19);
 // F8 member messages: QR pair lanes inside the group pair reserve (namespace
 // only), sender numbers and receive histories now counted (+327).
 static_assert(budget::kQrLaneEntries == 880 && budget::kMessagingEntries == 327);
-static_assert(budget::kResidentEntries == 11'896 && budget::kPlanningEntries == 12'768);
-static_assert(kRoomAtPlanningLimit == 3'359);
+// I-158: roster format 2 records (+20).
+static_assert(budget::kResidentEntries == 11'916 && budget::kPlanningEntries == 12'788);
+static_assert(kRoomAtPlanningLimit == 3'339);
 
 static_assert(budget::can_write(budget::kPlanningEntries, kRoomAtPlanningLimit,
                                 0, kRoomAtPlanningLimit, kRoomAtPlanningLimit));

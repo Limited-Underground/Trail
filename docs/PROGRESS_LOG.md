@@ -4,6 +4,35 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-01
 
+### OT-0362 Group name, member names and ending a group for everyone (I-158)
+
+V1 requirement 6 (groups); issue #99; owner decisions D-229 and D-231. Checked first: the
+board kept no group name, listed members as "Admin" / "Member n", and had no command that
+ends a group for everyone (I-158).
+
+- Roster format 2 (`group_roster`): flags, a name length and the group's name (0 to 47
+  bytes) after the location rule; aliases up to 32 bytes. The largest roster grows from
+  439 to 584 bytes. Format 1 rosters still decode with exact bytes and digest; every
+  successor is written in format 2.
+- Create (OTGC op 1) takes an optional group name. The admin's alias is its board's public
+  name (`ot_public_v1`), or "Admin" if none is set.
+- QR admission frames carry the joiner's public name (104 to 137 bytes, domain
+  "Admission v2"); the admin board uses it as the new member's alias, or "Member N" when it
+  is missing, unusable or already taken.
+- End Group (OTGC op 9, admin board only) signs and keeps a last roster version with the
+  "ended" flag. A board that accepts it holds the group as ended: later rosters are
+  refused, Read Roster reports state 3. Stop trust on an ended group wipes the pair keys.
+- Stored roster record `OTR2` (1,123 bytes); an `OTR1` record from an older image is
+  expanded on read; the board's storage admits the old size (`f5_pairing_nvs_tests`, 44
+  groups). D-163 planning total 12,788 of 16,128 entries.
+- Shared Android protocol module reads format 2 and encodes Create with a name and End
+  Group. The Group tab screens are unchanged.
+- Host: `group_roster_tests` (27 groups), `durable_group_roster_tests` (15),
+  `companion_group_owner_tests` (27 cases), `group_qr_invite_tests` (10), storage budget and
+  dispatcher tests; Android protocol tests; three Heltec builds with 0 warnings.
+- Follows: delivering the ended roster to members with resend and "Ending, reached 3 of 5"
+  (D-231, an F8 follow-up on the group pair channel), the app screens, and the bench
+  (`Portfolio/playbooks/F8-GROUP-JOIN-SESSION.md` steps N1 to N7).
 ### OT-0357 Direct conversations: text on the board radio (F9)
 
 V1 requirement 5; checklist F9, A6; issue #100. D-059 part 2 (direct pairs renew their keys by

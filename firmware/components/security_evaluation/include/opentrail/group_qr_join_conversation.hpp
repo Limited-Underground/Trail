@@ -164,6 +164,11 @@ public:
         return phase_ == Phase::committed && side_ == Side::admin && session_ &&
                session_->successor(current, alias, out);
     }
+    // I-158: the name the peer board signed into its admission frame (empty
+    // when none). The admin board uses the joiner's as its roster alias.
+    [[nodiscard]] std::string_view peer_name() const {
+        return session_ ? session_->peer_name() : std::string_view{};
+    }
     bool membership(const identity::roster::Roster& previous, std::string_view alias, const std::uint8_t* bytes,
                     std::size_t size) {
         return phase_ == Phase::committed && side_ == Side::admin && session_ &&
@@ -533,6 +538,7 @@ private:
     bool successor_readback(const std::uint8_t* bytes, std::size_t size) const override {
         return outer_.successor_readback(bytes, size);
     }
+    std::size_t local_name(identity::roster::qr::MemberName& out) const override { return outer_.local_name(out); }
 
     const Side side_;
     const identity::roster::RosterCrypto& crypto_;

@@ -35,6 +35,8 @@ public:
     virtual const identity::roster::qr::DescriptorBytes* pending_join() const = 0;
     // Admin board: the group's durable roster is exactly these signed bytes.
     virtual bool successor_readback(const std::uint8_t*, std::size_t) const { return false; }
+    // I-158: this board's public name as a roster alias (0: none).
+    virtual std::size_t local_name(identity::roster::qr::MemberName&) const { return 0; }
     // The board-local review of the exact value the session will sign.
     virtual bool approve(identity::roster::qr::Review, identity::roster::qr::Side,
                          const identity::roster::qr::Descriptor&, const identity::roster::PublicKey& peer,
@@ -105,6 +107,7 @@ public:
     bool successor_readback(const std::uint8_t* bytes, std::size_t size) const override {
         return side_ == Side::admin && bytes != nullptr && size != 0 && state_.successor_readback(bytes, size);
     }
+    std::size_t local_name(identity::roster::qr::MemberName& out) const override { return state_.local_name(out); }
 
 private:
     static bool same(const identity::roster::qr::Descriptor& a, const identity::roster::qr::Descriptor& b) {

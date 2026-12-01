@@ -81,7 +81,8 @@ bool sign_qr_join_frame_with_enrollment_identity(const security_evaluation::Enro
 
 // F8 QR join roster N+1 (step 2d-2). Signs `next` only when this identity is
 // the admin of `previous` (whose signature it verifies) and `next` is exactly
-// `previous` with one member added (group_roster::add_member).
+// `previous` with one member added (group_roster::add_member), or exactly its
+// "group ended" roster (group_roster::end_group, I-158 / D-231).
 bool sign_successor_with_enrollment_identity(const security_evaluation::EnrollmentIdentityStore&,
                                              const group_roster::Roster& previous, const group_roster::Roster& next,
                                              group_roster::Signature&);

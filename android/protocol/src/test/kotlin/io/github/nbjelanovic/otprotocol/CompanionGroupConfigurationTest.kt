@@ -24,6 +24,11 @@ class CompanionGroupConfigurationTest {
     fun createsCanonicalCommandBodies() {
         assertContentEquals(hex("4f54474301010000"), codec.discover())
         assertContentEquals(hex("4f5447430102000002"), assertNotNull(codec.create(2)))
+        // I-158: Create with the group's name; the 9-byte form above stays for no name.
+        assertContentEquals(hex("4f544743010200000204") + "Lake".encodeToByteArray(), assertNotNull(codec.create(2, "Lake")))
+        assertNull(codec.create(1, ""))
+        assertNull(codec.create(1, " Lake"))
+        assertNull(codec.create(1, "x".repeat(48)))
         assertContentEquals(hex("4f54474301030000") + wireScope, assertNotNull(codec.stopTrust(scope)))
         assertContentEquals(hex("4f5447430104000003000000"), assertNotNull(codec.readRoster(3)))
         assertContentEquals(
@@ -35,7 +40,7 @@ class CompanionGroupConfigurationTest {
         assertNull(codec.readRoster(0, 1, scope, CompanionGroupRosterState.ACTIVE))
         assertNull(codec.readRoster(0, 42, scope))
         assertNull(codec.readRoster(0, 0, scope, CompanionGroupRosterState.ACTIVE))
-        assertNull(codec.readRoster(0, 462, scope, CompanionGroupRosterState.ACTIVE))
+        assertNull(codec.readRoster(0, 588, scope, CompanionGroupRosterState.ACTIVE))  // past 584 (I-158)
         assertNull(codec.stopTrust(CompanionGroupScope(admin, 0uL, digest)))
     }
 

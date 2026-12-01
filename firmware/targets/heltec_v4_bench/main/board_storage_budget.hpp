@@ -101,9 +101,10 @@ inline constexpr std::size_t kResidentEntries =
 inline constexpr std::size_t kPlanningEntries = kResidentEntries + kReceiptEntries + kStagingEntries;
 
 static_assert(kPairingTupleCount == 899 && kPairingEntries == 4'495);
-static_assert(kJoinClaimEntries == 19 && kActiveEntries == 4'707);
+// I-158: roster format 2 records (1,123 bytes) add 5 entries per group, 20 in all.
+static_assert(kJoinClaimEntries == 19 && kActiveEntries == 4'727);
 static_assert(kMessagingEntries == 327);
-static_assert(kResidentEntries == 11'896 && kPlanningEntries == 12'768);
+static_assert(kResidentEntries == 11'916 && kPlanningEntries == 12'788);
 static_assert(kFormatSealEntries <= kStagingEntries && kPlanningEntries < kLimit);
 
 // used and available are validated native partition statistics. A replacement

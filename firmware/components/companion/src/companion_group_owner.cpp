@@ -23,7 +23,8 @@ GroupConfigurationScope scope_of(const roster::DurableRosterSnapshot& snapshot) 
 }
 
 GroupConfigurationRosterState state_of(const roster::DurableRosterSnapshot& snapshot) {
-    return snapshot.state == roster::State::distrusted ? State::distrusted : State::active;
+    if (snapshot.state == roster::State::distrusted) return State::distrusted;
+    return snapshot.state == roster::State::ended ? State::ended : State::active;
 }
 
 Status mutation_status(Error error) {
@@ -123,6 +124,8 @@ GroupConfigurationResult ConfigurationGroupOwner::execute(
         return read(request, slots);
     case Operation::stop_trust:
         return stop_trust(context, admitted_ms, request, slots);
+    case Operation::end_group:
+        return end_group(context, admitted_ms, request, *signer, slots);
     case Operation::invite:
         return invite(context, admitted_ms, request, *signer, slots);
     case Operation::read_invite:
@@ -144,6 +147,12 @@ GroupConfigurationResult ConfigurationGroupOwner::create(const DeviceNameContext
     if (!occupied(0) || request.location_rule > static_cast<std::uint8_t>(roster::LocationRule::required))
         return {operation, Status::refused};
 
+    // I-158: a group name that is not display text is refused before anything else.
+    const std::string_view label{reinterpret_cast<const char*>(request.label.bytes.data()), request.label.size};
+    if (!label.empty() &&
+        !roster::valid_display_text(request.label.bytes.data(), request.label.size, roster::kMaximumLabelBytes))
+        return {operation, Status::refused};
+
     std::uint64_t group_id = 0;
     for (unsigned attempt = 0; attempt < 4; ++attempt) {
         if (!platform_.random_group_id(group_id)) return {operation, Status::unavailable};
@@ -154,8 +163,17 @@ GroupConfigurationResult ConfigurationGroupOwner::create(const DeviceNameContext
 
     auto& candidate = candidate_;
     candidate = {};
-    if (!roster::create_first(group_id, signer.public_key(), "Admin",
-            static_cast<roster::LocationRule>(request.location_rule), candidate) ||
+    // I-158: the group's name from the Create command (optional) and the admin's
+    // own public name as its alias ("Admin" when none is set), both signed.
+    std::array<char, roster::kMaximumAliasBytes> alias{};
+    std::size_t alias_size = 0;
+    const bool named = platform_.local_alias(alias, alias_size) && alias_size != 0 && alias_size <= alias.size();
+    const auto rule = static_cast<roster::LocationRule>(request.location_rule);
+    const bool shaped =
+        (named && roster::create_first(group_id, signer.public_key(), {alias.data(), alias_size}, rule, label,
+                                       candidate)) ||
+        roster::create_first(group_id, signer.public_key(), "Admin", rule, label, candidate);
+    if (!shaped ||
         !roster::sign(candidate, signer)) return {operation, Status::unavailable};
     const auto bytes = roster::encode(candidate, roster_bytes_.data(), roster_bytes_.size());
     if (bytes == 0) return {operation, Status::uncertain};
@@ -228,6 +246,68 @@ GroupConfigurationResult ConfigurationGroupOwner::stop_trust(const DeviceNameCon
     // D-179: a group no longer trusted keeps no pair keys.
     if (!platform_.wipe_group_pair_keys(request.scope.group_id)) return {operation, Status::uncertain};
     return {operation, Status::ok, request.scope};
+}
+
+// I-158 / D-231: the admin board ends its group for everyone. It signs the
+// "group ended" roster (version + 1, same members), stores it and reads it back.
+// The pair keys stay: the board resends this roster to each member over F8's
+// group pair channel until the member confirms or the admin stops (Stop Trust
+// on the ended group wipes them, as for any group).
+GroupConfigurationResult ConfigurationGroupOwner::end_group(const DeviceNameContext& context,
+    std::uint64_t admitted_ms, const GroupConfigurationCommand& request, const roster::RosterSigner& signer,
+    const Slots& slots) {
+    constexpr auto operation = Operation::end_group;
+    const auto selected = std::find_if(slots.begin(), slots.end(), [&](const Slot& slot) {
+        roster::Fingerprint admin{};
+        return slot.group_id != 0 && slot.group_id == request.scope.group_id &&
+            crypto_.fingerprint(slot.admin, admin) && admin == request.scope.admin;
+    });
+    if (selected == slots.end()) return {operation, Status::stale};
+    // Only the group's admin board ends it.
+    if (selected->admin != signer.public_key()) return {operation, Status::refused};
+
+    roster::DurableRosterSnapshot snapshot{};
+    const auto opened = load_snapshot(*selected, snapshot);
+    if (opened != Error::none) return {operation, opened == Error::refused ? Status::refused : Status::uncertain};
+    // A repeat after an uncertain or lost answer names the ended roster, or the
+    // roster it directly followed: same result, the ended scope.
+    if (snapshot.state == roster::State::ended) {
+        if (scope_of(snapshot) == request.scope) return {operation, Status::ok, request.scope};
+        auto& ended = candidate_;
+        ended = {};
+        if (roster::decode(roster_bytes_.data(), snapshot.bytes, ended) != roster::FormatError::none ||
+            ended.version != snapshot.version) return {operation, Status::uncertain};
+        if (ended.version > 1 && ended.previous == request.scope.roster_digest)
+            return {operation, Status::ok, scope_of(snapshot)};
+        return {operation, Status::stale};
+    }
+    if (scope_of(snapshot) != request.scope) return {operation, Status::stale};
+    if (snapshot.state != roster::State::active) return {operation, Status::refused};
+    auto& held = candidate_;
+    held = {};
+    if (roster::decode(roster_bytes_.data(), snapshot.bytes, held) != roster::FormatError::none ||
+        held.version != snapshot.version) return {operation, Status::uncertain};
+    auto& next = successor_;
+    next = {};
+    if (!roster::end_group(held, crypto_, next)) return {operation, Status::refused};
+    const auto* successor_signer = platform_.successor_signer(held, next);
+    if (!successor_signer || successor_signer->public_key() != signer.public_key() ||
+        !roster::sign(next, *successor_signer)) return {operation, Status::unavailable};
+    auto& wire = successor_bytes_;
+    wire = {};
+    const auto bytes = roster::encode(next, wire.data(), wire.size());
+    if (bytes == 0) return {operation, Status::uncertain};
+    if (!current(context, admitted_ms)) return {operation, Status::refused};
+
+    const auto offered = roster_->offer(wire.data(), bytes);
+    if (offered.error != Error::none) return {operation, mutation_status(offered.error)};
+    if (offered.outcome != roster::Outcome::accepted_ended) return {operation, Status::refused};
+    roster::DurableRosterSnapshot after{};
+    if (roster_->snapshot(after, roster_bytes_.data(), roster_bytes_.size()) != Error::none ||
+        after.state != roster::State::ended || after.version != next.version || after.bytes != bytes ||
+        !std::equal(wire.begin(), wire.begin() + bytes, roster_bytes_.begin()))
+        return {operation, Status::uncertain};
+    return {operation, Status::ok, scope_of(after)};
 }
 
 GroupConfigurationResult ConfigurationGroupOwner::invite(const DeviceNameContext& context, std::uint64_t admitted_ms,
@@ -504,6 +584,22 @@ bool ConfigurationGroupOwner::qr_join_roster(const roster::qr::Descriptor& d, ro
     return true;
 }
 
+bool ConfigurationGroupOwner::qr_join_member_alias(const roster::Roster& current, std::string_view preferred,
+    std::array<char, roster::kMaximumAliasBytes>& out, std::size_t& size) noexcept {
+    const auto length = roster::alias_prefix(preferred);
+    const bool used = length != 0 &&
+        std::any_of(current.members.begin(), current.members.begin() + current.member_count,
+            [&](const roster::Member& m) {
+                return m.alias_bytes == length && std::memcmp(m.alias.data(), preferred.data(), length) == 0;
+            });
+    if (length != 0 && !used) {
+        std::copy_n(preferred.begin(), length, out.begin());
+        size = length;
+        return true;
+    }
+    return qr_join_member_alias(current, out, size);
+}
+
 bool ConfigurationGroupOwner::qr_join_member_alias(const roster::Roster& current,
     std::array<char, roster::kMaximumAliasBytes>& out, std::size_t& size) noexcept {
     for (unsigned n = 2; n <= roster::kMaximumMembers + 1; ++n) {
@@ -548,19 +644,23 @@ GroupConfigurationStatus ConfigurationGroupOwner::add_qr_join_member(const roste
         if (!qr_join_member_alias(current, fallback, fallback_size)) return Status::refused;
         alias = {fallback.data(), fallback_size};
     }
-    roster::Roster next{};
+    auto& next = successor_;
+    next = {};
     if (!roster::add_member(current, crypto_, joiner, alias, next)) return Status::refused;
     const auto* signer = platform_.successor_signer(current, next);
     if (!signer || signer->public_key() != d.admin) return Status::unavailable;
     if (!roster::sign(next, *signer)) return Status::unavailable;
-    std::array<std::uint8_t, roster::kMaximumRosterBytes> wire{};
+    auto& wire = successor_bytes_;
+    wire = {};
     const auto bytes = roster::encode(next, wire.data(), wire.size());
     if (bytes == 0 || bytes > capacity) return Status::uncertain;
     auto& owner = *roster_;
     const auto offered = owner.offer(wire.data(), bytes);
     if (offered.error != Error::none) return mutation_status(offered.error);
     if (offered.outcome != roster::Outcome::accepted) return Status::refused;
-    std::array<std::uint8_t, roster::kMaximumRosterBytes> readback{};
+    // The snapshot bytes were decoded into `current` above; reuse that buffer.
+    auto& readback = roster_bytes_;
+    readback = {};
     const auto kept = owner.copy_signed_roster(readback.data(), readback.size());
     if (kept != bytes || !std::equal(wire.begin(), wire.begin() + bytes, readback.begin())) return Status::uncertain;
     std::copy_n(wire.begin(), bytes, out);
@@ -584,7 +684,8 @@ bool ConfigurationGroupOwner::qr_join_successor_readback(const roster::qr::Descr
     const std::uint8_t* bytes, std::size_t size) noexcept {
     roster::DurableRosterSnapshot snapshot{};
     if (bytes == nullptr || size == 0 || open_qr_group(d, snapshot) != Error::none) return false;
-    std::array<std::uint8_t, roster::kMaximumRosterBytes> readback{};
+    auto& readback = roster_bytes_;
+    readback = {};
     const auto kept = roster_->copy_signed_roster(readback.data(), readback.size());
     return kept == size && std::equal(bytes, bytes + size, readback.begin());
 }
