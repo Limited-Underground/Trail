@@ -32,6 +32,9 @@ void install_companion_phone_text_backend(CompanionPhoneTextBackend&);
     companion::DeviceNamePersistence&, companion::ConfigurationBaseHandler&,
     companion::RegionPersistence&, companion::PublicProfilePersistence* public_profile = nullptr);
 void service_companion_configuration();
+// F9: the Bluetooth connection of the configuration command being executed,
+// or 0xffff when none. App task, during that command's execution.
+[[nodiscard]] std::uint16_t companion_configuration_connection();
 // R2a: why an admission did not happen. `refused` covers lane, session and
 // security-gate failures, which get no reply; the others are answered with
 // a correlated rejected result so the phone can tell them apart.

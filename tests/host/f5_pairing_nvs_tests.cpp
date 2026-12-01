@@ -373,8 +373,8 @@ public:
         return scopes_ == nullptr || scopes_->clear_scope(slot);
     }
 
-    bool begin(const Ticket& ticket) override {
-        CHECK(!pending_ && ticket.product_pairing());
+    bool begin(const Ticket& ticket, std::size_t slot) override {
+        CHECK(!pending_ && ticket.product_pairing() && slot < 8);
         pending_ = ticket;
         return true;
     }
@@ -456,8 +456,14 @@ void admit(DirectOwner& direct, PairingEvidence& pairing, const Binding& binding
     const companion::DeviceNameAuthority authority{
         companion::DeviceNamePhase::connected, {1,2,3,4,5,6,7}, exchange};
     pairing.candidate = binding;
-    CHECK(direct.begin(authority, 8, exchange, exchange,
-                       companion::CompanionEnrollmentRole::responder, 123456) == Result::ok);
+    const auto begun = direct.begin(authority, 8, exchange, exchange,
+                                    companion::CompanionEnrollmentRole::responder, 123456);
+    // A full board refuses at the code step, before the pairing starts.
+    if (expected == Result::full) {
+        CHECK(begun == Result::full && !direct.request().exchange_id);
+        return;
+    }
+    CHECK(begun == Result::ok);
     const auto ticket = direct.request();
     CHECK(direct.accept(authority, ticket) == expected);
     if (expected == Result::ok) {

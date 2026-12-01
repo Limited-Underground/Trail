@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "direct_nvs_storage.hpp"
 #include "enrollment_identity_nvs_storage.hpp"
 #include "heltec_enrollment_input_arbiter.hpp"
 #include "heltec_v4_secure_random.hpp"
@@ -30,6 +31,21 @@
 #include "opentrail/pairing_session_adapter.hpp"
 
 namespace opentrail::target::heltec_v4_bench {
+
+// F9 (D-230, D-232): the pairing of one conversation outside a group. The
+// direct consent owner admitted the phone's code and reserved the slot; this
+// runtime runs the same radio exchange, board review and button press in that
+// slot's scope, under the direct purpose. App task only.
+class DirectPairingSource {
+public:
+    virtual ~DirectPairingSource() = default;
+    // An admitted attempt not yet started, if any. Each is handed out once.
+    virtual bool pending_start(companion::SelectedEnrollmentRequest&, std::size_t& slot) = 0;
+    // A fresh authority that is connected only while this exact attempt is
+    // still the consent owner's pending request on the live link.
+    virtual companion::DeviceNameAuthority authority(const companion::SelectedEnrollmentRequest&) = 0;
+    virtual DirectNvsStorage::Scope* scope(std::size_t slot) = 0;
+};
 
 class BoardPairingRuntime final : private companion::DeviceNameAuthoritySource {
 public:
@@ -73,17 +89,37 @@ public:
         return adapter_ ? adapter_->prompt() : security_evaluation::PairingSessionAdapter::Prompt::none;
     }
 
+    // F9 direct conversations. A direct attempt never publishes a board-pair
+    // result and ends idle, so the retained-pair messaging owner never starts.
+    using DirectEvidence = security_evaluation::EnrollmentCandidateSession::DirectPairingEvidence;
+    void attach_direct(DirectPairingSource* source) { direct_source_ = source; }
+    // The slot whose scope the running or lingering direct attempt uses.
+    std::optional<std::size_t> direct_slot() const {
+        return direct_ && (phase_ == Phase::running || lingering_) ? std::optional<std::size_t>{direct_slot_}
+                                                                   : std::nullopt;
+    }
+    std::optional<DirectEvidence> direct_reviewed(const companion::SelectedEnrollmentRequest&) const;
+    bool commit_direct_vote(const companion::SelectedEnrollmentRequest&, const DirectEvidence&);
+    bool direct_peer_committed(const companion::SelectedEnrollmentRequest&, const DirectEvidence&) const;
+    void cancel_direct(const companion::SelectedEnrollmentRequest&);
+
 private:
     using Session = security_evaluation::EnrollmentCandidateSession;
     using Device = security_evaluation::EnrollmentSessionReviewDevicePort<HeltecEnrollmentInputArbiter>;
     using Coordinator = protocol::pairing::PairingCoordinator<security_evaluation::PairingSessionAdapter>;
     static constexpr std::uint64_t kClockDomain = 0x52324131;  // "R2A1", local constant
+    static constexpr std::uint64_t kDirectClockDomain = 0x44495231;  // "DIR1", local constant
 
     companion::DeviceNameAuthority current() noexcept override;
     bool start(const companion::SelectedEnrollmentRequest& phone, std::uint64_t now_ms);
+    bool start_direct(const companion::SelectedEnrollmentRequest& phone, std::size_t slot, std::uint64_t now_ms);
+    bool same_direct(const companion::SelectedEnrollmentRequest& r) const { return direct_ && same_phone_request(r); }
     void end(Phase result);
     void publish_result(companion::CompanionPairingState, companion::CompanionPairingReason);
     bool same_phone_request(const companion::SelectedEnrollmentRequest& r) const;
+    static bool same_request(const companion::SelectedEnrollmentRequest& a,
+                             const companion::SelectedEnrollmentRequest& b);
+    bool direct_cancel_requested_{false};
 
     HeltecEnrollmentInputArbiter& input_;
     security::SecureRandomSource& random_;
@@ -102,6 +138,16 @@ private:
     companion::CompanionPairingReason failure_reason_{companion::CompanionPairingReason::unavailable};
     bool saw_peer_{false}, sent_any_{false};
     bool successful_start_{false};
+    DirectPairingSource* direct_source_{nullptr};
+    bool direct_{false};
+    std::size_t direct_slot_{0};
+    // A finished direct attempt's verified result, kept for the phone's later
+    // Finish after the session closes. Exactly that request; cleared on cancel.
+    struct DirectDone {
+        companion::SelectedEnrollmentRequest request{};
+        DirectEvidence evidence{};
+    };
+    std::optional<DirectDone> direct_done_;
 };
 
 }  // namespace opentrail::target::heltec_v4_bench

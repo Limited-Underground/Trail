@@ -225,7 +225,11 @@ DirectResult DirectConversationOwner::begin(
     const auto slot = std::find_if(records_.begin(), end, [](const Record& r) {
         return r.state == State::empty;
     });
-    if (slot == end) { cancel(); return DirectResult::full; }
+    if (slot == end) {
+        // The pairing never saw this request: release it here only.
+        (void)request_.cancel_exact(request_.request());
+        return DirectResult::full;
+    }
     reserved_ = static_cast<std::size_t>(slot - records_.begin());
     if (pairing_.begin(request_.request(), *reserved_)) return DirectResult::ok;
     cancel();
