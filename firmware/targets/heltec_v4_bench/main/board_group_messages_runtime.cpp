@@ -1,8 +1,10 @@
 #include "board_group_messages_runtime.hpp"
 
 #include <algorithm>
+#include <new>
 
 #include "companion_group_runtime.hpp"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "opentrail/companion_group_owner.hpp"
 #include "sodium/utils.h"
@@ -56,8 +58,14 @@ bool BoardGroupMessagesRuntime::begin() {
     }
     const auto filled = random_.fill(reinterpret_cast<std::uint8_t*>(&boot_), sizeof boot_);
     if (!filled.ok() || filled.bytes_written != sizeof boot_ || boot_ == 0) boot_ = 1;
-    messenger_.emplace(static_cast<companion::GroupMessengerPort&>(*this), air_);
-    ESP_LOGI(kTag, "ready");
+    void* memory = heap_caps_malloc(sizeof(companion::GroupMemberMessenger), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (memory == nullptr) {
+        ESP_LOGW(kTag, "no PSRAM for the messenger");
+        retry_at_ = now_ms_ + kRetryMs;
+        return false;
+    }
+    messenger_ = new (memory) companion::GroupMemberMessenger(static_cast<companion::GroupMessengerPort&>(*this), air_);
+    ESP_LOGI(kTag, "ready bytes=%u", static_cast<unsigned>(sizeof(companion::GroupMemberMessenger)));
     return true;
 }
 
@@ -86,8 +94,13 @@ void BoardGroupMessagesRuntime::service(std::uint64_t now_ms, bool may_send) {
 void BoardGroupMessagesRuntime::close() {
     closed_ = true;
     queued_ = false;
-    if (messenger_) messenger_->reset();
-    messenger_.reset();
+    if (messenger_ != nullptr) {
+        messenger_->reset();
+        messenger_->~GroupMemberMessenger();
+        sodium_memzero(messenger_, sizeof(companion::GroupMemberMessenger));
+        heap_caps_free(messenger_);
+        messenger_ = nullptr;
+    }
     lanes_.retire();
     numbers_.retire();
     receive_.retire();

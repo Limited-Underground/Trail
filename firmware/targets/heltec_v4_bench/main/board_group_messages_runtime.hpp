@@ -37,7 +37,7 @@ public:
     // A group frame this runtime queued is still in the radio queue.
     [[nodiscard]] bool frame_queued() const { return queued_; }
     void queue_drained() { queued_ = false; }
-    [[nodiscard]] bool has_work() const { return messenger_ && messenger_->has_work(); }
+    [[nodiscard]] bool has_work() const { return messenger_ != nullptr && messenger_->has_work(); }
     void close();
     // OTGC 10 to 12 (the phone's group chat).
     [[nodiscard]] companion::GroupConfigurationResult command(const companion::GroupConfigurationCommand&);
@@ -78,7 +78,10 @@ private:
     GroupNvsStorage lanes_{GroupNvsStorage::Store::qr_lanes};
     GroupNvsStorage numbers_{GroupNvsStorage::Store::numbers};
     GroupNvsStorage receive_{GroupNvsStorage::Store::receive};
-    std::optional<companion::GroupMemberMessenger> messenger_;
+    // About 30 KB (three open pair links): made once in PSRAM at first use,
+    // so internal RAM stays as before. The pair keys it holds are also kept
+    // in plain flash (D-179), so PSRAM weakens nothing.
+    companion::GroupMemberMessenger* messenger_{nullptr};
     std::uint64_t now_ms_{0}, retry_at_{0};
     std::uint32_t boot_{0};
     bool may_send_{false}, queued_{false}, closed_{false};

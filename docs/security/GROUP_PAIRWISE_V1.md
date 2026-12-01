@@ -1014,7 +1014,10 @@ Operation 9 is kept for I-158.
   pairing or a QR join, under the same transmit grant;
 - beacons pause while group frames are waiting;
 - at most 3 pair links are open at once; idle ones close and reopen from
-  their kept lanes.
+  their kept lanes;
+- the messenger (about 30 KB) is made once in PSRAM at first use, so internal
+  RAM stays as before. The pair keys it holds are also kept in plain flash
+  (D-179), so this weakens nothing.
 
 **Storage (D-163).** The layout and the 16,128-entry limit do not change.
 
