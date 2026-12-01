@@ -170,6 +170,17 @@ bool BoardGroupMessagesRuntime::pair_at(std::size_t group_slot, std::size_t peer
     return keys && keys->at(group_slot, peer_slot, group, out);
 }
 
+bool BoardGroupMessagesRuntime::mark_lanes_started(std::size_t group_slot, std::size_t peer_slot,
+                                                   const roster::Digest& transaction) {
+    auto* keys = companion_group_pair_keys();
+    if (!keys) return false;
+    if (keys->mark_lanes_started(group_slot, peer_slot, transaction) == persistence::GroupQrPairKeyError::none)
+        return true;
+    // A failed write drops the store's cache: reopen before the next use.
+    companion_group_pair_keys_reopen();
+    return false;
+}
+
 bool BoardGroupMessagesRuntime::owns_group(std::uint64_t group) {
     auto* owner = companion_group_owner_started();
     return owner && owner->messaging_owns_group(group);

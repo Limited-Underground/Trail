@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "opentrail/configuration_store.hpp"
+#include "opentrail/outbound_counter_lease_store.hpp"
 
 namespace opentrail::persistence {
 namespace {
@@ -35,6 +36,15 @@ std::uint64_t get_be(const std::uint8_t* in, std::size_t size) {
 
 std::uint32_t crc(const Record& record) { return configuration_crc32({record.data(), kCrc}); }
 
+// Both counter and replay slots end with a 4-byte commit marker written by a
+// second sync (outbound_counter_lease_store.cpp, evaluation_replay_store.hpp).
+constexpr std::size_t kMarker = kPersistentSlotBytes - 4;
+static_assert(kOutboundCounterCommitOffset == kMarker);
+
+bool erased(const std::uint8_t* bytes, std::size_t size) {
+    return std::all_of(bytes, bytes + size, [](std::uint8_t b) { return b == 0xff; });
+}
+
 template <std::size_t Size>
 bool nonzero(const std::array<std::uint8_t, Size>& value) {
     return std::any_of(value.begin(), value.end(), [](std::uint8_t b) { return b != 0; });
@@ -64,7 +74,7 @@ bool GroupQrPairLanes::open() {
         faulted_ = true;
         return false;
     }
-    bool all_blank = true;
+    started_ = 0;
     for (std::size_t lane = 0; lane < kLanes; ++lane) {
         bool blank = false;
         if (!load(lane, images_[lane], blank)) {
@@ -72,9 +82,20 @@ bool GroupQrPairLanes::open() {
             return false;
         }
         blank_[lane] = blank;
-        all_blank = all_blank && blank;
+        if (!blank) started_ |= static_cast<std::uint8_t>(1U << lane);
     }
-    fresh_ = all_blank;
+    // Lanes that must have a record: all four once the key record says so,
+    // otherwise every lane before the last started one.
+    std::uint8_t required = binding_.lanes_started ? kAll : 0;
+    for (std::size_t lane = 0; lane < kLanes; ++lane)
+        if (started_ & (1U << lane)) required |= static_cast<std::uint8_t>((1U << lane) - 1U);
+    if ((required & ~started_) != 0) {
+        // A counter or replay record of these keys is gone: never restart it.
+        lost_ = true;
+        faulted_ = true;
+        return false;
+    }
+    fresh_ = started_ == 0;
     opened_ = true;
     return true;
 }
@@ -101,7 +122,12 @@ bool GroupQrPairLanes::load(std::size_t lane, Image& image, bool& blank) {
     // gone, so these lanes start blank and replace it on the first write.
     if (!same) return true;
     std::copy_n(record.data() + kImage, kImageBytes, image.begin());
-    blank = false;
+    // A slot cut between its two syncs never committed: it reads as erased.
+    for (std::size_t slot = 0; slot < kPersistentSlotCount; ++slot) {
+        auto* bytes = image.data() + slot * kPersistentSlotBytes;
+        if (erased(bytes + kMarker, 4)) std::fill_n(bytes, kPersistentSlotBytes, 0xff);
+    }
+    blank = erased(image.data(), image.size());
     return true;
 }
 

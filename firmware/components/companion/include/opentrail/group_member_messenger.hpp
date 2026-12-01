@@ -68,6 +68,10 @@ public:
     // The kept QR pair at a fixed position (GroupQrPairKeys::at).
     [[nodiscard]] virtual bool pair_at(std::size_t group_slot, std::size_t peer_slot, std::uint64_t& group,
                                        persistence::GroupQrPairKeys::Entry& out) = 0;
+    // F12: records in that pair's key record that its four lanes have started
+    // (GroupQrPairKeys::mark_lanes_started). True once kept.
+    [[nodiscard]] virtual bool mark_lanes_started(std::size_t group_slot, std::size_t peer_slot,
+                                                  const identity::roster::Digest& transaction) = 0;
     // True when this board is the admin of that group (it holds a roster slot
     // it created). Read from slot metadata; grants nothing by itself.
     [[nodiscard]] virtual bool owns_group(std::uint64_t group) = 0;

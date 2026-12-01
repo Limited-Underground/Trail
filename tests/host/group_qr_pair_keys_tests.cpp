@@ -172,6 +172,49 @@ void interrupted_writes_drop_the_cache() {
     CHECK(keys.reopen() == Error::invalid_record && !keys.find(7, key(2), found));
 }
 
+// F12: the "lanes started" mark is kept in the same record as the keys.
+void lanes_started_mark() {
+    MemoryKv kv;
+    Keys keys{kv, kLocal};
+    CHECK(keys.reopen() == Error::missing);
+    CHECK(keys.store(7, entry(2)) == Error::none && keys.store(7, entry(3)) == Error::none);
+    std::uint64_t group = 0;
+    Keys::Entry found{};
+    CHECK(keys.at(0, 1, group, found) && group == 7 && !found.lanes_started);
+    const auto record = kv.records.at("qk0");
+    CHECK(keys.mark_lanes_started(0, 1, entry(2).transaction) == Error::invalid);  // another pair's join
+    CHECK(keys.mark_lanes_started(0, 4, entry(3).transaction) == Error::invalid);  // empty position
+    CHECK(keys.mark_lanes_started(4, 0, entry(2).transaction) == Error::invalid);
+    CHECK(kv.records.at("qk0") == record);
+    const auto commits = kv.commits;
+    CHECK(keys.mark_lanes_started(0, 1, entry(3).transaction) == Error::none && kv.commits == commits + 1);
+    CHECK(keys.mark_lanes_started(0, 1, entry(3).transaction) == Error::none && kv.commits == commits + 1);
+    CHECK(keys.at(0, 1, group, found) && found.lanes_started);
+    CHECK(keys.at(0, 0, group, found) && !found.lanes_started);
+    // Same size; only the entry's flag byte and the CRC changed.
+    const auto& marked = kv.records.at("qk0");
+    std::size_t differ = 0;
+    for (std::size_t i = 0; i < marked.size(); ++i) differ += marked[i] != record[i];
+    CHECK(marked.size() == record.size() && differ >= 1 && differ <= 5);
+    // Kept across a restart; storing the same keys again keeps the mark.
+    Keys reopened{kv, kLocal};
+    CHECK(reopened.reopen() == Error::none && reopened.at(0, 1, group, found) && found.lanes_started);
+    CHECK(reopened.store(7, entry(3)) == Error::none && reopened.at(0, 1, group, found) && found.lanes_started);
+    // A cut write leaves the old record, never a third state.
+    kv.cut = MemoryKv::Cut::before_commit;
+    CHECK(reopened.mark_lanes_started(0, 0, entry(2).transaction) == Error::storage_failure);
+    CHECK(reopened.reopen() == Error::none && reopened.at(0, 0, group, found) && !found.lanes_started);
+    // An unknown flag value is a damaged record.
+    const auto good = kv.records.at("qk0");
+    kv.records.at("qk0")[8 + 32 + 8 + 133] = 3;
+    CHECK(reopened.reopen() == Error::invalid_record);
+    kv.records.at("qk0") = good;
+    // Stop Trust takes the mark with the keys; a new join starts unmarked.
+    CHECK(reopened.reopen() == Error::none && reopened.wipe_group(7) == Error::none);
+    CHECK(!reopened.at(0, 1, group, found));
+    CHECK(reopened.store(8, entry(3)) == Error::none && reopened.at(0, 0, group, found) && !found.lanes_started);
+}
+
 }  // namespace
 
 int main() {
@@ -179,6 +222,7 @@ int main() {
     limits_and_bad_entries();
     stop_trust_overwrites_the_group();
     interrupted_writes_drop_the_cache();
-    std::cout << "PASS: 4 QR pair key groups\n";
+    lanes_started_mark();
+    std::cout << "PASS: 5 QR pair key groups\n";
     return EXIT_SUCCESS;
 }

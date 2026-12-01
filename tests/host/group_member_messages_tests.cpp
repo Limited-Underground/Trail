@@ -11,6 +11,8 @@
 #include <string_view>
 
 #include "group_test_fixtures.hpp"
+#include "opentrail/configuration_store.hpp"
+#include "opentrail/evaluation_replay_store.hpp"
 #include "opentrail/group_member_messenger.hpp"
 
 using namespace opentrail;
@@ -100,6 +102,13 @@ public:
         e.receive = rx;
         expect(keys_.store(kGroup, e) == persistence::GroupQrPairKeyError::none, "pair keys kept");
     }
+    bool refuse_mark{false};
+    // F12: the kept pair at (g, p) says its lanes have started.
+    bool started(std::size_t g, std::size_t p) {
+        std::uint64_t group = 0;
+        persistence::GroupQrPairKeys::Entry e{};
+        return keys_.at(g, p, group, e) && e.lanes_started;
+    }
     void wipe_pairs() { expect(keys_.wipe_group(kGroup) == persistence::GroupQrPairKeyError::none, "wipe"); }
 
     bool local(roster::PublicKey& out) override {
@@ -111,6 +120,12 @@ public:
     }
     bool pair_at(std::size_t g, std::size_t p, std::uint64_t& group, persistence::GroupQrPairKeys::Entry& out) override {
         return keys_.at(g, p, group, out);
+    }
+    bool mark_lanes_started(std::size_t g, std::size_t p, const roster::Digest& transaction) override {
+        if (refuse_mark) return false;
+        if (keys_.mark_lanes_started(g, p, transaction) == persistence::GroupQrPairKeyError::none) return true;
+        expect(keys_.reopen() == persistence::GroupQrPairKeyError::none, "pair keys reopen");
+        return false;
     }
     bool owns_group(std::uint64_t group) override { return admin && group == kGroup; }
     bool view(std::uint64_t group, companion::GroupMemberView& out) override {
@@ -515,6 +530,225 @@ void test_lanes() {
     std::fprintf(stderr, "  lanes: ok\n");
 }
 
+// Starts lanes [first, last) as GroupPairChannel::open does: the two send
+// counters, then the two replay floors (fresh only while the lane is blank).
+// `first_counter` receives the first counter of the last send lane started.
+bool start_lanes(persistence::GroupQrPairLanes& lanes, std::size_t first, std::size_t last,
+                 std::uint64_t* first_counter = nullptr) {
+    for (std::size_t i = first; i < last; ++i) {
+        const auto lane = static_cast<persistence::GroupPairLane>(i);
+        auto* storage = lanes.lane(lane);
+        if (!storage) return false;
+        if (i < 2) {
+            persistence::OutboundCounterLeaseStore store(*storage);
+            persistence::OutboundCounterAllocator counter(store);
+            persistence::OutboundCounterLeaseRequest request{{}, 1, 16};
+            request.domain_id[0] = static_cast<std::uint8_t>(i + 1);
+            if (counter.start(request) != persistence::OutboundCounterError::none) return false;
+            if (first_counter) *first_counter = counter.next().counter;
+        } else {
+            security_eval::EvaluationReplayStore replay(*storage);
+            security_eval::EvaluationReplayStore::Context context{};
+            context[0] = static_cast<std::uint8_t>(i + 1);
+            if (replay.start(context, lanes.blank(lane)) != security_eval::ReplayError::none) return false;
+        }
+    }
+    return true;
+}
+
+std::string lane_name(const persistence::GroupQrPairLanes::Binding& binding, std::size_t lane) {
+    persistence::GroupQrPairLanes::Key key{};
+    expect(persistence::GroupQrPairLanes::key(binding.group_slot, binding.peer_slot,
+                                              static_cast<persistence::GroupPairLane>(lane), key),
+           "lane key");
+    return MemoryKv::name(persistence::GroupQrPairLanes::kNamespace, key.data());
+}
+
+// F12: a lane record lost while the pair keys are kept is refused at open, so
+// a send counter never restarts at 1 and a replay floor never restarts at 0
+// under the same keys. A new pair, cut first starts and cut writes resume.
+void test_lost_lanes() {
+    using Lanes = persistence::GroupQrPairLanes;
+    using Lane = persistence::GroupPairLane;
+    Lanes::Binding binding{key_of(3), key_of(4), kGroup, random_digest(), 2, 1};
+    {
+        MemoryKv kv;
+        Lanes lanes(kv, binding);
+        expect(lanes.open() && lanes.fresh() && !lanes.lost(), "a new pair opens fresh");
+    }
+    for (std::size_t done = 1; done < Lanes::kLanes; ++done) {
+        MemoryKv kv;
+        {
+            Lanes lanes(kv, binding);
+            expect(lanes.open() && start_lanes(lanes, 0, done), "first start cut part way");
+        }
+        Lanes lanes(kv, binding);
+        expect(lanes.open() && !lanes.lost() && !lanes.fresh(), "a cut first start reopens");
+        for (std::size_t i = 0; i < Lanes::kLanes; ++i)
+            expect(lanes.blank(static_cast<Lane>(i)) == (i >= done), "started lanes are a prefix");
+        expect(start_lanes(lanes, done, Lanes::kLanes), "the rest start");
+    }
+
+    MemoryKv full;
+    {
+        Lanes lanes(full, binding);
+        expect(lanes.open() && lanes.fresh() && start_lanes(lanes, 0, Lanes::kLanes), "all four start");
+    }
+    auto marked = binding;
+    marked.lanes_started = true;
+    {
+        MemoryKv kv;
+        kv.committed = full.committed;
+        Lanes lanes(kv, marked);
+        std::uint64_t next = 0;
+        expect(lanes.open() && !lanes.fresh() && start_lanes(lanes, 0, Lanes::kLanes, &next), "all four resume");
+        expect(next == 17, "the send counter resumes after its lease");
+    }
+    // Before the key record is marked, the start order still refuses a lost
+    // earlier lane.
+    for (std::size_t lost = 0; lost + 1 < Lanes::kLanes; ++lost) {
+        MemoryKv kv;
+        kv.committed = full.committed;
+        kv.committed.erase(lane_name(binding, lost));
+        Lanes lanes(kv, binding);
+        expect(!lanes.open() && lanes.lost(), "unmarked: a lost earlier lane is refused");
+    }
+    // Once marked, every lane must have its record: any one lost, or all four.
+    for (std::size_t lost = 0; lost <= Lanes::kLanes; ++lost) {
+        MemoryKv kv;
+        kv.committed = full.committed;
+        for (std::size_t i = 0; i < Lanes::kLanes; ++i)
+            if (i == lost || lost == Lanes::kLanes) expect(kv.committed.erase(lane_name(binding, i)) == 1, "removed");
+        Lanes lanes(kv, marked);
+        expect(!lanes.open() && lanes.lost() && lanes.faulted(), "marked: a lost lane record is refused");
+        for (std::size_t i = 0; i < Lanes::kLanes; ++i)
+            expect(lanes.lane(static_cast<Lane>(i)) == nullptr, "refused lanes give no storage");
+    }
+
+    // A first reservation cut after its erase, or between its two syncs (no
+    // commit marker), never issued or accepted anything: the lane is blank.
+    for (unsigned through = 1; through <= 2; ++through) {
+        for (std::size_t lane = 0; lane < Lanes::kLanes; ++lane) {
+            MemoryKv kv;
+            {
+                Lanes lanes(kv, binding);
+                expect(lanes.open() && start_lanes(lanes, 0, lane), "earlier lanes start");
+                kv.fail_after_writes = kv.writes + through;
+                expect(!start_lanes(lanes, lane, lane + 1) && lanes.faulted(), "first reservation cut");
+                kv.fail_after_writes = ~0U;
+            }
+            expect(kv.count(Lanes::kNamespace) == lane + 1, "the cut record was kept");
+            Lanes lanes(kv, binding);
+            expect(lanes.open() && lanes.blank(static_cast<Lane>(lane)) && !lanes.lost(), "cut lane is blank");
+            std::uint64_t next = 0;
+            expect(start_lanes(lanes, lane, Lanes::kLanes, &next), "it starts fresh");
+            if (lane < 2) expect(next == 1, "a fresh send lane starts at 1");
+        }
+    }
+    // A later reservation cut between its two syncs: the committed lease stays
+    // current, and the next lease follows it; nothing it covered was issued.
+    {
+        MemoryKv kv;
+        kv.committed = full.committed;
+        {
+            Lanes lanes(kv, marked);
+            expect(lanes.open(), "reopen");
+            kv.fail_after_writes = kv.writes + 2;
+            expect(!start_lanes(lanes, 0, 1), "second reservation cut between its syncs");
+            kv.fail_after_writes = ~0U;
+        }
+        Lanes lanes(kv, marked);
+        std::uint64_t next = 0;
+        expect(lanes.open() && !lanes.blank(Lane::data_tx), "lane still started");
+        expect(start_lanes(lanes, 0, 1, &next) && next == 17, "next lease follows the committed one");
+    }
+    std::fprintf(stderr, "  lost lanes: ok\n");
+}
+
+// Steps the two boards like World::step, counting the frames each board sends.
+unsigned run_counting(World& w, Board& from, unsigned steps) {
+    unsigned sent = 0;
+    for (unsigned s = 0; s < steps; ++s) {
+        w.now += 100;
+        for (auto* b : w.boards) b->messenger->service(w.now);
+        for (auto* b : w.boards) {
+            for (auto& frame : b->air.take()) {
+                if (b == &from) ++sent;
+                for (auto* other : w.boards)
+                    if (other != b) other->messenger->on_receive(frame.data(), frame.size(), w.now);
+            }
+        }
+    }
+    return sent;
+}
+
+// The key record says the lanes have started after the first open; then a
+// lost lane record, one or all four, stops that pair: nothing is sent.
+void test_lost_lane_stops_pair() {
+    for (const bool all : {false, true}) {
+        Board a(14), b(24);
+        a.port->admin = true;
+        a.port->hold(make_roster(2, {a.key, b.key}));
+        pair_up(a, b, random_digest());
+        World w{{&a, &b}};
+        w.run(40);
+        expect(say(a, "before", w.now).status == Messenger::Status::ok, "before");
+        w.run(40);
+        expect(inbox_has(b, "before"), "delivered before the loss");
+        expect(a.port->started(0, 0) && b.port->started(0, 0), "both key records say the lanes started");
+        std::size_t removed = 0;
+        const std::string prefix = std::string(persistence::GroupQrPairLanes::kNamespace) + "/q";
+        for (auto it = a.kv.committed.begin(); it != a.kv.committed.end();) {
+            if (it->first.compare(0, prefix.size(), prefix) == 0 && (all || it->first.back() == '0')) {
+                it = a.kv.committed.erase(it);
+                ++removed;
+            } else {
+                ++it;
+            }
+        }
+        expect(removed == (all ? 4U : 1U), "admin lane records removed");
+        a.save();
+        a.restart();
+        say(a, "after", w.now);
+        expect(run_counting(w, a, 40) == 0, "the admin sends nothing over the lost lanes");
+        expect(!inbox_has(b, "after"), "nothing arrives");
+        expect(a.messenger->counters().storage_errors > 0, "counted as a storage error");
+    }
+    std::fprintf(stderr, "  lost lane stops the pair: ok\n");
+}
+
+// Nothing is sent before the key record says the lanes have started; a pair
+// kept before F12 (lanes started, no mark) is marked at its next open.
+void test_lanes_mark() {
+    Board a(15), b(25);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    a.port->refuse_mark = true;
+    expect(say(a, "held", w.now).status == Messenger::Status::ok, "queued");
+    expect(run_counting(w, a, 30) == 0, "nothing sent while the mark cannot be kept");
+    expect(!a.port->started(0, 0) && a.messenger->counters().storage_errors > 0, "no mark, storage error");
+    a.port->refuse_mark = false;
+    w.run(250);  // the pair is retried after kRetryMs
+    expect(a.port->started(0, 0) && inbox_has(b, "held"), "sent once the mark is kept");
+
+    // Pre-F12 record: rewrite the admin's entry flag 2 -> 1 (CRC included).
+    auto& bytes = a.kv.committed[MemoryKv::name(persistence::GroupQrPairKeys::kNamespace, "qk0")];
+    constexpr std::size_t entries = 8 + 32 + 8, crc_at = persistence::GroupQrPairKeys::kRecordBytes - 4;
+    expect(bytes.size() == persistence::GroupQrPairKeys::kRecordBytes && bytes[entries] == 2, "marked entry");
+    bytes[entries] = 1;
+    const auto crc = persistence::configuration_crc32({bytes.data(), crc_at});
+    for (std::size_t i = 0; i < 4; ++i) bytes[crc_at + i] = static_cast<std::uint8_t>(crc >> (8 * i));
+    a.save();
+    a.restart();
+    expect(!a.port->started(0, 0), "old record has no mark");
+    expect(say(a, "again", w.now).status == Messenger::Status::ok, "again");
+    w.run(40);
+    expect(a.port->started(0, 0) && inbox_has(b, "again"), "old pair resumes and is marked");
+    std::fprintf(stderr, "  lanes mark: ok\n");
+}
+
 // Stop Trust wipes the pair keys: the link ends and nothing more is sent.
 void test_wipe_ends_pair() {
     Board a(18), b(28);
@@ -537,6 +771,9 @@ void test_wipe_ends_pair() {
 
 int main() {
     test_lanes();
+    test_lost_lanes();
+    test_lost_lane_stops_pair();
+    test_lanes_mark();
     test_roster_then_texts();
     test_replay();
     test_restarts();
@@ -545,6 +782,6 @@ int main() {
     test_strangers();
     test_send_checks();
     test_wipe_ends_pair();
-    std::printf("PASS 9 F8 member message groups\n");
+    std::printf("PASS 12 F8 member message groups\n");
     return 0;
 }
