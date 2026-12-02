@@ -106,7 +106,11 @@ at the chosen power, GNSS duty, CAD and receive-rearm gaps.
 
 ## What the Repeater must adopt from the shared region profiles (I-155)
 
-Not changed here. When the shared profiles land, the Repeater needs:
+Not changed here. The shared plans landed with PR #350 in
+`firmware/components/radio/include/opentrail/region_radio_plan.hpp`
+(`RegionRadioPlan`, header-only): a board declares its own
+`BoardBandCoverage` and asks `region_transmit_decision`. Adopting it in the
+Repeater is on hold by the owner's order (2026-12-01). The Repeater needs:
 
 1. its radio settings from the same versioned profile as the Heltec boards
    (REVIEW-US915 F2), not its own constants;
