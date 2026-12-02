@@ -65,7 +65,7 @@ void GroupQrPairKeys::encode(const Group& group, Record& out) const {
     for (const auto& slot : group.peers) {
         if (slot.used) {
             auto* q = p;
-            *q++ = 1;
+            *q++ = slot.entry.lanes_started ? 2 : 1;
             put_a(q, slot.entry.peer);
             put_u(q, slot.entry.epoch, 4);
             put_a(q, slot.entry.transaction);
@@ -89,10 +89,11 @@ bool GroupQrPairKeys::decode(const Record& in, Group& group) const {
     staged.id = get_u(g, 8);
     const auto* p = in.data() + kEntriesOffset;
     for (auto& slot : staged.peers) {
-        if (p[0] > 1) return false;
-        if (p[0] == 1) {
+        if (p[0] > 2) return false;
+        if (p[0] != 0) {
             const auto* q = p + 1;
             slot.used = true;
+            slot.entry.lanes_started = p[0] == 2;
             get_a(q, slot.entry.peer);
             slot.entry.epoch = static_cast<std::uint32_t>(get_u(q, 4));
             get_a(q, slot.entry.transaction);
@@ -206,6 +207,21 @@ bool GroupQrPairKeys::at(std::size_t group_slot, std::size_t peer_slot, std::uin
     group = g.id;
     out = slot.entry;
     return true;
+}
+
+GroupQrPairKeyError GroupQrPairKeys::mark_lanes_started(std::size_t group_slot, std::size_t peer_slot,
+                                                        const identity::roster::Digest& transaction) {
+    if (!loaded_) return Error::storage_failure;
+    if (group_slot >= kGroups || peer_slot >= kPeers) return Error::invalid;
+    const auto& held = groups_[group_slot];
+    const auto& slot = held.peers[peer_slot];
+    if (!held.present || held.id == 0 || !slot.used || slot.entry.transaction != transaction) return Error::invalid;
+    if (slot.entry.lanes_started) return Error::none;
+    Group next = held;
+    next.peers[peer_slot].entry.lanes_started = true;
+    const auto result = write(group_slot, next);
+    wipe(next.peers.data(), sizeof(next.peers));
+    return result;
 }
 
 GroupQrPairKeyError GroupQrPairKeys::wipe_group(std::uint64_t group) {

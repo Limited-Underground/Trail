@@ -383,6 +383,14 @@ The owner bench plan tracks open
 target persistence and retirement evidence under issues #204 and #205.
 Final admission remains open under issue #88.
 
+The F8 group pair lanes now refuse a lost lane record under kept pair keys: once
+a pair's four lanes have started, its key record carries a mark (same record,
+same size), and a marked pair with any lane record missing stays closed instead
+of restarting a counter at 1 or a replay floor at 0. A counter or replay slot cut
+between its two writes reads as erased, so a cut write no longer closes a pair
+for good. Host-tested, not yet on the boards
+([progress entry](PROGRESS_LOG.md#ot-0237e-f12-security-checks-a-lost-group-lane-record-is-refused)). Part of #88.
+
 ## Firmware host composition
 
 [OT-0005i](https://github.com/Limited-Underground/Trail/issues/75) has a local,

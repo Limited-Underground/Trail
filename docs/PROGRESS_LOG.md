@@ -84,6 +84,38 @@ Not V1; issue #345. Windows simulator only, no board or panel used.
 - Open: owner approval of the link and trust policy, board revisions, the
   Tracker-side serial link in firmware, and a board push path for direct events.
 
+### OT-0237e F12 security checks: a lost group lane record is refused
+
+V1 checklist F12 (counters, key retirement, admission); issue #88. Host and target-build work only;
+the board checks stay on the bench list.
+
+- **Gap found.** The F8 group pair lanes (`ot_group_lane`, PR #340) read a missing record as a
+  first use. With the pair keys kept (D-179), a lost send record would restart its counter at 1
+  under the same key (a nonce used twice), and a lost receive record would restart its replay
+  floor at 0. F5 board pairs and F9 direct chats start new keys only on blank lanes; the F8
+  lanes, kept across restarts, had no check for a lost record.
+- **Fix.** Once a pair's four lanes have started, the board marks that pair in its key record
+  (`ot_group_pair`, entry flag 2; 1 means keys only), before any frame is sent. The mark is in the
+  same NVS record as the keys, so they are kept or lost together. A marked pair whose lane
+  records are missing, one or all four, is refused: the link stays closed and counts a storage
+  error; Stop Trust and a new join recover it. Before the mark (the first open), lanes start in a
+  fixed order, so a blank lane before a started one is refused too. Pairs kept before this change
+  are marked at their next open. Same record sizes, no new keys, no D-163 change. Firmware older
+  than this reads a marked record as damaged (fails closed).
+- **Cut writes.** Each counter or replay slot is written in two steps, the commit marker last. A
+  slot whose marker was never written now reads as erased: nothing was issued or accepted from it.
+  A cut first start resumes, and a cut later reservation keeps the previous lease, instead of
+  closing the link for good.
+- Not covered: restoring an older complete flash image (no anti-rollback; flash encryption is off,
+  D-179).
+- Host: `group_member_messages_tests` 12 groups (was 9): a new pair opens; first starts cut at each
+  lane, after the erase or between the two writes, resume; any one or all four records lost after
+  the mark are refused; a later reservation cut between its writes keeps counting from the
+  committed lease; a lost lane (one or all four) stops the admin's pair with no frame sent;
+  nothing is sent while the mark cannot be written; a pre-F12 pair is marked at its next open.
+  `group_qr_pair_keys_tests` 5 groups (was 4): the mark, its restart, a cut write, an unknown flag
+  value, and Stop Trust taking the mark with the keys.
+
 ### OT-0355 Direct conversations: pairing on the board radio (F9)
 
 V1 requirement 5; checklist F9, A6; issue #100. D-230 (a chat starts with a code one phone shows and

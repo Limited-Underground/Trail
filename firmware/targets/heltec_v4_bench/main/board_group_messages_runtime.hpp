@@ -62,6 +62,8 @@ private:
     bool fingerprint(const identity::roster::PublicKey&, identity::roster::Fingerprint&) override;
     bool pair_at(std::size_t group_slot, std::size_t peer_slot, std::uint64_t& group,
                  persistence::GroupQrPairKeys::Entry& out) override;
+    bool mark_lanes_started(std::size_t group_slot, std::size_t peer_slot,
+                            const identity::roster::Digest& transaction) override;
     bool owns_group(std::uint64_t group) override;
     bool view(std::uint64_t group, companion::GroupMemberView& out) override;
     std::size_t signed_roster(std::uint64_t group, std::uint8_t* out, std::size_t capacity) override;

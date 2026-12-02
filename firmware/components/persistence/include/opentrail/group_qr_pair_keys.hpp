@@ -30,6 +30,12 @@ enum class GroupQrPairKeyError : std::uint8_t {
 // - Stop Trust overwrites the group's record with an empty one (group
 //   storage never erases). Factory reset erases the whole partition.
 // - After any failed write the cache is dropped; the caller must reopen.
+// - F12: each kept pair also says whether its four counter and replay lanes
+//   (GroupQrPairLanes) have started: entry flag 1 = keys only, 2 = keys and
+//   started lanes. The mark is set once, after the lanes start and before any
+//   frame is sent, in this same record, so it is kept or lost with the keys;
+//   a pair marked started whose lane records are gone is refused, never
+//   restarted. Firmware older than F12 refuses a record with the mark.
 // The cache holds key bytes; it is wiped on drop and destruction.
 class GroupQrPairKeys {
 public:
@@ -47,6 +53,9 @@ public:
         std::uint32_t epoch{0};
         identity::roster::Digest transaction{};  // the committed QR receipt's transaction
         Key transmit{}, receive{};
+        // F12: the pair's lanes have started. Not part of the pair's identity:
+        // storing the same keys again leaves it as kept.
+        bool lanes_started{false};
     };
 
     GroupQrPairKeys(PersistentKvBackend& backend, const identity::roster::PublicKey& local)
@@ -64,6 +73,10 @@ public:
     // in the loaded image. The position names that pair's counter and replay
     // records (GroupQrPairLanes); a new join with new keys rebinds them.
     [[nodiscard]] bool at(std::size_t group_slot, std::size_t peer_slot, std::uint64_t& group, Entry& out) const;
+    // F12: marks the pair at that position (named by its join transaction) as
+    // having started lanes. A no-op when already marked.
+    [[nodiscard]] GroupQrPairKeyError mark_lanes_started(std::size_t group_slot, std::size_t peer_slot,
+                                                         const identity::roster::Digest& transaction);
     // Stop Trust: every key of that group is overwritten.
     [[nodiscard]] GroupQrPairKeyError wipe_group(std::uint64_t group);
 

@@ -183,6 +183,7 @@ GroupMemberMessenger::Live* GroupMemberMessenger::live_for(std::size_t pair, std
     binding.transaction = state.transaction;
     binding.group_slot = static_cast<std::uint8_t>(group_slot);
     binding.peer_slot = static_cast<std::uint8_t>(peer_slot);
+    binding.lanes_started = entry.lanes_started;
     auto& live = free->emplace(*this, pair, port_.lane_storage(), binding);
     live.used_at = now_ms;
     bool opened = live.lanes.open();
@@ -206,6 +207,10 @@ GroupMemberMessenger::Live* GroupMemberMessenger::live_for(std::size_t pair, std
         live.channel.emplace(keys, lanes, radio_, &GroupMemberMessenger::admit, &live);
         sodium_memzero(&keys, sizeof keys);
         opened = opened && live.channel->open();
+        // F12: all four lanes now have committed records. The key record says
+        // so before any frame goes out, so losing the lanes later is refused.
+        if (opened && !entry.lanes_started)
+            opened = port_.mark_lanes_started(group_slot, peer_slot, state.transaction);
     }
     sodium_memzero(&entry, sizeof entry);
     if (!opened) {

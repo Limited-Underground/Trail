@@ -26,6 +26,17 @@ namespace opentrail::persistence {
 //   therefore always start new lanes, and old lanes never carry over.
 // - A record that is unreadable, or bound correctly but damaged, fails the
 //   open; nothing is ever reset silently under the same keys.
+// - F12: a lane that should have a record but reads blank fails the open
+//   (lost()), so a send counter never restarts at 1 and a replay floor never
+//   restarts at 0 under kept keys. A lane should have a record when a later
+//   lane has one (the first open starts them in order: data_tx, ack_tx,
+//   data_rx, ack_rx), and every lane should once the pair's key record says
+//   its lanes have started (Binding::lanes_started, GroupQrPairKeys). That
+//   mark sits in the same NVS record as the keys, so the keys and the mark
+//   are kept or lost together.
+// - A slot whose commit marker (its last 4 bytes) was never written holds a
+//   write cut between its two syncs: nothing was issued or accepted from it,
+//   so it reads as erased. A lane with no committed slot reads as blank.
 // - Lanes are never retired here: retiring would end the pair for good. Stop
 //   Trust wipes the keys, which is what ends the pair.
 // The caller owns one live instance per pair and an exclusive KV handle.
@@ -43,6 +54,8 @@ public:
         std::uint64_t group{0};
         identity::roster::Digest transaction{};
         std::uint8_t group_slot{0}, peer_slot{0};
+        // The pair's key record says all four lanes have started.
+        bool lanes_started{false};
     };
 
     GroupQrPairLanes(PersistentKvBackend& backend, const Binding& binding);
@@ -64,12 +77,16 @@ public:
     // null unless open and not faulted.
     [[nodiscard]] PersistentStorage* lane(GroupPairLane lane);
     [[nodiscard]] bool faulted() const { return faulted_; }
+    // True when the open was refused because a lane that should have a
+    // record reads blank under the same keys.
+    [[nodiscard]] bool lost() const { return lost_; }
 
     using Key = std::array<char, 8>;
     [[nodiscard]] static bool key(std::uint8_t group_slot, std::uint8_t peer_slot, GroupPairLane lane, Key& out);
 
 private:
     using Image = std::array<std::uint8_t, kImageBytes>;
+    static constexpr std::uint8_t kAll = (1U << kLanes) - 1U;
 
     class LaneStorage final : public PersistentStorage {
     public:
@@ -101,7 +118,8 @@ private:
     std::array<Image, kLanes> images_{};
     std::array<bool, kLanes> blank_{};
     std::array<LaneStorage, kLanes> lanes_;
-    bool opened_{false}, fresh_{false}, faulted_{false};
+    std::uint8_t started_{0};  // lanes with a committed record when opened, one bit each
+    bool opened_{false}, fresh_{false}, faulted_{false}, lost_{false};
 };
 
 }  // namespace opentrail::persistence

@@ -937,6 +937,21 @@ board across restarts (D-179), so the counters do too
 - a lane record of an earlier pair at the same position (its keys wiped by
   Stop Trust) reads as blank, so a new join starts new lanes;
 - a damaged or unreadable record is never reset: the link stays closed.
+- a lane record lost while the keys are kept is refused too (F12). Once a
+  pair's four lanes have started, its entry in the pair key record says so
+  (entry flag 2; 1 = keys only), written before any frame is sent. The mark
+  lives in the same NVS record as the keys, so the two are kept or lost
+  together: a marked pair with any lane record missing, or all four, keeps
+  the link closed instead of restarting a counter at 1 or a floor at 0.
+  Before the mark (the first open), lanes start in a fixed order (data_tx,
+  ack_tx, data_rx, ack_rx), so a blank lane before a started one is refused
+  too. Firmware older than F12 reads a marked record as damaged (fails
+  closed);
+- a slot whose commit marker (last 4 bytes) was never written was cut between
+  its two writes: nothing was issued or accepted from it, so it reads as
+  erased. A cut first reservation therefore leaves its lane blank, and a cut
+  later reservation leaves the previous lease current, instead of closing the
+  link for good.
 
 **Inside each DATA.** The first byte names the content, using the type values
 proposed above:
