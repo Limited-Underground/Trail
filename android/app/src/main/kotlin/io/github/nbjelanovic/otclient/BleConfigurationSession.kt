@@ -32,6 +32,9 @@ internal class BleConfigurationSession(
     private val minorVersion: Int = 2,
     private val allowProfile06: Boolean = false,
     private val sendImmediateLocation: (ByteArray) -> Boolean = send,
+    /** Task 5: the group conversation, kept by the runtime across reconnects. */
+    private val groupChat: V1GroupChatStore? = null,
+    private val onGroupReceived: (V1GroupChatMessage) -> Unit = {},
 ) {
     private val names = V1NameTransaction(V1NameAuthoritySource {
         V1NameAuthority(if(isCurrent()) V1NamePhase.READY else V1NamePhase.DISCONNECTED,context)
@@ -64,8 +67,35 @@ internal class BleConfigurationSession(
         changed = { update(state.copy(busy = busy)) },
     ) else null
 
+    private val groupMessages: BleGroupMessageSession? = if (groups != null && groupChat != null) BleGroupMessageSession(
+        store = groupChat,
+        isCurrent = isCurrent,
+        allocate = allocate,
+        send = { exchange, payload -> transmit(CompanionGroupConfigurationCodec.REQUEST_KIND, exchange, payload) },
+        changed = { update(state.copy(busy = busy)) },
+        onReceived = onGroupReceived,
+    ) else null
+    /** Set when the board has more texts waiting; the runtime asks again at once. */
+    var groupMessagesWaiting = false
+        private set
+
     val busy: Boolean get() = namePending != null || timeExchange != null || regionPending != null ||
-        publicPending != null || groups?.busy == true || locationPending != null
+        publicPending != null || groups?.busy == true || locationPending != null || groupMessages?.busy == true
+
+    fun groupChatState(): V1GroupChatState = groupMessages?.state() ?: V1GroupChatState(available = groupChat?.available)
+
+    /** Group texts can be asked for: the board has a group and its software didn't refuse them. */
+    val groupChatPollable: Boolean get() = groupMessages != null && groupMessages.available != false &&
+        boardGroupState().groups.any { !it.distrusted }
+
+    fun sendGroupText(groupId: ULong, text: String): Boolean =
+        !closed && !busy && boardGroupState().groups.any { it.groupId == groupId && !it.distrusted } &&
+            groupMessages?.sendText(groupId, text) == true
+
+    fun pollGroupMessages(): Boolean {
+        groupMessagesWaiting = false
+        return !closed && !busy && groupChatPollable && groupMessages?.poll() == true
+    }
 
     fun boardGroupState() = groups?.state ?: V1BoardGroupState()
 
@@ -239,6 +269,10 @@ internal class BleConfigurationSession(
             return true
         }
         if (frame.kind == CompanionGroupConfigurationCodec.RESPONSE_KIND) {
+            if (groupMessages?.pendingExchange == frame.exchangeId) {
+                return groupMessages.receive(frame.exchangeId,
+                    CompanionGroupConfigurationCodec.decodeResult(frame.payload)) { groupMessagesWaiting = it }
+            }
             return groups?.receive(frame.exchangeId, frame.payload) == true
         }
         val profile=publicPending
@@ -324,6 +358,10 @@ internal class BleConfigurationSession(
             groups.lost(exchange)
             return
         }
+        if (groupMessages?.pendingExchange == exchange) {
+            groupMessages.lost(exchange)
+            return
+        }
         if(publicPending?.exchange==exchange) { publicPending=null;uncertainPublic();return }
         if(regionPending?.exchange==exchange) { regionPending=null;uncertainRegion();return }
         if(namePending?.exchangeId==exchange) {
@@ -334,10 +372,11 @@ internal class BleConfigurationSession(
         }
     }
     fun pendingExchange(): UInt? = namePending?.exchangeId ?: timeExchange ?: regionPending?.exchange ?:
-        publicPending?.exchange ?: groups?.pendingExchange ?: locationPending?.exchange
+        publicPending?.exchange ?: groups?.pendingExchange ?: locationPending?.exchange ?: groupMessages?.pendingExchange
     fun close() {
         closed = true
         groups?.close()
+        groupMessages?.close()
         val pending = locationPending
         locationPending = null
         locationCleanup.clear()

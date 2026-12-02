@@ -74,6 +74,10 @@ above the keyboard with a length counter, one-tap quick-message chips, a red Nee
 until seen, one notification per received message (text off the lock screen) and an unread dot.
 Host-tested, not yet on the phones
 ([progress entry](PROGRESS_LOG.md#ot-0351-messages-conversations-history-composer-notifications-i-144-task-3)). Part of #118 and #117.
+Task 5 adds the group chat: each group is a conversation in Messages, read from the board every few
+seconds (F8 member messages), with sender names, times, delivery counts, quick messages, the Need
+assistance banner and notifications, and Open group chat on the Group tab. Texts reach admin to member
+and member to admin only until member pairs exist. Host-tested, not yet on the boards. Part of #99.
 Task 4 makes the Group tab plain: a group name typed at Create (kept on the phone and carried by
 the invitation, because the device keeps no name yet, D-229), members with the administrator
 marked, joining that follows the group's location rule (Off, Preferred, Required with a phone GPS

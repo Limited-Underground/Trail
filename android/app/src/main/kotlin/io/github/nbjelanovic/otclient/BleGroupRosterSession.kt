@@ -267,7 +267,10 @@ internal class BleGroupRosterSession(
             groupId = scope.groupId,
             version = roster.version,
             locationRule = roster.locationRule,
-            members = roster.members.map { V1BoardGroupMember(it.alias, it.administrator) },
+            members = roster.members.map {
+                V1BoardGroupMember(it.alias, it.administrator,
+                    V1GroupChatRules.tag(it.fingerprint.copyOf(CompanionGroupConfigurationCodec.SENDER_TAG_BYTES)))
+            },
             distrusted = chunk.state == CompanionGroupRosterState.DISTRUSTED,
         )
         discovered += Group(scope, summary)

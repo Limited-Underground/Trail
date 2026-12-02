@@ -1,0 +1,314 @@
+package io.github.nbjelanovic.otclient
+
+import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
+import io.github.nbjelanovic.otprotocol.CompanionGroupDelivery
+import io.github.nbjelanovic.otprotocol.CompanionGroupOperation
+import io.github.nbjelanovic.otprotocol.CompanionGroupResult
+import io.github.nbjelanovic.otprotocol.CompanionGroupStatus
+import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
+
+/**
+ * Task 5 (F8 member messages): the group conversation. The board keeps only its last 16 received and
+ * last 8 sent texts in memory and has no push, so the phone asks (Read Group Messages, Group Delivery)
+ * and keeps the conversation while the app runs, across reconnects.
+ */
+class V1GroupChatMessage internal constructor(
+    val id: Long,
+    val groupId: ULong,
+    val incoming: Boolean,
+    /** Hex of the first 8 bytes of the sender's key; matched to a member of the roster for its name. */
+    val senderTag: String,
+    val text: String,
+    val atMillis: Long,
+    val number: UInt,
+    val delivery: CompanionGroupDelivery? = null,
+    /** True once the counts can't change any more (all answered, or the board no longer keeps the text). */
+    val deliveryFinal: Boolean = false,
+    /** Texts from this sender the board reports as skipped before this one. */
+    val missingBefore: Int = 0,
+    val conflict: Boolean = false,
+) {
+    internal val assistance: Boolean get() = incoming && text == V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
+
+    internal fun with(delivery: CompanionGroupDelivery, final: Boolean) = V1GroupChatMessage(
+        id, groupId, incoming, senderTag, text, atMillis, number, delivery, final, missingBefore, conflict,
+    )
+
+    override fun toString() = "V1GroupChatMessage(id=$id, incoming=$incoming, text=redacted)"
+}
+
+data class V1GroupChatState(
+    /** Null until the device answered once; false when its software has no group messages. */
+    val available: Boolean? = null,
+    val messages: List<V1GroupChatMessage> = emptyList(),
+    val sending: Boolean = false,
+    val notice: String? = null,
+    val noticeGroup: ULong? = null,
+) {
+    internal fun conversation(groupId: ULong) = messages.filter { it.groupId == groupId }
+    override fun toString() = "V1GroupChatState(available=$available, count=${messages.size}, sending=$sending)"
+}
+
+internal object V1GroupChatRules {
+    const val HISTORY_LIMIT = 200
+    /** Delivery is asked again while a sent text is younger than this. */
+    const val DELIVERY_WATCH_MS = 90_000L
+
+    fun refusal(text: String): String? = when {
+        text.isBlank() -> "Enter a message before sending."
+        text.any { it.isISOControl() && it != '\n' } -> "This message contains text MeshTrail can't read."
+        text.encodeToByteArray().size > CompanionGroupConfigurationCodec.MAX_GROUP_TEXT_BYTES -> "Shorten your message before sending."
+        else -> null
+    }
+
+    /** Space used as the device counts it, e.g. "42/80". */
+    fun counter(text: String) = "${text.encodeToByteArray().size}/${CompanionGroupConfigurationCodec.MAX_GROUP_TEXT_BYTES}"
+
+    fun tag(sender: ByteArray) = sender.joinToString("") { "%02x".format(it) }
+
+    /** The member a sender tag belongs to, named as the Group tab names members. */
+    fun senderName(tag: String, group: V1BoardGroupSummary?, thisPhoneAdministers: Boolean?): String {
+        val member = group?.members?.firstOrNull { it.senderTag.isNotEmpty() && it.senderTag == tag }
+            ?: return "Someone in the group"
+        return groupMemberLine(member, thisPhoneAdministers)
+    }
+
+    /** What happened to a sent text, in plain words. */
+    fun deliveryText(message: V1GroupChatMessage): String {
+        val d = message.delivery ?: return "Sending"
+        val noPair = if (d.noPair == 0) "" else " · ${d.noPair} " + (if (d.noPair == 1) "member has" else "members have") + " no pair yet"
+        if (d.total == 0) return "Not sent: no member has a pair with your device yet"
+        val main = when {
+            d.delivered == d.total -> if (d.total == 1) "Delivered" else "Delivered to all ${d.total}"
+            d.failed == d.total -> "Not delivered"
+            d.delivered + d.failed == d.total -> "Delivered to ${d.delivered} of ${d.total} · ${d.failed} not delivered"
+            message.deliveryFinal && d.delivered == 0 -> "Delivery not confirmed"
+            message.deliveryFinal -> "Delivered to ${d.delivered} of ${d.total} · not confirmed for the rest"
+            d.delivered > 0 -> "Delivered to ${d.delivered} of ${d.total}, still sending"
+            else -> "Sending to ${d.total}"
+        }
+        return main + noPair
+    }
+
+    fun failed(message: V1GroupChatMessage): Boolean {
+        val d = message.delivery ?: return false
+        return d.total == 0 || d.failed > 0 || (message.deliveryFinal && d.delivered < d.total)
+    }
+
+    /** Who a text goes to today (F8: admin and members only; member-to-member pairs don't exist yet). */
+    fun reachText(administrator: Boolean?): String = when (administrator) {
+        true -> "Your messages go to every member who has joined through your device."
+        false -> "Your messages go to the group's administrator. Members can't reach each other directly yet."
+        null -> "Messages go only to members who have a pair with your device."
+    }
+}
+
+/** Process memory: the conversation survives reconnects and the screen being rebuilt, not an app restart. */
+internal class V1GroupChatStore(private val nowMillis: () -> Long = System::currentTimeMillis) {
+    var available: Boolean? = null
+    var messages: List<V1GroupChatMessage> = emptyList()
+        private set
+    var boot: UInt? = null
+        private set
+    var lastSerial: UInt = 0u
+        private set
+    /**
+     * True while the texts a board already kept when this app first reached it are read. They are
+     * shown but not notified: after an app restart they are old news. A board restart's texts are new.
+     */
+    var catchingUp = false
+    private var nextId = 1L
+
+    fun received(boot: UInt, serial: UInt, groupId: ULong, sender: String, number: UInt, text: String,
+        missingBefore: Int, conflict: Boolean): V1GroupChatMessage? {
+        // A new boot starts serials again; the caller reads from the start of that boot.
+        if (this.boot != boot) return null
+        if (serial <= lastSerial) return null
+        lastSerial = serial
+        val message = V1GroupChatMessage(nextId++, groupId, true, sender, text, nowMillis(), number,
+            missingBefore = missingBefore, conflict = conflict)
+        add(message)
+        return message
+    }
+
+    /** The board restarted (or this is the first answer): read its kept texts from the start. */
+    fun restarted(boot: UInt) {
+        catchingUp = this.boot == null
+        this.boot = boot
+        lastSerial = 0u
+    }
+
+    fun sent(groupId: ULong, text: String, delivery: CompanionGroupDelivery): V1GroupChatMessage {
+        val message = V1GroupChatMessage(nextId++, groupId, false, "", text, nowMillis(), delivery.number,
+            delivery, deliveryFinal = delivery.total == 0)
+        add(message)
+        return message
+    }
+
+    fun delivery(delivery: CompanionGroupDelivery?, groupId: ULong, number: UInt) {
+        messages = messages.map { m ->
+            if (m.incoming || m.groupId != groupId || m.number != number) m
+            else if (delivery == null) m.with(checkNotNull(m.delivery), final = true)
+            else m.with(delivery.copy(noPair = m.delivery?.noPair ?: delivery.noPair),
+                final = delivery.delivered + delivery.failed >= delivery.total)
+        }
+    }
+
+    /** The oldest sent text whose counts may still change, if it is young enough to ask about. */
+    fun pendingDelivery(): V1GroupChatMessage? {
+        val now = nowMillis()
+        return messages.firstOrNull { !it.incoming && !it.deliveryFinal && it.delivery != null }
+            ?.also { if (now - it.atMillis > V1GroupChatRules.DELIVERY_WATCH_MS) delivery(null, it.groupId, it.number) }
+            ?.takeIf { now - it.atMillis <= V1GroupChatRules.DELIVERY_WATCH_MS }
+    }
+
+    private fun add(message: V1GroupChatMessage) {
+        messages = (messages + message).takeLast(V1GroupChatRules.HISTORY_LIMIT)
+    }
+}
+
+/**
+ * Runs on the protected configuration owner and shares its one request at a time. A send is never
+ * repeated: an unanswered send stays "not confirmed".
+ */
+internal class BleGroupMessageSession(
+    private val store: V1GroupChatStore,
+    private val isCurrent: () -> Boolean,
+    private val allocate: () -> UInt?,
+    private val send: (UInt, ByteArray) -> Boolean,
+    private val changed: () -> Unit,
+    private val onReceived: (V1GroupChatMessage) -> Unit = {},
+) {
+    private class Pending(val exchange: UInt, val operation: CompanionGroupOperation, val groupId: ULong = 0uL,
+        val number: UInt = 0u, val text: String = "")
+    private var pending: Pending? = null
+    private var notice: String? = null
+    private var noticeGroup: ULong? = null
+
+    val busy get() = pending != null
+    val pendingExchange get() = pending?.exchange
+    val available get() = store.available
+
+    fun state() = V1GroupChatState(store.available, store.messages,
+        sending = pending?.operation == CompanionGroupOperation.SEND_GROUP_TEXT, notice = notice, noticeGroup = noticeGroup)
+
+    fun sendText(groupId: ULong, text: String): Boolean {
+        if (busy || !isCurrent() || store.available == false || V1GroupChatRules.refusal(text) != null) return false
+        val payload = CompanionGroupConfigurationCodec.sendGroupText(groupId, text) ?: return false
+        notice = null
+        noticeGroup = null
+        return request(Pending(0u, CompanionGroupOperation.SEND_GROUP_TEXT, groupId, text = text), payload)
+    }
+
+    /** One question to the board: a delivery still under way first, then the next received text. */
+    fun poll(): Boolean {
+        if (busy || !isCurrent() || store.available == false) return false
+        val waiting = store.pendingDelivery()
+        if (waiting != null) {
+            val payload = CompanionGroupConfigurationCodec.groupDelivery(waiting.groupId, waiting.number) ?: return false
+            return request(Pending(0u, CompanionGroupOperation.GROUP_DELIVERY, waiting.groupId, waiting.number), payload)
+        }
+        return request(Pending(0u, CompanionGroupOperation.READ_GROUP_MESSAGES),
+            CompanionGroupConfigurationCodec.readGroupMessages(if (store.boot == null) 0u else store.lastSerial))
+    }
+
+    /** True when the reply belonged to this session. [more] asks the caller to read again at once. */
+    fun receive(exchange: UInt, result: CompanionGroupResult?, more: (Boolean) -> Unit = {}): Boolean {
+        val request = pending ?: return false
+        if (request.exchange != exchange || !isCurrent()) return false
+        pending = null
+        if (result == null || result.operation != request.operation) {
+            finish(request)
+            return true
+        }
+        if (result.status == CompanionGroupStatus.UNAVAILABLE) {
+            store.available = false
+            changed()
+            return true
+        }
+        store.available = true
+        when (request.operation) {
+            CompanionGroupOperation.SEND_GROUP_TEXT -> {
+                val delivery = result.delivery
+                when {
+                    result.status == CompanionGroupStatus.OK && delivery != null && delivery.groupId == request.groupId ->
+                        store.sent(request.groupId, request.text, delivery)
+                    result.status == CompanionGroupStatus.MISSING -> setNotice(request.groupId,
+                        "Not sent: your device doesn't have this group's member list yet. Try again in a minute.")
+                    result.status == CompanionGroupStatus.REFUSED -> setNotice(request.groupId,
+                        "Not sent: your device refused this message.")
+                    else -> setNotice(request.groupId, "Not sent. Try again.")
+                }
+            }
+            CompanionGroupOperation.GROUP_DELIVERY -> {
+                val delivery = result.delivery
+                if (result.status == CompanionGroupStatus.OK && delivery != null && delivery.groupId == request.groupId &&
+                    delivery.number == request.number
+                ) store.delivery(delivery, request.groupId, request.number)
+                else if (result.status == CompanionGroupStatus.MISSING) store.delivery(null, request.groupId, request.number)
+            }
+            CompanionGroupOperation.READ_GROUP_MESSAGES -> {
+                val message = result.message
+                if (result.status == CompanionGroupStatus.OK && message != null) {
+                    if (store.boot != message.boot) {
+                        // First answer or a restarted board: read its kept texts from the start.
+                        store.restarted(message.boot)
+                        changed()
+                        more(true)
+                        return true
+                    }
+                    store.received(message.boot, message.serial, message.groupId, V1GroupChatRules.tag(message.sender),
+                        message.number, message.text, message.missingBefore, message.conflict)
+                        ?.takeIf { !store.catchingUp }?.let(onReceived)
+                    changed()
+                    more(true)
+                    return true
+                }
+                if (result.status == CompanionGroupStatus.MISSING) store.catchingUp = false
+            }
+            else -> Unit
+        }
+        changed()
+        return true
+    }
+
+    fun lost(exchange: UInt) {
+        val request = pending ?: return
+        if (request.exchange != exchange || !isCurrent()) return
+        pending = null
+        finish(request)
+    }
+
+    fun close() {
+        pending = null
+    }
+
+    private fun finish(request: Pending) {
+        if (request.operation == CompanionGroupOperation.SEND_GROUP_TEXT) {
+            // It may have reached the board: never send it again by itself.
+            setNotice(request.groupId, "Your device didn't confirm this message. Check the conversation before sending it again.")
+        }
+        changed()
+    }
+
+    private fun setNotice(groupId: ULong, text: String) {
+        notice = text
+        noticeGroup = groupId
+    }
+
+    private fun request(template: Pending, payload: ByteArray): Boolean {
+        val exchange = allocate() ?: return false
+        val request = Pending(exchange, template.operation, template.groupId, template.number, template.text)
+        pending = request
+        if (template.operation == CompanionGroupOperation.SEND_GROUP_TEXT) changed()
+        val written = try { send(exchange, payload) } catch (_: Exception) { false }
+        if (!written && pending === request) {
+            pending = null
+            if (template.operation == CompanionGroupOperation.SEND_GROUP_TEXT) {
+                setNotice(template.groupId, "Couldn't send. Your message is still in the box.")
+                changed()
+            }
+        }
+        return written
+    }
+}

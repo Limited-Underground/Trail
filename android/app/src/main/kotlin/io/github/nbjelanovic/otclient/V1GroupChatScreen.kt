@@ -1,0 +1,239 @@
+package io.github.nbjelanovic.otclient
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** Which group texts the person has seen, per group. Kept as long as the texts are: while the app runs. */
+internal object V1GroupChatReadMarks {
+    val seen = MutableStateFlow<Map<ULong, Long>>(emptyMap())
+
+    fun mark(groupId: ULong, id: Long) {
+        val current = seen.value
+        if ((current[groupId] ?: 0L) < id) seen.value = current + (groupId to id)
+    }
+}
+
+internal object V1GroupChatUnread {
+    fun unread(messages: List<V1GroupChatMessage>, seen: Map<ULong, Long>): List<V1GroupChatMessage> =
+        messages.filter { it.incoming && it.id > (seen[it.groupId] ?: 0L) }
+
+    fun pendingAssistance(messages: List<V1GroupChatMessage>, seen: Map<ULong, Long>): V1GroupChatMessage? =
+        unread(messages, seen).lastOrNull { it.assistance }
+}
+
+/** One group in the Messages list (D-221 Q-1). */
+internal class V1GroupConversationEntry(
+    val groupId: ULong,
+    val name: String,
+    val group: V1BoardGroupSummary?,
+    val administrator: Boolean?,
+) {
+    val key get() = V1ConversationKey.Group(groupId)
+}
+
+@Composable
+internal fun V1GroupConversationCard(
+    entry: V1GroupConversationEntry,
+    messages: List<V1GroupChatMessage>,
+    seen: Map<ULong, Long>,
+    nowMillis: () -> Long,
+    onOpen: () -> Unit,
+) {
+    val last = messages.lastOrNull()
+    val unread = V1GroupChatUnread.unread(messages, seen)
+    val urgent = V1GroupChatUnread.pendingAssistance(messages, seen) != null
+    val preview = when {
+        last == null -> "Group chat · no messages yet"
+        last.incoming -> V1GroupChatRules.senderName(last.senderTag, entry.group, entry.administrator) + ": " + last.text
+        else -> "You: ${last.text}"
+    }
+    Card(onClick = onOpen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(entry.name, style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (unread.isNotEmpty()) FontWeight.Bold else null, modifier = Modifier.weight(1f))
+                if (unread.isNotEmpty()) {
+                    Badge(Modifier.semantics { contentDescription = "${unread.size} unread" }) { Text("${unread.size}") }
+                }
+            }
+            val time = last?.let { V1ConversationRules.timeLabel(it.atMillis, nowMillis()) }.orEmpty()
+            Text(listOf(preview, time).filter { it.isNotEmpty() }.joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** Task 5: one group's conversation. Quick messages go to the group as text. */
+@Composable
+internal fun V1GroupConversationScreen(
+    entry: V1GroupConversationEntry,
+    chat: V1GroupChatState,
+    onBack: () -> Unit,
+    nowMillis: () -> Long,
+    choices: List<String>,
+    templatesReadable: Boolean,
+    onCustomize: () -> Unit,
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    onSend: (String) -> Boolean,
+) {
+    val key = entry.key.key
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, key) {
+        val observer = LifecycleEventObserver { _, _ ->
+            V1ConversationOnScreen.openKey = key.takeIf { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+        }
+        lifecycle.addObserver(observer)
+        V1ConversationOnScreen.openKey = key.takeIf { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+        onDispose {
+            lifecycle.removeObserver(observer)
+            if (V1ConversationOnScreen.openKey == key) V1ConversationOnScreen.openKey = null
+        }
+    }
+    val lifecycleState by lifecycle.currentStateAsState()
+    val messages = chat.conversation(entry.groupId)
+    val newest = messages.filter { it.incoming }.maxOfOrNull { it.id } ?: 0L
+    LaunchedEffect(newest, lifecycleState) {
+        if (lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && newest > 0L) V1GroupChatReadMarks.mark(entry.groupId, newest)
+    }
+    val historyScroll = rememberScrollState()
+    var followNewest by remember { mutableStateOf(true) }
+    LaunchedEffect(historyScroll) {
+        snapshotFlow { historyScroll.value }.collect { value ->
+            val max = historyScroll.maxValue
+            if (max in 1 until Int.MAX_VALUE) followNewest = value >= max - 4
+        }
+    }
+    LaunchedEffect(messages.size) { followNewest = true }
+    LaunchedEffect(messages.size, historyScroll.maxValue, followNewest) {
+        val max = historyScroll.maxValue
+        if (followNewest && max < Int.MAX_VALUE && historyScroll.value != max) historyScroll.scrollTo(max)
+    }
+    val canSend = chat.available != false && entry.group != null && !entry.group.distrusted
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+            Text(entry.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        }
+        Column(Modifier.weight(1f).fillMaxWidth().testTag(V1_CONVERSATION_HISTORY_TAG).verticalScroll(historyScroll)
+            .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(V1GroupChatRules.reachText(entry.administrator), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (messages.isEmpty()) Text("No messages yet. Write the first one below.", style = MaterialTheme.typography.bodyMedium)
+            messages.forEach { V1GroupMessageBubble(it, entry, nowMillis()) }
+            if (chat.sending) Text("Sending to your device…", style = MaterialTheme.typography.bodySmall)
+            chat.notice?.takeIf { chat.noticeGroup == entry.groupId }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            when {
+                chat.available == false -> Text("This device's software can't send group messages.",
+                    style = MaterialTheme.typography.bodySmall)
+                entry.group == null || entry.group.distrusted ->
+                    Text("Connect to your device to send to this group.", style = MaterialTheme.typography.bodySmall)
+            }
+            if (!templatesReadable) Text("MeshTrail couldn’t read your saved quick messages.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+        // Quick messages go to the group as ordinary text (statuses in groups come later).
+        Row(Modifier.fillMaxWidth().testTag(V1_QUICK_MESSAGES_TAG).horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            choices.forEach { value ->
+                SuggestionChip(onClick = { onSend(value) },
+                    enabled = canSend && !chat.sending && V1GroupChatRules.refusal(value) == null,
+                    label = { Text(value) }, modifier = Modifier.semantics { contentDescription = "Send: $value" })
+            }
+            AssistChip(onClick = onCustomize, enabled = templatesReadable, label = { Text("Customize") })
+        }
+        val refusal = V1GroupChatRules.refusal(draft).takeIf { draft.isNotEmpty() }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = draft, onValueChange = onDraftChange, label = { Text("Message") },
+                minLines = 1, maxLines = 4, isError = refusal != null, modifier = Modifier.weight(1f),
+                supportingText = refusal?.let { { Text(it) } })
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Button(onClick = { if (onSend(draft)) onDraftChange("") },
+                    enabled = canSend && !chat.sending && V1GroupChatRules.refusal(draft) == null,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Send") }
+                Text(V1GroupChatRules.counter(draft), style = MaterialTheme.typography.bodySmall,
+                    color = if (refusal != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun V1GroupMessageBubble(message: V1GroupChatMessage, entry: V1GroupConversationEntry, nowMillis: Long) {
+    val urgent = message.assistance
+    val failed = !message.incoming && V1GroupChatRules.failed(message)
+    val side = if (message.incoming) Alignment.Start else Alignment.End
+    Box(Modifier.fillMaxWidth(), contentAlignment = if (message.incoming) Alignment.CenterStart else Alignment.CenterEnd) {
+        Box(Modifier.fillMaxWidth(0.85f).wrapContentWidth(side)) {
+            Surface(shape = RoundedCornerShape(12.dp), color = when {
+                urgent -> MaterialTheme.colorScheme.errorContainer
+                message.incoming -> MaterialTheme.colorScheme.surfaceVariant
+                else -> MaterialTheme.colorScheme.primaryContainer
+            }) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(if (message.incoming) V1GroupChatRules.senderName(message.senderTag, entry.group, entry.administrator)
+                        else "You", style = MaterialTheme.typography.labelMedium)
+                    Text(message.text, style = MaterialTheme.typography.bodyLarge, fontWeight = if (urgent) FontWeight.Bold else null)
+                    val meta = listOfNotNull(
+                        V1ConversationRules.timeLabel(message.atMillis, nowMillis).takeIf { it.isNotEmpty() },
+                        V1GroupChatRules.deliveryText(message).takeIf { !message.incoming },
+                    ).joinToString(" · ")
+                    if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall,
+                        color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (message.missingBefore > 0) Text(
+                        if (message.missingBefore == 1) "1 earlier message from this person didn't arrive."
+                        else "${message.missingBefore} earlier messages from this person didn't arrive.",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (message.conflict) Text("This message may not match what was sent. Check with the sender.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+}

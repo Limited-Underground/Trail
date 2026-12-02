@@ -3394,6 +3394,72 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun groupChatReadsTheGroupsAfterConnectingThenAsksForTextsAndSendsOnce() {
+        val wire = GroupRosterResponseFixture
+        val received = mutableListOf<V1GroupChatMessage>()
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = { received += it })
+        f.name()
+        f.clock()
+        val owner = assertNotNull(f.owner)
+        // Task 5: the groups are read by themselves once after connecting.
+        f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS)
+        assertContentEquals(wire.message(wire.DISCOVER), f.last().payload)
+        f.respond(0x8f, wire.message(wire.DISCOVER))
+        for (offset in wire.rosterBytes().indices step 42) f.respond(0x8f, wire.rosterResult(0, offset))
+        for (slot in 1..3) f.respond(0x8f, wire.message(wire.READ_ROSTER, wire.MISSING))
+        assertEquals(wire.GROUP_ID, owner.state.groupRoster.groups.single().groupId)
+        // Then the board is asked for texts every few seconds; it has no push.
+        f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS)
+        assertEquals(11, f.last().payload[5].toInt())
+        f.respond(0x8f, groupText(boot = 7, serial = 1, group = wire.GROUP_ID, text = "Hi"))
+        // A first answer teaches the boot; the kept texts are read again from its start at once.
+        assertEquals(11, f.last().payload[5].toInt())
+        assertEquals(0, readAfter(f.last().payload))
+        f.respond(0x8f, groupText(boot = 7, serial = 1, group = wire.GROUP_ID, text = "Hi"))
+        assertEquals(1, readAfter(f.last().payload))
+        f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, 11, 5, 0))
+        // Texts the board kept before the app reached it are shown but not notified.
+        assertTrue(received.isEmpty())
+        assertEquals(listOf("Hi"), owner.state.groupChat.messages.map { it.text })
+        assertEquals(true, owner.state.groupChat.available)
+        // Sending goes out once; an unanswered send is never repeated by itself.
+        assertTrue(owner.submitGroupText(wire.GROUP_ID, "Camp at 6"))
+        assertEquals(10, f.last().payload[5].toInt())
+        val sends = f.gatt.commands.count { groupFrameCodec.decodeFrame(it, 5)?.payload?.getOrNull(5) == 10.toByte() }
+        f.scheduler.advanceBy(6_000)
+        assertEquals(sends, f.gatt.commands.count { groupFrameCodec.decodeFrame(it, 5)?.payload?.getOrNull(5) == 10.toByte() })
+        assertTrue(owner.state.groupChat.notice.orEmpty().contains("didn't confirm"))
+        assertTrue(owner.state.groupChat.messages.none { !it.incoming })
+        owner.close()
+    }
+
+    @Test
+    fun groupChatStaysOffUntilTheServiceTurnsItOn() {
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true)
+        f.name()
+        f.clock()
+        val writes = f.gatt.commands.size
+        f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS * 3)
+        assertEquals(writes, f.gatt.commands.size)
+        val owner = assertNotNull(f.owner)
+        assertFalse(owner.submitGroupText(GroupRosterResponseFixture.GROUP_ID, "Hi"))
+        owner.close()
+    }
+
+    private val groupFrameCodec = io.github.nbjelanovic.otprotocol.CompanionConfigurationCodec
+
+    private fun readAfter(payload: ByteArray) =
+        java.nio.ByteBuffer.wrap(payload, 8, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
+
+    private fun groupText(boot: Int, serial: Int, group: ULong, text: String): ByteArray {
+        val bytes = text.encodeToByteArray()
+        return java.nio.ByteBuffer.allocate(39 + bytes.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .put(byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, 11, 0, 0)).putInt(boot).putInt(serial).putLong(group.toLong())
+            .put(ByteArray(8) { (it + 1).toByte() }).putInt(serial + 10).put(0).put(0).put(bytes.size.toByte()).put(bytes)
+            .array()
+    }
+
+    @Test
     fun protectedProfileFiveGroupRosterDoesNotSendOnALegacyProtectedProfile() {
         val f = ConfigurationFixture(profile = 3, withSessionOwner = true)
         f.name()
@@ -3412,7 +3478,8 @@ class BleCompanionRuntimeTest {
         pairingResults: Boolean = false, outboxStorage: V1TextOutboxStorage? = null,
         private val benchTextRecord: ByteArray? = null, parameterSupport: Boolean = false,
         onParameters: (io.github.nbjelanovic.otprotocol.CompanionDeviceParameters) -> Unit = {},
-        onReceived: (V1ReceivedTextEntry) -> Unit = {}) {
+        onReceived: (V1ReceivedTextEntry) -> Unit = {},
+        groupChat: ((V1GroupChatMessage) -> Unit)? = null) {
         val facade=TestBluetoothFacade(returningOwnerScanSupported=true,enforceOperationGate=true)
         val scheduler=TestRuntimeScheduler()
         var now=100L
@@ -3430,7 +3497,8 @@ class BleCompanionRuntimeTest {
                 proofCalls++;proofHook?.invoke()
                 if(!packetAdmission) null else proofTransform(BlePacketAuthority(query.lease,query.callbackGeneration,
                     query.nonce,query.peer,21u,22u,99u,100000L))
-            }, benchTextRecord=benchTextRecord).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) } }
+            }, benchTextRecord=benchTextRecord).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) }
+                groupChat?.let { runtime.attachGroupChat(it) } }
         val controller=if(withController || withSessionOwner) TrailAppController(CompanionAppController(FakeCompanionTransport()),runtime,
             NearbyDevicesPermissionReader { NearbyDevicesPermissionState.GRANTED },RuntimeDeviceAuthorizationClaimClient(runtime),scheduler,
             groupConfirmationAdapter=RuntimeV1GroupConfirmationAdapter(runtime),groupConfirmationClock={now}) else null

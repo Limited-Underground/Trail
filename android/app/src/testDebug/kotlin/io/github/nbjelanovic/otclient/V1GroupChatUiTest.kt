@@ -1,0 +1,181 @@
+package io.github.nbjelanovic.otclient
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import io.github.nbjelanovic.otprotocol.CompanionGroupDelivery
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** Task 5 (F8 member messages): the group conversation in Messages, and Open group chat on the Group tab. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h640dp-port")
+class V1GroupChatUiTest {
+    @get:Rule val ui = createComposeRule()
+    private val app get() = RuntimeEnvironment.getApplication()
+    private val earlier = System.currentTimeMillis() - 600_000L
+
+    private val names = object : V1GroupNameStore {
+        override fun name(groupId: ULong) = if (groupId == GROUP) "Crew" else null
+        override fun administrator(groupId: ULong) = if (groupId == GROUP) true else null
+        override fun save(groupId: ULong, name: String, administrator: Boolean) = false
+    }
+    private val group = V1BoardGroupSummary(0, GROUP, 2u, 1, listOf(
+        V1BoardGroupMember("Admin", true, ADMIN), V1BoardGroupMember("Member 2", false, MEMBER),
+    ), distrusted = false)
+    private val groups = V1BoardGroupState(supported = true, available = true, groups = listOf(group))
+    private val incoming = V1GroupChatMessage(1, GROUP, true, MEMBER, "Late 8", earlier, 3u)
+    private val mine = V1GroupChatMessage(2, GROUP, false, "", "Camp at 6", earlier, 9u,
+        CompanionGroupDelivery(GROUP, 9u, total = 1, noPair = 0, delivered = 1), deliveryFinal = true)
+    private val help = V1GroupChatMessage(3, GROUP, true, MEMBER, "Need assistance", earlier, 4u)
+
+    @Before fun isolated() {
+        check(app.getSharedPreferences("v1-conversation-read", 0).edit().clear().commit())
+        check(app.getSharedPreferences("v1-local-templates", 0).edit().clear().commit())
+        V1GroupChatReadMarks.seen.value = emptyMap()
+        V1ConversationOpenRequests.consume()
+        V1ConversationOnScreen.openKey = null
+    }
+
+    @After fun closed() {
+        V1ConversationOnScreen.openKey = null
+        V1GroupChatReadMarks.seen.value = emptyMap()
+    }
+
+    private fun messages(chat: V1GroupChatState, sent: MutableList<Pair<ULong, String>> = mutableListOf(),
+        accept: Boolean = true) {
+        ui.setContent {
+            CompositionLocalProvider(LocalV1GroupNames provides names) {
+                MaterialTheme {
+                    V1MessagesScreen("Device connected", {}, groupChat = chat, groups = groups,
+                        onSubmitGroupText = { id, text -> sent += id to text; accept })
+                }
+            }
+        }
+    }
+
+    @Test fun groupConversationShowsSendersTimesAndDelivery() {
+        messages(V1GroupChatState(available = true, messages = listOf(incoming, mine)))
+        ui.onNodeWithText("No conversations yet").assertDoesNotExist()
+        ui.onNodeWithText("Crew").assertExists()
+        ui.onNodeWithText("You: Camp at 6", substring = true).assertExists()
+        ui.onNodeWithContentDescription("1 unread").assertExists()
+        ui.onNodeWithText("Crew").performClick()
+        ui.onNodeWithText("Member 2").assertExists()
+        ui.onNodeWithText("Late 8").assertExists()
+        ui.onNodeWithText("You").assertExists()
+        ui.onNodeWithText("Delivered", substring = true).assertExists()
+        ui.onNodeWithText(V1GroupChatRules.reachText(true)).assertExists()
+        ui.runOnIdle {
+            assertEquals(mapOf(GROUP to 1L), V1GroupChatReadMarks.seen.value)
+            assertEquals(V1ConversationKey.Group(GROUP).key, V1ConversationOnScreen.openKey)
+        }
+        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("1 unread").assertDoesNotExist()
+    }
+
+    @Test fun sendingFromTheBoxAndFromAQuickMessage() {
+        val sent = mutableListOf<Pair<ULong, String>>()
+        messages(V1GroupChatState(available = true), sent)
+        ui.onNodeWithText("Group chat · no messages yet").assertExists()
+        ui.onNodeWithText("Crew").performClick()
+        ui.onNodeWithText("Message").performTextInput("x".repeat(81))
+        ui.onNodeWithText("Shorten your message before sending.").assertExists()
+        ui.onNodeWithText("81/80").assertExists()
+        ui.onNodeWithText("Send").assertIsNotEnabled()
+        ui.onNodeWithText("Message").performTextClearance()
+        ui.onNodeWithText("Message").performTextInput("Camp at 6")
+        ui.onNodeWithText("Send").performClick()
+        ui.onNodeWithContentDescription("Send: Need assistance").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertEquals(listOf(GROUP to "Camp at 6", GROUP to "Need assistance"), sent)
+        }
+        ui.onNodeWithText("9/80").assertDoesNotExist()
+        ui.onNodeWithText("0/80").assertExists()
+    }
+
+    @Test fun groupChatShowsOnlyWhenTheDeviceHasIt() {
+        val chat = androidx.compose.runtime.mutableStateOf(V1GroupChatState())
+        ui.setContent {
+            CompositionLocalProvider(LocalV1GroupNames provides names) {
+                MaterialTheme { V1MessagesScreen("Device connected", {}, groupChat = chat.value, groups = groups) }
+            }
+        }
+        ui.onNodeWithText("Crew").assertDoesNotExist()
+        ui.onNodeWithText("No conversations yet").assertExists()
+        ui.runOnIdle { chat.value = V1GroupChatState(available = false) }
+        ui.onNodeWithText("Crew").assertDoesNotExist()
+        ui.runOnIdle { chat.value = V1GroupChatState(available = true) }
+        ui.onNodeWithText("Crew").assertExists()
+    }
+
+    @Test fun notSentNoticeShowsInItsConversation() {
+        messages(V1GroupChatState(available = true, notice = "Not sent: your device refused this message.", noticeGroup = GROUP))
+        ui.onNodeWithText("Crew").performClick()
+        ui.onNodeWithText("Not sent: your device refused this message.").assertExists()
+    }
+
+    @Test fun needAssistanceInAGroupShowsTheBannerAndOpensThatGroup() {
+        val controller = P1UiController(p1BluetoothState(BleRuntimeState.Ready(p1Session())).copy(
+            groupRoster = groups, groupChat = V1GroupChatState(available = true, messages = listOf(help))))
+        ui.setContent { CompositionLocalProvider(LocalV1GroupNames provides names) { MaterialTheme { TrailApp(controller) } } }
+        ui.mainClock.advanceTimeBy(2_000)
+        ui.waitForIdle()
+        ui.onNodeWithContentDescription(V1_UNREAD_MESSAGES_DESCRIPTION, useUnmergedTree = true).assertExists()
+        ui.onNodeWithText("Open").assertIsDisplayed().performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Back").assertIsDisplayed()
+        ui.onNodeWithText("Crew").assertIsDisplayed()
+        ui.onNodeWithText("Open").assertDoesNotExist()
+        ui.onNodeWithContentDescription(V1_UNREAD_MESSAGES_DESCRIPTION, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun openGroupChatFromTheGroupTab() {
+        val controller = P1UiController(p1BluetoothState(BleRuntimeState.Ready(p1Session())).copy(
+            groupRoster = groups, groupChat = V1GroupChatState(available = true)))
+        ui.setContent { CompositionLocalProvider(LocalV1GroupNames provides names) { MaterialTheme { TrailApp(controller) } } }
+        ui.mainClock.advanceTimeBy(2_000)
+        ui.waitForIdle()
+        ui.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab) and hasText("Group")).performClick()
+        ui.onNodeWithText("Group rule: location sharing preferred").assertExists()
+        ui.onNodeWithText("Open group chat").performScrollTo().performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Back").assertIsDisplayed()
+        ui.onNodeWithText("No messages yet. Write the first one below.").assertExists()
+    }
+
+    @Test fun groupNotificationNamesTheGroupAndSender() {
+        val content = V1MessageNotificationContent.of(help, "Crew", "Member 2")
+        assertEquals("Crew", content.title)
+        assertEquals("Member 2: Need assistance", content.text)
+        assertEquals("Urgent message", content.lockScreenText)
+        assertTrue(content.urgent)
+        assertEquals("New message", V1MessageNotificationContent.of(incoming, "Crew", "Member 2").lockScreenText)
+    }
+
+    private companion object {
+        const val GROUP = 0x107uL
+        const val ADMIN = "aa00000000000000"
+        const val MEMBER = "bb00000000000000"
+    }
+}

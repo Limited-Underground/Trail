@@ -10,7 +10,41 @@ enum class CompanionGroupOperation(val wire: Int) {
     INVITE(5), READ_INVITE(6), JOIN(7),
     /** F8 step 2e: the step this board's QR join is at. */
     JOIN_PROGRESS(8),
+    /** F8 member messages (9 is kept for I-158): send a group text, read received texts, read a delivery. */
+    SEND_GROUP_TEXT(10), READ_GROUP_MESSAGES(11), GROUP_DELIVERY(12),
 }
+
+/**
+ * One received group text (F8 Read Group Messages). [boot] changes when the board restarts; serials
+ * then start again. [sender] is the first 8 bytes of the sender's key, matched against the roster.
+ */
+class CompanionGroupMessage(
+    val boot: UInt,
+    val serial: UInt,
+    val groupId: ULong,
+    sender: ByteArray,
+    val number: UInt,
+    val conflict: Boolean,
+    val missingBefore: Int,
+    val text: String,
+) {
+    private val tag = sender.copyOf()
+    val sender: ByteArray get() = tag.copyOf()
+    override fun toString() = "CompanionGroupMessage(serial=$serial, number=$number, fields=redacted)"
+}
+
+/**
+ * Send Group Text result and Group Delivery counts. [total] members with a pair were sent to;
+ * [noPair] other members have no pair yet. Send results always report 0 delivered and 0 failed.
+ */
+data class CompanionGroupDelivery(
+    val groupId: ULong,
+    val number: UInt,
+    val total: Int,
+    val noPair: Int,
+    val delivered: Int = 0,
+    val failed: Int = 0,
+)
 
 /** The step a board's QR group join is at. The comparison values stay on the board's screen. */
 enum class CompanionGroupJoinStep(val wire: Int) {
@@ -103,6 +137,8 @@ data class CompanionGroupResult(
     val chunk: CompanionGroupChunk? = null,
     val invite: CompanionGroupInvitePage? = null,
     val progress: CompanionGroupJoinProgress? = null,
+    val message: CompanionGroupMessage? = null,
+    val delivery: CompanionGroupDelivery? = null,
 )
 
 class CompanionGroupRosterMember(
@@ -161,6 +197,89 @@ object CompanionGroupConfigurationCodec {
         return CompanionGroupResult(
             CompanionGroupOperation.JOIN_PROGRESS, status, progress = CompanionGroupJoinProgress(step, side, group),
         )
+    }
+
+    const val MAX_GROUP_TEXT_BYTES = 80
+    const val SENDER_TAG_BYTES = 8
+    private const val TEXT_COMMAND_FIXED = HEADER_BYTES + 8 + 1
+    private const val READ_MESSAGES_COMMAND_BYTES = HEADER_BYTES + 4
+    private const val DELIVERY_COMMAND_BYTES = HEADER_BYTES + 8 + 4
+    private const val SEND_RESULT_BYTES = HEADER_BYTES + 8 + 4 + 2
+    private const val DELIVERY_RESULT_BYTES = HEADER_BYTES + 8 + 4 + 4
+    private const val MESSAGE_RESULT_FIXED = HEADER_BYTES + 4 + 4 + 8 + SENDER_TAG_BYTES + 4 + 3
+
+    /** F8: send [text] (1 to 80 bytes of UTF-8) to [groupId]'s members with a pair. */
+    fun sendGroupText(groupId: ULong, text: String): ByteArray? {
+        val bytes = text.encodeToByteArray()
+        if (groupId == 0uL || bytes.size !in 1..MAX_GROUP_TEXT_BYTES || bytes.decodeToString() != text) return null
+        return command(TEXT_COMMAND_FIXED + bytes.size, CompanionGroupOperation.SEND_GROUP_TEXT).also {
+            littleEndian(it).putLong(HEADER_BYTES, groupId.toLong())
+            it[HEADER_BYTES + 8] = bytes.size.toByte()
+            bytes.copyInto(it, TEXT_COMMAND_FIXED)
+        }
+    }
+
+    /** F8: the oldest kept text after serial [after] (0 for the oldest kept). */
+    fun readGroupMessages(after: UInt): ByteArray =
+        command(READ_MESSAGES_COMMAND_BYTES, CompanionGroupOperation.READ_GROUP_MESSAGES).also {
+            littleEndian(it).putInt(HEADER_BYTES, after.toInt())
+        }
+
+    /** F8: the delivery counts of sent text [number] in [groupId]. */
+    fun groupDelivery(groupId: ULong, number: UInt): ByteArray? {
+        if (groupId == 0uL || number == 0u) return null
+        return command(DELIVERY_COMMAND_BYTES, CompanionGroupOperation.GROUP_DELIVERY).also {
+            littleEndian(it).putLong(HEADER_BYTES, groupId.toLong())
+            littleEndian(it).putInt(HEADER_BYTES + 8, number.toInt())
+        }
+    }
+
+    private fun decodeMessageResult(
+        operation: CompanionGroupOperation,
+        status: CompanionGroupStatus,
+        bytes: ByteArray,
+    ): CompanionGroupResult? {
+        if (status != CompanionGroupStatus.OK) {
+            return CompanionGroupResult(operation, status).takeIf { bytes.size == HEADER_BYTES }
+        }
+        val buffer = littleEndian(bytes)
+        if (operation == CompanionGroupOperation.READ_GROUP_MESSAGES) {
+            if (bytes.size < MESSAGE_RESULT_FIXED + 1) return null
+            val p = HEADER_BYTES + 20 + SENDER_TAG_BYTES
+            val conflict = u8(bytes[p])
+            val size = u8(bytes[p + 2])
+            if (conflict > 1 || size !in 1..MAX_GROUP_TEXT_BYTES || bytes.size != MESSAGE_RESULT_FIXED + size) return null
+            val raw = bytes.copyOfRange(MESSAGE_RESULT_FIXED, bytes.size)
+            val text = raw.decodeToString()
+            val serial = buffer.getInt(HEADER_BYTES + 4).toUInt()
+            val group = buffer.getLong(HEADER_BYTES + 8).toULong()
+            val number = buffer.getInt(HEADER_BYTES + 16 + SENDER_TAG_BYTES).toUInt()
+            if (serial == 0u || group == 0uL || number == 0u || !text.encodeToByteArray().contentEquals(raw)) return null
+            return CompanionGroupResult(operation, status, message = CompanionGroupMessage(
+                boot = buffer.getInt(HEADER_BYTES).toUInt(),
+                serial = serial,
+                groupId = group,
+                sender = bytes.copyOfRange(HEADER_BYTES + 16, HEADER_BYTES + 16 + SENDER_TAG_BYTES),
+                number = number,
+                conflict = conflict == 1,
+                missingBefore = u8(bytes[p + 1]),
+                text = text,
+            ))
+        }
+        val send = operation == CompanionGroupOperation.SEND_GROUP_TEXT
+        if (bytes.size != (if (send) SEND_RESULT_BYTES else DELIVERY_RESULT_BYTES)) return null
+        val delivery = CompanionGroupDelivery(
+            groupId = buffer.getLong(HEADER_BYTES).toULong(),
+            number = buffer.getInt(HEADER_BYTES + 8).toUInt(),
+            total = u8(bytes[HEADER_BYTES + 12]),
+            noPair = u8(bytes[HEADER_BYTES + 13]),
+            delivered = if (send) 0 else u8(bytes[HEADER_BYTES + 14]),
+            failed = if (send) 0 else u8(bytes[HEADER_BYTES + 15]),
+        )
+        if (delivery.groupId == 0uL || delivery.number == 0u || delivery.delivered + delivery.failed > delivery.total ||
+            delivery.total + delivery.noPair > 5
+        ) return null
+        return CompanionGroupResult(operation, status, delivery = delivery)
     }
 
     fun create(locationRule: Int): ByteArray? {
@@ -335,6 +454,13 @@ object CompanionGroupConfigurationCodec {
             CompanionGroupOperation.INVITE, CompanionGroupOperation.READ_INVITE, CompanionGroupOperation.JOIN ->
                 validInviteCommand(operation, bytes)
             CompanionGroupOperation.DISCOVER, CompanionGroupOperation.JOIN_PROGRESS -> bytes.size == HEADER_BYTES
+            CompanionGroupOperation.SEND_GROUP_TEXT ->
+                bytes.size in TEXT_COMMAND_FIXED + 1..TEXT_COMMAND_FIXED + MAX_GROUP_TEXT_BYTES &&
+                    littleEndian(bytes).getLong(HEADER_BYTES) != 0L &&
+                    bytes.size == TEXT_COMMAND_FIXED + u8(bytes[HEADER_BYTES + 8])
+            CompanionGroupOperation.READ_GROUP_MESSAGES -> bytes.size == READ_MESSAGES_COMMAND_BYTES
+            CompanionGroupOperation.GROUP_DELIVERY -> bytes.size == DELIVERY_COMMAND_BYTES &&
+                littleEndian(bytes).getLong(HEADER_BYTES) != 0L && littleEndian(bytes).getInt(HEADER_BYTES + 8) != 0
             CompanionGroupOperation.CREATE -> bytes.size == HEADER_BYTES + 1 && u8(bytes[HEADER_BYTES]) in 0..2
             CompanionGroupOperation.STOP_TRUST ->
                 bytes.size == HEADER_BYTES + SCOPE_BYTES && readScope(bytes, HEADER_BYTES) != null
@@ -355,6 +481,9 @@ object CompanionGroupConfigurationCodec {
         val operation = operation(bytes) ?: return null
         val status = CompanionGroupStatus.entries.firstOrNull { it.wire == u8(bytes[6]) } ?: return null
         if (operation == CompanionGroupOperation.JOIN_PROGRESS) return decodeJoinProgress(status, bytes)
+        if (operation == CompanionGroupOperation.SEND_GROUP_TEXT || operation == CompanionGroupOperation.READ_GROUP_MESSAGES ||
+            operation == CompanionGroupOperation.GROUP_DELIVERY
+        ) return decodeMessageResult(operation, status, bytes)
         if (operation == CompanionGroupOperation.INVITE || operation == CompanionGroupOperation.READ_INVITE ||
             operation == CompanionGroupOperation.JOIN
         ) return decodeInviteResult(operation, status, bytes)
