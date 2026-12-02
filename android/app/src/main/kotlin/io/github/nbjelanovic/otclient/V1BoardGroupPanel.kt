@@ -588,8 +588,14 @@ internal fun V1BoardGroupJoin(canChange: Boolean, onJoin: (V1GroupJoinRequest) -
         reviewing = if (bytes != null && invite != null) bytes to invite else null
     }
     Text("Join a group", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    // I-200: the scanned code waits on the scanner binding, not on this card, so it is reviewed
+    // even if the card left the screen while the scanner was open.
+    val scannedCode = qr?.scanned
+    LaunchedEffect(qr, scannedCode) {
+        if (scannedCode != null) qr?.takeScanned()?.let(::review)
+    }
     if (qr != null) {
-        OutlinedButton(enabled = canChange, onClick = { qr.scan { scanned -> scanned?.let(::review) } }) {
+        OutlinedButton(enabled = canChange, onClick = { qr.scan { } }) {
             Text("Scan invitation")
         }
     }

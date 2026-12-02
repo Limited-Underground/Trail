@@ -2,6 +2,27 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-02
+
+### OT-0363 Scanning an invitation keeps the board link (I-200)
+
+V1 requirement 6 (groups); checklist A5; issue #99. Found at the 2026-12-02 bench (step G5):
+with background connection off, Scan invitation opened the camera screen, MeshTrail's own
+screen stopped, its service binding was released and the board link dropped; the code was
+read but the Join card had left the screen, so the invitation was lost.
+
+- The app's screen binding holds the stop while MeshTrail's own invitation scanner is open.
+  If the scanner itself goes to the background (Home pressed on it), the held stop runs
+  then, so leaving the app still drops the link with background connection off. Turning
+  the phone keeps the link as before (I-150).
+- A scanned code waits in memory (the screen's ViewModel, at most three minutes, the
+  invitation's life) until the Join card takes it, so it reaches the review after a
+  reconnect or a rebuilt screen.
+- Host: `TrailAppLifecycleBindingTest` (4), `ZxingInviteQrTest` (2 new); Debug app tests
+  992 passed, Debug lint clean.
+- Follows: the bench reruns G5 by QR with background connection off
+  (`Portfolio/playbooks/V1-BENCH-SESSION-1.md`).
+
 ## 2026-12-01
 
 ### OT-0362 Group name, member names and ending a group for everyone (I-158)
