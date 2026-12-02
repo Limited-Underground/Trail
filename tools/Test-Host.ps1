@@ -1169,6 +1169,18 @@ $builds = @(
         )
     },
     @{
+        Name = 'repeater protected relay admission'
+        Output = Join-Path $buildDirectory 'protected_relay_adapter_tests.exe'
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\components\protocol\src\packet_v1.cpp'),
+            (Join-Path $projectRoot 'firmware\components\delivery\src\duplicate_window.cpp'),
+            (Join-Path $projectRoot 'firmware\components\delivery\src\single_repeater_forwarder.cpp'),
+            (Join-Path $projectRoot 'firmware\components\delivery\src\relay_envelope.cpp'),
+            (Join-Path $projectRoot 'firmware\components\delivery\src\protected_relay_adapter.cpp'),
+            (Join-Path $projectRoot 'tests\host\protected_relay_adapter_tests.cpp')
+        )
+    },
+    @{
         Name = 'reboot-safe repeater replay'
         Output = Join-Path $buildDirectory 'single_repeater_replay_coordinator_tests.exe'
         Sources = @(
@@ -2645,6 +2657,11 @@ if ($runPython) {
 & $python.Source -X utf8 -B (Join-Path $projectRoot 'tests\host\f7_bench_record_tests.py')
 if ($LASTEXITCODE -ne 0) {
     throw 'F7 bench record tool tests failed.'
+}
+
+& $python.Source -X utf8 -B (Join-Path $projectRoot 'tests\host\repeater_power_session_tests.py')
+if ($LASTEXITCODE -ne 0) {
+    throw 'Repeater power session and relay budget tests failed.'
 }
 
 & $python.Source (Join-Path $projectRoot 'tests\host\ot147_heltec_v4_live_status_authority_tests.py')

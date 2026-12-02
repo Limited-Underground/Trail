@@ -4,6 +4,23 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-01
 
+### OT-0266b MeshTrail Repeater: relay over protected frames (host candidate)
+
+Issue #281. No hardware, nothing transmits; the P1-Pro image is unchanged and still refuses.
+
+- Relay envelope v1 (`relay_envelope.hpp/.cpp`): the unchanged Packet-v1 frame plus the sender's
+  64-byte identity signature over the exact bytes and the group. A full F8 DATA frame becomes
+  232 bytes, an ACK 137; every envelope fits 255 bytes and stays under a 400 ms dwell at SF7/BW125.
+- `ProtectedRelayAdapter`: keyless header parse, epoch, roster membership, relay permission, then
+  the signature, into `VerifiedForwardingMetadata` for the existing forwarder. The Repeater holds
+  only public roster keys. Fragments of one message stay distinct; an exact retry is relayed again
+  after the duplicate window.
+- Host: `protected_relay_adapter_tests` (13 groups, header cross-checked with the Packet-v1 codec;
+  two mutations caught). `repeater_power_session.py relay-budget`: airtime from the datasheet formula
+  (matches the US915 review's figures) and 12 planning cases; the power tests now run in CI.
+- Owner decision pending: which relay authority (recommended: sender signature).
+  [Design](protocol/REPEATER_RELAY_ENVELOPE_V1.md)
+
 ### OT-0360 Wio Tracker L1 Pro radio-off build target
 
 Issue #344 (Wio port, D-045; not V1, D-123; no-hardware work, D-234).
