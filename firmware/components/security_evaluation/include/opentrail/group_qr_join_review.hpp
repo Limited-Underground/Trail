@@ -10,7 +10,10 @@
 //   the same on both boards when nobody is in the middle; hold to confirm.
 // A press that starts before the page appears does not count. Holding longer
 // than 3 seconds refuses the review; so do a changed display or context, and
-// the join's own deadline. Approval covers only the exact review kind, side,
+// the join's own deadline. I-201: a display and button owner that is not ready
+// for a new review yet (it wants a fresh, settled button release after the
+// previous page's review, or the button is still held) is not a refusal: the
+// desk asks again on its next poll, until the join's own deadline ends it. Approval covers only the exact review kind, side,
 // peer and value that were shown.
 // Host model: the port is the trusted application owner; nothing here reads
 // GPIO, time or radio input directly.
@@ -54,11 +57,18 @@ public:
 
     [[nodiscard]] State state() const { return state_; }
     [[nodiscard]] const Request& request() const { return request_; }
+    // begin() found the display and button owner not ready (nothing was bound
+    // or drawn); a fresh review may ask again later.
+    [[nodiscard]] bool not_ready() const { return not_ready_; }
 
     // Binds the review context and shows the first page.
     bool begin() {
         if (state_ != State::idle) return false;
-        if (!valid(request_) || !port_.bind_context(context_)) return refuse();
+        if (!valid(request_)) return refuse();
+        if (!port_.bind_context(context_)) {
+            not_ready_ = true;
+            return refuse();
+        }
         bound_ = true;
         state_ = State::showing;
         if (request_.review == Review::fingerprints)
@@ -186,7 +196,7 @@ private:
     EnrollmentFingerprintReview fingerprints_;
     State state_{State::idle};
     std::uint64_t revision_{}, last_{}, pressed_at_{};
-    bool bound_{}, peer_page_{}, released_{}, pressed_{};
+    bool bound_{}, not_ready_{}, peer_page_{}, released_{}, pressed_{};
 };
 
 // Fresh review ports from the trusted display and button owner, one per review
@@ -229,7 +239,16 @@ public:
             const FingerprintReviewContext context{
                 boot_, ++generation_, request.review == identity::roster::qr::Review::fingerprints ? 1u : 2u};
             auto& review = review_.emplace(*port, context, request);
-            if (!review.begin()) refused_ = true;
+            if (!review.begin()) {
+                if (!review.not_ready()) {
+                    refused_ = true;
+                    return;
+                }
+                // I-201: the owner that just gave back the last page wants a
+                // fresh button release first. Ask again on the next poll.
+                end_review();
+                pending_ = request;
+            }
             return;
         }
         if (!review_) return;

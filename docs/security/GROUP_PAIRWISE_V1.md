@@ -888,6 +888,11 @@ Under D-170 (b) the join runs only in Link Test builds
   - A hold over 3 seconds refuses the review and cancels the join (an aborted
     receipt is sent). So does a changed display or context.
   - The join's own deadline ends any open review.
+  - Each page's review gets a fresh display and button port. A port the
+    board's input owner is not ready to bind yet (it wants a settled button
+    release after the previous page) is not a refusal: the board asks again
+    on its next poll, so a button held across the page change neither
+    confirms nor cancels (I-201).
   - Approval covers only the exact review, side, peer and value shown. The
     session's `approve()` only reads the shown review; the display is drawn
     between session operations.
