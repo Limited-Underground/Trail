@@ -1,0 +1,92 @@
+package io.github.nbjelanovic.otprotocol
+
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * F8 member messages, operations 10 to 12. The layouts match the firmware codec
+ * (companion_configuration_codec.cpp, member_message_codec_round_trips in companion_group_owner_tests.cpp).
+ */
+class CompanionGroupMessagesTest {
+    private val codec = CompanionGroupConfigurationCodec
+
+    @Test
+    fun commandsMatchFirmwareLayout() {
+        val send = assertNotNull(codec.sendGroupText(0x0102030405060708uL, "abc"))
+        assertContentEquals(hex("4f544743010a0000" + "0807060504030201" + "03" + "616263"), send)
+        assertTrue(codec.validCommand(send))
+        val full = assertNotNull(codec.sendGroupText(5uL, "x".repeat(80)))
+        assertEquals(8 + 9 + 80, full.size)
+        assertContentEquals(hex("4f544743010b0000" + "4d000000"), codec.readGroupMessages(77u))
+        assertTrue(codec.validCommand(codec.readGroupMessages(0u)))
+        val delivery = assertNotNull(codec.groupDelivery(5uL, 9u))
+        assertContentEquals(hex("4f544743010c0000" + "0500000000000000" + "09000000"), delivery)
+        assertTrue(codec.validCommand(delivery))
+    }
+
+    @Test
+    fun commandsRefuseWhatTheBoardRefuses() {
+        assertNull(codec.sendGroupText(0uL, "hi"))
+        assertNull(codec.sendGroupText(5uL, ""))
+        assertNull(codec.sendGroupText(5uL, "x".repeat(81)))
+        // 27 three-byte characters are 81 bytes.
+        assertNull(codec.sendGroupText(5uL, "€".repeat(27)))
+        assertNotNull(codec.sendGroupText(5uL, "€".repeat(26)))
+        assertNull(codec.groupDelivery(0uL, 9u))
+        assertNull(codec.groupDelivery(5uL, 0u))
+        assertFalse(codec.validCommand(hex("4f544743010a0000" + "0807060504030201" + "04" + "616263")))
+        assertFalse(codec.validCommand(hex("4f544743010b0000" + "4d0000")))
+    }
+
+    @Test
+    fun sendAndDeliveryResults() {
+        // Group 5, number 9, sent to 2, 1 member with no pair.
+        val sent = assertNotNull(codec.decodeResult(hex("4f544743010a0000" + "0500000000000000" + "09000000" + "0201")))
+        assertEquals(CompanionGroupStatus.OK, sent.status)
+        assertEquals(CompanionGroupDelivery(5uL, 9u, total = 2, noPair = 1), sent.delivery)
+        val counts = assertNotNull(codec.decodeResult(hex("4f544743010c0000" + "0500000000000000" + "09000000" + "02010101")))
+        assertEquals(CompanionGroupDelivery(5uL, 9u, total = 2, noPair = 1, delivered = 1, failed = 1), counts.delivery)
+        // Delivered and failed above the total, or more than five others, are refused.
+        assertNull(codec.decodeResult(hex("4f544743010c0000" + "0500000000000000" + "09000000" + "02000201")))
+        assertNull(codec.decodeResult(hex("4f544743010a0000" + "0500000000000000" + "09000000" + "0501")))
+        assertNull(codec.decodeResult(hex("4f544743010a0000" + "0500000000000000" + "09000000" + "02")))
+        // Missing, refused and unavailable carry the header only.
+        assertEquals(CompanionGroupStatus.MISSING, assertNotNull(codec.decodeResult(hex("4f544743010a0500"))).status)
+        assertEquals(CompanionGroupStatus.REFUSED, assertNotNull(codec.decodeResult(hex("4f544743010a0200"))).status)
+        assertEquals(CompanionGroupStatus.UNAVAILABLE, assertNotNull(codec.decodeResult(hex("4f544743010c0100"))).status)
+        assertNull(codec.decodeResult(hex("4f544743010c0500" + "00")))
+    }
+
+    @Test
+    fun receivedMessage() {
+        val bytes = hex("4f544743010b0000" + "d4c3b2a1" + "03000000" + "0500000000000000" + "0102030405060708" +
+            "21000000" + "01" + "02" + "03" + "616263")
+        assertEquals(42, bytes.size)
+        val result = assertNotNull(codec.decodeResult(bytes))
+        val message = assertNotNull(result.message)
+        assertEquals(0xa1b2c3d4u, message.boot)
+        assertEquals(3u, message.serial)
+        assertEquals(5uL, message.groupId)
+        assertContentEquals(hex("0102030405060708"), message.sender)
+        assertEquals(33u, message.number)
+        assertTrue(message.conflict)
+        assertEquals(2, message.missingBefore)
+        assertEquals("abc", message.text)
+        assertFalse(message.toString().contains("abc"))
+        // The conflict flag is 0 or 1; the size must match; text must be UTF-8.
+        assertNull(codec.decodeResult(bytes.copyOf().also { it[36] = 2 }))
+        assertNull(codec.decodeResult(bytes.copyOf(41)))
+        assertNull(codec.decodeResult(bytes.copyOf().also { it[39] = 0xff.toByte() }))
+        assertNull(codec.decodeResult(bytes.copyOf().also { it[12] = 0 }))
+        val none = assertNotNull(codec.decodeResult(hex("4f544743010b0500")))
+        assertEquals(CompanionGroupStatus.MISSING, none.status)
+        assertNull(none.message)
+    }
+
+    private fun hex(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+}

@@ -210,6 +210,10 @@ it does not amend the frozen OTAR plan, its identifiers, or its release promises
   shows a member location (or while a person joining a Required group is asked for a fix), to show
   distance and direction; it is never stored or sent to the device. Sending the phone's location to
   the group stays the existing **Share my location** lane.
+- Group chat (OT-0356): group texts are kept only in the app's memory while it runs, never in a file;
+  their read marks too. One private notification per received group text shows the group name, the
+  sender as the Group tab names members, and the text in the shade; the lock screen shows only "New
+  message" or "Urgent message", as for the paired conversation.
 - The template store uses app-private preferences and remain excluded from backup and
   device transfer. The separately admitted short-lived factory-reset correlation
   receipt remains in its existing dedicated store; no owner binding, pairing

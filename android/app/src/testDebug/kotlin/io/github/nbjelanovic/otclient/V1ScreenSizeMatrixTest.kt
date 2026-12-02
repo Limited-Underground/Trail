@@ -167,6 +167,37 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
         assertNoProblems()
     }
 
+    @Test fun groupChatKeepsEveryActionReachable() {
+        // Task 5: a group conversation with long texts both ways, delivery lines and a Need assistance.
+        val names = object : V1GroupNameStore {
+            override fun name(groupId: ULong) = "Ridge crew on the long weekend trip"
+            override fun administrator(groupId: ULong) = false
+            override fun save(groupId: ULong, name: String, administrator: Boolean) = false
+        }
+        val earlier = System.currentTimeMillis() - 3_600_000L
+        val group = V1BoardGroupSummary(0, 5uL, 2u, 1, listOf(V1BoardGroupMember("Admin", true, "aa00000000000000"),
+            V1BoardGroupMember("Member 2", false, "bb00000000000000")), distrusted = false)
+        val chat = V1GroupChatState(available = true, messages = listOf(
+            V1GroupChatMessage(1, 5uL, true, "aa00000000000000", "Leaving the hut now, see you at the bridge", earlier, 1u,
+                missingBefore = 2),
+            V1GroupChatMessage(2, 5uL, false, "", "Late 8, the river is higher than expected here", earlier, 2u,
+                io.github.nbjelanovic.otprotocol.CompanionGroupDelivery(5uL, 2u, 1, 1, 0, 0)),
+            V1GroupChatMessage(3, 5uL, true, "aa00000000000000", "Need assistance", earlier, 3u),
+        ))
+        ui.setContent {
+            CompositionLocalProvider(LocalV1GroupNames provides names) {
+                MaterialTheme {
+                    V1MessagesScreen("Device connected", {}, groupChat = chat,
+                        groups = V1BoardGroupState(supported = true, available = true, groups = listOf(group)))
+                }
+            }
+        }
+        ui.waitForIdle()
+        checkActions("Messages with a group")
+        if (press("Ridge crew on the long weekend trip")) checkActions("Group conversation")
+        assertNoProblems()
+    }
+
     private fun invite(rule: Int): ByteArray = (
         "4f54475101010200" + "23".repeat(32) + "f102030405060708" + "00000001" + "86".repeat(32) +
             "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf" + "%02x01".format(rule) + "04" + "43726577" + "5c".repeat(64)

@@ -113,7 +113,7 @@ class V1BoardGroupPanelUiTest {
         show(state, actions)
         ui.onNodeWithText("Crew").assertExists()
         ui.onNodeWithText("Administrator").assertExists()
-        ui.onNodeWithText("Location sharing: Preferred").assertExists()
+        ui.onNodeWithText("Group rule: location sharing preferred").assertExists()
         ui.onNodeWithText("Invite someone").assertDoesNotExist()
         ui.onNodeWithText("Leave group").performScrollTo().performClick()
         ui.onNodeWithText("Leave Crew?").assertExists()

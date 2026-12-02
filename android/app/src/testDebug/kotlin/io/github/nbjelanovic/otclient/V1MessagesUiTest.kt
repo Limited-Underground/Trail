@@ -167,7 +167,7 @@ class V1MessagesUiTest {
         showApp(pairedApp(history.take(2)))
         ui.onNodeWithText("Back").assertIsDisplayed()
         ui.onNodeWithText("Late 8").assertIsDisplayed()
-        assertFalse(V1ConversationOpenRequests.pending.value)
+        org.junit.Assert.assertNull(V1ConversationOpenRequests.pending.value)
     }
 
     @Test fun eachNewMessagePostsOneNotificationWithTheTextOffTheLockScreen() {

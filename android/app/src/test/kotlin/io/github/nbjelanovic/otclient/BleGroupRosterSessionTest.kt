@@ -32,7 +32,9 @@ class BleGroupRosterSessionTest {
         assertEquals(wire.GROUP_ID, group.groupId)
         assertEquals(1u, group.version)
         assertEquals(1, group.locationRule)
-        assertEquals(listOf(V1BoardGroupMember("Admin", true)), group.members)
+        assertEquals(listOf("Admin" to true), group.members.map { it.alias to it.administrator })
+        // Task 5: group texts name their sender by the first 8 bytes of its key.
+        assertEquals(16, group.members.single().senderTag.length)
         assertFalse(group.distrusted)
         assertTrue(h.session.state.available)
         assertTrue(h.session.state.canCreate)

@@ -31,6 +31,7 @@ internal fun V1HomeScreen(
     onSubmitQuickStatus: (V1QuickStatusRecipient, io.github.nbjelanovic.otprotocol.CompanionQuickStatus) -> Boolean = { _, _ -> false },
     onSubmitText: (V1QuickStatusRecipient, String) -> Boolean = { _, _ -> false },
     onBoardGroupAction: (V1BoardGroupAction) -> Boolean = { false },
+    onSubmitGroupText: (ULong, String) -> Boolean = { _, _ -> false },
     boardGroupLocationAuthority: ((V1BoardGroupSummary) -> V1GroupLocationAuthority?)? = null,
     deviceContent: @Composable (onSetupComplete: (V1OnboardingScope) -> Unit, onSetUpLater: () -> Unit) -> Unit,
 ) {
@@ -73,15 +74,22 @@ internal fun V1HomeScreen(
     var seenThrough by remember { mutableLongStateOf(readMark.load()) }
     val markSeen: (Long) -> Unit = { id -> if (id != seenThrough && readMark.save(id)) seenThrough = id }
     val history = bluetooth?.textMessages?.history.orEmpty()
-    val unreadMessages = V1ConversationRules.unread(history, seenThrough).isNotEmpty()
+    // Task 5: group texts count for the unread dot and the Need assistance banner too.
+    val groupChat = bluetooth?.groupChat ?: V1GroupChatState()
+    val groupSeen by V1GroupChatReadMarks.seen.collectAsState()
+    val unreadMessages = V1ConversationRules.unread(history, seenThrough).isNotEmpty() ||
+        V1GroupChatUnread.unread(groupChat.messages, groupSeen).isNotEmpty()
     val assistance = V1ConversationRules.pendingAssistance(history, seenThrough)
+    val groupAssistance = V1GroupChatUnread.pendingAssistance(groupChat.messages, groupSeen)
     var openConversationRequest by rememberSaveable { mutableIntStateOf(0) }
-    fun openConversation() {
+    var openConversationTarget by rememberSaveable { mutableStateOf(V1ConversationKey.Paired.key) }
+    fun openConversation(target: V1ConversationKey) {
         navigation = navigation.select(V1AppDestination.MESSAGES)
+        openConversationTarget = target.key
         openConversationRequest++
     }
     val notificationOpen by V1ConversationOpenRequests.pending.collectAsState()
-    LaunchedEffect(notificationOpen) { if (V1ConversationOpenRequests.consume()) openConversation() }
+    LaunchedEffect(notificationOpen) { V1ConversationOpenRequests.consume()?.let { openConversation(it) } }
     val status = when (runtime) {
         is BleRuntimeState.Ready -> "Device connected"
         is BleRuntimeState.Reconnecting, BleRuntimeState.FindingReturningOwner -> "Reconnecting to device"
@@ -90,7 +98,10 @@ internal fun V1HomeScreen(
         else -> if (bluetooth?.savedBoardRetryPending == true) "Waiting for device" else "No device connected"
     }
     Column(Modifier.fillMaxSize()) {
-    if (assistance != null) V1AssistanceBanner(onOpen = ::openConversation)
+    if (assistance != null || groupAssistance != null) V1AssistanceBanner(onOpen = {
+        openConversation(if (assistance != null) V1ConversationKey.Paired
+            else V1ConversationKey.Group(checkNotNull(groupAssistance).groupId))
+    })
     V1AppShell(
         state = V1AppNavigationState.empty().select(destination),
         onDestinationSelected = { navigation = navigation.select(it) },
@@ -99,7 +110,9 @@ internal fun V1HomeScreen(
             V1MessagesScreen(status, onConnect = { navigation = navigation.beginSetup(currentRuntime()) },
                 quickStatus = bluetooth?.quickStatus ?: V1QuickStatusState(), onSubmitQuickStatus = onSubmitQuickStatus,
                 textMessages = bluetooth?.textMessages ?: V1TextState(), onSubmitText = onSubmitText,
-                seenThrough = seenThrough, onSeen = markSeen, openRequest = openConversationRequest)
+                seenThrough = seenThrough, onSeen = markSeen, openRequest = openConversationRequest,
+                openTarget = openConversationTarget, groupChat = groupChat,
+                groups = bluetooth?.groupRoster ?: V1BoardGroupState(), onSubmitGroupText = onSubmitGroupText)
         } },
         group = { retainedPages.SaveableStateProvider("group") {
             V1BoardGroupPanel(
@@ -109,6 +122,10 @@ internal fun V1HomeScreen(
                 locationAuthority = boardGroupLocationAuthority,
                 // Where people are: a list from the device's group locations (task 4, D-221 Q-6b).
                 locations = readySession?.groupLocation,
+                // Task 5: each group's chat opens in Messages.
+                onOpenChat = if (groupChat.available == true) { group ->
+                    openConversation(V1ConversationKey.Group(group.groupId))
+                } else null,
             ) {
                 if (confirmation != V1GroupConfirmationState.Unsupported) {
                     V1DeviceGroupConfirmation(confirmation) { action ->

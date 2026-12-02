@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.nbjelanovic.otprotocol.CompanionActionDisposition
+import io.github.nbjelanovic.otprotocol.CompanionPositionSharingState
 import io.github.nbjelanovic.otprotocol.CompanionActionKind
 import io.github.nbjelanovic.otprotocol.CompanionActionRejectReason
 import io.github.nbjelanovic.otprotocol.CompanionActionRequest
@@ -262,6 +263,7 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
             onSubmitQuickStatus = controller::submitQuickStatus,
             onSubmitText = controller::submitText,
             onBoardGroupAction = controller::submitBoardGroupAction,
+            onSubmitGroupText = controller::submitGroupText,
             boardGroupLocationAuthority = controller::groupLocationAuthority,
             onRefreshGroupConfirmation = controller::refreshGroupConfirmation,
             onConfirmGroupConfirmation = controller::confirmGroupConfirmation,
@@ -971,7 +973,14 @@ internal fun snapshotSummaryLines(snapshot: CompanionStatusSnapshot): List<Strin
     },
     "GPS: ${snapshot.gnss.publicLabel()}",
     "Power: ${snapshot.power.publicLabel()}",
-    "Location sharing: ${snapshot.positionSharing.publicLabel()}",
+    // I-151: this device's own sharing, kept apart from a group's rule.
+    "This device: " + when (snapshot.positionSharing) {
+        CompanionPositionSharingState.STOPPED -> "not sharing its location"
+        CompanionPositionSharingState.WAITING_FOR_FIX -> "waiting for a GPS position"
+        CompanionPositionSharingState.ACTIVE -> "sharing its location"
+        CompanionPositionSharingState.DEFERRED -> "location sharing paused"
+        CompanionPositionSharingState.FAULT -> "location sharing not working"
+    },
     "Requests waiting on the device: ${snapshot.queuedActionCount}",
 )
 

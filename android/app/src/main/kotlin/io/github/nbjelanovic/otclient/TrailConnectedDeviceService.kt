@@ -112,8 +112,11 @@ class TrailConnectedDeviceService : Service() {
                 savedBoardAutoRetry = true,
             ).apply {
                 // Task 3 (D-221 Q-8): one notification per newly received message or status.
-                attachTextOutbox(AndroidV1TextOutboxStorage(applicationContext),
-                    AndroidV1MessageNotifications(applicationContext)::show)
+                val notifications = AndroidV1MessageNotifications(applicationContext)
+                attachTextOutbox(AndroidV1TextOutboxStorage(applicationContext), notifications::show)
+                // Task 5: one notification per received group text, named with the phone's group names.
+                val groupNames = AndroidV1GroupNames(applicationContext)
+                attachGroupChat { message -> notifications.showGroup(message, boardGroupState(), groupNames) }
             }
             val createdController = TrailAppController(
                 localController = CompanionAppController(UnavailableProductionLocalTransport),
@@ -335,6 +338,10 @@ class TrailConnectedDeviceService : Service() {
         override fun submitBoardGroupAction(action: V1BoardGroupAction): Boolean {
             assertMainThread()
             return attached?.submitBoardGroupAction(action) == true
+        }
+        override fun submitGroupText(groupId: ULong, text: String): Boolean {
+            assertMainThread()
+            return attached?.submitGroupText(groupId, text) == true
         }
         override fun groupLocationAuthority(group: V1BoardGroupSummary): V1GroupLocationAuthority? {
             assertMainThread()
