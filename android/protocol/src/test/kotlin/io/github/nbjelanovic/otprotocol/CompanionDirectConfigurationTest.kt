@@ -55,6 +55,12 @@ class CompanionDirectConfigurationTest {
             row("send"),
             codec.encode(CompanionDirectCommand.Send(CompanionDirectText(3, 0x0807060504030201uL, 0x0a0b0c0du, "Meet at the ridge"))),
         )
+        // The phone's polls: slot, generation and the cursor or message id, no text.
+        assertContentEquals(row("received-poll"), codec.encode(CompanionDirectCommand.PollReceived(5, 0x0807060504030201uL, 0x4du)))
+        assertContentEquals(row("delivery-poll"), codec.encode(CompanionDirectCommand.PollDelivery(5, 0x0807060504030201uL, 0x4du)))
+        assertNull(codec.encode(CompanionDirectCommand.PollDelivery(5, 1uL, 0u)))
+        assertNull(codec.encode(CompanionDirectCommand.PollReceived(8, 1uL, 0u)))
+        assertNull(codec.encode(CompanionDirectCommand.PollReceived(0, 0uL, 0u)))
         assertNull(codec.encode(CompanionDirectCommand.Begin(CompanionDirectRole.JOIN, 0)))
         assertNull(codec.encode(CompanionDirectCommand.Read(8)))
         assertNull(codec.encode(CompanionDirectCommand.Accept(CompanionDirectBinding(peer, ByteArray(32)))))
@@ -86,6 +92,10 @@ class CompanionDirectConfigurationTest {
         val delivered = assertIs<CompanionDirectResult.Delivery>(codec.decodeResult(row("delivery-delivered")))
         assertEquals(CompanionDirectDelivery.DELIVERED, delivered.phase)
         assertEquals(5, delivered.slot)
+        val nothing = assertIs<CompanionDirectResult.Plain>(codec.decodeResult(row("received-status")))
+        assertEquals(CompanionDirectOperation.RECEIVED, nothing.operation)
+        assertEquals(CompanionDirectStatus.BUSY, nothing.status)
+        assertNull(codec.decodeResult(row("received-ok-without-text")))
     }
 
     @Test

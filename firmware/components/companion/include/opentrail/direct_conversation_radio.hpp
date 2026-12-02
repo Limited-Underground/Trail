@@ -1,0 +1,218 @@
+#pragma once
+
+// F9 (requirement 5; D-059 part 2; D-230; D-232): the radio side of
+// conversations outside a group on one board.
+//
+// One serialized app-task owner. It keeps one accepted conversation on the
+// radio at a time: it opens that conversation's F5 rekey over the
+// conversation's own D-163 scope, renews the keys automatically (after Finish
+// and after every restart, D-059 part 2), activates the traffic generation in
+// the consent owner and runs one DirectTextSession for the fresh lease. The
+// phone sends and polls through DirectTrafficPort (OTDC 11 to 13).
+//
+// Trust is never decided here: the rekey verifies the scope's D-112 record and
+// every frame; the consent owner alone grants traffic; DirectTextSession checks
+// both again for every frame. Frames go out one at a time, only on a poll the
+// app task allows and only into an empty radio queue (the F8 rule).
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+
+#include "opentrail/direct_conversation_owner.hpp"
+#include "opentrail/direct_text_session.hpp"
+#include "opentrail/direct_traffic_port.hpp"
+#include "opentrail/f5_pairing_trust.hpp"
+#include "opentrail/f5_rekey_session.hpp"
+#include "opentrail/secure_random.hpp"
+
+namespace opentrail::companion {
+
+// What one conversation's scope lends its rekey. Seven distinct views that
+// stay valid until the scope is released.
+struct DirectScopeStores {
+    persistence::PersistentStorage* journal{};
+    persistence::PersistentStorage* binding{};
+    persistence::PersistentStorage* completion{};
+    persistence::PersistentStorage* membership{};
+    persistence::PersistentStorage* evidence{};
+    persistence::PersistentStorage* state{};
+    persistence::PersistentStorage* state_tail{};
+};
+
+// The board side: storage, the identity hand-off and the radio queue.
+class DirectRadioPort {
+public:
+    virtual ~DirectRadioPort() = default;
+    virtual std::uint64_t now_ms() = 0;
+    virtual bool scope_stores(std::size_t slot, DirectScopeStores& out) = 0;
+    // The board identity's storage, owned here alone until release_identity.
+    // Null when another owner holds it.
+    virtual persistence::PersistentStorage* acquire_identity() = 0;
+    virtual void release_identity() = 0;
+    // The four packet lanes in the shared packet inventory, owned by the
+    // conversation scope at one traffic generation.
+    virtual bool claim_lanes(const DirectIdentity& scope, std::uint64_t generation) = 0;
+    virtual DirectTextStoragePort::Lanes lanes(const DirectIdentity& scope, std::uint64_t generation) = 0;
+    // Borrowers are already destroyed. Also retires an absent claim after restart.
+    virtual bool retire_lanes(const DirectIdentity& scope, std::uint64_t generation) = 0;
+    // No packet record or lane exists for this scope: its first rekey may seed.
+    virtual bool lanes_absent(const DirectIdentity& scope) = 0;
+    // Drop the frame this owner queued, if it has not launched.
+    virtual void discard_queued() = 0;
+};
+
+class DirectConversationRadio final : public DirectPacketPort,
+                                      public DirectTextStoragePort,
+                                      public DirectTrafficPort {
+public:
+    using Rekey = security_evaluation::F5RekeySession;
+    static constexpr std::size_t kInbox = 8;
+    static constexpr std::size_t kOutbox = 8;
+    // A rekey attempt lasts 60 s (F5RekeySession::kAttemptMs); then wait this long.
+    static constexpr std::uint64_t kStartRetryMs = 65000;
+    // After a refused open or a failed rekey, the conversation rests this long.
+    static constexpr std::uint64_t kSlotRestMs = 60000;
+    // Unanswered attempts before another accepted conversation gets the radio.
+    static constexpr unsigned kAttemptsBeforeRotate = 2;
+    // A peer's START for another conversation switches at most this often.
+    static constexpr std::uint64_t kSwitchMs = 5000;
+    // The text session's own deadline. After it, the keys are renewed.
+    static constexpr std::uint64_t kTextLifetimeMs = 6ULL * 60 * 60 * 1000;
+
+    DirectConversationRadio(DirectRadioPort& port, radio::RadioTransport& radio,
+                            security::SecureRandomSource& random)
+        : port_(port), radio_(radio), random_(random), air_(*this) {}
+    ~DirectConversationRadio() override { close(); }
+    DirectConversationRadio(const DirectConversationRadio&) = delete;
+    DirectConversationRadio& operator=(const DirectConversationRadio&) = delete;
+
+    void bind(DirectConversationOwner& owner) { owner_ = &owner; }
+
+    // DirectPacketPort (called by the consent owner).
+    bool claim(const DirectIdentity& scope, std::uint64_t generation) override;
+    bool quiesce_and_retire(const DirectIdentity& scope, std::uint64_t generation) override;
+    // DirectTextStoragePort (called by the text session).
+    Lanes packet_lanes(std::size_t slot, const DirectIdentity& scope, std::uint64_t generation) override;
+
+    // For the consent owner's pairing port: the live rekey's fresh session.
+    std::uint64_t ready_session(const DirectBinding&);
+    // End or Block: give the slot's scope back before it is cleared.
+    void release_slot(std::size_t slot);
+    // Stop every radio activity and release the identity (pairing, reset, radio stop).
+    void close();
+    [[nodiscard]] bool holds_identity() const { return identity_held_; }
+    // The live rekey while it holds the board identity, for the group signers.
+    [[nodiscard]] Rekey* identity_holder() { return identity_held_ && rekey_ ? &*rekey_ : nullptr; }
+    [[nodiscard]] std::optional<std::size_t> live_slot() const {
+        return live_ ? std::optional<std::size_t>{live_->slot} : std::nullopt;
+    }
+
+    // App task radio loop. allowed: chats may use the radio now (no board
+    // pair, no pairing attempt). may_send: one frame may be queued on this poll.
+    void service(bool allowed, bool may_send);
+    // True when the frame is a direct conversation's (taken).
+    bool on_receive(const std::uint8_t* frame, std::size_t size);
+    [[nodiscard]] bool frame_queued() const { return queued_ != Queued::none; }
+    // The radio queue is empty again (launched or dropped).
+    void queue_drained() { queued_ = Queued::none; }
+    // The frame this owner queued was dropped before launch.
+    void launch_dropped();
+    // Asked by the driver before launch: the exact queued copy is still current.
+    [[nodiscard]] bool launch_allowed();
+    [[nodiscard]] bool has_work() const;
+
+    // DirectTrafficPort (OTDC 11 to 13).
+    DirectResult send(std::size_t slot, std::uint64_t generation, std::uint32_t id,
+                      const std::uint8_t* bytes, std::size_t size) override;
+    DirectResult received(std::size_t slot, std::uint64_t generation, std::uint32_t after,
+                          DirectReceivedText& out) override;
+    DirectResult delivery(std::size_t slot, std::uint64_t generation, std::uint32_t id,
+                          DirectConfigurationDelivery& out) override;
+
+private:
+    enum class Queued : std::uint8_t { none, rekey, text };
+    class Air final : public radio::RadioTransport {
+    public:
+        explicit Air(DirectConversationRadio& owner) : owner_(owner) {}
+        std::size_t mtu() const override { return owner_.radio_.mtu(); }
+        radio::TransportStatus status() const override { return owner_.radio_.status(); }
+        radio::SendResult send(radio::ByteView frame, std::uint64_t now) override {
+            return owner_.queue(frame, now, Queued::text);
+        }
+        radio::ReceiveResult receive(radio::MutableByteView) override { return {}; }
+        void service(std::uint64_t) override {}
+    private:
+        DirectConversationRadio& owner_;
+    };
+    struct Live {
+        std::size_t slot{};
+        DirectBinding binding{};
+    };
+    struct Claim {
+        DirectIdentity scope{};
+        std::uint64_t generation{};
+    };
+    struct Inbound {
+        bool used{};
+        std::size_t slot{};
+        DirectBinding binding{};
+        std::uint32_t serial{};
+        std::uint8_t size{};
+        std::array<std::uint8_t, kDirectConfigurationMaxTextBytes> bytes{};
+    };
+    struct Outbound {
+        bool used{};
+        std::size_t slot{};
+        DirectBinding binding{};
+        std::uint32_t id{};
+        DirectConfigurationDelivery phase{DirectConfigurationDelivery::queued};
+        std::uint64_t order{};
+    };
+
+    static std::uint64_t clock(void*);
+    static bool read_trust(void*, security_evaluation::InvitationKey&);
+    static bool seed_allowed(void*);
+    static bool trust_guard(void*);
+
+    radio::SendResult queue(radio::ByteView frame, std::uint64_t now, Queued kind);
+    bool open(std::size_t slot, const DirectBinding& binding);
+    void close_live();
+    void rest_live(std::uint64_t now);
+    void pick(std::uint64_t now);
+    void route_start(const std::uint8_t* frame, std::uint64_t now);
+    bool busy() const;
+    void offer(const Rekey::Frame& frame);
+    void send_offer(std::uint64_t now);
+    void ensure_text(std::uint64_t now);
+    void drop_text();
+    void take_inbound(std::uint64_t now);
+    void fail_queued_sends();
+    bool current(std::size_t slot, std::uint64_t generation, DirectBinding& binding) const;
+
+    DirectRadioPort& port_;
+    radio::RadioTransport& radio_;
+    security::SecureRandomSource& random_;
+    Air air_;
+    DirectConversationOwner* owner_{nullptr};
+    std::optional<Live> live_;
+    std::optional<security_evaluation::F5PairingTrustView> trust_;
+    std::optional<Rekey> rekey_;
+    std::optional<DirectTextSession> text_;
+    std::optional<Claim> claim_;
+    std::uint64_t text_generation_{0};
+    Rekey::Frame pending_{}, queued_copy_{};
+    Queued queued_{Queued::none};
+    std::uint64_t queued_latest_ms_{0}, next_offer_ms_{0}, next_start_ms_{0}, next_switch_ms_{0};
+    unsigned accepted_offers_{0}, attempts_{0};
+    std::array<std::uint64_t, DirectConversationOwner::kConversations> rest_until_{};
+    std::size_t next_pick_{0};
+    std::array<Inbound, kInbox> inbox_{};
+    std::array<Outbound, kOutbox> outbox_{};
+    std::uint32_t serial_{0};
+    std::uint64_t order_{0};
+    bool identity_held_{false}, allowed_{false}, may_send_{false};
+};
+
+}  // namespace opentrail::companion

@@ -70,15 +70,7 @@ bool BoardPairingRuntime::start(const companion::SelectedEnrollmentRequest& phon
         ESP_LOGW(kTag, "start refused: phone request not admitted");
         return false;
     }
-    if (!storage_) {
-        storage_.emplace();
-        if (!storage_->ready() || !register_pairing_storage(&*storage_)) {
-            ESP_LOGW(kTag, "start refused: pairing storage not ready");
-            failure_reason_ = companion::CompanionPairingReason::storage;
-            return false;
-        }
-    }
-    if (!storage_->ready()) {
+    if (!mount_storage()) {
         ESP_LOGW(kTag, "start refused: pairing storage not ready");
         failure_reason_ = companion::CompanionPairingReason::storage;
         return false;
@@ -124,6 +116,22 @@ bool BoardPairingRuntime::start(const companion::SelectedEnrollmentRequest& phon
     coordinator_.emplace(*adapter_, initiator, phone.pairing_code, limits);
     successful_start_ = coordinator_->begin(now_ms);
     return successful_start_;
+}
+
+bool BoardPairingRuntime::mount_storage() {
+    if (phase_ == Phase::closed) return false;
+    if (!storage_) {
+        storage_.emplace();
+        if (!storage_->ready() || !register_pairing_storage(&*storage_)) {
+            storage_.reset();
+            return false;
+        }
+    }
+    return storage_->ready();
+}
+
+PairingNvsStorage* BoardPairingRuntime::shared_storage() {
+    return mount_storage() ? &*storage_ : nullptr;
 }
 
 bool BoardPairingRuntime::start_direct(const companion::SelectedEnrollmentRequest& phone, std::size_t slot,
@@ -287,6 +295,7 @@ void BoardPairingRuntime::service(std::uint64_t now_ms, bool radio_ready,
         // One attempt per admitted product request; never restart the same one.
         if (radio_ready && companion_pairing_request_snapshot(phone, authority) &&
             phone.product_pairing() && !same_phone_request(phone)) {
+            if (direct_source_ != nullptr) direct_source_->release_radio();
             phase_ = Phase::running;
             ESP_LOGI(kTag, "start role=%u", static_cast<unsigned>(phone.role));
             if (!start(phone, now_ms)) {

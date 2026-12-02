@@ -9,6 +9,10 @@
 
 #include "direct_nvs_storage.hpp"
 #include "opentrail/direct_text_session.hpp"
+#include "opentrail/direct_conversation_radio.hpp"
+
+#include <memory>
+#include <vector>
 
 namespace fake {
 void reset();
@@ -409,11 +413,398 @@ void exercise() {
     CHECK(text_b.send_state() == Text::SendState::closed && !b.rekey->ready());
     CHECK(!radio_b.queued && !text_b.send_text(7, view(peer_text), b.now));
 }
+
+// ---- F9 text: the board's chat radio over real scopes, rekey and Packet-v1 ----
+
+// An endless deterministic random source, distinct per board.
+class EndlessRandom final : public opentrail::security::SecureRandomSource {
+public:
+    explicit EndlessRandom(std::uint8_t seed) : seed_(seed) {}
+    opentrail::security::EntropyState state() const override { return opentrail::security::EntropyState::ready; }
+    opentrail::security::RandomFillResult fill(std::uint8_t* out, std::size_t size) override {
+        for (std::size_t i = 0; i < size; ++i) {
+            if (used_ == block_.size()) {
+                std::array<std::uint8_t, 9> input{seed_};
+                for (unsigned k = 0; k < 8; ++k) input[k + 1] = static_cast<std::uint8_t>(counter_ >> (8 * k));
+                ++counter_;
+                crypto_hash_sha256(block_.data(), input.data(), input.size());
+                used_ = 0;
+            }
+            out[i] = block_[used_++];
+        }
+        return {opentrail::security::RandomFillError::none, size};
+    }
+private:
+    std::uint8_t seed_;
+    std::uint64_t counter_{0};
+    std::array<std::uint8_t, 32> block_{};
+    std::size_t used_{32};
+};
+
+// Read-only live (generation 0) records of one namespace, as the board lends them.
+class LiveView final : public persistence::PersistentStorage {
+public:
+    LiveView(EvaluationGenerationBackend& backend, EvaluationNamespace space) : backend_(backend), space_(space) {}
+    persistence::StorageReadResult read_slot(persistence::StorageDomain d, std::size_t s,
+                                             persistence::MutableStorageByteView out) override {
+        return backend_.read(0, space_, d, s, out);
+    }
+    persistence::StorageError erase_slot(persistence::StorageDomain, std::size_t) override { return denied; }
+    persistence::StorageError write_slot(persistence::StorageDomain, std::size_t, std::size_t,
+                                         persistence::StorageByteView) override { return denied; }
+    persistence::StorageError sync_slot(persistence::StorageDomain, std::size_t) override { return denied; }
+private:
+    static constexpr auto denied = persistence::StorageError::invalid_argument;
+    EvaluationGenerationBackend& backend_;
+    EvaluationNamespace space_;
+};
+
+// The board side of the chat radio over the test boards. Board A lends its
+// native D-163 scope and native packet inventory; board B its memory stores.
+class BoardRadioPort final : public DirectRadioPort {
+public:
+    BoardRadioPort(Side& side, QueuedRadio& radio, target::DirectNvsStorage* scopes, Native* packets)
+        : side_(side), radio_(radio), scopes_(scopes), packets_(packets) {}
+    std::uint64_t now_ms() override { return side_.now; }
+    bool scope_stores(std::size_t slot, DirectScopeStores& out) override {
+        auto& board = side_.board;
+        if (scopes_) {
+            auto* scope = scopes_->scope(slot);
+            if (!scope) return false;
+            membership_.emplace(*scope, EvaluationNamespace::membership);
+            evidence_.emplace(*scope, EvaluationNamespace::enrollment);
+            out = {&scope->external(Store::journal), &scope->external(Store::binding),
+                   &scope->external(Store::completion), &*membership_, &*evidence_,
+                   &scope->external(Store::f5_state), &scope->external(Store::f5_state_tail)};
+            return true;
+        }
+        membership_.emplace(board.backend, EvaluationNamespace::membership);
+        evidence_.emplace(board.backend, EvaluationNamespace::enrollment);
+        out = {&board.journal, &board.binding, &board.completion, &*membership_, &*evidence_,
+               &side_.state, &side_.tail};
+        return true;
+    }
+    persistence::PersistentStorage* acquire_identity() override {
+        if (held) return nullptr;
+        held = true;
+        return &side_.board.identity;
+    }
+    void release_identity() override { held = false; }
+    bool claim_lanes(const DirectIdentity& scope, std::uint64_t generation) override {
+        for (auto& lane : views_) lane.reset();
+        claim_.reset();
+        generation_ = 0;
+        if (packets_) {
+            claim_ = packets_->claim_packets(scope, generation);
+            if (!claim_) return false;
+            constexpr std::array<Store, 4> lanes{Store::packet_data_tx, Store::packet_ack_tx,
+                                                Store::packet_data_rx, Store::packet_ack_rx};
+            for (std::size_t i = 0; i < lanes.size(); ++i) views_[i].emplace(*packets_, lanes[i], *claim_);
+        } else {
+            for (auto& lane : memory_) lane = CallbackStorage{};
+            owners_seen_.push_back(scope);
+        }
+        scope_ = scope;
+        generation_ = generation;
+        ++claims;
+        return true;
+    }
+    DirectTextStoragePort::Lanes lanes(const DirectIdentity& scope, std::uint64_t generation) override {
+        if (!generation_ || scope != scope_ || generation != generation_) return {};
+        DirectTextStoragePort::Lanes result{};
+        for (std::size_t i = 0; i < result.size(); ++i)
+            result[i] = packets_ ? static_cast<persistence::PersistentStorage*>(&*views_[i]) : &memory_[i];
+        return result;
+    }
+    bool retire_lanes(const DirectIdentity& scope, std::uint64_t generation) override {
+        ++retires;
+        if (generation_ && scope == scope_ && generation == generation_) {
+            for (auto& lane : views_) lane.reset();
+            generation_ = 0;
+            if (!packets_) return true;
+            const bool retired = packets_->retire_packets(*claim_);
+            claim_.reset();
+            return retired;
+        }
+        return !packets_ || packets_->retire_packets(scope, generation);
+    }
+    bool lanes_absent(const DirectIdentity& scope) override {
+        if (packets_) return packets_->packet_owner_absent(scope);
+        return std::find(owners_seen_.begin(), owners_seen_.end(), scope) == owners_seen_.end();
+    }
+    void discard_queued() override { radio_.queued.reset(); }
+
+    bool held{false};
+    unsigned claims{0}, retires{0};
+private:
+    Side& side_;
+    QueuedRadio& radio_;
+    target::DirectNvsStorage* scopes_;
+    Native* packets_;
+    std::optional<LiveView> membership_, evidence_;
+    std::optional<Native::PacketClaim> claim_;
+    std::array<std::optional<Native::PacketView>, 4> views_{};
+    std::array<CallbackStorage, 4> memory_{};
+    std::vector<DirectIdentity> owners_seen_;
+    DirectIdentity scope_{};
+    std::uint64_t generation_{0};
+};
+
+// The consent owner's pairing port: the fixture's authenticated pairing, with
+// the fresh session read from the chat radio, as the board composes it.
+class RadioPairing final : public DirectPairingPort {
+public:
+    RadioPairing(AuthenticatedPairing& pairing, target::DirectNvsStorage* scopes)
+        : pairing_(pairing), scopes_(scopes) {}
+    void bind(DirectConversationRadio& radio) { radio_ = &radio; }
+    bool begin(const Ticket& t, std::size_t slot) override { return pairing_.begin(t, slot); }
+    std::optional<DirectBinding> reviewed(const Ticket& t) override { return pairing_.reviewed(t); }
+    bool commit_local_vote(const Ticket& t, const DirectBinding& b) override { return pairing_.commit_local_vote(t, b); }
+    bool peer_committed(const Ticket& t, const DirectBinding& b) override { return pairing_.peer_committed(t, b); }
+    void cancel(const Ticket& t) override { pairing_.cancel(t); }
+    bool retire_scope(std::size_t slot, const DirectBinding&) override {
+        if (radio_) radio_->release_slot(slot);
+        return !scopes_ || scopes_->clear_scope(slot);
+    }
+    std::uint64_t ready_session(const DirectBinding& binding) const override {
+        return radio_ ? radio_->ready_session(binding) : 0;
+    }
+private:
+    AuthenticatedPairing& pairing_;
+    target::DirectNvsStorage* scopes_;
+    DirectConversationRadio* radio_{};
+};
+
+struct Air {
+    DirectConversationRadio& a;
+    DirectConversationRadio& b;
+    QueuedRadio& qa;
+    QueuedRadio& qb;
+    Side& sa;
+    Side& sb;
+    bool b_on{true};
+    unsigned frames{0};
+
+    static void hop(DirectConversationRadio& from, QueuedRadio& queue, DirectConversationRadio* to, unsigned& frames) {
+        if (!queue.queued) return;
+        const auto frame = *queue.queued;
+        if (from.launch_allowed()) {
+            queue.queued.reset();
+            from.queue_drained();
+            ++frames;
+            if (to) (void)to->on_receive(frame.data(), frame.size());
+        } else {
+            queue.queued.reset();
+            from.launch_dropped();
+            from.queue_drained();
+        }
+    }
+    void tick(std::uint64_t step_ms) {
+        sa.now += step_ms;
+        sb.now += step_ms;
+        a.service(true, !qa.queued);
+        if (b_on) b.service(true, !qb.queued);
+        hop(a, qa, b_on ? &b : nullptr, frames);
+        if (b_on) hop(b, qb, &a, frames);
+    }
+    // Runs until both have the conversation Ready, or the time runs out.
+    bool until_ready(DirectConversationOwner& oa, const DirectBinding& ba, DirectConversationOwner& ob,
+                     const DirectBinding& bb, std::uint64_t limit_ms) {
+        for (std::uint64_t spent = 0; spent < limit_ms; spent += 100) {
+            tick(100);
+            if (oa.traffic_grant(ba) && ob.traffic_grant(bb)) {
+                // Let the last handshake copies settle.
+                for (int i = 0; i < 30; ++i) tick(100);
+                return oa.traffic_grant(ba) && ob.traffic_grant(bb);
+            }
+        }
+        return false;
+    }
+    void run(std::uint64_t ms) {
+        for (std::uint64_t spent = 0; spent < ms; spent += 100) tick(100);
+    }
+};
+
+std::uint64_t generation(DirectConversationOwner& owner, const DirectBinding& binding) {
+    const auto grant = owner.traffic_grant(binding);
+    return grant ? grant->generation : 0;
+}
+
+void radio_conversation() {
+    f5_test::active_case = "chat radio: pairing over a native scope";
+    fake::reset();
+    Native native_packets;
+    target::DirectNvsStorage native;
+    CHECK(native_packets.ready() && native.ready());
+    auto& scope = *native.scope(0);
+    const pairing_adapter_test::SessionStores stores{&scope.external(Store::journal),
+        &scope.external(Store::binding), &scope.external(Store::boot), &scope.external(Store::completion),
+        &scope, &scope, scope.archive_capacity()};
+    MemoryCatalog catalog_b;
+    Board board_a(InvitationRole::initiator, 1, 100, true, &stores);
+    Board board_b(InvitationRole::responder, 81, 50100, true);
+    Side a(board_a, 31), b(board_b, 131);
+    QueuedRadio queue_a, queue_b;
+    EndlessRandom random_a(1), random_b(2);
+    BoardRadioPort port_a(a, queue_a, &native, &native_packets), port_b(b, queue_b, nullptr, nullptr);
+    DirectConversationRadio radio_a(port_a, queue_a, random_a);
+    auto radio_b = std::make_unique<DirectConversationRadio>(port_b, queue_b, random_b);
+    AuthenticatedPairing fixture_a(a, &native), fixture_b(b, nullptr);
+    RadioPairing pairing_a(fixture_a, &native), pairing_b(fixture_b, nullptr);
+    Owner owner_a(native, pairing_a, radio_a);
+    auto owner_b = std::make_unique<Owner>(catalog_b, pairing_b, *radio_b);
+    radio_a.bind(owner_a);
+    radio_b->bind(*owner_b);
+    pairing_a.bind(radio_a);
+    pairing_b.bind(*radio_b);
+    begin(owner_a, board_a);
+    begin(*owner_b, board_b);
+    const auto ticket_a = owner_a.request(), ticket_b = owner_b->request();
+    std::optional<DirectBinding> binding_a, binding_b;
+    Limits limits{};
+    limits.direct_completion = true;
+    const auto result = pairing_adapter_test::drive(board_a, board_b, -1, -1, f5_test::pairing_code,
+        pairing_adapter_test::TailFault::none, limits, false, [&](std::uint64_t) {
+            if (binding_a) return;
+            const auto review_a = pairing_a.reviewed(ticket_a), review_b = pairing_b.reviewed(ticket_b);
+            if (!review_a || !review_b) return;
+            CHECK(owner_a.accept(board_a.authority.value, ticket_a) == DirectResult::ok);
+            CHECK(owner_b->accept(board_b.authority.value, ticket_b) == DirectResult::ok);
+            binding_a = review_a;
+            binding_b = review_b;
+        });
+    CHECK(result.a == Outcome::paired && result.b == Outcome::paired && binding_a && binding_b);
+    CHECK(owner_a.finish(board_a.authority.value, ticket_a) == DirectResult::ok);
+    CHECK(owner_b->finish(board_b.authority.value, ticket_b) == DirectResult::ok);
+    board_a.adapter.reset();
+    (void)board_a.session->close();
+    board_a.session.reset();
+    board_b.adapter.reset();
+    (void)board_b.session->close();
+    board_b.session.reset();
+    const auto slot_a = *owner_a.scope_slot(*binding_a), slot_b = *owner_b->scope_slot(*binding_b);
+    CHECK(slot_a == 0);
+
+    f5_test::active_case = "chat radio: not allowed means no radio and no identity";
+    radio_a.service(false, true);
+    CHECK(!radio_a.live_slot() && !port_a.held && !queue_a.queued);
+
+    f5_test::active_case = "chat radio: keys renewed by themselves after Finish (D-059)";
+    a.now = 200000;
+    b.now = 200000;
+    Air air{radio_a, *radio_b, queue_a, queue_b, a, b};
+    CHECK(air.until_ready(owner_a, *binding_a, *owner_b, *binding_b, 30000));
+    CHECK(radio_a.live_slot() == std::optional<std::size_t>{slot_a} && port_a.held && radio_a.holds_identity());
+    CHECK(radio_a.identity_holder() != nullptr);
+    CHECK(port_a.claims == 1 && port_b.claims == 1);
+    const auto gen_a = generation(owner_a, *binding_a), gen_b = generation(*owner_b, *binding_b);
+    CHECK(gen_a && gen_b);
+    CHECK(!native_packets.packet_owner_absent(binding_a->scope));
+
+    f5_test::active_case = "chat radio: phone text A to B, delivered";
+    const Packet hello{'h', 'e', 'l', 'l', 'o'};
+    DirectReceivedText in{};
+    DirectConfigurationDelivery phase{};
+    CHECK(radio_a.send(slot_a, gen_a + 1, 7, hello.data(), hello.size()) == DirectResult::stale);
+    CHECK(radio_a.send(slot_a, gen_a, 0, hello.data(), hello.size()) == DirectResult::refused);
+    CHECK(radio_b->received(slot_b, gen_b, 0, in) == DirectResult::busy);
+    CHECK(radio_a.send(slot_a, gen_a, 7, hello.data(), hello.size()) == DirectResult::ok);
+    CHECK(radio_a.send(slot_a, gen_a, 8, hello.data(), hello.size()) == DirectResult::busy);
+    CHECK(radio_a.delivery(slot_a, gen_a, 7, phase) == DirectResult::ok && phase == DirectConfigurationDelivery::queued);
+    CHECK(radio_a.delivery(slot_a, gen_a, 99, phase) == DirectResult::refused);
+    air.run(3000);
+    CHECK(radio_b->received(slot_b, gen_b, 0, in) == DirectResult::ok);
+    CHECK(in.slot == slot_b && in.generation == gen_b && in.message_id == 1 && in.size == hello.size());
+    CHECK(std::equal(hello.begin(), hello.end(), in.bytes.begin()));
+    CHECK(radio_b->received(slot_b, gen_b, 1, in) == DirectResult::busy);
+    CHECK(radio_b->received(slot_b, gen_b + 1, 0, in) == DirectResult::stale);
+    CHECK(radio_a.delivery(slot_a, gen_a, 7, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::delivered);
+
+    f5_test::active_case = "chat radio: a queued copy past its delivery time never launches";
+    CHECK(radio_a.send(slot_a, gen_a, 12, hello.data(), hello.size()) == DirectResult::ok);
+    for (int i = 0; i < 20 && !queue_a.queued; ++i) {
+        a.now += 100;
+        radio_a.service(true, true);
+    }
+    CHECK(queue_a.queued && radio_a.launch_allowed());
+    a.now += 31000;
+    CHECK(!radio_a.launch_allowed());
+    queue_a.queued.reset();
+    radio_a.launch_dropped();
+    radio_a.queue_drained();
+    b.now = a.now;  // the clocks only move forward
+    for (std::uint64_t spent = 0; spent < 150000 && !(generation(owner_a, *binding_a) > gen_a &&
+                                                      generation(*owner_b, *binding_b) > gen_b); spent += 100)
+        air.tick(100);
+    const auto gen_a1 = generation(owner_a, *binding_a), gen_b1 = generation(*owner_b, *binding_b);
+    CHECK(gen_a1 > gen_a && gen_b1 > gen_b);
+    // The send never left: after the keys renew, the phone reads it as failed.
+    CHECK(radio_a.delivery(slot_a, gen_a1, 12, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::failed);
+    air.run(3000);
+
+    f5_test::active_case = "chat radio: phone text B to A, two in a row, cursor";
+    const Packet one{'1'}, two{'2', '2'};
+    CHECK(radio_b->send(slot_b, gen_b1, 3, one.data(), one.size()) == DirectResult::ok);
+    air.run(3000);
+    CHECK(radio_b->send(slot_b, gen_b1, 4, two.data(), two.size()) == DirectResult::ok);
+    air.run(3000);
+    CHECK(radio_a.received(slot_a, gen_a1, 0, in) == DirectResult::ok && in.message_id == 1 && in.size == 1);
+    CHECK(radio_a.received(slot_a, gen_a1, in.message_id, in) == DirectResult::ok && in.message_id == 2 &&
+          in.size == 2);
+    CHECK(radio_a.received(slot_a, gen_a1, in.message_id, in) == DirectResult::busy);
+    CHECK(radio_b->delivery(slot_b, gen_b1, 4, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::delivered);
+
+    f5_test::active_case = "chat radio: B restarts; keys renewed again, new generation";
+    radio_b->close();
+    CHECK(!port_b.held && !queue_b.queued);
+    owner_b.reset();
+    radio_b = std::make_unique<DirectConversationRadio>(port_b, queue_b, random_b);
+    owner_b = std::make_unique<Owner>(catalog_b, pairing_b, *radio_b);
+    radio_b->bind(*owner_b);
+    pairing_b.bind(*radio_b);
+    Air air2{radio_a, *radio_b, queue_a, queue_b, a, b};
+    CHECK(owner_b->load() && !owner_b->traffic_grant(*binding_b));
+    for (std::uint64_t spent = 0; spent < 150000 && !(generation(owner_a, *binding_a) > gen_a1 &&
+                                                      generation(*owner_b, *binding_b)); spent += 100)
+        air2.tick(100);
+    CHECK(air2.until_ready(owner_a, *binding_a, *owner_b, *binding_b, 1000));
+    const auto gen_a2 = generation(owner_a, *binding_a), gen_b2 = generation(*owner_b, *binding_b);
+    CHECK(gen_a2 > gen_a1 && gen_b2 > gen_b1);
+    CHECK(radio_a.send(slot_a, gen_a1, 9, hello.data(), hello.size()) == DirectResult::stale);
+    CHECK(radio_a.send(slot_a, gen_a2, 9, hello.data(), hello.size()) == DirectResult::ok);
+    air2.run(3000);
+    CHECK(radio_b->received(slot_b, gen_b2, 0, in) == DirectResult::ok && in.size == hello.size());
+    CHECK(radio_a.delivery(slot_a, gen_a2, 9, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::delivered);
+
+    f5_test::active_case = "chat radio: peer gone; the send ends failed, never delivered";
+    air2.b_on = false;
+    CHECK(radio_a.send(slot_a, gen_a2, 10, hello.data(), hello.size()) == DirectResult::ok);
+    air2.run(40000);
+    // The failed lease ends the generation: the phone reads the conversation again.
+    CHECK(radio_a.delivery(slot_a, gen_a2, 10, phase) == DirectResult::stale);
+    CHECK(!owner_a.traffic_grant(*binding_a));
+    air2.b_on = true;
+
+    f5_test::active_case = "chat radio: End stops the chat, frees the identity and the lanes";
+    const auto retires = port_a.retires;
+    CHECK(owner_a.end(*binding_a) == DirectResult::ok);
+    CHECK(!radio_a.live_slot() && !port_a.held && !radio_a.identity_holder() && !queue_a.queued);
+    CHECK(port_a.retires > retires);
+    radio_a.service(true, true);
+    CHECK(!radio_a.live_slot() && !port_a.held);
+    CHECK(radio_a.send(slot_a, gen_a2, 11, hello.data(), hello.size()) == DirectResult::stale);
+}
+
 }  // namespace direct_text_test
 
 int main() {
     direct_text_test::native_scope_pairing();
     direct_text_test::exercise();
-    std::cout << "PASS 4 direct protected text groups\n";
+    direct_text_test::radio_conversation();
+    std::cout << "PASS 5 direct protected text groups\n";
     return 0;
 }

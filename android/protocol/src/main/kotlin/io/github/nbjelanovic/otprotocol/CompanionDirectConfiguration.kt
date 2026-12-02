@@ -67,12 +67,19 @@ sealed interface CompanionDirectCommand {
     }
     data class ReadBlocked(val slot: Int) : CompanionDirectCommand
     data class Send(val text: CompanionDirectText) : CompanionDirectCommand
+    /** Ask for the first received text after [after] (the last receive serial the phone has, 0 for none). */
+    data class PollReceived(val slot: Int, val generation: ULong, val after: UInt) : CompanionDirectCommand
+    /** Ask for the delivery phase of one sent message. */
+    data class PollDelivery(val slot: Int, val generation: ULong, val messageId: UInt) : CompanionDirectCommand
 }
 
 sealed interface CompanionDirectResult {
     val status: CompanionDirectStatus
 
-    /** Status-only reply to BEGIN, ACCEPT, DECLINE, FINISH, END, BLOCK, UNBLOCK, SEND, or any refusal. */
+    /**
+     * Status-only reply to BEGIN, ACCEPT, DECLINE, FINISH, END, BLOCK, UNBLOCK, SEND, or any refusal.
+     * For RECEIVED, BUSY means nothing new yet; for both polls, STALE means read the conversation again.
+     */
     data class Plain(val operation: CompanionDirectOperation, override val status: CompanionDirectStatus) :
         CompanionDirectResult
     data class Reviewed(val binding: CompanionDirectBinding) : CompanionDirectResult {
@@ -92,6 +99,7 @@ sealed interface CompanionDirectResult {
         override val status get() = CompanionDirectStatus.OK
         override fun toString() = "BlockedPeer(slot=$slot, redacted)"
     }
+    /** The text's messageId is the board's receive serial: the phone's next cursor. */
     data class Received(val text: CompanionDirectText) : CompanionDirectResult {
         override val status get() = CompanionDirectStatus.OK
     }
@@ -142,6 +150,11 @@ object CompanionDirectConfigurationCodec {
         is CompanionDirectCommand.ReadBlocked -> if (command.slot !in 0 until BLOCKED) null
             else header(HEADER + 1, CompanionDirectOperation.READ_BLOCKED).also { it[HEADER] = command.slot.toByte() }
         is CompanionDirectCommand.Send -> textRecord(CompanionDirectOperation.SEND, command.text)
+        is CompanionDirectCommand.PollReceived ->
+            poll(CompanionDirectOperation.RECEIVED, command.slot, command.generation, command.after)
+        is CompanionDirectCommand.PollDelivery ->
+            if (command.messageId == 0u) null
+            else poll(CompanionDirectOperation.DELIVERY, command.slot, command.generation, command.messageId)
     }
 
     fun decodeCommand(bytes: ByteArray): CompanionDirectCommand? {
@@ -167,7 +180,14 @@ object CompanionDirectConfigurationCodec {
             CompanionDirectOperation.READ_BLOCKED ->
                 if (bytes.size != HEADER + 1) null else CompanionDirectCommand.ReadBlocked(u8(bytes[HEADER]))
             CompanionDirectOperation.SEND -> readText(bytes)?.let { CompanionDirectCommand.Send(it) }
-            CompanionDirectOperation.RECEIVED, CompanionDirectOperation.DELIVERY -> null
+            CompanionDirectOperation.RECEIVED, CompanionDirectOperation.DELIVERY -> {
+                if (bytes.size != TEXT_HEADER || !zero(bytes, HEADER + 1, 3)) return null
+                val slot = u8(bytes[HEADER])
+                val generation = le(bytes).getLong(HEADER + 4).toULong()
+                val id = le(bytes).getInt(HEADER + 12).toUInt()
+                if (op == CompanionDirectOperation.RECEIVED) CompanionDirectCommand.PollReceived(slot, generation, id)
+                else CompanionDirectCommand.PollDelivery(slot, generation, id)
+            }
         } ?: return null
         // Canonical form only: the same bytes must come back.
         return command.takeIf { encode(it)?.contentEquals(bytes) == true }
@@ -178,9 +198,9 @@ object CompanionDirectConfigurationCodec {
         val status = CompanionDirectStatus.entries.firstOrNull { it.wire == u8(bytes[6]) } ?: return null
         val event = op == CompanionDirectOperation.RECEIVED || op == CompanionDirectOperation.DELIVERY
         if (status != CompanionDirectStatus.OK || bytes.size == HEADER) {
-            if (bytes.size != HEADER || event) return null
+            if (bytes.size != HEADER) return null
             val needsBody = op == CompanionDirectOperation.REVIEW || op == CompanionDirectOperation.READ ||
-                op == CompanionDirectOperation.READ_BLOCKED
+                op == CompanionDirectOperation.READ_BLOCKED || event
             if (status == CompanionDirectStatus.OK && needsBody) return null
             return CompanionDirectResult.Plain(op, status)
         }
@@ -228,6 +248,14 @@ object CompanionDirectConfigurationCodec {
         if (!binding.valid()) return null
         return header(HEADER + 2 * ID, op).also {
             binding.peer.copyInto(it, HEADER); binding.scope.copyInto(it, HEADER + ID)
+        }
+    }
+
+    private fun poll(op: CompanionDirectOperation, slot: Int, generation: ULong, id: UInt): ByteArray? {
+        if (slot !in 0 until CONVERSATIONS || generation == 0uL) return null
+        return header(TEXT_HEADER, op).also {
+            it[HEADER] = slot.toByte()
+            le(it).putLong(HEADER + 4, generation.toLong()).putInt(HEADER + 12, id.toInt())
         }
     }
 

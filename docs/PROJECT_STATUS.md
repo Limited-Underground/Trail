@@ -379,7 +379,7 @@ finish only for the exact peer the attempt reviewed, read and read-blocked from
 the catalog, end, block and unblock. Host-tested; Link Test boards use it since OT-0355. Still open: text and rekeys on
 the Link Test radio, the received and delivery events to the phone, the screens
 and device validation
-([progress entry](PROGRESS_LOG.md#ot-0354-board-command-owner-for-direct-conversations-f9)). Link Test boards now run a conversation's pairing by code in the board pairing runtime, in that conversation's storage scope, only on a board without a board pair (D-232); text and rekeys follow, and the bench waits for app task 6 ([progress entry](PROGRESS_LOG.md#ot-0355-direct-conversations-pairing-on-the-board-radio-f9)).
+([progress entry](PROGRESS_LOG.md#ot-0354-board-command-owner-for-direct-conversations-f9)). Link Test boards now run a conversation's pairing by code in the board pairing runtime, in that conversation's storage scope, only on a board without a board pair (D-232). Accepted conversations then renew their keys by themselves (D-059 part 2) and carry one-frame text with delivery state, one conversation on the radio at a time; the phone polls new texts and delivery (OTDC 12 and 13). The bench waits for app task 6 ([pairing](PROGRESS_LOG.md#ot-0355-direct-conversations-pairing-on-the-board-radio-f9), [text](PROGRESS_LOG.md#ot-0357-direct-conversations-text-on-the-board-radio-f9)).
 
 ## F12 host validation
 

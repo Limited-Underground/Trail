@@ -65,6 +65,12 @@ bool text_valid(const DirectConfigurationText& t) {
            std::all_of(t.bytes.begin() + t.size, t.bytes.end(), [](std::uint8_t v) { return v == 0; });
 }
 
+// A poll names a conversation and its generation and carries no text.
+bool poll_valid(const DirectConfigurationText& t) {
+    return t.slot < kDirectConfigurationConversations && t.generation != 0 && t.size == 0 &&
+           std::all_of(t.bytes.begin(), t.bytes.end(), [](std::uint8_t v) { return v == 0; });
+}
+
 void write_text_header(std::uint8_t* out, const DirectConfigurationText& t) {
     out[0] = t.slot;
     put(out + 4, t.generation);
@@ -93,7 +99,10 @@ std::size_t command_size(const DirectConfigurationCommand& c) {
     case Op::read: return c.slot < kDirectConfigurationConversations ? kSlotBytes : 0;
     case Op::read_blocked: return c.slot < kDirectConfigurationBlocked ? kSlotBytes : 0;
     case Op::send: return text_valid(c.text) ? kTextHeaderBytes + c.text.size : 0;
-    case Op::received: case Op::delivery: return 0;
+    case Op::received:
+        return poll_valid(c.text) ? kTextHeaderBytes : 0;
+    case Op::delivery:
+        return poll_valid(c.text) && c.text.message_id != 0 ? kTextHeaderBytes : 0;
     }
     return 0;
 }
@@ -112,7 +121,7 @@ bool read_result_valid(const DirectConfigurationResult& r) {
 std::size_t result_size(const DirectConfigurationResult& r) {
     if (static_cast<std::uint8_t>(r.status) > static_cast<std::uint8_t>(Status::unavailable)) return 0;
     if (event_op(r.operation)) {
-        if (r.status != Status::ok) return 0;
+        if (r.status != Status::ok) return kHeader;
         if (r.operation == Op::received) return text_valid(r.text) ? kTextHeaderBytes + r.text.size : 0;
         const auto phase = static_cast<std::uint8_t>(r.phase);
         return r.text.slot < kDirectConfigurationConversations && r.text.generation != 0 &&
@@ -155,6 +164,7 @@ ConfigurationEncodeResult encode_direct_configuration_command(const DirectConfig
         write_text_header(body, c.text);
         std::copy_n(c.text.bytes.begin(), c.text.size, body + 16);
         break;
+    case Op::received: case Op::delivery: write_text_header(body, c.text); break;
     default:
         if (binding_op(c.operation)) write_binding(body, c.binding);
         break;
@@ -186,6 +196,10 @@ ConfigurationDecodeResult<DirectConfigurationCommand> decode_direct_configuratio
         if (size <= kTextHeaderBytes || size > kTextHeaderBytes + kDirectConfigurationMaxTextBytes ||
             !zero(body + 1, 3)) return {ConfigurationCodecError::malformed, {}};
         c.text = read_text(body, body_size - 16);
+        break;
+    case Op::received: case Op::delivery:
+        if (size != kTextHeaderBytes || !zero(body + 1, 3)) return {ConfigurationCodecError::malformed, {}};
+        c.text = read_text(body, 0);
         break;
     default:
         if (binding_op(c.operation)) {

@@ -80,9 +80,19 @@ struct GroupMessagesLaunchRuntime {
 };
 GroupMessagesLaunchRuntime g_group_messages;
 unsigned g_region_id=1;
+// F9 direct chats: a queued chat frame launches only while its exact copy is current.
+struct DirectLaunchRuntime {
+    bool queued{};
+    bool current{};
+    unsigned queries{};
+    bool frame_queued() const { return queued; }
+    bool launch_allowed() { ++queries; return current; }
+};
+DirectLaunchRuntime g_direct;
 namespace opentrail::target::heltec_v4_bench {
 struct TestRegion { unsigned selection_id; };
 TestRegion companion_configuration_region() { return {g_region_id}; }
+DirectLaunchRuntime& direct_radio() { return g_direct; }
 }
 // Generated verbatim from app_main.cpp by the Python runner, not a test copy.
 #include "app_pairing_permission.inc"
@@ -265,6 +275,30 @@ void join_launch_cases() {
         radio.stop();
         g_group_messages.queued = false;
         g_board_messaging = {};
+    }
+    // F9 direct chat frame: region grant first, then the chat's own current-copy check.
+    for (unsigned region : {1U, 2U}) {
+        for (const bool current : {true, false}) {
+            ++groups;
+            mock::reset();
+            Random random;
+            HeltecV4Lora radio{random};
+            g_region_id = region;
+            g_pairing_frame_queued = false;
+            g_direct = {true, current, 0};
+            g_board_messaging = {true, 0, 0, false};
+            const std::array<std::uint8_t, 4> frame{'O', 'T', 1, 1};
+            radio.set_transmit_permission(&lora_transmit_permitted, nullptr);
+            CHECK(radio.start());
+            CHECK(radio.send({frame.data(), frame.size()}, 100).accepted());
+            radio.launch_queued(100);
+            CHECK((mock::count("start_tx") != 0) == (region == 1 && current));
+            CHECK((g_direct.queries != 0) == (region == 1));
+            CHECK(g_board_messaging.queries == 0);
+            radio.stop();
+            g_direct = {};
+            g_board_messaging = {};
+        }
     }
 }
 int main(int argc, char**) {

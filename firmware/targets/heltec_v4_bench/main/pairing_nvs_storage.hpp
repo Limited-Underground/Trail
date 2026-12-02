@@ -143,6 +143,9 @@ public:
     };
     // Seed recovery cannot rewind an allocation whose lane records exist.
     bool f5_packet_footprint_absent();
+    // F9: the same rule for one owner (a direct conversation scope). True only
+    // when no packet record of any state names this owner. Read only.
+    bool packet_owner_absent(const PacketOwner&);
     persistence::PersistentStorage* archive_storage(std::uint64_t generation) override {
         if (!ready() || generation == 0 || generation > kCapacity) return nullptr;
         auto& view = archive_views_[static_cast<std::size_t>(generation - 1)];

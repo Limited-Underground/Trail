@@ -7,6 +7,7 @@
 #include "opentrail/companion_group_owner.hpp"
 #if OPENTRAIL_LORA_LINK_TEST
 #include "board_messaging_runtime.hpp"
+#include "board_direct_runtime.hpp"
 #include "board_pairing_runtime.hpp"
 #include "opentrail/companion_location_owner.hpp"
 #endif
@@ -117,6 +118,8 @@ private:
         if (inputs.pairing && inputs.pairing->owns_enrollment_identity()) return false;
         if (inputs.messaging && inputs.messaging->owns_enrollment_identity())
             return inputs.messaging->sign_invite_descriptor(descriptor, signature);
+        // F9: a live direct chat holds it; sign with that live copy (one owner).
+        if (auto* direct = ::opentrail::target::heltec_v4_bench::direct_identity_holder()) return direct->sign_invite_descriptor(descriptor, signature);
 #else
         (void)context;
 #endif
@@ -130,6 +133,8 @@ private:
         if (inputs.pairing && inputs.pairing->owns_enrollment_identity()) return false;
         if (inputs.messaging && inputs.messaging->owns_enrollment_identity())
             return inputs.messaging->sign_successor_group_roster(previous, next, signature);
+        // F9: a live direct chat holds it; sign with that live copy (one owner).
+        if (auto* direct = ::opentrail::target::heltec_v4_bench::direct_identity_holder()) return direct->sign_successor_group_roster(previous, next, signature);
 #else
         (void)context;
 #endif
@@ -142,6 +147,8 @@ private:
         if (inputs.pairing && inputs.pairing->owns_enrollment_identity()) return false;
         if (inputs.messaging && inputs.messaging->owns_enrollment_identity())
             return inputs.messaging->read_group_roster_key(key);
+        // F9: a live direct chat holds it; sign with that live copy (one owner).
+        if (auto* direct = ::opentrail::target::heltec_v4_bench::direct_identity_holder()) return direct->read_group_roster_key(key);
 #else
         (void)context;
 #endif
@@ -155,6 +162,8 @@ private:
         if (inputs.pairing && inputs.pairing->owns_enrollment_identity()) return false;
         if (inputs.messaging && inputs.messaging->owns_enrollment_identity())
             return inputs.messaging->sign_initial_group_roster(roster, signature);
+        // F9: a live direct chat holds it; sign with that live copy (one owner).
+        if (auto* direct = ::opentrail::target::heltec_v4_bench::direct_identity_holder()) return direct->sign_initial_group_roster(roster, signature);
 #else
         (void)context;
 #endif

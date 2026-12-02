@@ -284,6 +284,9 @@ internal static class DirectRecordCodec
                 WriteTextHeader(body, c.Slot, c.Generation, c.MessageId);
                 c.Text!.CopyTo(body[16..]);
                 break;
+            case DirectOp.Received or DirectOp.Delivery:
+                WriteTextHeader(body, c.Slot, c.Generation, c.MessageId);
+                break;
             case DirectOp.Accept or DirectOp.Finish or DirectOp.End or DirectOp.Block:
                 c.Peer!.CopyTo(body);
                 c.Scope!.CopyTo(body[Id..]);
@@ -316,6 +319,12 @@ internal static class DirectRecordCodec
                 if (b.Length <= TextHeader || b.Length > TextHeader + TextBytes || !Zero(body.Slice(1, 3))) return null;
                 c = new(op, Slot: body[0], Generation: BinaryPrimitives.ReadUInt64LittleEndian(body[4..]),
                     MessageId: BinaryPrimitives.ReadUInt32LittleEndian(body[12..]), Text: body[16..].ToArray());
+                break;
+            case DirectOp.Received or DirectOp.Delivery:
+                // F9: the phone's polls (cursor or sent message id), no text.
+                if (b.Length != TextHeader || !Zero(body.Slice(1, 3))) return null;
+                c = new(op, Slot: body[0], Generation: BinaryPrimitives.ReadUInt64LittleEndian(body[4..]),
+                    MessageId: BinaryPrimitives.ReadUInt32LittleEndian(body[12..]));
                 break;
             case DirectOp.Accept or DirectOp.Finish or DirectOp.End or DirectOp.Block:
                 if (b.Length != BindingBytes) return null;
@@ -425,6 +434,8 @@ internal static class DirectRecordCodec
         DirectOp.Read => c.Slot < Conversations ? SlotBytes : 0,
         DirectOp.ReadBlocked => c.Slot < BlockedSlots ? SlotBytes : 0,
         DirectOp.Send => TextValid(c.Slot, c.Generation, c.Text) ? TextHeader + c.Text!.Length : 0,
+        DirectOp.Received => PollValid(c) ? TextHeader : 0,
+        DirectOp.Delivery => PollValid(c) && c.MessageId != 0 ? TextHeader : 0,
         _ => 0,
     };
 
@@ -433,7 +444,8 @@ internal static class DirectRecordCodec
         if ((byte)r.Status > (byte)DirectStatus.Unavailable || !Enum.IsDefined(r.Op)) return 0;
         if (r.Op is DirectOp.Received or DirectOp.Delivery)
         {
-            if (r.Status != DirectStatus.Ok) return 0;
+            // A poll answer without a body: busy (nothing new), stale, refused...
+            if (r.Status != DirectStatus.Ok) return Header;
             if (r.Op == DirectOp.Received) return TextValid(r.Slot, r.Generation, r.Text) ? TextHeader + r.Text!.Length : 0;
             return r.Slot < Conversations && r.Generation != 0 && (r.Text?.Length ?? 0) == 0 &&
                 (byte)r.Phase is >= 1 and <= 4 ? TextHeader : 0;
@@ -460,6 +472,9 @@ internal static class DirectRecordCodec
             _ => false,
         };
     }
+
+    private static bool PollValid(DirectCommand c) =>
+        c.Slot < Conversations && c.Generation != 0 && (c.Text?.Length ?? 0) == 0;
 
     private static bool TextValid(byte slot, ulong generation, byte[]? text) =>
         slot < Conversations && generation != 0 && text is { Length: >= 1 and <= TextBytes };

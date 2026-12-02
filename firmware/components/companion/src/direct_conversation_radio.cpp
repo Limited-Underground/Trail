@@ -1,0 +1,545 @@
+#include "opentrail/direct_conversation_radio.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <limits>
+
+#include "opentrail/enrollment_candidate_session.hpp"
+#include "opentrail/enrollment_identity_store.hpp"
+
+namespace opentrail::companion {
+namespace {
+
+constexpr auto kPurpose = security_evaluation::EnrollmentCandidateSession::kDirectPairingGroup;
+// Rekey frame pacing, as the retained-pair messaging owner (I-140): a START is
+// offered twice 1 s apart, then every 4-5 s while the attempt keeps it
+// eligible; later handshake frames twice. The rekey answers repeats once.
+constexpr unsigned kQuickOffers = 2, kMaxStartOffers = 12;
+constexpr std::uint64_t kRetryMs = 1000, kReofferMs = 4000, kReofferSpreadMs = 1000;
+
+bool same(const security_evaluation::F5RekeySession::Frame& a,
+          const security_evaluation::F5RekeySession::Frame& b) {
+    return a.size && a.size == b.size && std::memcmp(a.bytes.data(), b.bytes.data(), a.size) == 0;
+}
+
+std::uint64_t big_endian(const std::uint8_t* bytes, unsigned size) {
+    std::uint64_t value = 0;
+    for (unsigned i = 0; i < size; ++i) value = (value << 8) | bytes[i];
+    return value;
+}
+
+bool rekey_frame(const std::uint8_t* frame, std::size_t size) {
+    return frame != nullptr && size >= 8 && std::memcmp(frame, "OTF5", 4) == 0;
+}
+
+// Offers (kinds 1 and 2) name the conversation purpose and the rekey scope.
+bool offer_frame(const std::uint8_t* frame, std::size_t size) {
+    return rekey_frame(frame, size) && size >= 60 && (frame[5] == 1 || frame[5] == 2);
+}
+
+bool packet_frame(const std::uint8_t* frame, std::size_t size) {
+    return frame != nullptr && size >= 4 && frame[0] == 'O' && frame[1] == 'T' && frame[2] == 1;
+}
+
+}  // namespace
+
+std::uint64_t DirectConversationRadio::clock(void* context) {
+    return static_cast<DirectConversationRadio*>(context)->port_.now_ms();
+}
+
+bool DirectConversationRadio::read_trust(void* context, security_evaluation::InvitationKey& scope) {
+    auto& self = *static_cast<DirectConversationRadio*>(context);
+    return self.trust_ && self.trust_->read(scope);
+}
+
+bool DirectConversationRadio::seed_allowed(void* context) {
+    auto& self = *static_cast<DirectConversationRadio*>(context);
+    return self.live_ && self.port_.lanes_absent(self.live_->binding.scope);
+}
+
+bool DirectConversationRadio::trust_guard(void* context) {
+    auto& self = *static_cast<DirectConversationRadio*>(context);
+    return self.trust_ && self.trust_->available();
+}
+
+// ---- packet lanes (consent owner and text session) ----
+
+bool DirectConversationRadio::claim(const DirectIdentity& scope, std::uint64_t generation) {
+    if (!live_ || live_->binding.scope != scope || claim_) return false;
+    if (!port_.claim_lanes(scope, generation)) return false;
+    claim_ = Claim{scope, generation};
+    return true;
+}
+
+bool DirectConversationRadio::quiesce_and_retire(const DirectIdentity& scope, std::uint64_t generation) {
+    if (claim_ && claim_->scope == scope && claim_->generation == generation) {
+        // Stop the borrower and its queued copy before the lanes go.
+        drop_text();
+        claim_.reset();
+    }
+    return port_.retire_lanes(scope, generation);
+}
+
+DirectTextStoragePort::Lanes DirectConversationRadio::packet_lanes(std::size_t slot, const DirectIdentity& scope,
+                                                                   std::uint64_t generation) {
+    if (!live_ || live_->slot != slot || !claim_ || claim_->scope != scope || claim_->generation != generation)
+        return {};
+    return port_.lanes(scope, generation);
+}
+
+std::uint64_t DirectConversationRadio::ready_session(const DirectBinding& binding) {
+    if (!live_ || !rekey_ || !(live_->binding == binding) ||
+        !rekey_->ready_for_scope(binding.peer, binding.scope, kPurpose)) return 0;
+    return rekey_->active_generation();
+}
+
+// ---- the live conversation ----
+
+bool DirectConversationRadio::open(std::size_t slot, const DirectBinding& binding) {
+    DirectScopeStores stores{};
+    if (!port_.scope_stores(slot, stores) || !stores.journal || !stores.binding || !stores.completion ||
+        !stores.membership || !stores.evidence || !stores.state || !stores.state_tail) return false;
+    auto* identity = port_.acquire_identity();
+    if (identity == nullptr) return false;
+    identity_held_ = true;
+    live_ = Live{slot, binding};
+    // Bind the completion's local role to the actual board identity. The probe
+    // never provisions or signs and retires its private seed copy.
+    security_evaluation::InvitationKey local{};
+    {
+        security_evaluation::EnrollmentIdentityStore probe(*identity, random_);
+        if (probe.load_existing() != security_evaluation::EnrollmentIdentityStore::LoadResult::ready ||
+            !probe.public_key(local)) local.fill(0);
+        probe.retire();
+    }
+    trust_.emplace(*stores.journal, *stores.evidence, *stores.binding, *stores.completion, local);
+    // The scope's verified D-112 transaction must be exactly this conversation.
+    security_evaluation::InvitationKey trusted{};
+    if (!trust_->read(trusted) || trusted != binding.scope) {
+        close_live();
+        return false;
+    }
+    rekey_.emplace(Rekey::Stores{*identity, *stores.journal, *stores.membership, *stores.evidence,
+                                 *stores.binding, *stores.state, *stores.state_tail},
+                   random_, kPurpose, &clock, this, Rekey::Trust{&read_trust, this, &seed_allowed, &trust_guard});
+    if (!rekey_->initialize()) {
+        close_live();
+        return false;
+    }
+    pending_ = {};
+    accepted_offers_ = 0;
+    attempts_ = 0;
+    next_offer_ms_ = 0;
+    next_start_ms_ = 0;
+    return true;
+}
+
+void DirectConversationRadio::drop_text() {
+    if (queued_ == Queued::text) {
+        port_.discard_queued();
+        queued_ = Queued::none;
+    }
+    if (text_) {
+        text_.reset();
+        fail_queued_sends();
+    }
+    text_generation_ = 0;
+}
+
+void DirectConversationRadio::close_live() {
+    drop_text();
+    if (queued_ != Queued::none) {
+        port_.discard_queued();
+        queued_ = Queued::none;
+    }
+    pending_ = {};
+    queued_copy_ = {};
+    if (rekey_) {
+        rekey_->close();
+        rekey_.reset();
+    }
+    if (trust_) {
+        trust_->retire();
+        trust_.reset();
+    }
+    if (identity_held_) {
+        port_.release_identity();
+        identity_held_ = false;
+    }
+    // The durable claim stays with the consent owner's record; it is retired
+    // through quiesce_and_retire when this conversation activates again or ends.
+    claim_.reset();
+    live_.reset();
+}
+
+void DirectConversationRadio::rest_live(std::uint64_t now) {
+    if (live_) rest_until_[live_->slot] = now + kSlotRestMs;
+    close_live();
+}
+
+void DirectConversationRadio::release_slot(std::size_t slot) {
+    if (live_ && live_->slot == slot) close_live();
+    for (auto& in : inbox_)
+        if (in.used && in.slot == slot) in = {};
+    for (auto& out : outbox_)
+        if (out.used && out.slot == slot) out = {};
+}
+
+void DirectConversationRadio::close() {
+    close_live();
+    claim_.reset();
+    allowed_ = false;
+}
+
+void DirectConversationRadio::pick(std::uint64_t now) {
+    for (std::size_t step = 0; step < DirectConversationOwner::kConversations; ++step) {
+        const auto slot = (next_pick_ + step) % DirectConversationOwner::kConversations;
+        if (now < rest_until_[slot]) continue;
+        const auto entry = owner_->entry(slot);
+        if (entry.state != DirectEntryState::accepted) continue;
+        next_pick_ = (slot + 1) % DirectConversationOwner::kConversations;
+        if (open(slot, entry.binding)) return;
+        rest_until_[slot] = now + kSlotRestMs;
+    }
+}
+
+bool DirectConversationRadio::busy() const {
+    if (rekey_ && rekey_->candidate_active()) return true;
+    return text_ && text_->send_state() == DirectTextSession::SendState::queued;
+}
+
+// A peer's START for another accepted conversation. The live one gives way only
+// when idle, at most every kSwitchMs. Only a conversation whose own verified
+// rekey scope matches the frame takes it; the rekey checks the signature.
+void DirectConversationRadio::route_start(const std::uint8_t* frame, std::uint64_t now) {
+    security_evaluation::InvitationKey wanted{};
+    std::memcpy(wanted.data(), frame + 28, wanted.size());
+    if (rekey_ && rekey_->packet_owner() == wanted) return;
+    if (live_ && busy()) return;
+    if (now < next_switch_ms_) return;
+    next_switch_ms_ = now + kSwitchMs;
+    const auto previous = live_ ? std::optional<std::size_t>{live_->slot} : std::nullopt;
+    close_live();
+    for (std::size_t slot = 0; slot < DirectConversationOwner::kConversations; ++slot) {
+        const auto entry = owner_->entry(slot);
+        if (entry.state != DirectEntryState::accepted) continue;
+        if (!open(slot, entry.binding)) continue;
+        if (rekey_->packet_owner() == wanted) return;
+        close_live();
+    }
+    // Nothing matched: carry on with the previous conversation on the next pick.
+    if (previous) next_pick_ = *previous;
+}
+
+// ---- radio ----
+
+radio::SendResult DirectConversationRadio::queue(radio::ByteView frame, std::uint64_t now, Queued kind) {
+    const auto status = radio_.status();
+    if (!may_send_ || queued_ != Queued::none || status.transmit_queue_depth != 0 ||
+        status.state == radio::RadioState::transmitting)
+        return {radio::RadioError::busy, 0};
+    if (!frame.data || !frame.size || frame.size > queued_copy_.bytes.size())
+        return {radio::RadioError::invalid_argument, 0};
+    const auto sent = radio_.send(frame, now);
+    if (sent.accepted() && sent.accepted_bytes == frame.size) {
+        queued_ = kind;
+        queued_copy_ = {};
+        queued_copy_.size = frame.size;
+        std::memcpy(queued_copy_.bytes.data(), frame.data, frame.size);
+    }
+    return sent;
+}
+
+void DirectConversationRadio::offer(const Rekey::Frame& frame) {
+    if (!frame.size || same(frame, pending_)) return;
+    if (queued_ == Queued::rekey) {
+        port_.discard_queued();
+        queued_ = Queued::none;
+    }
+    pending_ = frame;
+    accepted_offers_ = 0;
+    next_offer_ms_ = 0;
+}
+
+void DirectConversationRadio::send_offer(std::uint64_t now) {
+    if (!pending_.size || !rekey_) return;
+    const bool start = pending_.size > 5 && pending_.bytes[5] == 1;
+    const unsigned limit = start ? kMaxStartOffers : kQuickOffers;
+    if (accepted_offers_ >= limit || now < next_offer_ms_) return;
+    // Each copy leaves at least 1 s before the attempt ends.
+    const auto end = rekey_->attempt_deadline();
+    if (end < kRetryMs || now > end - kRetryMs || !rekey_->frame_eligible(pending_)) return;
+    if (!queue({pending_.bytes.data(), pending_.size}, now, Queued::rekey).accepted()) return;
+    queued_latest_ms_ = end - kRetryMs;
+    ++accepted_offers_;
+    std::uint64_t spread = kReofferSpreadMs / 2;
+    std::array<std::uint8_t, 2> bytes{};
+    const auto filled = random_.fill(bytes.data(), bytes.size());
+    if (filled.ok() && filled.bytes_written == bytes.size())
+        spread = ((std::uint64_t{bytes[0]} << 8) | bytes[1]) % (kReofferSpreadMs + 1);
+    next_offer_ms_ = now + (accepted_offers_ < kQuickOffers ? kRetryMs : kReofferMs + spread);
+}
+
+void DirectConversationRadio::launch_dropped() {
+    if (queued_ == Queued::rekey && accepted_offers_) {
+        --accepted_offers_;
+        next_offer_ms_ = 0;
+    }
+    queued_ = Queued::none;
+}
+
+bool DirectConversationRadio::launch_allowed() {
+    const auto now = port_.now_ms();
+    if (!allowed_ || !live_) return false;
+    if (queued_ == Queued::rekey)
+        return rekey_ && rekey_->frame_eligible(queued_copy_) && now <= queued_latest_ms_;
+    if (queued_ == Queued::text)
+        return text_ && text_->frame_eligible({queued_copy_.bytes.data(), queued_copy_.size}, now);
+    return false;
+}
+
+bool DirectConversationRadio::has_work() const {
+    return queued_ != Queued::none || (pending_.size && rekey_ && rekey_->candidate_active()) || busy();
+}
+
+void DirectConversationRadio::ensure_text(std::uint64_t now) {
+    const auto& binding = live_->binding;
+    auto grant = owner_->traffic_grant(binding);
+    if (!grant) {
+        // A fresh session: retire the old generation and claim the next one.
+        drop_text();
+        // Each activation writes the catalog: a failure rests the conversation.
+        if (owner_->activate(binding) != DirectResult::ok || !(grant = owner_->traffic_grant(binding))) {
+            rest_live(now);
+            return;
+        }
+    }
+    if (text_ && text_generation_ == grant->generation &&
+        text_->send_state() != DirectTextSession::SendState::closed) return;
+    drop_text();
+    text_.emplace(*owner_, binding, *rekey_, *this, air_);
+    if (now > std::numeric_limits<std::uint64_t>::max() - kTextLifetimeMs ||
+        !text_->start(now, now + kTextLifetimeMs)) {
+        text_.reset();
+        rest_live(now);
+        return;
+    }
+    text_generation_ = grant->generation;
+}
+
+void DirectConversationRadio::take_inbound(std::uint64_t now) {
+    if (!text_ || !live_) return;
+    auto free = std::find_if(inbox_.begin(), inbox_.end(), [](const Inbound& in) { return !in.used; });
+    // Full: leave the text unread, so further DATA is refused until the phone reads.
+    if (free == inbox_.end()) return;
+    const auto text = text_->take_received(now);
+    if (!text || text->size == 0 || text->size > kDirectConfigurationMaxTextBytes) return;
+    if (++serial_ == 0) serial_ = 1;
+    *free = {};
+    free->used = true;
+    free->slot = live_->slot;
+    free->binding = live_->binding;
+    free->serial = serial_;
+    free->size = static_cast<std::uint8_t>(text->size);
+    std::copy_n(text->bytes.begin(), text->size, free->bytes.begin());
+}
+
+void DirectConversationRadio::fail_queued_sends() {
+    for (auto& out : outbox_)
+        if (out.used && out.phase == DirectConfigurationDelivery::queued) out.phase = DirectConfigurationDelivery::failed;
+}
+
+void DirectConversationRadio::service(bool allowed, bool may_send) {
+    const auto now = port_.now_ms();
+    allowed_ = allowed;
+    if (!allowed || owner_ == nullptr) {
+        if (live_) close_live();
+        return;
+    }
+    if (!owner_->load()) return;
+    if (live_) {
+        const auto entry = owner_->entry(live_->slot);
+        if (entry.state != DirectEntryState::accepted || !(entry.binding == live_->binding)) close_live();
+    }
+    if (!live_) pick(now);
+    if (!live_) return;
+    may_send_ = may_send;
+
+    Rekey::Frame out{};
+    if (!rekey_->service(out) || rekey_->failed()) {
+        rest_live(now);
+        may_send_ = false;
+        return;
+    }
+    offer(out);
+    if (pending_.size && !rekey_->frame_eligible(pending_)) {
+        if (queued_ == Queued::rekey) {
+            port_.discard_queued();
+            queued_ = Queued::none;
+        }
+        pending_ = {};
+        accepted_offers_ = 0;
+    }
+
+    if (rekey_->ready()) {
+        attempts_ = 0;
+        ensure_text(now);
+        if (!live_) {
+            may_send_ = false;
+            return;
+        }
+    } else {
+        if (text_) drop_text();
+        if (rekey_->can_start() && now >= next_start_ms_) {
+            // Rotate to another accepted conversation after unanswered attempts.
+            if (attempts_ >= kAttemptsBeforeRotate) {
+                bool other = false;
+                for (std::size_t slot = 0; slot < DirectConversationOwner::kConversations; ++slot)
+                    other = other || (slot != live_->slot &&
+                                      owner_->entry(slot).state == DirectEntryState::accepted);
+                if (other) {
+                    rest_live(now);
+                    may_send_ = false;
+                    return;
+                }
+            }
+            Rekey::Frame start{};
+            if (!rekey_->start(start)) {
+                rest_live(now);
+                may_send_ = false;
+                return;
+            }
+            ++attempts_;
+            next_start_ms_ = now + kStartRetryMs;
+            offer(start);
+        }
+    }
+
+    // Rekey frames go first; text uses the same single queue slot.
+    send_offer(now);
+    if (text_) {
+        take_inbound(now);
+        text_->service(now);
+        if (text_->send_state() == DirectTextSession::SendState::closed) {
+            // A terminal delivery failure retired the lease: renew the keys soon.
+            drop_text();
+            next_start_ms_ = std::min(next_start_ms_, now + 2 * kRetryMs);
+        }
+    }
+    may_send_ = false;
+}
+
+bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t size) {
+    if (!allowed_ || owner_ == nullptr || frame == nullptr || size == 0 || size > Rekey::Frame{}.bytes.size())
+        return false;
+    const auto now = port_.now_ms();
+    if (rekey_frame(frame, size)) {
+        if (offer_frame(frame, size) && big_endian(frame + 8, 8) != kPurpose) return false;
+        if (offer_frame(frame, size) && frame[5] == 1) route_start(frame, now);
+        if (!rekey_) return offer_frame(frame, size);
+        Rekey::Frame input{}, response{};
+        input.size = size;
+        std::memcpy(input.bytes.data(), frame, size);
+        const bool accepted = rekey_->receive(input, response);
+        if (rekey_->failed()) {
+            rest_live(now);
+            return true;
+        }
+        if (accepted) offer(response);
+        return accepted || offer_frame(frame, size);
+    }
+    if (!packet_frame(frame, size) || !text_) return false;
+    const auto ingress = text_->receive({frame, size}, now);
+    switch (ingress) {
+    case DirectTextSession::Ingress::delivered:
+        take_inbound(now);
+        return true;
+    case DirectTextSession::Ingress::acknowledged:
+        for (auto& out : outbox_)
+            if (out.used && out.phase == DirectConfigurationDelivery::queued && live_ && out.slot == live_->slot)
+                out.phase = DirectConfigurationDelivery::delivered;
+        return true;
+    case DirectTextSession::Ingress::duplicate:
+        return true;
+    case DirectTextSession::Ingress::refused:
+        if (text_->send_state() == DirectTextSession::SendState::closed) drop_text();
+        return false;
+    }
+    return false;
+}
+
+// ---- the phone ----
+
+bool DirectConversationRadio::current(std::size_t slot, std::uint64_t generation, DirectBinding& binding) const {
+    if (owner_ == nullptr || !owner_->healthy() || slot >= DirectConversationOwner::kConversations) return false;
+    const auto entry = owner_->entry(slot);
+    if (entry.state != DirectEntryState::accepted) return false;
+    const auto grant = owner_->traffic_grant(entry.binding);
+    if (!grant || grant->generation != generation) return false;
+    binding = entry.binding;
+    return true;
+}
+
+DirectResult DirectConversationRadio::send(std::size_t slot, std::uint64_t generation, std::uint32_t id,
+                                           const std::uint8_t* bytes, std::size_t size) {
+    if (owner_ == nullptr || !owner_->healthy()) return DirectResult::unavailable;
+    DirectBinding binding{};
+    if (!current(slot, generation, binding)) return DirectResult::stale;
+    if (!text_ || !live_ || live_->slot != slot || text_generation_ != generation) return DirectResult::unavailable;
+    if (id == 0 || bytes == nullptr || size == 0 || size > kDirectConfigurationMaxTextBytes)
+        return DirectResult::refused;
+    if (text_->send_state() == DirectTextSession::SendState::queued) return DirectResult::busy;
+    if (!text_->send_text(id, {bytes, size}, port_.now_ms())) {
+        if (text_->send_state() == DirectTextSession::SendState::closed) {
+            drop_text();
+            return DirectResult::unavailable;
+        }
+        return DirectResult::refused;
+    }
+    // Keep the newest kOutbox sends; the oldest finished one makes room.
+    auto slot_it = std::find_if(outbox_.begin(), outbox_.end(), [](const Outbound& o) { return !o.used; });
+    if (slot_it == outbox_.end())
+        slot_it = std::min_element(outbox_.begin(), outbox_.end(),
+                                   [](const Outbound& a, const Outbound& b) { return a.order < b.order; });
+    *slot_it = Outbound{true, slot, binding, id, DirectConfigurationDelivery::queued, ++order_};
+    return DirectResult::ok;
+}
+
+DirectResult DirectConversationRadio::received(std::size_t slot, std::uint64_t generation, std::uint32_t after,
+                                               DirectReceivedText& out) {
+    if (owner_ == nullptr || !owner_->healthy()) return DirectResult::unavailable;
+    DirectBinding binding{};
+    if (!current(slot, generation, binding)) return DirectResult::stale;
+    // The phone has everything up to its cursor: those entries are done.
+    for (auto& in : inbox_)
+        if (in.used && in.slot == slot && in.serial <= after) in = {};
+    const Inbound* next = nullptr;
+    for (const auto& in : inbox_) {
+        if (!in.used || in.slot != slot || !(in.binding == binding) || in.serial <= after) continue;
+        if (next == nullptr || in.serial < next->serial) next = &in;
+    }
+    if (next == nullptr) return DirectResult::busy;
+    out = {};
+    out.slot = static_cast<std::uint8_t>(slot);
+    out.generation = generation;
+    out.message_id = next->serial;
+    out.size = next->size;
+    std::copy_n(next->bytes.begin(), next->size, out.bytes.begin());
+    return DirectResult::ok;
+}
+
+DirectResult DirectConversationRadio::delivery(std::size_t slot, std::uint64_t generation, std::uint32_t id,
+                                               DirectConfigurationDelivery& out) {
+    if (owner_ == nullptr || !owner_->healthy()) return DirectResult::unavailable;
+    DirectBinding binding{};
+    if (!current(slot, generation, binding)) return DirectResult::stale;
+    for (const auto& sent : outbox_) {
+        if (sent.used && sent.slot == slot && sent.binding == binding && sent.id == id) {
+            out = sent.phase;
+            return DirectResult::ok;
+        }
+    }
+    return DirectResult::refused;
+}
+
+}  // namespace opentrail::companion

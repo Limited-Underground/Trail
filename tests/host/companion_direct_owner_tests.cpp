@@ -343,6 +343,91 @@ void send_waits_for_the_radio_route() {
     CHECK(f.run(send).status == Status::unavailable);
 }
 
+void send_and_polls_reach_the_radio_route() {
+    scenario = "send and polls reach the radio route";
+    // The board's radio route, as the owner sees it: it records each call and
+    // answers what the test sets.
+    struct Traffic final : DirectTrafficPort {
+        DirectResult answer{DirectResult::ok};
+        std::size_t slot{99};
+        std::uint64_t generation{};
+        std::uint32_t id{};
+        std::size_t size{};
+        DirectResult send(std::size_t s, std::uint64_t g, std::uint32_t i, const std::uint8_t*,
+                          std::size_t n) override {
+            slot = s; generation = g; id = i; size = n;
+            return answer;
+        }
+        DirectResult received(std::size_t s, std::uint64_t g, std::uint32_t after,
+                              DirectReceivedText& out) override {
+            slot = s; generation = g; id = after;
+            if (answer != DirectResult::ok) return answer;
+            out = {};
+            out.slot = static_cast<std::uint8_t>(s);
+            out.generation = g;
+            out.message_id = after + 1;
+            out.size = 1;
+            out.bytes[0] = 'x';
+            return answer;
+        }
+        DirectResult delivery(std::size_t s, std::uint64_t g, std::uint32_t i,
+                              DirectConfigurationDelivery& out) override {
+            slot = s; generation = g; id = i;
+            out = DirectConfigurationDelivery::delivered;
+            return answer;
+        }
+    } traffic;
+    Fixture f;
+    ConfigurationDirectOwner routed{f.authority, f.owner, f.link, &traffic};
+    const auto run = [&](const DirectConfigurationCommand& c) {
+        ++f.authority.value.now_ms;
+        const auto result = routed.execute(f.authority.value.context, c, f.authority.value.now_ms);
+        std::array<std::uint8_t, kConfigurationPayloadBytes> bytes{};
+        CHECK(result.operation == c.operation);
+        CHECK(encode_direct_configuration_result(result, bytes.data(), bytes.size()).encoded());
+        return result;
+    };
+    DirectConfigurationCommand send{Op::send};
+    send.text.slot = 2;
+    send.text.generation = 9;
+    send.text.message_id = 5;
+    send.text.size = 2;
+    send.text.bytes[0] = 'h';
+    send.text.bytes[1] = 'i';
+    CHECK(run(send).status == Status::ok);
+    CHECK(traffic.slot == 2 && traffic.generation == 9 && traffic.id == 5 && traffic.size == 2);
+    traffic.answer = DirectResult::busy;
+    CHECK(run(send).status == Status::busy);
+
+    DirectConfigurationCommand poll{Op::received};
+    poll.text.slot = 3;
+    poll.text.generation = 7;
+    poll.text.message_id = 4;
+    CHECK(run(poll).status == Status::busy && traffic.id == 4);  // nothing new: a bare status
+    traffic.answer = DirectResult::ok;
+    const auto got = run(poll);
+    CHECK(got.status == Status::ok && got.text.slot == 3 && got.text.generation == 7 &&
+          got.text.message_id == 5 && got.text.size == 1);
+
+    DirectConfigurationCommand delivery{Op::delivery};
+    delivery.text.slot = 3;
+    delivery.text.generation = 7;
+    delivery.text.message_id = 11;
+    const auto phase = run(delivery);
+    CHECK(phase.status == Status::ok && phase.phase == DirectConfigurationDelivery::delivered &&
+          phase.text.message_id == 11 && phase.text.generation == 7);
+    traffic.answer = DirectResult::stale;
+    CHECK(run(delivery).status == Status::stale);
+    // A storage failure gates the route like every other command.
+    Fixture broken;
+    broken.storage.fail_read = true;
+    ConfigurationDirectOwner gated{broken.authority, broken.owner, broken.link, &traffic};
+    ++broken.authority.value.now_ms;
+    traffic.slot = 99;
+    CHECK(gated.execute(broken.authority.value.context, send, broken.authority.value.now_ms).status ==
+          Status::unavailable && traffic.slot == 99);
+}
+
 void catalog_survives_a_restart() {
     scenario = "catalog survives a restart";
     Fixture f;
@@ -368,6 +453,7 @@ int main() {
         block_from_invitation_then_unblock,
         end_and_block_retire_an_accepted_conversation,
         send_waits_for_the_radio_route,
+        send_and_polls_reach_the_radio_route,
         catalog_survives_a_restart,
     };
     for (const auto test : tests) test();

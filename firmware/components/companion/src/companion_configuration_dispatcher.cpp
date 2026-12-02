@@ -42,6 +42,11 @@ bool direct_result_matches(const DirectConfigurationCommand& command, const Dire
     if (result.status != DirectConfigurationStatus::ok) return true;
     if (command.operation == DirectConfigurationOperation::read ||
         command.operation == DirectConfigurationOperation::read_blocked) return result.slot == command.slot;
+    if (command.operation == DirectConfigurationOperation::received)
+        return result.text.slot == command.text.slot && result.text.generation == command.text.generation;
+    if (command.operation == DirectConfigurationOperation::delivery)
+        return result.text.slot == command.text.slot && result.text.generation == command.text.generation &&
+               result.text.message_id == command.text.message_id;
     return true;
 }
 ConfigurationDispatchResult status(ConfigurationDispatchCode code) { ConfigurationDispatchResult r{}; r.code=code; return r; }

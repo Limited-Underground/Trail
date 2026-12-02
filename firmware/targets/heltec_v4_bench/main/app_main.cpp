@@ -186,6 +186,9 @@ bool lora_transmit_permitted(void*) {
     // The queued frame is the join's own copy, or a group message frame: the
     // same region grant covers it.
     if (g_join_frame_queued || g_group_messages.frame_queued()) return true;
+    // A direct chat's frame: only while its exact copy is still current.
+    auto& direct = opentrail::target::heltec_v4_bench::direct_radio();
+    if (direct.frame_queued()) return direct.launch_allowed();
     if (g_board_messaging.owns_radio()) return g_board_messaging.queued_launch_allowed(
         static_cast<std::uint64_t>(esp_timer_get_time() / 1000));
     if (!g_pairing_frame_queued) return true;
@@ -392,6 +395,7 @@ bool run_companion_codec_self_check() {
 #if OPENTRAIL_LORA_LINK_TEST
     g_group_join.close();
     g_group_messages.close();
+    opentrail::target::heltec_v4_bench::direct_radio().close();
     g_board_messaging.close();
     g_board_pairing.close();
     g_lora.stop();
@@ -583,7 +587,8 @@ extern "C" void app_main() {
     g_lora.set_transmit_permission(&lora_transmit_permitted, nullptr);
     g_group_join.attach(&g_board_pairing, &g_board_messaging);
     // F9: a conversation's pairing runs in the board pairing runtime (D-232).
-    opentrail::target::heltec_v4_bench::attach_direct_runtime(g_board_pairing, g_board_messaging);
+    opentrail::target::heltec_v4_bench::attach_direct_runtime(g_board_pairing, g_board_messaging, g_lora,
+                                                              g_board_pairing_random);
     opentrail::target::heltec_v4_bench::register_group_message_handler(&group_message_command, nullptr);
     const bool lora_started = g_lora.start();
     if (lora_started) {
@@ -676,6 +681,7 @@ extern "C" void app_main() {
 #if OPENTRAIL_LORA_LINK_TEST
             g_group_join.close();
             g_group_messages.close();
+            opentrail::target::heltec_v4_bench::direct_radio().close();
             g_board_messaging.close();
             g_board_pairing.close();
 #endif
@@ -754,7 +760,9 @@ extern "C" void app_main() {
                              static_cast<int>(got.metadata.snr_db_quarter),
                              static_cast<unsigned long>(beaconer.heard_count()));
                 } else if (!g_group_join.on_receive(rx.data(), got.received_bytes, elapsed_ms) &&
-                           !g_group_messages.on_receive(rx.data(), got.received_bytes, elapsed_ms)) {
+                           !g_group_messages.on_receive(rx.data(), got.received_bytes, elapsed_ms) &&
+                           !opentrail::target::heltec_v4_bench::direct_radio().on_receive(
+                               rx.data(), got.received_bytes)) {
                     if (g_board_messaging.owns_radio()) {
                         g_board_messaging.on_receive(rx.data(), got.received_bytes, elapsed_ms);
                     } else {
@@ -783,10 +791,14 @@ extern "C" void app_main() {
                 g_lora.counters().tx_prelaunch_dropped != before.tx_prelaunch_dropped;
             if (join_dropped) g_group_join.unsent();
             else if (g_join_frame_queued && g_lora.status().transmit_queue_depth == 0) g_group_join.launched();
+            auto& direct = opentrail::target::heltec_v4_bench::direct_radio();
+            if (direct.frame_queued() && g_lora.counters().tx_prelaunch_dropped != before.tx_prelaunch_dropped)
+                direct.launch_dropped();
             if (g_lora.status().transmit_queue_depth == 0) {
                 g_pairing_frame_queued = false;
                 g_join_frame_queued = false;
                 g_group_messages.queue_drained();
+                direct.queue_drained();
             }
             if (pairing_size != 0) {
                 // A drop changes the send count. Recompute any offer on the
@@ -823,9 +835,25 @@ extern "C" void app_main() {
                 g_lora.status().transmit_queue_depth == 0 &&
                 g_lora.status().state != opentrail::radio::RadioState::transmitting;
             g_group_messages.service(elapsed_ms, group_may_send);
+            // F9 direct chats (D-232): only on a board with no board pair and
+            // no pairing attempt; frames as F8, after group messages.
+            {
+                using Messaging = opentrail::target::heltec_v4_bench::BoardMessagingRuntime;
+                using Pairing = opentrail::target::heltec_v4_bench::BoardPairingRuntime;
+                const auto pairing_phase = g_board_pairing.phase();
+                const bool chats_allowed = g_lora.running() &&
+                    g_board_messaging.phase() == Messaging::Phase::absent && !g_board_pairing.active() &&
+                    pairing_phase != Pairing::Phase::running && pairing_phase != Pairing::Phase::paired &&
+                    pairing_phase != Pairing::Phase::closed;
+                const bool direct_may_send = chats_allowed && pairing_size == 0 && tx_allowed &&
+                    !g_pairing_frame_queued && !g_group_join.active() && !g_join_frame_queued &&
+                    !g_group_messages.frame_queued() && g_lora.status().transmit_queue_depth == 0 &&
+                    g_lora.status().state != opentrail::radio::RadioState::transmitting;
+                direct.service(chats_allowed, direct_may_send);
+            }
             if (pairing_size == 0 && tx_allowed && !g_board_pairing.active() && !g_board_messaging.owns_radio() &&
                 !g_group_join.active() && !g_join_frame_queued && !g_group_messages.frame_queued() &&
-                !g_group_messages.has_work()) {
+                !g_group_messages.has_work() && !direct.frame_queued() && !direct.has_work()) {
                 link_test::Beacon outgoing{};
                 if (beaconer.due(elapsed_ms, outgoing)) {
                     const auto frame = link_test::encode(outgoing);
@@ -840,6 +868,7 @@ extern "C" void app_main() {
         } else if (!lora_fault_logged) {
             g_group_join.close();
             g_group_messages.close();
+            opentrail::target::heltec_v4_bench::direct_radio().close();
             g_board_messaging.close();
             g_board_pairing.radio_lost();
             ESP_LOGE(kLogTag, "lora_link stopped state=%u error=%u",

@@ -133,12 +133,41 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
         result.binding.peer = owner_.blocked_peer(command.slot);
         return result;
     case Op::send:
-        // Needs the board radio route for this conversation (F9, next step).
-        result.status = Status::unavailable;
+        if (traffic_ == nullptr) {
+            result.status = Status::unavailable;
+            return result;
+        }
+        result.status = status(traffic_->send(command.text.slot, command.text.generation,
+                                              command.text.message_id, command.text.bytes.data(),
+                                              command.text.size));
         return result;
-    case Op::received:
-    case Op::delivery:
-        return result;  // board-to-app events, never commands
+    case Op::received: {
+        if (traffic_ == nullptr) {
+            result.status = Status::unavailable;
+            return result;
+        }
+        DirectReceivedText text{};
+        result.status = status(traffic_->received(command.text.slot, command.text.generation,
+                                                  command.text.message_id, text));
+        if (result.status == Status::ok) result.text = text;
+        return result;
+    }
+    case Op::delivery: {
+        if (traffic_ == nullptr) {
+            result.status = Status::unavailable;
+            return result;
+        }
+        DirectConfigurationDelivery phase{};
+        result.status = status(traffic_->delivery(command.text.slot, command.text.generation,
+                                                  command.text.message_id, phase));
+        if (result.status == Status::ok) {
+            result.text.slot = command.text.slot;
+            result.text.generation = command.text.generation;
+            result.text.message_id = command.text.message_id;
+            result.phase = phase;
+        }
+        return result;
+    }
     }
     return result;
 }

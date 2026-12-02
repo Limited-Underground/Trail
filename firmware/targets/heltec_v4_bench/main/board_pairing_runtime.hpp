@@ -45,6 +45,9 @@ public:
     // still the consent owner's pending request on the live link.
     virtual companion::DeviceNameAuthority authority(const companion::SelectedEnrollmentRequest&) = 0;
     virtual DirectNvsStorage::Scope* scope(std::size_t slot) = 0;
+    // A live direct chat stops and gives back the radio and the board identity
+    // before any pairing attempt takes them.
+    virtual void release_radio() = 0;
 };
 
 class BoardPairingRuntime final : private companion::DeviceNameAuthoritySource {
@@ -98,6 +101,9 @@ public:
         return direct_ && (phase_ == Phase::running || lingering_) ? std::optional<std::size_t>{direct_slot_}
                                                                    : std::nullopt;
     }
+    // The pairing storage mount, shared with the direct chats' packet lanes.
+    // Mounted on first use, once per boot; null when not available.
+    PairingNvsStorage* shared_storage();
     std::optional<DirectEvidence> direct_reviewed(const companion::SelectedEnrollmentRequest&) const;
     bool commit_direct_vote(const companion::SelectedEnrollmentRequest&, const DirectEvidence&);
     bool direct_peer_committed(const companion::SelectedEnrollmentRequest&, const DirectEvidence&) const;
@@ -113,6 +119,7 @@ private:
     companion::DeviceNameAuthority current() noexcept override;
     bool start(const companion::SelectedEnrollmentRequest& phone, std::uint64_t now_ms);
     bool start_direct(const companion::SelectedEnrollmentRequest& phone, std::size_t slot, std::uint64_t now_ms);
+    bool mount_storage();
     bool same_direct(const companion::SelectedEnrollmentRequest& r) const { return direct_ && same_phone_request(r); }
     void end(Phase result);
     void publish_result(companion::CompanionPairingState, companion::CompanionPairingReason);
