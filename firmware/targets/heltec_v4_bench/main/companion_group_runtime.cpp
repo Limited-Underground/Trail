@@ -1,6 +1,8 @@
 #include "companion_group_runtime.hpp"
 
+#include <algorithm>
 #include <optional>
+#include <string_view>
 
 #include "heltec_enrollment_identity_owner.hpp"
 #include "heltec_group_roster_identity.hpp"
@@ -11,6 +13,7 @@
 #include "board_pairing_runtime.hpp"
 #include "opentrail/companion_location_owner.hpp"
 #endif
+#include "companion_public_profile_storage.hpp"
 #include "opentrail/group_qr_pair_keys.hpp"
 #include "pairing_nvs_storage.hpp"
 
@@ -52,15 +55,14 @@ public:
                                                            const identity::roster::Roster& next) noexcept override {
 #if OPENTRAIL_LORA_LINK_TEST
         if (inputs_.pairing && inputs_.pairing->owns_enrollment_identity()) return nullptr;
+#else
+        // A new member's roster N+1 comes only from the QR radio join (Link
+        // Test, D-170 b). Ending a group (I-158) is a local signature.
+        if (!identity::roster::ended(next)) return nullptr;
+#endif
         auto& signer = successor_signer_.emplace(
             HeltecSuccessorSigner::Source{&inputs_, read_key, sign_successor}, previous, next);
         return signer.ready() ? &signer : nullptr;
-#else
-        // Roster N+1 comes only from the QR radio join (Link Test, D-170 b).
-        (void)previous;
-        (void)next;
-        return nullptr;
-#endif
     }
 
     companion::GroupJoinProgress join_progress() noexcept override { return g_join_progress; }
@@ -72,6 +74,11 @@ public:
     }
 
     bool local_key(identity::roster::PublicKey& out) noexcept { return read_key(&inputs_, out); }
+
+    bool local_alias(std::array<char, identity::roster::kMaximumAliasBytes>& out,
+                     std::size_t& size) noexcept override {
+        return board_public_alias(out, size);
+    }
 
     bool wipe_group_pair_keys(std::uint64_t group) noexcept override {
         auto* keys = pair_keys();
@@ -241,5 +248,18 @@ companion::ConfigurationLocationBackend& companion_location_backend(
     return owner;
 }
 #endif
+
+bool board_public_alias(std::array<char, identity::roster::kMaximumAliasBytes>& out, std::size_t& size) {
+    size = 0;
+    const auto loaded = targets::heltec_v4_bench::companion_public_profile_storage().load();
+    if (loaded.status != companion::PublicProfileLoadStatus::present || loaded.value.name_bytes == 0 ||
+        loaded.value.name_bytes > loaded.value.name.size()) return false;
+    const std::string_view name{reinterpret_cast<const char*>(loaded.value.name.data()), loaded.value.name_bytes};
+    const auto length = identity::roster::alias_prefix(name);
+    if (length == 0) return false;
+    std::copy_n(name.begin(), length, out.begin());
+    size = length;
+    return true;
+}
 
 }  // namespace opentrail::target::heltec_v4_bench

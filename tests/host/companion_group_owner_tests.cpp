@@ -175,6 +175,16 @@ public:
     unsigned message_commands{};
     GroupConfigurationResult message_result{Operation::send_group_text, Status::unavailable};
 
+    // I-158: the board's public name, as the platform cuts it for the roster.
+    bool local_alias(std::array<char, roster::kMaximumAliasBytes>& out, std::size_t& size) noexcept override {
+        const auto length = roster::alias_prefix(alias_name);
+        if (length == 0) return false;
+        std::copy_n(alias_name.begin(), length, out.begin());
+        size = length;
+        return true;
+    }
+    std::string alias_name;
+
     bool wipe_group_pair_keys(std::uint64_t group) noexcept override {
         wiped.push_back(group);
         return wipe_ok;
@@ -1296,6 +1306,150 @@ void member_message_codec_round_trips() {
           ConfigurationCodecError::none);
 }
 
+// I-158: Create keeps the group's name and the admin's public name in the signed
+// roster; the old 9-byte Create (no name) still works.
+GroupConfigurationCommand create_named(std::string_view name, std::uint8_t rule = 1) {
+    GroupConfigurationCommand command{Operation::create, rule};
+    command.label.size = static_cast<std::uint8_t>(name.size());
+    std::copy(name.begin(), name.end(), command.label.bytes.begin());
+    return command;
+}
+
+roster::Roster read_back(Fixture& f, std::uint8_t slot, const GroupConfigurationScope& scope) {
+    const auto bytes = reassemble(f, f.owner, slot, scope, ReadState::active);
+    roster::Roster decoded{};
+    CHECK(roster::decode(bytes.data(), bytes.size(), decoded) == roster::FormatError::none);
+    return decoded;
+}
+
+void create_keeps_group_name_and_public_names() {
+    Fixture f;
+    f.platform.alias_name = "Camp lead";
+    const std::string_view name{"Lake trip \xE2\x9B\xBA"};
+    const auto created = f.execute(f.owner, create_named(name));
+    CHECK(created.status == Status::ok);
+    auto decoded = read_back(f, 0, created.scope);
+    CHECK(decoded.format == roster::kFormatVersion);
+    CHECK(std::string_view(reinterpret_cast<const char*>(decoded.label.data()), decoded.label_bytes) == name);
+    CHECK(std::string(decoded.members[0].alias.data(), decoded.members[0].alias.data() + decoded.members[0].alias_bytes) ==
+          "Camp lead");
+
+    // No public name set: "Admin". No group name: none.
+    f.platform.alias_name.clear();
+    const auto plain = f.create(f.owner);
+    CHECK(plain.status == Status::ok);
+    decoded = read_back(f, 1, plain.scope);
+    CHECK(decoded.label_bytes == 0);
+    CHECK(std::string(decoded.members[0].alias.data(), decoded.members[0].alias.data() + decoded.members[0].alias_bytes) ==
+          "Admin");
+
+    // A public name longer than the roster holds is cut at a whole character.
+    f.platform.alias_name = std::string(31, 'n') + "\xC3\xAB and more";
+    const auto long_name = f.execute(f.owner, create_named("Long"));
+    CHECK(long_name.status == Status::ok);
+    decoded = read_back(f, 2, long_name.scope);
+    CHECK(decoded.members[0].alias_bytes == 31);
+
+    // A group name that is not display text is refused and writes nothing.
+    const auto commits = f.rosters.commit_attempts;
+    CHECK(f.execute(f.owner, create_named(std::string_view("a\nb"))).status == Status::refused);
+    CHECK(f.execute(f.owner, create_named("\xC3")).status == Status::refused);
+    CHECK(f.rosters.commit_attempts == commits);
+
+    // The phone command: an optional name after the rule, at most 47 bytes.
+    std::array<std::uint8_t, kConfigurationPayloadBytes> wire{};
+    const auto encoded = encode_group_configuration_command(create_named(name, 2), wire.data(), wire.size());
+    CHECK(encoded.encoded() && encoded.encoded_bytes == 8 + 2 + name.size());
+    CHECK(wire[8] == 2 && wire[9] == name.size());
+    const auto back = decode_group_configuration_command(wire.data(), encoded.encoded_bytes);
+    CHECK(back.decoded() && back.value.operation == Operation::create && back.value.location_rule == 2 &&
+          back.value.label == create_named(name, 2).label);
+    const auto old = encode_group_configuration_command({Operation::create, 1}, wire.data(), wire.size());
+    CHECK(old.encoded() && old.encoded_bytes == 9);
+    const auto old_back = decode_group_configuration_command(wire.data(), 9);
+    CHECK(old_back.decoded() && old_back.value.label == GroupConfigurationLabel{});
+    std::array<std::uint8_t, 11> zero_name{'O', 'T', 'G', 'C', 1, 2, 0, 0, 1, 0, 'x'};
+    CHECK(!decode_group_configuration_command(zero_name.data(), zero_name.size()).decoded());
+    std::array<std::uint8_t, 11> short_name{'O', 'T', 'G', 'C', 1, 2, 0, 0, 1, 2, 'x'};
+    CHECK(!decode_group_configuration_command(short_name.data(), short_name.size()).decoded());
+    auto too_long = create_named("x");
+    too_long.label.size = kConfigurationInviteLabelBytes + 1;
+    CHECK(!encode_group_configuration_command(too_long, wire.data(), wire.size()).encoded());
+}
+
+// I-158: a joiner's roster name is its own public name unless that is unusable or
+// already taken in the group; then "Member N".
+void qr_join_member_alias_prefers_public_name() {
+    roster::Roster current{};
+    CHECK(roster::create_first(7, roster::PublicKey{1}, "Camp lead", roster::LocationRule::off, current));
+    std::array<char, roster::kMaximumAliasBytes> alias{};
+    std::size_t size = 0;
+    const auto named = [&](std::string_view preferred) {
+        CHECK(ConfigurationGroupOwner::qr_join_member_alias(current, preferred, alias, size));
+        return std::string(alias.data(), size);
+    };
+    CHECK(named("Robin") == "Robin");
+    CHECK(named("") == "Member 2");
+    CHECK(named("Camp lead") == "Member 2");               // taken
+    CHECK(named(std::string_view("tab\there")) == "Member 2");  // not display text
+    CHECK(named(std::string(40, 'r')) == std::string(32, 'r'));
+}
+
+// I-158 / D-231: End Group (op 9) on the admin board signs and keeps the "group
+// ended" roster; Read Roster reports it as ended; Invite is refused; Stop trust
+// (stop resending) still works and wipes the pair keys.
+void end_group_keeps_the_ended_roster() {
+    Fixture f;
+    const auto created = f.execute(f.owner, create_named("Lake"));
+    CHECK(created.status == Status::ok);
+    GroupConfigurationCommand end{Operation::end_group, 0, created.scope};
+    // Not the admin of a group it does not hold; a wrong scope is stale.
+    GroupConfigurationCommand wrong = end;
+    wrong.scope.roster_digest[0] ^= 1;
+    CHECK(f.execute(f.owner, wrong).status == Status::stale);
+    f.platform.successors_ready = false;
+    CHECK(f.execute(f.owner, end).status == Status::unavailable);
+    f.platform.successors_ready = true;
+    const auto ended = f.execute(f.owner, end);
+    CHECK(ended.status == Status::ok);
+    CHECK(ended.scope.admin == created.scope.admin && ended.scope.group_id == created.scope.group_id &&
+          ended.scope.roster_digest != created.scope.roster_digest);
+    CHECK(roster::ended(f.platform.last_next) && f.platform.last_next.version == 2);
+    // Repeating with the ended scope, or resending the same command after a lost
+    // answer, gives the same answer; any other scope is stale.
+    const auto again = f.execute(f.owner, {Operation::end_group, 0, ended.scope});
+    CHECK(again.status == Status::ok && again.scope == ended.scope);
+    const auto resent = f.execute(f.owner, end);
+    CHECK(resent.status == Status::ok && resent.scope == ended.scope);
+    CHECK(f.execute(f.owner, wrong).status == Status::stale);
+    CHECK(f.platform.last_next.version == 2);
+    // Read Roster shows the ended roster and state.
+    const auto bytes = reassemble(f, f.owner, 0, ended.scope, ReadState::ended);
+    roster::Roster decoded{};
+    CHECK(roster::decode(bytes.data(), bytes.size(), decoded) == roster::FormatError::none);
+    CHECK(roster::ended(decoded) && decoded.label_bytes == 4);
+    // No invitations into an ended group; pair keys are kept for resending.
+    GroupConfigurationCommand invite{Operation::invite, 0, ended.scope};
+    invite.label.size = 4;
+    std::copy_n("Lake", 4, invite.label.bytes.begin());
+    CHECK(f.execute(f.owner, invite).status == Status::refused);
+    CHECK(f.platform.wiped.empty());
+    // Stop resending early: Stop trust on the ended group.
+    const auto stopped = f.execute(f.owner, {Operation::stop_trust, 0, ended.scope});
+    CHECK(stopped.status == Status::ok);
+    CHECK(f.platform.wiped.size() == 1 && f.platform.wiped[0] == ended.scope.group_id);
+    // The phone command and result codecs carry op 9 with a scope.
+    std::array<std::uint8_t, kConfigurationPayloadBytes> wire{};
+    const auto encoded = encode_group_configuration_command(end, wire.data(), wire.size());
+    CHECK(encoded.encoded() && encoded.encoded_bytes == 8 + 72 && wire[5] == 9);
+    const auto back = decode_group_configuration_command(wire.data(), encoded.encoded_bytes);
+    CHECK(back.decoded() && back.value.operation == Operation::end_group && back.value.scope == end.scope);
+    const auto result = encode_group_configuration_result(ended, wire.data(), wire.size());
+    CHECK(result.encoded() && result.encoded_bytes == 8 + 72);
+    const auto result_back = decode_group_configuration_result(wire.data(), result.encoded_bytes);
+    CHECK(result_back.decoded() && result_back.value.scope == ended.scope);
+}
+
 int main() {
     discover_and_create_confirmed_signed_roster();
     bounded_randomness_and_collision();
@@ -1321,5 +1475,8 @@ int main() {
     member_roster_from_admin();
     member_message_operations_reach_the_platform();
     member_message_codec_round_trips();
-    std::cout << "PASS: 24 concrete companion group owner cases\n";
+    create_keeps_group_name_and_public_names();
+    qr_join_member_alias_prefers_public_name();
+    end_group_keeps_the_ended_roster();
+    std::cout << "PASS: 27 concrete companion group owner cases\n";
 }

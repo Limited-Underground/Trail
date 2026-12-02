@@ -332,7 +332,9 @@ GroupPairIndexError GroupPairIndex::prune(const roster::RosterState& state) {
     if (busy_) return Error::storage_failure;
     const Busy hold(busy_);
     const bool left = state.state() == roster::State::left;
-    const bool distrusted = state.state() == roster::State::distrusted && state.has_roster();
+    // An ended group (D-231) retires every pair like a distrusted one.
+    const bool distrusted = (state.state() == roster::State::distrusted || state.state() == roster::State::ended) &&
+        state.has_roster();
     if (state.state() != roster::State::active && !left && !distrusted) return Error::roster_inactive;
     const RosterSnapshot current(state);
     const auto local_added = current.added_in(local_);

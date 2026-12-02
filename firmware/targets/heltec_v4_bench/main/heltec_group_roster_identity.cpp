@@ -11,8 +11,8 @@ namespace {
 static_assert(group_roster::kPublicKeyBytes == crypto_sign_PUBLICKEYBYTES);
 static_assert(group_roster::kSignatureBytes == crypto_sign_BYTES);
 static_assert(group_roster::kDigestBytes == crypto_hash_sha256_BYTES);
-constexpr auto kInitialBodyBytes = group_roster::kHeaderBytes +
-    group_roster::kMemberFixedBytes + group_roster::kMaximumAliasBytes;
+constexpr auto kInitialBodyBytes = group_roster::kHeaderBytes + group_roster::kExtensionBytes +
+    group_roster::kMaximumLabelBytes + group_roster::kMemberFixedBytes + group_roster::kMaximumAliasBytes;
 
 bool valid_key(const group_roster::PublicKey& key) {
     return crypto_core_ed25519_is_valid_point(key.data()) == 1;
@@ -159,12 +159,18 @@ bool sign_successor_with_enrollment_identity(const security_evaluation::Enrollme
     const HeltecGroupRosterCrypto crypto{};
     group_roster::PublicKey local{};
     if (!identity.public_key(local) || previous.member_count == 0 || previous.members[0].key != local ||
-        !group_roster::verify_signature(previous, local, crypto) || next.member_count != previous.member_count + 1 ||
-        next.version != previous.version + 1) return false;
-    const auto& added = next.members[next.member_count - 1];
+        !group_roster::verify_signature(previous, local, crypto) || next.version != previous.version + 1)
+        return false;
     group_roster::Roster expected{};
-    if (!group_roster::add_member(previous, crypto, added.key,
-            {reinterpret_cast<const char*>(added.alias.data()), added.alias_bytes}, expected)) return false;
+    if (group_roster::ended(next)) {
+        // I-158 / D-231: the "group ended" roster, nothing else changed.
+        if (!group_roster::end_group(previous, crypto, expected)) return false;
+    } else {
+        if (next.member_count != previous.member_count + 1) return false;
+        const auto& added = next.members[next.member_count - 1];
+        if (!group_roster::add_member(previous, crypto, added.key,
+                {reinterpret_cast<const char*>(added.alias.data()), added.alias_bytes}, expected)) return false;
+    }
     std::array<std::uint8_t, kRosterInputBytes> want{}, have{};
     const auto want_size = roster_signing_input(expected, want.data(), want.size());
     const auto have_size = roster_signing_input(next, have.data(), have.size());

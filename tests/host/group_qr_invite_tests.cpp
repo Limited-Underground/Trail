@@ -2,6 +2,7 @@
 #include "opentrail/group_qr_invite.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <array>
 #include <cstdint>
 #include <cstdlib>
@@ -194,6 +195,13 @@ public:
     std::array<std::uint8_t, r::kMaximumRosterBytes> signed_roster{};
     std::size_t signed_size{};
     r::DurableGroupRoster* successor_storage{};
+    // I-158: the name this board signs into its admission frame.
+    qr::MemberName name{};
+    std::size_t name_size{};
+    std::size_t local_name(qr::MemberName& out) const override {
+        out = name;
+        return name_size;
+    }
     unsigned writes{};
     std::uint64_t cutoff{};
     std::uint64_t now() const override { return tick; }
@@ -298,7 +306,7 @@ struct Pair {
         begin();
         qr::RadioFrame av{}, jv{};
         CHECK(a_session.admission(av) && j_session.admission(jv));
-        CHECK(av.size == qr::kBindingBytes && jv.size == qr::kBindingBytes);
+        CHECK(av.size == qr::kAdmissionBytes && jv.size == qr::kAdmissionBytes);
         CHECK(a_session.accept_admission(jv) && j_session.accept_admission(av));
         CHECK(a_session.enter_transcript() && j_session.enter_transcript());
     }
@@ -793,6 +801,52 @@ void frame_signing_inputs_only() {
     CHECK(!qr::frame_signing_input(nullptr, 10));
 }
 
+// I-158: each board signs its public name into its admission frame; the peer
+// reads it after verifying the frame. No name is allowed; a name that is not
+// valid display text is never signed.
+void admission_frames_carry_public_names() {
+    {
+        Pair pair;
+        const std::string_view jo{"Jo \xC3\xAB"};
+        std::copy(jo.begin(), jo.end(), pair.j.name.begin());
+        pair.j.name_size = jo.size();
+        pair.begin();
+        qr::RadioFrame av{}, jv{};
+        CHECK(pair.a_session.admission(av) && pair.j_session.admission(jv));
+        CHECK(jv.size == 137 && jv.bytes[40] == jo.size() &&
+              std::memcmp(jv.bytes.data() + 41, jo.data(), jo.size()) == 0);
+        CHECK(std::all_of(jv.bytes.begin() + 41 + jo.size(), jv.bytes.begin() + 73,
+                          [](std::uint8_t b) { return b == 0; }));
+        CHECK(av.bytes[40] == 0);  // the admin board has no name set
+        CHECK(pair.a_session.peer_name().empty());
+        // A changed name breaks the joiner's signature.
+        auto forged = jv;
+        forged.bytes[41] ^= 1;
+        CHECK(!pair.a_session.accept_admission(forged));
+        CHECK(pair.a_session.accept_admission(jv) && pair.j_session.accept_admission(av));
+        CHECK(pair.a_session.peer_name() == jo);
+        CHECK(pair.j_session.peer_name().empty());
+        CHECK(pair.a_session.enter_transcript() && pair.j_session.enter_transcript());
+    }
+    {
+        Pair pair;  // the full 32 bytes
+        const std::string_view full{"thirty-two-bytes-for-an-alias!!!"};
+        std::copy(full.begin(), full.end(), pair.j.name.begin());
+        pair.j.name_size = full.size();
+        pair.through_handshake();
+        CHECK(pair.a_session.peer_name() == full);
+    }
+    {
+        Pair pair;  // a control character is never signed
+        const std::string_view bad{"a\nb"};
+        std::copy(bad.begin(), bad.end(), pair.j.name.begin());
+        pair.j.name_size = bad.size();
+        pair.begin();
+        qr::RadioFrame jv{};
+        CHECK(!pair.j_session.admission(jv));
+    }
+}
+
 int main() {
     frame_signing_inputs_only();
     layouts();
@@ -803,9 +857,10 @@ int main() {
     roster_add_only_after_exact_commit_and_readback();
     qr_successor_through_durable_roster();
     cuts_retain_only_exact_authority();
+    admission_frames_carry_public_names();
 #ifdef OPENTRAIL_QR_REAL_CRYPTO
-    std::cout << "PASS 9 QR invitation contract groups (pinned Ed25519/SHA-256)\n";
+    std::cout << "PASS 10 QR invitation contract groups (pinned Ed25519/SHA-256)\n";
 #else
-    std::cout << "PASS 9 QR invitation contract groups (deterministic crypto seam)\n";
+    std::cout << "PASS 10 QR invitation contract groups (deterministic crypto seam)\n";
 #endif
 }

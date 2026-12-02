@@ -26,7 +26,8 @@ public:
         const identity::roster::qr::Descriptor&) noexcept { return nullptr; }
     // F8 QR join, roster N+1. A signer that signs only `next`, and only when
     // `next` is `previous` with exactly one member added by this board as
-    // admin; null when the identity is unavailable. The default has none.
+    // admin, or `previous` ended (I-158 / D-231); null when the identity is
+    // unavailable. The default has none.
     // D-179: after Stop Trust is durable, overwrite every kept pair key of that
     // group. False when that could not be confirmed. The default keeps none.
     [[nodiscard]] virtual bool wipe_group_pair_keys(std::uint64_t /*group*/) noexcept { return true; }
@@ -36,6 +37,12 @@ public:
     // Delivery, answered by the board's messenger. The default has none.
     [[nodiscard]] virtual GroupConfigurationResult group_messages(const GroupConfigurationCommand& command) noexcept {
         return {command.operation, GroupConfigurationStatus::unavailable};
+    }
+    // I-158: this board's roster alias, from its public name (cut to a whole
+    // character within the alias limit). False when no usable name is set.
+    [[nodiscard]] virtual bool local_alias(std::array<char, identity::roster::kMaximumAliasBytes>& /*out*/,
+                                           std::size_t& /*size*/) noexcept {
+        return false;
     }
     [[nodiscard]] virtual const identity::roster::RosterSigner* successor_signer(
         const identity::roster::Roster& /*previous*/, const identity::roster::Roster& /*next*/) noexcept {
@@ -105,6 +112,12 @@ public:
     [[nodiscard]] static bool qr_join_member_alias(const identity::roster::Roster&,
                                                    std::array<char, identity::roster::kMaximumAliasBytes>& out,
                                                    std::size_t& size) noexcept;
+    // I-158: the joiner's own public name when it is a usable alias that no
+    // current member uses (cut to a whole character within the limit);
+    // otherwise the default "Member N".
+    [[nodiscard]] static bool qr_join_member_alias(const identity::roster::Roster&, std::string_view preferred,
+                                                   std::array<char, identity::roster::kMaximumAliasBytes>& out,
+                                                   std::size_t& size) noexcept;
 
     // F8 member messages, app task only, outside any phone command.
     // The active signed roster this board holds for `group`, decoded, with
@@ -141,6 +154,9 @@ private:
     [[nodiscard]] GroupConfigurationResult read(const GroupConfigurationCommand&, const Slots&);
     [[nodiscard]] GroupConfigurationResult stop_trust(
         const DeviceNameContext&, std::uint64_t admitted_ms, const GroupConfigurationCommand&, const Slots&);
+    [[nodiscard]] GroupConfigurationResult end_group(
+        const DeviceNameContext&, std::uint64_t admitted_ms, const GroupConfigurationCommand&,
+        const identity::roster::RosterSigner&, const Slots&);
     [[nodiscard]] GroupConfigurationResult invite(const DeviceNameContext&, std::uint64_t admitted_ms,
         const GroupConfigurationCommand&, const identity::roster::RosterSigner&, const Slots&);
     [[nodiscard]] GroupConfigurationResult read_invite(const GroupConfigurationCommand&);
@@ -168,6 +184,9 @@ private:
     identity::roster::Roster candidate_{};
     // F8 member messages: an offered roster is checked here before any slot.
     identity::roster::RosterState trial_{};
+    // I-158: roster N+1 and its signed bytes, kept off the app task stack (I-149).
+    identity::roster::Roster successor_{};
+    std::array<std::uint8_t, identity::roster::kMaximumRosterBytes> successor_bytes_{};
     std::optional<persistence::GroupPairIndex> index_;
     std::optional<identity::roster::DurableGroupRoster> roster_;
     std::array<std::uint8_t, identity::roster::kMaximumRosterBytes> roster_bytes_{};

@@ -55,6 +55,11 @@ public:
     static constexpr std::size_t kStorageRecordBytes = 4 + 8 + 2 * kPublicKeyBytes +
         4 + 5 + 2 + kDigestBytes + kKnownDigests * (4 + kDigestBytes) +
         kResolvedConflicts * kDigestBytes + kMaximumRosterBytes + sizeof(std::uint32_t);
+    // I-158: records written before roster format 2 ("OTR1", 439-byte roster area).
+    // They are still read: expanded in memory to the current layout, and the
+    // next save writes the current record.
+    static constexpr std::size_t kLegacyStorageRecordBytes =
+        kStorageRecordBytes - kMaximumRosterBytes + kLegacyMaximumRosterBytes;
 
     DurableGroupRoster(persistence::PersistentKvBackend& backend, persistence::GroupPairIndex& index,
                        const RosterCrypto& crypto, const PublicKey& admin, std::uint64_t group,
@@ -83,6 +88,8 @@ public:
     [[nodiscard]] DurableRosterError accept_member(const PublicKey& peer);
     [[nodiscard]] DurableRosterError keep_current();
     [[nodiscard]] DurableRosterError stop_trusting();
+    // The held signed roster while active, or the "group ended" roster while
+    // ended (D-231: the admin resends it). 0 otherwise.
     [[nodiscard]] std::size_t copy_signed_roster(std::uint8_t* out, std::size_t capacity);
     [[nodiscard]] std::optional<DurablePairScope> find_pair(const Fingerprint& peer);
     // Only creates a new mapping. An existing mapping with missing pair records
@@ -104,6 +111,7 @@ private:
     };
     DurableRosterError open(bool create, const std::uint8_t* initial = nullptr, std::size_t size = 0);
     static DurableRosterError read(persistence::PersistentKvBackend& backend, const char* key, Record& record);
+    static bool expand_legacy(Record& record);
     DurableRosterError verify_current();
     DurableRosterError reconcile();
     DurableRosterError save(const char* key, const RosterState& next);

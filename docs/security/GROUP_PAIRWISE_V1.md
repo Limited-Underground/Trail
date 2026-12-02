@@ -115,10 +115,32 @@ Contents:
   which the member was added (the fingerprint is recomputed from the key, not
   carried);
 - the location rule (off / preferred / required, requirement 6);
+- the group's display name (format 2, I-158; may be empty);
 - signature by the admin's identity signing key.
 
 The **roster digest** is a hash over the complete signed roster. It, not the
 version number alone, identifies a roster.
+
+### Display name and member names (I-158)
+
+Format 2 of the signed roster (`group_roster.hpp`) adds what people see:
+
+| Field | Rule |
+|---|---|
+| Display name | 0 to 47 bytes of UTF-8 display text (no control characters). 47 bytes is the Invite label limit, so the roster's name can always be the invitation's label. The person types it at Create. |
+| Member alias | 1 to 32 bytes (was 16). The admin board uses its own public name (`ot_public_v1`), cut to a whole character; `Admin` when none is set. A joiner's alias is the public name its board signed into its QR admission frame; `Member N` when it sent none, the name is not usable, or another member already uses it. |
+| Flags | One byte, reserved, must be 0 (kept for the group-ended mark). |
+
+Body layout: magic, format `2`, group ID, roster version, previous digest,
+location rule, flags, name length, name, member count, members. Format 1
+rosters (no flags or name, aliases up to 16 bytes) still decode and keep their
+exact bytes and digest; any successor is written in format 2 with the same
+aliases. The largest roster is 584 bytes (was 439). Both the display name and
+the aliases are presentation only: identity is always the key and fingerprint.
+A changed name changes the signed bytes, so nobody but the admin can change it.
+The durable record (`ot_group_rost`, now `OTR2`, 1,123 bytes) still reads a
+record an older build wrote (`OTR1`, 978 bytes): the board's storage admits
+that size in this namespace, and the next change writes the new record.
 
 ### Admin rules
 
@@ -447,12 +469,13 @@ no relaying.
 
 ## Roster delivery
 
-**Fragmented transfer (D-060).** A 6-member roster is about 390 bytes without
-the per-member fingerprints (recomputed on receipt), so it does not fit in one
-94-byte frame. Roster transfer (type 6) is the only group frame that may be
-split: it uses the Packet-v1 fragment fields (index and count, authenticated,
-at most 16 fragments, every non-final fragment full), so a 6-member roster is
-5 fragments at the 154-byte MTU. Each fragment uses a fresh durable counter, as
+**Fragmented transfer (D-060).** A 6-member roster is at most 584 bytes
+(format 2: display name and 32-byte aliases; the per-member fingerprints are
+recomputed on receipt), so it does not fit in one 94-byte frame. Roster
+transfer (type 6) is the only group frame that may be split: it uses the
+Packet-v1 fragment fields (index and count, authenticated, at most 16
+fragments, every non-final fragment full), so a 6-member roster is at most 7
+fragments at the 154-byte MTU (5 for a format-1 roster). Each fragment uses a fresh durable counter, as
 the profile requires. The receiver reassembles with the bounded
 [protected reassembler](../protocol/PROTECTED_REASSEMBLY_V0.md): one roster in
 flight per direction per peer, a timeout that discards incomplete state, and
@@ -480,7 +503,20 @@ until each member acknowledges it. The admin's app shows progress, for example
   board deletes all its pairs in that group and refuses all later rosters from
   that admin.
 - **Admin leaving or deleting the group** sends a signed "group closed"
-  statement (type 9) to every member; members delete the group on receiving it.
+  statement to every member; members delete the group on receiving it.
+  Built as the "group ended" roster (I-158, D-231): the admin signs one last
+  roster version with the same members and flag bit 0 set, so it gets the same
+  signature, chain and conflict checks as any roster and travels as a roster
+  transfer (type 6; type 9 is not needed). Nothing can follow it. A board that
+  accepts it holds the group as **ended**: no group traffic or positions, its
+  pairs retired, later rosters refused. The admin board keeps it and resends it
+  over each member's pair whenever it hears that member, until the member
+  confirms; the app shows progress ("Ending, reached 3 of 5"), and Stop trust
+  on the ended group stops the resending and wipes the pair keys. A member
+  confirms first, then wipes its pair keys. Members do not pass it on to each
+  other (they hold no pairs with each other yet). The resend, confirmation and
+  progress come with F8's group pair channel; the board command and the stored
+  ended state are in place.
 - **Silent members.** A board stops sending positions to a member it has not
   heard from with the current roster for **10 minutes**, and resumes when it
   hears from that member with the current roster.
@@ -621,12 +657,18 @@ zero. The table lists the bytes after that header.
 | Operation | Code | Command body | Successful result body |
 |---|---:|---|---|
 | Discover | 1 | Empty | Empty |
-| Create | 2 | Location rule (0 off, 1 preferred, 2 required) | Qualified group and initial roster digest |
+| Create | 2 | Location rule (0 off, 1 preferred, 2 required), then optionally the display name: size (1 to 47) and the name | Qualified group and initial roster digest |
 | Stop Trust | 3 | Qualified group and current roster digest | Same qualified group and digest |
 | Read Roster | 4 | Slot, state, offset and continuation scope | Slot, state, offset, total, scope and roster fragment |
+| End Group | 9 | Qualified group and current roster digest (admin board only) | Same group and the ended roster's digest |
 
 A qualified result body contains the full 32-byte admin fingerprint, the nonzero
-8-byte little-endian group ID and the full 32-byte roster digest. Nonzero
+8-byte little-endian group ID and the full 32-byte roster digest. Read Roster
+states are 1 active, 2 distrusted and 3 ended (I-158). End Group refuses a group
+this board does not administer or that is not active; repeating it with the
+ended roster's scope, or with the scope it ended (a lost answer), returns the
+ended roster's scope. Ops 10 to 12 are reserved for F8
+member messages. Nonzero
 status values are 1 unavailable, 2 refused, 3 stale, 4 uncertain and 5 missing.
 They carry no body. Only Read Roster can report a missing slot. Discover returns
 success when the retained enrollment identity and both protected group stores
@@ -635,7 +677,10 @@ are available. Active board enrollment keeps its exclusive identity owner.
 Create generates the group ID from board entropy. It signs a canonical
 version-one roster for the local retained Ed25519 identity, commits the populated
 record to `ot_state` and reads back the roster and catalog before reporting
-success. The initial roster uses the alias `Admin`. Roster digests use SHA-256
+success. The initial roster carries the display name from the command (none
+for the 9-byte form) and the admin board's public name as its alias, or
+`Admin` when none is set (I-158). A name that is not display text is refused
+before anything is written. Roster digests use SHA-256
 in the existing digest domain. The signer exposes only the public identity and
 accepts only a canonical initial roster with that board as administrator.
 The roster and catalog share the existing partition mount with F5. Factory reset
@@ -709,7 +754,7 @@ invite is held as the board's pending join for 300 seconds, in memory only;
 a restart drops it and the person needs a new invite.
 
 The storage guard counts the claim record as 19 entries plus its namespace
-(modeled total 12,441 of the 16,128 limit). A write the guard refuses leaves
+(modeled total 12,788 of the 16,128 limit, with F8 member messages and the I-158 roster records). A write the guard refuses leaves
 nothing claimed.
 
 ### QR handshake binding (D-170)
@@ -755,7 +800,7 @@ One join is one ordered exchange between the joiner board and the admin board
 | 1 | Start (220 B), then Noise message 1 (88 B) | |
 | 2 | | Reply (184 B), then Noise message 2 (88 B) |
 | 3 | Noise message 3 (104 B) | |
-| 4 | Admission (104 B), after its fingerprint review | Admission, after its fingerprint review |
+| 4 | Admission (137 B), after its fingerprint review | Admission, after its fingerprint review |
 | 5 | Confirmation (104 B), after its transcript review | Confirmation, after its transcript review |
 | 6 | Prepared receipt (168 B), durable first | Prepared receipt, durable first |
 | 7 | Committed receipt (168 B), durable first | Committed receipt, durable first |
@@ -764,6 +809,13 @@ One join is one ordered exchange between the joiner board and the admin board
   travels in its own envelope (`OTGN`, 40-byte header) that names the QR
   scope. A board ignores Noise messages for any other scope or from its own
   role. Every frame fits the 236-byte radio limit.
+- **Names (I-158):** each admission frame carries its board's public name for
+  the roster: one length byte (0 to 32) and the name, zero-padded to 32 bytes.
+  It is signed with the frame (domain `Admission v2`) and both admission frames
+  are hashed into the transcript the two people confirm. The admin board uses
+  the joiner's name as its alias in roster N+1. After a restart, roster N+1
+  rebuilt from the kept receipt (I-113) uses `Member N`, because the receipt
+  does not keep the name.
 - **Order:** the joiner reads Noise message 2 only after it has verified the
   Reply. The admin answers only a Start that matches one of its live invites
   and passes the session checks; any other Start leaves it free for the right
@@ -817,7 +869,7 @@ Under D-170 (b) the join runs only in Link Test builds
 - **Storage:** `ot_group_qrr` (1,404 B, 47 entries) is part of the board
   storage inventory in every build, so an ordinary build accepts what a Link
   Test build wrote. It sits inside the D-163 receipt reserve, so the modeled
-  total stays at 12,441 of 16,128.
+  total stays at 12,441 of 16,128 (12,788 today, with F8 member messages and the I-158 roster records).
 - **Radio:** join frames are routed to the join before pairing and messaging.
   A join frame is sent only into an empty queue, never during first pairing,
   and under the same US915 transmit grant. Beacons pause during a join. A
@@ -881,7 +933,7 @@ Under D-170 (b) the join runs only in Link Test builds
     storage never erases. It reports uncertain if that cannot be confirmed.
   - Factory reset erases the whole partition.
   - The four records take 104 entries, inside the group pair reserve D-163
-    already models, so the total stays at 12,441 of 16,128.
+    already models, so the total stays at 12,441 of 16,128 (12,788 today, with F8 member messages and the I-158 roster records).
   - At-rest protection is the same as the F5 pairing keys: plain `ot_state`,
     no flash encryption.
   - Writing happens only in Link Test builds (D-170 b). Every build can wipe.
@@ -1042,7 +1094,7 @@ Operation 9 is kept for I-158.
 - `ot_group_num` (4 records, 24 entries) and `ot_group_rx` (20 records, 300
   entries) were designed in step 3a and are now counted, each with its
   namespace.
-- The modeled total rises by 327 to 12,768 of 16,128.
+- The modeled total rises by 327 to 12,768 of 16,128 (12,788 with the I-158 roster records).
 - Factory reset erases the whole partition, these namespaces included.
 
 **Host tests.**

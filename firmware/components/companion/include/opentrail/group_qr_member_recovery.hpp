@@ -46,7 +46,8 @@ public:
             d.roster_digest = kept->state.roster_digest;
             d.invite_id = kept->state.invite_id;
             d.rule = kept->state.rule;
-            std::array<std::uint8_t, identity::roster::kMaximumRosterBytes> bytes{};
+            auto& bytes = bytes_;  // I-149: off the app task stack
+            bytes = {};
             std::size_t size = 0;
             const auto status = owner_.add_qr_join_member(d, kept->state.joiner, {}, bytes.data(), bytes.size(), size);
             last_ = status;
@@ -77,6 +78,7 @@ private:
     ConfigurationGroupOwner& owner_;
     std::array<Slot, persistence::GroupQrReceipts::kSlots> slots_{};
     GroupConfigurationStatus last_{GroupConfigurationStatus::ok};
+    std::array<std::uint8_t, identity::roster::kMaximumRosterBytes> bytes_{};
 };
 
 }  // namespace opentrail::companion

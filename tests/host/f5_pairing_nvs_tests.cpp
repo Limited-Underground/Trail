@@ -879,7 +879,7 @@ void combined_partition_budget() {
  constexpr auto roster_entries=roster_keys.size()*blob_entries(RosterBytes{}.size());
  constexpr auto catalog_entries=blob_entries(CatalogBytes{}.size());
  constexpr std::size_t pairing_tuples=899;
- static_assert(roster_entries==136 && catalog_entries==48);
+ static_assert(roster_entries==156 && catalog_entries==48);  // I-158 roster format 2
  static_assert(Storage::kPairingEntries==5*pairing_tuples);
  constexpr auto expected_used_entries=4*(pairing_tuples+1)+roster_entries+catalog_entries+3;
 
@@ -1221,6 +1221,36 @@ void refuse_unknown_seal_or_legacy_extra() {
  CHECK(fake::media.size()==1 && fake::changes()==0);
 }
 
+
+// I-158: a roster record written before roster format 2 (OTR1, smaller) still
+// opens and reads, so the roster owner can expand it; the next write uses the
+// current size, and any other size is still refused.
+void legacy_roster_record_admitted() {
+ using Durable=opentrail::identity::roster::DurableGroupRoster;
+ fake::reset();
+ {
+  GroupStore roster(GroupStore::Store::roster); CHECK(roster.ready());
+  RosterBytes blob{};
+  CHECK(roster.write_blob(kPartition,kRoster,"g0",blob.data(),blob.size())==GroupError::none);
+  CHECK(roster.commit(kPartition,kRoster)==GroupError::none && fake::has_seal());
+ }
+ fake::media.at({kRoster,"g0"}).value.assign(Durable::kLegacyStorageRecordBytes,0x5a);
+ {
+  GroupStore roster(GroupStore::Store::roster); CHECK(roster.ready());
+  Storage pairing; CHECK(pairing.ready());
+  RosterBytes readback{};
+  std::size_t size=0;
+  CHECK(roster.read_blob(kPartition,kRoster,"g0",readback.data(),readback.size(),size)==GroupError::none);
+  CHECK(size==Durable::kLegacyStorageRecordBytes && readback[0]==0x5a && readback[size-1]==0x5a);
+  RosterBytes current{};
+  current.fill(0x21);
+  CHECK(roster.write_blob(kPartition,kRoster,"g0",current.data(),current.size())==GroupError::none);
+  CHECK(roster.commit(kPartition,kRoster)==GroupError::none);
+  CHECK(fake::media.at({kRoster,"g0"}).value.size()==current.size());
+ }
+ fake::media.at({kRoster,"g0"}).value.assign(Durable::kLegacyStorageRecordBytes+1,0x5a);
+ verify_inventory_refused();
+}
 
 void direct_scope_budget() {
     using Direct = target::DirectNvsStorage;
@@ -1647,6 +1677,7 @@ int main(int argc,char** argv) {
   ++groups;
  }
  refuse_unknown_seal_or_legacy_extra(); ++groups;
+ legacy_roster_record_admitted(); ++groups;
  direct_scope_budget(); ++groups;
  reject_direct_media_and_mutation_growth(); ++groups;
  // F8 member messages: the QR pair lanes, sender numbers and receive

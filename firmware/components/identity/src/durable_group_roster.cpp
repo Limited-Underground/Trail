@@ -16,7 +16,8 @@ using IndexError = persistence::GroupPairIndexError;
 constexpr auto& kPartition = persistence::kPersistentKvPartitionLabel;
 constexpr char kNamespace[] = "ot_group_rost";
 constexpr const char* kKeys[] = {"g0", "g1", "g2", "g3"};
-constexpr std::array<std::uint8_t, 4> kMagic{'O', 'T', 'R', '1'};
+constexpr std::array<std::uint8_t, 4> kMagic{'O', 'T', 'R', '2'};
+constexpr std::array<std::uint8_t, 4> kLegacyMagic{'O', 'T', 'R', '1'};
 static_assert(std::size(kKeys) == persistence::GroupPairIndex::kMaximumGroups);
 static_assert(sizeof(kNamespace) - 1 <= 15);
 
@@ -129,7 +130,7 @@ bool DurableGroupRoster::decode_record(const Record& record, RosterState& state)
     const auto conflict_digest = get_bytes<kDigestBytes>(in);
     const auto* seen = in;
     const auto* signed_roster = seen + kKnownDigests * (4 + kDigestBytes) + kResolvedConflicts * kDigestBytes;
-    if (stored < State::awaiting_roster || stored > State::distrusted ||
+    if (stored < State::awaiting_roster || stored > State::ended ||
         conflict > ConflictKind::known_version_mismatch ||
         (stored == State::conflict) != (conflict != ConflictKind::none) ||
         (stored == State::conflict) != (conflict_digest != Digest{}) ||
@@ -157,8 +158,17 @@ bool DurableGroupRoster::decode_record(const Record& record, RosterState& state)
         (!self && stored != State::left && stored != State::distrusted)) return false;
     // On reopen the trusted roster can record this board's removal. Validate it
     // with the pinned admin and the same parser before restoring the left state.
-    if (!state.initialize(admin_, group_, self ? local_ : admin_, minimum_version_) ||
-        state.offer(signed_roster, size, crypto_) != Outcome::accepted) return false;
+    // I-158 / D-231: an ended roster is held as ended, or distrusted once the
+    // board stopped trusting it (the admin stopped resending); never active. A
+    // board the ended roster no longer lists (removed in a version it missed)
+    // holds it as left.
+    if (ended(parsed) ? (stored != State::ended && stored != State::distrusted &&
+                         !(stored == State::left && !self))
+                      : stored == State::ended)
+        return false;
+    if (!state.initialize(admin_, group_, self ? local_ : admin_, minimum_version_)) return false;
+    const auto replayed = state.offer(signed_roster, size, crypto_);
+    if (replayed != Outcome::accepted && replayed != Outcome::accepted_ended) return false;
     state.own_ = local_;
     bool has_current = false;
     for (std::size_t i = 0; i < state.known_.size(); ++i) {
@@ -196,7 +206,23 @@ DurableRosterError DurableGroupRoster::read(persistence::PersistentKvBackend& ba
     if (result == KvError::not_found) return Error::missing;
     if (result == KvError::invalid_argument) return Error::invalid_record;
     if (result != KvError::none) return Error::storage_failure;
+    if (size == kLegacyStorageRecordBytes) return expand_legacy(record) ? Error::none : Error::invalid_record;
     return size == record.bytes.size() && record.intact() ? Error::none : Error::invalid_record;
+}
+
+// A format-1 record differs only in its magic and the shorter roster area: move
+// the CRC out, zero the new roster tail, then reseal as the current record.
+bool DurableGroupRoster::expand_legacy(Record& record) {
+    constexpr std::size_t kLegacyCrc = kLegacyStorageRecordBytes - sizeof(std::uint32_t);
+    auto& bytes = record.bytes;
+    const auto* crc = bytes.data() + kLegacyCrc;
+    if (!std::equal(kLegacyMagic.begin(), kLegacyMagic.end(), bytes.begin()) ||
+        get<std::uint32_t>(crc) != persistence::configuration_crc32({bytes.data(), kLegacyCrc})) return false;
+    std::fill(bytes.begin() + kLegacyCrc, bytes.end(), 0);
+    std::copy(kMagic.begin(), kMagic.end(), bytes.begin());
+    auto* out = bytes.data() + Record::kCrc;
+    put(out, persistence::configuration_crc32({bytes.data(), Record::kCrc}));
+    return record.intact();
 }
 
 DurableRosterError DurableGroupRoster::inspect_slot(persistence::PersistentKvBackend& backend,
@@ -234,7 +260,7 @@ DurableRosterError DurableGroupRoster::verify_current() {
 }
 
 DurableRosterError DurableGroupRoster::reconcile() {
-    if (state_.state() == State::active || state_.state() == State::left ||
+    if (state_.state() == State::active || state_.state() == State::left || state_.state() == State::ended ||
         (state_.state() == State::distrusted && state_.has_roster())) {
         if (index_.prune(state_) != IndexError::none) return Error::index_failure;
     } else {
@@ -340,7 +366,8 @@ DurableRosterResult DurableGroupRoster::offer(const std::uint8_t* bytes, std::si
     auto& next = workspace_.next;
     next = state_;
     const auto outcome = next.offer(bytes, size, crypto_);
-    if (outcome != Outcome::accepted && outcome != Outcome::accepted_removed_self && outcome != Outcome::conflict) {
+    if (outcome != Outcome::accepted && outcome != Outcome::accepted_removed_self &&
+        outcome != Outcome::accepted_ended && outcome != Outcome::conflict) {
         return {Error::none, outcome};
     }
     const auto* prior = member(state_.roster(), local_);
@@ -394,7 +421,7 @@ DurableRosterError DurableGroupRoster::snapshot(DurableRosterSnapshot& output, s
     const auto ready = verify_current();
     if (ready != Error::none) return ready;
     const auto trust = state_.state();
-    if ((trust != State::active && trust != State::distrusted) || !state_.has_roster()) {
+    if ((trust != State::active && trust != State::distrusted && trust != State::ended) || !state_.has_roster()) {
         return Error::refused;
     }
     const auto encoded = encode(state_.roster(), out, capacity);
@@ -427,7 +454,9 @@ std::optional<LocationRule> DurableGroupRoster::read_active_location_rule(
 std::size_t DurableGroupRoster::copy_signed_roster(std::uint8_t* out, std::size_t capacity) {
     if (busy_) return 0;
     const Busy hold(busy_);
-    if (verify_current() != Error::none || state_.state() != State::active) return 0;
+    // I-158 / D-231: an ended group's last roster stays readable for resending.
+    if (verify_current() != Error::none || (state_.state() != State::active && state_.state() != State::ended))
+        return 0;
     return encode(state_.roster(), out, capacity);
 }
 

@@ -92,6 +92,16 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
                group->qr_join_successor_readback(d, bytes, size);
     }
 
+    // I-158: this board's public name, signed into its admission frame.
+    std::size_t local_name(qr::MemberName& out) const override {
+        std::array<char, roster::kMaximumAliasBytes> alias{};
+        std::size_t size = 0;
+        if (!board_public_alias(alias, size) || size > out.size()) return 0;
+        out.fill(0);
+        std::memcpy(out.data(), alias.data(), size);
+        return size;
+    }
+
     // GroupQrJoinIdentity: Noise begins inside the identity owner's call.
     struct NoiseStart {
         security_evaluation::GroupQrNoiseBinding& binding;
@@ -151,6 +161,9 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
     std::optional<Device> device;
     mutable std::optional<security_evaluation::GroupQrJoinReviewDesk> desk;
     std::optional<companion::GroupQrMemberRecovery> recovery;
+    // Admin board, roster N+1 (add_member): static storage, not the task stack.
+    roster::Roster join_current{}, join_next{};
+    std::array<std::uint8_t, roster::kMaximumRosterBytes> join_signed{};
 };
 
 std::optional<BoardGroupJoinRuntime::Parts>& BoardGroupJoinRuntime::parts_storage() {
@@ -326,11 +339,18 @@ void BoardGroupJoinRuntime::activate_pair(Parts& parts, const std::array<std::ui
 void BoardGroupJoinRuntime::add_member(companion::ConfigurationGroupOwner& group, Parts& parts) {
     auto& conversation = *parts.conversation;
     qr::Descriptor d{};
-    roster::Roster current{}, next{};
+    // I-149: the rosters and signed bytes live in Parts, not on the app task stack.
+    auto& current = parts.join_current;
+    auto& next = parts.join_next;
+    current = {};
+    next = {};
     std::array<char, roster::kMaximumAliasBytes> alias{};
     std::size_t alias_size = 0;
+    // I-158: the joiner's own public name from its signed admission frame, or
+    // "Member N" when it sent none, it is not a usable alias, or it is taken.
     if (!qr::verify_descriptor(conversation.invite(), parts.crypto, d) || !group.qr_join_roster(d, current) ||
-        !companion::ConfigurationGroupOwner::qr_join_member_alias(current, alias, alias_size)) {
+        !companion::ConfigurationGroupOwner::qr_join_member_alias(current, conversation.peer_name(), alias,
+                                                                  alias_size)) {
         ESP_LOGW(kTag, "roster N+1: current roster unavailable");
         return;
     }
@@ -339,7 +359,8 @@ void BoardGroupJoinRuntime::add_member(companion::ConfigurationGroupOwner& group
         ESP_LOGW(kTag, "roster N+1: session refused");
         return;
     }
-    std::array<std::uint8_t, roster::kMaximumRosterBytes> signed_roster{};
+    auto& signed_roster = parts.join_signed;
+    signed_roster = {};
     std::size_t size = 0;
     const auto status = group.add_qr_join_member(d, conversation.peer(), name, signed_roster.data(),
                                                  signed_roster.size(), size);
