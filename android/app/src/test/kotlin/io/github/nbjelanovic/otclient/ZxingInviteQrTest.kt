@@ -74,6 +74,22 @@ class ZxingInviteQrTest {
         assertNull(qr.scanned)
     }
 
+    @Test
+    fun scannedCodeSurvivesARebuiltActivity() {
+        // The phone turns while the scanner is open: the result reaches a new binding that never
+        // started the scan, sharing the retained slot. The code must still reach the Join card.
+        val slot = ScannedInviteSlot()
+        val before = ZxingInviteQr(now = { 1_000L }, slot = slot) {}
+        assertTrue(before.scan { })
+        val after = ZxingInviteQr(now = { 2_000L }, slot = slot) {}
+        assertFalse(after.scanning)
+        after.delivered("MESHTRAIL-INVITE-1:DD")
+        assertEquals("MESHTRAIL-INVITE-1:DD", after.takeScanned())
+        assertNull(after.scanned)
+        after.delivered(null)  // a cancel with nothing pending changes nothing
+        assertNull(after.scanned)
+    }
+
     private fun decode(matrix: Array<BooleanArray>): String {
         val scale = 4
         val margin = 4 * scale

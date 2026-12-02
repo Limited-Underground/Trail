@@ -3,6 +3,7 @@ package io.github.nbjelanovic.otclient
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.WriterException
@@ -17,14 +18,14 @@ import com.journeyapps.barcodescanner.ScanOptions
  */
 internal class ZxingInviteQr(
     private val now: () -> Long = System::currentTimeMillis,
+    private val slot: ScannedInviteSlot = ScannedInviteSlot(),
     private val launch: (ScanOptions) -> Unit,
 ) : V1InviteQr {
-    private class Held(val code: String, val atMs: Long)
-
     private var pending: ((String?) -> Unit)? = null
 
-    // In memory only, for this Activity, and no longer than an invitation works (D-219).
-    private var held by mutableStateOf<Held?>(null)
+    private var held: ScannedInviteSlot.Held?
+        get() = slot.held
+        set(value) { slot.held = value }
 
     override val scanning: Boolean get() = pending != null
 
@@ -55,9 +56,11 @@ internal class ZxingInviteQr(
 
     /** The capture screen's result; null when cancelled. */
     fun delivered(text: String?) {
+        // A result can reach a rebuilt Activity (the phone turned while the scanner was open),
+        // whose binding never started the scan: the code is still kept for the Join card.
+        if (text != null) held = ScannedInviteSlot.Held(text, now())
         val callback = pending ?: return
         pending = null
-        if (text != null) held = Held(text, now())
         callback(text)
     }
 
@@ -80,5 +83,20 @@ internal class ZxingInviteQr(
         } catch (_: IllegalArgumentException) {
             null
         }
+    }
+}
+
+/**
+ * I-200: where a scanned invitation waits for the Join card. Kept by the Activity's ViewModel
+ * store, so it outlives a rebuild of the Activity (turning the phone) but never the Activity
+ * closing or the app process (D-219: memory only).
+ */
+internal class ScannedInviteSlot : ViewModel() {
+    class Held(val code: String, val atMs: Long)
+
+    var held by mutableStateOf<Held?>(null)
+
+    override fun onCleared() {
+        held = null
     }
 }

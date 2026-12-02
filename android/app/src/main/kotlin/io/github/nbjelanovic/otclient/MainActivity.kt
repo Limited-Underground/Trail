@@ -117,7 +117,7 @@ open class MainActivity : ComponentActivity() {
             serviceStartupScheduler = AndroidMainThreadBleRuntimeScheduler(),
             bluetoothRetryRefusalObserver = operationLog::recordBluetoothRetryRefusal,
         ).also { retained.controller = it }
-        val qr = ZxingInviteQr { inviteScan.launch(it) }.also { inviteQr = it; V1InviteQrBinding.current = it }
+        val qr = ZxingInviteQr(slot = ViewModelProvider(this)[ScannedInviteSlot::class.java]) { inviteScan.launch(it) }.also { inviteQr = it; V1InviteQrBinding.current = it }
         // I-200: the invitation scanner covers MeshTrail; it is not the app going to the background.
         lifecycleBinding = TrailAppLifecycleBinding(
             lifecycle,
