@@ -23,6 +23,34 @@ read but the Join card had left the screen, so the invitation was lost.
 - Follows: the bench reruns G5 by QR with background connection off
   (`Portfolio/playbooks/V1-BENCH-SESSION-1.md`).
 
+### OT-0306 Group join no longer cancels at COMPARE CODE (I-201)
+
+Issue #354. Bench 2026-12-02 (main `a84e2a8a`, Link Test image): both boards showed
+MY ID and PEER ID, then cancelled the join as the COMPARE CODE step began ("review
+refused or ended; cancelling the join"), on the joiner first, about 0.2 s after it entered
+the confirmation step.
+
+- Cause: each review gets a fresh display and button port. When the PEER ID review gives
+  the port back, the board's input owner wants a fresh, settled button release (40 ms of
+  samples) before it binds another review. The review desk let go of PEER ID and bound the
+  COMPARE CODE review in the same poll, so the bind was always refused and the desk
+  treated that as the person refusing. It did not depend on the button: the code page
+  could never appear on a board. Host fakes always accepted a bind, so tests missed it.
+- Fix (`group_qr_join_review.hpp`): a refused bind (nothing bound or drawn) is "not
+  ready", not a refusal. The desk closes that port and asks again on its next poll; the
+  join's own deadline still ends a review that never appears. Invalid requests and every
+  failure after the bind still refuse at once.
+- A button held across the page change neither confirms nor cancels: the code page waits
+  until it is released and settled, and a press must start after the page appears. A
+  press held longer than 3 s on the code page still refuses it, as designed.
+- Host: `qr-join` 17 groups (was 15). New: the code page waits for the input owner (with
+  and without a held button), and an end-to-end join with input owners that need a settled
+  release: it commits; a refusal at the code page aborts both boards; a new join on the
+  same desks and ports then commits. Without the fix the new group fails at the same point
+  as the bench.
+- The second bench attempt ("The group request could not start") never reached the board:
+  no Join command arrived. The app refused the tap locally (I-202).
+
 ## 2026-12-01
 
 ### OT-0362 Group name, member names and ending a group for everyone (I-158)

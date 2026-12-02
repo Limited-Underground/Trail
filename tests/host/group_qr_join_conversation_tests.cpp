@@ -538,11 +538,20 @@ public:
     std::uint64_t hold_ms{1500};
     bool person{true};
     bool held_at_entry{false};
+    // I-201: like the board's input owner, a new review binds only after the
+    // button has been up and settled for 40 ms since the last review let go.
+    bool settle{false};
+    bool refuse_code{false};  // holds the COMPARE CODE page for 4 s (refuses it)
+    std::uint64_t button_held_until{0};  // a press held across the page change
     std::vector<se::FingerprintReviewFrame> frames;
-    unsigned binds{}, releases{};
+    unsigned binds{}, releases{}, not_ready{};
     se::FingerprintReviewContext bound{};
     bool bind_context(const se::FingerprintReviewContext& c) override {
         if (bound.generation) return false;
+        if (settle && (clock_ < released_at_ + 40 || clock_ < button_held_until + 40)) {
+            ++not_ready;
+            return false;
+        }
         bound = c;
         ++binds;
         revision_ = 0;
@@ -552,6 +561,7 @@ public:
         if (!(c == bound)) return false;
         bound = {};
         ++releases;
+        released_at_ = clock_;
         return true;
     }
     se::FingerprintReviewSample sample() override {
@@ -574,10 +584,14 @@ private:
     bool down() const {
         if (!bound.generation || revision_ == 0) return false;
         if (held_at_entry && clock_ < shown_at_ + 1500) return true;  // long enough to count if it did
-        return person && clock_ >= shown_at_ + 300 && clock_ < shown_at_ + 300 + hold_ms;
+        if (clock_ < button_held_until) return true;
+        const bool code = !frames.empty() &&
+            frames.back().purpose == se::EnrollmentDisplayPurpose::transcript_confirmation;
+        const std::uint64_t hold = refuse_code && code ? 4000 : hold_ms;
+        return person && clock_ >= shown_at_ + 300 && clock_ < shown_at_ + 300 + hold;
     }
     const std::uint64_t& clock_;
-    std::uint64_t revision_{}, shown_at_{};
+    std::uint64_t revision_{}, shown_at_{}, released_at_{};
 };
 
 class FakePorts final : public GroupQrJoinReviewPorts {
@@ -939,6 +953,152 @@ void board_review_and_storage_failures() {
     CHECK(!joiner_kept || joiner_kept->decision.kind == Kind::prepared);  // never committed
 }
 
+
+// I-201 (bench 2026-12-02): the board's input owner wants a settled button
+// release after the PEER ID review lets go, so the COMPARE CODE review cannot
+// bind in the same poll. That is not a refusal: the desk asks again, and a
+// press held across the page change neither confirms nor cancels.
+void code_page_waits_for_the_button_owner() {
+    std::uint64_t clock = 1000;
+    FakeReviewPort port{clock};
+    port.settle = true;
+    FakePorts ports{port};
+    GroupQrJoinReviewDesk desk{ports, bytes<16>(6)};
+    const auto local = bytes<32>(1), peer = bytes<32>(2), value = bytes<32>(3);
+    const GroupQrJoinReview::Request fingerprints{qr::Review::fingerprints, Side::joiner, local, peer, value, 0x55, 90000};
+    const GroupQrJoinReview::Request transcript{qr::Review::transcript, Side::joiner, local, peer, value, 0x55, 90000};
+    for (const bool held : {false, true}) {
+        port.frames.clear();
+        CHECK(!desk.approve(fingerprints));
+        desk.poll();
+        for (int i = 0; i < 80 && !desk.approve(fingerprints); ++i) { clock += 100; desk.poll(); }
+        CHECK(desk.approve(fingerprints) && port.frames.size() == 2);
+        if (held) port.button_held_until = clock + 2000;  // pressed again as the page changes
+        const auto waits = port.not_ready;
+        CHECK(!desk.approve(transcript));
+        desk.poll();  // the poll that gives PEER ID back: the owner is not ready yet
+        CHECK(port.not_ready == waits + 1 && !desk.refused() && !desk.showing() && port.frames.size() == 2);
+        for (int i = 0; i < 40 && !desk.showing(); ++i) {
+            clock += 100;
+            desk.poll();
+            CHECK(!desk.refused());
+        }
+        CHECK(desk.showing() && desk.shown() == qr::Review::transcript && port.frames.size() == 3);
+        CHECK(port.row(2, 0) == "COMPARE CODE   MEMBER");
+        CHECK(!held || clock >= port.button_held_until + 40);  // shown only after the held press ended
+        for (int i = 0; i < 80 && !desk.approve(transcript); ++i) { clock += 100; desk.poll(); }
+        CHECK(desk.approve(transcript) && !desk.refused());
+        desk.reset();
+        clock += 1000;
+    }
+    CHECK(port.binds == port.releases && ports.opens == ports.closes);
+    // A request that can never be shown is still refused at once.
+    auto bad = transcript;
+    bad.peer = bad.local;
+    CHECK(!desk.approve(bad));
+    desk.poll();
+    CHECK(desk.refused() && !desk.showing());
+    desk.reset();
+    CHECK(!desk.refused());
+}
+
+// The board runtime's loop for one join: poll both desks, cancel a join whose
+// review was refused, then let the radio carry each side's next frame.
+void run_reviewed(Boards& b, std::uint64_t& now, GroupQrJoinConversation& admin, GroupQrJoinConversation& joiner,
+                  GroupQrJoinReviewDesk& adesk, GroupQrJoinReviewDesk& jdesk) {
+    const auto end = b.clock + 200000;
+    while (b.clock < end && !(Boards::finished(admin) && Boards::finished(joiner))) {
+        now = b.clock;
+        adesk.poll();
+        jdesk.poll();
+        if (adesk.refused()) { adesk.reset(); admin.cancel(); }
+        if (jdesk.refused()) { jdesk.reset(); joiner.cancel(); }
+        Boards::exchange(joiner, admin);
+        Boards::exchange(admin, joiner);
+        b.clock += 100;
+    }
+    adesk.reset();  // a finished join gives the display back
+    jdesk.reset();
+    b.clock += 10000;  // the runtime lingers 10 s before the next join
+    now = b.clock;
+}
+
+void attach_reviews(Boards& b, GroupQrJoinReviewDesk& adesk, GroupQrJoinReviewDesk& jdesk) {
+    b.as.desk = &adesk;
+    b.js.desk = &jdesk;
+    b.as.local = b.admin.public_key();
+    b.js.local = b.joiner.public_key();
+    b.as.deadline = b.clock - 3000 + qr::kInviteMs;  // the admin issued the invite 3 s earlier
+    b.js.deadline = b.joiner_timing.invitation_issued + qr::kInviteMs;
+}
+
+// I-201 end to end, with input owners that need a settled release between
+// reviews (as on the Heltec board): the join reaches COMPARE CODE and commits.
+// A person who refuses the code cancels the join on both boards (intended),
+// and a new join on the same boards, desks and display owners then commits.
+void cancel_at_code_then_join_again() {
+    {
+        Boards b;
+        std::uint64_t now = b.clock;
+        FakeReviewPort aport{now}, jport{now};
+        aport.settle = jport.settle = true;
+        FakePorts aports{aport}, jports{jport};
+        GroupQrJoinReviewDesk adesk{aports, bytes<16>(31)}, jdesk{jports, bytes<16>(32)};
+        attach_reviews(b, adesk, jdesk);
+        CHECK(b.joiner_side.open(b.invite, b.joiner_timing, 1));
+        run_reviewed(b, now, b.admin_side, b.joiner_side, adesk, jdesk);
+        CHECK(b.admin_side.phase() == Phase::committed && b.joiner_side.phase() == Phase::committed);
+        CHECK(aport.frames.size() == 3 && jport.frames.size() == 3 && aport.row(2, 3) == jport.row(2, 3));
+        CHECK(aport.not_ready > 0 && jport.not_ready > 0);  // the code page did wait for the owner
+    }
+
+    Boards b;
+    std::uint64_t now = b.clock;
+    FakeReviewPort aport{now}, jport{now};
+    aport.settle = jport.settle = true;
+    jport.refuse_code = true;
+    FakePorts aports{aport}, jports{jport};
+    GroupQrJoinReviewDesk adesk{aports, bytes<16>(33)}, jdesk{jports, bytes<16>(34)};
+    attach_reviews(b, adesk, jdesk);
+    CHECK(b.joiner_side.open(b.invite, b.joiner_timing, 1));
+    run_reviewed(b, now, b.admin_side, b.joiner_side, adesk, jdesk);
+    CHECK(b.joiner_side.phase() == Phase::aborted && b.admin_side.phase() == Phase::aborted);
+    CHECK(jport.frames.size() == 3 && jport.row(2, 0) == "COMPARE CODE   MEMBER");  // refused on the code page
+    const auto first_admin = b.kept(b.akv, b.admin);
+    const auto first_joiner = b.kept(b.jkv, b.joiner);
+    CHECK(first_admin && first_admin->decision.kind == Kind::aborted);
+    CHECK(first_joiner && first_joiner->decision.kind == Kind::aborted);
+
+    // Join again: a new invite and new sessions on the same board parts.
+    jport.refuse_code = false;
+    aport.frames.clear();
+    jport.frames.clear();
+    auto second = b.issued;
+    second.invite_id = bytes<16>(92);
+    qr::DescriptorBytes invite{};
+    CHECK(b.as.issuer.revoke(b.invite));  // the admin's app asks for a new invitation
+    b.admin.qr_only = false;               // the invitation signer, not the frame signer
+    CHECK(b.as.issuer.issue(second, {b.clock, b.clock}, b.clock, crypto, b.admin, invite));
+    b.admin.qr_only = true;
+    b.as.deadline = b.clock + qr::kInviteMs;
+    b.clock += 3000;
+    now = b.clock;
+    b.js.pending = invite;
+    const qr::Timing timing{b.clock, b.clock};
+    b.js.deadline = timing.invitation_issued + qr::kInviteMs;
+    GroupQrJoinConversation admin{Side::admin, crypto, b.admin, b.aa, b.admin, b.ar, bytes<16>(13)};
+    GroupQrJoinConversation joiner{Side::joiner, crypto, b.joiner, b.ja, b.joiner, b.jr, bytes<16>(14)};
+    CHECK(joiner.open(invite, timing, 1));
+    run_reviewed(b, now, admin, joiner, adesk, jdesk);
+    CHECK(admin.phase() == Phase::committed && joiner.phase() == Phase::committed);
+    CHECK(aport.frames.size() == 3 && jport.frames.size() == 3 && aport.row(2, 3) == jport.row(2, 3));
+    p::GroupQrReceipts fresh{b.jkv, b.joiner.public_key()};
+    CHECK(fresh.reopen() == p::GroupQrReceiptError::none);
+    const auto kept = fresh.find(second.invite_id);
+    CHECK(kept && kept->decision.kind == Kind::committed && kept->peer == b.admin.public_key());
+    CHECK(aport.binds == aport.releases && jport.binds == jport.releases);
+}
+
 }  // namespace
 
 int main() {
@@ -957,6 +1117,8 @@ int main() {
     dropped_copy_is_offered_again();
     review_screens_and_gestures();
     join_with_board_reviews();
-    std::cout << "PASS 15 QR join conversation groups (pinned libsodium)\n";
+    code_page_waits_for_the_button_owner();
+    cancel_at_code_then_join_again();
+    std::cout << "PASS 17 QR join conversation groups (pinned libsodium)\n";
     return EXIT_SUCCESS;
 }
