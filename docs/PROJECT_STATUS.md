@@ -51,6 +51,11 @@ codes being typed when the phone rotates (the codes in memory only). Host-tested
 sideways 640 dp with font up to 200%, not yet on the phones
 ([progress entry](PROGRESS_LOG.md#ot-0345-screens-scroll-and-typed-text-survives-rotation-layout-g1-g3)). Part of #116.
 
+Scanning a group invitation no longer drops the board link (I-200, found at the
+2026-12-02 bench): the stop is held while MeshTrail's own scanner is open, and the scanned
+code waits until the Join card can show it. Host-tested, not yet on the phones
+([progress entry](PROGRESS_LOG.md#ot-0363-scanning-an-invitation-keeps-the-board-link-i-200)). Part of #99.
+
 Turning the phone no longer drops the board link (I-150, found in bench run 3): the screen's
 controller and its service binding are kept while Android rebuilds the screen, so the board
 session and an open Device settings view stay as they were. Host-tested, not yet on the phones
