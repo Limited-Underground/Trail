@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
+import android.app.Activity
+import android.app.Application
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -79,6 +81,21 @@ open class MainActivity : ComponentActivity() {
         inviteQr?.delivered(result.contents)
     }
 
+    /** I-200: leaving the app from the scanner screen still ends a held stop. */
+    private val scannerWatch = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityStopped(activity: Activity) {
+            if (activity is com.journeyapps.barcodescanner.CaptureActivity && !activity.isChangingConfigurations &&
+                ::lifecycleBinding.isInitialized
+            ) lifecycleBinding.ownScreenStopped()
+        }
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+        override fun onActivityStarted(activity: Activity) = Unit
+        override fun onActivityResumed(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+        override fun onActivityDestroyed(activity: Activity) = Unit
+    }
+
     protected open fun createConnectedDeviceServiceConnector(): ConnectedDeviceServiceConnector =
         AndroidConnectedDeviceServiceConnector(applicationContext)
 
@@ -100,10 +117,17 @@ open class MainActivity : ComponentActivity() {
             serviceStartupScheduler = AndroidMainThreadBleRuntimeScheduler(),
             bluetoothRetryRefusalObserver = operationLog::recordBluetoothRetryRefusal,
         ).also { retained.controller = it }
-        lifecycleBinding = TrailAppLifecycleBinding(lifecycle, appController) { isChangingConfigurations }
+        val qr = ZxingInviteQr { inviteScan.launch(it) }.also { inviteQr = it; V1InviteQrBinding.current = it }
+        // I-200: the invitation scanner covers MeshTrail; it is not the app going to the background.
+        lifecycleBinding = TrailAppLifecycleBinding(
+            lifecycle,
+            appController,
+            changingConfigurations = { isChangingConfigurations },
+            ownScreenOpen = { qr.scanning },
+        )
+        application.registerActivityLifecycleCallbacks(scannerWatch)
 
         operationLog.appOpened()
-        inviteQr = ZxingInviteQr { inviteScan.launch(it) }.also { V1InviteQrBinding.current = it }
         // A tapped message notification opens the conversation (task 3); not again after a rotation.
         if (savedInstanceState == null) V1ConversationOpenRequests.from(intent)
         setContent { TrailTheme { TrailApp(appController) { AdditionalTools() } } }
@@ -121,6 +145,7 @@ open class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        application.unregisterActivityLifecycleCallbacks(scannerWatch)
         if (::lifecycleBinding.isInitialized) lifecycleBinding.close()
         if (V1InviteQrBinding.current === inviteQr) V1InviteQrBinding.current = null
         inviteQr = null

@@ -43,6 +43,37 @@ class ZxingInviteQrTest {
         assertNull(ZxingInviteQr.qrMatrix(""))
     }
 
+    @Test
+    fun scannedCodeWaitsForTheJoinCardAndIsTakenOnce() {
+        // I-200: the code arrives while the Group tab is away; the card takes it when it returns.
+        var clock = 1_000L
+        val qr = ZxingInviteQr(now = { clock }) {}
+        assertFalse(qr.scanning)
+        assertTrue(qr.scan { })
+        assertTrue(qr.scanning)
+        qr.delivered("MESHTRAIL-INVITE-1:AA")
+        assertFalse(qr.scanning)
+        assertEquals("MESHTRAIL-INVITE-1:AA", qr.scanned)
+        assertEquals("MESHTRAIL-INVITE-1:AA", qr.takeScanned())
+        assertNull(qr.scanned)
+        assertNull(qr.takeScanned())
+
+        assertTrue(qr.scan { })
+        qr.delivered(null)  // cancelled: nothing held
+        assertNull(qr.scanned)
+
+        assertTrue(qr.scan { })
+        qr.delivered("MESHTRAIL-INVITE-1:BB")
+        clock += ZxingInviteQr.HOLD_MS  // no longer than an invitation works
+        assertNull(qr.takeScanned())
+
+        clock = 1_000L
+        assertTrue(qr.scan { })
+        qr.delivered("MESHTRAIL-INVITE-1:CC")
+        assertTrue(qr.scan { })  // a new scan forgets an untaken code
+        assertNull(qr.scanned)
+    }
+
     private fun decode(matrix: Array<BooleanArray>): String {
         val scale = 4
         val margin = 4 * scale

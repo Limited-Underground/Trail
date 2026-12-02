@@ -1,5 +1,8 @@
 package io.github.nbjelanovic.otclient
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.WriterException
@@ -12,13 +15,29 @@ import com.journeyapps.barcodescanner.ScanOptions
  * ZXing core; scanning uses zxing-android-embedded's capture screen, which asks for the
  * camera permission only when the person taps Scan.
  */
-internal class ZxingInviteQr(private val launch: (ScanOptions) -> Unit) : V1InviteQr {
+internal class ZxingInviteQr(
+    private val now: () -> Long = System::currentTimeMillis,
+    private val launch: (ScanOptions) -> Unit,
+) : V1InviteQr {
+    private class Held(val code: String, val atMs: Long)
+
     private var pending: ((String?) -> Unit)? = null
+
+    // In memory only, for this Activity, and no longer than an invitation works (D-219).
+    private var held by mutableStateOf<Held?>(null)
+
+    override val scanning: Boolean get() = pending != null
+
+    override val scanned: String?
+        get() = held?.takeIf { now() - it.atMs in 0 until HOLD_MS }?.code
+
+    override fun takeScanned(): String? = scanned.also { held = null }
 
     override fun matrix(text: String): Array<BooleanArray>? = qrMatrix(text)
 
     override fun scan(onResult: (String?) -> Unit): Boolean {
         if (pending != null) return false
+        held = null
         pending = onResult
         val options = ScanOptions()
             .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
@@ -38,10 +57,14 @@ internal class ZxingInviteQr(private val launch: (ScanOptions) -> Unit) : V1Invi
     fun delivered(text: String?) {
         val callback = pending ?: return
         pending = null
+        if (text != null) held = Held(text, now())
         callback(text)
     }
 
     companion object {
+        /** An invitation works for three minutes; a scanned code is not kept longer. */
+        const val HOLD_MS = 3 * 60_000L
+
         /** Module matrix (true = dark), no quiet zone; the screen adds the margin. */
         fun qrMatrix(text: String): Array<BooleanArray>? = try {
             val bits = QRCodeWriter().encode(

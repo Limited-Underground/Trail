@@ -37,6 +37,19 @@ interface V1InviteQr {
 
     /** Starts a camera scan. [onResult] receives the decoded text, or null on cancel. */
     fun scan(onResult: (String?) -> Unit): Boolean
+
+    /** True while the scan screen is open (I-200: the board link is kept meanwhile). */
+    val scanning: Boolean get() = false
+
+    /**
+     * I-200: the last scanned code until a screen takes it, or null. It is kept apart from the
+     * screen that asked, so a code read while the Group tab was away (the device link coming back)
+     * still reaches the review. Compose reads of this recompose when a code arrives.
+     */
+    val scanned: String? get() = null
+
+    /** Takes [scanned] once. */
+    fun takeScanned(): String? = null
 }
 
 internal object V1InviteQrBinding {
