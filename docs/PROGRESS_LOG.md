@@ -116,6 +116,23 @@ the board checks stay on the bench list.
   `group_qr_pair_keys_tests` 5 groups (was 4): the mark, its restart, a cut write, an unknown flag
   value, and Stop Trust taking the mark with the keys.
 
+### OT-0361 Radio region plans for every region the app offers (I-155)
+
+Issue #343. D-220 (the app offers all twelve regions), D-135 (silent outside the US bench profile),
+D-079 (US915 grant), I-012 (technical review before any transmission).
+
+- New header-only table `region_radio_plan.hpp`: one row per region of the shared catalog with the
+  regulatory band, the LoRa Alliance RP002-1.0.5 default channels, and the power, duty-cycle, dwell
+  and LBT limits read in each regulator's own document. Rows whose limits could not be confirmed are
+  marked unverified (RU864) or per country (AS923-1 to -4); CN470 is marked metering only.
+- Board coverage is a separate record. The Heltec V4 high-power model (863-928 MHz) does not cover
+  EU433 or CN470, and those two are marked as outside the board's band.
+- A compile-time check refuses any row other than US915 that transmits, and a US915 row that does not
+  match the unchanged 925.1 MHz bench profile. Nothing selects a profile from the table; no
+  transmission setting changed.
+- Host: 6 groups, including equality with the region catalog and with the bench target's D-079 grant
+  for every region id. Sources and the open review and bench points: [radio regions](firmware/RADIO_REGIONS.md).
+
 ### OT-0355 Direct conversations: pairing on the board radio (F9)
 
 V1 requirement 5; checklist F9, A6; issue #100. D-230 (a chat starts with a code one phone shows and
