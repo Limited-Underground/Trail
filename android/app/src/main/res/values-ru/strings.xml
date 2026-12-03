@@ -12,4 +12,15 @@
     <string name="nav_messages">Сообщения</string>
     <string name="nav_group">Группа</string>
     <string name="nav_device">Устройство</string>
+    <string name="bluetooth_off_title">Bluetooth выключен</string>
+    <string name="bluetooth_off_body">MeshTrail связывается с вашим устройством по Bluetooth. Включите Bluetooth, и MeshTrail сам снова подключится к сохранённому устройству.</string>
+    <string name="bluetooth_off_turn_on">Включить Bluetooth</string>
+    <string name="bluetooth_off_open_settings">Открыть настройки Bluetooth</string>
+    <string name="connect_card_title">Подключите своё устройство</string>
+    <string name="connect_card_body">Кнопка «Подключить» запускает подключение к вашему устройству. Затем MeshTrail остаётся подключённым в фоне, чтобы сообщения и оповещения приходили, когда телефон заблокирован или вы пользуетесь другими приложениями. Фоновое подключение можно выключить на вкладке «Устройство».</string>
+    <string name="connect_card_button">Подключить</string>
+    <string name="background_connection_title">Фоновое подключение</string>
+    <string name="background_connection_on">Вкл.: сообщения и оповещения приходят, когда телефон заблокирован или вы пользуетесь другими приложениями.</string>
+    <string name="background_connection_off">Выкл.: MeshTrail подключён, только пока он открыт. Включите, чтобы получать сообщения и оповещения в фоне.</string>
+    <string name="background_connection_failed">Не удалось включить фоновое подключение. Попробуйте ещё раз.</string>
 </resources>

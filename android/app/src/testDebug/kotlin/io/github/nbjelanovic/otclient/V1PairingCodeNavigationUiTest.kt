@@ -23,6 +23,8 @@ import org.robolectric.annotation.LooperMode
 @LooperMode(LooperMode.Mode.PAUSED)
 class V1PairingCodeNavigationUiTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+    // The robolectric phone's Bluetooth starts off; these screens assume it is on (I-207 has its own test).
+    @org.junit.Before fun phoneBluetoothOn() = setTestPhoneBluetoothOn()
     private val host = P1UiController(p1BluetoothState(BleRuntimeState.Ready(
         p1Session().copy(boardPairing = BoardPairingState.Available),
     )))

@@ -485,6 +485,11 @@ class BleCompanionRuntime(
      * service turns it on. It never starts Add Device, pairing or a PIN prompt.
      */
     private val savedBoardAutoRetry: Boolean = false,
+    /**
+     * I-209: the connected-device service passes [V1GroupChatStore.process], so the conversation and
+     * its message numbers outlive this runtime when its owner closes and a new one starts.
+     */
+    private val groupChatStore: V1GroupChatStore = V1GroupChatStore(),
 ) : AutoCloseable {
     private val benchTextPins = F7BenchPins.decode(benchTextRecord)
     private val benchQuickStatus = benchTextPins?.quickStatus == true
@@ -531,7 +536,6 @@ class BleCompanionRuntime(
     private var automaticNameReadPending = false
     private var automaticTimeSyncPending = false
     // Task 5: the group conversation outlives each connection; the board has no push, so the phone asks.
-    private val groupChatStore = V1GroupChatStore()
     private var onGroupChatReceived: (V1GroupChatMessage) -> Unit = {}
     // Off until the connected-device service turns it on: the automatic group read and polling use the lane.
     private var groupChatEnabled = false

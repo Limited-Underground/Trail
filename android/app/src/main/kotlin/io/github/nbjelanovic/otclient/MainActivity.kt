@@ -241,6 +241,28 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
         context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
     }
     val bluetooth = state as? TrailAppUiState.BluetoothDevice
+    // I-207: say plainly when the phone's Bluetooth is off, offer to turn it on, and look for the
+    // saved device again by itself once it is on.
+    val bluetoothPower = rememberBluetoothPower()
+    val bluetoothOff = bluetoothPower == false && state !is TrailAppUiState.LocalTest
+    var bluetoothWasOff by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(bluetoothPower) {
+        if (bluetoothPower == false) bluetoothWasOff = true
+        else if (bluetoothPower == true && bluetoothWasOff) {
+            bluetoothWasOff = false
+            controller.onBluetoothTurnedOn()
+        }
+    }
+    val bluetoothTurnOn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        // Android's broadcast reports the result; nothing to read here.
+    }
+    val turnOnBluetooth = {
+        try {
+            bluetoothTurnOn.launch(bluetoothTurnOnIntent(context))
+        } catch (_: RuntimeException) {
+            openBluetoothSettings()
+        }
+    }
     LaunchedEffect(bluetooth?.permissionState) {
         if (bluetooth?.permissionState == NearbyDevicesPermissionState.GRANTED) nearbyDenial = null
     }
@@ -258,6 +280,7 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .windowInsetsPadding(WindowInsets.safeDrawing)) {
       V1StatusStrip(state, showBuildLabel = showBuildLabel)
+      if (bluetoothOff) V1BluetoothOffBanner(onTurnOn = turnOnBluetooth)
       if (!landscape) additionalTools()
       androidx.compose.foundation.layout.Box(modifier = Modifier.weight(1f)) {
       Surface(modifier = Modifier.fillMaxSize()) {
@@ -295,7 +318,16 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
             onCancelGroupConfirmation = controller::cancelGroupConfirmation,
             additionalDeviceTools = { if (landscape) additionalTools() },
         ) { onSetupComplete, onSetUpLater ->
-          if (state == TrailAppUiState.ChooseMode) {
+          if (bluetoothOff) {
+            // I-207: not setup and not the connect card: the phone's Bluetooth is off.
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                V1BluetoothOffPanel(onTurnOn = turnOnBluetooth, onOpenSettings = openBluetoothSettings)
+                openSettings()
+            }
+          } else if (state == TrailAppUiState.ChooseMode) {
             V1OnboardingScreen(
                 state = V1OnboardingScreenState(statusMessage =
                     "Connect to see your device name and radio region."),
@@ -385,9 +417,10 @@ private fun BluetoothDevicePanel(
             }
         }
         state.serviceState == ConnectedDeviceServiceUiState.START_REQUIRED -> {
+            // I-208: this button starts the connection, so it says so; background connection is part of it.
             StatusCard(
-                "Stay connected",
-                "Let MeshTrail stay connected while you use other apps.",
+                stringResource(R.string.connect_card_title),
+                stringResource(R.string.connect_card_body),
             )
             if (state.notificationPermissionState == NotificationPermissionState.DENIED) {
                 StatusCard(
@@ -399,7 +432,7 @@ private fun BluetoothDevicePanel(
                 }
             }
             Button(onClick = controller::startBluetoothService, modifier = Modifier.fillMaxWidth()) {
-                Text("Turn on background connection")
+                Text(stringResource(R.string.connect_card_button))
             }
         }
         state.serviceState == ConnectedDeviceServiceUiState.STARTING -> StatusCard(
@@ -423,6 +456,14 @@ private fun BluetoothDevicePanel(
                 OutlinedButton(onClick = requestNotificationPermission, modifier = Modifier.fillMaxWidth()) {
                     Text("Allow notifications")
                 }
+            }
+            if (state.serviceState == ConnectedDeviceServiceUiState.RUNNING ||
+                state.serviceState == ConnectedDeviceServiceUiState.BOUND_ONLY
+            ) {
+                V1BackgroundConnectionRow(
+                    on = state.serviceState == ConnectedDeviceServiceUiState.RUNNING,
+                    onChange = controller::setBackgroundConnection,
+                )
             }
             BluetoothAuthorizedRuntimePanel(
                 state,
@@ -1170,7 +1211,7 @@ private fun BluetoothRecoveryRefusal.publicText(appName: String): String = when 
     BluetoothRecoveryRefusal.AUTHORIZATION_PENDING ->
         "Finish the prompt on your phone or device, or wait for it to end."
     BluetoothRecoveryRefusal.RESET_PENDING ->
-        "The earlier device reset still needs checking.\nForce stop $appName in app settings, then reopen it with Bluetooth on.\nIf prompted, tap Turn on background connection."
+        "The earlier device reset still needs checking.\nForce stop $appName in app settings, then reopen it with Bluetooth on.\nIf prompted, tap Connect."
     BluetoothRecoveryRefusal.PLATFORM_BLOCKED ->
         "Android still can't use Bluetooth.\nCheck Bluetooth and Nearby devices access in Settings."
     BluetoothRecoveryRefusal.STATE_CHANGED ->

@@ -621,6 +621,97 @@ class ActivityServiceAttachmentTest {
         service.owner.close()
     }
 
+    /** I-207: Bluetooth off at app start left the app on setup; turning it on finds the saved device. */
+    @Test
+    fun bluetoothTurnedOnLooksForTheSavedDeviceWithoutATap() {
+        val service = ServiceGraph()
+        val connector = Connector(service).apply { allowReturningOwner = true }
+        val activity = service.activity(connector)
+        // With Bluetooth off the saved-device owner cannot begin.
+        service.port.generationOverride = 0L
+        service.port.returningOwnerActivation = { false }
+        activity.onLifecycleStart()
+        assertEquals(TrailAppUiState.ChooseMode, activity.state)
+        assertEquals(1, connector.returningOwnerBindings)
+
+        service.enableReturningOwnerBond()
+        activity.onBluetoothTurnedOn()
+
+        assertEquals(2, connector.returningOwnerBindings)
+        assertIs<BleRuntimeState.FindingReturningOwner>(bluetooth(activity).runtimeState)
+        assertEquals(ConnectedDeviceServiceUiState.BOUND_ONLY, bluetooth(activity).serviceState)
+        assertEquals(0, service.starts)
+        assertTrue(service.facade.scans.isEmpty())
+        // A second report while the owner is attached starts nothing new.
+        activity.onBluetoothTurnedOn()
+        assertEquals(2, connector.returningOwnerBindings)
+        activity.close()
+        service.owner.close()
+    }
+
+    @Test
+    fun bluetoothTurnedOnRespectsSetUpLaterAndTheBackground() {
+        for (case in listOf("set up later", "background", "permission")) {
+            val service = ServiceGraph()
+            val connector = Connector(service).apply { allowReturningOwner = true }
+            val activity = service.activity(connector)
+            service.port.generationOverride = 0L
+            service.port.returningOwnerActivation = { false }
+            activity.onLifecycleStart()
+            when (case) {
+                "set up later" -> activity.returnToModeChoice()
+                "background" -> activity.onLifecycleStop()
+                else -> service.permissions.value = NearbyDevicesPermissionState.MISSING
+            }
+            service.enableReturningOwnerBond()
+
+            activity.onBluetoothTurnedOn()
+
+            assertEquals(1, connector.returningOwnerBindings, case)
+            assertEquals(0, service.starts, case)
+            activity.close()
+            service.owner.close()
+        }
+    }
+
+    /** I-208: background connection can be turned on and off once connected, keeping the same owner. */
+    @Test
+    fun backgroundConnectionTurnsOnAndOffWhileConnected() {
+        val service = ServiceGraph()
+        val connector = Connector(service).apply { allowReturningOwner = true }
+        val activity = service.activity(connector)
+        assertFalse(activity.setBackgroundConnection(true))
+        service.enableReturningOwnerBond()
+        activity.onLifecycleStart()
+        assertEquals(ConnectedDeviceServiceUiState.BOUND_ONLY, bluetooth(activity).serviceState)
+        assertTrue(activity.setBackgroundConnection(false))
+        assertEquals(0, service.port.backgroundStops)
+
+        assertTrue(activity.setBackgroundConnection(true))
+        assertEquals(1, service.starts)
+        assertEquals(0, connector.closedBindings)
+        // The service promotes the same owner and reports it.
+        service.port.boundOnly = false
+        service.port.callbacks.toList().forEach { it(service.port.state) }
+        assertEquals(ConnectedDeviceServiceUiState.RUNNING, bluetooth(activity).serviceState)
+        assertTrue(activity.setBackgroundConnection(true))
+        assertEquals(1, service.starts)
+
+        assertTrue(activity.setBackgroundConnection(false))
+        assertEquals(1, service.port.backgroundStops)
+        service.port.callbacks.toList().forEach { it(service.port.state) }
+        assertEquals(ConnectedDeviceServiceUiState.BOUND_ONLY, bluetooth(activity).serviceState)
+        assertIs<BleRuntimeState.FindingReturningOwner>(bluetooth(activity).runtimeState)
+        assertEquals(0, service.stops)
+        assertEquals(0, connector.closedBindings)
+
+        service.permissions.value = NearbyDevicesPermissionState.MISSING
+        assertFalse(activity.setBackgroundConnection(true))
+        assertEquals(1, service.starts)
+        activity.close()
+        service.owner.close()
+    }
+
     @Test
     fun absentBondOrCompletedScanWithoutOwnedBoardLeavesFirstUseAvailable() {
         for (bond in listOf(false, true)) {
@@ -1297,6 +1388,8 @@ class ActivityServiceAttachmentTest {
         var returningOwnerActivation: (() -> Boolean)? = null
         var deadGeneration = false
         override fun activateReturningOwner(): Boolean = returningOwnerActivation?.invoke() == true
+        var backgroundStops = 0
+        override fun stopBackgroundConnection(): Boolean { backgroundStops++; boundOnly = true; return true }
         override val generation get() = if (deadGeneration) error("host dead binder") else generationOverride ?: owner.generation
         var boundOnly = false
         var decorate: ((TrailAppUiState.BluetoothDevice) -> TrailAppUiState.BluetoothDevice)? = null

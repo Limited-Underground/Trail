@@ -253,6 +253,52 @@ class TrailActivityController(
         return current.retryDiscovery()
     }
 
+    /**
+     * I-207: with Bluetooth off at start the saved-device owner could not begin, so the app fell back
+     * to setup. When Bluetooth comes back, look again for the saved device without a tap. A person's
+     * Disconnect (or Set up later) still wins.
+     */
+    override fun onBluetoothTurnedOn() {
+        requireOwnerThread()
+        if (!canMutate() || !lifecycleActive || mode == TrailConnectionMode.LOCAL_TEST) return
+        if (port != null) {
+            recheckBoundBluetooth()
+            return
+        }
+        if (binding != null || serviceRequested || retiringPendingAttachment || returningOwnerSuppressed ||
+            permissionReader.current() != NearbyDevicesPermissionState.GRANTED
+        ) return
+        returningOwnerAttempted = false
+        bindToRequestedService(BindingRoute.EXISTING)
+    }
+
+    /**
+     * I-208: background connection on or off at any time while an owner is bound. On asks Android to
+     * promote the same owner to the foreground (a visible user action); off leaves the foreground and
+     * keeps the link only while MeshTrail is on screen. The owner's next state shows the result.
+     */
+    override fun setBackgroundConnection(on: Boolean): Boolean {
+        requireOwnerThread()
+        if (!canMutate() || !lifecycleActive || mode != TrailConnectionMode.BLUETOOTH_DEVICE) return false
+        val current = currentRecoveryPort() ?: return false
+        val shown = (state as? TrailAppUiState.BluetoothDevice)?.serviceState
+        if (!on) {
+            if (shown == ConnectedDeviceServiceUiState.BOUND_ONLY) return true
+            return shown == ConnectedDeviceServiceUiState.RUNNING &&
+                runCatching { current.stopBackgroundConnection() }.getOrDefault(false)
+        }
+        if (shown == ConnectedDeviceServiceUiState.RUNNING) return true
+        if (shown != ConnectedDeviceServiceUiState.BOUND_ONLY) return false
+        permissionState = permissionReader.current()
+        notificationPermissionState = notificationPermissionReader.current()
+        val admission = ConnectedDeviceForegroundServicePolicy.admit(
+            visibleUserAction = true,
+            nearbyPermissionGranted = permissionState == NearbyDevicesPermissionState.GRANTED,
+            notificationPermissionState = notificationPermissionState,
+        )
+        return admission.allowed && serviceConnector.startFromVisibleUserAction() == null
+    }
+
     private fun currentRecoveryPort(): ConnectedDeviceSessionPort? =
         port?.takeIf { lifecycleActive && canMutate() && portGeneration > 0L &&
             currentPortGeneration(it) == portGeneration }

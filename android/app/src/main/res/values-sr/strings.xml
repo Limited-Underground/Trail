@@ -12,4 +12,15 @@
     <string name="nav_messages">Поруке</string>
     <string name="nav_group">Група</string>
     <string name="nav_device">Уређај</string>
+    <string name="bluetooth_off_title">Bluetooth је искључен</string>
+    <string name="bluetooth_off_body">MeshTrail са вашим уређајем комуницира преко Bluetooth-а. Укључите Bluetooth и MeshTrail ће се сам поново повезати са сачуваним уређајем.</string>
+    <string name="bluetooth_off_turn_on">Укључи Bluetooth</string>
+    <string name="bluetooth_off_open_settings">Отвори подешавања Bluetooth-а</string>
+    <string name="connect_card_title">Повежите се са својим уређајем</string>
+    <string name="connect_card_body">„Повежи” покреће везу са вашим уређајем. MeshTrail затим остаје повезан у позадини, па вам поруке и упозорења стижу и када је телефон закључан или користите друге апликације. Везу у позадини можете искључити на картици Уређај.</string>
+    <string name="connect_card_button">Повежи</string>
+    <string name="background_connection_title">Веза у позадини</string>
+    <string name="background_connection_on">Укључено: поруке и упозорења стижу вам и када је телефон закључан или користите друге апликације.</string>
+    <string name="background_connection_off">Искључено: MeshTrail је повезан само док је отворен. Укључите ово да бисте примали поруке и упозорења у позадини.</string>
+    <string name="background_connection_failed">Веза у позадини није укључена. Покушајте поново.</string>
 </resources>

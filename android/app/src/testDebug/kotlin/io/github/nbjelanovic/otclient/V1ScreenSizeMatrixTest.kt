@@ -61,6 +61,8 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
         }
     }
     @get:Rule val host: RuleChain = RuleChain.outerRule(device).around(withRobolectricComposeHost(ui))
+    // The robolectric phone's Bluetooth starts off; these screens assume it is on (I-207 has its own test).
+    @org.junit.Before fun phoneBluetoothOn() = setTestPhoneBluetoothOn()
     private val problems = mutableListOf<String>()
 
     companion object {

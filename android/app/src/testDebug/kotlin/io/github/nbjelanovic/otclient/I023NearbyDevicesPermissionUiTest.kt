@@ -19,6 +19,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w360dp-h800dp")
 class I023NearbyDevicesPermissionUiTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+    // The robolectric phone's Bluetooth starts off; these screens assume it is on (I-207 has its own test).
+    @org.junit.Before fun phoneBluetoothOn() = setTestPhoneBluetoothOn()
 
     @Test fun firstFindDeviceTapShowsWhyAccessIsNeededBeforeASeparateRequest() {
         val controller = i023PermissionController { NearbyDevicesPermissionState.MISSING }

@@ -12,4 +12,15 @@
     <string name="nav_messages">Nachrichten</string>
     <string name="nav_group">Gruppe</string>
     <string name="nav_device">Gerät</string>
+    <string name="bluetooth_off_title">Bluetooth ist aus</string>
+    <string name="bluetooth_off_body">MeshTrail erreicht dein Gerät über Bluetooth. Schalte Bluetooth ein, dann verbindet sich MeshTrail von selbst wieder mit deinem gespeicherten Gerät.</string>
+    <string name="bluetooth_off_turn_on">Bluetooth einschalten</string>
+    <string name="bluetooth_off_open_settings">Bluetooth-Einstellungen öffnen</string>
+    <string name="connect_card_title">Mit deinem Gerät verbinden</string>
+    <string name="connect_card_body">„Verbinden“ startet die Verbindung zu deinem Gerät. Danach bleibt MeshTrail im Hintergrund verbunden, sodass dich Nachrichten und Warnungen erreichen, während dein Telefon gesperrt ist oder du andere Apps nutzt. Du kannst die Hintergrundverbindung auf dem Tab „Gerät“ ausschalten.</string>
+    <string name="connect_card_button">Verbinden</string>
+    <string name="background_connection_title">Hintergrundverbindung</string>
+    <string name="background_connection_on">An: Nachrichten und Warnungen erreichen dich, während dein Telefon gesperrt ist oder du andere Apps nutzt.</string>
+    <string name="background_connection_off">Aus: MeshTrail ist nur verbunden, solange die App geöffnet ist. Schalte dies ein, um Nachrichten und Warnungen im Hintergrund zu erhalten.</string>
+    <string name="background_connection_failed">Die Hintergrundverbindung konnte nicht eingeschaltet werden. Versuche es erneut.</string>
 </resources>

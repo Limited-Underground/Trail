@@ -7,7 +7,11 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.robolectric.RuntimeEnvironment
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +23,12 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w360dp-h800dp")
 class V1BluetoothOffUiTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+
+    /** These cover the runtime's own blocked states. The phone's Bluetooth-off screen (I-207) is in V1BluetoothPowerUiTest. */
+    @Before fun phoneReportsBluetoothOn() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(checkNotNull(app.getSystemService(BluetoothManager::class.java)?.adapter)).setState(BluetoothAdapter.STATE_ON)
+    }
 
     @Test fun opensSettingsThenWaitsForAnExplicitRoutePreservingRetry() {
         val controller = P1UiController(p1BluetoothState(BleRuntimeState.Blocked(BleRuntimeBlock.BLUETOOTH_DISABLED)))

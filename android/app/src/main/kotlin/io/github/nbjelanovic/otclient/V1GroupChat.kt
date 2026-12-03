@@ -104,7 +104,7 @@ internal object V1GroupChatRules {
 }
 
 /** Process memory: the conversation survives reconnects and the screen being rebuilt, not an app restart. */
-internal class V1GroupChatStore(private val nowMillis: () -> Long = System::currentTimeMillis) {
+class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = System::currentTimeMillis) {
     var available: Boolean? = null
     var messages: List<V1GroupChatMessage> = emptyList()
         private set
@@ -118,6 +118,16 @@ internal class V1GroupChatStore(private val nowMillis: () -> Long = System::curr
      */
     var catchingUp = false
     private var nextId = 1L
+
+    companion object {
+        /**
+         * I-209: one store for the app process. With background connection off the service's owner
+         * closes when MeshTrail leaves the screen and a new one starts on return; a store per owner
+         * restarted message numbers below the read marks and treated new texts as already kept, so a
+         * Need assistance read after the reconnect raised neither the banner nor the notification.
+         */
+        val process: V1GroupChatStore by lazy { V1GroupChatStore() }
+    }
 
     fun received(boot: UInt, serial: UInt, groupId: ULong, sender: String, number: UInt, text: String,
         missingBefore: Int, conflict: Boolean): V1GroupChatMessage? {

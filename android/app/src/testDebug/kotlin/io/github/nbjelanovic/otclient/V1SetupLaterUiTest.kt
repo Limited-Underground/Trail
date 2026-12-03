@@ -16,6 +16,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w360dp-h800dp")
 class V1SetupLaterUiTest {
     @get:Rule val ui = createComposeRule()
+    // The robolectric phone's Bluetooth starts off; these screens assume it is on (I-207 has its own test).
+    @org.junit.Before fun phoneBluetoothOn() = setTestPhoneBluetoothOn()
 
     @Test fun setUpLaterOpensMessagesAndReturningStillShowsSetup() {
         val controller = P1UiController(TrailAppUiState.ChooseMode)
