@@ -72,7 +72,7 @@ class TrailConnectedDeviceService : Service() {
      * the same owner (and the link) while the app's screen is bound; [onUnbind] then stops it. It is
      * not stopped here: a screen attached with a non-creating bind would not keep it alive.
      */
-    private fun stopBackgroundConnection(): Boolean {
+    private fun leaveForeground(): Boolean {
         assertMainThread()
         if (destroyed || !foregroundStarted || owner == null) return false
         foregroundStarted = false
@@ -304,7 +304,7 @@ class TrailConnectedDeviceService : Service() {
         }
 
         override fun activateReturningOwner(): Boolean = activateOwner(requireReturningBond = true)
-        override fun stopBackgroundConnection(): Boolean = this@TrailConnectedDeviceService.stopBackgroundConnection()
+        override fun stopBackgroundConnection(): Boolean = leaveForeground()
 
         override fun refreshPermissionState() {
             assertMainThread()
