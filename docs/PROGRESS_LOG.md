@@ -85,6 +85,46 @@ acknowledged, only after the app was reopened.
   `received=1`.
 - Open: bench M7b.
 
+### OT-0364 Bluetooth off is named, and background connection can be turned on at any time (I-207, I-208)
+
+Issues #357 and #358. Bench recheck 2026-12-03 (app `a2f3fb7f`): with the S24's Bluetooth
+off the app opened on device setup as if never paired and then offered "Turn on background
+connection", never saying Bluetooth was off (step 4). Once connected there was no way to turn
+background connection on, so Home dropped the link and notifications could not be tested (M4).
+
+- Cause (I-207): the saved-device owner cannot start with Bluetooth off, so the screen
+  fell back to setup. The app now follows Android's Bluetooth on/off broadcast: while it is
+  off every tab shows "Bluetooth is off" with Turn on Bluetooth (Android's prompt, or
+  Bluetooth settings without Nearby devices access), and the Device tab shows that instead
+  of setup or the connect card. When Bluetooth comes on, the screen looks for the saved
+  device again by itself (Set up later, Disconnect and the app being in the background still
+  win). Same code path on every phone.
+- I-208: the first-connection card is now "Connect to your device" with a Connect button
+  that says it starts the connection and keeps it on in the background. The Device tab has a
+  Background connection switch whenever an owner is bound: on promotes the same owner to the
+  foreground service (a visible user action), off leaves the foreground and stops the
+  service's started state, so the link stays only while MeshTrail is on screen.
+- New text in all ten app languages (unreviewed drafts, D-192).
+- Host: `ActivityServiceAttachmentTest` 3 new, `V1BluetoothPowerUiTest` 5 new.
+- Follows: the bench checks step 4 with Bluetooth off on both phones, then M4, M5b,
+  P5-P6 and P10-P11 with background connection on.
+
+### OT-0356 Need assistance after a reconnect raises the banner (I-209)
+
+Issue #359. Bench recheck 2026-12-03 (step M5b): a group Need assistance read after the
+Note20 reconnected showed in red in the conversation but raised no banner and no urgent
+notification.
+
+- Cause: the group conversation store lived in each connection owner. With background
+  connection off the owner closes when MeshTrail leaves the screen; the new owner's store
+  numbered texts from 1 again (below the read marks, which last for the app process) and
+  treated its first texts as ones the board kept before the app started (shown, not
+  notified).
+- The connected-device service now gives every owner one store for the app process, so
+  numbering and the board read position carry over; an app restart still starts afresh.
+- Host: `V1GroupChatOwnerRestartTest` 3 new.
+- Follows: the bench rechecks M5b.
+
 ## 2026-12-02
 
 ### OT-0363 Scanning an invitation keeps the board link (I-200)
