@@ -206,7 +206,8 @@ private:
         std::uint16_t flight_bytes{0};
         std::uint64_t retry_at{0};
         // I-212 positions to this member.
-        bool position_live{false};  // its board holds a position from us
+        bool position_live{false};  // its board holds a position from us (acknowledged)
+        bool position_maybe{false}; // a position went out; it may hold one
         bool flight_stop{false};
         std::uint64_t position_at{0};  // last position sent (attempted)
         std::uint64_t heard_at{0};     // last authentic frame or ACK from it

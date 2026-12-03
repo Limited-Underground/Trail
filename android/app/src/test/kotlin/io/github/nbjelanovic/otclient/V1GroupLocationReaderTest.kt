@@ -63,6 +63,16 @@ class V1GroupLocationReaderTest {
         h.session.poll(listOf(7uL))
         h.reply(location(8uL, 0, 1, 1, 1, 1, 1))  // another group
         assertTrue(h.session.locations.isEmpty())
+        // Not ready yet: asked again.
+        h.session.poll(listOf(7uL))
+        h.reply(header(1))
+        assertFalse(h.session.unsupported)
+        // One missed answer is not enough to give up; three in a row are.
+        h.session.poll(listOf(7uL))
+        h.session.lost(h.sent.last().first)
+        assertFalse(h.session.unsupported)
+        h.session.poll(listOf(7uL))
+        h.session.lost(h.sent.last().first)
         h.session.poll(listOf(7uL))
         h.session.lost(h.sent.last().first)
         assertTrue(h.session.unsupported)

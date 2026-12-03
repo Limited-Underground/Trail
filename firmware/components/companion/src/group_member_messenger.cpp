@@ -476,7 +476,10 @@ void GroupMemberMessenger::finish(std::size_t pair, bool acknowledged) {
         // A delivered position stays shown there until replaced or stopped;
         // an unanswered "stopped" is given up (the position expires there).
         if (acknowledged) state.position_live = !state.flight_stop;
-        else if (state.flight_stop) state.position_live = false;
+        if (state.flight_stop) {
+            state.position_live = false;
+            state.position_maybe = false;
+        }
         state.flight_stop = false;
     } else if (flight == Flight::roster) {
         if (acknowledged) {
@@ -538,9 +541,10 @@ bool GroupMemberMessenger::position_due(std::size_t pair, const GroupMemberView&
         frame.reset();
     const auto since = [&](std::uint64_t at) { return now_ms >= at ? now_ms - at : 0; };
     if (!frame) {
-        // Sharing ended: tell a member that holds our position, at once and
-        // once (an unanswered "stopped" is given up in finish()).
-        if (!state.position_live) return false;
+        // Sharing ended: tell a member that may hold our position (its ACK
+        // may have been lost), at once and once (an unanswered "stopped" is
+        // given up in finish()).
+        if (!state.position_live && !state.position_maybe) return false;
         frame = loc::Frame{{loc::ScopeKind::group, state.group, view.version, view.digest}, loc::Event::stop, {}, 0};
         return true;
     }
@@ -599,6 +603,7 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
     state.flight = Flight::position;
     state.flight_id = id;
     state.flight_stop = position->event == loc::Event::stop;
+    if (!state.flight_stop) state.position_maybe = true;
     ++counters_.positions_sent;
 }
 

@@ -220,6 +220,10 @@ void group_position_follows_the_lease() {
           frame->scope.roster_version == kGroup.generation && frame->scope.roster_digest == kGroup.digest &&
           frame->position.latitude_e4 == 1001 && frame->position.longitude_e4 == -2002 && frame->fix_age_ms < 15000);
     CHECK(!f.owner.group_position(kGroup.id + 1, f.authority.active.now_ms));
+    // The radio loop's clock may trail a renewal handled in the same pass:
+    // that read must not end the lease.
+    CHECK(f.owner.group_position(kGroup.id, f.authority.active.now_ms - 3));
+    CHECK(f.owner.group_position(kGroup.id, f.authority.active.now_ms));
     // Renewed every 5 s, it stays; a stop ends it at once.
     f.authority.active.now_ms += 5000;
     CHECK(f.submit(Operation::renew, lease, kGroup, 2).status == Status::ok);

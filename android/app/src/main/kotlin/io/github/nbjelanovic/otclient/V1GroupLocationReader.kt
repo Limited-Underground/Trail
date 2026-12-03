@@ -34,8 +34,9 @@ class V1GroupMemberLocation(
 
 /**
  * Reads the members' positions the board holds (OTGC 13), one group at a time, one position per
- * request, on the protected configuration owner's one request at a time. A board that does not
- * answer (older firmware) or refuses is not asked again on this connection.
+ * request, on the protected configuration owner's one request at a time. A board that leaves it
+ * unanswered three times in a row (older firmware) is not asked again on this connection; a board
+ * that is not ready yet (unavailable, refused) is asked again on a later poll.
  */
 internal class BleGroupLocationSession(
     private val isCurrent: () -> Boolean,
@@ -48,6 +49,7 @@ internal class BleGroupLocationSession(
     private var group: ULong? = null
     private var partial = mutableListOf<V1GroupMemberLocation>()
     private var rotation = 0
+    private var unanswered = 0
 
     var locations: List<V1GroupMemberLocation> = emptyList()
         private set
@@ -87,6 +89,7 @@ internal class BleGroupLocationSession(
         val request = pending ?: return false
         if (request.exchange != exchange || !isCurrent()) return false
         pending = null
+        unanswered = 0
         if (result == null || result.operation != CompanionGroupOperation.READ_GROUP_LOCATIONS) {
             group = null
             return true
@@ -107,14 +110,8 @@ internal class BleGroupLocationSession(
                 commit(request.groupId)
             }
             CompanionGroupStatus.MISSING -> commit(request.groupId)
-            CompanionGroupStatus.UNAVAILABLE, CompanionGroupStatus.REFUSED -> {
-                unsupported = true
-                group = null
-                if (locations.isNotEmpty()) {
-                    locations = emptyList()
-                    changed()
-                }
-            }
+            // Not ready yet (the board's group messenger starts after the companion), or the
+            // request aged in the queue: ask again on a later poll.
             else -> group = null
         }
         return true
@@ -126,13 +123,15 @@ internal class BleGroupLocationSession(
         pending = null
         group = null
         // Firmware without Read Group Locations does not answer it.
-        unsupported = true
+        if (++unanswered >= UNANSWERED_LIMIT) unsupported = true
     }
 
     fun close() {
         pending = null
         group = null
     }
+
+    private companion object { const val UNANSWERED_LIMIT = 3 }
 
     private fun commit(groupId: ULong) {
         val next = locations.filter { it.groupId != groupId } + partial
