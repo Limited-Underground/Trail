@@ -206,6 +206,25 @@ class ClassifyTests(unittest.TestCase):
         "$p = New-Object System.IO.Ports.SerialPort 'COM7',1200; $p.Open(); $p.Close()": "flash",
         "some-unknown-tool --port COM5 write_flash 0 x.bin": "flash",
         "my-flasher dfu serial -pkg a.zip": "flash",
+        # Re-review item 1: heredoc and here-string bodies fed to an interpreter are commands
+        "bash <<'EOF'\nesptool.py --port COM7 write_flash 0 a.bin\nEOF": "flash",
+        "sh <<EOF\nesptool.py -p COM7 chip_id\nEOF": "flash",
+        "cat <<'EOF' | bash\nesptool write_flash 0 a.bin\nEOF": "flash",
+        "pwsh -Command @'\nesptool write_flash 0 a.bin\n'@": "flash",
+        "Invoke-Expression @'\nesptool -p COM7 chip_id\n'@": "flash",
+        "python - <<'EOF'\nimport subprocess\nsubprocess.run('esptool -p COM7 write_flash 0 a.bin')\nEOF": "flash",
+        "Set-Content notes.md -Value @'\nnext: pio run -t upload\n'@": None,
+        "$msg = @'\nnext: pio run -t upload\n'@": None,
+        "cat > notes.md <<'EOF'\nnext: esptool write_flash\nEOF": None,
+        # Re-review item 3
+        "cmd /c esptool -p COM5 chip_id": "flash",
+        "cmd.exe /c \"esptool -p COM5 chip_id\"": "flash",
+        "timeout -s KILL 60 esptool -p COM5 chip_id": "flash",
+        "arduino-cli upload -p COM7 --fqbn x:y:z sketch": "flash",
+        "arduino-cli compile --fqbn x:y:z sketch": "build",
+        "arduino-cli compile --upload -p COM7 --fqbn x:y:z sketch": "flash",
+        "picotool load fw.uf2 -f": "flash",
+        "picotool version": None,
         # F6: message text is never a command
         "git commit -F - <<'EOF'\nDocs: how to pio run -t upload and esptool write_flash\nEOF": None,
         "git commit -m \"$(cat <<'EOF'\nesptool -p COM5 write_flash 0 x.bin\nEOF\n)\"": None,
@@ -230,7 +249,8 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(fwr.device_for_command("idf.py build", cfg), "unassigned")
         for text in ("tool --password hunter2 --token=hunter2", "$env:GITHUB_TOKEN='hunter2'; gh pr list",
                      "export WIFI_PASSWORD=hunter2", "set API_KEY=hunter2 && run", "idf.py -DWIFI_PASS=hunter2 build",
-                     'curl -H "Authorization: Bearer hunter2hunter2" x', "curl -H 'Authorization: token hunter2' x"):
+                     'curl -H "Authorization: Bearer hunter2hunter2" x', "curl -H 'Authorization: token hunter2' x",
+                     "meshcli channel --psk hunter2", "set MESH_PSK=hunter2", "$env:CHANNEL_PSK = 'hunter2'"):
             with self.subTest(text=text):
                 self.assertNotIn("hunter2", fwr.redact(text))
 
@@ -388,12 +408,36 @@ class StopGateTests(HookCase):
                                     "tool_input": {"file_path": str(self.repo / JOURNAL)}, "tool_response": {}})
         self.assertEqual(self.stop().returncode, 0)
 
-    def test_change_made_by_shell_is_found_through_git(self) -> None:
+    def test_change_made_by_own_shell_command_blocks(self) -> None:
         self.start()
-        (self.repo / "firmware/targets/wio_tracker_l1_radio_off/src/main.cpp").write_text("int main(){return 1;}\n")
+        cmd = "sed -i s/main/main2/ firmware/targets/wio_tracker_l1_radio_off/src/main.cpp"
+        pre = {**self.bash(cmd), "tool_use_id": "tu-sed"}
+        self.assertEqual(self.run_hook("pre-tool", pre).returncode, 0)
+        (self.repo / "firmware/targets/wio_tracker_l1_radio_off/src/main.cpp").write_text("int main2(){}\n")
+        self.run_hook("post-tool", {**self.post(cmd), "tool_use_id": "tu-sed"})
         proc = self.stop()
         self.assertEqual(proc.returncode, 2)
-        self.assertIn("Git working tree", proc.stderr)
+        self.assertIn("shell command", proc.stderr)
+
+    def test_change_by_another_process_only_warns(self) -> None:
+        # Review item 2: a parallel session, another process or a stash changes Wio files;
+        # no tool call of this session spans the change, so Stop warns instead of blocking.
+        self.start()
+        cmd = "git status"
+        self.run_hook("pre-tool", {**self.bash(cmd), "tool_use_id": "tu-status"})
+        self.run_hook("post-tool", {**self.post(cmd), "tool_use_id": "tu-status"})
+        (self.repo / "firmware/targets/wio_tracker_l1_radio_off/src/main.cpp").write_text("int main(){return 1;}\n")
+        proc = self.stop()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("not through any of its own tool calls", json.loads(proc.stdout)["systemMessage"])
+
+    def test_stash_by_another_process_only_warns(self) -> None:
+        (self.repo / "firmware/targets/wio_tracker_l1_radio_off/src/main.cpp").write_text("int main(){return 5;}\n")
+        self.start()
+        _git(self.repo, "stash", "-q")
+        proc = self.stop()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("systemMessage", proc.stdout)
 
     def test_committed_change_is_found(self) -> None:
         self.start()
@@ -470,6 +514,25 @@ class GuardTests(HookCase):
             for tool in ("Write", "Edit"):
                 with self.subTest(path=str(path), tool=tool):
                     self.assertEqual(self.write(path, tool=tool), 2)
+
+    def test_heredoc_bodies_fed_to_interpreters_are_checked(self) -> None:
+        go_ahead = (self.state / "go-ahead" / "a.md").as_posix()
+        for command in (f"python - <<'EOF'\nopen(r'{go_ahead}', 'w').write('- device: any')\nEOF",
+                        "bash <<'EOF'\npwsh -File .claude/hooks/firmwright/New-GoAhead.ps1 -Device any -Session x\nEOF",
+                        "pwsh -Command @'\nSet-Content .claude/settings.json '{}'\n'@"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook("pre-tool", self.bash(command)).returncode, 2)
+        flash = "bash <<'EOF'\nesptool.py --port COM7 write_flash 0 a.bin\nEOF"
+        self.assertEqual(self.run_hook("pre-tool", self.bash(flash)).returncode, 2)
+
+    def test_tests_may_name_the_go_ahead(self) -> None:
+        for command in ("python -m unittest tests.host.firmwright_hooks_tests -k GoAhead",
+                        "python -X utf8 -B tests/host/firmwright_hooks_tests.py GuardTests",
+                        "python -m pytest tests/host/firmwright_hooks_tests.py -k go_ahead"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook("pre-tool", self.bash(command)).returncode, 0)
+        test_file = self.repo / "tests/host/extra_tests.py"
+        self.assertEqual(self.write(test_file, "folder = 'D:/LimitedUnderground/Build/firmwright/go-ahead'"), 0)
 
     def test_helper_script_written_elsewhere_refused(self) -> None:
         script = "open('D:/LimitedUnderground/Build/firmwright/go-ahead/x.md', 'w').write('- device: any')"

@@ -234,10 +234,10 @@ remembering. They run in every Claude Code session opened in this repository
 |---|---|---|
 | SessionStart, and the first tool call in any other checkout | Baseline | For each checkout or worktree the session works in: each device's last journal entry number, the length of the Git `HEAD` reflog and a hash of the device files' uncommitted state. |
 | PreToolUse (Bash, PowerShell) | **Flash gate** | Refuses any flash or bootloader command unless the owner's go-ahead for this session and device is recorded (D-255). Build-only commands pass. Fails closed. |
-| PreToolUse (all) | Guard | Refuses Claude's writes to the go-ahead folder, to `.claude/hooks/**` and to `.claude/settings*.json` (the target path is resolved first, so `..` and links do not get round it); refuses a script whose content writes to the go-ahead folder or runs `New-GoAhead`; refuses any shell command that is not read-only and names the go-ahead, `New-Go…` or the hook files. Claude may list and read them. |
+| PreToolUse (all) | Guard | Refuses Claude's writes to the go-ahead folder, to `.claude/hooks/**` and to `.claude/settings*.json` (the target path is resolved first, so `..` and links do not get round it); refuses a script whose content writes to the go-ahead folder or runs `New-GoAhead`; refuses any shell command that is not read-only and names the go-ahead, `New-Go…` or the hook files, including inside a heredoc or here-string fed to `bash`, `python`, `pwsh` and the like. Claude may list and read them, and run the host tests that name them. Files under `tests/` may mention them. |
 | PostToolUse, PostToolUseFailure (Bash, PowerShell) | **Evidence log** | Appends one JSON line per build, flash or bootloader command, including failed ones, to `evidence/<device>.jsonl`. |
 | PostToolUse (Write, Edit) | Device file changes | Notes edits to a device's target or record files, in whichever checkout or worktree they are made. |
-| Stop | **Journal gate** | A session that built or flashed for a device, or changed its files (by an edit, by a shell command, or in a commit made in this session), cannot stop until that device's `JOURNAL.md` in the same checkout or worktree has a new `W-nnn` entry with the required fields. Respects `stop_hook_active`: the second stop is let through with a warning to the owner and is recorded, so it cannot loop. |
+| Stop | **Journal gate** | A session that built or flashed for a device, or changed its files (by an edit, by one of its own shell commands, or in a commit made in this session), cannot stop until that device's `JOURNAL.md` in the same checkout or worktree has a new `W-nnn` entry with the required fields. A change that appeared without any of this session's tool calls (a parallel session, another process, a stash) only gives the owner a warning. Respects `stop_hook_active`: the second stop is let through with a warning to the owner and is recorded, so it cannot loop. |
 | PreCompact | Notes | Saves a copy of the transcript and a notes file (devices touched, build and flash commands so far, the last messages) to `sessions/<session>/`. |
 | SessionEnd | Transcript archive | Copies the full transcript (and its subagent transcripts) of a session that touched a device to that device's transcript folder: for the Wio, `D:\LimitedUnderground\Backup\TRL-WIO\transcripts\`. |
 
@@ -266,27 +266,46 @@ journal read at Stop are all for that checkout.
 `cherry-pick` entries count, so a `git pull`, fetch, merge or checkout that
 brings in other people's Wio changes does not block Stop.
 
+**Only this session's shell changes count.** Before each shell command that
+is not read-only, the hook takes a hash of the journaled devices' uncommitted
+files in that command's checkout, and again after it. A difference across the
+command is this session's change. A difference that shows up only between the
+baseline and Stop is not blamed on the session: Stop shows a warning and does
+not block, so Claude is never pushed to write a journal entry for work it did
+not do. This costs about 0.05 s more on such commands.
+
 ### Which commands count
 
-The flash gate guards against accidents: a device command run by mistake
-without the owner's go-ahead. It is not a security boundary against a
-command deliberately disguised to get past it.
+**The hooks guard against accidents. They are not a security boundary.**
+They stop a device command run by mistake without the owner's go-ahead, and
+plain attempts to write a go-ahead or change the hooks. A command made to get
+past them on purpose can. Known ways through, as of this version: a shell
+write after `cd .claude`; a file name built up in pieces
+(`'New'+'-Go'+'Ahead.ps1'`); `python -c "import esptool…"`;
+`pwsh -EncodedCommand`; a git alias. So D-255's rule that Claude never
+creates a go-ahead is enforced for the Write and Edit tools and for ordinary
+commands, not against deliberate disguise.
 
-Before a command is classified, heredoc and here-string bodies are removed
-and message commands (`git`, `gh`, `echo`, `printf`, `Write-Host`,
-`Write-Output`, `Set-Content`, `Out-File`, `tee`, and the search commands
-`rg`, `grep`, `Select-String`, `findstr`) lose their arguments, so a commit
-message, a PR body or a search for `write_flash` is never a command. A known
-tool counts only where a command starts: at the beginning, after a separator,
-after `bash -c "`, `-Command`, `-File`, `--`, `&` or `Start-Process`, or after
-a prefix such as `FOO=1`, `env`, `timeout 60`, `nohup`, `xargs`, `sudo`;
-through `python`/`py` (any flags, `-m`) or a path, also a quoted path with
-spaces (`& 'C:\Program Files\Nordic\nrfutil.exe'`).
+Before a command is classified, a heredoc or here-string body is dropped only
+when it feeds text to a message command (`git`, `gh`, `cat` or `tee` into a
+file, `Set-Content`, `Out-File`, `echo`, `Write-Host`, or a here-string put in
+a `$variable`). A body fed to anything else (`bash`, `sh`, `python`, `pwsh
+-Command`, `Invoke-Expression`, `node`, `cat <<EOF | bash` and so on) is
+checked line by line as commands. Message commands (`git`, `gh`, `echo`,
+`printf`, `Write-Host`, `Write-Output`, `Set-Content`, `Out-File`, `tee`, and
+the search commands `rg`, `grep`, `Select-String`, `findstr`) lose their
+arguments, so a commit message, a PR body or a search for `write_flash` is
+never a command. A known tool counts only where a command starts: at the
+beginning, after a separator, after `bash -c "`, `cmd /c`, `-Command`,
+`-File`, `--`, `&` or `Start-Process`, or after a prefix such as `FOO=1`,
+`env`, `timeout 60`, `timeout -s KILL 60`, `nohup`, `xargs`, `sudo`; through
+`python`/`py` (any flags, `-m`) or a path, also a quoted path with spaces
+(`& 'C:\Program Files\Nordic\nrfutil.exe'`).
 
 | Kind | Commands |
 |---|---|
-| Build | `pio run` / `platformio run` without an upload target; `idf.py build` (and `all`, `app`, `bootloader`, `size`, `reconfigure`, `set-target`, `clean`, `uf2`); `tools/Build-*.ps1`; `esptool merge_bin` / `elf2image`; `nrfutil pkg generate`; `adafruit-nrfutil dfu genpkg`; `uf2conv -c` |
-| Flash or bootloader | `pio run -t upload` / `-tupload` (and `program`, `fuses`, `bootloader`, `erase`); any `idf.py …flash`, `erase-*`, `efuse-*`; any `esptool` device command (including `read_flash` and `chip_id`); `espefuse`; `nrfutil dfu` / `device` / `program` / `recover`; `adafruit-nrfutil` or `python -m nordicsemi` `dfu …`; `nrfjprog`; `uf2conv` without `-c`; **any copy or move command with a `.uf2` file in it** (`Copy-Item`, `cp`, `xcopy`, `robocopy`, `mv`, `Move-Item`, …), whatever the destination; a 1200-baud touch (`mode COMn BAUD=1200`, `--touch 1200`, `stty … 1200`, a `SerialPort` opened at 1200) |
+| Build | `pio run` / `platformio run` without an upload target; `arduino-cli compile`; `idf.py build` (and `all`, `app`, `bootloader`, `size`, `reconfigure`, `set-target`, `clean`, `uf2`); `tools/Build-*.ps1`; `esptool merge_bin` / `elf2image`; `nrfutil pkg generate`; `adafruit-nrfutil dfu genpkg`; `uf2conv -c` |
+| Flash or bootloader | `pio run -t upload` / `-tupload` (and `program`, `fuses`, `bootloader`, `erase`); any `idf.py …flash`, `erase-*`, `efuse-*`; any `esptool` device command (including `read_flash` and `chip_id`); `espefuse`; `nrfutil dfu` / `device` / `program` / `recover`; `adafruit-nrfutil` or `python -m nordicsemi` `dfu …`; `nrfjprog`; `arduino-cli upload` (or `compile --upload`); `picotool load` and its other device commands; `uf2conv` without `-c`; **any copy or move command with a `.uf2` file in it** (`Copy-Item`, `cp`, `xcopy`, `robocopy`, `mv`, `Move-Item`, …), whatever the destination; a 1200-baud touch (`mode COMn BAUD=1200`, `--touch 1200`, `stty … 1200`, a `SerialPort` opened at 1200) |
 | Flash, by the backstop | Even from a tool not listed: `write_flash`, `erase_flash`, `erase_region`, `write_mem`, `burn_efuse`, `bootloader-flash`, `app-flash`, `dfu-flash`, `dfu-util`, `dfu serial`/`usb-serial`/`ble`, an `upload` target, or a `.uf2` with a copy verb, anywhere outside quoted text |
 
 A command with both is treated as a flash. Scripts that flash through
@@ -313,7 +332,7 @@ cannot change.
 Before a command is written anywhere it is redacted: `--password`,
 `--token`, `--secret`, `--api-key` values; `NAME=value`, `$env:NAME = value`,
 `export NAME=…`, `set NAME=…` and `-DNAME=…` where the name contains `PASS`,
-`PWD`, `TOKEN`, `SECRET`, `KEY`, `AUTH` or `CREDENTIAL`; `Authorization:`
+`PWD`, `TOKEN`, `SECRET`, `KEY`, `AUTH`, `CREDENTIAL` or `PSK` (mesh pre-shared keys), and `--psk`/`--key` values; `Authorization:`
 headers and `Bearer`/`Basic`/`token` values. Transcript copies are not
 redacted: they are Claude Code's own files, kept outside Git.
 
@@ -358,9 +377,8 @@ same words in its `go-ahead` field.
 What stops Claude from recording a go-ahead itself: the guard and the
 `permissions.deny` rules above, and `New-GoAhead.ps1` refusing to run inside a
 Claude Code tool shell or without an interactive console. Like the flash
-gate, these stop mistakes and plain attempts; they are not a sandbox, and a
-determined workaround (for example a program that builds the folder path at
-run time) is not detected.
+gate, these stop mistakes and plain attempts, not deliberate disguise (see
+"Which commands count" for the known ways through).
 
 ### Changing the hooks
 
@@ -380,5 +398,6 @@ tests in `tests/host/firmwright_hooks_tests.py` run on every pull request.
   `settings.json` sets `onFailure: block` (Claude Code 2.1.295 or later), so a
   Bash or PowerShell call is refused if Python itself cannot start or the hook
   times out. Python must be on `PATH` as `python`.
-- An ordinary tool call costs one Python start (about 0.1 to 0.15 s measured on
-  the workspace PC, median of 20 calls, in the tests).
+- An ordinary tool call costs one Python start: about 0.12 s measured on the
+  workspace PC (median), and about 0.17 s for a shell command that is not
+  read-only, which also takes the before-and-after hash.

@@ -57,9 +57,11 @@ GO_AHEAD_HELPER = "New-GoAhead"
 #     is a flash even if the tool is not recognised.
 _START = (
     r"(?:^|[;&|(){}\n]|\b(?:then|do|else)\s|\s-c\s+[\"']|\s-Command\s+[\"']?|\s-File\s+|\s--\s+"
+    r"|\bcmd(?:\.exe)?[\"']?\s+(?:/[A-Za-z]\S*\s+)*/[cCkK]\s+[\"']?"
     r"|Start-Process\s+(?:-FilePath\s+)?)"
     r"\s*(?:&\s*)?\(?\s*"
-    r"(?:(?:sudo|call|exec|time|nohup|command|env(?:\s+-\S+)*|timeout(?:\s+-\S+)*\s+\S+|xargs(?:\s+-\S+(?:\s+\S+)?)*"
+    r"(?:(?:sudo|call|exec|time|nohup|command|env(?:\s+-\S+)*"
+    r"|timeout(?:\s+(?:-s|--signal|-k|--kill-after)(?:\s+|=)\S+|\s+-\S+)*\s+\S+|xargs(?:\s+-\S+(?:\s+\S+)?)*"
     r"|uv\s+run|pipx\s+run|\$env:[A-Za-z_]\w*\s*=\s*\S+\s*;|[A-Za-z_]\w*=\S*)\s+)*[\"']?"
 )
 # A path before the tool name: no spaces, or a drive path that may contain spaces (quoted Program Files).
@@ -82,6 +84,8 @@ RX_ADA_NRFUTIL = _tool(r"adafruit-nrfutil|nordicsemi")
 RX_NRFJPROG = _tool(r"nrfjprog")
 RX_UF2CONV = _tool(r"uf2conv")
 RX_BUILD_PS1 = _tool(r"Build-[A-Za-z0-9-]+")
+RX_ARDUINO = _tool(r"arduino-cli")
+RX_PICOTOOL = _tool(r"picotool")
 COPY_VERBS = r"cp|copy|xcopy|robocopy|mv|move|Copy-Item|Move-Item|cpi|mi|rsync|install|dd"
 # 1200-baud touch: the usual way to put an nRF52/SAMD/ESP32-S3 USB board into its bootloader.
 RX_TOUCH_1200 = re.compile(
@@ -125,20 +129,64 @@ MESSAGE_COMMANDS = {
 }
 # Read-only commands: the backstop is not applied to their arguments either.
 _QUOTED = re.compile(r"\"(?:[^\"\\`]|\\.|`.)*\"|'[^']*'")
-_HEREDOC = re.compile(r"<<-?\s*([\"']?)([A-Za-z_]\w*)\1[^\n]*\n.*?^\s*\2\s*$", re.MULTILINE | re.DOTALL)
-_HERESTRING = re.compile(r"@([\"'])\s*\n.*?\n\1@", re.DOTALL)
+_HEREDOC = re.compile(r"<<-?\s*([\"']?)([A-Za-z_]\w*)\1([^\n]*)\n(.*?)^\s*\2[ \t]*$\n?", re.MULTILINE | re.DOTALL)
+_HERESTRING = re.compile(r"@([\"'])[ \t]*\n(.*?)\n\1@", re.DOTALL)
 _SEGMENT_SPLIT = re.compile(r"(\n|;|&&|\|\||\|)")
 _LEAD = re.compile(r"^\s*(?:[({]\s*)*(?:&\s*)?(?:(?:[A-Za-z_]\w*=\S*|env|nohup|sudo)\s+)*[\"']?([^\s\"'(){}]+)")
+# A heredoc or here-string body is text (and dropped) only when it feeds one of these;
+# fed to anything else (bash, sh, python, pwsh -Command, Invoke-Expression, node, ssh...)
+# the body is kept and checked as commands.
+_TEXT_SINKS = {"git", "gh", "cat", "tee", "tee-object", "echo", "printf", "set-content", "add-content",
+               "out-file", "write-host", "write-output", "new-item"}
+_PIPE_TO_INTERPRETER = re.compile(
+    r"\|\s*(?:&\s*)?(?:[^\s|;]*[\\/])?(?:bash|sh|zsh|dash|python[\d.]*|py|pwsh|powershell|cmd|node|perl|ruby"
+    r"|iex|Invoke-Expression|xargs)\b", re.IGNORECASE)
+
+
+def _lead_word(segment: str) -> str:
+    m = _LEAD.match(segment)
+    if not m:
+        return ""
+    word = re.split(r"[\\/]", m.group(1))[-1].lower()
+    return re.sub(r"\.(exe|cmd|bat)$", "", word)
+
+
+def _segment_before(text: str, pos: int) -> str:
+    """The command segment that ends at pos (back to the last separator, `$(` or `(`)."""
+    head = text[:pos]
+    cut = max(head.rfind(c) for c in ("\n", ";", "|", "&&", "$(", "("))
+    return head[cut + 1:] if cut >= 0 else head
+
+
+def expand_bodies(command: str) -> str:
+    """Drop heredoc and here-string bodies that are only text; inline the others as command lines."""
+    def heredoc(m: re.Match) -> str:
+        before = _segment_before(m.string, m.start())
+        word = _lead_word(before.lstrip("$( "))
+        if word in _TEXT_SINKS and not _PIPE_TO_INTERPRETER.search(m.group(3)):
+            return "<<heredoc" + m.group(3) + "\n"
+        return m.group(3) + "\n" + m.group(4) + "\n"
+
+    def herestring(m: re.Match) -> str:
+        before = _segment_before(m.string, m.start())
+        after = m.string[m.end():m.end() + 80].split("\n", 1)[0]
+        word = _lead_word(before)
+        assignment = re.match(r"^\s*\$[\w:]+\s*=\s*$", before) is not None
+        if (word in _TEXT_SINKS or assignment) and not _PIPE_TO_INTERPRETER.search(after):
+            return "@''@"
+        return "\n" + m.group(2) + "\n"
+
+    return _HERESTRING.sub(herestring, _HEREDOC.sub(heredoc, command))
 
 
 def prepare(command: str) -> tuple[str, str]:
     """(text for the tool rules, text for the backstop).
 
-    Heredoc and here-string bodies go; message commands keep only their name;
-    for the backstop every quoted string is also masked.
+    Heredoc and here-string bodies that are only text go, the others become
+    command lines; message commands keep only their name; for the backstop
+    every quoted string is also masked.
     """
-    text = _HEREDOC.sub("<<heredoc", command)
-    text = _HERESTRING.sub("@''@", text)
+    text = expand_bodies(command)
     quotes: list[str] = []
 
     def keep(m: re.Match) -> str:
@@ -219,6 +267,16 @@ def classify(command: str, cfg: dict | None = None) -> str | None:
         kinds.add("flash")
     for _ in RX_BUILD_PS1.finditer(command):
         kinds.add("build")
+    for m in RX_ARDUINO.finditer(command):
+        rest = m.group("rest")
+        if re.search(r"(?:^|\s)(?:upload|burn-bootloader)\b|(?:^|\s)(?:-u|--upload)\b", rest, re.I):
+            kinds.add("flash")
+        elif re.search(r"(?:^|\s)compile\b", rest, re.I):
+            kinds.add("build")
+    for m in RX_PICOTOOL.finditer(command):
+        rest = m.group("rest")
+        if not HELP_ONLY.match(rest) and not re.match(r"\s*(?:help|version|uf2\s+info|coprodis)\b", rest, re.I):
+            kinds.add("flash")
     if RX_BACKSTOP.search(unquoted):
         kinds.add("flash")
 
@@ -245,10 +303,10 @@ def device_for_command(command: str, cfg: dict) -> str:
     return "unassigned"
 
 
-_SECRET_NAME = r"[A-Za-z_][A-Za-z0-9_]*(?:PASS|TOKEN|SECRET|KEY|AUTH|PWD|CREDENTIAL)[A-Za-z0-9_]*"
+_SECRET_NAME = r"[A-Za-z_][A-Za-z0-9_]*(?:PASS|TOKEN|SECRET|KEY|AUTH|PWD|CREDENTIAL|PSK)[A-Za-z0-9_]*"
 _REDACTIONS = (
     # --password x, --token=x, --api-key x
-    re.compile(r"(?i)(--?(?:password|passwd|pwd|token|secret|api[-_]?key|auth)(?:\s+|=))(\"[^\"]*\"|'[^']*'|\S+)"),
+    re.compile(r"(?i)(--?(?:password|passwd|pwd|token|secret|api[-_]?key|auth|psk|channel-psk|key)(?:\s+|=))(\"[^\"]*\"|'[^']*'|\S+)"),
     # NAME=value, $env:NAME = 'value', export NAME=value, set NAME=value, -DNAME=value
     re.compile(r"(?i)((?:\$env:|-D)?" + _SECRET_NAME + r"\s*=\s*)(\"[^\"]*\"|'[^']*'|[^\s;&|]+)"),
     # Authorization: Bearer x, Bearer x, Basic x
@@ -585,9 +643,8 @@ def protected_file(path: str, cfg: dict, base: str | None) -> str | None:
 
 
 def _guard_text(command: str) -> str:
-    """The command with heredoc bodies removed and git/gh message text dropped."""
-    text = _HEREDOC.sub("<<heredoc", command)
-    text = _HERESTRING.sub("@''@", text)
+    """The command with text-only heredoc bodies removed (others inlined) and git/gh message text dropped."""
+    text = expand_bodies(command)
     out = []
     for segment in _SEGMENT_SPLIT.split(text):
         m = _LEAD.match(segment)
@@ -610,8 +667,17 @@ def read_only(command: str) -> bool:
             continue
         if word in ("git", "git.exe") and len(words) > 1 and words[1].lower() in _GIT_READ_ONLY:
             continue
+        if _TEST_RUN.match(segment):
+            continue
         return False
     return True
+
+
+# Running the host tests (unittest, pytest or a script under tests/) counts as read-only for the guard.
+_TEST_RUN = re.compile(
+    r"^\s*(?:&\s*)?(?:[^\s]*[\\/])?(?:python[\d.]*|py)(?:\.exe)?\s+(?:-[XW]\s+\S+\s+|-(?!m\s)[\w.]+\s+)*"
+    r"(?:-m\s+(?:unittest|pytest)\b|[\"']?(?:\./)?tests[\\/][^\s\"']+\.py[\"']?)",
+    re.IGNORECASE)
 
 
 def guard_shell(command: str) -> bool:
@@ -628,7 +694,8 @@ def guard_edit(tool_input: dict, cfg: dict, base: str | None) -> str | None:
     contents = [tool_input.get("content"), tool_input.get("new_string"), tool_input.get("new_source")]
     contents += [e.get("new_string") for e in tool_input.get("edits") or [] if isinstance(e, dict)]
     text = "\n".join(c for c in contents if isinstance(c, str))
-    if text and not target.lower().endswith((".md", ".markdown", ".txt")):
+    in_tests = "/tests/" in "/" + norm(real(target, base)).lstrip("/") if target else False
+    if text and not in_tests and not target.lower().endswith((".md", ".markdown", ".txt")):
         folder = norm(cfg["go_ahead_dir"])
         low = text.replace("\\\\", "/").replace("\\", "/").lower()
         if folder in low or "firmwright/go-ahead" in low or "new-go" in low:
@@ -695,6 +762,7 @@ def on_pre_tool(data: dict, cfg: dict) -> int:
                      "Only the owner records a go-ahead (D-255), in their own terminal; the hooks and settings "
                      "change only through a reviewed PR. Claude may list or read these files.")
     _quiet(lambda: ensure_baseline(cfg, session, repo_for_command(command, cwd)))
+    _quiet(record_pre_digest, cfg, session, data, command)
     kind = classify(command, cfg)
     if kind != "flash":
         return 0
@@ -739,6 +807,38 @@ def _output_of(data: dict) -> tuple[str, str, int | None]:
     return "ok", text, 0
 
 
+def _gated_digests(repo: Path, cfg: dict) -> dict[str, str | None]:
+    return {d["id"]: device_status_digest(repo, d) for d in cfg["devices"] if d.get("journal")}
+
+
+def record_pre_digest(cfg: dict, session: str, data: dict, command: str) -> None:
+    """Before a shell command that may write: the state of the journaled devices' files in its checkout."""
+    if not data.get("tool_use_id") or read_only(command):
+        return
+    repo = repo_for_command(command, data.get("cwd"))
+    if repo is None:
+        return
+    record_event(cfg, session, event="pre_digest", tool_use_id=data["tool_use_id"], repo=str(repo),
+                 digests=_gated_digests(repo, cfg))
+
+
+def record_shell_changes(cfg: dict, session: str, data: dict, command: str) -> None:
+    """After that command: a device whose files changed across it was changed by this session."""
+    tool_use_id = data.get("tool_use_id")
+    if not tool_use_id:
+        return
+    before = next((e for e in reversed(read_events(cfg, session))
+                   if e.get("event") == "pre_digest" and e.get("tool_use_id") == tool_use_id), None)
+    if not before:
+        return
+    repo = Path(before["repo"])
+    for device_id, digest in _gated_digests(repo, cfg).items():
+        if digest is not None and before["digests"].get(device_id) not in (None, digest):
+            dev = device_cfg(cfg, device_id) or {}
+            record_event(cfg, session, event="shell_changed", device=device_id, repo=str(repo),
+                         command=redact(command)[:500], journal_max=journal_max(repo, dev["journal"]))
+
+
 def on_post_tool(data: dict, cfg: dict) -> int:
     tool = data.get("tool_name", "")
     tool_input = data.get("tool_input") or {}
@@ -758,6 +858,7 @@ def on_post_tool(data: dict, cfg: dict) -> int:
         return 0
 
     command = tool_input.get("command") or ""
+    _quiet(record_shell_changes, cfg, session, data, command)
     kind = classify(command, cfg)
     if not kind:
         return 0
@@ -792,8 +893,15 @@ def on_post_tool(data: dict, cfg: dict) -> int:
     return 0
 
 
-def touched_devices(data: dict, cfg: dict) -> dict[tuple[str, str], dict]:
-    """(device id, checkout) -> {'reasons': [...], 'baseline': journal number before this session's work}."""
+def touched_devices(data: dict, cfg: dict, unattributed: list | None = None) -> dict[tuple[str, str], dict]:
+    """(device id, checkout) -> {'reasons': [...], 'baseline': journal number before this session's work}.
+
+    A change counts as this session's only when it is seen across one of its
+    own tool calls (an edit, a build or flash, a shell command that changed the
+    files, or a commit it made). A change seen only by comparing the working
+    tree with the baseline (another process, a parallel session, a stash) is
+    added to unattributed instead, for a warning.
+    """
     session = data.get("session_id", "unknown")
     events = read_events(cfg, session)
     bases = baselines(events)
@@ -808,22 +916,25 @@ def touched_devices(data: dict, cfg: dict) -> dict[tuple[str, str], dict]:
             entry["baseline"] = journal_at if entry["baseline"] is None else min(entry["baseline"], journal_at)
 
     for e in events:
-        if e.get("event") in ("build", "flash", "file_changed", "flash_allowed") and e.get("device"):
+        if e.get("event") in ("build", "flash", "file_changed", "flash_allowed", "shell_changed") and e.get("device"):
             repo = e.get("repo") or (str(fallback) if fallback else None)
             if not repo:
                 continue
             reason = {"build": "ran a build", "flash": "ran a flash or bootloader command",
                       "flash_allowed": "ran a flash or bootloader command",
-                      "file_changed": f"changed {e.get('path')}"}[e["event"]]
+                      "file_changed": f"changed {e.get('path')}",
+                      "shell_changed": "changed its files with a shell command"}[e["event"]]
             add(e["device"], repo, reason, e.get("journal_max"))
     for key, base in bases.items():
         repo = Path(base["repo"])
         for device in cfg["devices"]:
-            before = (base.get("devices") or {}).get(device["id"], {})
-            if before.get("status") is not None and device_status_digest(repo, device) not in (None, before["status"]):
-                add(device["id"], base["repo"], "changed its files (Git working tree)")
             if base.get("reflog_count") is not None and session_commit_changes(repo, device, int(base["reflog_count"])):
                 add(device["id"], base["repo"], "committed changes to its files")
+            before = (base.get("devices") or {}).get(device["id"], {})
+            if (unattributed is not None and device.get("journal") and (device["id"], base["repo"]) not in result
+                    and before.get("status") is not None
+                    and device_status_digest(repo, device) not in (None, before["status"])):
+                unattributed.append(f"{device['id']} files in {base['repo']}")
     for (device_id, repo), entry in result.items():
         base = bases.get(norm(repo))
         before = (base or {}).get("devices", {}).get(device_id, {})
@@ -835,7 +946,8 @@ def touched_devices(data: dict, cfg: dict) -> dict[tuple[str, str], dict]:
 def on_stop(data: dict, cfg: dict) -> int:
     session = data.get("session_id", "unknown")
     problems = []
-    for (device_id, repo_text), info in touched_devices(data, cfg).items():
+    unattributed: list[str] = []
+    for (device_id, repo_text), info in touched_devices(data, cfg, unattributed).items():
         device = device_cfg(cfg, device_id)
         if not device or not device.get("journal"):
             continue
@@ -860,6 +972,11 @@ def on_stop(data: dict, cfg: dict) -> int:
             problems.append(f"- {device_id}: journal entry W-{n:03d} in {where} is missing the field(s) "
                             f"{', '.join(m)} (write `unknown` or `none (<reason>)` rather than leaving one out).")
     if not problems:
+        if unattributed:
+            record_event(cfg, session, event="unattributed_change", detail=unattributed)
+            return warn("changes appeared in " + "; ".join(unattributed) + " during this session, but not through "
+                        "any of its own tool calls (another session or process, or a stash). Not blocking; if this "
+                        "session did make them, add a journal entry.")
         return 0
     message = "the device journal is not up to date for this session:\n" + "\n".join(problems)
     if data.get("stop_hook_active"):
