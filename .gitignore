@@ -56,3 +56,7 @@ tests/benchmarks/crypto/esp_idf/noise_xk_ready_radio/sdkconfig.old
 tests/benchmarks/crypto/esp_idf/espressif_libsodium_1_0_22/sdkconfig
 *.jks
 *.keystore
+
+# Claude Code: personal settings and session worktrees stay local; .claude/settings.json and .claude/hooks/ are shared
+.claude/settings.local.json
+.claude/worktrees/

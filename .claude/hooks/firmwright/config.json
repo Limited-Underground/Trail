@@ -1,0 +1,27 @@
+{
+  "_about": "Firmwright phase 2 hook settings. Paths may use {state_root}. Override this file with the FIRMWRIGHT_CONFIG environment variable, or only the state root with FIRMWRIGHT_STATE_ROOT. See docs/firmwright/README.md, section Capture and enforcement.",
+  "state_root": "D:/LimitedUnderground/Build/firmwright",
+  "evidence_dir": "{state_root}/evidence",
+  "go_ahead_dir": "{state_root}/go-ahead",
+  "sessions_dir": "{state_root}/sessions",
+  "state_dir": "{state_root}/state",
+  "devices": [
+    {
+      "id": "wio-tracker-l1-pro",
+      "hints": ["wio[_-]?tracker", "wio[_-]l1"],
+      "paths": [
+        "firmware/targets/wio_tracker_l1_*",
+        "docs/firmwright/devices/wio-tracker-l1-pro"
+      ],
+      "journal": "docs/firmwright/devices/wio-tracker-l1-pro/JOURNAL.md",
+      "transcripts_dir": "D:/LimitedUnderground/Backup/TRL-WIO/transcripts"
+    },
+    {
+      "id": "heltec-v4",
+      "hints": ["heltec"],
+      "paths": ["firmware/targets/heltec_v4_*"]
+    }
+  ],
+  "extra_build_patterns": [],
+  "extra_flash_patterns": []
+}

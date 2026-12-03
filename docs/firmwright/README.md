@@ -212,3 +212,118 @@ value that does not apply is written `none` with the reason.
 
 Each fact has one home. When a detailed record exists here, the workbook keeps
 a one-line summary and a link to it, not a second copy.
+
+## Capture and enforcement
+
+Phase 2 (D-252). Claude Code hooks in this repository capture builds and
+flashes and enforce the records, so that the record does not depend on anyone
+remembering. They run in every Claude Code session opened in this repository
+(or a worktree of it). Files:
+
+| Path | What it is |
+|---|---|
+| `.claude/settings.json` | Wires the hooks to Claude Code events. |
+| `.claude/hooks/firmwright/fwr_hook.py` | All the hooks: one Python script (standard library only), called as `fwr_hook.py <event>`. |
+| `.claude/hooks/firmwright/config.json` | Devices (ID, command hints, file paths, journal, transcript folder) and the folders below. |
+| `.claude/hooks/firmwright/New-GoAhead.ps1` | The owner's tool for recording a flash go-ahead. Only the owner runs it. |
+| `tests/host/firmwright_hooks_tests.py` | Pass and block cases for every hook, run by `tools/Test-Host.ps1` (Python shard). |
+
+### What each hook does
+
+| Event | Hook | Result |
+|---|---|---|
+| SessionStart | Baseline | Notes each device's last journal entry number, the Git `HEAD` and a hash of the device files' uncommitted state. |
+| PreToolUse (Bash, PowerShell) | **Flash gate** | Refuses any flash or bootloader command unless the owner's go-ahead for this session and device is recorded. Build-only commands pass. Fails closed. |
+| PreToolUse (Write, Edit) and the flash gate | Go-ahead guard | Refuses any Claude write to the go-ahead folder and any command that names `New-GoAhead`. Claude may list and read the folder. |
+| PostToolUse, PostToolUseFailure (Bash, PowerShell) | **Evidence log** | Appends one JSON line per build, flash or bootloader command, including failed ones, to `evidence/<device>.jsonl`. |
+| PostToolUse (Write, Edit) | Device file changes | Notes edits to a device's target or record files. |
+| Stop | **Journal gate** | A session that built or flashed for a device, or changed its files (by an edit, by a shell command or in a commit), cannot stop until that device's `JOURNAL.md` has a new `W-nnn` entry with the required fields. Respects `stop_hook_active`: the second stop is let through with a warning to the owner and is recorded, so it cannot loop. |
+| PreCompact | Notes | Saves a copy of the transcript and a notes file (devices touched, build and flash commands so far, the last messages) to `sessions/<session>/`. |
+| SessionEnd | Transcript archive | Copies the full transcript (and its subagent transcripts) of a session that touched a device to that device's transcript folder: for the Wio, `D:\LimitedUnderground\Backup\TRL-WIO\transcripts\`. |
+
+The journal gate applies to devices with a `journal` in `config.json` (now
+the Wio Tracker L1 Pro: `firmware/targets/wio_tracker_l1_*` and
+`docs/firmwright/devices/wio-tracker-l1-pro/`; the journal file itself does
+not count as a change). Other devices, such as the Heltec V4, are logged but
+not gated. A command is assigned to a device by the hints in `config.json`
+(`wio_tracker`, `heltec`); a command with no hint is logged as `unassigned`.
+
+### Which commands count
+
+A tool counts only where a command starts, so `rg esptool` or
+`cat tools/Build-X.ps1` is neither a build nor a flash.
+
+| Kind | Commands |
+|---|---|
+| Build | `pio run` / `platformio run` without an upload target; `idf.py build` (and `all`, `app`, `bootloader`, `size`, `reconfigure`, `set-target`, `clean`, `uf2`); `tools/Build-*.ps1`; `esptool merge_bin` / `elf2image`; `nrfutil pkg generate`; `adafruit-nrfutil dfu genpkg`; `uf2conv -c` |
+| Flash or bootloader | `pio run -t upload` (and `program`, `fuses`, `bootloader`, `erase`); any `idf.py …flash`, `erase-*`, `efuse-*`; any `esptool` device command (including `read_flash`); `espefuse`; `nrfutil dfu` / `device` / `program` / `recover`; `adafruit-nrfutil dfu …`; `nrfjprog`; `uf2conv` without `-c`; copying a `.uf2` file to a drive root (`E:\`, `/media/…`); a 1200-baud touch (`mode COMn BAUD=1200`, `--touch 1200`, `stty … 1200`) |
+
+A command with both is treated as a flash. Scripts that flash through
+their own code (for example older `tools/ot1*_runner.py` bench runners) are
+not recognised by name; add a regular expression to `extra_flash_patterns` in
+`config.json` before using one.
+
+### Files outside Git
+
+Nothing the hooks write is in this repository. Default state root:
+`D:\LimitedUnderground\Build\firmwright\`, changed with `state_root` in
+`config.json` or the `FIRMWRIGHT_STATE_ROOT` environment variable; a whole
+other config file can be named with `FIRMWRIGHT_CONFIG`.
+
+| Folder | Contents |
+|---|---|
+| `evidence\<device>.jsonl` | The evidence log. One line per command: `time`, `session`, `device`, `kind` (`build` or `flash`), `tool`, `command` (passwords and tokens redacted), `cwd`, `result` (`ok`, `exit N`, `interrupted`, `failed`), `exit_code`, `output_sha256` and `output_bytes` of the command's output, `tool_use_id`, `duration_ms`, and for a flash the `go_ahead` file used. |
+| `go-ahead\` | Owner go-ahead files (below). |
+| `state\<session>.jsonl` | Each session's hook events, which the journal gate reads. |
+| `sessions\<session>\` | Pre-compaction notes and transcript copies. |
+
+A Bash command that succeeds has no exit code in Claude Code's hook input, so
+it is logged as `ok` with `exit_code` 0; a failed command comes through
+PostToolUseFailure and its exit code is read from the error text
+(`Exit code N`).
+
+### Flash go-ahead file
+
+A device session needs the owner present and the owner's go-ahead for that
+session (AGENTS.md). When the flash gate refuses a command, its message gives
+the session ID and the command for the owner to run in their own terminal
+(a normal PowerShell window, not a Claude tool):
+
+```powershell
+pwsh -File .claude\hooks\firmwright\New-GoAhead.ps1 -Device wio-tracker-l1-pro -Session <session ID>
+```
+
+It asks for the owner's words and writes
+`<state root>\go-ahead\<YYYY-MM-DD>-<device>-<first 8 characters of the session>.md`:
+
+```markdown
+# Firmwright go-ahead
+
+- device: wio-tracker-l1-pro
+- session: <full session ID>
+- owner-words: Go ahead and flash the Wio on COM7
+- recorded: 2026-12-10T14:05:00+01:00
+- expires: 2026-12-11T02:05:00+01:00
+- scope: flash, bootloader
+- recorded-by: owner, New-GoAhead.ps1 run by hand on <computer>
+```
+
+The gate accepts a file only if `device`, `session`, `owner-words`,
+`recorded` and `expires` are all present, `session` is the current session,
+`device` is the command's device (or `any`), it has not expired (12 hours by
+default, 24 at most) and `scope` includes flash. The hooks never create or
+approve a go-ahead: Claude cannot write to the folder, cannot run the helper
+(it refuses inside a Claude Code tool shell or without an interactive console),
+and the journal entry quotes the same words in its `go-ahead` field.
+
+### Failure behaviour and speed
+
+- Every hook fails open: if the script itself fails, the action goes ahead and
+  Claude Code shows a `Firmwright hook` warning.
+- The flash gate fails closed: if the script fails while checking a command
+  that looks like a device command, the command is refused; and
+  `settings.json` sets `onFailure: block` (Claude Code 2.1.295 or later), so a
+  Bash or PowerShell call is refused if Python itself cannot start or the hook
+  times out. Python must be on `PATH` as `python`.
+- An ordinary tool call costs one Python start (about 0.1 s measured on the
+  workspace PC, median of 20 calls, in the tests).
