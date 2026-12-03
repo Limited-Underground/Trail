@@ -136,7 +136,7 @@ def write_tree(root: Path, files: dict):
 
 
 def git(root: Path, *args):
-    subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=fwr-test",
                     "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args],
                    check=True, capture_output=True)
 
