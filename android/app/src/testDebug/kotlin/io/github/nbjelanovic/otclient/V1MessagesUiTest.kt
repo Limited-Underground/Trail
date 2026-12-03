@@ -82,7 +82,13 @@ class V1MessagesUiTest {
     }
 
     @Test fun needAssistanceBannerAndUnreadDotStayUntilTheConversationIsOpened() {
+        // I-221: the Need assistance notification goes when the conversation is opened from the strip.
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        AndroidV1MessageNotifications(app).show(V1ReceivedTextEntry(3, 0u, 0uL, "Need assistance", earlier, status = 2))
+        assertEquals(1, manager.activeNotifications.size)
         showApp(pairedApp())
+        assertEquals(1, manager.activeNotifications.size)
         ui.onNodeWithText("Need assistance").assertIsDisplayed()
         ui.onNodeWithContentDescription(V1_UNREAD_MESSAGES_DESCRIPTION, useUnmergedTree = true).assertExists()
         // The banner shows on every tab.
@@ -96,6 +102,24 @@ class V1MessagesUiTest {
         ui.onAllNodesWithContentDescription(V1_UNREAD_MESSAGES_DESCRIPTION, useUnmergedTree = true).assertCountEquals(0)
         assertEquals(3L, V1ConversationReadMark(app).load())
         assertTrue(V1ConversationOnScreen.open)
+        ui.runOnIdle { assertEquals(0, manager.activeNotifications.size) }
+    }
+
+    /** I-221: a paired-device notification posted before the conversation key existed is cleared too. */
+    @Test fun clearingAConversationLeavesOtherConversationsAndClearsOlderPairedNotifications() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val notifications = AndroidV1MessageNotifications(app)
+        notifications.show(V1ReceivedTextEntry(2, 4097u, 1uL, "Late 8", earlier))
+        val older = Notification.Builder(app, AndroidV1MessageNotifications.MESSAGES_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification).setContentTitle(V1_PAIRED_CONVERSATION_NAME).build()
+        manager.notify(AndroidV1MessageNotifications.NOTIFICATION_TAG, 1, older)
+        manager.notify(AndroidV1MessageNotifications.GROUP_NOTIFICATION_TAG, 9, older)
+        assertEquals(3, manager.activeNotifications.size)
+        notifications.clear(V1ConversationKey.Group(0x107uL))
+        assertEquals(3, manager.activeNotifications.size)
+        notifications.clear(V1ConversationKey.Paired)
+        assertEquals(listOf(AndroidV1MessageNotifications.GROUP_NOTIFICATION_TAG), manager.activeNotifications.map { it.tag })
     }
 
     @Test fun composerCountsSendsAndClearsTheDraft() {

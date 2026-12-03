@@ -201,9 +201,28 @@ internal class AndroidV1MessageNotifications(context: Context) {
                 .setWhen(atMillis.takeIf { it > 0L } ?: System.currentTimeMillis())
                 .setShowWhen(true)
                 .build()
+            notification.extras.putString(EXTRA_CONVERSATION_KEY, conversation.key) // I-221: found again by [clear].
             manager.notify(tag, (id and Int.MAX_VALUE.toLong()).toInt(), notification)
         } catch (_: RuntimeException) {
             // A notification is a convenience; the message is already saved in the history.
+        }
+    }
+
+    /**
+     * I-221: once the person has a conversation open (from the Need assistance strip, Messages, Group or the
+     * notification itself), its notifications are cleared, so an old alert is not listed next to a new one.
+     */
+    fun clear(conversation: V1ConversationKey) {
+        try {
+            val manager = app.getSystemService(NotificationManager::class.java) ?: return
+            manager.activeNotifications.filter { posted ->
+                val key = posted.notification.extras.getString(EXTRA_CONVERSATION_KEY)
+                // Posted before I-221 without the key: the paired device's tag is its conversation.
+                key == conversation.key || (key == null && conversation == V1ConversationKey.Paired &&
+                    posted.tag == NOTIFICATION_TAG)
+            }.forEach { manager.cancel(it.tag, it.id) }
+        } catch (_: RuntimeException) {
+            // Clearing is a convenience; the conversation is open either way.
         }
     }
 
@@ -242,6 +261,7 @@ internal class AndroidV1MessageNotifications(context: Context) {
         const val ASSISTANCE_CHANNEL_ID = "meshtrail-need-assistance"
         const val NOTIFICATION_TAG = "meshtrail-message"
         const val GROUP_NOTIFICATION_TAG = "meshtrail-group-message"
+        const val EXTRA_CONVERSATION_KEY = "io.github.nbjelanovic.otclient.extra.NOTIFICATION_CONVERSATION"
         private const val OPEN_CONVERSATION_REQUEST = 1
     }
 }
