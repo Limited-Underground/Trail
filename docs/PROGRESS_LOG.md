@@ -17,8 +17,13 @@ Issue #370 (Firmwright, Portfolio D-252); before the first new Wio code (#344).
   are saved before compaction; the transcript is archived at session end.
 - The owner records a go-ahead with `.claude/hooks/firmwright/New-GoAhead.ps1` in their own terminal;
   Claude can neither write the go-ahead folder nor run the helper.
-- Tests: `tests/host/firmwright_hooks_tests.py`, 28 cases with fake hook inputs (pass and block for
-  every hook), also in `tools/Test-Host.ps1`; median 103 ms per ordinary hook call. Claude Code
+- Review fixes: any copy or move of a `.uf2` and more launch forms count as flashes, with a backstop
+  on flash verbs; Claude cannot edit the hooks, the settings or the go-ahead folder (guard and
+  `permissions.deny`); worktrees are tracked per checkout; only this session's commits count;
+  commit messages, PR bodies and heredocs are not commands; more secret forms are redacted.
+- Tests: `tests/host/firmwright_hooks_tests.py`, 39 tests with fake hook inputs (pass and block for
+  every hook), also in `tools/Test-Host.ps1`; median about 0.12 s per ordinary hook call. The
+  hooks allow the Firmwright checker's own commands without logging them. Claude Code
   2.1.334 loaded the settings and ran the session hooks in a headless run.
   Dry run on Heltec work: `tools/Build-HeltecV4BenchTarget.ps1` built offline (exit 0, 308 s, no
   device) and its real command and 226 KB output went through the hooks: logged to `heltec-v4.jsonl`
