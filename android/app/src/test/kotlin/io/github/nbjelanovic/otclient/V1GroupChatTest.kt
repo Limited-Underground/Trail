@@ -10,9 +10,10 @@ import org.junit.Test
 
 /** Task 5 (F8 member messages): the phone side of the group conversation. */
 class V1GroupChatTest {
-    private class Harness {
+    /** [shared] stands for the runtime's store, which outlives each connection's session. */
+    private class Harness(shared: V1GroupChatStore? = null) {
         var now = 1_000_000L
-        val store = V1GroupChatStore { now }
+        val store = shared ?: V1GroupChatStore { now }
         val sent = mutableListOf<Pair<UInt, ByteArray>>()
         val received = mutableListOf<V1GroupChatMessage>()
         var changes = 0
@@ -64,6 +65,69 @@ class V1GroupChatTest {
         assertEquals(listOf("Hi", "On my way", "Back"), h.store.messages.map { it.text })
         // After a board restart the texts are new: notified.
         assertEquals(listOf("Back"), h.received.map { it.text })
+    }
+
+    /**
+     * I-210 (bench 2026-12-03): board B restarted, the S24 reconnected, and B received one text. The
+     * app still asked "after serial 2" of the old boot, B answered "nothing newer" (which names no
+     * boot), and the text showed only after the app was reopened.
+     */
+    @Test fun aReconnectAfterABoardRestartReadsTheNewBootFromTheStart() {
+        val store = V1GroupChatStore { 1_000_000L }
+        val before = Harness(store)
+        before.session.poll()
+        before.reply(message(boot = 7u, serial = 1u, text = "Hi"))
+        before.session.poll()
+        before.reply(message(boot = 7u, serial = 1u, text = "Hi"))
+        before.session.poll()
+        before.reply(message(boot = 7u, serial = 2u, text = "On my way"))
+        before.session.poll()
+        assertEquals(2, after(before.sent.last().second))
+        before.reply(header(11, 5))
+
+        // The board restarted: the link dropped and a new connection makes a new session.
+        val h = Harness(store)
+        h.session.poll()
+        assertEquals(0, after(h.sent.last().second))
+        // Restarted with nothing received yet: keep asking from the start.
+        h.reply(header(11, 5))
+        h.session.poll()
+        assertEquals(0, after(h.sent.last().second))
+        h.reply(message(boot = 8u, serial = 1u, text = "after restart"))
+        assertTrue(h.more)
+        h.session.poll()
+        assertEquals(0, after(h.sent.last().second))
+        h.reply(message(boot = 8u, serial = 1u, text = "after restart"))
+        assertEquals(listOf("Hi", "On my way", "after restart"), store.messages.map { it.text })
+        // A text after a board restart is new: notified without reopening the app.
+        assertEquals(listOf("after restart"), h.received.map { it.text })
+        h.session.poll()
+        assertEquals(1, after(h.sent.last().second))
+    }
+
+    /** A reconnect to the same boot (no restart) shows nothing twice and goes on after the last serial. */
+    @Test fun aReconnectToTheSameBootShowsNothingTwice() {
+        val store = V1GroupChatStore { 1_000_000L }
+        val before = Harness(store)
+        before.session.poll()
+        before.reply(message(boot = 7u, serial = 1u, text = "Hi"))
+        before.session.poll()
+        before.reply(message(boot = 7u, serial = 1u, text = "Hi"))
+        before.session.poll()
+        before.reply(message(boot = 7u, serial = 2u, text = "On my way"))
+        before.session.poll()
+        before.reply(header(11, 5))
+
+        val h = Harness(store)
+        h.session.poll()
+        assertEquals(0, after(h.sent.last().second))
+        h.reply(message(boot = 7u, serial = 1u, text = "Hi"))
+        assertTrue(h.more)
+        h.session.poll()
+        assertEquals(2, after(h.sent.last().second))
+        h.reply(message(boot = 7u, serial = 3u, text = "Later"))
+        assertEquals(listOf("Hi", "On my way", "Later"), store.messages.map { it.text })
+        assertEquals(listOf("Later"), h.received.map { it.text })
     }
 
     @Test fun sendingRecordsTheTextAndFollowsItsDelivery() {

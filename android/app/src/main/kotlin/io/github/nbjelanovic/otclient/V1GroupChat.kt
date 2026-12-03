@@ -182,6 +182,13 @@ internal class BleGroupMessageSession(
     private class Pending(val exchange: UInt, val operation: CompanionGroupOperation, val groupId: ULong = 0uL,
         val number: UInt = 0u, val text: String = "")
     private var pending: Pending? = null
+    /**
+     * I-210: false until this connection's board has named its boot. A board restart always drops
+     * the link, and "nothing newer" carries no boot, so asking "after the last serial" of the old
+     * boot finds nothing on a restarted board that holds fewer texts. Each connection therefore
+     * starts by reading from the start, and only trusts the kept serial once the boot matches.
+     */
+    private var bootConfirmed = false
     private var notice: String? = null
     private var noticeGroup: ULong? = null
 
@@ -209,7 +216,7 @@ internal class BleGroupMessageSession(
             return request(Pending(0u, CompanionGroupOperation.GROUP_DELIVERY, waiting.groupId, waiting.number), payload)
         }
         return request(Pending(0u, CompanionGroupOperation.READ_GROUP_MESSAGES),
-            CompanionGroupConfigurationCodec.readGroupMessages(if (store.boot == null) 0u else store.lastSerial))
+            CompanionGroupConfigurationCodec.readGroupMessages(if (store.boot == null || !bootConfirmed) 0u else store.lastSerial))
     }
 
     /** True when the reply belonged to this session. [more] asks the caller to read again at once. */
@@ -253,10 +260,12 @@ internal class BleGroupMessageSession(
                     if (store.boot != message.boot) {
                         // First answer or a restarted board: read its kept texts from the start.
                         store.restarted(message.boot)
+                        bootConfirmed = true
                         changed()
                         more(true)
                         return true
                     }
+                    bootConfirmed = true
                     store.received(message.boot, message.serial, message.groupId, V1GroupChatRules.tag(message.sender),
                         message.number, message.text, message.missingBefore, message.conflict)
                         ?.takeIf { !store.catchingUp }?.let(onReceived)

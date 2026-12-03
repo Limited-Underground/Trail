@@ -1069,7 +1069,9 @@ Operation 9 is kept for I-158.
 
 - Read Group Messages returns the oldest kept text after the given serial, or
   `missing` when there is none. `boot` changes when the board restarts;
-  serials then start again and earlier texts are gone.
+  serials then start again and earlier texts are gone. `missing` names no
+  boot, so after each new connection the app first asks after serial 0 and
+  trusts its kept serial only once the answer shows the same boot (I-210).
 - Group Delivery returns `missing` for a number no longer kept.
 - Send Group Text returns `missing` for a group this board holds no roster
   for (a joiner before the roster arrives), `refused` for bad UTF-8 or a
