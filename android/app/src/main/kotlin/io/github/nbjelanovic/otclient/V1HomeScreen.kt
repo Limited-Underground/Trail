@@ -121,7 +121,9 @@ internal fun V1HomeScreen(
                 onAction = onBoardGroupAction,
                 locationAuthority = boardGroupLocationAuthority,
                 // Where people are: a list from the device's group locations (task 4, D-221 Q-6b).
-                locations = readySession?.groupLocation,
+                // I-212: with the members' positions the device received.
+                locations = V1GroupLocationPeers.snapshot(bluetooth?.groupRoster ?: V1BoardGroupState(),
+                    readySession?.groupLocation),
                 // Task 5: each group's chat opens in Messages.
                 onOpenChat = if (groupChat.available == true) { group ->
                     openConversation(V1ConversationKey.Group(group.groupId))

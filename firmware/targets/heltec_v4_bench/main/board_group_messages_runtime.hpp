@@ -9,7 +9,10 @@
 // - sends one frame at a time, only into an empty radio queue, never during
 //   first pairing or a QR join, and under the same transmit grant;
 // - answers the phone's Send Group Text, Read Group Messages and Group
-//   Delivery commands (OTGC 10 to 12).
+//   Delivery commands (OTGC 10 to 12), and Read Group Locations (OTGC 13):
+//   the members' positions this board received (I-212).
+// - sends this board's own position to each member while its phone shares it
+//   (the board's sharing lease, D-155), and "stopped" when sharing ends.
 // Pair keys, rosters and the board identity come only from the existing
 // owners (GroupQrPairKeys, ConfigurationGroupOwner, the identity owner).
 #include <cstdint>
@@ -39,7 +42,7 @@ public:
     void queue_drained() { queued_ = false; }
     [[nodiscard]] bool has_work() const { return messenger_ != nullptr && messenger_->has_work(); }
     void close();
-    // OTGC 10 to 12 (the phone's group chat).
+    // OTGC 10 to 13 (the phone's group chat and group locations).
     [[nodiscard]] companion::GroupConfigurationResult command(const companion::GroupConfigurationCommand&);
 
 private:
@@ -72,6 +75,7 @@ private:
     persistence::PersistentKvBackend& lane_storage() override { return lanes_; }
     persistence::PersistentKvBackend& number_storage() override { return numbers_; }
     persistence::PersistentKvBackend& receive_storage() override { return receive_; }
+    std::optional<location::v1::Frame> position(std::uint64_t group, std::uint64_t now_ms) override;
 
     HeltecV4Lora& radio_;
     security::SecureRandomSource& random_;

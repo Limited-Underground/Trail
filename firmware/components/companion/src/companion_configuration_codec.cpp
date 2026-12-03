@@ -374,6 +374,7 @@ std::size_t group_command_size(GroupConfigurationOperation operation, std::uint1
     case GroupConfigurationOperation::send_group_text:
     case GroupConfigurationOperation::read_group_messages:
     case GroupConfigurationOperation::group_delivery:
+    case GroupConfigurationOperation::read_group_locations:
         return 0;  // Sized by the invite and join progress codecs below.
     }
     return 0;
@@ -725,12 +726,18 @@ constexpr std::size_t kDeliveryCommandBytes = kGroupHeaderBytes + 8 + 4;
 constexpr std::size_t kDeliveryResultBytes = kGroupHeaderBytes + 8 + 4 + 4;
 constexpr std::size_t kSendResultBytes = kGroupHeaderBytes + 8 + 4 + 2;
 constexpr std::size_t kMessageResultFixed = kGroupHeaderBytes + 4 + 4 + 8 + kConfigurationSenderAliasBytes + 4 + 3;
+// I-212 Read Group Locations: group (8), index (1); result group (8), index,
+// count, member tag (8), stale, latitude, longitude (4 each, signed), age (4).
+constexpr std::size_t kLocationsCommandBytes = kGroupHeaderBytes + 8 + 1;
+constexpr std::size_t kLocationResultBytes = kGroupHeaderBytes + 8 + 2 + kConfigurationSenderAliasBytes + 1 + 12;
+constexpr std::uint8_t kMaximumLocationPeers = 5;
+constexpr std::int32_t kMaximumLatitudeE4 = 900000, kMaximumLongitudeE4 = 1800000;
 static_assert(kTextCommandFixed + kConfigurationGroupTextBytes <= kConfigurationPayloadBytes);
 static_assert(kMessageResultFixed + kConfigurationGroupTextBytes <= kConfigurationPayloadBytes);
 
 bool message_operation(std::uint8_t operation) {
     return operation >= static_cast<std::uint8_t>(GroupConfigurationOperation::send_group_text) &&
-        operation <= static_cast<std::uint8_t>(GroupConfigurationOperation::group_delivery);
+        operation <= static_cast<std::uint8_t>(GroupConfigurationOperation::read_group_locations);
 }
 
 bool message_command_clean(const GroupConfigurationCommand& c) {
@@ -755,6 +762,9 @@ bool message_text_valid(const GroupConfigurationTextCommand& t, GroupConfigurati
         return t.group_id == 0 && t.number == 0 && t.size == 0 && zero_from(t.bytes, 0);
     case GroupConfigurationOperation::group_delivery:
         return t.group_id != 0 && t.number != 0 && t.after == 0 && t.size == 0 && zero_from(t.bytes, 0);
+    case GroupConfigurationOperation::read_group_locations:
+        return t.group_id != 0 && t.number == 0 && t.after < kMaximumLocationPeers && t.size == 0 &&
+            zero_from(t.bytes, 0);
     default:
         return false;
     }
@@ -776,6 +786,11 @@ ConfigurationEncodeResult encode_message_command(const GroupConfigurationCommand
     case GroupConfigurationOperation::read_group_messages:
         write(b.data() + kGroupHeaderBytes, c.text.after);
         size = kReadMessagesCommandBytes;
+        break;
+    case GroupConfigurationOperation::read_group_locations:
+        write(b.data() + kGroupHeaderBytes, c.text.group_id);
+        b[kGroupHeaderBytes + 8] = static_cast<std::uint8_t>(c.text.after);
+        size = kLocationsCommandBytes;
         break;
     default:
         write(b.data() + kGroupHeaderBytes, c.text.group_id);
@@ -802,6 +817,11 @@ ConfigurationDecodeResult<GroupConfigurationCommand> decode_message_command(cons
     case GroupConfigurationOperation::read_group_messages:
         if (size != kReadMessagesCommandBytes) return {ConfigurationCodecError::malformed, {}};
         t.after = read<std::uint32_t>(b + kGroupHeaderBytes);
+        break;
+    case GroupConfigurationOperation::read_group_locations:
+        if (size != kLocationsCommandBytes) return {ConfigurationCodecError::malformed, {}};
+        t.group_id = read<std::uint64_t>(b + kGroupHeaderBytes);
+        t.after = b[kGroupHeaderBytes + 8];
         break;
     default:
         if (size != kDeliveryCommandBytes) return {ConfigurationCodecError::malformed, {}};
@@ -832,6 +852,12 @@ bool delivery_valid(const GroupConfigurationDelivery& d, bool send) {
         (!send || (d.delivered == 0 && d.failed == 0));
 }
 
+bool location_valid(const GroupConfigurationLocation& l) {
+    return l.group_id != 0 && l.count >= 1 && l.count <= kMaximumLocationPeers && l.index < l.count &&
+        l.latitude_e4 >= -kMaximumLatitudeE4 && l.latitude_e4 <= kMaximumLatitudeE4 &&
+        l.longitude_e4 >= -kMaximumLongitudeE4 && l.longitude_e4 <= kMaximumLongitudeE4;
+}
+
 bool message_valid(const GroupConfigurationMessage& m) {
     return m.serial != 0 && m.group_id != 0 && m.number != 0 && m.size >= 1 &&
         m.size <= kConfigurationGroupTextBytes && zero_from(m.bytes, m.size);
@@ -844,12 +870,30 @@ ConfigurationEncodeResult encode_message_result(const GroupConfigurationResult& 
     std::array<std::uint8_t, kConfigurationPayloadBytes> b{'O','T','G','C',1,
         static_cast<std::uint8_t>(r.operation), static_cast<std::uint8_t>(r.status)};
     if (r.status != GroupConfigurationStatus::ok) {
-        if (!(r.delivery == GroupConfigurationDelivery{}) || !(r.message == GroupConfigurationMessage{}))
+        if (!(r.delivery == GroupConfigurationDelivery{}) || !(r.message == GroupConfigurationMessage{}) ||
+            !(r.location == GroupConfigurationLocation{}))
             return {ConfigurationCodecError::malformed, 0};
         return emit(b.data(), kGroupHeaderBytes, out, capacity);
     }
     std::size_t size = 0;
     auto* p = b.data() + kGroupHeaderBytes;
+    if (r.operation == GroupConfigurationOperation::read_group_locations) {
+        const auto& l = r.location;
+        if (!(r.delivery == GroupConfigurationDelivery{}) || !(r.message == GroupConfigurationMessage{}) ||
+            !location_valid(l))
+            return {ConfigurationCodecError::malformed, 0};
+        write(p, l.group_id);
+        p[8] = l.index;
+        p[9] = l.count;
+        std::copy(l.member.begin(), l.member.end(), p + 10);
+        p += 10 + kConfigurationSenderAliasBytes;
+        p[0] = l.stale ? 1 : 0;
+        write(p + 1, l.latitude_e4);
+        write(p + 5, l.longitude_e4);
+        write(p + 9, l.age_s);
+        return emit(b.data(), kLocationResultBytes, out, capacity);
+    }
+    if (!(r.location == GroupConfigurationLocation{})) return {ConfigurationCodecError::malformed, 0};
     if (r.operation == GroupConfigurationOperation::read_group_messages) {
         const auto& m = r.message;
         if (!(r.delivery == GroupConfigurationDelivery{}) || !message_valid(m))
@@ -894,6 +938,22 @@ ConfigurationDecodeResult<GroupConfigurationResult> decode_message_result(const 
         return {ConfigurationCodecError::none, r};
     }
     const auto* p = b + kGroupHeaderBytes;
+    if (r.operation == GroupConfigurationOperation::read_group_locations) {
+        if (size != kLocationResultBytes) return {ConfigurationCodecError::malformed, {}};
+        auto& l = r.location;
+        l.group_id = read<std::uint64_t>(p);
+        l.index = p[8];
+        l.count = p[9];
+        std::copy_n(p + 10, kConfigurationSenderAliasBytes, l.member.begin());
+        p += 10 + kConfigurationSenderAliasBytes;
+        if (p[0] > 1) return {ConfigurationCodecError::malformed, {}};
+        l.stale = p[0] == 1;
+        l.latitude_e4 = read<std::int32_t>(p + 1);
+        l.longitude_e4 = read<std::int32_t>(p + 5);
+        l.age_s = read<std::uint32_t>(p + 9);
+        if (!location_valid(l)) return {ConfigurationCodecError::malformed, {}};
+        return {ConfigurationCodecError::none, r};
+    }
     if (r.operation == GroupConfigurationOperation::read_group_messages) {
         if (size < kMessageResultFixed + 1) return {ConfigurationCodecError::malformed, {}};
         auto& m = r.message;
@@ -1011,7 +1071,8 @@ ConfigurationEncodeResult encode_group_configuration_result(const GroupConfigura
     std::uint8_t* out, std::size_t capacity) {
     if (message_operation(static_cast<std::uint8_t>(result.operation)))
         return encode_message_result(result, out, capacity);
-    if (!(result.delivery == GroupConfigurationDelivery{}) || !(result.message == GroupConfigurationMessage{}))
+    if (!(result.delivery == GroupConfigurationDelivery{}) || !(result.message == GroupConfigurationMessage{}) ||
+        !(result.location == GroupConfigurationLocation{}))
         return {ConfigurationCodecError::malformed, 0};
     if (result.operation == GroupConfigurationOperation::join_progress) {
         const bool ok = result.status == GroupConfigurationStatus::ok;

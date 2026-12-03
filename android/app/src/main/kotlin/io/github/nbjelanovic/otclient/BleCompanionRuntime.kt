@@ -70,6 +70,8 @@ internal const val INITIAL_GATT_PROFILE_TIMEOUT_MILLIS = 45_000L
 internal const val NEGOTIATION_STEP_TIMEOUT_MILLIS = 15_000L
 internal const val ACTION_RESULT_TIMEOUT_MILLIS = 10_000L
 internal const val GROUP_CHAT_POLL_MILLIS = 5_000L
+/** I-212: members' positions are read every second group chat poll (10 s; they change once a minute). */
+internal const val GROUP_LOCATION_POLL_TICKS = 2
 private const val F7_TEXT_DELIVERY_TIMEOUT_MILLIS = 30_000L
 private const val CARRIER_DOMAIN_OFFSET = 22
 private val QUICK_STATUS_CARRIER_DOMAIN = byteArrayOf('Q'.code.toByte(), 'S'.code.toByte())
@@ -535,6 +537,9 @@ class BleCompanionRuntime(
     private var groupChatEnabled = false
     private var groupChatTimer: BleReconnectLease? = null
     private var groupChatDue = false
+    // I-212: read the members' positions every few group chat polls.
+    private var groupLocationDue = false
+    private var groupChatTicks = 0
     private var automaticGroupReadPending = false
     private var pumpingAutomaticConfiguration = false
     private var normalProfileConfirmedAfterPromotion = false
@@ -588,6 +593,7 @@ class BleCompanionRuntime(
             groupChatTimer = null
             if (accepts(callbackGeneration) && configurationSession === session && state is BleRuntimeState.Ready) {
                 groupChatDue = true
+                if (++groupChatTicks % GROUP_LOCATION_POLL_TICKS == 0) groupLocationDue = true
                 pumpAutomaticConfiguration()
                 scheduleGroupChat()
             }
@@ -2400,7 +2406,8 @@ class BleCompanionRuntime(
             pendingAction!=null || pendingStatusRefresh!=null || groupConfirmationSession?.busy==true) return
         val session=configurationSession ?: return
         if (session.busy || (!session.hasLocationCleanup && !automaticNameReadPending && !automaticTimeSyncPending &&
-                !automaticGroupReadPending && !groupChatDue && !session.groupMessagesWaiting)) {
+                !automaticGroupReadPending && !groupChatDue && !session.groupMessagesWaiting &&
+                !(session.groupLocationsPollable && (groupLocationDue || session.groupLocationsWaiting)))) {
             scheduleGroupChat()
             return
         }
@@ -2418,6 +2425,9 @@ class BleCompanionRuntime(
                         session.submitBoardGroupAction(V1BoardGroupAction.Refresh)
                     }
                     groupChatDue || session.groupMessagesWaiting -> { groupChatDue=false;session.pollGroupMessages() }
+                    session.groupLocationsPollable && (groupLocationDue || session.groupLocationsWaiting) -> {
+                        groupLocationDue=false;session.pollGroupLocations()
+                    }
                     else -> break
                 }
                 // Consume before sending, including an uncertain write: no automatic retry loop.
@@ -3902,6 +3912,7 @@ class BleCompanionRuntime(
         automaticTimeSyncPending=false
         automaticGroupReadPending=false
         groupChatDue=false
+        groupLocationDue=false
         groupChatTimer?.close()
         groupChatTimer=null
         configurationSession?.close()

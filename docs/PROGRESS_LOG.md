@@ -4,6 +4,35 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-03
 
+### OT-0366 Group positions go over the radio and reach "Where people are" (I-212)
+
+V1 requirement 6 (location in a group); checklist F10 and A7; issue #102. Found at the
+2026-12-03 bench recheck (main `a2f3fb7f`, Link Test image, step G17): after a join with
+location sharing Required and Share my location, neither board sent a location frame and
+"Where people are" stayed empty on both phones.
+
+- Cause: the chain stopped at the board. The app sent the phone's position and the board
+  kept it under the sharing lease (PR #307), but nothing sent it over the radio, nothing
+  stored a received one, and no command passed one to the app, whose list was always
+  built empty.
+- Board (Link Test only, like the rest of the group radio traffic, D-170 b): the group
+  messenger sends this board's position as group content type 5 (the `OTLP` location
+  frame) over each member's protected pair link: at once when sharing starts, then every
+  60 s while the lease is current, and "stopped" when it ends. Only under the exact
+  roster the phone consented under, only while the rule is not off, after any waiting
+  roster piece or text; a member silent for 10 minutes gets one per 10 minutes. The
+  receiver checks the roster and rule, keeps the latest position per member in memory,
+  shows it as stale from 150 s and drops it at 240 s. New log lines: `location sent` and
+  `location received` (counts only, never coordinates).
+- Phone command OTGC 13 Read Group Locations: the index-th member position the board
+  holds for a group. The app reads them every 10 s while a group shares location and
+  lists them in "Where people are" by the member's roster name. Boards without the
+  command don't answer; the app then stops asking on that connection.
+- V1 pairs are admin-to-member only, so a member sees the admin's position and the admin
+  sees every member's. Conversation (direct) location is not built at either end yet (F9).
+- Position source stays the phone's GPS (D-155; D-246: board GPS after V1).
+- Host: `group_member_messages_tests` 16 groups (4 new), `companion_location_owner_tests`
+  7 (1 new), dispatcher codec and correlation for OTGC 13, protocol and app JVM tests.
 ### OT-0357 Paired-device texts say Delivered to the device (I-213)
 
 Bench recheck 2026-12-03 (main `a2f3fb7f`, steps P8-C2): the S24 showed "Ping 6" as

@@ -116,6 +116,22 @@ void ConfigurationLocationOwner::observe(const DeviceNameContext* context, std::
     expire(directs_);
 }
 
+std::optional<loc::Frame> ConfigurationLocationOwner::group_position(std::uint64_t group_id,
+                                                                    std::uint64_t now_ms) noexcept {
+    if (group_id == 0 || !attachment_) return std::nullopt;
+    // The radio loop reads its clock once per pass; a command handled later in
+    // that pass may have stamped a slightly later time. Never read the lease
+    // before its own last renewal (that would end it).
+    const auto now = now_ms < last_now_ms_ ? last_now_ms_ : now_ms;
+    for (auto& entry : groups_) {
+        if (entry.scope.kind != Kind::group || entry.scope.id != group_id || entry.wire_lease == 0) continue;
+        auto frame = entry.sharing.position(entry.audience, now);
+        if (!frame) entry.wire_lease = 0;
+        return frame;
+    }
+    return std::nullopt;
+}
+
 ConfigurationLocationOwner::Entry* ConfigurationLocationOwner::entry_for(
     const ConfigurationLocationScope& scope, bool allow_new) {
     if (scope.kind == Kind::group) {

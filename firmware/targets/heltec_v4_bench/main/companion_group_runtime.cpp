@@ -199,6 +199,8 @@ companion::ConfigurationGroupOwner& group_owner(companion::DeviceNameAuthoritySo
 }
 
 #if OPENTRAIL_LORA_LINK_TEST
+companion::ConfigurationLocationOwner* g_location_owner = nullptr;
+
 class BoardLocationAudiences final : public companion::ConfigurationLocationAudienceSource {
 public:
     explicit BoardLocationAudiences(companion::ConfigurationGroupOwner& groups) : groups_(groups) {}
@@ -245,8 +247,11 @@ companion::ConfigurationLocationBackend& companion_location_backend(
     companion::DeviceNameAuthoritySource& authority) {
     static BoardLocationAudiences audiences{group_owner(authority)};
     static companion::ConfigurationLocationOwner owner{authority, audiences};
+    g_location_owner = &owner;
     return owner;
 }
+
+companion::ConfigurationLocationOwner* companion_location_owner_started() { return g_location_owner; }
 #endif
 
 bool board_public_alias(std::array<char, identity::roster::kMaximumAliasBytes>& out, std::size_t& size) {

@@ -1054,6 +1054,23 @@ once, reports skipped numbers and flags a number reused with other content.
 A receive history starts only with a new pair's keys, before their first
 frame.
 
+**Positions (I-212).** Type 5 in the pair's DATA plaintext, followed by the
+location frame (`v1_location_frame`, `OTLP`: group scope with the roster
+version and full digest, then the position and fix age, or "stopped"). The
+board's phone shares under the board's sharing lease (D-155: phone GPS, a new
+fix at least every 15 s); while the lease is current the board sends its
+position to each member it has a pair with: the first at once, then one every
+60 s, and one "stopped" when the lease ends. Positions wait while a roster
+piece or a text is waiting for that member. A position is sent only under the
+exact roster the phone consented under, and only while the rule is not off.
+A member not heard from with the current roster for 10 minutes gets one
+position per 10 minutes until it answers (rule 6). A receiver takes a position
+only from a member of its current roster naming that roster (or an older
+version), refuses it when the rule is off, and keeps the latest per member in
+memory only. Members have pairs only with the admin in V1, so a member sees the
+admin's position and the admin sees every member's; member-to-member positions
+wait for introduced pairs (I-159).
+
 **Sending a text.** The sender's numbers come from `ot_group_num`, one
 committed number per text, so a restart continues right after the last text
 and the receiver's "missing before" count means texts really sent (I-211; 32
@@ -1069,6 +1086,7 @@ Operation 9 is kept for I-158.
 | Send Group Text | 10 | Group ID (8), size (1, 1 to 80), text | Group ID (8), number (4), members sent to (1), members with no pair (1) |
 | Read Group Messages | 11 | After serial (4) | Boot (4), serial (4), group ID (8), sender (first 8 bytes of its key), number (4), conflict (1), missing before (1), size (1), text |
 | Group Delivery | 12 | Group ID (8), number (4) | Group ID (8), number (4), sent to (1), no pair (1), delivered (1), failed (1) |
+| Read Group Locations | 13 | Group ID (8), index (1, 0 to 4) | Group ID (8), index (1), count (1), member (first 8 bytes of its key), stale (1), latitude (4, signed, 1e-4 degrees), longitude (4, same), age in seconds (4) |
 
 - Read Group Messages returns the oldest kept text after the given serial, or
   `missing` when there is none. `boot` changes when the board restarts;
@@ -1076,6 +1094,10 @@ Operation 9 is kept for I-158.
   boot, so after each new connection the app first asks after serial 0 and
   trusts its kept serial only once the answer shows the same boot (I-210).
 - Group Delivery returns `missing` for a number no longer kept.
+- Read Group Locations (I-212) returns the index-th member position this
+  board holds for the group, or `missing` past the last one. The age is the
+  fix age when sent plus the time since this board received it; a position is
+  stale from 150 s and dropped at 240 s.
 - Send Group Text returns `missing` for a group this board holds no roster
   for (a joiner before the roster arrives), `refused` for bad UTF-8 or a
   board not on the roster.

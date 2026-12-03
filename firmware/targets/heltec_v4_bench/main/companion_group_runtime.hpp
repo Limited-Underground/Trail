@@ -5,7 +5,7 @@
 #include "opentrail/group_roster.hpp"
 #include "opentrail/secure_random.hpp"
 
-namespace opentrail::companion { class ConfigurationGroupOwner; }
+namespace opentrail::companion { class ConfigurationGroupOwner; class ConfigurationLocationOwner; }
 namespace opentrail::persistence { class GroupQrPairKeys; }
 
 namespace opentrail::target::heltec_v4_bench {
@@ -52,6 +52,9 @@ bool board_public_alias(std::array<char, identity::roster::kMaximumAliasBytes>& 
 #if OPENTRAIL_LORA_LINK_TEST
 companion::ConfigurationLocationBackend& companion_location_backend(
     companion::DeviceNameAuthoritySource& authority);
+// I-212: the location owner once the companion runtime has built it, else
+// null. App task only (group positions over the radio).
+companion::ConfigurationLocationOwner* companion_location_owner_started();
 #endif
 
 }  // namespace opentrail::target::heltec_v4_bench

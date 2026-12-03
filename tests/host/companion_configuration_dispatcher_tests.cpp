@@ -5,6 +5,9 @@
 #include "companion_configuration_lane.hpp"
 #include "opentrail/companion_region_catalog.hpp"
 #include <algorithm>
+#include <array>
+#include <string>
+#include <vector>
 #include <functional>
 #include <iostream>
 using namespace opentrail::companion;
@@ -681,6 +684,94 @@ void group_member_message_results_correlate() {
     EXPECT(missing.status == GroupStatus::missing);
 }
 
+// I-212: Read Group Locations (OTGC 13) bytes, shared with the app's codec
+// test, and its correlation by group and index.
+void group_locations_codec_and_correlation() {
+    const auto hex = [](const char* text) {
+        std::vector<std::uint8_t> out;
+        for (std::size_t i = 0; text[i] && text[i + 1]; i += 2)
+            out.push_back(static_cast<std::uint8_t>(std::stoi(std::string(text + i, 2), nullptr, 16)));
+        return out;
+    };
+    GroupConfigurationCommand read{GroupOp::read_group_locations};
+    read.text.group_id = 0x1122334455667788ULL;
+    read.text.after = 1;
+    std::array<std::uint8_t, kConfigurationPayloadBytes> buffer{};
+    auto encoded = encode_group_configuration_command(read, buffer.data(), buffer.size());
+    const auto command_bytes = hex("4f544743010d0000887766554433221101");
+    EXPECT(encoded.encoded() && encoded.encoded_bytes == command_bytes.size() &&
+           std::equal(command_bytes.begin(), command_bytes.end(), buffer.begin()));
+    const auto decoded = decode_group_configuration_command(command_bytes.data(), command_bytes.size());
+    EXPECT(decoded.decoded() && decoded.value.text == read.text);
+    GroupConfigurationCommand bad = read;
+    bad.text.after = 5;  // at most five other members
+    EXPECT(!encode_group_configuration_command(bad, buffer.data(), buffer.size()).encoded());
+    bad = read;
+    bad.text.group_id = 0;
+    EXPECT(!encode_group_configuration_command(bad, buffer.data(), buffer.size()).encoded());
+
+    GroupConfigurationResult result{GroupOp::read_group_locations, GroupStatus::ok};
+    auto& l = result.location;
+    l.group_id = 0x1122334455667788ULL;
+    l.index = 0;
+    l.count = 2;
+    for (std::uint8_t i = 0; i < 8; ++i) l.member[i] = static_cast<std::uint8_t>(i + 1);
+    l.stale = true;
+    l.latitude_e4 = -334512;
+    l.longitude_e4 = 1120740;
+    l.age_s = 75;
+    encoded = encode_group_configuration_result(result, buffer.data(), buffer.size());
+    const auto result_bytes =
+        hex("4f544743010d00008877665544332211000201020304050607080150e5faffe41911004b000000");
+    EXPECT(encoded.encoded() && encoded.encoded_bytes == result_bytes.size() &&
+           std::equal(result_bytes.begin(), result_bytes.end(), buffer.begin()));
+    const auto back = decode_group_configuration_result(result_bytes.data(), result_bytes.size());
+    EXPECT(back.decoded() && back.value.location == result.location);
+    auto wrong = result_bytes;
+    wrong[26] = 2;  // stale must be 0 or 1
+    EXPECT(!decode_group_configuration_result(wrong.data(), wrong.size()).decoded());
+    auto beyond = result;
+    beyond.location.index = 2;  // not below count
+    EXPECT(!encode_group_configuration_result(beyond, buffer.data(), buffer.size()).encoded());
+    beyond = result;
+    beyond.location.latitude_e4 = 900001;
+    EXPECT(!encode_group_configuration_result(beyond, buffer.data(), buffer.size()).encoded());
+    GroupConfigurationResult missing{GroupOp::read_group_locations, GroupStatus::missing};
+    EXPECT(encode_group_configuration_result(missing, buffer.data(), buffer.size()).encoded_bytes == 8);
+    // A location on another operation's result is refused.
+    GroupConfigurationResult mixed{GroupOp::read_roster, GroupStatus::ok};
+    mixed.location = result.location;
+    EXPECT(!encode_group_configuration_result(mixed, buffer.data(), buffer.size()).encoded());
+
+    GroupBackend backend;
+    Harness h(kPublicProfileMinor, &backend);
+    h.ready();
+    const auto frame_for = [&](std::uint32_t exchange) {
+        auto frame = h.frame(kConfigurationGroupCommandKind, exchange);
+        const auto e = encode_group_configuration_command(read, frame.payload.data(), frame.payload.size());
+        EXPECT(e.encoded());
+        frame.payload_bytes = static_cast<std::uint16_t>(e.encoded_bytes);
+        return frame;
+    };
+    backend.result = result;
+    backend.result.location.index = 1;
+    backend.result.location.group_id = 78;  // another group: dropped
+    auto frame = frame_for(2);
+    EXPECT(h.submit(frame).code == Dispatch::accepted);
+    EXPECT(h.owner.execute().bytes == 0);
+    backend.result.location.group_id = read.text.group_id;
+    backend.result.location.index = 0;  // another index: dropped
+    frame = frame_for(3);
+    EXPECT(h.submit(frame).code == Dispatch::accepted);
+    EXPECT(h.owner.execute().bytes == 0);
+    backend.result.location.index = 1;
+    frame = frame_for(4);
+    EXPECT(h.submit(frame).code == Dispatch::accepted);
+    const auto got = group_result(h.owner.execute(), frame, 39);
+    EXPECT(got.status == GroupStatus::ok && got.location.latitude_e4 == -334512 && got.location.index == 1 &&
+           backend.command.text == read.text);
+}
+
 void group_codec_requires_canonical_version_and_length() {
     GroupBackend backend;
     Harness h(kPublicProfileMinor, &backend);
@@ -1276,7 +1367,7 @@ void protected_location_frames_drive_the_actual_board_lease_owner() {
 
 int main(){location_configuration_codec_uses_profile_five_and_canonical_bytes();
     protected_location_frames_drive_the_actual_board_lease_owner();
-    parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();group_backend_availability_is_protected();group_member_message_results_correlate();group_codec_requires_canonical_version_and_length();group_mutations_correlate_and_replay_once();group_execution_respects_expiry_and_disconnect();direct_backend_absence_is_reported_after_ready();direct_results_correlate_and_replay_once();direct_execution_respects_expiry_and_disconnect();pairing_read_requires_selected_v0_ready_and_matching_response();public_profile_dispatch_composition();protected_snapshot_phone_ready();selected_enrollment_requires_exact_ready_lane();ready_capacity_and_exact_fence();shared_challenge_slot_and_replay();deadline_and_queue_consumption();ambiguity_reconciliation_and_authority_loss();lifecycle_and_malformed_snapshot();challenge_expiry_and_disconnect_clock();exhausted_exchange_and_postcommit_deadline();actual_target_lane_composes_with_dispatcher();region_versions_lane_and_catalog();region_uncertainty_lifecycle_and_queue();
+    parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();group_backend_availability_is_protected();group_member_message_results_correlate();group_locations_codec_and_correlation();group_codec_requires_canonical_version_and_length();group_mutations_correlate_and_replay_once();group_execution_respects_expiry_and_disconnect();direct_backend_absence_is_reported_after_ready();direct_results_correlate_and_replay_once();direct_execution_respects_expiry_and_disconnect();pairing_read_requires_selected_v0_ready_and_matching_response();public_profile_dispatch_composition();protected_snapshot_phone_ready();selected_enrollment_requires_exact_ready_lane();ready_capacity_and_exact_fence();shared_challenge_slot_and_replay();deadline_and_queue_consumption();ambiguity_reconciliation_and_authority_loss();lifecycle_and_malformed_snapshot();challenge_expiry_and_disconnect_clock();exhausted_exchange_and_postcommit_deadline();actual_target_lane_composes_with_dispatcher();region_versions_lane_and_catalog();region_uncertainty_lifecycle_and_queue();
     if(failures) return 1;
     std::cout<<"PASS: composed configuration dispatcher groups, including protected location and direct conversation flows\n";
     return 0;

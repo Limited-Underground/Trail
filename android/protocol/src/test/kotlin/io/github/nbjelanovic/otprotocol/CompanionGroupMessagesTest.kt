@@ -88,5 +88,40 @@ class CompanionGroupMessagesTest {
         assertNull(none.message)
     }
 
+    /** I-212 Read Group Locations: the same bytes as group_locations_codec_and_correlation (firmware). */
+    @Test
+    fun groupLocationsMatchFirmwareLayout() {
+        val read = assertNotNull(codec.readGroupLocations(0x1122334455667788uL, 1))
+        assertContentEquals(hex("4f544743010d0000" + "8877665544332211" + "01"), read)
+        assertTrue(codec.validCommand(read))
+        assertNull(codec.readGroupLocations(0uL, 0))
+        assertNull(codec.readGroupLocations(5uL, 5))
+        assertNull(codec.readGroupLocations(5uL, -1))
+
+        val bytes = hex("4f544743010d0000" + "8877665544332211" + "0002" + "0102030405060708" + "01" +
+            "50e5faff" + "e4191100" + "4b000000")
+        val result = assertNotNull(codec.decodeResult(bytes))
+        assertEquals(CompanionGroupOperation.READ_GROUP_LOCATIONS, result.operation)
+        assertEquals(CompanionGroupStatus.OK, result.status)
+        val location = assertNotNull(result.location)
+        assertEquals(0x1122334455667788uL, location.groupId)
+        assertEquals(0, location.index)
+        assertEquals(2, location.count)
+        assertContentEquals(hex("0102030405060708"), location.member)
+        assertTrue(location.stale)
+        assertEquals(-334512, location.latitudeE4)
+        assertEquals(1120740, location.longitudeE4)
+        assertEquals(75L, location.ageSeconds)
+        assertFalse(location.toString().contains("334512"))
+        // Stale is 0 or 1; the index is below the count; the size is exact; coordinates on the globe.
+        assertNull(codec.decodeResult(bytes.copyOf().also { it[26] = 2 }))
+        assertNull(codec.decodeResult(bytes.copyOf().also { it[16] = 2 }))
+        assertNull(codec.decodeResult(bytes.copyOf(38)))
+        assertNull(codec.decodeResult(bytes.copyOf().also { it[30] = 0x7f }))
+        val none = assertNotNull(codec.decodeResult(hex("4f544743010d0500")))
+        assertEquals(CompanionGroupStatus.MISSING, none.status)
+        assertNull(none.location)
+    }
+
     private fun hex(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 }

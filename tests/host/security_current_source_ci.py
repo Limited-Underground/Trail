@@ -331,8 +331,10 @@ def run(output, cached_component=None, part="all"):
                    f5_components / "delivery/src/group_receive_state.cpp",
                    f5_components / "delivery/src/group_message_numbers.cpp",
                    f5_components / "identity/src/group_roster.cpp",
+                   f5_components / "location/src/v1_location_frame.cpp",
                    ROOT / "tests/host/group_member_messages_tests.cpp"],
-                  [*base, *f5_includes, f5_components / "identity/include"], (), " F8 member message groups")
+                  [*base, *f5_includes, f5_components / "identity/include", f5_components / "location/include"],
+                  (), " F8 member message groups")
             suite("companion_direct_configuration_tests",
                   [f5_components / "companion/src/companion_direct_configuration.cpp",
                    ROOT / "tests/host/companion_direct_configuration_tests.cpp"],
