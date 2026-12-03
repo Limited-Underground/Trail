@@ -2655,6 +2655,11 @@ if ($malformedUnified.ExitCode -eq 0 -or
 
 # Python shard: the Python host suites through the Windows simulator.
 if ($runPython) {
+& $python.Source -X utf8 -B (Join-Path $projectRoot 'tests\host\firmwright_hooks_tests.py')
+if ($LASTEXITCODE -ne 0) {
+    throw 'Firmwright Claude Code hook tests failed.'
+}
+
 & $python.Source -X utf8 -B (Join-Path $projectRoot 'tests\host\f7_bench_record_tests.py')
 if ($LASTEXITCODE -ne 0) {
     throw 'F7 bench record tool tests failed.'

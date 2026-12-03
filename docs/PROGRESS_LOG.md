@@ -4,6 +4,32 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-03
 
+### OT-0373 Firmwright phase 2: Claude Code hooks that capture and enforce the records
+
+Issue #370 (Firmwright, Portfolio D-252); before the first new Wio code (#344).
+
+- `.claude/settings.json` and `.claude/hooks/firmwright/fwr_hook.py` (standard-library Python): a
+  flash gate refuses flash and bootloader commands without the owner's go-ahead for the session
+  (fails closed); every build, flash or bootloader command, failures included, is appended to an
+  evidence log outside Git (`D:\LimitedUnderground\Build\firmwright\evidence\<device>.jsonl`, with
+  the SHA-256 of its output); a session that built, flashed or changed Wio files cannot stop until
+  the Wio `JOURNAL.md` has a new W-nnn entry (respects `stop_hook_active`); notes and a transcript copy
+  are saved before compaction; the transcript is archived at session end.
+- The owner records a go-ahead with `.claude/hooks/firmwright/New-GoAhead.ps1` in their own terminal;
+  Claude can neither write the go-ahead folder nor run the helper.
+- Review fixes: any copy or move of a `.uf2` and more launch forms count as flashes, with a backstop
+  on flash verbs; Claude cannot edit the hooks, the settings or the go-ahead folder (guard and
+  `permissions.deny`); worktrees are tracked per checkout; only this session's commits count;
+  commit messages, PR bodies and heredocs are not commands; more secret forms are redacted.
+- Tests: `tests/host/firmwright_hooks_tests.py`, 39 tests with fake hook inputs (pass and block for
+  every hook), also in `tools/Test-Host.ps1`; median about 0.12 s per ordinary hook call. The
+  hooks allow the Firmwright checker's own commands without logging them. Claude Code
+  2.1.334 loaded the settings and ran the session hooks in a headless run.
+  Dry run on Heltec work: `tools/Build-HeltecV4BenchTarget.ps1` built offline (exit 0, 308 s, no
+  device) and its real command and 226 KB output went through the hooks: logged to `heltec-v4.jsonl`
+  with the output hash, not gated at Stop; `idf.py … -p COM5 flash` refused without a go-ahead.
+- Documented in `docs/firmwright/README.md`, "Capture and enforcement". No hardware.
+
 ### OT-0372 Firmwright phase 3: linker and checker on every pull request
 
 Issue #370 (Firmwright, Portfolio D-251 and D-252); before the first new Wio code (#344).
@@ -21,6 +47,7 @@ Issue #370 (Firmwright, Portfolio D-251 and D-252); before the first new Wio cod
 - Real records: the checker found two pre-mortem cells (R-06, R-09) holding the template
   placeholder `M-nn`; reworded to "a new M- row". Otherwise the 83 records and 118 typed
   references from #371 pass, with the Portfolio IDs checked in full.
+
 
 ### OT-0370 Firmwright phase 1: record templates and the Wio journal
 
