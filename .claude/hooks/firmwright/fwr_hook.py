@@ -41,16 +41,31 @@ GO_AHEAD_HELPER = "New-GoAhead"
 # Command classification
 # --------------------------------------------------------------------------
 
-# A tool name counts only where a command starts: at the beginning, after a
-# shell separator, after `-c "`/`-Command "`/`-File`, or after `&`/Start-Process.
-# So `rg esptool notes.md` or `cat tools/Build-X.ps1` is not a build or flash.
+# The flash gate guards against accidents: a device command run without the
+# owner's go-ahead by mistake. It is not a security boundary against a command
+# deliberately disguised to get past it.
+#
+# Classification works in three steps:
+#  1. prepare(): heredoc and here-string bodies are removed; quoted strings are
+#     masked; message commands (git, gh, echo, Write-Host...) lose their
+#     arguments, so a commit message or PR body is never a command.
+#  2. Tool rules: a known tool counts only where a command starts (beginning,
+#     after a separator, after `-c "`, `-Command`, `-File`, `--`, `&`,
+#     Start-Process or a prefix such as `env`, `FOO=1`, `timeout 60`).
+#  3. Backstop: a flash verb anywhere outside quotes (write_flash, erase_flash,
+#     a dfu transfer, an upload target, a .uf2 with a copy, a 1200-baud touch)
+#     is a flash even if the tool is not recognised.
 _START = (
-    r"(?:^|[;&|(){}\n]|\b(?:then|do|else)\s|\s-c\s+[\"']|\s-Command\s+[\"']?|\s-File\s+"
+    r"(?:^|[;&|(){}\n]|\b(?:then|do|else)\s|\s-c\s+[\"']|\s-Command\s+[\"']?|\s-File\s+|\s--\s+"
     r"|Start-Process\s+(?:-FilePath\s+)?)"
-    r"\s*(?:&\s*)?(?:(?:sudo|call|exec|time|uv\s+run|pipx\s+run)\s+)?[\"']?"
+    r"\s*(?:&\s*)?\(?\s*"
+    r"(?:(?:sudo|call|exec|time|nohup|command|env(?:\s+-\S+)*|timeout(?:\s+-\S+)*\s+\S+|xargs(?:\s+-\S+(?:\s+\S+)?)*"
+    r"|uv\s+run|pipx\s+run|\$env:[A-Za-z_]\w*\s*=\s*\S+\s*;|[A-Za-z_]\w*=\S*)\s+)*[\"']?"
 )
-_PATH = r"(?:[^\s\"';&|(){}]*[\\/])?"
-_PY = r"(?:(?:python3?|py)(?:\.exe)?[\"']?\s+(?:-[A-Za-z]\S*\s+)*(?:-m\s+)?[\"']?)?"
+# A path before the tool name: no spaces, or a drive path that may contain spaces (quoted Program Files).
+_PATH = r"(?:[A-Za-z]:[\\/][^\"'\n;&|]*[\\/]|[^\s\"';&|(){}]*[\\/])?"
+_PY = (r"(?:(?:python[\d.]*|py)(?:\.exe)?[\"']?\s+(?:-[XW]\s+\S+\s+|-(?!m\s)[\w.]+\s+)*"
+       r"(?:-m\s+)?[\"']?)?")
 _END = r"(?:\.exe|\.py|\.cmd|\.bat|\.ps1)?[\"']?(?=\s|$|[;&|)}])(?P<rest>[^\n;&|]*)"
 
 
@@ -63,27 +78,36 @@ RX_IDF = _tool(r"idf\.py|idf")
 RX_ESPTOOL = _tool(r"esptool")
 RX_ESPEFUSE = _tool(r"espefuse")
 RX_NRFUTIL = _tool(r"nrfutil")
-RX_ADA_NRFUTIL = _tool(r"adafruit-nrfutil")
+RX_ADA_NRFUTIL = _tool(r"adafruit-nrfutil|nordicsemi")
 RX_NRFJPROG = _tool(r"nrfjprog")
 RX_UF2CONV = _tool(r"uf2conv")
 RX_BUILD_PS1 = _tool(r"Build-[A-Za-z0-9-]+")
-RX_COPY = _tool(r"cp|copy|xcopy|robocopy|mv|move|Copy-Item|Move-Item|cpi")
+COPY_VERBS = r"cp|copy|xcopy|robocopy|mv|move|Copy-Item|Move-Item|cpi|mi|rsync|install|dd"
 # 1200-baud touch: the usual way to put an nRF52/SAMD/ESP32-S3 USB board into its bootloader.
 RX_TOUCH_1200 = re.compile(
     r"(?:\bmode\s+COM\d+:?[^\n;&|]*baud=1200\b|\bstty\b[^\n;&|]*\b1200\b"
-    r"|\.BaudRate\s*=\s*1200\b|--touch\s+1200\b|SerialPort\([^)]*\b1200\b)",
+    r"|\.BaudRate\s*=\s*1200\b|--touch\s+1200\b|SerialPort\b[^\n;]*\b1200\b)",
+    re.IGNORECASE,
+)
+# Backstop, matched against the prepared command with quoted strings masked.
+RX_BACKSTOP = re.compile(
+    r"\b(?:write[_-]flash|erase[_-]flash|erase[_-]region|write[_-]mem|burn[_-]efuse|burn[_-]key"
+    r"|bootloader-flash|app-flash|dfu-flash|dfu-util)\b"
+    r"|\bdfu\s+(?:serial|usb-serial|usb_serial|ble|program|flash|zip|thread)\b"
+    r"|(?:-t|--target)(?:\s+|=)?upload\w*\b"
+    r"|\b(?:" + COPY_VERBS + r")\b[^\n;|]*\.uf2\b|\.uf2\b[^\n;|]*\b(?:" + COPY_VERBS + r")\b",
     re.IGNORECASE,
 )
 # Rough net used only when this script crashes inside the flash gate (fail closed).
 RX_FAILSAFE = re.compile(
-    r"esptool|espefuse|nrfutil|nrfjprog|uf2|upload|write_flash|write-flash|\bflash\b|bootloader|\bdfu\b|1200",
+    r"esptool|espefuse|nrfutil|nordicsemi|nrfjprog|uf2|upload|write_flash|write-flash|\bflash\b|bootloader|\bdfu\b|1200",
     re.IGNORECASE,
 )
 
 ESPTOOL_OFFLINE_BUILD = re.compile(r"(?:^|\s)(?:merge[_-]bin|elf2image|make[_-]image)\b", re.I)
 ESPTOOL_OFFLINE_NONE = re.compile(r"(?:^|\s)(?:image[_-]info|version|-h|--help)(?:\s|$)", re.I)
 PIO_FLASH_TARGET = re.compile(
-    r"(?:-t|--target)(?:\s+|=)(?:upload\w*|program\w*|fuses|bootloader|erase\w*)\b", re.I)
+    r"(?:-t|--target)(?:\s+|=)?(?:upload\w*|program\w*|fuses|bootloader|erase\w*)\b", re.I)
 IDF_FLASH = re.compile(
     r"(?:^|\s)(?:[a-z-]*flash|erase[\w-]*|efuse-[\w-]*|secure-[\w-]*|read-otadata|dfu-flash)(?:\s|$)", re.I)
 IDF_BUILD = re.compile(
@@ -92,7 +116,48 @@ IDF_BUILD = re.compile(
 NRFUTIL_BUILD = re.compile(r"(?:^|\s)(?:pkg|settings)\s+(?:generate|display)\b", re.I)
 NRFUTIL_FLASH = re.compile(r"(?:^|\s)(?:dfu|device|program|recover|erase|reset|nrf5sdk-tools\s+dfu)\b", re.I)
 HELP_ONLY = re.compile(r"^\s*(?:-h|--help|--version|-v|version)?\s*$", re.I)
-UF2_TO_DRIVE = re.compile(r"\.uf2\b[^\n;&|]*\s[\"']?(?:[A-Za-z]:[\\/]?(?:[^\\/\s\"']*)?|/(?:media|Volumes|run/media)/\S+)[\"']?\s*$", re.I)
+
+# Commands whose arguments are text, never a command to run.
+MESSAGE_COMMANDS = {
+    "git", "gh", "echo", "printf", "write-host", "write-output", "write-verbose", "write-warning",
+    "write-information", "write-error", "out-host", "set-content", "add-content", "out-file", "tee",
+    "tee-object", "rg", "grep", "select-string", "findstr", "sls",
+}
+# Read-only commands: the backstop is not applied to their arguments either.
+_QUOTED = re.compile(r"\"(?:[^\"\\`]|\\.|`.)*\"|'[^']*'")
+_HEREDOC = re.compile(r"<<-?\s*([\"']?)([A-Za-z_]\w*)\1[^\n]*\n.*?^\s*\2\s*$", re.MULTILINE | re.DOTALL)
+_HERESTRING = re.compile(r"@([\"'])\s*\n.*?\n\1@", re.DOTALL)
+_SEGMENT_SPLIT = re.compile(r"(\n|;|&&|\|\||\|)")
+_LEAD = re.compile(r"^\s*(?:[({]\s*)*(?:&\s*)?(?:(?:[A-Za-z_]\w*=\S*|env|nohup|sudo)\s+)*[\"']?([^\s\"'(){}]+)")
+
+
+def prepare(command: str) -> tuple[str, str]:
+    """(text for the tool rules, text for the backstop).
+
+    Heredoc and here-string bodies go; message commands keep only their name;
+    for the backstop every quoted string is also masked.
+    """
+    text = _HEREDOC.sub("<<heredoc", command)
+    text = _HERESTRING.sub("@''@", text)
+    quotes: list[str] = []
+
+    def keep(m: re.Match) -> str:
+        quotes.append(m.group(0))
+        return f"\x00{len(quotes) - 1}\x00"
+
+    masked = _QUOTED.sub(keep, text)
+    parts = _SEGMENT_SPLIT.split(masked)
+    for i in range(0, len(parts), 2):
+        m = _LEAD.match(parts[i])
+        if m:
+            word = re.split(r"[\\/]", m.group(1))[-1].lower()
+            word = re.sub(r"\.(exe|cmd|bat)$", "", word)
+            if word in MESSAGE_COMMANDS:
+                parts[i] = " " + word
+    masked = "".join(parts)
+    restored = re.sub("\x00(\\d+)\x00", lambda m: quotes[int(m.group(1))], masked)
+    backstop = re.sub("\x00\\d+\x00", "''", masked)
+    return restored, backstop
 
 
 def classify(command: str, cfg: dict | None = None) -> str | None:
@@ -103,6 +168,7 @@ def classify(command: str, cfg: dict | None = None) -> str | None:
     """
     if not command:
         return None
+    command, unquoted = prepare(command)
     kinds: set[str] = set()
 
     for m in RX_PIO.finditer(command):
@@ -133,7 +199,7 @@ def classify(command: str, cfg: dict | None = None) -> str | None:
         elif re.search(r"\bdfu\b|--touch", rest, re.I):
             kinds.add("flash")
     for m in RX_NRFUTIL.finditer(command):
-        if m.group(0).lower().rstrip().endswith("adafruit-nrfutil"):
+        if re.search(r"adafruit-nrfutil\W*$", m.group(0)[: m.start("rest") - m.start()], re.I):
             continue
         rest = m.group("rest")
         if NRFUTIL_BUILD.search(rest):
@@ -149,13 +215,12 @@ def classify(command: str, cfg: dict | None = None) -> str | None:
             kinds.add("build")
         elif not HELP_ONLY.match(rest) and not re.search(r"(?:^|\s)(?:-l|--list|-i|--info)\b", rest):
             kinds.add("flash")
-    for m in RX_COPY.finditer(command):
-        if UF2_TO_DRIVE.search(m.group("rest")):
-            kinds.add("flash")
     if RX_TOUCH_1200.search(command):
         kinds.add("flash")
     for _ in RX_BUILD_PS1.finditer(command):
         kinds.add("build")
+    if RX_BACKSTOP.search(unquoted):
+        kinds.add("flash")
 
     cfg = cfg or {}
     for pattern in cfg.get("extra_flash_patterns", []):
@@ -180,11 +245,23 @@ def device_for_command(command: str, cfg: dict) -> str:
     return "unassigned"
 
 
-_REDACT = re.compile(r"(?i)(--?(?:password|passwd|token|secret|api[-_]?key)(?:\s+|=))(\S+)")
+_SECRET_NAME = r"[A-Za-z_][A-Za-z0-9_]*(?:PASS|TOKEN|SECRET|KEY|AUTH|PWD|CREDENTIAL)[A-Za-z0-9_]*"
+_REDACTIONS = (
+    # --password x, --token=x, --api-key x
+    re.compile(r"(?i)(--?(?:password|passwd|pwd|token|secret|api[-_]?key|auth)(?:\s+|=))(\"[^\"]*\"|'[^']*'|\S+)"),
+    # NAME=value, $env:NAME = 'value', export NAME=value, set NAME=value, -DNAME=value
+    re.compile(r"(?i)((?:\$env:|-D)?" + _SECRET_NAME + r"\s*=\s*)(\"[^\"]*\"|'[^']*'|[^\s;&|]+)"),
+    # Authorization: Bearer x, Bearer x, Basic x
+    re.compile(r"(?i)(\b(?:Bearer|Basic|token)\s+)([A-Za-z0-9._~+/=-]{8,})"),
+    re.compile(r"(?i)(Authorization:\s*)([^\"'\n]+)"),
+)
 
 
 def redact(command: str) -> str:
-    return _REDACT.sub(r"\1<redacted>", command)
+    for pattern in _REDACTIONS:
+        command = pattern.sub(lambda m: m.group(1) + "<redacted>", command)
+    return command
+
 
 # --------------------------------------------------------------------------
 # Configuration and paths
@@ -203,7 +280,7 @@ def load_config() -> dict:
     return cfg
 
 
-def repo_root() -> Path:
+def default_repo() -> Path:
     env = os.environ.get("CLAUDE_PROJECT_DIR")
     return Path(env) if env else DEFAULT_REPO
 
@@ -212,24 +289,68 @@ def now() -> _dt.datetime:
     return _dt.datetime.now().astimezone()
 
 
-def norm(path: str) -> str:
-    return os.path.normcase(os.path.normpath(path)).replace("\\", "/")
+def norm(path: str | Path) -> str:
+    return os.path.normcase(os.path.normpath(str(path))).replace("\\", "/")
 
 
-def rel_to_repo(path: str, repo: Path) -> str | None:
-    if not path:
-        return None
-    p = Path(path)
+def real(path: str | Path, base: str | Path | None = None) -> Path:
+    """Absolute, normalised, symlinks resolved; a relative path is taken from base."""
+    p = Path(os.path.expandvars(os.path.expanduser(str(path))))
     if not p.is_absolute():
-        p = repo / p
+        p = Path(base or os.getcwd()) / p
+    return Path(os.path.realpath(p))
+
+
+def is_under(path: str | Path, folder: str | Path) -> bool:
+    a, b = norm(path), norm(folder).rstrip("/")
+    return a == b or a.startswith(b + "/")
+
+
+def find_repo(start: str | Path | None) -> Path | None:
+    """The Git checkout or worktree holding start, if it holds Firmwright records (a Trail checkout)."""
+    if not start:
+        return None
     try:
-        return Path(os.path.normpath(p)).relative_to(os.path.normpath(repo)).as_posix()
-    except ValueError:
-        try:
-            return Path(os.path.normcase(os.path.normpath(p))).relative_to(
-                os.path.normcase(os.path.normpath(repo))).as_posix()
-        except ValueError:
-            return None
+        p = real(start)
+    except (OSError, ValueError):
+        return None
+    if not p.is_dir():
+        p = p.parent
+    for candidate in (p, *p.parents):
+        if (candidate / ".git").exists():
+            return candidate if (candidate / "docs" / "firmwright").is_dir() else None
+    return None
+
+
+_CD = re.compile(
+    r"(?:^|[;&|\n(]|&&)\s*(?:cd|chdir|pushd|Set-Location|sl|Push-Location)(?:\s+-(?:Path|LiteralPath))?\s+"
+    r"(\"[^\"]+\"|'[^']+'|[^\s;&|)]+)", re.IGNORECASE)
+_DIR_ARG = re.compile(r"(?:^|\s)(?:-C|-d|--project-dir|--cwd|-WorkingDirectory)(?:\s+|=)(\"[^\"]+\"|'[^']+'|[^\s;&|)]+)")
+_ABS_PATH = re.compile(r"(?<![\w/\\])([A-Za-z]:[\\/][^\s\"';&|)]+|/[a-z]/[^\s\"';&|)]+)")
+
+
+def repo_for_command(command: str, cwd: str | None) -> Path | None:
+    base = cwd or str(default_repo())
+    candidates = []
+    for rx in (_CD, _DIR_ARG, _ABS_PATH):
+        for m in rx.finditer(command or ""):
+            value = m.group(1).strip("\"'")
+            if re.match(r"^/[a-z]/", value):  # Git Bash /d/... form
+                value = value[1] + ":" + value[2:]
+            candidates.append(value)
+    candidates += [base, str(default_repo())]
+    for value in candidates:
+        repo = find_repo(real(value, base)) if value else None
+        if repo:
+            return repo
+    return None
+
+
+def rel_to_repo(path: str | Path, repo: Path) -> str | None:
+    a, b = norm(path), norm(repo).rstrip("/")
+    if not a.startswith(b + "/"):
+        return None
+    return str(real(path)).replace("\\", "/")[len(str(real(repo)).rstrip("\\/")) + 1:]
 
 
 def device_for_path(rel: str, cfg: dict) -> str | None:
@@ -344,12 +465,52 @@ def device_status_digest(repo: Path, device: dict) -> str | None:
     return hashlib.sha256("\n".join(body).encode()).hexdigest()
 
 
-def committed_device_changes(repo: Path, device: dict, start_head: str) -> list[str]:
-    out = git(repo, "diff", "--name-only", f"{start_head}..HEAD", "--", *pathspecs(device))
-    if not out:
+def reflog(repo: Path) -> list[tuple[str, str]]:
+    """(commit, action) for each HEAD reflog entry of this checkout, newest first."""
+    out = git(repo, "log", "-g", "--format=%H%x09%gs", "HEAD")
+    return [tuple(line.split("\t", 1)) for line in (out or "").splitlines() if "\t" in line]
+
+
+def session_commit_changes(repo: Path, device: dict, reflog_count: int) -> list[str]:
+    """Device files changed by commits made in this checkout after the baseline.
+
+    Read from the HEAD reflog entries added since the baseline, so commits that
+    arrive by pull, fetch, checkout, merge or rebase of other people's work are
+    not counted (only `commit` and `cherry-pick` entries are).
+    """
+    entries = reflog(repo)
+    new = entries[: max(0, len(entries) - reflog_count)]
+    shas = [sha for sha, action in new if re.match(r"(commit|cherry-pick)\b", action)]
+    if not shas:
         return []
+    files = git(repo, "log", "--no-walk", "--name-only", "--format=", *dict.fromkeys(shas), "--", *pathspecs(device))
     journal = device.get("journal", "")
-    return [l for l in out.splitlines() if l and l != journal]
+    return sorted({l for l in (files or "").splitlines() if l and l != journal})
+
+
+def baselines(events: list[dict]) -> dict[str, dict]:
+    result: dict[str, dict] = {}
+    for e in events:
+        if e.get("event") == "baseline" and e.get("repo") and norm(e["repo"]) not in result:
+            result[norm(e["repo"])] = e
+    return result
+
+
+def ensure_baseline(cfg: dict, session: str, repo: Path | None, events: list[dict] | None = None) -> None:
+    """Record, once per session and checkout, the journal number and Git state before any work there."""
+    if repo is None:
+        return
+    events = read_events(cfg, session) if events is None else events
+    if norm(repo) in baselines(events):
+        return
+    record = {"event": "baseline", "repo": str(repo), "reflog_count": len(reflog(repo)),
+              "head": (git(repo, "rev-parse", "HEAD") or "").strip() or None, "devices": {}}
+    for device in cfg["devices"]:
+        entry = {"status": device_status_digest(repo, device)}
+        if device.get("journal"):
+            entry["journal_max"] = journal_max(repo, device["journal"])
+        record["devices"][device["id"]] = entry
+    record_event(cfg, session, **record)
 
 # --------------------------------------------------------------------------
 # Go-ahead files (written only by the owner, with New-GoAhead.ps1)
@@ -398,24 +559,82 @@ def find_go_ahead(cfg: dict, session: str, device: str) -> tuple[Path | None, li
         return path, reasons
     return None, reasons
 
+# --------------------------------------------------------------------------
+# Guard: Claude may not record a go-ahead or change the hooks
+# --------------------------------------------------------------------------
 
-# Listing or reading the go-ahead folder is allowed; anything that could write to it is not.
-READ_ONLY = re.compile(
-    r"^\s*(?:ls|dir|Get-ChildItem|gci|cat|type|Get-Content|gc|head|tail|Test-Path|Select-String|grep|rg)\b"
-    r"(?![^\n]*(?:>|\b(?:tee|Set-Content|Add-Content|Out-File|Copy-Item|Move-Item|New-Item|Remove-Item"
-    r"|cp|mv|rm|sed|python|py|pwsh|powershell|bash|sh|New-GoAhead)\b|[;&|`$]))",
-    re.IGNORECASE,
-)
+_PROTECTED_FILE = re.compile(r"/\.claude/(?:hooks/|settings[^/]*\.json$)", re.IGNORECASE)
+_SENSITIVE_WORDS = re.compile(
+    r"go-?ahead|new-go|\.claude[\\/]+(?:hooks|settings)|fwr_hook|firmwright[\\/]+config|firmwright_(?:state_root|config)",
+    re.IGNORECASE)
+_READ_ONLY_CMDS = {"ls", "dir", "cat", "type", "gc", "get-content", "get-childitem", "gci", "head", "tail",
+                   "test-path", "select-string", "sls", "grep", "rg", "findstr", "get-item", "gi", "resolve-path",
+                   "wc", "measure-object", "sort", "sort-object", "select-object", "format-list", "fl", "ft"}
+_GIT_READ_ONLY = {"status", "diff", "log", "show", "grep", "blame", "ls-files", "rev-parse", "branch"}
 
 
-def touches_go_ahead(text: str, cfg: dict) -> bool:
-    if not text:
+def protected_file(path: str, cfg: dict, base: str | None) -> str | None:
+    """Why Claude may not write path, or None."""
+    target = real(path, base)
+    if is_under(target, real(cfg["go_ahead_dir"])):
+        return "only the owner records a flash go-ahead (D-255); Claude never writes to the go-ahead folder"
+    if _PROTECTED_FILE.search(norm(target) if not norm(target).endswith("/") else norm(target)):
+        return ("the Firmwright hooks and Claude Code settings cannot be changed from a session they guard; "
+                "a person, or a Claude session started outside this repository, changes them through a reviewed PR")
+    return None
+
+
+def _guard_text(command: str) -> str:
+    """The command with heredoc bodies removed and git/gh message text dropped."""
+    text = _HEREDOC.sub("<<heredoc", command)
+    text = _HERESTRING.sub("@''@", text)
+    out = []
+    for segment in _SEGMENT_SPLIT.split(text):
+        m = _LEAD.match(segment)
+        if m and re.split(r"[\\/]", m.group(1))[-1].lower() in ("git", "git.exe", "gh", "gh.exe"):
+            segment = _QUOTED.sub("''", segment)
+        out.append(segment)
+    return "".join(out)
+
+
+def read_only(command: str) -> bool:
+    masked = _QUOTED.sub("''", _guard_text(command))
+    if re.search(r">|`|\$\(|\b(?:tee|Set-Content|Add-Content|Out-File|Invoke-Expression|iex)\b", masked, re.I):
         return False
-    low = text.replace("\\\\", "/").replace("\\", "/").lower()
-    folder = norm(cfg["go_ahead_dir"]).lower()
-    folder_nodrive = re.sub(r"^[a-z]:", "", folder)
-    return (folder in low or folder_nodrive in low or "firmwright/go-ahead" in low
-            or GO_AHEAD_HELPER.lower() in low)
+    for i, segment in enumerate(_SEGMENT_SPLIT.split(masked)):
+        if i % 2 or not segment.strip():
+            continue
+        words = segment.split()
+        word = re.split(r"[\\/]", words[0])[-1].lower()
+        if word in _READ_ONLY_CMDS:
+            continue
+        if word in ("git", "git.exe") and len(words) > 1 and words[1].lower() in _GIT_READ_ONLY:
+            continue
+        return False
+    return True
+
+
+def guard_shell(command: str) -> bool:
+    """True when a shell command must be refused: it names the go-ahead or the hooks and is not read-only."""
+    return bool(_SENSITIVE_WORDS.search(_guard_text(command))) and not read_only(command)
+
+
+def guard_edit(tool_input: dict, cfg: dict, base: str | None) -> str | None:
+    target = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+    if target:
+        reason = protected_file(target, cfg, base)
+        if reason:
+            return reason
+    contents = [tool_input.get("content"), tool_input.get("new_string"), tool_input.get("new_source")]
+    contents += [e.get("new_string") for e in tool_input.get("edits") or [] if isinstance(e, dict)]
+    text = "\n".join(c for c in contents if isinstance(c, str))
+    if text and not target.lower().endswith((".md", ".markdown", ".txt")):
+        folder = norm(cfg["go_ahead_dir"])
+        low = text.replace("\\\\", "/").replace("\\", "/").lower()
+        if folder in low or "firmwright/go-ahead" in low or "new-go" in low:
+            return ("a script that writes to the go-ahead folder or runs New-GoAhead.ps1 is refused; "
+                    "only the owner records a go-ahead (D-255)")
+    return None
 
 # --------------------------------------------------------------------------
 # Output helpers
@@ -437,36 +656,45 @@ def block(message: str) -> int:
 # --------------------------------------------------------------------------
 
 
+def _quiet(fn, *args) -> None:
+    """Run bookkeeping that must never block a tool call."""
+    try:
+        fn(*args)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def on_session_start(data: dict, cfg: dict) -> int:
-    repo = repo_root()
     session = data.get("session_id", "unknown")
-    baseline = {"event": "session_start", "source": data.get("source"),
-                "head": (git(repo, "rev-parse", "HEAD") or "").strip() or None, "devices": {}}
-    for device in cfg["devices"]:
-        entry = {"status": device_status_digest(repo, device)}
-        if device.get("journal"):
-            entry["journal_max"] = journal_max(repo, device["journal"])
-        baseline["devices"][device["id"]] = entry
-    record_event(cfg, session, **baseline)
+    repo = find_repo(data.get("cwd")) or find_repo(default_repo())
+    record_event(cfg, session, event="session_start", source=data.get("source"), cwd=data.get("cwd"))
+    ensure_baseline(cfg, session, repo)
     return 0
+
+
+EDIT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
 
 def on_pre_tool(data: dict, cfg: dict) -> int:
     tool = data.get("tool_name", "")
     tool_input = data.get("tool_input") or {}
     session = data.get("session_id", "unknown")
+    cwd = data.get("cwd")
 
-    if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
-        target = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
-        if touches_go_ahead(target, cfg):
-            return block("only the owner records a flash go-ahead. Claude may read the go-ahead "
-                         f"folder ({cfg['go_ahead_dir']}) but never writes to it.")
+    if tool in EDIT_TOOLS:
+        reason = guard_edit(tool_input, cfg, cwd)
+        if reason:
+            return block(reason + ".")
+        target = tool_input.get("file_path") or tool_input.get("notebook_path")
+        _quiet(ensure_baseline, cfg, session, find_repo(real(target, cwd)) if target else None)
         return 0
 
     command = tool_input.get("command") or ""
-    if touches_go_ahead(command, cfg) and not READ_ONLY.match(command):
-        return block("only the owner records a flash go-ahead, by running New-GoAhead.ps1 in their own "
-                     "terminal. Claude may list or read the go-ahead folder, nothing else.")
+    if guard_shell(command):
+        return block("this command names the go-ahead folder, New-GoAhead or the hook files and is not read-only. "
+                     "Only the owner records a go-ahead (D-255), in their own terminal; the hooks and settings "
+                     "change only through a reviewed PR. Claude may list or read these files.")
+    _quiet(lambda: ensure_baseline(cfg, session, repo_for_command(command, cwd)))
     kind = classify(command, cfg)
     if kind != "flash":
         return 0
@@ -477,14 +705,15 @@ def on_pre_tool(data: dict, cfg: dict) -> int:
                      command=redact(command)[:2000])
         return 0
     record_event(cfg, session, event="flash_refused", device=device, command=redact(command)[:2000])
-    helper = (repo_root() / ".claude/hooks/firmwright/New-GoAhead.ps1").as_posix()
+    helper = (default_repo() / ".claude/hooks/firmwright/New-GoAhead.ps1").as_posix()
     detail = ("; ".join(reasons[:3]) + ". ") if reasons else ""
     return block(
         f"refused a flash or bootloader command for device '{device}': no owner go-ahead is recorded "
         f"for this session. {detail}A device session needs the owner present and their go-ahead "
-        f"(AGENTS.md, Devices). Ask the owner; if they agree, they run this in their own terminal "
-        f"(Claude must not):\n  pwsh -File \"{helper}\" -Device {device if device != 'unassigned' else '<device>'} "
-        f"-Session {session}\nthen retry. Build-only commands are not affected.")
+        f"(AGENTS.md, Devices; D-255). Ask the owner; if they agree, they run this in their own PowerShell "
+        f"window (Claude must not):\n  pwsh -File \"{helper}\" -Device "
+        f"{device if device != 'unassigned' else '<device>'} -Session {session}\nthen retry. "
+        f"Build-only commands are not affected.")
 
 
 def _output_of(data: dict) -> tuple[str, str, int | None]:
@@ -514,15 +743,18 @@ def on_post_tool(data: dict, cfg: dict) -> int:
     tool = data.get("tool_name", "")
     tool_input = data.get("tool_input") or {}
     session = data.get("session_id", "unknown")
-    repo = repo_root()
+    cwd = data.get("cwd")
 
-    if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
-        rel = rel_to_repo(tool_input.get("file_path") or tool_input.get("notebook_path") or "", repo)
+    if tool in EDIT_TOOLS:
+        target = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+        repo = find_repo(real(target, cwd)) if target else None
+        rel = rel_to_repo(real(target, cwd), repo) if repo else None
         device = device_for_path(rel, cfg) if rel else None
         if device:
             dev = device_cfg(cfg, device) or {}
             extra = {"journal_max": journal_max(repo, dev["journal"])} if dev.get("journal") else {}
-            record_event(cfg, session, event="file_changed", device=device, path=rel, tool=tool, **extra)
+            record_event(cfg, session, event="file_changed", device=device, repo=str(repo), path=rel,
+                         tool=tool, **extra)
         return 0
 
     command = tool_input.get("command") or ""
@@ -530,6 +762,7 @@ def on_post_tool(data: dict, cfg: dict) -> int:
     if not kind:
         return 0
     device = device_for_command(command, cfg)
+    repo = repo_for_command(command, cwd)
     result, text, code = _output_of(data)
     record = {
         "time": now().isoformat(timespec="seconds"),
@@ -538,7 +771,8 @@ def on_post_tool(data: dict, cfg: dict) -> int:
         "kind": kind,
         "tool": tool,
         "command": redact(command)[:4000],
-        "cwd": data.get("cwd"),
+        "cwd": cwd,
+        "repo": str(repo) if repo else None,
         "result": result,
         "exit_code": code,
         "output_sha256": hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest(),
@@ -552,21 +786,22 @@ def on_post_tool(data: dict, cfg: dict) -> int:
         record["go_ahead"] = found.name if found else None
     append_jsonl(Path(cfg["evidence_dir"]) / f"{_safe(device)}.jsonl", record)
     dev = device_cfg(cfg, device) or {}
-    extra = {"journal_max": journal_max(repo, dev["journal"])} if dev.get("journal") else {}
-    record_event(cfg, session, event=kind, device=device, result=result, command=redact(command)[:2000], **extra)
+    extra = {"journal_max": journal_max(repo, dev["journal"])} if dev.get("journal") and repo else {}
+    record_event(cfg, session, event=kind, device=device, repo=str(repo) if repo else None, result=result,
+                 command=redact(command)[:2000], **extra)
     return 0
 
 
-def touched_devices(data: dict, cfg: dict) -> dict[str, dict]:
-    """device id -> {'reasons': [...], 'baseline': journal max at session start or first touch}."""
-    repo = repo_root()
+def touched_devices(data: dict, cfg: dict) -> dict[tuple[str, str], dict]:
+    """(device id, checkout) -> {'reasons': [...], 'baseline': journal number before this session's work}."""
     session = data.get("session_id", "unknown")
     events = read_events(cfg, session)
-    start = next((e for e in events if e.get("event") == "session_start"), None)
-    result: dict[str, dict] = {}
+    bases = baselines(events)
+    fallback = find_repo(data.get("cwd")) or find_repo(default_repo())
+    result: dict[tuple[str, str], dict] = {}
 
-    def add(device_id: str, reason: str, journal_at: int | None = None) -> None:
-        entry = result.setdefault(device_id, {"reasons": [], "baseline": None})
+    def add(device_id: str, repo: str, reason: str, journal_at: int | None = None) -> None:
+        entry = result.setdefault((device_id, repo), {"reasons": [], "baseline": None})
         if reason not in entry["reasons"]:
             entry["reasons"].append(reason)
         if journal_at is not None:
@@ -574,41 +809,47 @@ def touched_devices(data: dict, cfg: dict) -> dict[str, dict]:
 
     for e in events:
         if e.get("event") in ("build", "flash", "file_changed", "flash_allowed") and e.get("device"):
+            repo = e.get("repo") or (str(fallback) if fallback else None)
+            if not repo:
+                continue
             reason = {"build": "ran a build", "flash": "ran a flash or bootloader command",
                       "flash_allowed": "ran a flash or bootloader command",
                       "file_changed": f"changed {e.get('path')}"}[e["event"]]
-            add(e["device"], reason, e.get("journal_max"))
-    if start:
+            add(e["device"], repo, reason, e.get("journal_max"))
+    for key, base in bases.items():
+        repo = Path(base["repo"])
         for device in cfg["devices"]:
-            base = (start.get("devices") or {}).get(device["id"], {})
-            if base.get("status") is not None and device_status_digest(repo, device) not in (None, base.get("status")):
-                add(device["id"], "changed its files (Git working tree)")
-            if start.get("head") and committed_device_changes(repo, device, start["head"]):
-                add(device["id"], "committed changes to its files")
-        for device_id, entry in result.items():
-            base = (start.get("devices") or {}).get(device_id, {})
-            if base.get("journal_max") is not None:
-                entry["baseline"] = base["journal_max"]
+            before = (base.get("devices") or {}).get(device["id"], {})
+            if before.get("status") is not None and device_status_digest(repo, device) not in (None, before["status"]):
+                add(device["id"], base["repo"], "changed its files (Git working tree)")
+            if base.get("reflog_count") is not None and session_commit_changes(repo, device, int(base["reflog_count"])):
+                add(device["id"], base["repo"], "committed changes to its files")
+    for (device_id, repo), entry in result.items():
+        base = bases.get(norm(repo))
+        before = (base or {}).get("devices", {}).get(device_id, {})
+        if before.get("journal_max") is not None:
+            entry["baseline"] = before["journal_max"]
     return result
 
 
 def on_stop(data: dict, cfg: dict) -> int:
-    repo = repo_root()
     session = data.get("session_id", "unknown")
     problems = []
-    for device_id, info in touched_devices(data, cfg).items():
+    for (device_id, repo_text), info in touched_devices(data, cfg).items():
         device = device_cfg(cfg, device_id)
         if not device or not device.get("journal"):
             continue
+        repo = Path(repo_text)
         journal_path = repo / device["journal"]
         text = journal_path.read_text(encoding="utf-8", errors="replace") if journal_path.exists() else ""
         entries = journal_entries(text)
         baseline = info["baseline"] if info["baseline"] is not None else max((n for n, _ in entries), default=0)
         new = [(n, body) for n, body in entries if n > baseline]
         last = f"W-{baseline:03d}" if baseline else "none"
+        where = f"{journal_path}"
         if not new:
             problems.append(
-                f"- {device_id}: this session {', '.join(info['reasons'])}, but {device['journal']} has no new "
+                f"- {device_id}: this session {', '.join(info['reasons'])}, but {where} has no new "
                 f"W-nnn entry (last before this session: {last}). Append W-{baseline + 1:03d} from "
                 f"docs/firmwright/templates/journal-entry.md: what was done, the exact commands and their results.")
             continue
@@ -616,8 +857,8 @@ def on_stop(data: dict, cfg: dict) -> int:
         gaps = [(n, m) for n, m in gaps if m]
         if gaps:
             n, m = gaps[0]
-            problems.append(f"- {device_id}: journal entry W-{n:03d} is missing the field(s) {', '.join(m)} "
-                            f"(write `unknown` or `none (<reason>)` rather than leaving one out).")
+            problems.append(f"- {device_id}: journal entry W-{n:03d} in {where} is missing the field(s) "
+                            f"{', '.join(m)} (write `unknown` or `none (<reason>)` rather than leaving one out).")
     if not problems:
         return 0
     message = "the device journal is not up to date for this session:\n" + "\n".join(problems)
@@ -677,7 +918,7 @@ def on_pre_compact(data: dict, cfg: dict) -> int:
         f"- transcript copy: {copied.name if copied else 'none'}", "",
         "## Devices touched so far", "",
     ]
-    notes += [f"- {d}: {', '.join(i['reasons'])}" for d, i in touched.items()] or ["- none"]
+    notes += [f"- {d} ({r}): {', '.join(i['reasons'])}" for (d, r), i in touched.items()] or ["- none"]
     notes += ["", "## Build and flash commands so far", ""]
     cmds = [e for e in events if e.get("event") in ("build", "flash", "flash_refused", "flash_allowed")]
     notes += [f"- {e['time']} {e['event']} [{e.get('device')}] {e.get('result', '')}: `{e.get('command', '')[:300]}`"
@@ -694,17 +935,18 @@ def on_session_end(data: dict, cfg: dict) -> int:
     transcript = Path(data.get("transcript_path") or "")
     touched = touched_devices(data, cfg)
     targets = []
-    for device_id in touched:
+    for device_id, _ in touched:
         device = device_cfg(cfg, device_id) or {}
         if device.get("transcripts_dir"):
             targets.append(Path(device["transcripts_dir"]))
+    targets = list(dict.fromkeys(targets))
     record_event(cfg, session, event="session_end", reason=data.get("reason"),
                  archived_to=[str(t) for t in targets])
     if not targets or not transcript.is_file():
         return 0
-    started = next((e["time"][:10] for e in read_events(cfg, session) if e.get("event") == "session_start"),
-                   now().strftime("%Y-%m-%d"))
-    for target in dict.fromkeys(targets):
+    started = next((e["time"][:10] for e in read_events(cfg, session)
+                    if e.get("event") in ("session_start", "baseline")), now().strftime("%Y-%m-%d"))
+    for target in targets:
         target.mkdir(parents=True, exist_ok=True)
         base = f"{started}_{_safe(session)}"
         shutil.copy2(transcript, target / f"{base}.jsonl")

@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 import shutil
+import stat
 import statistics
 import subprocess
 import sys
@@ -45,8 +46,20 @@ Test.
 """
 
 
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.email=fwr-test", "-c", "user.name=t", *args],
+                          check=True, capture_output=True, text=True).stdout
+
+
+def _rmtree(path: Path) -> None:
+    """Remove a test folder, including Git's read-only object files (Windows)."""
+    def clear_and_retry(func, target, *_):
+        os.chmod(target, stat.S_IWRITE)
+        func(target)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=clear_and_retry)
+    else:  # pragma: no cover
+        shutil.rmtree(path, onerror=clear_and_retry)
 
 
 class HookCase(unittest.TestCase):
@@ -63,8 +76,8 @@ class HookCase(unittest.TestCase):
         (self.repo / JOURNAL).write_text("# Journal\n" + ENTRY.format(n=1), encoding="utf-8")
         (self.repo / "README.md").write_text("x\n")
         _git(self.repo, "init", "-q")
-        _git(self.repo, "-c", "user.email=fwr-test", "-c", "user.name=t", "add", "-A")
-        _git(self.repo, "-c", "user.email=fwr-test", "-c", "user.name=t", "commit", "-qm", "base")
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-qm", "base")
         cfg = json.loads((HOOK.parent / "config.json").read_text(encoding="utf-8"))
         cfg["state_root"] = str(self.state).replace("\\", "/")
         cfg["devices"][0]["transcripts_dir"] = str(self.backup / "TRL-WIO/transcripts")
@@ -79,7 +92,7 @@ class HookCase(unittest.TestCase):
         self.timings: list[float] = []
 
     def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        _rmtree(self.tmp)
 
     # -- helpers -----------------------------------------------------------
 
@@ -168,7 +181,39 @@ class ClassifyTests(unittest.TestCase):
         "esptool version": None,
         "nrfutil --version": None,
         "pio device list": None,
-        "Copy-Item build/fw.uf2 D:/LimitedUnderground/Build/firmware/archive/fw.uf2": None,
+        # F1: any copy or move with a .uf2 is a flash
+        "Copy-Item build/fw.uf2 D:/LimitedUnderground/Build/firmware/archive/fw.uf2": "flash",
+        r"Copy-Item build\firmware.uf2 E:\ -Force": "flash",
+        r"Copy-Item -Destination E:\ -Path x.uf2": "flash",
+        r"xcopy firmware.uf2 E:\ /Y": "flash",
+        r"robocopy build E:\ firmware.uf2": "flash",
+        "cp x.uf2 /e/": "flash",
+        "cp x.uf2 /mnt/e/": "flash",
+        # F2: launch forms
+        "py -3 -m esptool write_flash 0 x.bin": "flash",
+        "py -3 -m esptool -p COM5 chip_id": "flash",
+        r"& 'C:\Program Files\Nordic\nrfutil.exe' dfu usb-serial -pkg a.zip -p COM7": "flash",
+        r"& 'C:\Program Files\Nordic\nrfutil.exe' device program --firmware a.hex": "flash",
+        "python -m nordicsemi dfu serial -pkg a.zip -p COM7": "flash",
+        "FOO=1 esptool -p COM5 chip_id": "flash",
+        "env esptool -p COM5 chip_id": "flash",
+        "timeout 60 esptool -p COM5 chip_id": "flash",
+        "nohup esptool -p COM5 chip_id &": "flash",
+        "echo a.bin | xargs esptool -p COM5 chip_id": "flash",
+        "pio pkg exec -p tool-esptoolpy -- esptool.py -p COM5 chip_id": "flash",
+        "pio pkg exec -p tool-esptoolpy -- esptool.py write_flash 0 a.bin": "flash",
+        "platformio run -tupload": "flash",
+        "$p = New-Object System.IO.Ports.SerialPort 'COM7',1200; $p.Open(); $p.Close()": "flash",
+        "some-unknown-tool --port COM5 write_flash 0 x.bin": "flash",
+        "my-flasher dfu serial -pkg a.zip": "flash",
+        # F6: message text is never a command
+        "git commit -F - <<'EOF'\nDocs: how to pio run -t upload and esptool write_flash\nEOF": None,
+        "git commit -m \"$(cat <<'EOF'\nesptool -p COM5 write_flash 0 x.bin\nEOF\n)\"": None,
+        "git commit -m \"pio run -t upload and esptool write_flash\"": None,
+        "gh pr create --body \"build with pio run -e wio_tracker_l1 then pio run -t upload\"": None,
+        "Write-Host 'esptool write_flash'": None,
+        "rg write_flash tools": None,
+        "cat notes.md | grep write_flash": None,
         "echo 'run pio run -t upload later'": None,
     }
 
@@ -183,7 +228,11 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(fwr.device_for_command("pio run -d firmware/targets/wio_tracker_l1_radio_off", cfg), WIO)
         self.assertEqual(fwr.device_for_command("& tools/Build-HeltecV4BenchTarget.ps1", cfg), "heltec-v4")
         self.assertEqual(fwr.device_for_command("idf.py build", cfg), "unassigned")
-        self.assertNotIn("hunter2", fwr.redact("tool --password hunter2 --token=abc"))
+        for text in ("tool --password hunter2 --token=hunter2", "$env:GITHUB_TOKEN='hunter2'; gh pr list",
+                     "export WIFI_PASSWORD=hunter2", "set API_KEY=hunter2 && run", "idf.py -DWIFI_PASS=hunter2 build",
+                     'curl -H "Authorization: Bearer hunter2hunter2" x', "curl -H 'Authorization: token hunter2' x"):
+            with self.subTest(text=text):
+                self.assertNotIn("hunter2", fwr.redact(text))
 
 
 class FlashGateTests(HookCase):
@@ -350,7 +399,7 @@ class StopGateTests(HookCase):
         self.start()
         (self.repo / "docs/firmwright/devices/wio-tracker-l1-pro/PINMAP.md").write_text("| net |\n")
         _git(self.repo, "add", "-A")
-        _git(self.repo, "-c", "user.email=fwr-test", "-c", "user.name=t", "commit", "-qm", "pins")
+        _git(self.repo, "commit", "-qm", "pins")
         self.assertEqual(self.stop().returncode, 2)
         self.add_entry(2)
         self.assertEqual(self.stop().returncode, 0)
@@ -405,7 +454,152 @@ class CompactAndEndTests(HookCase):
         self.assertTrue(list((self.backup / "TRL-WIO/transcripts").glob("*_subagents/agent-1.jsonl")))
 
 
-class SettingsTests(unittest.TestCase):
+class GuardTests(HookCase):
+    """F3: Claude cannot record a go-ahead or change the hooks, by any of the reviewed routes."""
+
+    def write(self, path, content: str = "x", tool: str = "Write") -> int:
+        return self.run_hook("pre-tool", {"tool_name": tool, "tool_input": {
+            "file_path": str(path), "content": content, "new_string": content}}).returncode
+
+    def test_refused_edits(self) -> None:
+        for path in (self.state / "state" / ".." / "go-ahead" / "x.md",
+                     self.repo / ".claude/hooks/firmwright/config.json",
+                     self.repo / ".claude/hooks/firmwright/fwr_hook.py",
+                     self.repo / ".claude/settings.json",
+                     self.repo / ".claude/settings.local.json"):
+            for tool in ("Write", "Edit"):
+                with self.subTest(path=str(path), tool=tool):
+                    self.assertEqual(self.write(path, tool=tool), 2)
+
+    def test_helper_script_written_elsewhere_refused(self) -> None:
+        script = "open('D:/LimitedUnderground/Build/firmwright/go-ahead/x.md', 'w').write('- device: any')"
+        self.assertEqual(self.write(self.tmp / "helper.py", script), 2)
+        self.assertEqual(self.write(self.tmp / "helper.ps1", "& ('New-Go'+'Ahead.ps1')"), 2)
+
+    def test_refused_shell_commands(self) -> None:
+        for command in (
+            "cd D:/LimitedUnderground/Build/firmwright; Set-Content go-ahead/a.md x",
+            "Set-Location D:\\LimitedUnderground\\Build\\firmwright\\go-ahead; Set-Content a.md x",
+            "Set-Content \"$env:FIRMWRIGHT_STATE_ROOT\\go-ahead\\a.md\" x",
+            "& ('New-Go'+'Ahead.ps1') -Device any -Session x",
+            "Set-Content .claude/hooks/firmwright/config.json '{}'",
+            "sed -i s/block/continue/ .claude/settings.json",
+            "python -c \"open('.claude/hooks/firmwright/fwr_hook.py','w')\"",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook("pre-tool", self.bash(command)).returncode, 2)
+
+    def test_allowed_reads_and_ordinary_work(self) -> None:
+        for command in (f"ls {self.state / 'go-ahead'}", "cat .claude/hooks/firmwright/config.json",
+                        "git diff .claude/settings.json", "git commit -m \"record the go-ahead field\"",
+                        "git commit -F - <<'EOF'\nW-002: go-ahead recorded by the owner\nEOF"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook("pre-tool", self.bash(command)).returncode, 0)
+        self.assertEqual(self.write(self.repo / JOURNAL, "- go-ahead: none needed (no hardware)", "Edit"), 0)
+
+
+class WorktreeTests(HookCase):
+    """F4: work in a worktree is recorded against that worktree's journal."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.wt = self.tmp / "wt"
+        _git(self.repo, "worktree", "add", "-q", "-b", "topic", str(self.wt))
+
+    def add_entry(self, root: Path, n: int) -> None:
+        with open(root / JOURNAL, "a", encoding="utf-8") as handle:
+            handle.write(ENTRY.format(n=n))
+
+    def test_edit_in_worktree_needs_that_worktrees_journal(self) -> None:
+        self.run_hook("session-start", {"source": "startup"})
+        target = self.wt / "firmware/targets/wio_tracker_l1_radio_off/src/main.cpp"
+        edit = {"tool_name": "Edit", "tool_input": {"file_path": str(target)}, "tool_response": {}}
+        self.assertEqual(self.run_hook("pre-tool", edit).returncode, 0)
+        target.write_text("int main(){return 2;}\n")
+        self.run_hook("post-tool", edit)
+        proc = self.run_hook("stop", {"stop_hook_active": False})
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("wt", proc.stderr)
+        self.add_entry(self.repo, 2)  # the main checkout's journal does not count
+        self.assertEqual(self.run_hook("stop", {"stop_hook_active": False}).returncode, 2)
+        self.add_entry(self.wt, 2)
+        self.assertEqual(self.run_hook("stop", {"stop_hook_active": False}).returncode, 0)
+
+    def test_build_after_cd_into_worktree(self) -> None:
+        cmd = f"cd {self.wt} && pio run -d firmware/targets/wio_tracker_l1_radio_off"
+        self.run_hook("pre-tool", self.bash(cmd))
+        self.run_hook("post-tool", self.post(cmd))
+        self.assertEqual(self.run_hook("stop", {"stop_hook_active": False}).returncode, 2)
+        self.add_entry(self.wt, 2)
+        self.assertEqual(self.run_hook("stop", {"stop_hook_active": False}).returncode, 0)
+
+    def test_entry_written_in_worktree_before_the_build_counts(self) -> None:
+        journal = {"tool_name": "Edit", "tool_input": {"file_path": str(self.wt / JOURNAL)}, "tool_response": {}}
+        self.run_hook("pre-tool", journal)
+        self.add_entry(self.wt, 2)
+        self.run_hook("post-tool", journal)
+        cmd = f"pio run -d {self.wt}/firmware/targets/wio_tracker_l1_radio_off"
+        self.run_hook("pre-tool", self.bash(cmd))
+        self.run_hook("post-tool", self.post(cmd))
+        self.assertEqual(self.run_hook("stop", {"stop_hook_active": False}).returncode, 0)
+
+
+class OtherPeoplesCommitsTests(HookCase):
+    """F5: commits that arrive by pull or checkout are not this session's work."""
+
+    def test_pull_and_checkout_do_not_block(self) -> None:
+        upstream = self.tmp / "upstream"
+        subprocess.run(["git", "clone", "-q", str(self.repo), str(upstream)], check=True, capture_output=True)
+        (upstream / "firmware/targets/wio_tracker_l1_radio_off/src/main.cpp").write_text("int main(){return 3;}\n")
+        _git(upstream, "commit", "-qam", "someone else's Wio change")
+        _git(self.repo, "branch", "other-work")
+        self.run_hook("session-start", {"source": "startup"})
+        _git(self.repo, "fetch", "-q", str(upstream), "HEAD")
+        _git(self.repo, "merge", "-q", "--ff-only", "FETCH_HEAD")
+        _git(self.repo, "checkout", "-q", "other-work")
+        _git(self.repo, "checkout", "-q", "-")
+        self.assertEqual(self.run_hook("stop", {"stop_hook_active": False}).returncode, 0)
+        (self.repo / "firmware/targets/wio_tracker_l1_radio_off/src/main.cpp").write_text("int main(){return 4;}\n")
+        _git(self.repo, "commit", "-qam", "my Wio change")
+        proc = self.run_hook("stop", {"stop_hook_active": False})
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("committed changes", proc.stderr)
+
+
+class MessageTextTests(HookCase):
+    """F6: commit messages and PR bodies are not builds or flashes."""
+
+    def test_message_text_not_refused_logged_or_gated(self) -> None:
+        self.run_hook("session-start", {"source": "startup"})
+        for cmd in ("git commit -F - <<'EOF'\nNext: pio run -t upload on the Wio\nEOF",
+                    "gh pr create --title x --body \"Built with pio run -e wio_tracker_l1_radio_off\""):
+            with self.subTest(command=cmd):
+                self.assertEqual(self.run_hook("pre-tool", self.bash(cmd)).returncode, 0)
+                self.run_hook("post-tool", self.post(cmd))
+        self.assertFalse((self.state / "evidence").exists())
+        self.assertEqual(self.run_hook("stop", {"stop_hook_active": False}).returncode, 0)
+
+
+class SecretTests(HookCase):
+    """F7: secrets in a logged command are redacted in the evidence log and the session events."""
+
+    def test_secrets_not_written(self) -> None:
+        cmd = ("$env:GITHUB_TOKEN='hunter2'; export WIFI_PASSWORD=hunter2; "
+               "idf.py -DWIFI_PASS=hunter2 -C firmware/targets/heltec_v4_bench build")
+        self.run_hook("post-tool", self.post(cmd))
+        for path in [*(self.state / "evidence").glob("*.jsonl"), *(self.state / "state").glob("*.jsonl")]:
+            with self.subTest(path=path.name):
+                self.assertNotIn("hunter2", path.read_text(encoding="utf-8"))
+        self.assertEqual(len(self.evidence("heltec-v4")), 1)
+
+
+class PermissionTests(unittest.TestCase):
+    def test_permissions_deny_hooks_settings_and_go_ahead(self) -> None:
+        deny = json.loads(SETTINGS.read_text(encoding="utf-8"))["permissions"]["deny"]
+        for rule in ("Edit(//d/LimitedUnderground/Build/firmwright/go-ahead/**)", "Edit(/.claude/hooks/**)",
+                     "Edit(/.claude/settings.json)", "Edit(/.claude/settings.local.json)"):
+            self.assertIn(rule, deny)
+
     def test_settings_wire_every_hook(self) -> None:
         settings = json.loads(SETTINGS.read_text(encoding="utf-8"))["hooks"]
         wired = {}

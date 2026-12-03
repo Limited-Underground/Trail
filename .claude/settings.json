@@ -1,4 +1,15 @@
 {
+  "permissions": {
+    "deny": [
+      "Edit(//d/LimitedUnderground/Build/firmwright/go-ahead/**)",
+      "Edit(/.claude/hooks/**)",
+      "Edit(/.claude/settings.json)",
+      "Edit(/.claude/settings.local.json)",
+      "Edit(//d/LimitedUnderground/Build/worktrees/*/.claude/hooks/**)",
+      "Edit(//d/LimitedUnderground/Build/worktrees/*/.claude/settings.json)",
+      "Edit(//d/LimitedUnderground/Build/worktrees/*/.claude/settings.local.json)"
+    ]
+  },
   "hooks": {
     "SessionStart": [
       {
