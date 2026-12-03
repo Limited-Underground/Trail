@@ -140,6 +140,25 @@ void batch_and_restart() {
     }
 }
 
+// I-211 (bench 2026-12-03): a member sent two texts, restarted, and its
+// next text was numbered 33, so the admin's app said 30 texts were lost.
+// A restart must continue right after the last number handed out.
+void restart_leaves_no_gap() {
+    Media media;
+    {
+        Backend backend(media);
+        GroupMessageNumbers numbers(backend, kGroup, kSender);
+        expect(numbers.initialize() == Error::none, "initialize restart fixture");
+        take(numbers, 1);
+        take(numbers, 2);
+    }
+    for (std::uint32_t expected = 3; expected <= 5; ++expected) {
+        Backend backend(media);
+        GroupMessageNumbers rebooted(backend, kGroup, kSender);
+        take(rebooted, expected);
+    }
+}
+
 void identities_and_bounds() {
     Media media;
     Backend first_backend(media);
@@ -256,8 +275,9 @@ void exhaustion_and_corruption() {
 
 int main() {
     batch_and_restart();
+    restart_leaves_no_gap();
     identities_and_bounds();
     faults();
     exhaustion_and_corruption();
-    std::cout << "group message numbers: 4 scenario groups passed\n";
+    std::cout << "group message numbers: 5 scenario groups passed\n";
 }

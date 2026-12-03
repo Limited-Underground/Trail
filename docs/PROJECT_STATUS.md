@@ -228,6 +228,8 @@ every member with resend (D-231) follows F8; host-tested, bench and app screens 
 The 2026-12-02 bench join stopped at COMPARE CODE; the board review now
 [waits for the button owner between pages](PROGRESS_LOG.md#ot-0306-group-join-no-longer-cancels-at-compare-code-i-201)
 (I-201, host-tested). Bench steps G4-G9 recheck it.
+A member's group message numbers now [continue right after a restart](PROGRESS_LOG.md#ot-0353-no-false-lost-texts-after-a-member-restart-i-211)
+(I-211, host-tested), so the app no longer reports skipped numbers as lost texts. Bench step M7b rechecks it.
 After a board restart the app now [reads the new boot's group texts without reopening](PROGRESS_LOG.md#ot-0353-group-texts-show-after-a-board-restart-i-210)
 (I-210, host-tested). Bench step M7b rechecks it.
 
