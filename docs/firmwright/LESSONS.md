@@ -1,19 +1,28 @@
-# Lesson register
+# Lessons
 
-Stable lesson IDs for Firmwright references (`lesson: L-07`). L-01 to L-26 are
-lessons 1 to 26 of the device playbook, Portfolio
-`playbooks/DEVICE.md`, section "Lessons from earlier devices", as of
-2026-12-03. The full text and evidence of each stays there; this register holds
-only the ID, a short title and the problems behind it, so the phase 3 checker
-can resolve `L-nn` without the Portfolio. The same lessons, as a pre-hardware
-checklist, are in [firmware-porting-lessons.md](../firmware-porting-lessons.md).
+Every lesson learned on a device, in one place: the prevention another device
+needs, found from a real problem. This file is the lessons' only home (owner
+decision D-253, 2026-12-03). Until then they were lessons 1 to 26 of the device
+playbook (Portfolio `playbooks/DEVICE.md`); L-01 to L-26 are those lessons,
+moved here with their wording, strengthening notes and sources unchanged. New
+lessons continue from L-27, added as soon as they are found (D-248), with
+[the lesson template](templates/lesson.md).
 
-Open owner decision: move the lesson text here (Git, reviewed in PRs) and make
-the playbook list a link, so the text has one home that the checker can read.
-Until then, a new lesson is added to the playbook first, then registered here
-with the next number, in the same session (D-248).
+Lessons L-01 to L-12 come from the earlier Heltec V4 work; their evidence is in
+[firmware-porting-lessons.md](../firmware-porting-lessons.md), which also lists
+the later lessons as a pre-hardware checklist. L-13 onward and the
+strengthened notes come from the Problems table of the Heltec V4 device record
+(Portfolio `devices/HELTEC-V4.md`). I-numbers are issues in Portfolio
+`ISSUES.md`; OT- numbers are the earlier task records named in
+firmware-porting-lessons.md; `#nnn` are pull requests in this repository.
 
-| ID | Playbook lesson | Short title | Problems behind it |
+Reference a lesson as `lesson: L-07`. A repeated problem strengthens the
+existing lesson (a dated *Strengthened* note in its text) rather than adding a
+new one.
+
+## Index
+
+| ID | Former playbook lesson | Short title | Problems behind it |
 |---|---|---|---|
 | L-01 | 1 | Freeze the board identity first (advertising and service identifiers agree between firmware and app) | OT-168 review |
 | L-02 | 2 | Line endings change bytes: pin `.gitattributes` for binary and hash-checked files | OT-093 to OT-134 |
@@ -42,4 +51,210 @@ with the next number, in the same session (D-248).
 | L-25 | 25 | Decide what survives a restart, and test it | I-045, I-210, I-211, I-213 |
 | L-26 | 26 | A test build's own needs go in the bench prep | I-135 |
 
-To add a lesson, copy [templates/lesson.md](templates/lesson.md).
+## L-01: Freeze the board identity first
+
+- device: Heltec V4
+- source: OT-168 review
+- playbook: lesson 1
+
+Firmware and the Android app must agree on Bluetooth advertising and service identifiers; a mismatch once made a fresh device invisible to Add Device even though each side passed its own tests.
+
+## L-02: Line endings change bytes
+
+- device: Heltec V4
+- source: OT-093 to OT-134
+- playbook: lesson 2
+
+Windows line-ending conversion changed a firmware artifact's size and hash. Pin `.gitattributes` for binary and hash-checked files before the first commit.
+
+## L-03: Keep log output off the control channel
+
+- device: Heltec V4
+- source: OT-138
+- playbook: lesson 3
+
+ESP-IDF console logging on the same USB Serial/JTAG endpoint as the control protocol caused startup aborts. Separate them, or use a quiet build.
+
+## L-04: Startup timing must match on both sides
+
+- device: Heltec V4
+- source: OT-126, I-137
+- playbook: lesson 4
+
+The host gave up after 2 seconds while the firmware waited 3 before its first message. Derive host timeouts from the firmware's real boot timing, and use a ready handshake instead of fixed sleeps. *Strengthened 2026-12-03 (Heltec V4, I-137):* the same kind of mismatch came back between two board timers: a 120 s arm (D-212, Trail PR #326) was passed into the 60 s F5 status session, and the next bench failed with `exchange unavailable phase=2` (fixed by PR #327). Missed because the change was tested against its own limit only. When a time limit changes, list every timer it feeds and test the shortest one.
+
+## L-05: Read serial data as a stream
+
+- device: Heltec V4
+- source: OT-128
+- playbook: lesson 5
+
+Partial lines across reads were lost; accumulate bytes and handle split messages.
+
+## L-06: A reset closes the serial port
+
+- device: Heltec V4
+- source: OT-155
+- playbook: lesson 6
+
+After `esp_restart()` Windows may re-enumerate the port; reopen it after a reset instead of reading the old handle. *Strengthened 2026-12-03 (Heltec V4):* the other direction matters too: on a native USB Serial/JTAG board, opening or closing the port restarts the board. On 2026-11-15 log captures that closed the port reset both boards mid-session and dropped the phone links three times, although the 2026-11-11 session had already recorded this. Log tools keep the port open for the whole test (streaming logs) and never open and close it during a step.
+
+## L-07: Size task stacks for the real stack, in every build profile
+
+- device: Heltec V4
+- source: OT-224, I-051, I-149
+- playbook: lesson 7
+
+The Bluetooth host task overflowed 4096 bytes and rebooted the board. Measure stack high-water marks on the device. *Strengthened 2026-12-03 (Heltec V4, I-051 and I-149):* this lesson was missed twice. The main task's free stack fell to 3,280 B (2026-11-12) and 2,992 B (2026-11-13) and was only noted; it overflowed during pairing on 2026-11-15 (I-051). The fix raised the stack only for Link Test builds (Trail PR #264), so the ordinary groups build kept 8,192 B and overflowed at group Create on 2026-11-30 (I-149, PR #334). Why missed: a low-water mark had no limit that forced action, and the fix and its build guard covered one build profile. Now: (a) every build profile gets a stack floor that the build refuses to go below; (b) the firmware logs the low-water mark per command (`app_stack minimum_free_bytes`); (c) a free-stack figure that keeps falling is logged as a Problems row the same day, before it overflows; (d) a stack fix names every build profile it covers.
+
+## L-08: One test of the whole chain
+
+- device: Heltec V4
+- source: OT-143
+- playbook: lesson 8
+
+Several layers each passed while together they named different firmware image sizes. Have one test that checks the image, its size and hash, and every tool that uses it.
+
+## L-09: Record failures specifically
+
+- device: Heltec V4
+- source: OT-073, OT-155, OT-163
+- playbook: lesson 9
+
+Several board failures could never be explained because the logs only said "failed". Every failure point needs its own code.
+
+## L-10: Check library error behaviour, not just the documentation
+
+- device: Heltec V4
+- source: OT-150
+- playbook: lesson 10
+
+A crypto library returned a full-length buffer on error, which a test wrongly assumed was empty.
+
+## L-11: Clear secrets on every exit path
+
+- device: Heltec V4
+- source: OT-164
+- playbook: lesson 11
+
+A pairing PIN could stay on screen if a display update failed; timeout, reset, close and error paths must all clear it.
+
+## L-12: Unknown Windows serial failures (2026-11-08/09)
+
+- device: Heltec V4
+- source: I-004, I-046
+- playbook: lesson 12
+
+Unknown Windows serial failures (2026-11-08/09) are still unexplained (ISSUES I-004); start each bench session with a read-only port check. *Strengthened 2026-12-03 (Heltec V4, I-004, I-046):* large flash reads failed again (2026-11-13, 2026-11-25) and board B's USB stopped answering on 2026-11-14, -15, -28 and twice on -30, also after its cable was swapped. Plan for it: back up the app region plus storage instead of a full read, keep a replug step (with its time) in every bench table, and confirm the board by MAC after every replug before writing. Since 2026-12-03 the boards go through a USB dock; record whether the failures stop.
+
+## L-13: Check the phone's own radio before blaming the device (I-207, 2026-12-03)
+
+- device: Heltec V4
+- source: I-207
+- playbook: lesson 13
+
+An app that cannot reach its saved device must first check that the phone's Bluetooth is on, say so plainly and offer to turn it on, and reconnect by itself when it comes on; otherwise a working, paired device looks unpaired.
+
+## L-14: Background connection must be switchable at any time (I-208, 2026-12-03)
+
+- device: Heltec V4
+- source: I-208
+- playbook: lesson 14
+
+If the phone app only keeps the device link while it is on screen, notifications and lock-screen alerts cannot be tested or relied on. Give the app a visible on/off switch that works after an automatic reconnect, and start notification tests by turning it on.
+
+## L-15: A feature works only when its whole path is built (I-212, 2026-12-03)
+
+- device: Heltec V4
+- source: I-212
+- playbook: lesson 15
+
+Location sharing passed its review and host tests in November with only the phone-to-board leg built; sending, receiving and showing the position were missing, and the gap lived only in a review report's bench notes. Before a bench step tests a feature, list every leg (phone, board, radio, other board, other phone) and the PR that built each; a step whose path has an unbuilt leg is marked not testable in the playbook and the status file names the missing leg.
+
+## L-16: One clock per loop pass (I-212 review, 2026-12-03; repeats the 2026-11-11 `clock_rollback` Problems row)
+
+- device: Heltec V4
+- source: I-020, I-212
+- playbook: lesson 16
+
+The board's main loop reads its time once at the top of a pass, while work done later in the same pass (a Bluetooth command) stamps a later time; comparing the two looks like time went backwards and ends windows or leases. It was missed again because the 2026-11-11 prevention was only in that Problems row, not in this list. Any owner called from the loop must take the later of its own last time and the loop's time, with a host case where the loop's time trails by a few milliseconds.
+
+## L-17: Signal every GATT table change to bonded phones (Heltec V4, I-021, I-084, I-086)
+
+- device: Heltec V4
+- source: I-021, I-084, I-086
+- playbook: lesson 17
+
+A board that answered Android's Service Changed indication with an error never reconnected after a restart (I-021, PR #241). Later a new descriptor moved every handle by one (D-111, PR #283) and bonded phones wrote to the wrong handle after the update (I-084, PR #287). Add new attributes only at the end of the table, check the handle map in a test, indicate Service Changed to bonded phones after a change, confirm every indication, and test the update with a phone that is already bonded.
+
+## L-18: Repeat a handshake offer for its whole window (Heltec V4, I-057, I-140)
+
+- device: Heltec V4
+- source: I-057, I-140
+- playbook: lesson 18
+
+Pairing hellos (2026-11-15) and later the F5 START offers (2026-11-30) were sent only twice right after boot, so a board started second never heard the first and no session formed. The second time was missed because the I-057 fix changed only the pairing hello. Every offer that waits for a peer repeats (with jitter) until its window ends; host tests start the peer late in both orders.
+
+## L-19: A failed attempt must not block or use up storage (Heltec V4, I-055, I-058, I-067)
+
+- device: Heltec V4
+- source: I-055, I-058, I-067
+- playbook: lesson 19
+
+Each failed pairing attempt used one of only 2 storage generations (I-055); the fix then overran the key table (I-058); a half-written journal blocked the next start until storage was erased (I-067, open). Test many failed and interrupted attempts in a row against the real storage layout, and a failed attempt cleans up only its own records.
+
+## L-20: Host fakes must refuse like the real part (Heltec V4, I-058, I-201)
+
+- device: Heltec V4
+- source: I-058, I-201
+- playbook: lesson 20
+
+I-058's test used a memory fake that had no key table to overrun. I-201's host button port always accepted a new screen, while the board's input owner waits for a settled button release, so every group join was cancelled at COMPARE CODE on the boards. A fake models the real component's refusals, limits and timing, and one host case runs the real storage or input code.
+
+## L-21: Time storage and long work on the device (Heltec V4, I-066, I-068, I-069)
+
+- device: Heltec V4
+- source: I-066, I-068, I-069
+- playbook: lesson 21
+
+A pairing save made tens of thousands of repeated storage reads and blocked the main task for 15-26 s; the watchdog fired and both phones dropped. Count storage reads and time each step on the board in the first session; nothing on the main task blocks for seconds.
+
+## L-22: Check radio readings against the raw chip reply (Heltec V4, RSSI 0, 2026-11-13)
+
+- device: Heltec V4
+- source: Heltec V4 RSSI 0, 2026-11-13 (no I-number)
+- playbook: lesson 22
+
+RadioLib's RSSI read the wrong byte, and after that was fixed the chip's own status still read 0 until a reviewed driver; the final cause is UNKNOWN. In the first link test, log the raw packet-status bytes beside the decoded RSSI and SNR, and treat a constant value as a fault.
+
+## L-23: Show the live radio state, not the saved setting (Heltec V4, I-044)
+
+- device: Heltec V4
+- source: I-044
+- playbook: lesson 23
+
+The board screen and the app said transmit was disabled while the boards transmitted. Screen and app read what the radio is doing now (TX, RX, idle) and the transmit gate sits at launch, not at queueing.
+
+## L-24: A restore needs storage from the same moment as the image (Heltec V4, I-165, D-124, #346)
+
+- device: Heltec V4
+- source: I-165, D-124
+- playbook: lesson 24
+
+Restoring an older full flash image rolls back pair keys, send counters and replay floors together (I-165, no anti-rollback on the bench boards); older firmware refuses storage that newer firmware has marked (D-124, PR #346). Before each session save the app region and the storage partition (twice, compared), restore them together, and record which image a storage copy belongs to.
+
+## L-25: Decide what survives a restart, and test it (Heltec V4, I-045, I-210, I-211, I-213)
+
+- device: Heltec V4
+- source: I-045, I-210, I-211, I-213
+- playbook: lesson 25
+
+A board restart lost a received text the phone had not collected (I-213), skipped 30 reserved message numbers that the app then reported as lost (I-211), answered without naming its new boot so the app kept asking for the old one (I-210), and served "unknown" status before its GNSS spoke (I-045). For each piece of state, write down whether it survives a restart; replies carry the boot identity; numbers are not reserved in blocks that a restart throws away; host and bench steps restart the board in the middle of each flow.
+
+## L-26: A test build's own needs go in the bench prep (Heltec V4, I-135)
+
+- device: Heltec V4
+- source: I-135
+- playbook: lesson 26
+
+The F7 test image needed a per-phone record that the prep did not make, and the first phone failed to connect. Every extra record, key or setting a test build needs is a checked line in the prep, with the tool that makes it.

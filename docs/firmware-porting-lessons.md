@@ -186,9 +186,9 @@ map/bond erasure, and automatic 60-second unowned-boot pairing.
 ## Heltec V4 bench lessons (2026-11-11 to 2026-12-03)
 
 The Heltec V4 bench work since 2026-11-11 added the lessons below. The full
-list, with the evidence for each, is lessons 4, 6, 7 and 12 (strengthened)
-and 13 onward in the device playbook
-(`Portfolio/playbooks/DEVICE.md`), and every problem behind them has a row in
+list, with the evidence for each, is lessons L-04, L-06, L-07 and L-12
+(strengthened) and L-13 onward in [the lesson list](firmwright/LESSONS.md)
+(until 2026-12-03 the device playbook, D-253), and every problem behind them has a row in
 the Heltec V4 device record (`Portfolio/devices/HELTEC-V4.md`). I-numbers are
 issues in `Portfolio/ISSUES.md`; PR numbers are pull requests in this
 repository. Apply them to every new target together with the preflight above.

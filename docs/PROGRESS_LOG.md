@@ -14,7 +14,8 @@ Issue #370 (Firmwright, Portfolio D-251 and D-252); part of the Wio port #344.
   are headings with `- key: value` field lines or tables with a fixed header, not YAML front matter.
 - Templates: journal entry, problem row, lesson, pin-map row, measurement, pre-mortem row, stage test
   plan with the fixed smoke test T-01 to T-06, stage-exit review, release record, commit trailers
-  (`Refs:`, `Wio-Stage:`). `LESSONS.md` registers L-01 to L-26 against the device playbook lessons.
+  (`Refs:`, `Wio-Stage:`). `LESSONS.md` holds lessons L-01 to L-26, moved
+  with their wording from the Portfolio device playbook (D-253); new lessons continue from L-27.
 - Wio Tracker L1 Pro: `JOURNAL.md` with W-001, a baseline of the radio-off build-only target (PR #349)
   and its history from Git and the Portfolio records; the merged image's full hashes were not kept
   and are marked unknown. `PREMORTEM.md` with 19 risks, each linked to its source lesson or problem.

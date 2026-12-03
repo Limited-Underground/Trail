@@ -16,7 +16,7 @@ Wio Tracker L1 Pro port (#344).
 | Path | What it is |
 |---|---|
 | [README.md](README.md) | This page: the record set, the ID scheme, the reference format and where each record lives. |
-| [LESSONS.md](LESSONS.md) | Register of lesson IDs (L-nn) mapped to the device playbook lessons. |
+| [LESSONS.md](LESSONS.md) | Every lesson, L-01 onward: the lessons' only home (D-253). |
 | [templates/](templates/) | One template per record type. Copy, never edit in place. |
 | [devices/wio-tracker-l1-pro/](devices/wio-tracker-l1-pro/) | The Wio Tracker L1 Pro records: [journal](devices/wio-tracker-l1-pro/JOURNAL.md), [pre-mortem](devices/wio-tracker-l1-pro/PREMORTEM.md), [pin map](devices/wio-tracker-l1-pro/PINMAP.md). |
 
@@ -51,7 +51,7 @@ W-999).
 |---|---|---|---|
 | `W-nnn` | Journal entry | per device | the device's `JOURNAL.md`, heading `## W-001: <title>` |
 | `I-nnn` | Problem | workspace | the existing Portfolio issue number (`Portfolio/ISSUES.md`). A device's `PROBLEMS.md` row uses the same number. |
-| `L-nn` | Lesson | workspace | [LESSONS.md](LESSONS.md). L-01 to L-26 are lessons 1 to 26 of the device playbook (`Portfolio/playbooks/DEVICE.md`); new lessons continue from L-27. |
+| `L-nn` | Lesson | workspace | [LESSONS.md](LESSONS.md), heading `## L-01: <title>`. L-01 to L-26 are the former lessons 1 to 26 of the device playbook (Portfolio `playbooks/DEVICE.md`), moved here by D-253; new lessons continue from L-27. |
 | `R-nn` | Pre-mortem risk | per device | the device's `PREMORTEM.md`, first table column |
 | `M-nn` | Measurement | per device | the device's `MEASUREMENTS.md`, first table column |
 | `T-nn` | Test step | per device | the device's `TESTS.md`, first table column. T-01 to T-06 are always the fixed smoke test. |
@@ -144,7 +144,7 @@ value that does not apply is written `none` with the reason.
 |---|---|---|
 | Journal, problems in detail, pre-mortem, pin map, measurements, test plans, stage-exit reviews, release records | Here, `docs/firmwright/devices/<device>/` | They change with the code, are reviewed in the same pull request, and the phase 3 checker can read them. |
 | Device record summary: model, revision, installed firmware, restore method, current stage, one log line per session, one line per problem | Portfolio `devices/<DEVICE>.md` (the owner's workbook) | The owner reads it; it links here for detail. Nothing detailed is copied into it. |
-| Lesson text | Portfolio `playbooks/DEVICE.md` for lessons 1 to 26; IDs registered in [LESSONS.md](LESSONS.md) | Moving the text here is an open owner decision (see LESSONS.md). |
+| Lessons, full text | Here, [LESSONS.md](LESSONS.md) (D-253) | Every device needs them and the checker reads them; the Portfolio device playbook links here. |
 | Issue list, owner decisions | Portfolio `ISSUES.md`, `DECISIONS.md` | Workspace-wide records. Referenced here by ID only. |
 
 Each fact has one home. When a detailed record exists here, the workbook keeps
