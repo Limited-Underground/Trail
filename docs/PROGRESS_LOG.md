@@ -2,6 +2,28 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-03
+
+### OT-0353 Group texts show after a board restart (I-210)
+
+Issue #360. Bench recheck 2026-12-03 (main `a2f3fb7f`, steps M6-M7b): after member board B
+restarted, the S24 reconnected but showed "after restart", which board B had received and
+acknowledged, only after the app was reopened.
+
+- Cause: the app kept asking Read Group Messages after the old boot's last serial. A
+  restarted board holding fewer texts answers `missing`, which names no boot, so the app
+  never learned of the restart. Reopening the app forgot the boot, which is why the text
+  then appeared.
+- Fix (app only, no protocol change): each connection asks after serial 0 until the board
+  names its boot; a new boot is read from the start, the same boot shows nothing twice and
+  the next question goes on after the kept serial.
+- Tests: `V1GroupChatTest` 2 new (restart, reconnect, empty board, new text shown and
+  notified; reconnect to the same boot). Debug unit tests 994, 0 failures.
+- Also checked: M6 "Not delivered" was right. Board B never received "while B is off"; the
+  frames it received after starting again were roster pieces, which its log also counts as
+  `received=1`.
+- Open: bench M7b.
+
 ## 2026-12-02
 
 ### OT-0363 Scanning an invitation keeps the board link (I-200)
