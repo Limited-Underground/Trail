@@ -32,6 +32,8 @@ enum class GroupConfigurationOperation : std::uint8_t {
     // F8 member messages: send a text to the group, read received texts in
     // order, and read the delivery of a sent text.
     send_group_text = 10, read_group_messages = 11, group_delivery = 12,
+    // I-212: one member position this board received for a group (by index).
+    read_group_locations = 13,
 };
 inline constexpr std::size_t kConfigurationGroupTextBytes = 80;
 inline constexpr std::size_t kConfigurationSenderAliasBytes = 8;
@@ -157,6 +159,23 @@ struct GroupConfigurationMessage {
     }
 };
 
+// Read Group Locations result (I-212): the index-th of `count` member
+// positions the board holds for the group. Coordinates in 1e-4 degrees, the
+// age in whole seconds (fix age when sent plus time since received).
+struct GroupConfigurationLocation {
+    std::uint64_t group_id{0};
+    std::uint8_t index{0}, count{0};
+    std::array<std::uint8_t, kConfigurationSenderAliasBytes> member{};  // first 8 bytes of its public key
+    bool stale{false};
+    std::int32_t latitude_e4{0}, longitude_e4{0};
+    std::uint32_t age_s{0};
+    bool operator==(const GroupConfigurationLocation& o) const {
+        return group_id == o.group_id && index == o.index && count == o.count && member == o.member &&
+               stale == o.stale && latitude_e4 == o.latitude_e4 && longitude_e4 == o.longitude_e4 &&
+               age_s == o.age_s;
+    }
+};
+
 struct GroupConfigurationCommand {
     GroupConfigurationOperation operation{GroupConfigurationOperation::discover};
     std::uint8_t location_rule{0};
@@ -167,7 +186,8 @@ struct GroupConfigurationCommand {
     // kept in the signed roster). Read Invite and Join: page.
     GroupConfigurationLabel label{};
     GroupConfigurationInvitePage invite{};
-    // Member message operations only.
+    // Member message operations only. Read Group Locations: group_id, and the
+    // index in `after`.
     GroupConfigurationTextCommand text{};
 };
 
@@ -185,6 +205,8 @@ struct GroupConfigurationResult {
     GroupConfigurationDelivery delivery{};
     // Read Group Messages.
     GroupConfigurationMessage message{};
+    // Read Group Locations.
+    GroupConfigurationLocation location{};
 };
 
 [[nodiscard]] ConfigurationEncodeResult encode_group_configuration_command(

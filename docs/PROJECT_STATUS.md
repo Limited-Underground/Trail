@@ -234,6 +234,8 @@ A member's group message numbers now [continue right after a restart](PROGRESS_L
 (I-211, host-tested), so the app no longer reports skipped numbers as lost texts. Bench step M7b rechecks it.
 After a board restart the app now [reads the new boot's group texts without reopening](PROGRESS_LOG.md#ot-0353-group-texts-show-after-a-board-restart-i-210)
 (I-210, host-tested). Bench step M7b rechecks it.
+Group members' positions now [go over the radio and show in Where people are](PROGRESS_LOG.md#ot-0366-group-positions-go-over-the-radio-and-reach-where-people-are-i-212)
+(I-212, host-tested, Link Test). Bench step G17 rechecks it.
 
 ## V1 tester build guards
 

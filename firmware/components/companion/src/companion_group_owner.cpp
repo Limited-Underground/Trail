@@ -103,7 +103,7 @@ GroupConfigurationResult ConfigurationGroupOwner::execute(
         return result;
     }
     if (request.operation == Operation::send_group_text || request.operation == Operation::read_group_messages ||
-        request.operation == Operation::group_delivery)
+        request.operation == Operation::group_delivery || request.operation == Operation::read_group_locations)
         return platform_.group_messages(request);
 
     roster_.reset();

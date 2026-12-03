@@ -116,6 +116,18 @@ void ConfigurationLocationOwner::observe(const DeviceNameContext* context, std::
     expire(directs_);
 }
 
+std::optional<loc::Frame> ConfigurationLocationOwner::group_position(std::uint64_t group_id,
+                                                                    std::uint64_t now_ms) noexcept {
+    if (group_id == 0 || !attachment_ || now_ms < last_now_ms_) return std::nullopt;
+    for (auto& entry : groups_) {
+        if (entry.scope.kind != Kind::group || entry.scope.id != group_id || entry.wire_lease == 0) continue;
+        auto frame = entry.sharing.position(entry.audience, now_ms);
+        if (!frame) entry.wire_lease = 0;
+        return frame;
+    }
+    return std::nullopt;
+}
+
 ConfigurationLocationOwner::Entry* ConfigurationLocationOwner::entry_for(
     const ConfigurationLocationScope& scope, bool allow_new) {
     if (scope.kind == Kind::group) {

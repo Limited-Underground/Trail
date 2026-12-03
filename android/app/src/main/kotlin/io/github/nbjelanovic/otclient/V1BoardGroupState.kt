@@ -16,6 +16,8 @@ data class V1BoardGroupState(
     val joinProgress: V1BoardGroupJoinProgress? = null,
     /** The group this device just created, so the phone can keep the name typed for it (D-229). */
     val createdGroup: ULong? = null,
+    /** I-212: the members' positions this device received, for "Where people are". */
+    val locations: List<V1GroupMemberLocation> = emptyList(),
 )
 
 /** The step a device's QR group join is at. The comparison values stay on the device's screen. */

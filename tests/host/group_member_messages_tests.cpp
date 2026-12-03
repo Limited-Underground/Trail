@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <string_view>
@@ -50,12 +51,13 @@ roster::Digest random_digest() {
     return d;
 }
 
-roster::Roster make_roster(std::uint32_t version, const std::vector<roster::PublicKey>& members) {
+roster::Roster make_roster(std::uint32_t version, const std::vector<roster::PublicKey>& members,
+                           roster::LocationRule rule = roster::LocationRule::off) {
     roster::Roster r{};
     r.group_id = kGroup;
     r.version = version;
     r.previous.fill(0x5a);
-    r.location_rule = roster::LocationRule::off;
+    r.location_rule = rule;
     r.member_count = static_cast<std::uint8_t>(members.size());
     for (std::size_t i = 0; i < members.size(); ++i) {
         auto& m = r.members[i];
@@ -160,6 +162,21 @@ public:
     persistence::PersistentKvBackend& lane_storage() override { return kv_; }
     persistence::PersistentKvBackend& number_storage() override { return kv_; }
     persistence::PersistentKvBackend& receive_storage() override { return kv_; }
+    // I-212: the board's sharing lease, as the location owner reports it.
+    std::optional<location::v1::Frame> sharing;
+    unsigned position_reads{0};
+    std::optional<location::v1::Frame> position(std::uint64_t group, std::uint64_t) override {
+        ++position_reads;
+        if (group != kGroup) return std::nullopt;
+        return sharing;
+    }
+    // The frame this board's phone would share under its current roster.
+    location::v1::Frame frame_here(std::int32_t lat, std::int32_t lon, std::uint32_t age_ms = 1000) {
+        companion::GroupMemberView v{};
+        expect(view(kGroup, v), "view for a position");
+        return {{location::v1::ScopeKind::group, kGroup, v.version, v.digest}, location::v1::Event::position,
+                {lat, lon}, age_ms};
+    }
 
 private:
     MemoryKv& kv_;
@@ -771,6 +788,153 @@ void test_wipe_ends_pair() {
     std::fprintf(stderr, "  wipe ends the pair: ok\n");
 }
 
+// ---- I-212: group positions over the pair links ----
+
+std::size_t pins(Board& b, std::uint64_t now) { return b.messenger->pin_count(kGroup, now); }
+
+// The 2026-12-03 bench case: a group with location sharing, the admin's phone
+// shares. The member board must receive it and hold it for its app.
+void test_position_reaches_member() {
+    Board a(30), b(40);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::required));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    expect(b.port->held, "roster first");
+    expect(pins(b, w.now) == 0 && a.messenger->counters().positions_sent == 0, "nothing before sharing");
+
+    a.port->sharing = a.port->frame_here(334512, -1120740, 2000);
+    w.run(20);
+    expect(a.messenger->counters().positions_sent == 1, "one position sent at once");
+    expect(b.messenger->counters().positions_received == 1, "member received it");
+    expect(pins(b, w.now) == 1, "member holds one position");
+    Messenger::Pin pin{};
+    expect(b.messenger->pin_at(kGroup, 0, w.now, pin), "pin read");
+    expect(pin.member == a.key && pin.position.latitude_e4 == 334512 && pin.position.longitude_e4 == -1120740 &&
+               !pin.stale && pin.age_ms >= 2000 && pin.age_ms < 5000,
+           "pin names the admin with its coordinates and age");
+    expect(!b.messenger->pin_at(kGroup, 1, w.now, pin), "only one");
+
+    // Not again before the interval; again after it.
+    w.run(100);
+    expect(a.messenger->counters().positions_sent == 1, "no repeat inside the interval");
+    w.now += Messenger::kPositionIntervalMs;
+    a.port->sharing = a.port->frame_here(334600, -1120700, 500);
+    w.run(20);
+    expect(a.messenger->counters().positions_sent == 2, "next position after the interval");
+    expect(b.messenger->pin_at(kGroup, 0, w.now, pin) && pin.position.latitude_e4 == 334600 && pin.age_ms < 5000,
+           "member holds the newer position");
+
+    // And the member's own position reaches the admin.
+    b.port->sharing = b.port->frame_here(334400, -1120800);
+    w.run(20);
+    expect(pins(a, w.now) == 1 && a.messenger->pin_at(kGroup, 0, w.now, pin) && pin.member == b.key &&
+               pin.position.latitude_e4 == 334400,
+           "admin holds the member position");
+    std::fprintf(stderr, "  position reaches member: ok\n");
+}
+
+void test_position_stop_and_age() {
+    Board a(31), b(41);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::preferred));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    a.port->sharing = a.port->frame_here(100, 200);
+    w.run(20);
+    expect(pins(b, w.now) == 1, "shared");
+    // Sharing ends: one "stopped" clears it on the member.
+    a.port->sharing.reset();
+    w.run(20);
+    expect(a.messenger->counters().positions_sent == 2, "stop sent once");
+    expect(pins(b, w.now) == 0, "member dropped the position");
+    w.run(400);
+    expect(a.messenger->counters().positions_sent == 2, "no more frames after the stop");
+
+    // A position that stops arriving turns stale, then goes.
+    a.port->sharing = a.port->frame_here(100, 200);
+    w.run(20);
+    expect(pins(b, w.now) == 1, "shared again at once");
+    a.port->sharing.reset();
+    w.drop_to_second = true;  // the stop never arrives
+    w.run(400);
+    Messenger::Pin pin{};
+    expect(b.messenger->pin_at(kGroup, 0, w.now + Messenger::kStalePinMs, pin) && pin.stale, "stale later");
+    expect(pins(b, w.now + Messenger::kRemovePinMs) == 0, "removed after the limit");
+    std::fprintf(stderr, "  position stop and age: ok\n");
+}
+
+void test_position_refusals() {
+    // Rule off: the board never sends one, and refuses one.
+    {
+        Board a(32), b(42);
+        a.port->admin = true;
+        a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::off));
+        pair_up(a, b, random_digest());
+        World w{{&a, &b}};
+        w.run(40);
+        a.port->sharing = a.port->frame_here(100, 200);
+        w.run(40);
+        expect(a.messenger->counters().positions_sent == 0 && pins(b, w.now) == 0, "rule off: nothing sent");
+    }
+    // A position consented under an older roster is not sent under a new one.
+    {
+        Board a(33), b(43);
+        a.port->admin = true;
+        a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::required));
+        pair_up(a, b, random_digest());
+        World w{{&a, &b}};
+        w.run(40);
+        const auto old = a.port->frame_here(100, 200);
+        a.port->hold(make_roster(3, {a.key, b.key}, roster::LocationRule::required));
+        a.messenger->invalidate();
+        a.port->sharing = old;
+        w.run(60);
+        expect(a.messenger->counters().positions_sent == 0, "old roster position not sent");
+        expect(b.port->held && pins(b, w.now) == 0, "member holds none");
+    }
+    // A member that never answers gets a few tries, then one per silent period.
+    {
+        Board a(34), b(44);
+        a.port->admin = true;
+        a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::required));
+        pair_up(a, b, random_digest());
+        World w{{&a, &b}};
+        w.run(40);
+        w.boards = {&a};
+        w.now += Messenger::kSilentMs;
+        a.port->sharing = a.port->frame_here(100, 200);
+        w.run(20);
+        const auto first = a.messenger->counters().positions_sent;
+        expect(first == 1, "first try at once");
+        for (unsigned i = 0; i < 3000; ++i) w.step();  // five minutes, nobody answers
+        const auto later = a.messenger->counters().positions_sent;
+        expect(later <= first + 1, "a silent member is not sent to every interval");
+    }
+    std::fprintf(stderr, "  position refusals: ok\n");
+}
+
+// Positions never block texts: a text waits for no position, and positions
+// resume after it.
+void test_position_with_texts() {
+    Board a(35), b(45);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::required));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    a.port->sharing = a.port->frame_here(100, 200);
+    expect(say(a, "with location", w.now).status == Messenger::Status::ok, "text queued");
+    w.run(40);
+    expect(inbox_has(b, "with location"), "text delivered");
+    expect(pins(b, w.now) == 1, "position delivered too");
+    auto d = a.messenger->delivery(kGroup, 1);
+    expect(d && d->delivered == 1, "text counted delivered");
+    std::fprintf(stderr, "  position with texts: ok\n");
+}
+
 }  // namespace
 
 int main() {
@@ -786,6 +950,10 @@ int main() {
     test_strangers();
     test_send_checks();
     test_wipe_ends_pair();
-    std::printf("PASS 12 F8 member message groups\n");
+    test_position_reaches_member();
+    test_position_stop_and_age();
+    test_position_refusals();
+    test_position_with_texts();
+    std::printf("PASS 16 F8 member message groups\n");
     return 0;
 }

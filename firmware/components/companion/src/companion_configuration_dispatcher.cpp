@@ -34,6 +34,9 @@ bool group_result_matches(const GroupConfigurationCommand& command, const GroupC
         return result.delivery.group_id == command.text.group_id && result.delivery.number == command.text.number;
     if (command.operation == GroupConfigurationOperation::read_group_messages)
         return result.message.serial > command.text.after;
+    // I-212: the same group and index.
+    if (command.operation == GroupConfigurationOperation::read_group_locations)
+        return result.location.group_id == command.text.group_id && result.location.index == command.text.after;
     if (command.operation != GroupConfigurationOperation::read_roster) return true;
     const auto& read = command.read;
     const auto& fragment = result.fragment;

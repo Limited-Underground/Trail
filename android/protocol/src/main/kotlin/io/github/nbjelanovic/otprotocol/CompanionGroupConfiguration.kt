@@ -14,6 +14,29 @@ enum class CompanionGroupOperation(val wire: Int) {
     END_GROUP(9),
     /** F8 member messages: send a group text, read received texts, read a delivery. */
     SEND_GROUP_TEXT(10), READ_GROUP_MESSAGES(11), GROUP_DELIVERY(12),
+    /** I-212: one member position the board received for a group, by index. */
+    READ_GROUP_LOCATIONS(13),
+}
+
+/**
+ * One member position a board received (I-212 Read Group Locations): the [index]th of [count] in
+ * [groupId]. [member] is the first 8 bytes of that member's key. Coordinates are 1e-4 degrees;
+ * [ageSeconds] is the fix age when sent plus the time since the board received it. The text form
+ * never shows the coordinates.
+ */
+class CompanionGroupLocation(
+    val groupId: ULong,
+    val index: Int,
+    val count: Int,
+    member: ByteArray,
+    val stale: Boolean,
+    val latitudeE4: Int,
+    val longitudeE4: Int,
+    val ageSeconds: Long,
+) {
+    private val tag = member.copyOf()
+    val member: ByteArray get() = tag.copyOf()
+    override fun toString() = "CompanionGroupLocation(index=$index, count=$count, stale=$stale, fields=redacted)"
 }
 
 /**
@@ -143,6 +166,7 @@ data class CompanionGroupResult(
     val progress: CompanionGroupJoinProgress? = null,
     val message: CompanionGroupMessage? = null,
     val delivery: CompanionGroupDelivery? = null,
+    val location: CompanionGroupLocation? = null,
 )
 
 class CompanionGroupRosterMember(
@@ -232,6 +256,44 @@ object CompanionGroupConfigurationCodec {
         command(READ_MESSAGES_COMMAND_BYTES, CompanionGroupOperation.READ_GROUP_MESSAGES).also {
             littleEndian(it).putInt(HEADER_BYTES, after.toInt())
         }
+
+    const val MAX_LOCATION_PEERS = 5
+    private const val LOCATIONS_COMMAND_BYTES = HEADER_BYTES + 8 + 1
+    private const val LOCATION_RESULT_BYTES = HEADER_BYTES + 8 + 2 + SENDER_TAG_BYTES + 1 + 12
+
+    /** I-212: the [index]th member position the board holds for [groupId] (0 to 4). */
+    fun readGroupLocations(groupId: ULong, index: Int): ByteArray? {
+        if (groupId == 0uL || index !in 0 until MAX_LOCATION_PEERS) return null
+        return command(LOCATIONS_COMMAND_BYTES, CompanionGroupOperation.READ_GROUP_LOCATIONS).also {
+            littleEndian(it).putLong(HEADER_BYTES, groupId.toLong())
+            it[HEADER_BYTES + 8] = index.toByte()
+        }
+    }
+
+    private fun decodeLocationResult(status: CompanionGroupStatus, bytes: ByteArray): CompanionGroupResult? {
+        val operation = CompanionGroupOperation.READ_GROUP_LOCATIONS
+        if (status != CompanionGroupStatus.OK) {
+            return CompanionGroupResult(operation, status).takeIf { bytes.size == HEADER_BYTES }
+        }
+        if (bytes.size != LOCATION_RESULT_BYTES) return null
+        val buffer = littleEndian(bytes)
+        val group = buffer.getLong(HEADER_BYTES).toULong()
+        val index = u8(bytes[HEADER_BYTES + 8])
+        val count = u8(bytes[HEADER_BYTES + 9])
+        val p = HEADER_BYTES + 10 + SENDER_TAG_BYTES
+        val stale = u8(bytes[p])
+        val latitude = buffer.getInt(p + 1)
+        val longitude = buffer.getInt(p + 5)
+        val age = buffer.getInt(p + 9).toUInt().toLong()
+        if (group == 0uL || count !in 1..MAX_LOCATION_PEERS || index >= count || stale > 1 ||
+            latitude !in -900_000..900_000 || longitude !in -1_800_000..1_800_000
+        ) return null
+        return CompanionGroupResult(operation, status, location = CompanionGroupLocation(
+            groupId = group, index = index, count = count,
+            member = bytes.copyOfRange(HEADER_BYTES + 10, HEADER_BYTES + 10 + SENDER_TAG_BYTES),
+            stale = stale == 1, latitudeE4 = latitude, longitudeE4 = longitude, ageSeconds = age,
+        ))
+    }
 
     /** F8: the delivery counts of sent text [number] in [groupId]. */
     fun groupDelivery(groupId: ULong, number: UInt): ByteArray? {
@@ -487,6 +549,8 @@ object CompanionGroupConfigurationCodec {
                     littleEndian(bytes).getLong(HEADER_BYTES) != 0L &&
                     bytes.size == TEXT_COMMAND_FIXED + u8(bytes[HEADER_BYTES + 8])
             CompanionGroupOperation.READ_GROUP_MESSAGES -> bytes.size == READ_MESSAGES_COMMAND_BYTES
+            CompanionGroupOperation.READ_GROUP_LOCATIONS -> bytes.size == LOCATIONS_COMMAND_BYTES &&
+                littleEndian(bytes).getLong(HEADER_BYTES) != 0L && u8(bytes[HEADER_BYTES + 8]) < MAX_LOCATION_PEERS
             CompanionGroupOperation.GROUP_DELIVERY -> bytes.size == DELIVERY_COMMAND_BYTES &&
                 littleEndian(bytes).getLong(HEADER_BYTES) != 0L && littleEndian(bytes).getInt(HEADER_BYTES + 8) != 0
             CompanionGroupOperation.CREATE -> bytes.size > HEADER_BYTES && u8(bytes[HEADER_BYTES]) in 0..2 && (bytes.size == HEADER_BYTES + 1 ||
@@ -511,6 +575,7 @@ object CompanionGroupConfigurationCodec {
         val operation = operation(bytes) ?: return null
         val status = CompanionGroupStatus.entries.firstOrNull { it.wire == u8(bytes[6]) } ?: return null
         if (operation == CompanionGroupOperation.JOIN_PROGRESS) return decodeJoinProgress(status, bytes)
+        if (operation == CompanionGroupOperation.READ_GROUP_LOCATIONS) return decodeLocationResult(status, bytes)
         if (operation == CompanionGroupOperation.SEND_GROUP_TEXT || operation == CompanionGroupOperation.READ_GROUP_MESSAGES ||
             operation == CompanionGroupOperation.GROUP_DELIVERY
         ) return decodeMessageResult(operation, status, bytes)

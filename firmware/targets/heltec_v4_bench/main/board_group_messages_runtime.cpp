@@ -7,6 +7,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "opentrail/companion_group_owner.hpp"
+#include "opentrail/companion_location_owner.hpp"
 #include "sodium/utils.h"
 
 namespace opentrail::target::heltec_v4_bench {
@@ -76,9 +77,13 @@ bool BoardGroupMessagesRuntime::on_receive(const std::uint8_t* frame, std::size_
     const bool taken = messenger_->on_receive(frame, size, now_ms);
     if (taken) {
         const auto& after = messenger_->counters();
-        ESP_LOGI(kTag, "rx bytes=%u received=%u rosters=%u", static_cast<unsigned>(size),
+        ESP_LOGI(kTag, "rx bytes=%u received=%u rosters=%u positions=%u", static_cast<unsigned>(size),
                  static_cast<unsigned>(after.received - before.received),
-                 static_cast<unsigned>(after.rosters_received - before.rosters_received));
+                 static_cast<unsigned>(after.rosters_received - before.rosters_received),
+                 static_cast<unsigned>(after.positions_received - before.positions_received));
+        // I-212: a position received (never its coordinates in the log).
+        if (after.positions_received != before.positions_received)
+            ESP_LOGI(kTag, "location received total=%u", static_cast<unsigned>(after.positions_received));
     }
     return taken;
 }
@@ -87,8 +92,12 @@ void BoardGroupMessagesRuntime::service(std::uint64_t now_ms, bool may_send) {
     now_ms_ = now_ms;
     if (!begin()) return;
     may_send_ = may_send;
+    const auto before = messenger_->counters().positions_sent;
     messenger_->service(now_ms);
     may_send_ = false;
+    // I-212: a position (or "stopped") went to a member's pair link.
+    const auto after = messenger_->counters().positions_sent;
+    if (after != before) ESP_LOGI(kTag, "location sent total=%u", static_cast<unsigned>(after));
 }
 
 void BoardGroupMessagesRuntime::close() {
@@ -151,11 +160,36 @@ companion::GroupConfigurationResult BoardGroupMessagesRuntime::command(
         result.delivery = {c.text.group_id, c.text.number, d->total, d->delivered, d->failed, d->no_pair};
         break;
     }
+    case Operation::read_group_locations: {
+        // I-212: the index-th member position this board holds for the group.
+        const auto count = messenger_->pin_count(c.text.group_id, now_ms_);
+        Messenger::Pin pin{};
+        if (c.text.after >= count || !messenger_->pin_at(c.text.group_id, c.text.after, now_ms_, pin)) {
+            result.status = Status::missing;
+            break;
+        }
+        result.status = Status::ok;
+        auto& l = result.location;
+        l.group_id = pin.group;
+        l.index = static_cast<std::uint8_t>(c.text.after);
+        l.count = static_cast<std::uint8_t>(count);
+        std::copy_n(pin.member.begin(), l.member.size(), l.member.begin());
+        l.stale = pin.stale;
+        l.latitude_e4 = pin.position.latitude_e4;
+        l.longitude_e4 = pin.position.longitude_e4;
+        l.age_s = pin.age_ms / 1000;
+        break;
+    }
     default:
         result.status = Status::refused;
         break;
     }
     return result;
+}
+
+std::optional<location::v1::Frame> BoardGroupMessagesRuntime::position(std::uint64_t group, std::uint64_t now_ms) {
+    auto* owner = companion_location_owner_started();
+    return owner ? owner->group_position(group, now_ms) : std::nullopt;
 }
 
 bool BoardGroupMessagesRuntime::local(roster::PublicKey& out) { return companion_group_local_key(out); }

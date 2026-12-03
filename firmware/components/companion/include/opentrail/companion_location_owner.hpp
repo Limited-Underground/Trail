@@ -29,6 +29,10 @@ public:
         const DeviceNameContext& context, const ConfigurationLocationCommand& command,
         std::uint64_t admitted_ms) noexcept override;
     void observe(const DeviceNameContext* ready_context, std::uint64_t now_ms) noexcept override;
+    // I-212: the position to send to `group_id`'s members while the phone's
+    // sharing lease for that group is current, else nothing. Same app task.
+    [[nodiscard]] std::optional<location::v1::Frame> group_position(std::uint64_t group_id,
+                                                                    std::uint64_t now_ms) noexcept;
 
 private:
     struct Entry {

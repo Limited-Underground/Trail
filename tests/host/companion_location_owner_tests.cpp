@@ -208,6 +208,31 @@ void direct_without_authority_refuses_and_scopes_never_share_wire_leases() {
     CHECK(f.submit(Operation::consent, 0, changed).status == Status::unavailable);
 }
 
+// I-212: the radio reads the board's own position only while the lease is
+// current, as a group frame naming the consented roster.
+void group_position_follows_the_lease() {
+    Fixture f;
+    CHECK(!f.owner.group_position(kGroup.id, f.authority.active.now_ms));
+    const auto lease = f.start();
+    auto frame = f.owner.group_position(kGroup.id, f.authority.active.now_ms);
+    CHECK(frame && frame->event == opentrail::location::v1::Event::position &&
+          frame->scope.kind == opentrail::location::v1::ScopeKind::group && frame->scope.id == kGroup.id &&
+          frame->scope.roster_version == kGroup.generation && frame->scope.roster_digest == kGroup.digest &&
+          frame->position.latitude_e4 == 1001 && frame->position.longitude_e4 == -2002 && frame->fix_age_ms < 15000);
+    CHECK(!f.owner.group_position(kGroup.id + 1, f.authority.active.now_ms));
+    // Renewed every 5 s, it stays; a stop ends it at once.
+    f.authority.active.now_ms += 5000;
+    CHECK(f.submit(Operation::renew, lease, kGroup, 2).status == Status::ok);
+    CHECK(f.owner.group_position(kGroup.id, f.authority.active.now_ms));
+    CHECK(f.submit(Operation::stop, lease).status == Status::ok);
+    CHECK(!f.owner.group_position(kGroup.id, f.authority.active.now_ms));
+    // Not renewed: gone once the lease lapses.
+    const auto again = f.submit(Operation::start, 0, kGroup, 3);
+    CHECK(again.status == Status::ok);
+    CHECK(f.owner.group_position(kGroup.id, f.authority.active.now_ms));
+    CHECK(!f.owner.group_position(kGroup.id, f.authority.active.now_ms + 15000));
+}
+
 }  // namespace
 
 int main() {
@@ -217,5 +242,6 @@ int main() {
     authority_is_checked_after_the_roster_read_and_loss_retires_the_old_attachment();
     exact_scope_changes_require_fresh_consent();
     direct_without_authority_refuses_and_scopes_never_share_wire_leases();
-    std::puts("PASS: 6 protected location owner scenario groups");
+    group_position_follows_the_lease();
+    std::puts("PASS: 7 protected location owner scenario groups");
 }

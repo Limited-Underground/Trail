@@ -11,6 +11,7 @@ namespace {
 
 namespace roster = identity::roster;
 namespace wire = group_member_wire;
+namespace loc = location::v1;
 using Pairs = persistence::GroupQrPairKeys;
 
 std::uint64_t alias(const roster::PublicKey& key) {
@@ -92,6 +93,8 @@ void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
                 pair.group = group;
                 pair.peer = entry.peer;
                 pair.transaction = entry.transaction;
+                // The silent-member clock (I-212) starts when the pair is seen.
+                pair.heard_at = now_ms;
             }
             if (kept) {
                 auto slot = std::find_if(owned.begin(), owned.end(),
@@ -264,6 +267,23 @@ bool GroupMemberMessenger::admit_plain(std::size_t pair, protocol::v1::View plai
         }
         return true;
     }
+    if (kind == wire::kPosition) {
+        // I-212: a position (or "stopped") from a member of this board's
+        // roster. A frame naming a newer roster, or another roster of the same
+        // version, waits until this board holds it (no ACK). A "stopped" is
+        // taken even when the rule is now off: it only clears.
+        GroupMemberView view{};
+        loc::Frame frame{};
+        if (!cached_view(state.group, view) || !listed(view, state.peer) || !listed(view, local_) ||
+            !loc::decode_frame(plain.data + 1, plain.size - 1, frame) || frame.scope.kind != loc::ScopeKind::group ||
+            frame.scope.id != state.group || frame.scope.roster_version > view.version ||
+            (frame.scope.roster_version == view.version && frame.scope.roster_digest != view.digest) ||
+            (frame.event == loc::Event::position && view.rule == roster::LocationRule::off)) {
+            ++counters_.refused;
+            return false;
+        }
+        return true;
+    }
     if (kind == wire::kRosterPiece) {
         // Only a member board takes rosters, and only from its pair with the
         // admin (a member's only QR pair).
@@ -325,6 +345,23 @@ void GroupMemberMessenger::delivered(std::size_t pair, protocol::v1::View plain)
                      frame.body_size);
         return;
     }
+    if (plain.data[0] == wire::kPosition) {
+        loc::Frame frame{};
+        if (!loc::decode_frame(plain.data + 1, plain.size - 1, frame)) return;
+        auto& held = pairs_[pair];
+        if (frame.event == loc::Event::stop) {
+            held.pin = false;
+            held.pin_position = {};
+            return;
+        }
+        held.pin = true;
+        held.pin_roster = frame.scope.roster_version;
+        held.pin_position = frame.position;
+        held.pin_age_ms = frame.fix_age_ms;
+        held.pin_at = now_ms_;
+        ++counters_.positions_received;
+        return;
+    }
     if (plain.data[0] == wire::kRosterPiece && !state.local_is_admin) {
         auto* assembly = assembly_for(state.group);
         if (!assembly) return;
@@ -382,6 +419,8 @@ bool GroupMemberMessenger::on_receive(const std::uint8_t* frame, std::size_t siz
         if (!live) continue;
         const auto result = live->channel->receive({frame, size}, now_ms);
         using Received = GroupPairChannel::Received;
+        if (result == Received::delivered || result == Received::duplicate || result == Received::acknowledged)
+            pairs_[pair].heard_at = now_ms;
         switch (result) {
         case Received::delivered: {
             const auto plain = live->channel->last_plain();
@@ -433,6 +472,12 @@ void GroupMemberMessenger::finish(std::size_t pair, bool acknowledged) {
             state.roster_done = 0;
             state.roster_offset = 0;
         }
+    } else if (flight == Flight::position) {
+        // A delivered position stays shown there until replaced or stopped;
+        // an unanswered "stopped" is given up (the position expires there).
+        if (acknowledged) state.position_live = !state.flight_stop;
+        else if (state.flight_stop) state.position_live = false;
+        state.flight_stop = false;
     } else if (flight == Flight::roster) {
         if (acknowledged) {
             state.roster_offset = static_cast<std::uint16_t>(state.roster_offset + state.flight_bytes);
@@ -480,13 +525,38 @@ bool GroupMemberMessenger::send_roster_piece(std::size_t pair, Live& live, std::
     return true;
 }
 
+bool GroupMemberMessenger::position_due(std::size_t pair, const GroupMemberView& view, std::uint64_t now_ms,
+                                        std::optional<loc::Frame>& frame) {
+    auto& state = pairs_[pair];
+    frame = port_.position(state.group, now_ms);
+    // Only a position under the exact roster this board holds, to a member on
+    // it, while the rule allows sharing.
+    const bool allowed = view.rule != roster::LocationRule::off && listed(view, local_) && listed(view, state.peer);
+    if (frame && (!allowed || frame->event != loc::Event::position || frame->scope.kind != loc::ScopeKind::group ||
+                  frame->scope.id != state.group || frame->scope.roster_version != view.version ||
+                  frame->scope.roster_digest != view.digest))
+        frame.reset();
+    const auto since = [&](std::uint64_t at) { return now_ms >= at ? now_ms - at : 0; };
+    if (!frame) {
+        // Sharing ended: tell a member that holds our position, at once and
+        // once (an unanswered "stopped" is given up in finish()).
+        if (!state.position_live) return false;
+        frame = loc::Frame{{loc::ScopeKind::group, state.group, view.version, view.digest}, loc::Event::stop, {}, 0};
+        return true;
+    }
+    if (state.position_at == 0) return true;
+    const bool silent = since(state.heard_at) >= kSilentMs;
+    const auto gap = silent ? kSilentMs : state.position_live ? kPositionIntervalMs : kRetryMs;
+    return since(state.position_at) >= gap;
+}
+
 void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
     auto& state = pairs_[pair];
     if (!state.used || state.flight != Flight::none || (state.retry_at != 0 && now_ms < state.retry_at)) return;
     state.retry_at = 0;
     GroupMemberView view{};
-    const bool roster_work = state.local_is_admin && cached_view(state.group, view) &&
-                             view.version != state.roster_done;
+    const bool held = cached_view(state.group, view);
+    const bool roster_work = state.local_is_admin && held && view.version != state.roster_done;
     const std::uint32_t bit = 1U << pair;
     Sent* text = nullptr;
     for (auto& sent : sent_) {
@@ -495,7 +565,10 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
             continue;
         if (!text || sent.order < text->order) text = &sent;
     }
-    if (!roster_work && !text) return;
+    // Positions go only when the roster and texts have nothing waiting.
+    std::optional<loc::Frame> position;
+    const bool position_work = !roster_work && !text && held && position_due(pair, view, now_ms, position);
+    if (!roster_work && !text && !position_work) return;
     auto* live = live_for(pair, now_ms, true);
     if (!live || live->channel->busy()) return;
     if (roster_work) {
@@ -503,12 +576,30 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
         // they name.
         if (send_roster_piece(pair, *live, now_ms) || !text || state.roster_done != view.version) return;
     }
+    if (text) {
+        const auto id = next_id_++;
+        if (next_id_ == 0) next_id_ = 1;
+        if (!live->channel->send(id, {text->plain.data(), text->size}, now_ms)) return;
+        state.flight = Flight::text;
+        state.flight_id = id;
+        state.flight_number = text->number;
+        return;
+    }
+    std::array<std::uint8_t, wire::kPositionPlaintext> plain{};
+    plain[0] = wire::kPosition;
+    const auto size = loc::encode_frame(*position, plain.data() + 1, plain.size() - 1);
+    // Counted as an attempt either way, so a refused frame is not retried at once.
+    state.position_at = now_ms;
+    if (size == 0) return;
     const auto id = next_id_++;
     if (next_id_ == 0) next_id_ = 1;
-    if (!live->channel->send(id, {text->plain.data(), text->size}, now_ms)) return;
-    state.flight = Flight::text;
+    const bool sent = live->channel->send(id, {plain.data(), size + 1}, now_ms);
+    sodium_memzero(plain.data(), plain.size());
+    if (!sent) return;
+    state.flight = Flight::position;
     state.flight_id = id;
-    state.flight_number = text->number;
+    state.flight_stop = position->event == loc::Event::stop;
+    ++counters_.positions_sent;
 }
 
 std::optional<std::uint32_t> GroupMemberMessenger::next_number(std::uint64_t group, const roster::GroupName& name) {
@@ -622,6 +713,49 @@ bool GroupMemberMessenger::next_inbound(std::uint32_t after, Inbound& out) const
     if (!best) return false;
     out = *best;
     return true;
+}
+
+// ---- Received positions (I-212) ----
+
+bool GroupMemberMessenger::pin_current(const Pair& state, std::uint64_t now_ms) {
+    if (!state.used || !state.pin) return false;
+    GroupMemberView view{};
+    if (!cached_view(state.group, view) || view.rule == roster::LocationRule::off || !listed(view, state.peer) ||
+        !listed(view, local_) || state.pin_roster > view.version || now_ms < state.pin_at ||
+        state.pin_age_ms + (now_ms - state.pin_at) >= kRemovePinMs)
+        return false;
+    return true;
+}
+
+std::size_t GroupMemberMessenger::pin_count(std::uint64_t group, std::uint64_t now_ms) {
+    refresh(now_ms);
+    std::size_t n = 0;
+    for (auto& state : pairs_) {
+        if (state.group != group) continue;
+        if (pin_current(state, now_ms)) {
+            ++n;
+        } else if (state.pin) {
+            state.pin = false;
+            state.pin_position = {};
+        }
+    }
+    return n;
+}
+
+bool GroupMemberMessenger::pin_at(std::uint64_t group, std::size_t index, std::uint64_t now_ms, Pin& out) {
+    refresh(now_ms);
+    for (auto& state : pairs_) {
+        if (state.group != group || !pin_current(state, now_ms)) continue;
+        if (index-- != 0) continue;
+        out = {};
+        out.group = group;
+        out.member = state.peer;
+        out.position = state.pin_position;
+        out.age_ms = state.pin_age_ms + static_cast<std::uint32_t>(now_ms - state.pin_at);
+        out.stale = out.age_ms >= kStalePinMs;
+        return true;
+    }
+    return false;
 }
 
 // ---- Poll ----

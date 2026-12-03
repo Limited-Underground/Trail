@@ -10,6 +10,9 @@
 //
 // Inside each DATA plaintext the first byte names the content:
 //   3  group text: the 14-byte group header and 1 to 80 bytes of UTF-8;
+//   5  group position (I-212): a location::v1 group frame (OTLP) naming the
+//      group, the roster version and digest, and either the sender's position
+//      and fix age or "stopped";
 //   6  roster piece: roster version (4), total size (2), offset (2), bytes.
 // The admin board sends its current signed roster to each member over the
 // pair, in order, one piece at a time, until each piece is acknowledged. The
@@ -21,6 +24,9 @@
 // - texts only from a member of this board's current roster, with this board
 //   on it too, naming no newer roster and no other roster of the same version;
 // - roster pieces only on a member board, from the pair with the admin;
+// - positions only from a member of this board's current roster, with this
+//   board on it too, naming exactly that roster, and only while its location
+//   rule is not off;
 // - each text is shown once per sender and number (GroupReceiveState), with
 //   missing numbers and conflicts reported.
 //
@@ -37,16 +43,20 @@
 #include "opentrail/group_qr_pair_keys.hpp"
 #include "opentrail/group_qr_pair_lanes.hpp"
 #include "opentrail/group_receive_state.hpp"
+#include "opentrail/v1_location_frame.hpp"
 
 namespace opentrail::companion {
 
 namespace group_member_wire {
 inline constexpr std::uint8_t kText = 3;
+inline constexpr std::uint8_t kPosition = 5;
 inline constexpr std::uint8_t kRosterPiece = 6;
 inline constexpr std::size_t kRosterHeader = 1 + 4 + 2 + 2;
 inline constexpr std::size_t kRosterPieceBytes = GroupPairChannel::kPlaintextBytes - kRosterHeader;
 inline constexpr std::size_t kTextPlaintext = 1 + delivery::kGroupFrameHeaderBytes + delivery::kGroupBodyMaxBytes;
+inline constexpr std::size_t kPositionPlaintext = 1 + location::v1::kMaximumLocationFrameBytes;
 static_assert(kRosterPieceBytes == 94 && kTextPlaintext == 95 && kTextPlaintext <= GroupPairChannel::kPlaintextBytes);
+static_assert(kPositionPlaintext == 65 && kPositionPlaintext <= GroupPairChannel::kPlaintextBytes);
 }  // namespace group_member_wire
 
 // This board's view of one group, from its durable roster.
@@ -86,6 +96,14 @@ public:
     [[nodiscard]] virtual persistence::PersistentKvBackend& lane_storage() = 0;
     [[nodiscard]] virtual persistence::PersistentKvBackend& number_storage() = 0;
     [[nodiscard]] virtual persistence::PersistentKvBackend& receive_storage() = 0;
+    // I-212: this board's own position for that group while its phone shares
+    // it (the board's sharing lease, D-155), else nothing. The frame's scope
+    // names the roster the phone consented under.
+    [[nodiscard]] virtual std::optional<location::v1::Frame> position(std::uint64_t group, std::uint64_t now_ms) {
+        (void)group;
+        (void)now_ms;
+        return std::nullopt;
+    }
 };
 
 class GroupMemberMessenger final {
@@ -98,6 +116,16 @@ public:
     static constexpr std::uint64_t kRefreshMs = 2000;
     static constexpr std::uint64_t kViewMs = 10000;
     static constexpr std::uint64_t kRetryMs = 15000;
+    // I-212 positions (GROUP_PAIRWISE_V1.md rules 4 and 6): the first at once,
+    // then one per interval while the phone shares; one "stopped" when it ends.
+    // A member not heard from with the current roster for kSilentMs gets one
+    // position per kSilentMs until it answers again.
+    static constexpr std::uint64_t kPositionIntervalMs = 60000;
+    static constexpr std::uint64_t kSilentMs = 600000;
+    // A received position shows as current until kStalePinMs old, as stale
+    // until kRemovePinMs, then is dropped.
+    static constexpr std::uint32_t kStalePinMs = 150000;
+    static constexpr std::uint32_t kRemovePinMs = 240000;
 
     enum class Status : std::uint8_t { ok, unavailable, refused, missing, uncertain };
     struct SendResult {
@@ -121,7 +149,15 @@ public:
     };
     struct Counters {
         std::uint32_t sent{0}, delivered{0}, failed{0}, received{0}, refused{0}, rosters_sent{0},
-            rosters_received{0}, storage_errors{0};
+            rosters_received{0}, storage_errors{0}, positions_sent{0}, positions_received{0};
+    };
+    // A member's last received position (I-212).
+    struct Pin {
+        std::uint64_t group{0};
+        identity::roster::PublicKey member{};
+        location::v1::Coordinates position{};
+        std::uint32_t age_ms{0};  // fix age when sent plus time since received
+        bool stale{false};
     };
 
     GroupMemberMessenger(GroupMessengerPort& port, radio::RadioTransport& radio);
@@ -134,6 +170,11 @@ public:
     [[nodiscard]] std::optional<Delivery> delivery(std::uint64_t group, std::uint32_t number) const;
     // The oldest kept text with a serial above `after`.
     [[nodiscard]] bool next_inbound(std::uint32_t after, Inbound& out) const;
+    // I-212: the members of `group` whose position this board holds, in pair
+    // order; `index` picks one. Only positions under this board's current
+    // roster, with a location rule that is not off.
+    [[nodiscard]] std::size_t pin_count(std::uint64_t group, std::uint64_t now_ms);
+    [[nodiscard]] bool pin_at(std::uint64_t group, std::size_t index, std::uint64_t now_ms, Pin& out);
 
     // Radio: true when a group pair link took the frame.
     bool on_receive(const std::uint8_t* frame, std::size_t size, std::uint64_t now_ms);
@@ -149,7 +190,7 @@ public:
     [[nodiscard]] const Counters& counters() const { return counters_; }
 
 private:
-    enum class Flight : std::uint8_t { none, text, roster };
+    enum class Flight : std::uint8_t { none, text, roster, position };
     struct Pair {
         bool used{false};
         std::uint64_t group{0};
@@ -164,6 +205,17 @@ private:
         std::uint32_t flight_id{0}, flight_number{0};
         std::uint16_t flight_bytes{0};
         std::uint64_t retry_at{0};
+        // I-212 positions to this member.
+        bool position_live{false};  // its board holds a position from us
+        bool flight_stop{false};
+        std::uint64_t position_at{0};  // last position sent (attempted)
+        std::uint64_t heard_at{0};     // last authentic frame or ACK from it
+        // Its last position received here.
+        bool pin{false};
+        std::uint64_t pin_roster{0};  // roster version it named
+        location::v1::Coordinates pin_position{};
+        std::uint32_t pin_age_ms{0};
+        std::uint64_t pin_at{0};
     };
     struct Live {
         Live(GroupMemberMessenger& messenger, std::size_t pair_index, persistence::PersistentKvBackend& kv,
@@ -208,6 +260,9 @@ private:
     void finish(std::size_t pair, bool acknowledged);
     void pump(std::size_t pair, std::uint64_t now_ms);
     [[nodiscard]] bool send_roster_piece(std::size_t pair, Live& live, std::uint64_t now_ms);
+    [[nodiscard]] bool position_due(std::size_t pair, const GroupMemberView& view, std::uint64_t now_ms,
+                                    std::optional<location::v1::Frame>& frame);
+    [[nodiscard]] bool pin_current(const Pair& state, std::uint64_t now_ms);
     [[nodiscard]] Sent* sent_for(std::uint64_t group, std::uint32_t number);
     [[nodiscard]] const Sent* sent_for(std::uint64_t group, std::uint32_t number) const;
     [[nodiscard]] Sent& claim_sent();

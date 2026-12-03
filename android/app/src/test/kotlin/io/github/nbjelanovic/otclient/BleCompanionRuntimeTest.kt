@@ -3418,6 +3418,9 @@ class BleCompanionRuntimeTest {
         f.respond(0x8f, groupText(boot = 7, serial = 1, group = wire.GROUP_ID, text = "Hi"))
         assertEquals(1, readAfter(f.last().payload))
         f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, 11, 5, 0))
+        // I-212: the group shares location, so every second poll also reads the members' positions.
+        assertEquals(13, f.last().payload[5].toInt())
+        f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, 13, 5, 0))
         // Texts the board kept before the app reached it are shown but not notified.
         assertTrue(received.isEmpty())
         assertEquals(listOf("Hi"), owner.state.groupChat.messages.map { it.text })

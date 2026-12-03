@@ -79,8 +79,31 @@ internal class BleConfigurationSession(
     var groupMessagesWaiting = false
         private set
 
+    // I-212: the members' positions the board received, read while a group shares location.
+    private val groupLocations: BleGroupLocationSession? = if (groups != null) BleGroupLocationSession(
+        isCurrent = isCurrent,
+        allocate = allocate,
+        send = { exchange, payload -> transmit(CompanionGroupConfigurationCodec.REQUEST_KIND, exchange, payload) },
+        changed = { update(state.copy(busy = busy)) },
+    ) else null
+    /** Set when the board has more positions of the group being read; the runtime asks again at once. */
+    var groupLocationsWaiting = false
+        private set
+    private fun locationGroupIds() = boardGroupState().groups.filter { !it.distrusted && it.locationRule in 1..2 }
+        .map { it.groupId }
+
+    /** Positions can be asked for: a group shares location and the board did not refuse. */
+    val groupLocationsPollable: Boolean get() = groupLocations != null && !groupLocations.unsupported &&
+        locationGroupIds().isNotEmpty()
+
+    fun pollGroupLocations(): Boolean {
+        groupLocationsWaiting = false
+        return !closed && !busy && groupLocationsPollable && groupLocations?.poll(locationGroupIds()) == true
+    }
+
     val busy: Boolean get() = namePending != null || timeExchange != null || regionPending != null ||
-        publicPending != null || groups?.busy == true || locationPending != null || groupMessages?.busy == true
+        publicPending != null || groups?.busy == true || locationPending != null || groupMessages?.busy == true ||
+            groupLocations?.busy == true
 
     fun groupChatState(): V1GroupChatState = groupMessages?.state() ?: V1GroupChatState(available = groupChat?.available)
 
@@ -97,7 +120,11 @@ internal class BleConfigurationSession(
         return !closed && !busy && groupChatPollable && groupMessages?.poll() == true
     }
 
-    fun boardGroupState() = groups?.state ?: V1BoardGroupState()
+    fun boardGroupState(): V1BoardGroupState {
+        val state = groups?.state ?: return V1BoardGroupState()
+        val locations = groupLocations?.locations.orEmpty()
+        return if (locations.isEmpty()) state else state.copy(locations = locations)
+    }
 
     fun submitBoardGroupAction(action: V1BoardGroupAction): Boolean =
         !closed && !busy && groups?.submit(action) == true
@@ -273,6 +300,12 @@ internal class BleConfigurationSession(
                 return groupMessages.receive(frame.exchangeId,
                     CompanionGroupConfigurationCodec.decodeResult(frame.payload)) { groupMessagesWaiting = it }
             }
+            if (groupLocations?.pendingExchange == frame.exchangeId) {
+                val taken = groupLocations.receive(frame.exchangeId,
+                    CompanionGroupConfigurationCodec.decodeResult(frame.payload)) { groupLocationsWaiting = it }
+                update(state.copy(busy = busy))
+                return taken
+            }
             return groups?.receive(frame.exchangeId, frame.payload) == true
         }
         val profile=publicPending
@@ -362,6 +395,11 @@ internal class BleConfigurationSession(
             groupMessages.lost(exchange)
             return
         }
+        if (groupLocations?.pendingExchange == exchange) {
+            groupLocations.lost(exchange)
+            update(state.copy(busy = busy))
+            return
+        }
         if(publicPending?.exchange==exchange) { publicPending=null;uncertainPublic();return }
         if(regionPending?.exchange==exchange) { regionPending=null;uncertainRegion();return }
         if(namePending?.exchangeId==exchange) {
@@ -372,11 +410,13 @@ internal class BleConfigurationSession(
         }
     }
     fun pendingExchange(): UInt? = namePending?.exchangeId ?: timeExchange ?: regionPending?.exchange ?:
-        publicPending?.exchange ?: groups?.pendingExchange ?: locationPending?.exchange ?: groupMessages?.pendingExchange
+        publicPending?.exchange ?: groups?.pendingExchange ?: locationPending?.exchange ?: groupMessages?.pendingExchange ?:
+        groupLocations?.pendingExchange
     fun close() {
         closed = true
         groups?.close()
         groupMessages?.close()
+        groupLocations?.close()
         val pending = locationPending
         locationPending = null
         locationCleanup.clear()
