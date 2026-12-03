@@ -30,7 +30,12 @@ struct GroupMessageNumberResult {
 // bytes on read. Discard the handle after any uncertain write or commit.
 class GroupMessageNumbers {
 public:
-    static constexpr std::uint32_t kLeaseSize = 32;
+    // One number per durable reservation (I-211). With batches of 32 a
+    // restart skipped the rest of the batch, and the receiver reported the
+    // skipped numbers as lost texts ("30 earlier messages ... didn't
+    // arrive"). Texts are typed by people, so one commit per text is cheap.
+    // A power cut between the commit and the send still skips one number.
+    static constexpr std::uint32_t kLeaseSize = 1;
     // One record per group in ot_group_num (keys g0 to g3).
     static constexpr std::size_t kRecords = 4;
     static constexpr std::size_t kRecordBytes = 4 + identity::roster::kFingerprintBytes + 8 +

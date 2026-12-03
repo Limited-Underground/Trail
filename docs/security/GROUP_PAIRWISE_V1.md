@@ -431,8 +431,8 @@ limited to 80 bytes and are never split across frames. If the radio settings
 change the MTU, this limit must be recomputed.
 
 **Message numbers.** A sender's group message numbers never repeat, including
-after a reboot: they are reserved durably in batches, like the outbound counter
-leases. A receiver that sees the same sender and number with different content
+after a reboot: each is reserved durably before it is used, so a reboot
+leaves no gap (I-211). A receiver that sees the same sender and number with different content
 treats it as a conflict and shows it.
 
 **Acknowledgements** on group pairs carry the receiver's roster version and
@@ -1054,8 +1054,11 @@ once, reports skipped numbers and flags a number reused with other content.
 A receive history starts only with a new pair's keys, before their first
 frame.
 
-**Sending a text.** The sender's numbers come from `ot_group_num` (32 at a
-time). The board keeps the last 8 sent texts with delivery per member and the
+**Sending a text.** The sender's numbers come from `ot_group_num`, one
+committed number per text, so a restart continues right after the last text
+and the receiver's "missing before" count means texts really sent (I-211; 32
+at a time before, which made every restart look like up to 31 lost texts).
+The board keeps the last 8 sent texts with delivery per member and the
 last 16 received texts for the phone, in memory only.
 
 **Phone commands (OTGC, profile 5).** Integers little-endian after the header.
