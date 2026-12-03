@@ -337,12 +337,15 @@ void test_restarts() {
     w.run(40);
     expect(inbox_has(b, "one") && inbox_has(b, "two"), "texts across an admin restart");
     Messenger::Inbound in{};
-    std::uint32_t after = 0, last = 0;
+    std::uint32_t after = 0, last = 0, missing = 0xff;
     while (b.messenger->next_inbound(after, in)) {
         last = in.number;
+        missing = in.missing_before;
         after = in.serial;
     }
-    expect(last == 33, "message numbers skip the rest of the reserved batch after a restart");
+    // I-211: a restart continues right after the last number, so the
+    // receiver reports no lost texts.
+    expect(last == 2 && missing == 0, "message numbers continue after a restart with no gap");
     b.save();
     b.restart();
     expect(say(a, "three", w.now).status == Messenger::Status::ok, "three");

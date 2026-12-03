@@ -4,6 +4,24 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-03
 
+### OT-0353 No false lost texts after a member restart (I-211)
+
+Issue #361. Bench recheck 2026-12-03 (main `a2f3fb7f`, step M7b): after member board B
+restarted, the Note20 showed "30 earlier messages from this person didn't arrive", though
+every earlier text had arrived. Board B's log numbered its texts 1, 2, then 33.
+
+- Cause: `GroupMessageNumbers` reserved numbers 32 at a time; a restart skipped the rest of
+  the reservation and the receiver counted the skipped numbers as lost.
+- Fix: one number per reservation, committed and read back before use, so a restart
+  continues right after the last text. One NVS blob write per text; same record, no storage
+  budget change. A power cut between commit and send still skips one number; boards
+  updated from the old build skip once more on their first text.
+- Tests: `group_message_number_tests` 5 scenario groups (new: two texts, three restarts,
+  numbers 3 to 5); `group_member_messages_tests` restart case now expects number 2 with
+  nothing missing (it asserted the old jump to 33). Heltec Link Test and ordinary images
+  built with ESP-IDF 6.0.2.
+- Open: bench M7b.
+
 ### OT-0353 Group texts show after a board restart (I-210)
 
 Issue #360. Bench recheck 2026-12-03 (main `a2f3fb7f`, steps M6-M7b): after member board B
