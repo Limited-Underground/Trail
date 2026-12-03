@@ -4,6 +4,24 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-03
 
+### OT-0372 Firmwright phase 3: linker and checker on every pull request
+
+Issue #370 (Firmwright, Portfolio D-251 and D-252); before the first new Wio code (#344).
+
+- New `tools/firmwright/fwr.py` (standard library only). `graph` links the records in
+  `docs/firmwright/` (entries, table rows, typed references, bare mentions; code ignored) into a
+  JSON graph with file and line for every node and edge, for the phase 4 viewer. `check` enforces
+  the README rules: typed references resolve and are of the right kind (I-/D- in full with
+  `--portfolio`, form only in CI); every `caused-by` has its `causes` back-reference (D-248);
+  required fields present and filled; IDs unique and never removed; journals append-only against
+  the PR base (only new dated `Later findings` lines); per-device IDs prefixed outside their device.
+- CI: the Repository documentation check runs the tests and `check --base <PR base>`.
+- Tests: `tests/host/firmwright_tests.py`, 46 cases with a good and a bad fixture per rule, also
+  registered in `tools/Test-Host.ps1`.
+- Real records: the checker found two pre-mortem cells (R-06, R-09) holding the template
+  placeholder `M-nn`; reworded to "a new M- row". Otherwise the 83 records and 118 typed
+  references from #371 pass, with the Portfolio IDs checked in full.
+
 ### OT-0370 Firmwright phase 1: record templates and the Wio journal
 
 Issue #370 (Firmwright, Portfolio D-251 and D-252); part of the Wio port #344.

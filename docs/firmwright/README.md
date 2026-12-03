@@ -66,7 +66,7 @@ anywhere else, prefix the device folder: `wio-tracker-l1-pro/W-001`.
 
 ### Pattern
 
-The linker (phase 3) finds IDs with one regular expression:
+The linker ([Checker](#checker)) finds IDs with one regular expression:
 
 ```text
 \b(W-\d{3,}|I-\d{3,}|L-\d{2,}|R-\d{2,}|M-\d{2,}|T-\d{2,}|D-\d{3,}|ADR-\d{4,})\b
@@ -91,7 +91,7 @@ the linker lists it but does not treat it as a typed link.
 | Relation | Meaning | Takes |
 |---|---|---|
 | `caused-by` | This problem or result came from that earlier work. Also add the reverse `causes:` line to the earlier record (D-248). | W, I, ADR, commit |
-| `causes` | Back-reference written later on the earlier record: this work caused that problem. In a journal entry it goes in the entry's `Later findings` section as a dated line (`- 2026-12-20 causes: I-230`); that section is the only part of an earlier entry that may be added to. | I |
+| `causes` | Back-reference written later on the earlier record: this work caused that problem. In a journal entry it goes in the entry's `Later findings` section as a dated line (`- 2026-12-20 causes: I-230`); that section is the only part of an earlier entry that may be added to. | I (or W, when the later record has no problem number) |
 | `fixed-by` | The problem was fixed by that work. | W, commit, PR |
 | `lesson` | The lesson this record applies, creates or strengthens. | L |
 | `source` | Where a pre-mortem risk or lesson came from. | L, I, W, D |
@@ -104,14 +104,76 @@ the linker lists it but does not treat it as a typed link.
 | `issue`, `pr` | GitHub issue or pull request in this repository. | `#nnn` |
 | `commit` | Git commit. | 7 to 40 hex digits |
 
-Text inside code (fenced blocks such as the templates, and `inline code`) is ignored by the
-linker. Rules the phase 3 checker will enforce:
+Four journal and record fields also hold typed IDs: `refs` (any ID, or free
+text such as an old `OT-` task number), `journal` (W), `risks-covered` (R) and
+`commits` (commit hashes). In a `source` or `refs` value, an item that is not
+an ID (`OT-168 review`) is kept as text; in every other relation it is an
+error.
+
+Text inside code (fenced blocks such as the templates, indented code, and
+`inline code`) is ignored by the linker, and so are this README and
+`templates/`. Rules the checker enforces on every pull request:
 
 - every typed reference names an ID that exists (I-nnn and D-nnn only when the
   Portfolio is present, since it is not in this repository: in CI they are
-  checked for form only);
-- every `caused-by` has a matching `causes` on the earlier record;
-- every required field of a record is present and not empty.
+  checked for form only), and of a kind its relation takes (the table above).
+  A bare ID in prose is a mention and is not checked;
+- every `caused-by` that names a record here has a matching `causes` on the
+  earlier record (D-248). The `causes` names the later record, or a problem
+  (I-nnn) the later record references. In a journal entry `causes` sits only
+  in `Later findings`. The other way round, a `causes` that names a record
+  here needs that record's `caused-by`;
+- every required field of a record is present and not empty (`unknown` and
+  `none (<reason>)` count as values; template placeholders such as `W-nnn` or
+  `YYYY-MM-DD` do not). Required: journal entry `date`, `stage`, `author`,
+  `hardware`, `go-ahead`, `commits`; lesson `device`, `source`, and `date` or
+  `playbook`; release record all fields; stage test plan `stage`, `image`,
+  `written`, `risks-covered`; table rows every column except a problem's
+  `Links`, a pin's `Notes` and a test step's `Result` and `Run record`;
+- IDs are unique (per device for W, R, M, T and pins; workspace-wide for L and
+  problem rows) and never removed, so never reused: an ID that existed at the
+  pull request base must still exist;
+- journals are append-only: compared with the pull request base, an earlier
+  W-entry may change only by new dated lines (`- YYYY-MM-DD ...`) at the end
+  of its `Later findings`; entries are not moved, removed or inserted before
+  existing ones, and W numbers increase down the file;
+- a per-device ID used outside its device folder carries the device prefix
+  (`wio-tracker-l1-pro/W-001`), in typed references and mentions alike.
+
+The checker also keeps the LESSONS.md index equal to its entries, table headers
+equal to the templates, pre-mortem severity and status words, pin status words,
+and a run record (`W-nnn, T-nn`) on every pin marked `Verified on hardware`.
+
+## Checker
+
+`tools/firmwright/fwr.py` (Python 3, standard library only) is the linker and
+the checker. From the repository root:
+
+```text
+python tools/firmwright/fwr.py check
+python tools/firmwright/fwr.py check --base origin/main --portfolio C:\Projects\LimitedUnderground\Portfolio
+python tools/firmwright/fwr.py graph --out D:\LimitedUnderground\Build\firmwright\graph.json
+```
+
+- `check` prints each problem as `file:line: [rule] what is wrong. Fix: how`
+  and exits 1 if there is any. `--base <rev>` adds the append-only and
+  removed-ID checks against that revision (in CI, the pull request base).
+  `--portfolio <folder>` checks I- and D- numbers against `ISSUES.md` and
+  `DECISIONS.md` in full; without it they are checked for form only.
+  `--graph-out <file>` also writes the graph.
+- `graph` writes the record graph as JSON for the phase 4 viewer and exits 0.
+  Default output: `D:\LimitedUnderground\Build\firmwright\graph.json` on the
+  workspace PC, otherwise the system temp folder (`$RUNNER_TEMP` in CI). The
+  JSON (`"schema": "firmwright-graph/1"`) has `nodes` (id, kind, device,
+  title, file, line, fields, external), `edges` (from, to, relation, typed,
+  file, line, text) and `errors`; the full description is at the top of
+  `fwr.py`.
+- CI: the "Repository documentation" check (`.github/workflows/documentation.yml`)
+  runs the checker's tests and `check --base <PR base>` on every pull request.
+  Host tests: `tests/host/firmwright_tests.py`, also in `tools/Test-Host.ps1`.
+
+Run `check` with `--base origin/main --portfolio …` before pushing a record
+change; CI cannot see the Portfolio.
 
 ## Record format: why headings and field lists, not YAML
 
