@@ -139,7 +139,8 @@ $fastStructuralTests = @(
     @{ File = 'ot138_monocypher_boot_control_investigation_tests.py'; Failure = 'OT-138 Monocypher boot/control investigation host tests failed.' },
     @{ File = 'ot149_mbedtls_psa_preparation_tests.py'; Failure = 'OT-149 mbedTLS/PSA preparation tests failed.' },
     @{ File = 'ot149_mbedtls_psa_harness_tests.py'; Failure = 'OT-149 mbedTLS/PSA harness tests failed.' },
-    @{ File = 'ot151_mbedtls_psa_corrected_target_tests.py'; Failure = 'OT-151 mbedTLS/PSA corrected-target tests failed.' }
+    @{ File = 'ot151_mbedtls_psa_corrected_target_tests.py'; Failure = 'OT-151 mbedTLS/PSA corrected-target tests failed.' },
+    @{ File = 'firmwright_tests.py'; Failure = 'Firmwright linker and checker tests failed.' }
 )
 foreach ($test in $fastStructuralTests) {
     & $python.Source (Join-Path $projectRoot "tests\host\$($test.File)")
