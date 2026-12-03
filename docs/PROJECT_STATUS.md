@@ -305,6 +305,8 @@ The Seeed Wio Tracker L1 Pro is an nRF52840 board, so the ESP-IDF Heltec applica
 
 The Wio port is recorded in [Firmwright records](firmwright/README.md) (#370). Every pull request now runs the Firmwright checker (`tools/firmwright/fwr.py check`) in the Repository documentation check: typed references resolve, `caused-by` has its `causes` back-reference (D-248), required fields are filled, IDs are unique and never removed, and journal entries are append-only against the PR base ([progress entry](PROGRESS_LOG.md#ot-0372-firmwright-phase-3-linker-and-checker-on-every-pull-request)).
 
+Claude Code sessions in this repository now capture and enforce the Wio records (Firmwright phase 2, #370): flash and bootloader commands are refused without the owner's recorded go-ahead for the session, every build and flash is logged outside Git, and a session that touched the Wio cannot end without a new journal entry ([Capture and enforcement](firmwright/README.md#capture-and-enforcement), [progress entry](PROGRESS_LOG.md#ot-0373-firmwright-phase-2-claude-code-hooks-that-capture-and-enforce-the-records)).
+
 ## MeshTrail Console pre-device work
 
 The Windows simulator's Console link now carries the phone app's group member messages and direct conversation records (companion profile 5), checked against shared fixtures the firmware codec also checks, and the conversation screens show delivery from the Tracker's answers. The link's receive budget no longer drops ordinary chat traffic. No board or panel was used; the link design, its trust policy and the exact boards still need the owner. See the [Console entry](PROGRESS_LOG.md#ot-0262a-meshtrail-console-messages-over-the-local-link). Part of #345.
