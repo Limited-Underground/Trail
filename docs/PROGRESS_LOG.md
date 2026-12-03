@@ -4,6 +4,17 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-03
 
+### OT-0368 Heltec V4 bench lessons in the porting checklist (I-215)
+
+Issue #368. `docs/firmware-porting-lessons.md` had not changed since 2026-09-14, so the
+lessons from the Heltec V4 bench work since 2026-11-11 were only in the device playbook.
+
+- New section "Heltec V4 bench lessons (2026-11-11 to 2026-12-03)": 18 lessons, each with
+  what happened (issue and PR numbers) and the prevention to apply before hardware, and a
+  pointer to the full evidence in `Portfolio/playbooks/DEVICE.md` (lessons 4, 6, 7, 12
+  strengthened; 13 to 26) and `Portfolio/devices/HELTEC-V4.md`.
+- Documentation only; no firmware or app change.
+
 ### OT-0366 Group positions go over the radio and reach "Where people are" (I-212)
 
 V1 requirement 6 (location in a group); checklist F10 and A7; issue #102. Found at the
