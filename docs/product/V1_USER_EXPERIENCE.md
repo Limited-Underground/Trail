@@ -51,6 +51,10 @@ UI delivery terms are evidence-bound:
 - Queued: accepted by the local device queue.
 - Sent: accepted by the local radio transport.
 - Delivered: authenticated recipient acknowledgement received.
+- Delivered to the device (paired-device texts, D-247): the other board
+  acknowledged the text; it does not mean the other phone has it. Until the
+  direct-message delivery queue exists, a text that phone never collects is
+  lost when its board's message window ends (I-213).
 - Failed/expired: no delivery claim.
 
 No read receipt is implied.

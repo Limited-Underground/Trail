@@ -1734,7 +1734,7 @@ class BleCompanionRuntimeTest {
         textResult(f)
         textDelivery(f, 1u, 2)
         textDelivery(f, 2u, 3)
-        assertEquals(V1QueuedText(text, "Delivered"), owner.state.textMessages.queued.single())
+        assertEquals(V1QueuedText(text, "Delivered to the device"), owner.state.textMessages.queued.single())
         owner.close()
     }
 
@@ -2842,7 +2842,7 @@ class BleCompanionRuntimeTest {
         textDelivery(reopened, 1u, 2)
         assertEquals("Sent", newOwner.state.textMessages.queued.single().status)
         textDelivery(reopened, 2u, 3)
-        assertEquals(V1QueuedText(draft, "Delivered"), newOwner.state.textMessages.queued.single())
+        assertEquals(V1QueuedText(draft, "Delivered to the device"), newOwner.state.textMessages.queued.single())
         assertEquals(1, textOutboxCommands(reopened).size)
         newOwner.close()
     }
@@ -2879,7 +2879,7 @@ class BleCompanionRuntimeTest {
         textResult(cold)
         textDelivery(cold, 1u, 2)
         textDelivery(cold, 2u, 3)
-        assertEquals(V1QueuedText(draft, "Delivered"), owner.state.textMessages.queued.single())
+        assertEquals(V1QueuedText(draft, "Delivered to the device"), owner.state.textMessages.queued.single())
         cold.scheduler.advanceBy(60_000)
         assertEquals(1, textOutboxCommands(cold).size)
         owner.close()
@@ -2917,7 +2917,7 @@ class BleCompanionRuntimeTest {
         textDelivery(reopened, 2u, 2)
         textDelivery(reopened, 3u, 3)
         textEmit(reopened, late.copy(exchange = 4u, messageId = 4098u, counter = 2uL, text = "Camp at 6"))
-        val conversation = listOf(lateShown, V1ConversationText(reply, "Delivered", incoming = false),
+        val conversation = listOf(lateShown, V1ConversationText(reply, "Delivered to the device", incoming = false),
             V1ConversationText("Camp at 6", "Received", incoming = true))
         assertEquals(conversation, newOwner.state.textMessages.history.shown())
         reopened.gatt.emit(BleGattEvent.Disconnected)

@@ -1544,7 +1544,9 @@ class BleCompanionRuntime(
                     V1TextOutboxPhase.WAITING -> "Waiting"
                     V1TextOutboxPhase.IN_FLIGHT -> if (outboxAttemptId == entry.id &&
                         textConversation.phase == BlePacketDeliveryPhase.TRANSMISSION_COMPLETED) "Sent" else "Waiting"
-                    V1TextOutboxPhase.SENT -> "Delivered"
+                    // I-213, D-247: the acknowledgement comes from the other board, not the other phone;
+                    // a text the phone never collects is lost when the board's message window ends.
+                    V1TextOutboxPhase.SENT -> "Delivered to the device"
                     V1TextOutboxPhase.FAILED -> "Failed"
                     V1TextOutboxPhase.UNCONFIRMED -> "Delivery unconfirmed"
                 })

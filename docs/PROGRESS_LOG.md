@@ -4,6 +4,20 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-03
 
+### OT-0357 Paired-device texts say Delivered to the device (I-213)
+
+Bench recheck 2026-12-03 (main `a2f3fb7f`, steps P8-C2): the S24 showed "Ping 6" as
+Delivered, but the Note20 never had it. Board A received and acknowledged it while the
+Note20 was not connected; the bench build keeps a received paired-device text only in memory
+during the board's message window, so it was gone after that.
+
+- Owner decision D-247: wording only for now, no message text stored in board flash. A
+  paired-device text acknowledged by the other board now reads "Delivered to the device"
+  instead of "Delivered".
+- The real fix (keep the text until the phone collects it) belongs to the direct-message
+  path and its delivery queue; I-213 stays open for it.
+- Tests: the runtime tests that check the sent-text status now expect the new words.
+
 ### OT-0353 No false lost texts after a member restart (I-211)
 
 Issue #361. Bench recheck 2026-12-03 (main `a2f3fb7f`, step M7b): after member board B
