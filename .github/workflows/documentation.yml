@@ -36,11 +36,15 @@ jobs:
       - name: Check Firmwright records
         env:
           FIRMWRIGHT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           if [ -n "$FIRMWRIGHT_BASE" ] && git cat-file -e "$FIRMWRIGHT_BASE^{commit}" 2>/dev/null; then
             python tools/firmwright/fwr.py check --base "$FIRMWRIGHT_BASE" --graph-out "$RUNNER_TEMP/firmwright/graph.json"
+          elif [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "::error title=Firmwright base::Comparison base '$FIRMWRIGHT_BASE' ($EVENT_NAME) cannot be resolved; append-only and removed-ID checks cannot run."
+            exit 1
           else
-            echo "No comparison base; append-only and removed-ID checks skipped."
+            echo "No comparison base ($EVENT_NAME); append-only and removed-ID checks skipped."
             python tools/firmwright/fwr.py check --graph-out "$RUNNER_TEMP/firmwright/graph.json"
           fi
       - name: Check repository documentation

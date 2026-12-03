@@ -90,8 +90,8 @@ the linker lists it but does not treat it as a typed link.
 
 | Relation | Meaning | Takes |
 |---|---|---|
-| `caused-by` | This problem or result came from that earlier work. Also add the reverse `causes:` line to the earlier record (D-248). | W, I, ADR, commit |
-| `causes` | Back-reference written later on the earlier record: this work caused that problem. In a journal entry it goes in the entry's `Later findings` section as a dated line (`- 2026-12-20 causes: I-230`); that section is the only part of an earlier entry that may be added to. | I (or W, when the later record has no problem number) |
+| `caused-by` | This problem or result came from that earlier work. Also add the reverse `causes:` line to the earlier record (D-248). Written only on a journal entry, a problem row or a lesson; a risk, measurement, pin or test row links its problem instead (for a risk, status `happened (I-nnn)`). | W, I, ADR, commit |
+| `causes` | Back-reference written later on the earlier record: this work caused that problem. In a journal entry it goes in the entry's `Later findings` section as a dated line (`- 2026-12-20 causes: I-230`); that section is the only part of an earlier entry that may be added to. | I (or W or L, when the later record is a journal entry or lesson with no problem number) |
 | `fixed-by` | The problem was fixed by that work. | W, commit, PR |
 | `lesson` | The lesson this record applies, creates or strengthens. | L |
 | `source` | Where a pre-mortem risk or lesson came from. | L, I, W, D |
@@ -100,7 +100,7 @@ the linker lists it but does not treat it as a typed link.
 | `measurement` | The measurement this record relies on. | M |
 | `pin` | The pin map row this record verifies or changes. | net name |
 | `decision` | The owner decision or ADR this follows. | D, ADR |
-| `corrects` | This journal entry corrects that earlier one (the earlier one is never edited). | W |
+| `corrects` | This journal entry corrects that earlier one (the earlier one is never edited). Only on a journal entry. | W |
 | `issue`, `pr` | GitHub issue or pull request in this repository. | `#nnn` |
 | `commit` | Git commit. | 7 to 40 hex digits |
 
@@ -118,7 +118,8 @@ Text inside code (fenced blocks such as the templates, indented code, and
   Portfolio is present, since it is not in this repository: in CI they are
   checked for form only), and of a kind its relation takes (the table above).
   A bare ID in prose is a mention and is not checked;
-- every `caused-by` that names a record here has a matching `causes` on the
+- `caused-by` is written only on a journal entry, a problem row or a lesson,
+  and every `caused-by` that names a record here has a matching `causes` on the
   earlier record (D-248). The `causes` names the later record, or a problem
   (I-nnn) the later record references. In a journal entry `causes` sits only
   in `Later findings`. The other way round, a `causes` that names a record

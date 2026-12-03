@@ -280,6 +280,51 @@ class TypedReferencesExist(Base):
         self.assertRule(self.check({f"{DEV}/JOURNAL.md": text}), "bad-reference", "not earlier")
 
 
+class ReviewFixes(Base):
+    """PR #372 review items 1 to 4."""
+
+    def test_corrects_on_non_journal_record_is_wrong_kind_not_a_crash(self):
+        pin = PINMAP.replace("| Schematic; W-001 | |", "| Schematic; W-001 | corrects: W-001 |")
+        self.assertRule(self.check({f"{DEV}/PINMAP.md": pin}), "wrong-kind", "not a journal entry")
+        release = ("# Release 0.1.0: test board\n\n- date: 2026-12-04\n- version: 0.1.0\n- device: unit A\n"
+                   f"- commit: {'a' * 40}\n- pr: #349\n- accepted-by: owner, decision: D-234\n- journal: W-002\n"
+                   "- corrects: W-001\n")
+        g = self.check({f"{DEV}/RELEASE-0.1.0.md": release})
+        self.assertRule(g, "wrong-kind", "test-board/RELEASE-0.1.0")
+        self.assertEqual(self.rules(g), ["wrong-kind"])
+
+    def test_stray_backtick_in_one_cell_does_not_hide_later_cells(self):
+        text = PREMORTEM.replace("| Bring-up fails |", "| Bring-up `fails |").replace("source: L-01,", "source: L-99,")
+        hits = self.assertRule(self.check({f"{DEV}/PREMORTEM.md": text}), "unknown-id", "L-99")
+        self.assertEqual(hits[0].line, 5)
+        # Code spans inside one cell are still ignored, and escaped pipes stay in their cell.
+        text = PREMORTEM.replace("| Bring-up fails |", "| Bring-up `L-99` a \\| b |")
+        self.assertClean(self.check({f"{DEV}/PREMORTEM.md": text}))
+
+    def test_caused_by_on_risk_measurement_pin_row_is_rejected(self):
+        risk = PREMORTEM.replace("source: L-01, I-033, OT-12 review", "source: L-01; caused-by: W-001")
+        hits = self.assertRule(self.check({f"{DEV}/PREMORTEM.md": risk}), "wrong-kind", "caused-by belongs on")
+        self.assertIn("test-board/R-01", hits[0].message)
+        pin = PINMAP.replace("| Schematic; W-001 | |", "| Schematic; W-001 | caused-by: W-001 |")
+        self.assertRule(self.check({f"{DEV}/PINMAP.md": pin}), "wrong-kind", "caused-by belongs on")
+        self.assertFalse([p for p in self.check({f"{DEV}/PINMAP.md": pin}).problems if p.rule == "missing-backref"])
+
+    def test_caused_by_on_lesson_is_answered_by_causes_naming_the_lesson(self):
+        lesson = LESSONS.replace("Text. Seen on", "Repeats earlier work (caused-by: test-board/W-001). Seen on")
+        g = self.check({"docs/firmwright/LESSONS.md": lesson})
+        hits = self.assertRule(g, "missing-backref", "L-01 says caused-by")
+        self.assertIn("causes: L-01", hits[0].message)
+        journal = JOURNAL.replace("- 2026-12-02 causes: I-230", "- 2026-12-02 causes: I-230, L-01")
+        self.assertClean(self.check({"docs/firmwright/LESSONS.md": lesson, f"{DEV}/JOURNAL.md": journal}))
+
+    def test_workflow_fails_on_unresolved_base_except_manual_runs(self):
+        workflow = (ROOT / ".github" / "workflows" / "documentation.yml").read_text(encoding="utf-8")
+        step = workflow.split("name: Check Firmwright records", 1)[1].split("- name:", 1)[0]
+        self.assertIn('elif [ "$EVENT_NAME" != "workflow_dispatch" ]; then', step)
+        self.assertIn("exit 1", step.split("workflow_dispatch", 1)[1].split("else", 1)[0])
+        self.assertIn("--base", step)
+
+
 class CausedByHasCauses(Base):
     def test_missing_causes_on_journal_entry(self):
         text = JOURNAL.replace("- 2026-12-02 causes: I-230\n", "")

@@ -70,7 +70,7 @@ PER_DEVICE = ("W", "R", "M", "T")
 # Relations from the README, plus three field names that hold IDs.
 RELATIONS = {
     "caused-by": {"W", "I", "ADR", "commit"},
-    "causes": {"I", "W"},
+    "causes": {"I", "W", "L"},
     "fixed-by": {"W", "commit", "github"},
     "lesson": {"L"},
     "source": {"L", "I", "W", "D", "R", "text"},
@@ -110,6 +110,7 @@ ROW_TABLES = {
     "TESTS.md": ("test", "T", None, {"Result", "Run record", "Notes"}),
     "PINMAP.md": ("pin", "pin", None, {"Notes"}),
 }
+CAUSED_BY_KINDS = ("journal-entry", "problem", "lesson")
 PIN_STATUS = ("Verified on hardware", "From schematic", "Unknown")
 RISK_STATUS = ("open", "prevented", "happened", "retired")
 SEVERITY = ("High", "Medium", "Low")
@@ -510,10 +511,10 @@ class Parser:
             if line.lstrip().startswith("|"):
                 if not is_separator(line):
                     # Each cell is its own unit; ';' also separates relations.
-                    stripped = strip_code_spans(line)
-                    for cell in re.finditer(r"[^|]+", stripped):
-                        if cell[0].strip():
-                            self.scan_text(path, device, src, cell[0], [(lineno, cell.start())], strict=True)
+                    for cell in re.finditer(r"(?:\\\||[^|])+", line):
+                        text = strip_code_spans(cell[0])
+                        if text.strip():
+                            self.scan_text(path, device, src, text, [(lineno, cell.start())], strict=True)
                 n += 1
                 continue
             if HEADING_RE.match(line):
@@ -599,7 +600,7 @@ class Parser:
 
     def typed_item(self, path, device, src, relation, item, lineno, strict):
         allowed = RELATIONS[relation]
-        token = re.split(r"[\s(]", item, maxsplit=1)[0].rstrip(".;:")
+        token = re.split(r"[\s()\[\];]", item, maxsplit=1)[0].rstrip(".;:")
         kind, target = None, None
         dm = re.match(r"^([a-z0-9][a-z0-9-]*)/(.+)$", token)
         if relation == "pin":
@@ -757,8 +758,13 @@ def check_graph(g: Graph, repo_files: set[str], portfolio: Path | None):
                             f"{e.relation}: {e.text.split()[0]} names {e.to}, which is not defined. "
                             f"Fix: correct the ID, or add the record in {where}.")
                 continue
-            if e.relation == "corrects" and e.src in g.nodes and e.to in g.nodes:
-                if int(e.to.rsplit("-", 1)[1]) >= int(e.src.rsplit("-", 1)[1]):
+            if e.relation == "corrects":
+                src_node = g.nodes.get(e.src)
+                if src_node is None or src_node.kind != "journal-entry":
+                    g.error(e.file, e.line, "wrong-kind",
+                            f"corrects: {e.text.split()[0]} is on {e.src}, which is not a journal entry. "
+                            "Fix: a correction is a new journal entry with '- corrects: W-nnn'; remove it here.")
+                elif int(e.to.rsplit("-", 1)[1]) >= int(e.src.rsplit("-", 1)[1]):
                     g.error(e.file, e.line, "bad-reference",
                             f"{e.src} corrects {e.to}, which is not earlier. Fix: corrects names an earlier entry.")
         elif e.kind == "I":
@@ -803,8 +809,26 @@ def check_graph(g: Graph, repo_files: set[str], portfolio: Path | None):
     def related_issues(node_id):
         return {e.to for e in out.get(node_id, []) if e.kind == "I" and e.to}
 
+    def back_name(node_id):
+        """The ID to write in the earlier record's causes: line."""
+        node = g.nodes[node_id]
+        if node.kind == "journal-entry":
+            issues_here = sorted(related_issues(node_id))
+            return issues_here[0] if issues_here else node_id.split("/")[-1]
+        return node_id
+
     for e in g.edges:
-        if e.relation != "caused-by" or not e.typed or e.to not in g.nodes or g.nodes[e.to].external:
+        if e.relation != "caused-by" or not e.typed:
+            continue
+        src_node = g.nodes.get(e.src)
+        if src_node is None or src_node.kind not in CAUSED_BY_KINDS:
+            what = src_node.kind if src_node is not None else "text outside any record"
+            g.error(e.file, e.line, "wrong-kind",
+                    f"caused-by: {e.text.split()[0]} is on {e.src} ({what}). caused-by belongs on a journal entry, "
+                    "a problem row or a lesson (D-248). Fix: record the problem as a PROBLEMS.md row with the "
+                    "caused-by, and link it from here (for a risk: status 'happened (I-nnn)').")
+            continue
+        if e.to not in g.nodes or g.nodes[e.to].external:
             continue
         earlier = g.nodes[e.to]
         names = {e.src} | related_issues(e.src) | ({e.src} if e.src.startswith("I-") else set())
@@ -813,9 +837,9 @@ def check_graph(g: Graph, repo_files: set[str], portfolio: Path | None):
             label = e.src if not e.src.startswith("file:") else "this record"
             if earlier.kind == "journal-entry":
                 where = (f"under {earlier.id}'s '### Later findings' ({earlier.file}:{earlier.later_start or earlier.line}) "
-                         f"add '- YYYY-MM-DD causes: {next(iter(sorted(related_issues(e.src))), 'I-nnn') if not e.src.startswith('I-') else e.src}'")
+                         f"add '- YYYY-MM-DD causes: {back_name(e.src)}'")
             else:
-                where = f"add 'causes: {e.src}' to {earlier.id}'s Links ({earlier.file}:{earlier.line})"
+                where = f"add 'causes: {back_name(e.src)}' to {earlier.id}'s Links ({earlier.file}:{earlier.line})"
             g.error(e.file, e.line, "missing-backref",
                     f"{label} says caused-by: {earlier.id}, but {earlier.id} has no causes: back-reference to it (D-248). "
                     f"Fix: {where}.")
