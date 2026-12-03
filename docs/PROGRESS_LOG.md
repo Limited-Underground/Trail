@@ -4,6 +4,25 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-03
 
+### OT-0370 Firmwright phase 1: record templates and the Wio journal
+
+Issue #370 (Firmwright, Portfolio D-251 and D-252); part of the Wio port #344.
+
+- New `docs/firmwright/`: the record set, stable IDs (W-nnn journal entries, I-nnn problems, L-nn
+  lessons, R-nn pre-mortem risks, M-nn measurements, T-nn test steps, D-nnn decisions, ADR-nnnn) and
+  one reference form, `relation: ID` (for example `caused-by: W-003`), for the phase 3 linker. Records
+  are headings with `- key: value` field lines or tables with a fixed header, not YAML front matter.
+- Templates: journal entry, problem row, lesson, pin-map row, measurement, pre-mortem row, stage test
+  plan with the fixed smoke test T-01 to T-06, stage-exit review, release record, commit trailers
+  (`Refs:`, `Wio-Stage:`). `LESSONS.md` holds lessons L-01 to L-26, moved
+  with their wording from the Portfolio device playbook (D-253); new lessons continue from L-27.
+- Wio Tracker L1 Pro: `JOURNAL.md` with W-001, a baseline of the radio-off build-only target (PR #349)
+  and its history from Git and the Portfolio records; the merged image's full hashes were not kept
+  and are marked unknown. `PREMORTEM.md` with 19 risks, each linked to its source lesson or problem.
+  `PINMAP.md`: 37 signals, all From schematic (Rev v1.3) or Unknown; none Verified on hardware.
+- Checks: every link in the new files resolves (repository link checker, strict mode). No firmware,
+  build or test change; no hardware.
+
 ### OT-0368 Heltec V4 bench lessons in the porting checklist (I-215)
 
 Issue #368. `docs/firmware-porting-lessons.md` had not changed since 2026-09-14, so the
