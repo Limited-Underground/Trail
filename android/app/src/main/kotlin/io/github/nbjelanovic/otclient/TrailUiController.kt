@@ -37,6 +37,10 @@ interface TrailUiController {
     fun startBluetoothService()
     fun scanBluetoothDevices()
     fun retryBluetoothDiscovery(): BluetoothRecoveryRefusal? = BluetoothRecoveryRefusal.OWNER_UNAVAILABLE
+    /** I-207: Android reports Bluetooth on again. Look for the saved device without a tap. */
+    fun onBluetoothTurnedOn() = Unit
+    /** I-208: turn background connection on or off while connected. False when it could not change. */
+    fun setBackgroundConnection(on: Boolean): Boolean = false
     fun selectBluetoothDevice(endpointToken: String)
     fun disconnectBluetoothDevice()
     fun submitText(recipient: V1QuickStatusRecipient, text: String): Boolean = false

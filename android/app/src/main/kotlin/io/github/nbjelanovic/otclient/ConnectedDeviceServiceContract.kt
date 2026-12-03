@@ -88,6 +88,8 @@ interface ConnectedDeviceSessionPort {
     fun observe(observer: (TrailAppUiState.BluetoothDevice) -> Unit): ConnectedDeviceStateObservation?
     /** Called only from a current foreground Activity's returning-owner binding. */
     fun activateReturningOwner(): Boolean = false
+    /** I-208: leave the foreground; the owner then lives only while the app's screen is bound. */
+    fun stopBackgroundConnection(): Boolean = false
     fun refreshPermissionState()
     fun refreshBluetoothPreflight() = Unit
     fun scan()

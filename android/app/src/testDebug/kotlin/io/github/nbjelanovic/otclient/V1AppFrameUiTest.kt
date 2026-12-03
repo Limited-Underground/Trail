@@ -27,6 +27,8 @@ import kotlin.math.abs
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class V1AppFrameUiTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+    // The robolectric phone's Bluetooth starts off; these screens assume it is on (I-207 has its own test).
+    @org.junit.Before fun phoneBluetoothOn() = setTestPhoneBluetoothOn()
 
     private var view: View? = null
 

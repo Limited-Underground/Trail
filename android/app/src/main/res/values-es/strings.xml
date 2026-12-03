@@ -12,4 +12,15 @@
     <string name="nav_messages">Mensajes</string>
     <string name="nav_group">Grupo</string>
     <string name="nav_device">Dispositivo</string>
+    <string name="bluetooth_off_title">El Bluetooth está desactivado</string>
+    <string name="bluetooth_off_body">MeshTrail se comunica con tu dispositivo por Bluetooth. Activa el Bluetooth y MeshTrail volverá a conectarse solo a tu dispositivo guardado.</string>
+    <string name="bluetooth_off_turn_on">Activar Bluetooth</string>
+    <string name="bluetooth_off_open_settings">Abrir ajustes de Bluetooth</string>
+    <string name="connect_card_title">Conectar con tu dispositivo</string>
+    <string name="connect_card_body">«Conectar» inicia la conexión con tu dispositivo. Después, MeshTrail sigue conectado en segundo plano, para que los mensajes y las alertas te lleguen con el teléfono bloqueado o mientras usas otras apps. Puedes desactivar la conexión en segundo plano en la pestaña Dispositivo.</string>
+    <string name="connect_card_button">Conectar</string>
+    <string name="background_connection_title">Conexión en segundo plano</string>
+    <string name="background_connection_on">Activada: los mensajes y las alertas te llegan con el teléfono bloqueado o mientras usas otras apps.</string>
+    <string name="background_connection_off">Desactivada: MeshTrail solo está conectado mientras está abierto. Actívala para recibir mensajes y alertas en segundo plano.</string>
+    <string name="background_connection_failed">No se pudo activar la conexión en segundo plano. Inténtalo de nuevo.</string>
 </resources>

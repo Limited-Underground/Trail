@@ -69,3 +69,10 @@ internal fun p1Session(name: String = "Camp board", nonce: Long = 42) = BleActiv
         publicProfileAvailable = true, publicName = name, publiclyDiscoverable = false, publicRevision = 1u,
     ),
 )
+
+/** Robolectric's Bluetooth adapter starts off; screens that assume a phone with Bluetooth on call this (I-207). */
+internal fun setTestPhoneBluetoothOn() {
+    val app = org.robolectric.RuntimeEnvironment.getApplication()
+    val adapter = app.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter ?: return
+    org.robolectric.Shadows.shadowOf(adapter).setState(android.bluetooth.BluetoothAdapter.STATE_ON)
+}

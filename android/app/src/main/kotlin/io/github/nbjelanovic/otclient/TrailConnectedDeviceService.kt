@@ -20,9 +20,11 @@ class TrailConnectedDeviceService : Service() {
     private var owner: ConnectedDeviceSessionOwner? = null
     private var foregroundStarted = false
     private var destroyed = false
+    private var lastStartId = 0
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         assertMainThread()
+        lastStartId = startId
         if (intent?.action != ACTION_START_FROM_VISIBLE_USER) {
             stopSelfResult(startId)
             return START_NOT_STICKY
@@ -65,7 +67,31 @@ class TrailConnectedDeviceService : Service() {
         return true
     }
 
+    /**
+     * I-208: background connection off while connected. The service leaves the foreground and keeps
+     * the same owner (and the link) while the app's screen is bound; [onUnbind] then stops it. It is
+     * not stopped here: a screen attached with a non-creating bind would not keep it alive.
+     */
+    private fun leaveForeground(): Boolean {
+        assertMainThread()
+        if (destroyed || !foregroundStarted || owner == null) return false
+        foregroundStarted = false
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        binder.publishCurrentState()
+        return true
+    }
+
     override fun onBind(intent: Intent?): IBinder = binder
+
+    /** The last screen left. Without background connection nothing should keep the owner. */
+    override fun onUnbind(intent: Intent?): Boolean {
+        assertMainThread()
+        // Only the latest start: a newer start still on its way is not cancelled.
+        if (!foregroundStarted && lastStartId != 0) stopSelfResult(lastStartId)
+        return true
+    }
+
+    override fun onRebind(intent: Intent?) = Unit
 
     override fun onDestroy() {
         assertMainThread()
@@ -110,6 +136,8 @@ class TrailConnectedDeviceService : Service() {
                 benchTextRecord = applicationContext.readF7BenchRecord(),
                 // Retry the saved board by itself while the app is on screen (no force-stop needed).
                 savedBoardAutoRetry = true,
+                // I-209: the group conversation outlives this owner (background connection off).
+                groupChatStore = V1GroupChatStore.process,
             ).apply {
                 // Task 3 (D-221 Q-8): one notification per newly received message or status.
                 val notifications = AndroidV1MessageNotifications(applicationContext)
@@ -276,6 +304,7 @@ class TrailConnectedDeviceService : Service() {
         }
 
         override fun activateReturningOwner(): Boolean = activateOwner(requireReturningBond = true)
+        override fun stopBackgroundConnection(): Boolean = leaveForeground()
 
         override fun refreshPermissionState() {
             assertMainThread()

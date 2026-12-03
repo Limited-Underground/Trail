@@ -14,4 +14,15 @@
     <string name="nav_messages">Messages</string>
     <string name="nav_group">Group</string>
     <string name="nav_device">Device</string>
+    <string name="bluetooth_off_title">Bluetooth is off</string>
+    <string name="bluetooth_off_body">MeshTrail reaches your device over Bluetooth. Turn Bluetooth on and MeshTrail will reconnect to your saved device by itself.</string>
+    <string name="bluetooth_off_turn_on">Turn on Bluetooth</string>
+    <string name="bluetooth_off_open_settings">Open Bluetooth settings</string>
+    <string name="connect_card_title">Connect to your device</string>
+    <string name="connect_card_body">Connect starts the connection to your device. MeshTrail then stays connected in the background, so messages and alerts reach you while your phone is locked or you use other apps. You can turn background connection off on the Device tab.</string>
+    <string name="connect_card_button">Connect</string>
+    <string name="background_connection_title">Background connection</string>
+    <string name="background_connection_on">On: messages and alerts reach you while your phone is locked or you use other apps.</string>
+    <string name="background_connection_off">Off: MeshTrail is connected only while it is open. Turn this on to get messages and alerts in the background.</string>
+    <string name="background_connection_failed">Couldn\'t turn on background connection. Try again.</string>
 </resources>

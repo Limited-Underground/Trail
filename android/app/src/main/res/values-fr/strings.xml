@@ -12,4 +12,15 @@
     <string name="nav_messages">Messages</string>
     <string name="nav_group">Groupe</string>
     <string name="nav_device">Appareil</string>
+    <string name="bluetooth_off_title">Le Bluetooth est désactivé</string>
+    <string name="bluetooth_off_body">MeshTrail communique avec votre appareil par Bluetooth. Activez le Bluetooth et MeshTrail se reconnectera tout seul à votre appareil enregistré.</string>
+    <string name="bluetooth_off_turn_on">Activer le Bluetooth</string>
+    <string name="bluetooth_off_open_settings">Ouvrir les réglages Bluetooth</string>
+    <string name="connect_card_title">Se connecter à votre appareil</string>
+    <string name="connect_card_body">« Se connecter » lance la connexion à votre appareil. MeshTrail reste ensuite connecté en arrière-plan, pour que les messages et les alertes vous parviennent quand le téléphone est verrouillé ou que vous utilisez d\'autres applis. Vous pouvez désactiver la connexion en arrière-plan dans l\'onglet Appareil.</string>
+    <string name="connect_card_button">Se connecter</string>
+    <string name="background_connection_title">Connexion en arrière-plan</string>
+    <string name="background_connection_on">Activée : les messages et les alertes vous parviennent quand le téléphone est verrouillé ou que vous utilisez d\'autres applis.</string>
+    <string name="background_connection_off">Désactivée : MeshTrail n\'est connecté que lorsqu\'il est ouvert. Activez-la pour recevoir les messages et les alertes en arrière-plan.</string>
+    <string name="background_connection_failed">Impossible d\'activer la connexion en arrière-plan. Réessayez.</string>
 </resources>

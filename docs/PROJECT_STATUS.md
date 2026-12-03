@@ -94,6 +94,9 @@ Messages keeps received and sent texts in one saved list, in order, after a disc
 after an app restart (newest 20 each way); a re-delivered text is shown once. Host-tested,
 not yet checked on the phones
 ([progress entry](PROGRESS_LOG.md#ot-0348-keep-received-texts-after-the-link-drops)). Part of #116.
+A Need assistance first read after a reconnect now raises the banner and the urgent notification
+(I-209: one group conversation store for the app process, not one per connection owner;
+[progress entry](PROGRESS_LOG.md#ot-0356-need-assistance-after-a-reconnect-raises-the-banner-i-209), #359).
 
 ## App languages
 
@@ -122,6 +125,13 @@ reads the current setup state. The [I-023 progress entry](PROGRESS_LOG.md#ot-017
 describes the host regressions. Phone acceptance remains open.
 
 ## Android reconnect and status refresh
+
+The 2026-12-03 bench recheck found that the app never said the phone's Bluetooth was off
+(I-207) and that background connection could not be turned on once connected (I-208). The app
+now names Bluetooth off on every tab, offers to turn it on and looks for the saved device by
+itself when it is on; the first-connection card says Connect, and the Device tab has a
+Background connection switch. Host-tested; bench step 4 (Bluetooth off), M4 and P5-P11 recheck it
+([progress entry](PROGRESS_LOG.md#ot-0364-bluetooth-off-is-named-and-background-connection-can-be-turned-on-at-any-time-i-207-i-208)). #357, #358.
 
 The local I-086 correction gives a returning device one additional fresh
 connection after the first protected read fails with a native stack error
