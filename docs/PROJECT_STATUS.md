@@ -252,6 +252,9 @@ Opening a conversation now [clears its notifications](PROGRESS_LOG.md#ot-0377-op
 A received Need assistance now [lights a locked phone with a full-screen alert and a readable lock-screen notification](PROGRESS_LOG.md#ot-0375-need-assistance-readable-on-a-locked-phone-i-222)
 (I-222, host-tested). Bench steps N1-N10 recheck it.
 
+The Background connection switch is now [remembered and turned back on when the app is opened again](PROGRESS_LOG.md#ot-0376-background-connection-switch-is-remembered-i-223)
+(I-223, host-tested; not at boot, owner decision). Bench steps B1-B9 recheck it.
+
 ## V1 tester build guards
 
 A11 checks exist for both halves: the firmware refuses a production request on the

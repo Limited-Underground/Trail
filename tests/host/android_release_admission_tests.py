@@ -446,11 +446,23 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     # store and single boolean key; it holds no identity, location or BLE data,
     # and the backup and device-transfer exclusions above still cover it.
     display_path = package / "AppDisplayPreferences.kt"
+    # I-223 (owner: "Yes, fix them", 2026-12-03) keeps the person's Background
+    # connection choice: one boolean in its own private store, nothing else.
+    background_path = package / "V1BackgroundConnectionChoice.kt"
     assert all(
         "SharedPreferences" not in source
         for path, source in production_by_path.items()
-        if path not in {gatt_facade_path, templates_path, display_path, read_mark_path, group_names_path}
+        if path not in {gatt_facade_path, templates_path, display_path, read_mark_path, group_names_path,
+                        background_path}
     )
+    background = production_by_path[background_path]
+    assert background.count("getSharedPreferences(") == 1
+    assert 'getSharedPreferences("v1-background-connection", Context.MODE_PRIVATE)' in background
+    assert re.findall(r'getBoolean\("([^"\n]+)"', background) == ["on"]
+    assert re.findall(r'putBoolean\("([^"\n]+)"', background) == ["on"]
+    for forbidden in ("getString(", "putString(", "getStringSet(", "putStringSet(",
+                      "getLong(", "putLong(", "getInt(", "putInt(", "getFloat(", "putFloat("):
+        assert forbidden not in background
     group_names = production_by_path[group_names_path]
     assert group_names.count("getSharedPreferences(") == 1
     assert 'getSharedPreferences("v1-group-names", Context.MODE_PRIVATE)' in group_names

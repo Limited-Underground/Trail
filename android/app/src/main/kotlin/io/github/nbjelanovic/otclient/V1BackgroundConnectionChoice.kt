@@ -22,10 +22,12 @@ object NoSavedBackgroundConnection : BackgroundConnectionChoice {
 
 /** One flag in the app's private storage; no device, message or location data. */
 class AndroidBackgroundConnectionChoice(context: Context) : BackgroundConnectionChoice {
-    private val preferences = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-    override fun load(): Boolean = runCatching { preferences.getBoolean(KEY_ON, false) }.getOrDefault(false)
+    // The store and key are spelled out: the release admission test admits exactly this file and key.
+    private val preferences =
+        context.applicationContext.getSharedPreferences("v1-background-connection", Context.MODE_PRIVATE)
+    override fun load(): Boolean = runCatching { preferences.getBoolean("on", false) }.getOrDefault(false)
     override fun save(on: Boolean) {
-        if (load() != on) preferences.edit().putBoolean(KEY_ON, on).apply()
+        if (load() != on) preferences.edit().putBoolean("on", on).apply()
     }
 
     internal companion object {

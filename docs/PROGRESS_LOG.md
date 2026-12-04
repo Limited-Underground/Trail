@@ -56,6 +56,24 @@ assistance showed only as a small MeshTrail icon until tapped.
 - Tests: `V1NeedAssistanceAlertTest` 11, updated wording tests; 1,021 Debug app tests and 158
   protocol tests pass, Debug and Release lint clean, V1-Test compiles. Bench N1-N10 (PR #379).
 
+### OT-0376 Background connection switch is remembered (I-223)
+
+V1 requirement 8 (reliable delivery); checklist A10; issue #376. Found at the 2026-12-03 fix
+recheck (main `d4403476`, P6-P8b): the switch turned on at P6 was off after the app was stopped
+and opened again.
+
+- The choice is saved in the app's private storage (`v1-background-connection`, one boolean),
+  on the switch and when Connect starts the connection.
+- When MeshTrail is opened again and finds its saved device only bound, a saved On promotes the
+  connection to the background again, once per visit, so a later Off is never undone. This
+  covers a force-stop, Android stopping the app, an update and a phone restart, once the app is
+  opened.
+- No boot or update receiver: the service still starts only while MeshTrail is on screen
+  (`android/docs/ARCHITECTURE.md` section 6). Restoring at boot needs an owner decision.
+- Tests: `ActivityServiceAttachmentTest` 4 new, `V1BackgroundConnectionRestoreTest` 2; 1,014
+  Debug app tests and 158 protocol tests pass, Debug and Release lint clean, V1-Test compiles.
+  Bench B1-B9 (PR #380).
+
 ## 2026-12-03
 
 ### OT-0373 Firmwright phase 2: Claude Code hooks that capture and enforce the records
