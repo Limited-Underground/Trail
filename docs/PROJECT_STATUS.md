@@ -249,6 +249,9 @@ Group members' positions now [go over the radio and show in Where people are](PR
 Opening a conversation now [clears its notifications](PROGRESS_LOG.md#ot-0377-opening-a-conversation-clears-its-notifications-i-221)
 (I-221, host-tested). Bench steps C1-C6 recheck it.
 
+A received Need assistance now [lights a locked phone with a full-screen alert and a readable lock-screen notification](PROGRESS_LOG.md#ot-0375-need-assistance-readable-on-a-locked-phone-i-222)
+(I-222, host-tested). Bench steps N1-N10 recheck it.
+
 ## V1 tester build guards
 
 A11 checks exist for both halves: the firmware refuses a production request on the
