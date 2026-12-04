@@ -89,6 +89,8 @@ AUTHORED_PERMISSIONS = [
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
     "android.permission.POST_NOTIFICATIONS",
+    # I-222: a received Need assistance raises a full-screen alert on a locked phone.
+    "android.permission.USE_FULL_SCREEN_INTENT",
 ]
 GENERATED_PERMISSIONS = [
     "io.github.nbjelanovic.otclient.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",

@@ -90,17 +90,21 @@ failed evidence is retained as failure history rather than silently discarded.
   `android.permission.BLUETOOTH_SCAN`,
   `android.permission.CAMERA`,
   `android.permission.FOREGROUND_SERVICE`,
-  `android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE`, and
-  `android.permission.POST_NOTIFICATIONS`.
+  `android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE`,
+  `android.permission.POST_NOTIFICATIONS`, and
+  `android.permission.USE_FULL_SCREEN_INTENT`.
   The two location permissions serve F10/A7 location sharing (D-155): phone
   GPS only while the app is in front, asked only when the user turns sharing
   on. `ACCESS_BACKGROUND_LOCATION` and `FOREGROUND_SERVICE_LOCATION` stay
   forbidden. CAMERA (D-170) scans a group invite QR with ZXing. It is
   requested only when the person taps Scan invitation, and the camera is not
-  a required feature.
+  a required feature. USE_FULL_SCREEN_INTENT (I-222) lets a received Need
+  assistance light a locked phone with a full-screen alert; on Android 14+ the
+  app checks that Android still allows it, and a Play release needs the Play
+  Console full-screen intent declaration.
 - The exact current toolchain-generated merged permission is
   `io.github.nbjelanovic.otclient.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`.
-  It is tracked separately from the eight authored permissions and does not
+  It is tracked separately from the nine authored permissions and does not
   expand application intent. A future candidate must independently verify the
   merged production artifact contains exactly the authored/generated union,
   with neither omissions nor additional permissions; source-manifest review

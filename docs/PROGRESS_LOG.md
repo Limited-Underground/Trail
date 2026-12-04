@@ -33,6 +33,29 @@ from the red strip, so the lock screen later listed two identical entries.
 - Tests: `V1MessagesUiTest` and `V1GroupChatUiTest` new cases; 1,010 Debug app tests and 158
   protocol tests pass, Debug and Release lint clean, V1-Test compiles. Bench C1-C6 (PR #378).
 
+### OT-0375 Need assistance readable on a locked phone (I-222)
+
+V1 requirement 3 (quick statuses, Need assistance); checklist A3; issue #375. Found at the
+2026-12-03 fix recheck (main `d4403476`, step M5b-b): on the locked Note20 a received Need
+assistance showed only as a small MeshTrail icon until tapped.
+
+- A received Need assistance raises a full-screen alert (`V1NeedAssistanceAlertActivity`) that
+  lights a locked phone and shows over the lock screen: "Need assistance", who sent it, the group,
+  the time, Open chat (asks to unlock, then opens the conversation) and Dismiss. Only where
+  Android allows full-screen alerts (`canUseFullScreenIntent()` on Android 14+); otherwise the
+  notification alone.
+- New channel `meshtrail-need-assistance-2` (high, shown on the lock screen, vibration); the old
+  channel is deleted. Category alarm, visibility public; lock-screen line "Member 2: Need
+  assistance". Free text stays off the lock screen for ordinary messages (D-221 Q-8).
+- `USE_FULL_SCREEN_INTENT` added to the manifest, the release admission plan and the unsigned
+  release allowlist; a Play release needs the full-screen intent declaration.
+- Review fixes: kept #378's conversation marker in `post()`; the alert's request code comes from the
+  tag and id; the conversation screens clear again when the newest message changes; the full-screen
+  check is injectable, and a test covers Android 14+ refusing it. The new channel resets any custom
+  sound or Do Not Disturb exception set on the old one.
+- Tests: `V1NeedAssistanceAlertTest` 11, updated wording tests; 1,021 Debug app tests and 158
+  protocol tests pass, Debug and Release lint clean, V1-Test compiles. Bench N1-N10 (PR #379).
+
 ## 2026-12-03
 
 ### OT-0373 Firmwright phase 2: Claude Code hooks that capture and enforce the records

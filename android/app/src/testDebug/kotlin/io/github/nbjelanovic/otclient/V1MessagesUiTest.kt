@@ -210,7 +210,7 @@ class V1MessagesUiTest {
         assertEquals(V1ConversationOpenRequests.ACTION_OPEN_CONVERSATION,
             shadowOf(text.contentIntent).savedIntent.action)
         val urgent = posted.single { it.channelId == AndroidV1MessageNotifications.ASSISTANCE_CHANNEL_ID }
-        assertEquals("Urgent message", urgent.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals("Need assistance", urgent.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertEquals(NotificationManager.IMPORTANCE_HIGH,
             manager.getNotificationChannel(AndroidV1MessageNotifications.ASSISTANCE_CHANNEL_ID).importance)
     }
