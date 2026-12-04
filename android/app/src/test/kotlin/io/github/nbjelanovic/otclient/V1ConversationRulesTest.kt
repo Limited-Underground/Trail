@@ -64,7 +64,8 @@ class V1ConversationRulesTest {
         assertFalse("Late 8" in text.toString())
         val status = V1MessageNotificationContent.of(V1ReceivedTextEntry(3, 0u, 0uL, "Need assistance", status = 2))
         assertEquals("Quick status: Need assistance", status.text)
-        assertEquals("Urgent message", status.lockScreenText)
+        // I-222: a Need assistance is a fixed status, so it is readable on the lock screen.
+        assertEquals("Need assistance", status.lockScreenText)
         assertTrue(status.urgent)
     }
 }

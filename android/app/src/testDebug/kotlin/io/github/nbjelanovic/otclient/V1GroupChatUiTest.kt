@@ -198,7 +198,8 @@ class V1GroupChatUiTest {
         val content = V1MessageNotificationContent.of(help, "Crew", "Member 2")
         assertEquals("Crew", content.title)
         assertEquals("Member 2: Need assistance", content.text)
-        assertEquals("Urgent message", content.lockScreenText)
+        assertEquals("Member 2: Need assistance", content.lockScreenText) // I-222
+        assertEquals("Member 2", content.sender)
         assertTrue(content.urgent)
         assertEquals("New message", V1MessageNotificationContent.of(incoming, "Crew", "Member 2").lockScreenText)
     }

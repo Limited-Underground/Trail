@@ -116,6 +116,19 @@ internal object V1ConversationOpenRequests {
         }
     }
 
+    /** Opens [key] in the installed variant's own launcher activity (V1-Test has its own entry). */
+    fun intent(context: Context, key: String): Intent {
+        val app = context.applicationContext
+        val launcher = runCatching { app.packageManager.getLaunchIntentForPackage(app.packageName)?.component }
+            .getOrNull()?.takeIf { it.packageName == app.packageName && it.className.isNotBlank() }
+        return Intent(app, MainActivity::class.java).apply {
+            if (launcher != null) component = launcher
+            action = ACTION_OPEN_CONVERSATION
+            putExtra(EXTRA_CONVERSATION, key)
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+    }
+
     /** The conversation to open, once. */
     fun consume(): V1ConversationKey? {
         val key = pendingRequest.value ?: return null
@@ -124,23 +137,31 @@ internal object V1ConversationOpenRequests {
     }
 }
 
-/** What one message notification says. The text stays off the lock screen (D-221 Q-8). */
+/**
+ * What one message notification says. Free text stays off the lock screen (D-221 Q-8). A "Need assistance"
+ * is a fixed status, not text the sender wrote, so its lock-screen line names it and who sent it (I-222):
+ * a safety alert that needs unlocking to read is too late.
+ */
 internal data class V1MessageNotificationContent(
     val title: String,
     val text: String,
     val lockScreenText: String,
     val urgent: Boolean,
+    /** Who sent it, for a group text; the paired device has no separate name. */
+    val sender: String? = null,
 ) {
     override fun toString() = "V1MessageNotificationContent(title=$title, urgent=$urgent, text=redacted)"
 
     companion object {
+        private val ASSISTANCE = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
+
         fun of(entry: V1ReceivedTextEntry): V1MessageNotificationContent {
             val status = CompanionQuickStatus.fromWire(entry.status)
             val urgent = status == CompanionQuickStatus.NEED_ASSISTANCE
             return V1MessageNotificationContent(
                 title = V1_PAIRED_CONVERSATION_NAME,
                 text = if (status != null) "Quick status: ${entry.text}" else entry.text,
-                lockScreenText = if (urgent) "Urgent message" else "New message",
+                lockScreenText = if (urgent) ASSISTANCE else "New message",
                 urgent = urgent,
             )
         }
@@ -149,8 +170,9 @@ internal data class V1MessageNotificationContent(
         fun of(message: V1GroupChatMessage, groupName: String, sender: String) = V1MessageNotificationContent(
             title = groupName,
             text = "$sender: ${message.text}",
-            lockScreenText = if (message.assistance) "Urgent message" else "New message",
+            lockScreenText = if (message.assistance) "$sender: $ASSISTANCE" else "New message",
             urgent = message.assistance,
+            sender = sender,
         )
     }
 }
@@ -174,7 +196,7 @@ internal class AndroidV1MessageNotifications(context: Context) {
         post(content, key, GROUP_NOTIFICATION_TAG, message.id, message.atMillis)
     }
 
-    private fun post(content: V1MessageNotificationContent, conversation: V1ConversationKey, tag: String, id: Long,
+    internal fun post(content: V1MessageNotificationContent, conversation: V1ConversationKey, tag: String, id: Long,
         atMillis: Long) {
         try {
             val manager = app.getSystemService(NotificationManager::class.java) ?: return
@@ -188,21 +210,35 @@ internal class AndroidV1MessageNotifications(context: Context) {
                 .setContentTitle(content.title)
                 .setContentText(content.lockScreenText)
                 .build()
-            val notification = Notification.Builder(app, channel)
+            val open = openConversation(conversation)
+            val builder = Notification.Builder(app, channel)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(content.title)
                 .setContentText(content.text)
                 .setStyle(Notification.BigTextStyle().bigText(content.text))
-                .setCategory(Notification.CATEGORY_MESSAGE)
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(lockScreen)
-                .setContentIntent(openConversation(conversation))
+                .setContentIntent(open)
                 .setAutoCancel(true)
                 .setWhen(atMillis.takeIf { it > 0L } ?: System.currentTimeMillis())
                 .setShowWhen(true)
-                .build()
+            val notificationId = (id and Int.MAX_VALUE.toLong()).toInt()
+            if (content.urgent) {
+                // I-222: an alarm-class alert, whole on the lock screen (its text is the fixed status), and
+                // a full-screen alert that lights a locked phone where Android allows it.
+                builder.setCategory(Notification.CATEGORY_ALARM)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                if (V1NeedAssistanceAlert.fullScreenAllowed(app, manager)) {
+                    builder.setFullScreenIntent(V1NeedAssistanceAlert.pendingIntent(app,
+                        V1NeedAssistanceAlert.Content(content.title, content.sender, conversation.key,
+                            atMillis, tag, notificationId)), true)
+                }
+            } else {
+                builder.setCategory(Notification.CATEGORY_MESSAGE)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+            }
+            val notification = builder.build()
             V1NotificationConversation.mark(notification, conversation) // I-221: found again by [clear].
-            manager.notify(tag, (id and Int.MAX_VALUE.toLong()).toInt(), notification)
+            manager.notify(tag, notificationId, notification)
         } catch (_: RuntimeException) {
             // A notification is a convenience; the message is already saved in the history.
         }
@@ -232,23 +268,21 @@ internal class AndroidV1MessageNotifications(context: Context) {
             description = "New messages and quick statuses from your paired device and your groups."
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         })
+        // I-222: a channel's lock-screen setting cannot change once made, so Need assistance moved to a new
+        // channel shown whole on the lock screen; the old one (text hidden there) is removed.
+        manager.deleteNotificationChannel(LEGACY_ASSISTANCE_CHANNEL_ID)
         manager.createNotificationChannel(NotificationChannel(ASSISTANCE_CHANNEL_ID, "Need assistance",
             NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "A \"Need assistance\" from your paired device or a group."
-            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            description = "A \"Need assistance\" from your paired device or a group. Shown on the lock screen."
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            enableVibration(true)
+            vibrationPattern = ASSISTANCE_VIBRATION
+            enableLights(true)
         })
     }
 
     private fun openConversation(conversation: V1ConversationKey): PendingIntent {
-        // The installed variant's own launcher (V1-Test has its own entry), as the service notification does.
-        val launcher = runCatching { app.packageManager.getLaunchIntentForPackage(app.packageName)?.component }
-            .getOrNull()?.takeIf { it.packageName == app.packageName && it.className.isNotBlank() }
-        val intent = Intent(app, MainActivity::class.java).apply {
-            if (launcher != null) component = launcher
-            action = V1ConversationOpenRequests.ACTION_OPEN_CONVERSATION
-            putExtra(V1ConversationOpenRequests.EXTRA_CONVERSATION, conversation.key)
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
+        val intent = V1ConversationOpenRequests.intent(app, conversation.key)
         // One request code per conversation, so each notification opens its own.
         val request = if (conversation is V1ConversationKey.Group) OPEN_CONVERSATION_REQUEST + 1 +
             (conversation.groupId.toLong() and 0x3fff_ffffL).toInt() else OPEN_CONVERSATION_REQUEST
@@ -258,7 +292,9 @@ internal class AndroidV1MessageNotifications(context: Context) {
 
     internal companion object {
         const val MESSAGES_CHANNEL_ID = "meshtrail-messages"
-        const val ASSISTANCE_CHANNEL_ID = "meshtrail-need-assistance"
+        const val ASSISTANCE_CHANNEL_ID = "meshtrail-need-assistance-2"
+        const val LEGACY_ASSISTANCE_CHANNEL_ID = "meshtrail-need-assistance"
+        val ASSISTANCE_VIBRATION = longArrayOf(0L, 600L, 300L, 600L, 300L, 600L)
         const val NOTIFICATION_TAG = "meshtrail-message"
         const val GROUP_NOTIFICATION_TAG = "meshtrail-group-message"
         private const val OPEN_CONVERSATION_REQUEST = 1
