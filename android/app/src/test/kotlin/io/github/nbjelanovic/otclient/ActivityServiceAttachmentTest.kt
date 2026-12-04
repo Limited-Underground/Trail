@@ -712,6 +712,98 @@ class ActivityServiceAttachmentTest {
         service.owner.close()
     }
 
+    private class SavedChoice(var on: Boolean = false) : BackgroundConnectionChoice {
+        var saves = 0
+        override fun load() = on
+        override fun save(on: Boolean) { saves++; this.on = on }
+    }
+
+    /** The app opened again after it was stopped: a new process, the owner found again only bound. */
+    private fun reopenedWithSavedBoard(choice: SavedChoice): Pair<ServiceGraph, TrailActivityController> {
+        val service = ServiceGraph()
+        val connector = Connector(service).apply { allowReturningOwner = true }
+        val activity = service.activity(connector, backgroundChoice = choice)
+        service.enableReturningOwnerBond()
+        activity.onLifecycleStart()
+        return service to activity
+    }
+
+    /** I-223: the Background connection switch is remembered after the app is stopped and opened again. */
+    @Test
+    fun backgroundConnectionChoiceIsSavedAndRestoredWhenTheAppReturns() {
+        val choice = SavedChoice()
+        val (first, activity) = reopenedWithSavedBoard(choice)
+        assertEquals(ConnectedDeviceServiceUiState.BOUND_ONLY, bluetooth(activity).serviceState)
+        assertEquals(0, first.starts)
+        assertTrue(activity.setBackgroundConnection(true))
+        assertTrue(choice.on)
+        activity.close()
+        first.owner.close()
+
+        // Stopped (force-stop, Android, an update) and opened again: on by itself, no tap.
+        val (second, reopened) = reopenedWithSavedBoard(choice)
+        assertEquals(1, second.starts)
+        second.port.boundOnly = false
+        second.port.callbacks.toList().forEach { it(second.port.state) }
+        assertEquals(ConnectedDeviceServiceUiState.RUNNING, bluetooth(reopened).serviceState)
+
+        // Turned off: saved off, and the next reopen leaves it off.
+        assertTrue(reopened.setBackgroundConnection(false))
+        assertFalse(choice.on)
+        reopened.close()
+        second.owner.close()
+        val (third, last) = reopenedWithSavedBoard(choice)
+        assertEquals(0, third.starts)
+        assertEquals(ConnectedDeviceServiceUiState.BOUND_ONLY, bluetooth(last).serviceState)
+        last.close()
+        third.owner.close()
+    }
+
+    /** I-223: the saved choice is applied once per time on screen, so it never undoes a later Off. */
+    @Test
+    fun savedBackgroundConnectionIsRestoredOncePerVisit() {
+        val choice = SavedChoice(on = true)
+        val (service, activity) = reopenedWithSavedBoard(choice)
+        assertEquals(1, service.starts)
+        // The owner reports bound-only again (the start has not landed yet): no second start.
+        service.port.callbacks.toList().forEach { it(service.port.state) }
+        assertEquals(1, service.starts)
+        activity.close()
+        service.owner.close()
+    }
+
+    /** I-223: no saved choice (never turned on), or Nearby devices withdrawn: nothing starts by itself. */
+    @Test
+    fun noSavedChoiceOrNoPermissionStartsNothing() {
+        val (unsaved, first) = reopenedWithSavedBoard(SavedChoice(on = false))
+        assertEquals(0, unsaved.starts)
+        first.close()
+        unsaved.owner.close()
+
+        val service = ServiceGraph()
+        service.notificationState = NotificationPermissionState.GRANTED
+        val connector = Connector(service).apply { allowReturningOwner = true }
+        val activity = service.activity(connector, backgroundChoice = SavedChoice(on = true))
+        service.enableReturningOwnerBond()
+        service.permissions.value = NearbyDevicesPermissionState.MISSING
+        activity.onLifecycleStart()
+        assertEquals(0, service.starts)
+        activity.close()
+        service.owner.close()
+    }
+
+    /** I-208 Connect starts the connection with background connection on; I-223 saves that choice. */
+    @Test
+    fun connectSavesBackgroundConnectionOn() {
+        val choice = SavedChoice()
+        val service = ServiceGraph()
+        val activity = service.activity(backgroundChoice = choice)
+        service.establishReady(activity)
+        assertTrue(choice.on)
+        activity.close()
+        service.owner.close()
+    }
+
     @Test
     fun absentBondOrCompletedScanWithoutOwnedBoardLeavesFirstUseAvailable() {
         for (bond in listOf(false, true)) {
@@ -1315,11 +1407,13 @@ class ActivityServiceAttachmentTest {
         fun activity(
             connector: Connector = Connector(this),
             localController: CompanionAppController? = CompanionAppController(FakeCompanionTransport()),
+            backgroundChoice: BackgroundConnectionChoice = NoSavedBackgroundConnection,
         ): TrailActivityController {
             connectors += connector
             return TrailActivityController(
                 localController, permissions,
                 NotificationPermissionReader { notificationState }, connector, scheduler,
+                backgroundChoice = backgroundChoice,
             )
         }
 

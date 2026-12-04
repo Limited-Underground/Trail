@@ -16,6 +16,7 @@ class TrailActivityController(
     private val serviceStartupScheduler: BleRuntimeScheduler,
     private val threadVerifier: BleRuntimeThreadVerifier = CreationThreadBleRuntimeVerifier(),
     private val bluetoothRetryRefusalObserver: (BluetoothRecoveryRefusal) -> Unit = {},
+    private val backgroundChoice: BackgroundConnectionChoice = NoSavedBackgroundConnection,
 ) : TrailUiController, TrailLifecycleController {
     override var state: TrailAppUiState = TrailAppUiState.ChooseMode
         private set
@@ -53,6 +54,8 @@ class TrailActivityController(
     private var deferredLifecycleActive: Boolean? = null
     private var deferredReturnToModeChoice = false
     private var closeDeferred = false
+    /** I-223: the saved Background connection choice is applied once per time the app comes on screen. */
+    private var backgroundRestoreChecked = false
 
     init {
         requireOwnerThread()
@@ -229,6 +232,8 @@ class TrailActivityController(
             return
         }
         serviceLaunchSubmitted = true
+        // I-208: Connect starts the connection with background connection on; I-223 remembers that.
+        saveBackgroundChoice(true)
         bindToRequestedService()
     }
 
@@ -282,13 +287,21 @@ class TrailActivityController(
         if (!canMutate() || !lifecycleActive || mode != TrailConnectionMode.BLUETOOTH_DEVICE) return false
         val current = currentRecoveryPort() ?: return false
         val shown = (state as? TrailAppUiState.BluetoothDevice)?.serviceState
-        if (!on) {
-            if (shown == ConnectedDeviceServiceUiState.BOUND_ONLY) return true
-            return shown == ConnectedDeviceServiceUiState.RUNNING &&
-                runCatching { current.stopBackgroundConnection() }.getOrDefault(false)
+        val changed = if (!on) {
+            shown == ConnectedDeviceServiceUiState.BOUND_ONLY || (shown == ConnectedDeviceServiceUiState.RUNNING &&
+                runCatching { current.stopBackgroundConnection() }.getOrDefault(false))
+        } else when (shown) {
+            ConnectedDeviceServiceUiState.RUNNING -> true
+            ConnectedDeviceServiceUiState.BOUND_ONLY -> promoteToBackgroundConnection()
+            else -> false
         }
-        if (shown == ConnectedDeviceServiceUiState.RUNNING) return true
-        if (shown != ConnectedDeviceServiceUiState.BOUND_ONLY) return false
+        // I-223: remember the person's choice, so a restarted app or phone comes back the same way.
+        if (changed) saveBackgroundChoice(on)
+        return changed
+    }
+
+    /** Asks Android to promote the bound owner to the foreground; MeshTrail is on screen (a visible action). */
+    private fun promoteToBackgroundConnection(): Boolean {
         permissionState = permissionReader.current()
         notificationPermissionState = notificationPermissionReader.current()
         val admission = ConnectedDeviceForegroundServicePolicy.admit(
@@ -297,6 +310,25 @@ class TrailActivityController(
             notificationPermissionState = notificationPermissionState,
         )
         return admission.allowed && serviceConnector.startFromVisibleUserAction() == null
+    }
+
+    private fun saveBackgroundChoice(on: Boolean) {
+        runCatching { backgroundChoice.save(on) }
+    }
+
+    /**
+     * I-223: the app came back on screen with its owner only bound (the service was stopped: Android, a
+     * force-stop, an update). If the person left background connection on, turn it on again, once per time
+     * on screen, so a later Off from the person is never undone.
+     */
+    private fun restoreSavedBackgroundConnection() {
+        if (backgroundRestoreChecked || !lifecycleActive || mode != TrailConnectionMode.BLUETOOTH_DEVICE) return
+        if ((state as? TrailAppUiState.BluetoothDevice)?.serviceState != ConnectedDeviceServiceUiState.BOUND_ONLY) {
+            return
+        }
+        currentRecoveryPort() ?: return
+        backgroundRestoreChecked = true
+        if (runCatching { backgroundChoice.load() }.getOrDefault(false)) promoteToBackgroundConnection()
     }
 
     private fun currentRecoveryPort(): ConnectedDeviceSessionPort? =
@@ -406,6 +438,7 @@ class TrailActivityController(
 
     private fun onLifecycleStartNow() {
         lifecycleActive = true
+        backgroundRestoreChecked = false
         refreshPermissionState()
         if (
             !closed && lifecycleActive && !retiringPendingAttachment &&
@@ -619,7 +652,10 @@ class TrailActivityController(
                 } else publishBluetooth()
                 if (isCurrentObservation(generation, nextPort, ownerGeneration, token)) {
                     if (ownerGeneration == 0L) armServiceStartupDeadline(generation, nextPort)
-                    else recheckBoundBluetooth()
+                    else {
+                        recheckBoundBluetooth()
+                        restoreSavedBackgroundConnection()
+                    }
                 }
             }
             ConnectedDeviceServiceConnection.Disconnected -> failServiceConnection()
@@ -678,6 +714,9 @@ class TrailActivityController(
             }
         }
         publishBluetooth()
+        if (isCurrentObservation(bindingGeneration, expectedPort, ownerGeneration, token)) {
+            restoreSavedBackgroundConnection()
+        }
     }
 
     private fun currentPortGeneration(expectedPort: ConnectedDeviceSessionPort): Long? = try {
