@@ -18,7 +18,7 @@ static_assert(budget::blob_entries(kMax) == 4 + kMax / 32);
 
 static_assert(budget::kRosterEntries == 156);  // I-158 roster format 2
 static_assert(budget::kCatalogEntries == 48);
-static_assert(budget::kGroupPairEntries == 1'401);
+static_assert(budget::kGroupPairEntries == 1'402);  // I-159: two namespaces
 static_assert(budget::kDirectEntries == 5'466);
 static_assert(budget::kReceiptEntries == 360);
 static_assert(budget::kStagingEntries == 512);
@@ -27,8 +27,11 @@ static_assert(budget::kJoinClaimEntries == 19);
 // only), sender numbers and receive histories now counted (+327).
 static_assert(budget::kQrLaneEntries == 880 && budget::kMessagingEntries == 327);
 // I-158: roster format 2 records (+20).
-static_assert(budget::kResidentEntries == 11'916 && budget::kPlanningEntries == 12'788);
-static_assert(kRoomAtPlanningLimit == 3'339);
+// I-159: introduced pair records fill the group pair reserve; the QR pair keys
+// and lanes are counted on their own (+986).
+static_assert(budget::kQrPairEntries == 985);
+static_assert(budget::kResidentEntries == 12'902 && budget::kPlanningEntries == 13'774);
+static_assert(kRoomAtPlanningLimit == 2'353);
 
 static_assert(budget::can_write(budget::kPlanningEntries, kRoomAtPlanningLimit,
                                 0, kRoomAtPlanningLimit, kRoomAtPlanningLimit));

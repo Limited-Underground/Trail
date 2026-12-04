@@ -21,12 +21,12 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,12 +48,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
-import io.github.nbjelanovic.otprotocol.CompanionGroupInvite
-import kotlinx.coroutines.delay
-import io.github.nbjelanovic.otprotocol.CompanionGroupJoinStep
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
+import io.github.nbjelanovic.otprotocol.CompanionGroupInvite
+import io.github.nbjelanovic.otprotocol.CompanionGroupJoinStep
+import io.github.nbjelanovic.otprotocol.CompanionGroupPairState
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun V1BoardGroupPanel(
@@ -222,6 +223,7 @@ internal fun V1BoardGroupPanel(
                 administrator = known[group.groupId]?.administrator,
                 canChange = canChange,
                 onInvite = { send(V1BoardGroupAction.Invite(group, nameOf(group))) },
+                onAccept = { member -> send(V1BoardGroupAction.AcceptMember(group, member)) },
                 onRemove = { removing = group },
                 onOpenChat = onOpenChat?.let { open -> { open(group) } },
             ) {
@@ -423,6 +425,19 @@ internal fun groupMemberLine(member: V1BoardGroupMember, thisPhoneAdministers: B
     else -> member.alias
 }
 
+/**
+ * I-159: whether this device can reach a member now, in plain words; empty when the device didn't
+ * say (an older device, a group of two, or not read yet).
+ */
+internal fun groupPairText(state: CompanionGroupPairState?): String = when (state) {
+    CompanionGroupPairState.CONNECTED -> "Connected"
+    CompanionGroupPairState.NEEDS_YOUR_OK -> "New member · accept to connect your devices"
+    CompanionGroupPairState.WAITING -> "Not connected yet · waiting for their device"
+    CompanionGroupPairState.CONNECTING -> "Connecting"
+    CompanionGroupPairState.FAILED -> "Not connected yet · your device keeps trying"
+    CompanionGroupPairState.NONE, null -> ""
+}
+
 @Composable
 private fun V1BoardGroupRoster(
     group: V1BoardGroupSummary,
@@ -430,6 +445,7 @@ private fun V1BoardGroupRoster(
     administrator: Boolean?,
     canChange: Boolean,
     onInvite: () -> Unit,
+    onAccept: (V1BoardGroupMember) -> Unit,
     onRemove: () -> Unit,
     onOpenChat: (() -> Unit)?,
     locationContent: @Composable () -> Unit,
@@ -446,7 +462,15 @@ private fun V1BoardGroupRoster(
             Text("Group rule: location sharing ${location.lowercase()}")
             if (onOpenChat != null) Button(onClick = onOpenChat) { Text("Open group chat") }
             Text("Members (${group.members.size} of $MAX_GROUP_MEMBERS)", style = MaterialTheme.typography.titleSmall)
-            group.members.forEach { member -> Text(groupMemberLine(member, administrator)) }
+            group.members.forEach { member ->
+                val pair = groupPairText(member.pairState)
+                Text(if (pair.isEmpty()) groupMemberLine(member, administrator)
+                else "${groupMemberLine(member, administrator)} · $pair")
+                // I-159 / D-059: one tap lets this device pair with a member who joined after it.
+                if (member.pairState == CompanionGroupPairState.NEEDS_YOUR_OK) {
+                    OutlinedButton(enabled = canChange, onClick = { onAccept(member) }) { Text("Accept ${member.alias}") }
+                }
+            }
             // Only the administrator's device can invite; a member's phone hides the button.
             if (administrator != false) {
                 if (group.members.size < MAX_GROUP_MEMBERS) {

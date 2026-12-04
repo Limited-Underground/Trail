@@ -173,6 +173,9 @@ public:
     }
     GroupConfigurationCommand last_message_command{};
     unsigned message_commands{};
+    // I-159: taps the owner stored.
+    void member_accepted(std::uint64_t group) noexcept override { accepted_groups.push_back(group); }
+    std::vector<std::uint64_t> accepted_groups;
     GroupConfigurationResult message_result{Operation::send_group_text, Status::unavailable};
 
     // I-158: the board's public name, as the platform cuts it for the roster.
@@ -1450,6 +1453,152 @@ void end_group_keeps_the_ended_roster() {
     CHECK(result_back.decoded() && result_back.value.scope == ended.scope);
 }
 
+// I-159 / D-059: a member's one tap accepting a newer member is stored in its
+// durable roster record; anything else is refused and writes nothing.
+void accept_member_stores_the_tap() {
+    Fixture admin;
+    const auto created = admin.create(admin.owner);
+    CHECK(created.status == Status::ok);
+    const auto group = created.scope.group_id;
+    const roster::PublicKey bea{9, 9, 9}, cal{8, 8, 8};
+    std::array<std::uint8_t, roster::kMaximumRosterBytes> v2{}, v3{};
+    std::size_t v2_size = 0, v3_size = 0;
+    const auto d2 = issued_descriptor(admin, created.scope);
+    CHECK(admin.owner.add_qr_join_member(d2, bea, "Bea", v2.data(), v2.size(), v2_size) == Status::ok);
+    CHECK(admin.owner.revoke_qr_join_invite(d2));
+    roster::Roster held{};
+    roster::Digest digest{};
+    bool owned = false;
+    CHECK(admin.owner.messaging_roster(group, held, digest, owned) && owned && held.version == 2);
+    auto scope2 = created.scope;
+    scope2.roster_digest = digest;
+    const auto d3 = issued_descriptor(admin, scope2);
+    CHECK(admin.owner.add_qr_join_member(d3, cal, "Cal", v3.data(), v3.size(), v3_size) == Status::ok);
+    const auto admin_key = admin.platform.signer.key;
+
+    const auto tap = [&](const roster::PublicKey& member, std::uint64_t in = 0) {
+        GroupConfigurationCommand c{Operation::accept_member};
+        c.text.group_id = in ? in : group;
+        std::copy_n(member.begin(), c.text.member.size(), c.text.member.begin());
+        return c;
+    };
+
+    // The admin board accepts nobody (its members join through it).
+    CHECK(admin.execute(admin.owner, tap(cal)).status == Status::refused);
+
+    Fixture b;
+    b.platform.signer.key = bea;
+    CHECK(b.owner.offer_member_roster(group, admin_key, v3.data(), v3_size));
+    const auto before = b.rosters.commit_attempts;
+    CHECK(b.execute(b.owner, tap(cal, group + 1)).status == Status::missing);
+    CHECK(b.execute(b.owner, tap(admin_key)).status == Status::refused);   // the admin
+    CHECK(b.execute(b.owner, tap(bea)).status == Status::refused);         // itself
+    CHECK(b.execute(b.owner, tap(roster::PublicKey{7, 7})).status == Status::refused);  // not listed
+    CHECK(b.rosters.commit_attempts == before && b.platform.accepted_groups.empty());
+    // A stale session stores nothing.
+    auto late = b.authority.state;
+    b.authority.state.now_ms += DeviceNameOwner::admission_lifetime_ms + 1;
+    CHECK(b.owner.execute(b.session, tap(cal), late.now_ms).status == Status::refused);
+    b.authority.state = late;
+    CHECK(b.rosters.commit_attempts == before);
+
+    const auto accepted = b.execute(b.owner, tap(cal));
+    CHECK(accepted.status == Status::ok && accepted.pairs.group_id == group && accepted.pairs.count == 1 &&
+          std::equal(accepted.pairs.entries[0].member.begin(), accepted.pairs.entries[0].member.end(), cal.begin()));
+    CHECK(b.platform.accepted_groups == std::vector<std::uint64_t>{group});
+    // Kept in the record: a fresh roster owner reads it, and a repeat is idempotent.
+    roster::DurableRosterSlot slot{};
+    CHECK(roster::DurableGroupRoster::inspect_slot(b.rosters, 0, slot) == roster::DurableRosterError::none);
+    opentrail::persistence::GroupPairIndex index(b.catalog, bea);
+    CHECK(index.reopen() == opentrail::persistence::GroupPairIndexError::none);
+    roster::DurableGroupRoster stored(b.rosters, index, b.crypto, slot.admin, slot.group_id, slot.local,
+                                      slot.minimum_version);
+    CHECK(stored.reopen() == roster::DurableRosterError::none);
+    CHECK(stored.accepted(cal) && !stored.accepted(admin_key));
+    CHECK(b.execute(b.owner, tap(cal)).status == Status::ok);
+
+    // Cal (newer) cannot accept Bea (older): Bea's board answers Cal.
+    Fixture c;
+    c.platform.signer.key = cal;
+    CHECK(c.owner.offer_member_roster(group, admin_key, v3.data(), v3_size));
+    CHECK(c.execute(c.owner, tap(bea)).status == Status::refused);
+
+    // Group Pairs goes to the board's messenger runtime.
+    GroupConfigurationCommand pairs{Operation::group_pairs};
+    pairs.text.group_id = group;
+    c.platform.message_result = {Operation::group_pairs, Status::ok};
+    c.platform.message_result.pairs.group_id = group;
+    const auto listed = c.execute(c.owner, pairs);
+    CHECK(listed.status == Status::ok && c.platform.last_message_command.operation == Operation::group_pairs);
+}
+
+void pair_codec_round_trips() {
+    std::array<std::uint8_t, kConfigurationPayloadBytes> wire{};
+    GroupConfigurationCommand accept{Operation::accept_member};
+    accept.text.group_id = 0x0102030405060708ULL;
+    accept.text.member = {1, 2, 3, 4, 5, 6, 7, 8};
+    auto encoded = encode_group_configuration_command(accept, wire.data(), wire.size());
+    CHECK(encoded.error == ConfigurationCodecError::none && encoded.encoded_bytes == 24);
+    auto decoded = decode_group_configuration_command(wire.data(), encoded.encoded_bytes);
+    CHECK(decoded.error == ConfigurationCodecError::none && decoded.value.text == accept.text);
+    CHECK(decode_group_configuration_command(wire.data(), 23).error != ConfigurationCodecError::none);
+    auto nobody = accept;
+    nobody.text.member = {};
+    CHECK(encode_group_configuration_command(nobody, wire.data(), wire.size()).error != ConfigurationCodecError::none);
+
+    GroupConfigurationCommand pairs{Operation::group_pairs};
+    pairs.text.group_id = 5;
+    encoded = encode_group_configuration_command(pairs, wire.data(), wire.size());
+    CHECK(encoded.error == ConfigurationCodecError::none && encoded.encoded_bytes == 16);
+    decoded = decode_group_configuration_command(wire.data(), encoded.encoded_bytes);
+    CHECK(decoded.error == ConfigurationCodecError::none && decoded.value.text == pairs.text);
+    auto with_member = pairs;
+    with_member.text.member[0] = 1;
+    CHECK(encode_group_configuration_command(with_member, wire.data(), wire.size()).error !=
+          ConfigurationCodecError::none);
+    // Older operations refuse a member tag.
+    GroupConfigurationCommand delivery{Operation::group_delivery};
+    delivery.text.group_id = 5;
+    delivery.text.number = 9;
+    delivery.text.member[0] = 1;
+    CHECK(encode_group_configuration_command(delivery, wire.data(), wire.size()).error !=
+          ConfigurationCodecError::none);
+
+    GroupConfigurationResult stored{Operation::accept_member, Status::ok};
+    stored.pairs.group_id = 5;
+    stored.pairs.count = 1;
+    stored.pairs.entries[0].member = {1, 2, 3, 4, 5, 6, 7, 8};
+    auto out = encode_group_configuration_result(stored, wire.data(), wire.size());
+    CHECK(out.error == ConfigurationCodecError::none && out.encoded_bytes == 24);
+    auto back = decode_group_configuration_result(wire.data(), out.encoded_bytes);
+    CHECK(back.error == ConfigurationCodecError::none && back.value.pairs == stored.pairs);
+
+    GroupConfigurationResult listed{Operation::group_pairs, Status::ok};
+    listed.pairs.group_id = 5;
+    listed.pairs.count = 5;
+    for (std::uint8_t i = 0; i < 5; ++i)
+        listed.pairs.entries[i] = {{static_cast<std::uint8_t>(i + 1), 9, 9, 9, 9, 9, 9, 9},
+                                   static_cast<GroupPairState>(i + 1)};
+    out = encode_group_configuration_result(listed, wire.data(), wire.size());
+    CHECK(out.error == ConfigurationCodecError::none && out.encoded_bytes == 8 + 9 + 5 * 9);
+    back = decode_group_configuration_result(wire.data(), out.encoded_bytes);
+    CHECK(back.error == ConfigurationCodecError::none && back.value.pairs == listed.pairs);
+    wire[8 + 9 + 8] = 6;  // state above failed
+    CHECK(decode_group_configuration_result(wire.data(), out.encoded_bytes).error != ConfigurationCodecError::none);
+    auto six = listed;
+    six.pairs.count = 6;
+    CHECK(encode_group_configuration_result(six, wire.data(), wire.size()).error != ConfigurationCodecError::none);
+    GroupConfigurationResult empty{Operation::group_pairs, Status::ok};
+    empty.pairs.group_id = 5;
+    out = encode_group_configuration_result(empty, wire.data(), wire.size());
+    CHECK(out.error == ConfigurationCodecError::none && out.encoded_bytes == 17);
+    // Pair fields on other results are refused.
+    GroupConfigurationResult sent{Operation::send_group_text, Status::ok};
+    sent.delivery = {5, 9, 2, 0, 0, 1};
+    sent.pairs.group_id = 5;
+    CHECK(encode_group_configuration_result(sent, wire.data(), wire.size()).error != ConfigurationCodecError::none);
+}
+
 int main() {
     discover_and_create_confirmed_signed_roster();
     bounded_randomness_and_collision();
@@ -1478,5 +1627,7 @@ int main() {
     create_keeps_group_name_and_public_names();
     qr_join_member_alias_prefers_public_name();
     end_group_keeps_the_ended_roster();
-    std::cout << "PASS: 27 concrete companion group owner cases\n";
+    accept_member_stores_the_tap();
+    pair_codec_round_trips();
+    std::cout << "PASS: 29 concrete companion group owner cases\n";
 }

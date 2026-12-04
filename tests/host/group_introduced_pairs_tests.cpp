@@ -1,0 +1,617 @@
+// I-159 introduced pairs on the host: real libsodium (Ed25519 identities,
+// X25519 ephemerals, HKDF), the real roster owner, pair index, pair records,
+// handshake state, Packet-v1 engine and messenger, over in-memory stores.
+// Admin A has a QR-joined pair with each member; members B and C set up an
+// introduced pair over a test "air", then group texts fan out to everyone.
+
+#include <sodium/crypto_hash_sha256.h>
+#include <sodium/crypto_sign.h>
+
+#include <cstdio>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "group_test_fixtures.hpp"
+#include "opentrail/durable_group_roster.hpp"
+#include "opentrail/group_introduced_pairs.hpp"
+#include "opentrail/group_member_messenger.hpp"
+#include "opentrail/group_qr_pair_keys.hpp"
+
+using namespace opentrail;
+using group_test::Air;
+using group_test::expect;
+using group_test::MemoryKv;
+namespace roster = identity::roster;
+using Introducer = companion::GroupIntroducedPairs;
+using Messenger = companion::GroupMemberMessenger;
+using State = companion::IntroducedPairState;
+
+namespace {
+
+// Deterministic test bytes (the host libsodium build has no random source).
+std::uint64_t g_seed = 0x2545f4914f6cdd1dULL;
+}  // namespace
+extern "C" void randombytes_buf(void* out, std::size_t size) {
+    auto* bytes = static_cast<std::uint8_t*>(out);
+    for (std::size_t i = 0; i < size; ++i) {
+        g_seed ^= g_seed << 13;
+        g_seed ^= g_seed >> 7;
+        g_seed ^= g_seed << 17;
+        bytes[i] = static_cast<std::uint8_t>(g_seed);
+    }
+}
+namespace {
+
+constexpr std::uint64_t kGroup = 0x0123456789abcdefULL;
+
+// The board's crypto: Ed25519 signatures, SHA-256 digests, and the full public
+// key as the fingerprint (as HeltecGroupRosterCrypto does).
+class Crypto final : public roster::RosterCrypto {
+public:
+    bool verify(const roster::Signature& sig, const std::uint8_t* p, std::size_t n,
+                const roster::PublicKey& key) const override {
+        return crypto_sign_verify_detached(sig.data(), p, n, key.data()) == 0;
+    }
+    bool digest(const std::uint8_t* p, std::size_t n, roster::Digest& out) const override {
+        return crypto_hash_sha256(out.data(), p, n) == 0;
+    }
+    bool fingerprint(const roster::PublicKey& key, roster::Fingerprint& out) const override {
+        out = key;
+        return true;
+    }
+};
+const Crypto g_crypto;
+
+class Identity final : public roster::RosterSigner {
+public:
+    explicit Identity(std::uint8_t seed_byte) {
+        std::array<std::uint8_t, 32> seed{};
+        seed.fill(seed_byte);
+        expect(crypto_sign_seed_keypair(key_.data(), secret_.data(), seed.data()) == 0, "identity keypair");
+    }
+    const roster::PublicKey& public_key() const override { return key_; }
+    bool sign(const std::uint8_t* p, std::size_t n, roster::Signature& sig) const override {
+        ++signatures;
+        return crypto_sign_detached(sig.data(), nullptr, p, n, secret_.data()) == 0;
+    }
+    mutable unsigned signatures{0};
+
+private:
+    roster::PublicKey key_{};
+    std::array<std::uint8_t, 64> secret_{};
+};
+
+std::vector<std::uint8_t> encoded(const roster::Roster& r) {
+    std::vector<std::uint8_t> bytes(roster::kMaximumRosterBytes);
+    const auto n = roster::encode(r, bytes.data(), bytes.size());
+    expect(n != 0, "roster encodes");
+    bytes.resize(n);
+    return bytes;
+}
+
+// One simulated board: its stores, identity, introducer and messenger.
+struct Node final : public companion::IntroducedPairsPort, public companion::GroupMessengerPort {
+    explicit Node(std::uint8_t seed) : id(seed), key(id.public_key()) { boot(); }
+    ~Node() override {
+        if (intro) intro->set_listener(nullptr, nullptr);
+    }
+    Node(const Node&) = delete;
+    Node& operator=(const Node&) = delete;
+
+    Identity id;
+    roster::PublicKey key;
+    MemoryKv kv;
+    Air air;
+    bool admin{false};
+    bool refuse_signer{false};
+    std::vector<std::uint8_t> roster_bytes;
+    std::optional<persistence::GroupQrPairKeys> qr;
+    std::unique_ptr<Introducer> intro;
+    std::unique_ptr<Messenger> messenger;
+
+    // A restart: everything in memory is new, the stores stay.
+    void boot() {
+        if (intro) intro->set_listener(nullptr, nullptr);
+        messenger.reset();
+        intro.reset();
+        qr.reset();
+        auto& keys = qr.emplace(kv, key);
+        const auto opened = keys.reopen();
+        expect(opened == persistence::GroupQrPairKeyError::none || opened == persistence::GroupQrPairKeyError::missing,
+               "qr keys open");
+        intro = std::make_unique<Introducer>(static_cast<companion::IntroducedPairsPort&>(*this), air);
+        messenger = std::make_unique<Messenger>(static_cast<companion::GroupMessengerPort&>(*this), air);
+        intro->set_listener(
+            [](void* context, std::size_t index) {
+                auto& node = *static_cast<Node*>(context);
+                if (node.messenger) node.messenger->introduced_ending(index);
+            },
+            this);
+    }
+
+    // The board's durable roster owner, as the group owner opens it per operation.
+    struct Owner {
+        persistence::GroupPairIndex index;
+        roster::DurableGroupRoster roster;
+        Owner(Node& n, const roster::PublicKey& admin_key, std::uint32_t minimum)
+            : index(n.kv, n.key), roster(n.kv, index, g_crypto, admin_key, kGroup, n.key, minimum) {}
+    };
+    std::unique_ptr<Owner> owner(const roster::PublicKey& admin_key, std::uint32_t minimum, bool create) {
+        auto o = std::make_unique<Owner>(*this, admin_key, minimum);
+        const auto reopened = o->index.reopen();
+        if (reopened == persistence::GroupPairIndexError::missing) {
+            expect(o->index.initialize() == persistence::GroupPairIndexError::none, "index initialize");
+        } else {
+            expect(reopened == persistence::GroupPairIndexError::none, "index reopen");
+        }
+        if (create) {
+            expect(o->roster.initialize() == roster::DurableRosterError::none, "roster initialize");
+        } else {
+            expect(o->roster.reopen() == roster::DurableRosterError::none, "roster reopen");
+        }
+        return o;
+    }
+
+    // IntroducedPairsPort
+    bool local(roster::PublicKey& out) override {
+        out = key;
+        return true;
+    }
+    const roster::RosterCrypto& crypto() override { return g_crypto; }
+    const roster::RosterSigner* signer() override { return refuse_signer ? nullptr : &id; }
+    bool random(std::uint8_t* out, std::size_t size) override {
+        randombytes_buf(out, size);
+        return true;
+    }
+    persistence::PersistentKvBackend& rosters() override { return kv; }
+    persistence::PersistentKvBackend& catalog() override { return kv; }
+    persistence::PersistentKvBackend& pair_records() override { return kv; }
+
+    // GroupMessengerPort
+    bool fingerprint(const roster::PublicKey& k, roster::Fingerprint& out) override {
+        return g_crypto.fingerprint(k, out);
+    }
+    bool pair_at(std::size_t g, std::size_t p, std::uint64_t& group, persistence::GroupQrPairKeys::Entry& out) override {
+        return qr->at(g, p, group, out);
+    }
+    bool mark_lanes_started(std::size_t g, std::size_t p, const roster::Digest& t) override {
+        return qr->mark_lanes_started(g, p, t) == persistence::GroupQrPairKeyError::none;
+    }
+    bool owns_group(std::uint64_t group) override { return admin && group == kGroup; }
+    bool view(std::uint64_t group, companion::GroupMemberView& out) override {
+        roster::Roster r{};
+        if (group != kGroup || roster_bytes.empty() ||
+            roster::decode(roster_bytes.data(), roster_bytes.size(), r) != roster::FormatError::none)
+            return false;
+        out = {};
+        out.admin = r.members[0].key;
+        out.version = r.version;
+        expect(g_crypto.digest(roster_bytes.data(), roster_bytes.size(), out.digest), "view digest");
+        out.rule = r.location_rule;
+        out.member_count = r.member_count;
+        for (std::size_t i = 0; i < r.member_count; ++i) out.members[i] = r.members[i].key;
+        return true;
+    }
+    std::size_t signed_roster(std::uint64_t group, std::uint8_t* out, std::size_t capacity) override {
+        if (!admin || group != kGroup || roster_bytes.empty() || capacity < roster_bytes.size()) return 0;
+        std::copy(roster_bytes.begin(), roster_bytes.end(), out);
+        return roster_bytes.size();
+    }
+    bool offer_roster(std::uint64_t, const roster::PublicKey&, const std::uint8_t*, std::size_t) override {
+        return true;  // rosters are placed directly in these tests
+    }
+    persistence::PersistentKvBackend& lane_storage() override { return kv; }
+    persistence::PersistentKvBackend& number_storage() override { return kv; }
+    persistence::PersistentKvBackend& receive_storage() override { return kv; }
+    bool introduced_at(std::size_t index, bool lanes, Introducer::Link& out) override {
+        return intro->link(index, out, lanes);
+    }
+    void introduced_opened(std::size_t index, const roster::Digest& transaction) override {
+        intro->link_opened(index, transaction);
+    }
+};
+
+struct Group {
+    Node& a;
+    std::vector<Node*> members;
+    roster::Roster current{};
+    std::vector<std::uint8_t> bytes;
+
+    explicit Group(Node& admin) : a(admin) {
+        a.admin = true;
+        expect(roster::create_first(kGroup, a.key, "Admin", roster::LocationRule::off, current), "first roster");
+        expect(roster::sign(current, a.id), "sign first");
+        bytes = encoded(current);
+        a.roster_bytes = bytes;
+    }
+
+    void publish(const roster::Roster& next) {
+        current = next;
+        bytes = encoded(current);
+        a.roster_bytes = bytes;
+        for (auto* m : members) deliver(*m);
+    }
+    void deliver(Node& m) {
+        auto o = m.owner(a.key, 2, false);
+        const auto result = o->roster.offer(bytes.data(), bytes.size());
+        expect(result.error == roster::DurableRosterError::none, "member stores the roster");
+        m.roster_bytes = bytes;
+        m.intro->invalidate();
+        m.messenger->invalidate();
+    }
+    // Admin adds a member: roster N+1, the QR pair between them, delivery.
+    void add(Node& m, std::string_view alias) {
+        roster::Roster next{};
+        expect(roster::add_member(current, g_crypto, m.key, alias, next), "add member");
+        expect(roster::sign(next, a.id), "sign successor");
+        // The joiner's member slot, as the group owner makes it (minimum version 2).
+        (void)m.owner(a.key, 2, true);
+        members.push_back(&m);
+        persistence::GroupQrPairKeys::Entry e{};
+        e.epoch = 1;
+        randombytes_buf(e.transaction.data(), e.transaction.size());
+        persistence::GroupQrPairKeys::Key k1{}, k2{};
+        randombytes_buf(k1.data(), k1.size());
+        randombytes_buf(k2.data(), k2.size());
+        e.peer = m.key;
+        e.transmit = k1;
+        e.receive = k2;
+        expect(a.qr->store(kGroup, e) == persistence::GroupQrPairKeyError::none, "admin keeps the QR pair");
+        e.peer = a.key;
+        e.transmit = k2;
+        e.receive = k1;
+        expect(m.qr->store(kGroup, e) == persistence::GroupQrPairKeyError::none, "member keeps the QR pair");
+        publish(next);
+    }
+    void remove(Node& m) {
+        roster::Roster next{};
+        expect(roster::remove_member(current, g_crypto, m.key, next), "remove member");
+        expect(roster::sign(next, a.id), "sign removal");
+        publish(next);
+    }
+};
+
+// A tap on `who`'s board accepting `newer` (the group owner's durable write).
+void accept(Node& who, Node& newer, const roster::PublicKey& admin_key) {
+    auto o = who.owner(admin_key, 2, false);
+    expect(o->roster.accept_member(newer.key) == roster::DurableRosterError::none, "tap stored");
+    who.intro->invalidate();
+}
+
+struct World {
+    explicit World(std::vector<Node*> list) : nodes(std::move(list)) {}
+    std::vector<Node*> nodes;
+    std::uint64_t now{1000};
+    // Return false to drop a frame from `from` to `to`.
+    std::function<bool(std::size_t from, std::size_t to, const std::vector<std::uint8_t>&)> filter;
+
+    void step() {
+        now += 100;
+        for (auto* n : nodes) {
+            n->intro->service(now);
+            n->messenger->service(now);
+        }
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            for (auto& frame : nodes[i]->air.take()) {
+                for (std::size_t j = 0; j < nodes.size(); ++j) {
+                    if (i == j || (filter && !filter(i, j, frame))) continue;
+                    if (!nodes[j]->intro->on_receive(frame.data(), frame.size(), now))
+                        (void)nodes[j]->messenger->on_receive(frame.data(), frame.size(), now);
+                }
+            }
+        }
+    }
+    void run(unsigned steps) {
+        for (unsigned i = 0; i < steps; ++i) step();
+    }
+    bool run_until(unsigned steps, const std::function<bool()>& done) {
+        for (unsigned i = 0; i < steps; ++i) {
+            step();
+            if (done()) return true;
+        }
+        return false;
+    }
+};
+
+bool is_frame(const std::vector<std::uint8_t>& f, companion::introduced_wire::Kind kind) {
+    return f.size() > 6 && f[0] == 'O' && f[1] == 'T' && f[2] == 'G' && f[3] == 'P' &&
+           f[5] == static_cast<std::uint8_t>(kind);
+}
+
+Messenger::SendResult say(Node& n, std::string_view text, std::uint64_t now) {
+    return n.messenger->send_text(kGroup, reinterpret_cast<const std::uint8_t*>(text.data()), text.size(), now);
+}
+
+bool inbox_has(Node& n, std::string_view text) {
+    Messenger::Inbound in{};
+    std::uint32_t after = 0;
+    while (n.messenger->next_inbound(after, in)) {
+        if (std::string_view(reinterpret_cast<const char*>(in.text.data()), in.size) == text) return true;
+        after = in.serial;
+    }
+    return false;
+}
+
+bool connected(Node& x, Node& y) {
+    return x.intro->state(kGroup, y.key) == State::connected && y.intro->state(kGroup, x.key) == State::connected;
+}
+
+struct Three {
+    Node a{1}, b{2}, c{3};
+    Group group{a};
+    World world{std::vector<Node*>{&a, &b, &c}};
+    Three() {
+        group.add(b, "Bea");
+        group.add(c, "Cal");
+    }
+};
+
+// C joined after B, so C starts; B answers only after its person's tap.
+void test_consent_then_handshake() {
+    Three t;
+    t.world.run(30);
+    expect(t.b.intro->state(kGroup, t.c.key) == State::needs_your_ok, "B shows: C waits for your OK");
+    expect(t.c.intro->state(kGroup, t.b.key) == State::connecting ||
+               t.c.intro->state(kGroup, t.b.key) == State::waiting,
+           "C waits for B");
+    expect(t.a.intro->state(kGroup, t.b.key) == State::none, "the admin has no introduced pairs");
+    t.world.run(300);
+    expect(t.c.intro->counters().starts >= 1, "C started the introduce");
+    expect(t.b.intro->counters().replies == 0, "B did not answer before the tap");
+    expect(!connected(t.b, t.c), "no pair without the tap");
+    // Before the pair: C's text reaches the admin only.
+    const auto early = say(t.c, "before the pair", t.world.now);
+    expect(early.status == Messenger::Status::ok && early.recipients == 1 && early.no_pair == 1,
+           "C's text goes to the admin only, one member has no pair yet");
+    t.world.run(100);
+    expect(inbox_has(t.a, "before the pair") && !inbox_has(t.b, "before the pair"), "admin only");
+
+    accept(t.b, t.c, t.a.key);
+    expect(t.world.run_until(1500, [&] { return connected(t.b, t.c); }), "B and C pair after the tap");
+    expect(t.b.intro->counters().replies >= 1 && t.c.intro->counters().confirms >= 1 &&
+               t.c.intro->counters().activations >= 1,
+           "start, reply, confirm and activation all ran");
+    Introducer::Link bl{}, cl{};
+    expect(t.b.intro->link(0, bl) || t.b.intro->link(1, bl) || t.b.intro->link(2, bl) || t.b.intro->link(3, bl),
+           "B holds the link");
+    expect(t.c.intro->link(0, cl) || t.c.intro->link(1, cl) || t.c.intro->link(2, cl) || t.c.intro->link(3, cl),
+           "C holds the link");
+    expect(bl.epoch == 1 && cl.epoch == 1 && bl.transaction == cl.transaction, "same binding, epoch 1");
+    expect(bl.transmit == cl.receive && bl.receive == cl.transmit && bl.transmit != bl.receive,
+           "matching keys, one per direction");
+    expect(cl.local_is_initiator && !bl.local_is_initiator, "C initiated (the newer member)");
+    std::fprintf(stderr, "  consent then handshake: ok\n");
+}
+
+// Group texts reach every member once the pairs exist.
+void test_fan_out() {
+    Three t;
+    accept(t.b, t.c, t.a.key);
+    expect(t.world.run_until(1500, [&] { return connected(t.b, t.c); }), "paired");
+    t.world.run(30);  // the messengers see the new link
+    const auto from_c = say(t.c, "hello from C", t.world.now);
+    expect(from_c.status == Messenger::Status::ok && from_c.recipients == 2 && from_c.no_pair == 0,
+           "C's text goes to the admin and B, nobody without a pair");
+    const auto from_b = say(t.b, "hello from B", t.world.now);
+    expect(from_b.recipients == 2 && from_b.no_pair == 0, "B's text goes to two");
+    const auto from_a = say(t.a, "hello from A", t.world.now);
+    expect(from_a.recipients == 2, "the admin's text goes to two");
+    t.world.run(300);
+    expect(inbox_has(t.a, "hello from C") && inbox_has(t.b, "hello from C"), "C's text reached A and B");
+    expect(inbox_has(t.a, "hello from B") && inbox_has(t.c, "hello from B"), "B's text reached A and C");
+    expect(inbox_has(t.b, "hello from A") && inbox_has(t.c, "hello from A"), "A's text reached B and C");
+    const auto d = t.c.messenger->delivery(kGroup, from_c.number);
+    expect(d && d->delivered == 2 && d->total == 2 && d->failed == 0, "delivered to 2 of 2");
+    expect(t.b.messenger->paired(kGroup, t.c.key) && t.c.messenger->paired(kGroup, t.b.key), "messenger pairs");
+    std::fprintf(stderr, "  fan-out to every member: ok\n");
+}
+
+// A board that is not on the signed roster gets no answer.
+void test_stranger_refused() {
+    Three t;
+    accept(t.b, t.c, t.a.key);
+    // D holds a roster for the same group ID, signed by another admin (E),
+    // that names B and D, and runs the handshake against B.
+    Node d(9);
+    {
+        // D pretends to be a member of a group whose admin is someone else (E):
+        // it holds a roster that B never accepted.
+        Node e(10);
+        roster::Roster e1{}, e2{}, e3{};
+        expect(roster::create_first(kGroup, e.key, "E", roster::LocationRule::off, e1) && roster::sign(e1, e.id), "e1");
+        expect(roster::add_member(e1, g_crypto, t.b.key, "Bea", e2) && roster::sign(e2, e.id), "e2");
+        expect(roster::add_member(e2, g_crypto, d.key, "Dee", e3) && roster::sign(e3, e.id), "e3");
+        auto o = d.owner(e.key, 2, true);
+        const auto bytes = encoded(e3);
+        expect(o->roster.offer(bytes.data(), bytes.size()).error == roster::DurableRosterError::none, "D holds E's");
+        d.roster_bytes = bytes;
+        d.intro->invalidate();
+    }
+    World w{std::vector<Node*>{&t.b, &d}};
+    const auto refused_before = t.b.intro->counters().refused;
+    w.run(800);
+    expect(d.intro->counters().starts >= 1, "D tried");
+    expect(t.b.intro->counters().replies == 0, "B never answered D");
+    expect(t.b.intro->counters().refused > refused_before, "B counted D's starts as refused");
+    expect(t.b.intro->state(kGroup, d.key) == State::none, "D is no member of B's group");
+
+    // A start from C with one byte changed is refused too.
+    World w2{std::vector<Node*>{&t.b, &t.c}};
+    w2.filter = [](std::size_t, std::size_t, const std::vector<std::uint8_t>& f) {
+        return !is_frame(f, companion::introduced_wire::Kind::start);
+    };
+    w2.run(40);
+    std::vector<std::uint8_t> start;
+    for (unsigned i = 0; i < 1000 && start.empty(); ++i) {
+        w2.now += 100;
+        t.c.intro->service(w2.now);
+        for (auto& f : t.c.air.take())
+            if (is_frame(f, companion::introduced_wire::Kind::start)) start = f;
+    }
+    expect(!start.empty(), "captured C's start");
+    auto bad = start;
+    bad[bad.size() - 1] ^= 0x01;  // signature
+    const auto replies = t.b.intro->counters().replies;
+    expect(t.b.intro->on_receive(bad.data(), bad.size(), w2.now), "taken as an introduced frame");
+    t.b.intro->service(w2.now);
+    expect(t.b.intro->counters().replies == replies && t.b.air.take().empty(), "tampered start: no reply");
+    auto other = start;
+    other[60] ^= 0x01;  // roster digest
+    expect(t.b.intro->on_receive(other.data(), other.size(), w2.now), "taken");
+    t.b.intro->service(w2.now);
+    expect(t.b.intro->counters().replies == replies && t.b.air.take().empty(), "changed roster digest: no reply");
+    std::fprintf(stderr, "  strangers and tampering refused: ok\n");
+}
+
+Introducer::Link link_of(Node& n) {
+    for (std::size_t i = 0; i < Introducer::kLinks; ++i) {
+        Introducer::Link l{};
+        if (n.intro->link(i, l)) return l;
+    }
+    return {};
+}
+
+// D-059: after a restart the pair rekeys by itself (no tap), epoch + 1.
+void test_rekey_after_restart() {
+    Three t;
+    accept(t.b, t.c, t.a.key);
+    expect(t.world.run_until(1500, [&] { return connected(t.b, t.c); }), "paired");
+    const auto first = link_of(t.b);
+    expect(first.epoch == 1, "epoch 1");
+
+    t.c.boot();  // C restarts: its keys are gone, its history is kept
+    t.c.roster_bytes = t.group.bytes;
+    expect(t.c.intro->state(kGroup, t.b.key) != State::connected, "no keys after the restart");
+    expect(t.world.run_until(1500, [&] { return connected(t.b, t.c); }), "rekeyed after C's restart");
+    const auto second = link_of(t.b);
+    expect(second.epoch == 2 && second.transaction != first.transaction && second.transmit != first.transmit,
+           "a new binding at epoch 2 with new keys");
+    t.world.run(30);
+    const auto sent = say(t.c, "after restart", t.world.now);
+    expect(sent.recipients == 2, "texts go to both again");
+    t.world.run(300);
+    expect(inbox_has(t.b, "after restart"), "B shows C's text after the rekey");
+
+    // Both restart at once: they still reach a fresh epoch.
+    t.b.boot();
+    t.c.boot();
+    t.b.roster_bytes = t.c.roster_bytes = t.group.bytes;
+    expect(t.world.run_until(2500, [&] { return connected(t.b, t.c); }), "rekeyed after both restarted");
+    expect(link_of(t.c).epoch >= 3, "epoch moved on again");
+    expect(t.b.id.signatures > 0, "signed with the board identity");
+    std::fprintf(stderr, "  rekey after restart: ok\n");
+}
+
+// A lost confirm and a lost activation tag are repeated, never resumed wrongly.
+void test_lost_messages() {
+    Three t;
+    accept(t.b, t.c, t.a.key);
+    unsigned dropped_confirms = 0, dropped_tags = 0;
+    t.world.filter = [&](std::size_t, std::size_t, const std::vector<std::uint8_t>& f) {
+        if (is_frame(f, companion::introduced_wire::Kind::confirm) && dropped_confirms < 1) {
+            ++dropped_confirms;
+            return false;
+        }
+        if (is_frame(f, companion::introduced_wire::Kind::activated) && dropped_tags < 2) {
+            ++dropped_tags;
+            return false;
+        }
+        return true;
+    };
+    expect(t.world.run_until(2500, [&] { return connected(t.b, t.c); }), "paired despite losses");
+    expect(dropped_confirms == 1 && dropped_tags == 2, "the losses happened");
+    expect(link_of(t.b).transaction == link_of(t.c).transaction, "both hold the same binding");
+
+    // Every tag lost: the initiator gives up after 60 s and rekeys; nothing
+    // is resumed, and both end on the same fresh binding.
+    t.c.boot();
+    t.c.roster_bytes = t.group.bytes;
+    unsigned lost = 0;
+    t.world.filter = [&](std::size_t, std::size_t, const std::vector<std::uint8_t>& f) {
+        if (is_frame(f, companion::introduced_wire::Kind::activated) && lost < 15) {
+            ++lost;
+            return false;
+        }
+        return true;
+    };
+    expect(t.world.run_until(4000, [&] { return connected(t.b, t.c); }), "paired after the initiator gave up");
+    expect(link_of(t.b).transaction == link_of(t.c).transaction, "same binding after recovery");
+    std::fprintf(stderr, "  lost confirm and tag: ok\n");
+}
+
+// The admin removes C: B's pair with C ends, B's texts no longer go to C.
+void test_removal_ends_pair() {
+    Three t;
+    accept(t.b, t.c, t.a.key);
+    expect(t.world.run_until(1500, [&] { return connected(t.b, t.c); }), "paired");
+    t.world.run(30);
+    t.group.members.pop_back();  // C no longer receives rosters
+    t.group.remove(t.c);
+    t.world.run(30);
+    expect(t.b.intro->state(kGroup, t.c.key) == State::none, "B ended the pair with the removed member");
+    Introducer::Link l{};
+    bool any = false;
+    for (std::size_t i = 0; i < Introducer::kLinks; ++i) any = any || t.b.intro->link(i, l);
+    expect(!any, "B holds no introduced link");
+    const auto sent = say(t.b, "after removal", t.world.now);
+    expect(sent.recipients == 1 && sent.no_pair == 0, "B's text goes to the admin only");
+    std::fprintf(stderr, "  removal ends the pair: ok\n");
+}
+
+// A third member joins later: the existing pair stays, the new one needs both taps.
+void test_new_member_keeps_existing_pair() {
+    Three t;
+    Node d(4);
+    t.world.nodes.push_back(&d);
+    accept(t.b, t.c, t.a.key);
+    expect(t.world.run_until(1500, [&] { return connected(t.b, t.c); }), "B and C paired");
+    const auto before = link_of(t.b);
+    t.group.add(d, "Dee");
+    t.world.run(50);
+    expect(link_of(t.b).transaction == before.transaction, "the B-C binding survives the new roster");
+    expect(t.b.intro->state(kGroup, d.key) == State::needs_your_ok &&
+               t.c.intro->state(kGroup, d.key) == State::needs_your_ok,
+           "B and C each need their own tap for D");
+    accept(t.b, d, t.a.key);
+    expect(t.world.run_until(1500, [&] { return connected(t.b, d); }), "B and D pair after B's tap");
+    expect(t.c.intro->state(kGroup, d.key) == State::needs_your_ok, "C still waits for its own tap");
+    accept(t.c, d, t.a.key);
+    expect(t.world.run_until(1500, [&] { return connected(t.c, d); }), "C and D pair after C's tap");
+    t.world.run(30);
+    const auto sent = say(d, "hi all", t.world.now);
+    expect(sent.recipients == 3 && sent.no_pair == 0, "D's text goes to all three");
+    t.world.run(300);
+    expect(inbox_has(t.a, "hi all") && inbox_has(t.b, "hi all") && inbox_has(t.c, "hi all"), "all three show it");
+    std::fprintf(stderr, "  new member, existing pair kept: ok\n");
+}
+
+// Without the board identity (first pairing holds it) nothing is signed or sent.
+void test_no_identity_no_handshake() {
+    Three t;
+    accept(t.b, t.c, t.a.key);
+    t.c.refuse_signer = true;
+    t.world.run(600);
+    expect(t.c.intro->counters().starts == 0 && !connected(t.b, t.c), "no start without the identity");
+    t.c.refuse_signer = false;
+    expect(t.world.run_until(1500, [&] { return connected(t.b, t.c); }), "paired once the identity is back");
+    std::fprintf(stderr, "  identity held elsewhere: ok\n");
+}
+
+}  // namespace
+
+int main() {
+    test_consent_then_handshake();
+    test_fan_out();
+    test_stranger_refused();
+    test_rekey_after_restart();
+    test_lost_messages();
+    test_removal_ends_pair();
+    test_new_member_keeps_existing_pair();
+    test_no_identity_no_handshake();
+    std::printf("PASS 8 I-159 introduced pair groups\n");
+    return 0;
+}

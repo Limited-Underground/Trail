@@ -34,6 +34,9 @@ if(OPENTRAIL_LORA_LINK_TEST)
         "board_group_messages_runtime.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_pair_channel.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_member_messenger.cpp"
+        # I-159 introduced pairs between members (same build profile).
+        "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_introduced_pairs.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/group_pair_records.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/group_qr_pair_lanes.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_frame.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_inbox.cpp"

@@ -5,6 +5,7 @@
 #include "opentrail/durable_group_roster.hpp"
 #include "opentrail/group_join_claims.hpp"
 #include "opentrail/group_message_numbers.hpp"
+#include "opentrail/group_pair_records.hpp"
 #include "opentrail/group_qr_pair_lanes.hpp"
 #include "opentrail/group_receive_state.hpp"
 #include "opentrail/group_qr_pair_keys.hpp"
@@ -46,13 +47,20 @@ inline constexpr std::size_t kActiveEntries = kPairingEntries + kRosterEntries +
     kJoinClaimEntries + kActiveNamespaceEntries + kFormatSealEntries;
 
 // Planned stores reserve capacity in the model. Only the active scopes may
-// create records until the group pair and direct formats are admitted.
-inline constexpr std::size_t kGroupPairHistoryBytes = 606;
-inline constexpr std::size_t kGroupPairLaneBytes = 262;
+// create records until the direct format is admitted.
+// I-159: the group pair reserve now holds what it was planned for, the
+// introduced pair records (GroupPairRecords): one record and four lanes per
+// pair index slot, in two namespaces (ot_group_ipr, ot_group_ipl).
+inline constexpr std::size_t kGroupPairHistoryBytes = persistence::GroupPairRecords::kRecordBytes;
+inline constexpr std::size_t kGroupPairLaneBytes = persistence::GroupPairRecords::kLaneRecordBytes;
+static_assert(kGroupPairHistoryBytes == 606 && kGroupPairLaneBytes == 262);
+inline constexpr std::size_t kIntroducedRecordEntries =
+    persistence::GroupPairIndex::kMaximumPairs * blob_entries(kGroupPairHistoryBytes);
+inline constexpr std::size_t kIntroducedLaneEntries =
+    persistence::GroupPairIndex::kMaximumPairs * kPacketLaneCount * blob_entries(kGroupPairLaneBytes);
 inline constexpr std::size_t kGroupPairEntries =
-    persistence::GroupPairIndex::kMaximumPairs *
-        (blob_entries(kGroupPairHistoryBytes) + kPacketLaneCount * blob_entries(kGroupPairLaneBytes)) +
-    1;  // Group pair namespace.
+    kIntroducedRecordEntries + kIntroducedLaneEntries + 2;  // The two namespaces.
+static_assert(kIntroducedRecordEntries == 440 && kIntroducedLaneEntries == 960);
 
 inline constexpr std::size_t kDirectConversations = 8;
 inline constexpr std::size_t kDirectBlockRecords = 16;
@@ -72,20 +80,23 @@ inline constexpr std::size_t kReceiptEntries =
 // live inside this reserve, so the planning total does not grow.
 inline constexpr std::size_t kQrReceiptEntries = blob_entries(persistence::GroupQrReceipts::kRecordBytes);
 static_assert(kQrReceiptEntries == 47 && kQrReceiptEntries + 1 <= kReceiptEntries);
-// D-179: QR-joined pair keys, one record per group in the group pair namespace,
-// inside its existing reserve.
+// D-179: QR-joined pair keys, one record per group in the group pair namespace
+// (ot_group_pair). I-159: counted on their own now that the introduced pair
+// records fill the group pair reserve (the model counts both kinds for every
+// pair slot, though a pair is only ever one of them).
 inline constexpr std::size_t kQrPairKeyEntries =
     persistence::GroupQrPairKeys::kGroups * blob_entries(persistence::GroupQrPairKeys::kRecordBytes);
-static_assert(kQrPairKeyEntries == 104 && kQrPairKeyEntries + 1 <= kGroupPairEntries);
+static_assert(kQrPairKeyEntries == 104);
+inline constexpr std::size_t kQrPairKeyNamespaceEntries = 1;
 // F8 member messages.
 // - The four counter and replay lanes of each QR-joined pair (ot_group_lane).
-//   A pair is either QR-joined or introduced, so these lanes take the place
-//   of that pair's lanes in the group pair reserve; only their namespace is new.
+//   I-159: counted on their own too (they were modeled inside the group pair
+//   reserve, which the introduced pair records now fill).
 inline constexpr std::size_t kQrLaneEntries = persistence::GroupPairIndex::kMaximumPairs *
     persistence::GroupQrPairLanes::kLanes * blob_entries(persistence::GroupQrPairLanes::kRecordBytes);
-static_assert(blob_entries(persistence::GroupQrPairLanes::kRecordBytes) <= blob_entries(kGroupPairLaneBytes));
-static_assert(kQrLaneEntries == 880 && kQrLaneEntries + kQrPairKeyEntries + 2 <= kGroupPairEntries);
+static_assert(kQrLaneEntries == 880);
 inline constexpr std::size_t kQrLaneNamespaceEntries = 1;
+inline constexpr std::size_t kQrPairEntries = kQrPairKeyEntries + kQrPairKeyNamespaceEntries + kQrLaneEntries;
 // - Each group's sender number reservation (ot_group_num) and each retained
 //   sender's receive history (ot_group_rx), designed in OT-0305 step 3a and
 //   counted in the model from here on.
@@ -96,15 +107,18 @@ inline constexpr std::size_t kGroupReceiveEntries =
 static_assert(kGroupNumberEntries == 25 && kGroupReceiveEntries == 301);
 inline constexpr std::size_t kMessagingEntries = kQrLaneNamespaceEntries + kGroupNumberEntries + kGroupReceiveEntries;
 inline constexpr std::size_t kStagingEntries = 512;
-inline constexpr std::size_t kResidentEntries =
-    kActiveEntries - kFormatSealEntries + kGroupPairEntries + kDirectEntries + kMessagingEntries;
+inline constexpr std::size_t kResidentEntries = kActiveEntries - kFormatSealEntries + kGroupPairEntries +
+    kQrPairEntries + kDirectEntries + kMessagingEntries;
 inline constexpr std::size_t kPlanningEntries = kResidentEntries + kReceiptEntries + kStagingEntries;
 
 static_assert(kPairingTupleCount == 899 && kPairingEntries == 4'495);
 // I-158: roster format 2 records (1,123 bytes) add 5 entries per group, 20 in all.
 static_assert(kJoinClaimEntries == 19 && kActiveEntries == 4'727);
 static_assert(kMessagingEntries == 327);
-static_assert(kResidentEntries == 11'916 && kPlanningEntries == 12'788);
+// I-159: introduced pair records in two namespaces (+1) and the QR pair keys
+// and lanes counted on their own (+985): +986.
+static_assert(kQrPairEntries == 985);
+static_assert(kResidentEntries == 12'902 && kPlanningEntries == 13'774);
 static_assert(kFormatSealEntries <= kStagingEntries && kPlanningEntries < kLimit);
 
 // used and available are validated native partition statistics. A replacement

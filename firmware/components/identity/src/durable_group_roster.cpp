@@ -391,6 +391,12 @@ DurableRosterError DurableGroupRoster::accept_member(const PublicKey& peer) {
     return state_.accepted(peer) ? Error::none : save(key_, next);
 }
 
+bool DurableGroupRoster::accepted(const PublicKey& peer) {
+    if (busy_) return false;
+    const Busy hold(busy_);
+    return verify_current() == Error::none && state_.accepted(peer);
+}
+
 DurableRosterError DurableGroupRoster::keep_current() {
     if (busy_) return Error::not_ready;
     const Busy hold(busy_);

@@ -34,6 +34,9 @@ enum class GroupConfigurationOperation : std::uint8_t {
     send_group_text = 10, read_group_messages = 11, group_delivery = 12,
     // I-212: one member position this board received for a group (by index).
     read_group_locations = 13,
+    // I-159 introduced pairs: this person's one tap accepting a newer member
+    // (D-059), and the pair state of every other member of a group.
+    accept_member = 14, group_pairs = 15,
 };
 inline constexpr std::size_t kConfigurationGroupTextBytes = 80;
 inline constexpr std::size_t kConfigurationSenderAliasBytes = 8;
@@ -116,15 +119,18 @@ struct GroupConfigurationLabel {
 // Send Group Text: group and text. Read Group Messages: `after`, the last
 // serial the phone has (0 for the oldest kept). Group Delivery: group and
 // number.
+// Accept Member (I-159): group and the member (first 8 bytes of its key).
+// Group Pairs: group only.
 struct GroupConfigurationTextCommand {
     std::uint64_t group_id{0};
     std::uint32_t number{0};
     std::uint32_t after{0};
     std::uint8_t size{0};
     std::array<std::uint8_t, kConfigurationGroupTextBytes> bytes{};
+    std::array<std::uint8_t, kConfigurationSenderAliasBytes> member{};
     bool operator==(const GroupConfigurationTextCommand& o) const {
         return group_id == o.group_id && number == o.number && after == o.after && size == o.size &&
-               bytes == o.bytes;
+               bytes == o.bytes && member == o.member;
     }
 };
 // Send Group Text result: the number given and how many members it goes to.
@@ -176,6 +182,32 @@ struct GroupConfigurationLocation {
     }
 };
 
+// I-159: the pair state of one other member, as the app shows it.
+enum class GroupPairState : std::uint8_t {
+    none = 0,           // no pair is made with this member (not listed any more)
+    connected = 1,      // texts and positions reach this member
+    needs_your_ok = 2,  // a newer member waits for this person's tap
+    waiting = 3,        // waiting for the other member (their tap, or in range)
+    connecting = 4,     // a handshake is running
+    failed = 5,         // the board could not keep the pair's records; retried
+};
+inline constexpr std::size_t kConfigurationGroupPairEntries = 5;
+// Group Pairs result: every other member of the group, in roster order.
+// Accept Member result: the same group and member (count 1, state ignored).
+struct GroupConfigurationPairs {
+    std::uint64_t group_id{0};
+    std::uint8_t count{0};
+    struct Entry {
+        std::array<std::uint8_t, kConfigurationSenderAliasBytes> member{};  // first 8 bytes of its key
+        GroupPairState state{GroupPairState::none};
+        bool operator==(const Entry& o) const { return member == o.member && state == o.state; }
+    };
+    std::array<Entry, kConfigurationGroupPairEntries> entries{};
+    bool operator==(const GroupConfigurationPairs& o) const {
+        return group_id == o.group_id && count == o.count && entries == o.entries;
+    }
+};
+
 struct GroupConfigurationCommand {
     GroupConfigurationOperation operation{GroupConfigurationOperation::discover};
     std::uint8_t location_rule{0};
@@ -207,6 +239,8 @@ struct GroupConfigurationResult {
     GroupConfigurationMessage message{};
     // Read Group Locations.
     GroupConfigurationLocation location{};
+    // Accept Member and Group Pairs (I-159).
+    GroupConfigurationPairs pairs{};
 };
 
 [[nodiscard]] ConfigurationEncodeResult encode_group_configuration_command(

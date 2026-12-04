@@ -74,8 +74,9 @@ bool sign_descriptor_with_enrollment_identity(const security_evaluation::Enrollm
                                               const group_roster::qr::Descriptor&, group_roster::Signature&);
 
 // F8 QR join over the radio (Link Test, D-170 b). Signs only the exact signing
-// input of a QR session frame (qr::frame_signing_input): never a descriptor,
-// a roster or any other message.
+// input of a QR session frame (qr::frame_signing_input), or (I-159) of an
+// introduced-pair start or binding (roster::pair_signing_input): never a
+// descriptor, a roster or any other message.
 bool sign_qr_join_frame_with_enrollment_identity(const security_evaluation::EnrollmentIdentityStore&,
                                                  const std::uint8_t*, std::size_t, group_roster::Signature&);
 

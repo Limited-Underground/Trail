@@ -1,5 +1,7 @@
 #include "heltec_group_roster_identity.hpp"
 
+#include "opentrail/group_pair.hpp"
+
 #include <array>
 #include <cstring>
 #include <sodium/crypto_core_ed25519.h>
@@ -130,7 +132,10 @@ bool sign_descriptor_with_enrollment_identity(const security_evaluation::Enrollm
 bool sign_qr_join_frame_with_enrollment_identity(const security_evaluation::EnrollmentIdentityStore& identity,
                                                  const std::uint8_t* bytes, std::size_t size,
                                                  group_roster::Signature& output) {
-    return group_roster::qr::frame_signing_input(bytes, size) && identity.sign(bytes, size, output);
+    // QR session frames (F8 join) and introduced-pair starts and bindings
+    // (I-159): each only as its exact, domain-separated signing input.
+    return (group_roster::qr::frame_signing_input(bytes, size) || group_roster::pair_signing_input(bytes, size)) &&
+           identity.sign(bytes, size, output);
 }
 
 bool use_group_join_static_with_enrollment_identity(const security_evaluation::EnrollmentIdentityStore& identity,

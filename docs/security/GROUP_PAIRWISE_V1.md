@@ -8,9 +8,10 @@ and the fixes from its re-review (see
 implemented on the host; see
 [`group_roster.hpp`](../../firmware/components/identity/include/opentrail/group_roster.hpp).
 Step 2 (the group state as single authority, the signed binding, epochs and
-interruption rules) is implemented on the host, without the handshake suite or
-key derivation; see
+interruption rules) is implemented on the host; see
 [`group_pair.hpp`](../../firmware/components/identity/include/opentrail/group_pair.hpp).
+I-159 runs it on the board with a key derivation and radio frames: see
+[Introduced pairs on the board](#introduced-pairs-on-the-board-i-159).
 Later host work adds durable roster, pair catalog and message state. The first
 [protected companion commands](#protected-companion-commands) are a separate
 candidate. Group algorithms and radio encodings still need selection. The
@@ -667,10 +668,12 @@ A qualified result body contains the full 32-byte admin fingerprint, the nonzero
 states are 1 active, 2 distrusted and 3 ended (I-158). End Group refuses a group
 this board does not administer or that is not active; repeating it with the
 ended roster's scope, or with the scope it ended (a lost answer), returns the
-ended roster's scope. Ops 10 to 12 are reserved for F8
-member messages. Nonzero
+ended roster's scope. Ops 10 to 13 are F8 member messages and locations, 14
+and 15 introduced pairs (I-159; see
+[Introduced pairs on the board](#introduced-pairs-on-the-board-i-159)). Nonzero
 status values are 1 unavailable, 2 refused, 3 stale, 4 uncertain and 5 missing.
-They carry no body. Only Read Roster can report a missing slot. Discover returns
+They carry no body. Only Read Roster, the member message operations and Accept
+Member can report missing. Discover returns
 success when the retained enrollment identity and both protected group stores
 are available. Active board enrollment keeps its exclusive identity owner.
 
@@ -951,18 +954,19 @@ Group texts travel over the board's group pairs (`group_pair_channel.hpp`,
 `group_member_messenger.hpp`). Like the QR join, they run only in Link Test
 builds until the US radio question (I-079) is settled (D-170 b, D-163).
 
-**Who can reach whom today.** The only group pairs on V1 boards so far are the
-QR-joined ones (D-179): the admin board has one with each member it let in,
-and each member has one with the admin. Introduced pairs between two members
-are not built yet. So:
+**Who can reach whom.** The admin board has a QR-joined pair (D-179) with each
+member it let in, and each member has one with the admin. Since I-159, two
+members also have an introduced pair once the older one accepted the newer
+one (see [Introduced pairs on the board](#introduced-pairs-on-the-board-i-159)).
+So:
 
 - the admin's text goes to every joined member;
-- a member's text goes to the admin only;
+- a member's text goes to the admin and to every member it has a pair with;
 - the sender is told how many members have no pair yet;
 - the admin never passes a member's text on (no relaying, as designed).
 
-When introduced pairs are built, they plug into the same link and messenger,
-and member-to-member texts follow with no change to the text format.
+Introduced pairs are links of the same messenger; the text format is
+unchanged.
 
 **The link.** Each pair is one protected Packet-v1 link, the F5 packet engine
 unchanged, over the pair's kept keys:
@@ -1142,13 +1146,142 @@ Operation 9 is kept for I-158.
 
 **Not yet:**
 
-- introduced pairs, so member-to-member texts;
 - the 16-byte group ACK;
 - group positions and statuses;
 - a removed member's notice;
 - reclaiming `ot_group_num` and `ot_group_rx` records after Stop Trust (both
   hold a fixed number of records and never free one);
 - board acceptance.
+
+## Introduced pairs on the board (I-159)
+
+Two members who are not the admin set up their own pair over the radio
+(`group_introduced_pairs.hpp`), Link Test builds only like all group radio
+traffic (D-170 b). The handshake rules are GroupState's
+([`group_pair.hpp`](../../firmware/components/identity/include/opentrail/group_pair.hpp)):
+who starts, the acceptance tap, epochs (D-072, D-074), the 60-second limit
+(D-073), crossing starts, roster checks. The durable history, activation intent
+and the four lanes of each binding are `GroupPairRecords`'. The board adds:
+
+**Acceptance (D-059).** The older member's person taps Accept for the newer
+member (OTGC 14 below). The group owner keeps the tap in the durable roster
+record; the roster owner gives out no pair records for a newer member before
+that tap, so nothing is stored or answered for it until then. A removed and
+re-added member needs a new tap.
+
+**Who starts.** The newer member starts the first handshake (introduce); the
+older member's board answers only after its tap. After a restart each pair
+rekeys with no tap: either side may start, the board with the higher
+fingerprint waits 8 seconds first so two restarted boards rarely cross, and
+the crossing rule decides when they do. A start is repeated every 6 seconds
+for its 60-second lifetime; an unanswered one is followed by a new start 20
+seconds later.
+
+**Radio frames** (raw, one per message, `OTGP`, at most 219 bytes, inside the
+236-byte cap; integers big-endian):
+
+| Frame | Bytes | Content after the 34-byte header |
+|---|---:|---|
+| Start | 219 | purpose, roster version, roster digest, lifetime, ephemeral, challenge, boot token, initiator signature over the start |
+| Reply | 178 | ephemeral, challenge, boot token, responder signature over the binding |
+| Confirm | 98 | initiator signature over the binding |
+| Activated | 50 | 16-byte activation tag |
+
+The header is `OTGP`, version 1, kind, group ID (8), sender and recipient
+fingerprint prefixes (8 each) and the epoch (4). The receiver rebuilds the full
+signed values from its own roster (admin fingerprint, both members' full
+fingerprints); a prefix that names no member of its roster is refused and
+answered with nothing.
+
+**Keys.** The binding both identities signed pins both fresh X25519
+ephemerals. Each board computes X25519(own ephemeral secret, peer's
+ephemeral); the transcript is SHA-256 of the binding bytes; HKDF-SHA256
+(salt = transcript) gives the initiator-to-responder key, the
+responder-to-initiator key and an activation key, under the label
+`OpenTrail introduced group pair keys v1`. The pair link derives its lanes from
+these with its own label (`OpenTrail Packet-v1 introduced group pair binding
+HKDF-SHA256 v1`), with the transcript in place of the QR join transaction and
+direction 0 from the initiator. The keys live in memory only and are never
+kept across a restart; the next boot rekeys.
+
+**Activation.** The responder commits when the initiator's confirm verifies
+(both identities have then signed the whole binding, its own fresh challenge
+included), and answers with the activation tag (HKDF-SHA256 of the activation
+key, label `OpenTrail introduced group pair activated v1`, 16 bytes). The
+initiator commits when the tag matches, which proves the responder derived the
+same keys. A lost confirm or tag is sent again when the peer repeats its
+earlier message; an initiator with no tag within 60 seconds gives up (never
+resumed) and starts a rekey at the next epoch. The board that did not restart
+keeps its working pair until a new binding verifies.
+
+**Signing.** The board identity signs only the exact start and binding inputs
+(`roster::pair_signing_input`: the domain and the exact size), through the
+same identity owners as the QR join frames.
+
+**Messages.** A committed introduced pair is a link of the member messenger
+(positions 20 to 35 after the 20 QR positions): texts and positions fan out
+over it, rosters never travel on it (members take rosters only from the
+admin). A member's receive history starts with the first pair and is kept
+across rekeys.
+
+**Stores.** Each pair index slot has one record (606 B, `ot_group_ipr`) and
+four lanes (262 B each, `ot_group_ipl`), the group pair reserve the board's
+storage model always planned for these (D-163). The QR pair keys and lanes,
+which were modeled inside that reserve, are now counted on their own: the
+modeled total rises by 986 to 13,774 of 16,128. Factory reset erases the
+whole partition, both namespaces included.
+
+**Phone commands.**
+
+| Operation | Code | Command body | Successful result body |
+|---|---:|---|---|
+| Accept Member | 14 | Group ID (8), member (first 8 bytes of its key) | The same group ID and member |
+| Group Pairs | 15 | Group ID (8) | Group ID (8), count (1, 0 to 5), then per other member: member (8), state (1) |
+
+- Accept Member is a roster change: it needs the current protected session
+  and admission like Stop Trust. It returns `missing` for a group this board
+  does not hold, `refused` on the admin board, for the admin, this board
+  itself, an unknown or ambiguous member, or a member added before this
+  board.
+- Group Pairs states: 1 connected, 2 needs your OK, 3 waiting (for their tap
+  or their board), 4 connecting, 5 failed (records refused or a storage
+  failure; tried again). It lists every other member in roster order; a pair
+  with or as the admin is connected when its QR pair link exists.
+- Ordinary builds answer Group Pairs `unavailable`.
+
+**App.** After each roster read the app asks Group Pairs for every group of
+three or more members and shows each member's state on the Group tab, with an
+Accept button for a member that needs this person's OK. A text's delivery
+line says how many members are "not connected yet"; it drops to none once the
+pairs exist.
+
+**Host tests** (`group_introduced_pairs_tests`, real libsodium, real roster
+owner, pair index, records, handshake state, Packet-v1 engine and messenger,
+three to four boards): the tap before any answer; the full handshake with
+matching keys per direction; fan-out from each member to everyone; a board
+not on the signed roster and a tampered start get no answer; rekey after one
+or both boards restart (epoch 2, then 3, new keys, no tap); a lost confirm and
+lost tags, including giving up after 60 seconds; removal ending the pair; a
+later member needing each older member's own tap while the existing pair
+stays; no handshake while the identity is held elsewhere.
+
+**Choices made here, for the owner** (the design left them open):
+
+1. Handshake key agreement: plain X25519 over the two signed ephemerals with
+   HKDF-SHA256 over the binding transcript (a signed Diffie-Hellman), rather
+   than a Noise pattern; the signed binding already authenticates both
+   ephemerals and both identities.
+2. The responder commits on the verified confirm; the initiator commits on
+   the activation tag (key confirmation). Texts flow only after commit.
+3. The board identity's signing check now admits introduced-pair inputs next
+   to QR join frames (both exact, domain-separated inputs).
+4. Introduced pair lanes are kept in the records' durable lanes even though
+   their keys are not kept; a restart retires them with the keys.
+5. The storage model counts QR and introduced records for every pair slot
+   (worst case of both kinds, though a pair is only one of them).
+6. Group Pairs is asked only for groups of three or more members.
+7. The newer member's tap is not needed: it accepted the group by joining in
+   person with the admin; only the older member taps (design step 3).
 
 ## Implementation order
 

@@ -86,6 +86,9 @@ public:
     [[nodiscard]] DurableRosterError hydrate_group(GroupState& live);
     [[nodiscard]] DurableRosterResult offer(const std::uint8_t* bytes, std::size_t size);
     [[nodiscard]] DurableRosterError accept_member(const PublicKey& peer);
+    // I-159: true when the stored record holds this board's tap accepting
+    // `peer` (read-only; false when the record changed or is unreadable).
+    [[nodiscard]] bool accepted(const PublicKey& peer);
     [[nodiscard]] DurableRosterError keep_current();
     [[nodiscard]] DurableRosterError stop_trusting();
     // The held signed roster while active, or the "group ended" roster while

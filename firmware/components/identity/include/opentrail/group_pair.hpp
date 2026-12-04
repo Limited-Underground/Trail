@@ -211,6 +211,12 @@ struct PairStatus {
 
 // Per-pair record, own start, pending answers and binding stage. Internal to GroupState.
 class PairRecord {
+public:
+    // Public only so a record is built in place in its optional slot (I-159:
+    // a temporary of this size cost 3 KB of the board's main-task stack).
+    // Everything else stays GroupState's.
+    PairRecord() = default;
+
 private:
     friend class GroupState;
     struct Live {
@@ -224,7 +230,6 @@ private:
         PairReply reply{};
         std::uint64_t time{0}, deadline{0};
     };
-    PairRecord() = default;
 
     PairOutcome live(const RosterState& roster, Live& out) const;
     bool acceptable(std::uint32_t epoch) const;
@@ -379,5 +384,10 @@ inline constexpr std::size_t kStartBytes =
     kStartDomain.size() + kCommonBytes + kEphemeralBytes + kChallengeBytes + kBootTokenBytes;
 inline constexpr std::size_t kBindingBytes = kBindingDomain.size() + kCommonBytes +
                                              2 * (kEphemeralBytes + kChallengeBytes + kBootTokenBytes);
+
+// I-159: true only for the exact signing input of an introduced-pair start or
+// binding (its domain and its exact size). The board identity signs nothing
+// else for introduced pairs.
+[[nodiscard]] bool pair_signing_input(const std::uint8_t* bytes, std::size_t size);
 
 }  // namespace opentrail::identity::roster

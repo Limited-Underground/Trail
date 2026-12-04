@@ -375,6 +375,8 @@ std::size_t group_command_size(GroupConfigurationOperation operation, std::uint1
     case GroupConfigurationOperation::read_group_messages:
     case GroupConfigurationOperation::group_delivery:
     case GroupConfigurationOperation::read_group_locations:
+    case GroupConfigurationOperation::accept_member:
+    case GroupConfigurationOperation::group_pairs:
         return 0;  // Sized by the invite and join progress codecs below.
     }
     return 0;
@@ -731,13 +733,32 @@ constexpr std::size_t kMessageResultFixed = kGroupHeaderBytes + 4 + 4 + 8 + kCon
 constexpr std::size_t kLocationsCommandBytes = kGroupHeaderBytes + 8 + 1;
 constexpr std::size_t kLocationResultBytes = kGroupHeaderBytes + 8 + 2 + kConfigurationSenderAliasBytes + 1 + 12;
 constexpr std::uint8_t kMaximumLocationPeers = 5;
+// I-159 Accept Member: group (8), member tag (8); the result echoes both.
+// Group Pairs: group (8); result: group (8), count (1), count x (member tag,
+// state). Counts 0 to 5 (the other members of a group of at most six).
+constexpr std::size_t kAcceptCommandBytes = kGroupHeaderBytes + 8 + kConfigurationSenderAliasBytes;
+constexpr std::size_t kAcceptResultBytes = kAcceptCommandBytes;
+constexpr std::size_t kPairsCommandBytes = kGroupHeaderBytes + 8;
+constexpr std::size_t kPairsResultFixed = kGroupHeaderBytes + 8 + 1;
+constexpr std::size_t kPairsEntryBytes = kConfigurationSenderAliasBytes + 1;
+static_assert(kPairsResultFixed + kConfigurationGroupPairEntries * kPairsEntryBytes <= kConfigurationPayloadBytes);
 constexpr std::int32_t kMaximumLatitudeE4 = 900000, kMaximumLongitudeE4 = 1800000;
 static_assert(kTextCommandFixed + kConfigurationGroupTextBytes <= kConfigurationPayloadBytes);
 static_assert(kMessageResultFixed + kConfigurationGroupTextBytes <= kConfigurationPayloadBytes);
 
 bool message_operation(std::uint8_t operation) {
     return operation >= static_cast<std::uint8_t>(GroupConfigurationOperation::send_group_text) &&
-        operation <= static_cast<std::uint8_t>(GroupConfigurationOperation::read_group_locations);
+        operation <= static_cast<std::uint8_t>(GroupConfigurationOperation::group_pairs);
+}
+
+bool pair_operation(GroupConfigurationOperation operation) {
+    return operation == GroupConfigurationOperation::accept_member ||
+        operation == GroupConfigurationOperation::group_pairs;
+}
+
+template <std::size_t Size>
+bool any_set(const std::array<std::uint8_t, Size>& bytes) {
+    return std::any_of(bytes.begin(), bytes.end(), [](std::uint8_t b) { return b != 0; });
 }
 
 bool message_command_clean(const GroupConfigurationCommand& c) {
@@ -757,14 +778,21 @@ bool message_text_valid(const GroupConfigurationTextCommand& t, GroupConfigurati
     switch (operation) {
     case GroupConfigurationOperation::send_group_text:
         return t.group_id != 0 && t.number == 0 && t.after == 0 && t.size >= 1 &&
-            t.size <= kConfigurationGroupTextBytes && zero_from(t.bytes, t.size);
+            t.size <= kConfigurationGroupTextBytes && zero_from(t.bytes, t.size) && !any_set(t.member);
     case GroupConfigurationOperation::read_group_messages:
-        return t.group_id == 0 && t.number == 0 && t.size == 0 && zero_from(t.bytes, 0);
+        return t.group_id == 0 && t.number == 0 && t.size == 0 && zero_from(t.bytes, 0) && !any_set(t.member);
     case GroupConfigurationOperation::group_delivery:
-        return t.group_id != 0 && t.number != 0 && t.after == 0 && t.size == 0 && zero_from(t.bytes, 0);
+        return t.group_id != 0 && t.number != 0 && t.after == 0 && t.size == 0 && zero_from(t.bytes, 0) &&
+            !any_set(t.member);
     case GroupConfigurationOperation::read_group_locations:
         return t.group_id != 0 && t.number == 0 && t.after < kMaximumLocationPeers && t.size == 0 &&
-            zero_from(t.bytes, 0);
+            zero_from(t.bytes, 0) && !any_set(t.member);
+    case GroupConfigurationOperation::accept_member:
+        return t.group_id != 0 && t.number == 0 && t.after == 0 && t.size == 0 && zero_from(t.bytes, 0) &&
+            any_set(t.member);
+    case GroupConfigurationOperation::group_pairs:
+        return t.group_id != 0 && t.number == 0 && t.after == 0 && t.size == 0 && zero_from(t.bytes, 0) &&
+            !any_set(t.member);
     default:
         return false;
     }
@@ -791,6 +819,15 @@ ConfigurationEncodeResult encode_message_command(const GroupConfigurationCommand
         write(b.data() + kGroupHeaderBytes, c.text.group_id);
         b[kGroupHeaderBytes + 8] = static_cast<std::uint8_t>(c.text.after);
         size = kLocationsCommandBytes;
+        break;
+    case GroupConfigurationOperation::accept_member:
+        write(b.data() + kGroupHeaderBytes, c.text.group_id);
+        std::copy(c.text.member.begin(), c.text.member.end(), b.data() + kGroupHeaderBytes + 8);
+        size = kAcceptCommandBytes;
+        break;
+    case GroupConfigurationOperation::group_pairs:
+        write(b.data() + kGroupHeaderBytes, c.text.group_id);
+        size = kPairsCommandBytes;
         break;
     default:
         write(b.data() + kGroupHeaderBytes, c.text.group_id);
@@ -822,6 +859,15 @@ ConfigurationDecodeResult<GroupConfigurationCommand> decode_message_command(cons
         if (size != kLocationsCommandBytes) return {ConfigurationCodecError::malformed, {}};
         t.group_id = read<std::uint64_t>(b + kGroupHeaderBytes);
         t.after = b[kGroupHeaderBytes + 8];
+        break;
+    case GroupConfigurationOperation::accept_member:
+        if (size != kAcceptCommandBytes) return {ConfigurationCodecError::malformed, {}};
+        t.group_id = read<std::uint64_t>(b + kGroupHeaderBytes);
+        std::copy_n(b + kGroupHeaderBytes + 8, t.member.size(), t.member.begin());
+        break;
+    case GroupConfigurationOperation::group_pairs:
+        if (size != kPairsCommandBytes) return {ConfigurationCodecError::malformed, {}};
+        t.group_id = read<std::uint64_t>(b + kGroupHeaderBytes);
         break;
     default:
         if (size != kDeliveryCommandBytes) return {ConfigurationCodecError::malformed, {}};
@@ -858,6 +904,23 @@ bool location_valid(const GroupConfigurationLocation& l) {
         l.longitude_e4 >= -kMaximumLongitudeE4 && l.longitude_e4 <= kMaximumLongitudeE4;
 }
 
+bool pairs_valid(const GroupConfigurationPairs& p, GroupConfigurationOperation operation) {
+    if (p.group_id == 0) return false;
+    if (operation == GroupConfigurationOperation::accept_member) {
+        if (p.count != 1 || !any_set(p.entries[0].member) || p.entries[0].state != GroupPairState::none) return false;
+        return std::all_of(p.entries.begin() + 1, p.entries.end(),
+                           [](const GroupConfigurationPairs::Entry& e) { return e == GroupConfigurationPairs::Entry{}; });
+    }
+    if (p.count > kConfigurationGroupPairEntries) return false;
+    for (std::size_t i = 0; i < p.entries.size(); ++i) {
+        const auto& e = p.entries[i];
+        if (i < p.count ? (!any_set(e.member) || e.state > GroupPairState::failed)
+                        : !(e == GroupConfigurationPairs::Entry{}))
+            return false;
+    }
+    return true;
+}
+
 bool message_valid(const GroupConfigurationMessage& m) {
     return m.serial != 0 && m.group_id != 0 && m.number != 0 && m.size >= 1 &&
         m.size <= kConfigurationGroupTextBytes && zero_from(m.bytes, m.size);
@@ -871,12 +934,31 @@ ConfigurationEncodeResult encode_message_result(const GroupConfigurationResult& 
         static_cast<std::uint8_t>(r.operation), static_cast<std::uint8_t>(r.status)};
     if (r.status != GroupConfigurationStatus::ok) {
         if (!(r.delivery == GroupConfigurationDelivery{}) || !(r.message == GroupConfigurationMessage{}) ||
-            !(r.location == GroupConfigurationLocation{}))
+            !(r.location == GroupConfigurationLocation{}) || !(r.pairs == GroupConfigurationPairs{}))
             return {ConfigurationCodecError::malformed, 0};
         return emit(b.data(), kGroupHeaderBytes, out, capacity);
     }
     std::size_t size = 0;
     auto* p = b.data() + kGroupHeaderBytes;
+    if (pair_operation(r.operation)) {
+        const auto& q = r.pairs;
+        if (!(r.delivery == GroupConfigurationDelivery{}) || !(r.message == GroupConfigurationMessage{}) ||
+            !(r.location == GroupConfigurationLocation{}) || !pairs_valid(q, r.operation))
+            return {ConfigurationCodecError::malformed, 0};
+        write(p, q.group_id);
+        if (r.operation == GroupConfigurationOperation::accept_member) {
+            std::copy(q.entries[0].member.begin(), q.entries[0].member.end(), p + 8);
+            return emit(b.data(), kAcceptResultBytes, out, capacity);
+        }
+        p[8] = q.count;
+        for (std::size_t i = 0; i < q.count; ++i) {
+            auto* e = p + 9 + i * kPairsEntryBytes;
+            std::copy(q.entries[i].member.begin(), q.entries[i].member.end(), e);
+            e[kConfigurationSenderAliasBytes] = static_cast<std::uint8_t>(q.entries[i].state);
+        }
+        return emit(b.data(), kPairsResultFixed + q.count * kPairsEntryBytes, out, capacity);
+    }
+    if (!(r.pairs == GroupConfigurationPairs{})) return {ConfigurationCodecError::malformed, 0};
     if (r.operation == GroupConfigurationOperation::read_group_locations) {
         const auto& l = r.location;
         if (!(r.delivery == GroupConfigurationDelivery{}) || !(r.message == GroupConfigurationMessage{}) ||
@@ -938,6 +1020,28 @@ ConfigurationDecodeResult<GroupConfigurationResult> decode_message_result(const 
         return {ConfigurationCodecError::none, r};
     }
     const auto* p = b + kGroupHeaderBytes;
+    if (pair_operation(r.operation)) {
+        auto& q = r.pairs;
+        if (size < kGroupHeaderBytes + 8) return {ConfigurationCodecError::malformed, {}};
+        q.group_id = read<std::uint64_t>(p);
+        if (r.operation == GroupConfigurationOperation::accept_member) {
+            if (size != kAcceptResultBytes) return {ConfigurationCodecError::malformed, {}};
+            q.count = 1;
+            std::copy_n(p + 8, kConfigurationSenderAliasBytes, q.entries[0].member.begin());
+        } else {
+            if (size < kPairsResultFixed) return {ConfigurationCodecError::malformed, {}};
+            q.count = p[8];
+            if (q.count > kConfigurationGroupPairEntries || size != kPairsResultFixed + q.count * kPairsEntryBytes)
+                return {ConfigurationCodecError::malformed, {}};
+            for (std::size_t i = 0; i < q.count; ++i) {
+                const auto* e = p + 9 + i * kPairsEntryBytes;
+                std::copy_n(e, kConfigurationSenderAliasBytes, q.entries[i].member.begin());
+                q.entries[i].state = static_cast<GroupPairState>(e[kConfigurationSenderAliasBytes]);
+            }
+        }
+        if (!pairs_valid(q, r.operation)) return {ConfigurationCodecError::malformed, {}};
+        return {ConfigurationCodecError::none, r};
+    }
     if (r.operation == GroupConfigurationOperation::read_group_locations) {
         if (size != kLocationResultBytes) return {ConfigurationCodecError::malformed, {}};
         auto& l = r.location;
@@ -1072,7 +1176,7 @@ ConfigurationEncodeResult encode_group_configuration_result(const GroupConfigura
     if (message_operation(static_cast<std::uint8_t>(result.operation)))
         return encode_message_result(result, out, capacity);
     if (!(result.delivery == GroupConfigurationDelivery{}) || !(result.message == GroupConfigurationMessage{}) ||
-        !(result.location == GroupConfigurationLocation{}))
+        !(result.location == GroupConfigurationLocation{}) || !(result.pairs == GroupConfigurationPairs{}))
         return {ConfigurationCodecError::malformed, 0};
     if (result.operation == GroupConfigurationOperation::join_progress) {
         const bool ok = result.status == GroupConfigurationStatus::ok;

@@ -538,7 +538,7 @@ PairRecord* GroupState::record(const PublicKey& peer, bool create) {
     if (held.members[si].role == Role::admin || held.members[pi].role == Role::admin) return nullptr;
     for (std::optional<PairRecord>& r : pairs_) {
         if (r) continue;
-        r.emplace(PairRecord{});
+        r.emplace();  // in place: no stack temporary
         r->group_.admin = roster_.fingerprints()[0];
         r->group_.group_id = held.group_id;
         r->self_key_ = roster_.own_;
@@ -757,6 +757,15 @@ PairOutcome GroupState::stage_confirm(const PublicKey& peer, const PairConfirm& 
     const auto result = pair->on_confirm(roster_, confirm, now, crypto, issue_binding_id(), proof);
     if (result != PairOutcome::ok) end_durable_step(true);
     return result;
+}
+
+bool pair_signing_input(const std::uint8_t* bytes, std::size_t size) {
+    if (bytes == nullptr) return false;
+    const auto starts = [&](std::string_view domain) {
+        return std::equal(domain.begin(), domain.end(), bytes,
+                          [](char c, std::uint8_t b) { return static_cast<std::uint8_t>(c) == b; });
+    };
+    return (size == kStartBytes && starts(kStartDomain)) || (size == kBindingBytes && starts(kBindingDomain));
 }
 
 }  // namespace opentrail::identity::roster

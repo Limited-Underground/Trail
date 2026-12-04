@@ -266,8 +266,10 @@ public:
     // qr_pair_keys: the keys of QR-joined group pairs (D-179).
     // F8 member messages: qr_lanes, the counter and replay lanes of those
     // pairs; numbers, each group's sender numbers; receive, each sender's
-    // receive history.
-    enum class Store { roster, catalog, join, qr_receipts, qr_pair_keys, qr_lanes, numbers, receive };
+    // receive history. I-159: pair_records and pair_lanes, the introduced
+    // pairs' records and lanes (GroupPairRecords).
+    enum class Store { roster, catalog, join, qr_receipts, qr_pair_keys, qr_lanes, numbers, receive, pair_records,
+                       pair_lanes };
 
     explicit GroupNvsStorage(Store store) : store_(store) {}
     ~GroupNvsStorage() override;

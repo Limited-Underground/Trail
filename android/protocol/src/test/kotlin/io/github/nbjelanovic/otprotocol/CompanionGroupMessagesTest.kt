@@ -123,5 +123,42 @@ class CompanionGroupMessagesTest {
         assertNull(none.location)
     }
 
+    /** I-159 Accept Member and Group Pairs: the same bytes as pair_codec_round_trips (firmware). */
+    @Test
+    fun acceptMemberAndGroupPairsMatchFirmwareLayout() {
+        val key = hex("0102030405060708" + "ff".repeat(24))
+        val accept = assertNotNull(codec.acceptMember(5uL, key))
+        assertContentEquals(hex("4f544743010e0000" + "0500000000000000" + "0102030405060708"), accept)
+        assertTrue(codec.validCommand(accept))
+        assertNull(codec.acceptMember(0uL, key))
+        assertNull(codec.acceptMember(5uL, ByteArray(8)))
+        assertNull(codec.acceptMember(5uL, ByteArray(4) { 1 }))
+        val pairs = assertNotNull(codec.groupPairs(5uL))
+        assertContentEquals(hex("4f544743010f0000" + "0500000000000000"), pairs)
+        assertTrue(codec.validCommand(pairs))
+        assertNull(codec.groupPairs(0uL))
+
+        val accepted = assertNotNull(codec.decodeResult(hex("4f544743010e0000" + "0500000000000000" + "0102030405060708")))
+        assertEquals(CompanionGroupOperation.ACCEPT_MEMBER, accepted.operation)
+        assertEquals(5uL, assertNotNull(accepted.pairs).groupId)
+        assertContentEquals(hex("0102030405060708"), accepted.pairs!!.members.single().member)
+        val refused = assertNotNull(codec.decodeResult(hex("4f544743010e0200")))
+        assertEquals(CompanionGroupStatus.REFUSED, refused.status)
+
+        val listed = hex("4f544743010f0000" + "0500000000000000" + "02" + "0102030405060708" + "01" +
+            "1112131415161718" + "02")
+        val result = assertNotNull(codec.decodeResult(listed))
+        val members = assertNotNull(result.pairs).members
+        assertEquals(listOf(CompanionGroupPairState.CONNECTED, CompanionGroupPairState.NEEDS_YOUR_OK), members.map { it.state })
+        assertContentEquals(hex("1112131415161718"), members[1].member)
+        assertFalse(members[1].toString().contains("11"))
+        // A state above 5, a count that doesn't match the size, or more than five members are refused.
+        assertNull(codec.decodeResult(listed.copyOf().also { it[25] = 6 }))
+        assertNull(codec.decodeResult(listed.copyOf(listed.size - 1)))
+        assertNull(codec.decodeResult(listed.copyOf().also { it[16] = 6 }))
+        val empty = assertNotNull(codec.decodeResult(hex("4f544743010f0000" + "0500000000000000" + "00")))
+        assertTrue(assertNotNull(empty.pairs).members.isEmpty())
+    }
+
     private fun hex(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 }

@@ -13,6 +13,7 @@
 #include "opentrail/durable_group_roster.hpp"
 #include "opentrail/group_join_claims.hpp"
 #include "opentrail/group_message_numbers.hpp"
+#include "opentrail/group_pair_records.hpp"
 #include "opentrail/group_qr_pair_lanes.hpp"
 #include "opentrail/group_receive_state.hpp"
 #include "opentrail/group_qr_pair_keys.hpp"
@@ -22,7 +23,9 @@ namespace opentrail::target::heltec_v4_bench {
 namespace {
 constexpr std::size_t kPairingScope = 0, kRosterScope = 1, kCatalogScope = 2, kJoinScope = 3;
 constexpr std::size_t kQrReceiptScope = 4, kQrPairKeyScope = 5, kDirectScope = 6;
-constexpr std::size_t kQrLaneScope = 7, kNumberScope = 8, kReceiveScope = 9, kScopeCount = 10;
+constexpr std::size_t kQrLaneScope = 7, kNumberScope = 8, kReceiveScope = 9;
+// I-159: introduced pair records and their lanes.
+constexpr std::size_t kPairRecordScope = 10, kPairLaneScope = 11, kScopeCount = 12;
 constexpr auto& kPartition = PairingNvsStorage::kPartition;
 using Catalog = persistence::GroupPairIndex;
 using Roster = identity::roster::DurableGroupRoster;
@@ -32,6 +35,7 @@ using QrPairKeys = persistence::GroupQrPairKeys;
 using QrLanes = persistence::GroupQrPairLanes;
 using Numbers = delivery::GroupMessageNumbers;
 using Receive = delivery::GroupReceiveState;
+using PairRecords = persistence::GroupPairRecords;
 
 namespace budget = board_storage_budget;
 static_assert(Catalog::kMaximumGroups <= 10);
@@ -43,6 +47,7 @@ static_assert(QrPairKeys::kRecordBytes <= Catalog::kMaximumSerializedBytes);
 static_assert(QrLanes::kRecordBytes <= Catalog::kMaximumSerializedBytes);
 static_assert(Numbers::kRecordBytes <= Catalog::kMaximumSerializedBytes);
 static_assert(Receive::kStorageRecordBytes <= Catalog::kMaximumSerializedBytes);
+static_assert(PairRecords::kRecordBytes <= Catalog::kMaximumSerializedBytes);
 static_assert(static_cast<unsigned>(PairingNvsStorage::Domain::outbound_counter_state) ==
               pairing_key::kPacketLaneDomain);
 
@@ -71,6 +76,9 @@ constexpr std::array<Scope, kScopeCount> kScopes{{
     {QrLanes::kNamespace, QrLanes::kRecordBytes, budget::kQrLaneEntries},
     {"ot_group_num", Numbers::kRecordBytes, budget::kGroupNumberEntries - 1},
     {"ot_group_rx", Receive::kStorageRecordBytes, budget::kGroupReceiveEntries - 1},
+    // I-159 introduced pairs, the group pair reserve.
+    {persistence::kGroupPairRecordsNamespace, PairRecords::kRecordBytes, budget::kIntroducedRecordEntries},
+    {persistence::kGroupPairLanesNamespace, PairRecords::kLaneRecordBytes, budget::kIntroducedLaneEntries},
 }};
 
 // A roster record written by an image before I-158 (OTR1) is smaller. It is
@@ -92,13 +100,16 @@ DirectNvsStorage* g_direct_owner = nullptr;
 std::array<bool, kScopeCount> g_namespaces{};
 // Roster keys g0 to g3, then the catalog, the join claims, the QR receipts,
 // the pair key records qk0 to qk3, the QR pair lanes q<g><p><lane>, the
-// sender numbers g0 to g3 and the receive histories r00 to r19.
+// sender numbers g0 to g3, the receive histories r00 to r19, and (I-159)
+// the introduced pair records p00 to p19 and their lanes p00l0 to p19l3.
 constexpr std::size_t kQrLaneKeys = QrPairKeys::kGroups * QrPairKeys::kPeers * QrLanes::kLanes;
 constexpr std::size_t kLaneKeyBase = Catalog::kMaximumGroups + 3 + QrPairKeys::kGroups;
 constexpr std::size_t kNumberKeyBase = kLaneKeyBase + kQrLaneKeys;
 constexpr std::size_t kReceiveKeyBase = kNumberKeyBase + Numbers::kRecords;
-constexpr std::size_t kGroupKeys = kReceiveKeyBase + Receive::kRetainedSenders;
-static_assert(kQrLaneKeys == 80 && kGroupKeys == 115);
+constexpr std::size_t kPairRecordKeyBase = kReceiveKeyBase + Receive::kRetainedSenders;
+constexpr std::size_t kPairLaneKeyBase = kPairRecordKeyBase + Catalog::kMaximumPairs;
+constexpr std::size_t kGroupKeys = kPairLaneKeyBase + Catalog::kMaximumPairs * QrLanes::kLanes;
+static_assert(kQrLaneKeys == 80 && kGroupKeys == 215);
 std::array<bool, kGroupKeys> g_group_records{};
 std::size_t g_mount_users = 0;
 bool g_reset_retired = false;
@@ -318,6 +329,19 @@ std::size_t group_record_slot(std::size_t scope, const char* key) {
         const auto n = tens * 10 + ones;
         return n < Receive::kRetainedSenders ? kReceiveKeyBase + n : kGroupKeys;
     }
+    if (scope == kPairRecordScope || scope == kPairLaneScope) {
+        // p<two digits> (GroupPairIndex slot), and l<lane> for a lane.
+        const auto length = std::strlen(key);
+        if (key[0] != 'p' || length != (scope == kPairRecordScope ? 3U : 5U)) return kGroupKeys;
+        const auto tens = static_cast<unsigned>(key[1] - '0'), ones = static_cast<unsigned>(key[2] - '0');
+        if (tens > 9 || ones > 9) return kGroupKeys;
+        const auto pair = tens * 10 + ones;
+        if (pair >= Catalog::kMaximumPairs) return kGroupKeys;
+        if (scope == kPairRecordScope) return kPairRecordKeyBase + pair;
+        const auto lane = static_cast<unsigned>(key[4] - '0');
+        if (key[3] != 'l' || lane >= QrLanes::kLanes) return kGroupKeys;
+        return kPairLaneKeyBase + pair * QrLanes::kLanes + lane;
+    }
     if (scope == kRosterScope && key[0] == 'g' && key[1] >= '0' &&
         key[1] < '0' + static_cast<int>(Catalog::kMaximumGroups) && key[2] == '\0')
         return static_cast<std::size_t>(key[1] - '0');
@@ -465,6 +489,8 @@ std::size_t group_scope(GroupNvsStorage::Store store) {
     case GroupNvsStorage::Store::qr_lanes: return kQrLaneScope;
     case GroupNvsStorage::Store::numbers: return kNumberScope;
     case GroupNvsStorage::Store::receive: return kReceiveScope;
+    case GroupNvsStorage::Store::pair_records: return kPairRecordScope;
+    case GroupNvsStorage::Store::pair_lanes: return kPairLaneScope;
     }
     return kScopeCount;
 }

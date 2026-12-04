@@ -4,6 +4,36 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-04
 
+### OT-0383 Introduced pairs between group members (I-159)
+
+Part of #99 (V1 requirement 4; F8, A5; Portfolio I-159; D-057 to D-060, D-072 to D-074).
+Desk work only; no board was touched.
+
+- Board: `GroupIntroducedPairs` (Link Test only, D-170 b) runs the host-tested `GroupState`
+  handshake and `GroupPairRecords` over the radio. The newer member starts; the older member's
+  board answers only after its person accepted the newer member (OTGC 14, kept in the roster
+  record). Four frames (`OTGP` start 219 B, reply 178 B, confirm 98 B, activation tag 50 B);
+  keys from X25519 over the two signed ephemerals and HKDF-SHA256 over the binding transcript,
+  in memory only. Responder commits on the verified confirm, initiator on the tag. After every
+  restart the pair rekeys at the next epoch with no tap (D-059).
+- Committed pairs are links of the member messenger (pair positions 20 to 35), so group texts
+  and positions reach every member; the `no pair` count drops as pairs form. OTGC 15 reports
+  each member's pair state; the app shows it on the Group tab with an Accept button, and the
+  chat line reads "n members not connected yet".
+- Board identity signs introduced-pair starts and bindings only as their exact inputs
+  (`roster::pair_signing_input`), through the existing identity owners.
+- Storage: the introduced records take the group pair reserve they were planned for, in
+  `ot_group_ipr` and `ot_group_ipl`; the QR keys and lanes are now counted on their own:
+  modeled total 13,774 of 16,128 (was 12,788).
+- Stack (L-07): `GroupState::record()` built a 3,088-byte temporary on the stack; it now
+  builds in place. The board logs `introduced ... app_stack minimum_free_bytes` after each
+  handshake step and group load. Frame sizes and image sizes: Portfolio `devices/HELTEC-V4.md`.
+- Tests: `group_introduced_pairs_tests` (8 groups, real libsodium, three and four boards),
+  `companion_group_owner_tests` 29 cases, `board_storage_budget_tests`,
+  `group_pair_records_tests`, Android protocol and app unit tests.
+- Choices left open by the design are listed in `docs/security/GROUP_PAIRWISE_V1.md`
+  ("Introduced pairs on the board (I-159)").
+
 ### OT-0382 Android CI: Gradle cache and retries for Maven Central rate limits (I-224)
 
 Closes #381 (Portfolio I-224; earlier I-094).
