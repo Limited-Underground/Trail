@@ -246,6 +246,8 @@ After a board restart the app now [reads the new boot's group texts without reop
 (I-210, host-tested). Bench step M7b rechecks it.
 Group members' positions now [go over the radio and show in Where people are](PROGRESS_LOG.md#ot-0366-group-positions-go-over-the-radio-and-reach-where-people-are-i-212)
 (I-212, host-tested, Link Test). Bench step G17 rechecks it.
+Opening a conversation now [clears its notifications](PROGRESS_LOG.md#ot-0377-opening-a-conversation-clears-its-notifications-i-221)
+(I-221, host-tested). Bench steps C1-C6 recheck it.
 
 ## V1 tester build guards
 

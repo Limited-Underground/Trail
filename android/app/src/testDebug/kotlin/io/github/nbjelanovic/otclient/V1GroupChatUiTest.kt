@@ -15,6 +15,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import android.Manifest
+import android.app.NotificationManager
 import io.github.nbjelanovic.otprotocol.CompanionGroupDelivery
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -25,6 +27,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** Task 5 (F8 member messages): the group conversation in Messages, and Open group chat on the Group tab. */
@@ -150,6 +153,33 @@ class V1GroupChatUiTest {
         ui.onNodeWithContentDescription(V1_UNREAD_MESSAGES_DESCRIPTION, useUnmergedTree = true).assertDoesNotExist()
     }
 
+    /** I-221: opening the chat from the Need assistance strip clears its notification, not other chats'. */
+    @Test fun openingAGroupFromTheStripClearsItsNotificationsOnly() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val notifications = AndroidV1MessageNotifications(app)
+        val other = V1GroupChatMessage(8, OTHER_GROUP, true, MEMBER, "Late 8", earlier, 5u)
+        notifications.showGroup(help, groups, names)
+        notifications.showGroup(V1GroupChatMessage(4, GROUP, true, MEMBER, "Need assistance", earlier, 6u), groups, names)
+        notifications.showGroup(other, groups, names)
+        assertEquals(3, manager.activeNotifications.size)
+        val controller = P1UiController(p1BluetoothState(BleRuntimeState.Ready(p1Session())).copy(
+            groupRoster = groups, groupChat = V1GroupChatState(available = true, messages = listOf(help))))
+        ui.setContent { CompositionLocalProvider(LocalV1GroupNames provides names) { MaterialTheme { TrailApp(controller) } } }
+        ui.mainClock.advanceTimeBy(2_000)
+        ui.waitForIdle()
+        assertEquals(3, manager.activeNotifications.size)
+        ui.onNodeWithText("Open").assertIsDisplayed().performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("Back").assertIsDisplayed()
+        ui.runOnIdle {
+            val left = manager.activeNotifications.toList()
+            assertEquals(1, left.size)
+            assertEquals(V1ConversationKey.Group(OTHER_GROUP).key,
+                V1NotificationConversation.of(left.single().notification))
+        }
+    }
+
     @Test fun openGroupChatFromTheGroupTab() {
         val controller = P1UiController(p1BluetoothState(BleRuntimeState.Ready(p1Session())).copy(
             groupRoster = groups, groupChat = V1GroupChatState(available = true)))
@@ -175,6 +205,7 @@ class V1GroupChatUiTest {
 
     private companion object {
         const val GROUP = 0x107uL
+        const val OTHER_GROUP = 0x208uL
         const val ADMIN = "aa00000000000000"
         const val MEMBER = "bb00000000000000"
     }

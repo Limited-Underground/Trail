@@ -138,6 +138,11 @@ internal fun V1GroupConversationScreen(
     LaunchedEffect(newest, lifecycleState) {
         if (lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && newest > 0L) V1GroupChatReadMarks.mark(entry.groupId, newest)
     }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(key, lifecycleState) {
+        // I-221: an open conversation leaves no old notification behind (strip, Messages, Group or a tap).
+        if (lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) AndroidV1MessageNotifications(context).clear(entry.key)
+    }
     val historyScroll = rememberScrollState()
     var followNewest by remember { mutableStateOf(true) }
     LaunchedEffect(historyScroll) {
