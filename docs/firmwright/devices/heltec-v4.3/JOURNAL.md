@@ -160,7 +160,7 @@ Builds, by `D:\LimitedUnderground\Build\trl-v43-fwr\Build-HeltecV43RadioOff.ps1 
 from PowerShell 7 (ESP-IDF's export refuses Git Bash / MSYS). The script sets
 a dead proxy (no network), `IDF_COMPONENT_CHECK_NEW_VERSION=0`,
 `SOURCE_DATE_EPOCH` = the commit time of `HEAD`, dot-sources
-`C:\Users\bjela\esp\esp-idf-v6.0.2\export.ps1`, and runs in
+`export.ps1` of the ESP-IDF v6.0.2 install (`%USERPROFILE%\esp\esp-idf-v6.0.2`), and runs in
 `firmware\targets\heltec_v43_radio_off`:
 
     idf.py --no-ccache -B D:\LimitedUnderground\Build\trl-v43-fwr\out\build-<label> -DSDKCONFIG=D:\LimitedUnderground\Build\trl-v43-fwr\out\build-<label>\sdkconfig -DIDF_TARGET=esp32s3 -DCCACHE_ENABLE=0 build
@@ -194,7 +194,7 @@ Toolchain:
 
 | Part | Version |
 |---|---|
-| ESP-IDF | v6.0.2 at `C:\Users\bjela\esp\esp-idf-v6.0.2` |
+| ESP-IDF | v6.0.2 at `%USERPROFILE%\esp\esp-idf-v6.0.2` |
 | Compiler | xtensa-esp-elf GCC 15.2.0 (`esp-15.2.0_20251204`) |
 | Python (ESP-IDF venv) | 3.14.6 (`idf6.0_py3.14_env`) |
 | Host compiler | MSYS2 UCRT64 g++ |
@@ -204,15 +204,15 @@ Toolchain:
 Build of commit `5165d4ff` (`build-a` and `build-b`, empty folders,
 offline): both pass with **0 warnings**, and every output file is
 byte-identical between the two builds. Logs and receipts:
-`D:\LimitedUnderground\Build	rl-v43-fwr\outuild-a.log`, `build-a.json`,
+`D:\LimitedUnderground\Build\trl-v43-fwr\out\build-a.log`, `build-a.json`,
 `build-b.log`, `build-b.json`.
 
 | File (flash offset) | Bytes | SHA-256 (both builds) |
 |---|---|---|
 | `heltec_v43_radio_off.bin` (0x10000, app) | 182,464 | `c993f990302ceac4bc4ece9ddbe3c73c839365f15cfa6509e4312e939a9c645b` |
-| `bootloaderootloader.bin` (0x0) | 22,816 | `b67d9aed6555d283446af5ce18aeec45c232a56baebc6a5e988e02f14710fd50` |
+| `bootloader\bootloader.bin` (0x0) | 22,816 | `b67d9aed6555d283446af5ce18aeec45c232a56baebc6a5e988e02f14710fd50` |
 | `partition_table\partition-table.bin` (0x8000) | 3,072 | `f3372a1f30cbdd98d6fbcf7808c85c46dcaa249105ba9da883ef21e05efe90a4` |
-| `ota_data_initial.bin` (0x9000, not needed for a factory-app boot) | 8,192 | `7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f` |
+| `ota_data_initial.bin` (0x9000; written too, see W-003) | 8,192 | `7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f` |
 | `heltec_v43_radio_off.elf` | 4,019,608 | `3b05bf0aee48b2bfb70d55607921eeccaff46548c13f8d25e358e40c0ecd754f` |
 
 The app partition is 0x4F0000 (5,177,344 B), so the app uses 3.5 % of it.
@@ -237,6 +237,9 @@ ELF size: text 126,559 B, data 55,796 B, bss 360,037 B.
 
 The trial builds before the commit (`trial1` failed, see Dead ends; `trial3`
 passed) produced the same app and bootloader bytes as `5165d4ff`.
+
+This file set is superseded by the `8484fa51` builds in W-003 (RTC pad-hold
+release); use those for the bench.
 
 ### Dead ends
 
@@ -272,32 +275,164 @@ passed) produced the same app and bootloader bytes as `5165d4ff`.
 
 ### Next
 
-Stage-1 bench session for board C. Owner present, one device at a time, only
-board C on the USB dock (D-142, AGENTS.md "Devices"). Firmware file set: the
-`build-a` files of `5165d4ff` above (or a rebuild of the merged commit, whose
-hashes then go in that session's entry).
-
-| Step | Device | Action | Info |
-|---|---|---|---|
-| 1 | Board C (the unassembled V4.3), owner | Read and photograph the PCB print, the front-end part U8 marking, the ESP32-S3 marking and the label; put a "C" label on the case. | Must read `HTIT-WB32LAF V4.3`, U8 `KCT8103L` (or record what it says), ESP32-S3R2. Anything else: stop, no write (R-03). Keep MeshParty's V4.3 and boards A and B unplugged (R-04). |
-| 2 | Board C, PC | Antenna on the IPEX LoRa socket (precaution only: the image never starts the radio). Plug board C alone into the USB dock; note the COM port. | Native USB; plugging in may start whatever firmware is on it. |
-| 3 | Board C, PC, owner | Hold PRG, tap RST, release PRG (ROM download mode). Read the chip ID and MAC: `python -m esptool --chip esp32s3 --port COMn --before no-reset --after no-reset read-mac`, and `flash-id`. | Record MAC, flash size (expect 16 MiB) and chip revision. The MAC is board C's identity for every later step (R-04). The flash gate needs the owner's go-ahead first (D-255): run `New-GoAhead.ps1 -Device heltec-v4.3 -Session <id>`. |
-| 4 | Board C, PC | Save the whole flash twice: `python -m esptool --chip esp32s3 --port COMn --before no-reset --after no-reset read-flash 0x0 0x1000000 D:\LimitedUnderground\Backup\TRL-FW\<date>_heltec-v4.3-boardC-factory\heltec-v4.3-boardC-factory-a.bin`, then `…-b.bin`. | Each 16,777,216 B; the two must be byte-identical with equal SHA-256. If the whole chip reads as 0xFF, record "blank". A failed read stops the session (R-05, L-12). |
-| 5 | Board C | Before writing: measure Vfem (U3 output, C15/C16) to GND while still in download mode, and the USB current. | Measurements M-01 (Vfem in ROM download mode; R-02 expects about 3.3 V) and M-02 (current in download mode). |
-| 6 | Board C, PC, owner | Write the radio-off file set once, all three parts: `python -m esptool --chip esp32s3 --port COMn --before no-reset --after hard-reset write-flash 0x0 <build>\bootloader\bootloader.bin 0x8000 <build>\partition_table\partition-table.bin 0x10000 <build>\heltec_v43_radio_off.bin` with `<build>` the folder named `…heltec_v43…` so the gate assigns it to heltec-v4.3. | Same go-ahead file. Check the three SHA-256 values against W-002 Results before writing. Do not write the app alone: the bootloader carries the hold (R-11). |
-| 7 | Board C, PC | Open a log tool that keeps the port open (L-06), then power-cycle the board by unplugging and replugging. | Expect: boot line `MeshTrail Firmware: Heltec V4.3 radio-off build-only image. Radio held off.`, `build heltec_v43_radio_off v43-radio-off-dev`, `unit mac` equal to step 3, `radio hold: PA_CTX(GPIO5)=low PA_CSD(GPIO2)=low VFEM_Ctrl(GPIO7)=low LoRa_RST(GPIO12)=low`, `self-check PASS`, `display on`, then a heartbeat every 10 s with `radio_hold=held`. |
-| 8 | Board C | Check the display. | `MESHTRAIL`, `HELTEC V4.3 TEST`, `RADIO OFF`, `SELF-CHECK PASS`, `FLASH 16M PSRAM 2M`, uptime counting, `BUILD ONLY`. A dark screen with `display on` on USB points at Vext polarity (R-09). |
-| 9 | Board C | With the image running: measure Vfem and the voltage on GPIO7 (R41 side) and GPIO2 (R33 side); USB current. | M-03 Vfem running (expect 0 V), M-04 GPIO7 (expect 0 V), M-05 GPIO2 (expect 0 V), M-06 current running. A non-zero Vfem means the hold is not holding: stop and unplug. |
-| 10 | Board C, PC | Press RST once; reopen the log if the port dropped. | Same boot lines; heartbeat resumes; `stack_free_min` recorded (L-07). |
-| 11 | Board C | Leave it running for 10 minutes. | Heartbeats continuous, `radio_hold=held` every time, no restart. |
-| 12 | Owner | Decide the board's next state: keep the radio-off image (default) or restore the saved flash. | Record in the session's W-entry and the Portfolio workbook; MEASUREMENTS.md gets M-01 to M-06; PINMAP rows checked go to Verified on hardware only with W- and step numbers. |
-
-Stop conditions at any step: wrong PCB print or front-end marking, a second
-V4.3 or a V4.2 board on the dock, a failed or unequal backup, `radio hold`
-showing FAULT, Vfem not near 0 V with the image running, a boot loop.
+Stage-1 bench session for board C: the step table is in W-003, Next. It
+replaces the first version written here (review of PR #386: enter download
+mode on first power-up, write the OTA data too, restore command).
 
 After stage 1: the Bluetooth and storage board layer (build-only), then F8 M8
 needs the full MeshTrail application with the radio, which waits for the pin
 confirmation above and the D-142 RF review.
+
+### Later findings
+
+## W-003: Review fixes: RTC pad-hold release, KCT8103L mode table, bench plan corrected
+
+- date: 2026-12-04
+- stage: 3 (build), 4 (host tests)
+- author: Claude (session heltec-v43-radio-off), from the independent review of PR #386 at `b4849b32` relayed by the coordinator session
+- hardware: none (build only)
+- go-ahead: none needed (no hardware, D-234)
+- commits: 8484fa51
+- pr: #386
+- issue: #385
+- refs: I-085, D-142, R-02, R-06, R-15
+
+### Goal
+
+Fix what the review of PR #386 found before it is merged: a CI failure, text
+damaged by escape sequences, the CTX role, a way round the hold, a test gap
+and four bench-plan steps.
+
+### Done
+
+1. **RTC pad holds (code, `8484fa51`).** The hold now first releases any RTC
+   pad hold on each of its four pins (bit n of `RTC_CNTL_PAD_HOLD_REG`; on the
+   ESP32-S3 the RTC IO number of GPIO0 to 21 is the GPIO number, checked in
+   ESP-IDF's `rtc_io_periph.c`) and clears the pad's RTC mux bit (`MUX_SEL`,
+   bit 19 of `RTC_IO_TOUCH_PADn_REG`), then presets the latch and enables the
+   output. Meshtastic, which runs on the owner's other V4.3, calls
+   `rtc_gpio_hold_en` on GPIO2, 5, 7 and 12 before sleep, and a pad hold
+   survives a software reset, so a leftover hold would have frozen the pins
+   against the register writes. The fault readback now also reports an
+   engaged hold or RTC mux. The image does not latch a hold itself: a later
+   image (a restored factory or Meshtastic image) would otherwise find the
+   pads stuck low. New pre-mortem row R-15.
+2. **CTX role.** CTX was described as "transmit path". From the KCT8103L
+   table quoted in Meshtastic `variants/esp32s3/heltec_v4/variant.h` (read
+   2026-12-04; the datasheet itself was not available): CSD=0 is shutdown;
+   with CSD=1 and CPS=0, CTX=0 is receive with the LNA and CTX=1 is receive
+   bypass; transmit needs CSD=1, CTX=1 and CPS=1. Fixed in
+   `heltec_v43_board.h` and [PINMAP.md](PINMAP.md), which now holds the mode
+   table marked as vendor-derived and not verified. The hold (all low) is
+   shutdown either way.
+3. **Target test.** `heltec_v43_radio_off_target_tests.py` now requires every
+   `pin_bit_mask` and `gpio_set_level` in `app_main.cpp` to name only
+   `HV43_GPIO_VEXT_CTRL`, forbids pad-hold calls in the app, and checks the
+   register port's release and hold bits. It also had a backspace byte where
+   the `\b` of the forbidden-API regex belonged (the same escape problem as
+   item 4), so that check matched nothing; fixed.
+4. **Journal text.** W-002 had a local Windows user path (the CI
+   publication-safety scan failed on it) and two paths damaged by escape
+   sequences when the entry was written by a script (a TAB and two backspace
+   bytes). Corrected in W-002, which is not merged yet; the file has no
+   control characters left.
+5. **Bench plan** (Next, below; replaces the W-002 version): enter download
+   mode on the first power-up, so the unknown factory firmware never runs
+   (it might transmit); write `ota_data_initial.bin` at 0x9000 with the other
+   three files, so the factory app boots for certain; the exact restore
+   command next to the last step (R-06).
+6. Rebuilt `8484fa51` twice from empty folders.
+
+### Commands
+
+Same build script and checks as W-002, labels `c` and `d`:
+
+    D:\LimitedUnderground\Build\trl-v43-fwr\Build-HeltecV43RadioOff.ps1 -Label c
+    D:\LimitedUnderground\Build\trl-v43-fwr\Build-HeltecV43RadioOff.ps1 -Label d
+
+Host tests and mutations, from the worktree root:
+
+    C:\msys64\ucrt64\bin\g++.exe -std=c++17 -Wall -Wextra -Wpedantic -Werror -O2 tests\host\heltec_v43_board_tests.cpp -o <out>\heltec_v43_board_tests.exe
+    python -X utf8 -B tests\host\heltec_v43_radio_off_target_tests.py
+    python tools\firmwright\fwr.py check --base origin/main --portfolio C:\Projects\LimitedUnderground\Portfolio
+    python tools\check_repository_docs.py --base-ref origin/main
+
+### Results
+
+Build of commit `8484fa51` (`build-c` and `build-d`, empty folders,
+offline): both pass with **0 warnings**, and every output file is
+byte-identical between the two builds. Receipts:
+`D:\LimitedUnderground\Build\trl-v43-fwr\out\build-c.json` and `build-d.json`,
+logs beside them. **This is the file set for the bench.**
+
+| File (flash offset) | Bytes | SHA-256 (both builds) |
+|---|---|---|
+| `bootloader\bootloader.bin` (0x0) | 22,992 | `ca61ded0c7e0057778562e55fc0a18740d9593b7c959c465d9e4c4474cb91abc` |
+| `partition_table\partition-table.bin` (0x8000) | 3,072 | `f3372a1f30cbdd98d6fbcf7808c85c46dcaa249105ba9da883ef21e05efe90a4` |
+| `ota_data_initial.bin` (0x9000) | 8,192 | `7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f` |
+| `heltec_v43_radio_off.bin` (0x10000, app) | 182,688 | `07488dcce3728dfc5d541e4d43b47235db29ace62a255017c65d846563b863b5` |
+| `heltec_v43_radio_off.elf` | 4,021,328 | `54778251d225dc4229484d72225a7d3fbb1a7c19abb43b034471f63559f6fccb` |
+
+| Check | Result |
+|---|---|
+| Bootloader ELF has the hook | `bootloader_before_init` present (`T`); the bootloader grew by 176 B with the release code |
+| App ELF free of radio code | 0 symbols matching Wi-Fi init, BT controller, NimBLE, RadioLib, SX126x, PHY enable |
+| `heltec_v43_board_tests.exe` | PASS, including the new `test_leftover_rtc_hold_is_released` |
+| Mutation: release call removed from the hold | board test fails (8 failures); reverted |
+| `heltec_v43_radio_off_target_tests.py` | PASS |
+| Mutation: `pin_bit_mask = (1ULL << HV43_GPIO_VEXT_CTRL) \| (1ULL << 7)` in `app_main.cpp` | target test fails; reverted |
+| `Test-PublicationSafety.py --root <worktree>` | PASS (the CI failure on W-002's user path is gone) |
+| `fwr.py check --base origin/main --portfolio …` | 0 problems |
+| `check_repository_docs.py --base-ref origin/main` | passed |
+| Control characters in the records, target and tests | none |
+| Full `tools/Test-Host.ps1` locally | Not run (CI runs it) |
+
+### Dead ends
+
+None.
+
+### Decisions
+
+- decision: D-142, D-234, D-255
+- Not latching the pad hold after driving low (the review offered it as an
+  option): it would keep the pins low through software resets, but a
+  restored factory or Meshtastic image that does not release holds would
+  then find its front end stuck off. The bootloader hook already re-drives
+  the pins on every reset.
+
+### Back-references
+
+- corrects: W-002
+- risk: R-02, R-06, R-15 (see the [pre-mortem](PREMORTEM.md))
+- pin: PA_CTX, PA_CSD, VFEM_Ctrl, LoRa_RST
+
+### Next
+
+Stage-1 bench session for board C. Owner present, one device at a time, only
+board C on the USB dock (D-142, AGENTS.md "Devices"). File set: the `build-c`
+files of `8484fa51` (Results above), or a rebuild of the merged commit whose
+hashes then go in that session's entry. `<build>` below is that folder; its
+name contains `heltec_v43`, so the flash gate assigns the commands to
+`heltec-v4.3`. The esptool commands need the owner's go-ahead first (D-255):
+`New-GoAhead.ps1 -Device heltec-v4.3 -Session <id>`, run by the owner.
+
+| Step | Device | Action | Info |
+|---|---|---|---|
+| 1 | Board C (the unassembled V4.3), owner | Read and photograph the PCB print, the front-end part U8 marking, the ESP32-S3 marking and the label; put a "C" label on the case. | Must read `HTIT-WB32LAF V4.3`, U8 `KCT8103L` (or record what it says), ESP32-S3R2. Anything else: stop, no write (R-03). Keep MeshParty's V4.3 and boards A and B unplugged (R-04). |
+| 2 | Board C, PC, owner | Antenna on the IPEX LoRa socket. **Hold PRG while plugging in USB** and release it after Windows has found the device, so the board starts in ROM download mode and the unknown factory firmware never runs (it might transmit). Note the COM port. Then read the identity: `python -m esptool --chip esp32s3 --port COMn --before no-reset --after no-reset read-mac` and `… flash-id`. | Record MAC, flash size (16 MiB expected) and chip revision. The MAC is board C's identity for every later step (R-04). If the board was plugged in without PRG by mistake, unplug at once and note it. |
+| 3 | Board C, PC | Save the whole flash twice: `python -m esptool --chip esp32s3 --port COMn --before no-reset --after no-reset read-flash 0x0 0x1000000 D:\LimitedUnderground\Backup\TRL-FW\<date>_heltec-v4.3-boardC-factory\heltec-v4.3-boardC-factory-a.bin`, then the same to `…-b.bin`. | Each 16,777,216 B; the two must be byte-identical with equal SHA-256. If the whole chip reads as 0xFF, record "blank". A failed read stops the session (R-05, L-12). |
+| 4 | Board C | Still in download mode: measure Vfem (U3 output, C15/C16) to GND, and the USB current. | M-01 Vfem in ROM download mode (R-02 expects about 3.3 V), M-02 current in download mode. |
+| 5 | Board C, PC, owner | Write the radio-off file set once, all four parts: `python -m esptool --chip esp32s3 --port COMn --before no-reset --after hard-reset write-flash 0x0 <build>\bootloader\bootloader.bin 0x8000 <build>\partition_table\partition-table.bin 0x9000 <build>\ota_data_initial.bin 0x10000 <build>\heltec_v43_radio_off.bin` | Check the four SHA-256 values against Results before writing. Not the app alone: the bootloader carries the hold (R-11); the OTA data makes the factory app the one that boots. |
+| 6 | Board C, PC | Open a log tool that keeps the port open (L-06), then power-cycle the board by unplugging and replugging (without PRG). | Expect: boot line `MeshTrail Firmware: Heltec V4.3 radio-off build-only image. Radio held off.`, `build heltec_v43_radio_off v43-radio-off-dev`, `unit mac` equal to step 2, `radio hold: PA_CTX(GPIO5)=low PA_CSD(GPIO2)=low VFEM_Ctrl(GPIO7)=low LoRa_RST(GPIO12)=low`, `self-check PASS`, `display on`, then a heartbeat every 10 s with `radio_hold=held`. |
+| 7 | Board C | Check the display. | `MESHTRAIL`, `HELTEC V4.3 TEST`, `RADIO OFF`, `SELF-CHECK PASS`, `FLASH 16M PSRAM 2M`, uptime counting, `BUILD ONLY`. A dark screen with `display on` on USB points at Vext polarity (R-09). |
+| 8 | Board C | With the image running: measure Vfem and the voltage at GPIO7 (R41 side) and GPIO2 (R33 side); USB current. | M-03 Vfem running (expect 0 V), M-04 GPIO7 (expect 0 V), M-05 GPIO2 (expect 0 V), M-06 current running. A non-zero Vfem means the hold is not holding: stop and unplug. |
+| 9 | Board C, PC | Press RST once; reopen the log if the port dropped. | Same boot lines; heartbeat resumes; `stack_free_min` recorded (L-07). |
+| 10 | Board C | Leave it running for 10 minutes. | Heartbeats continuous, `radio_hold=held` every time, no restart. |
+| 11 | Owner | Decide the board's next state: keep the radio-off image (default) or restore the saved flash. | To restore: enter download mode as in step 2, then `python -m esptool --chip esp32s3 --port COMn --before no-reset --after no-reset write-flash 0x0 D:\LimitedUnderground\Backup\TRL-FW\<date>_heltec-v4.3-boardC-factory\heltec-v4.3-boardC-factory-a.bin` (the whole 16 MiB, image and storage from the same moment, R-06), then `read-flash 0x0 0x1000000 <…-restored.bin>` and compare its SHA-256 with copy a. Record the result in the session's W-entry and the Portfolio workbook; MEASUREMENTS.md gets M-01 to M-06; PINMAP rows checked go to Verified on hardware only with W- and step numbers. |
+
+Stop conditions at any step: wrong PCB print or front-end marking, a second
+V4.3 or a V4.2 board on the dock, the factory firmware started (no PRG), a
+failed or unequal backup, `radio hold` showing FAULT, Vfem not near 0 V with
+the image running, a boot loop.
 
 ### Later findings

@@ -21,9 +21,12 @@ of down), so the V4.2 image must not run on it.
 - First device port recorded with Firmwright from the first line: journal, pre-mortem and pin
   map in `docs/firmwright/devices/heltec-v4.3/`; the device is registered in the hook config
   ahead of `heltec-v4`.
-- Host tests `heltec_v43_board_tests.cpp` and `heltec_v43_radio_off_target_tests.py`. Two
-  offline builds of `5165d4ff` (ESP-IDF 6.0.2): app 182,464 B, 0 warnings; hashes in the
-  journal. No hardware; the stage-1 bench plan for board C is in the journal.
+- Host tests `heltec_v43_board_tests.cpp` and `heltec_v43_radio_off_target_tests.py`. Review
+  fixes (W-003): the hold first releases any RTC pad hold left by earlier firmware (Meshtastic
+  holds GPIO2, 5, 7 and 12 before sleep); CTX described as receive LNA/bypass (KCT8103L table,
+  not verified); bench plan enters download mode on first power-up and writes the OTA data.
+  Two offline builds of `8484fa51` (ESP-IDF 6.0.2): app 182,688 B, 0 warnings, identical;
+  hashes in the journal. No hardware; the stage-1 bench plan for board C is in the journal W-003.
 
 ### OT-0382 Android CI: Gradle cache and retries for Maven Central rate limits (I-224)
 

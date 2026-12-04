@@ -28,7 +28,7 @@ scope.
 | What | V4.2 (GC1109) | V4.3 (KCT8103L) | Consequence |
 |---|---|---|---|
 | Front end part | GC1109 | KCT8103L | Different gains and control table (Codex desk report, I-085). |
-| CTX (transmit path) | SX1262 DIO2 | **GPIO5** (`PA_CTX`), 10 kΩ pull-down R40 | The V4.2 image never drives GPIO5: on V4.3 its transmit would keep the PA path off while DIO2 toggles the wrong input. |
+| CTX | SX1262 DIO2 | **GPIO5** (`PA_CTX`), 10 kΩ pull-down R40. With CPS=0: 0 = receive LNA, 1 = receive bypass; transmit needs CTX=1 with CPS=1 (table below) | The V4.2 image never drives GPIO5, so on V4.3 CTX stays low: its transmit would never reach the KCT8103L transmit mode while DIO2 drives CPS. |
 | CPS | **GPIO46** (`PA_CPS`), 10 kΩ pull-down R44 | SX1262 DIO2 (`PA_CPS`), no resistor | GPIO46 only reaches header JP5 on V4.3 and is a boot strap pin, so the V4.3 image never drives it. |
 | CSD default | 10 kΩ pull-**down** (R4): front end off when GPIO2 floats | 10 kΩ pull-**up to Vfem** (R33): front end on (LNA receive) whenever the rail is up and GPIO2 floats | On V4.3 the front end is not off by default; the image must drive CSD low. |
 | VFEM enable (GPIO7) | TLV75733P EN, 5.1 MΩ pull-up R41 | Same | On both, the rail is on unless GPIO7 is driven low (or a pad pull-down wins; to measure, R-02). |
@@ -39,9 +39,28 @@ scope.
 
 Every other ESP32-S3 pin below has the same net on both drawings.
 
+## KCT8103L modes
+
+From a vendor-derived source, **not verified**: the KCT8103L datasheet table
+as quoted in Meshtastic `variants/esp32s3/heltec_v4/variant.h` (read
+2026-12-04, W-003). The KCT8103L datasheet itself was not available. CPS is
+driven by SX1262 DIO2, so it is low whenever the SX1262 is held in reset.
+
+| CSD (GPIO2) | CTX (GPIO5) | CPS (DIO2) | Mode |
+|---|---|---|---|
+| 0 | any | any | Shutdown |
+| 1 | 0 | 0 | Receive, LNA on |
+| 1 | 1 | 0 | Receive, LNA bypassed |
+| 1 | 1 | 1 | Transmit |
+
+The radio-off hold drives CSD, CTX, the Vfem enable and the SX1262 reset all
+low: shutdown with the supply off, whatever the rest of the table says. With
+nothing driven (power-on, ROM download mode) the resistors give CSD=1 (R33 to
+Vfem), CTX=0 (R40) and CPS=0 (SX1262 idle): receive with the LNA on.
+
 | Net | ESP32-S3 GPIO | Function | Status | Date | Evidence | Notes |
 |---|---|---|---|---|---|---|
-| PA_CTX | 5 | KCT8103L CTX, high = transmit path | From schematic | 2026-12-04 | Schematic V4.3; W-002 | **New on V4.3.** Pull-down R40 10 kΩ. Hold step 1, driven low from the bootloader. |
+| PA_CTX | 5 | KCT8103L CTX: with CPS=0, 0 = receive LNA, 1 = receive bypass; one of the three highs transmit needs (mode table above) | From schematic | 2026-12-04 | Schematic V4.3; W-002, W-003 | **New on V4.3.** Pull-down R40 10 kΩ. Hold step 1, driven low from the bootloader. |
 | PA_CSD | 2 | KCT8103L CSD, high = front end enabled | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Same GPIO as V4.2, **pull-up to Vfem (R33)** instead of V4.2's pull-down. Hold step 2, driven low. |
 | VFEM_Ctrl | 7 | Enable of U3 TLV75733P, the front-end supply Vfem | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Same as V4.2. Pull-up R41 5.1 MΩ to 3V3: rail on when not driven. Hold step 3, driven low. To measure: Vfem with the image running and in ROM download mode (M- row at stage 1). |
 | PA_CPS | none (SX1262 DIO2) | KCT8103L CPS | From schematic | 2026-12-04 | Schematic V4.3; W-002 | **Moved from GPIO46 (V4.2).** Inactive while the SX1262 is held in reset. |
