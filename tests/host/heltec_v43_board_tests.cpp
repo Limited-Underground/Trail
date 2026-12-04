@@ -135,19 +135,29 @@ struct FakeGpio {
         int latch{1};  // the reset value does not matter; start high to see the preset
         bool output{false};
         int pad_override{-1};
+        bool rtc_hold{false};  // a pad hold left by earlier firmware blocks every write
+        bool rtc_mux{false};   // pad routed to the RTC IO mux ignores the GPIO matrix
     };
     Pin pins[49];
     std::vector<std::string> calls;
 
     static FakeGpio& self(void* ctx) { return *static_cast<FakeGpio*>(ctx); }
+    static bool frozen(void* ctx, int gpio) { return self(ctx).pins[gpio].rtc_hold || self(ctx).pins[gpio].rtc_mux; }
+    static void release_hold(void* ctx, int gpio)
+    {
+        self(ctx).pins[gpio].rtc_hold = false;
+        self(ctx).pins[gpio].rtc_mux = false;
+        self(ctx).calls.push_back("release " + std::to_string(gpio));
+    }
+    static int pad_held(void* ctx, int gpio) { return frozen(ctx, gpio) ? 1 : 0; }
     static void set_latch(void* ctx, int gpio, int level)
     {
-        self(ctx).pins[gpio].latch = level;
+        if (!frozen(ctx, gpio)) self(ctx).pins[gpio].latch = level;
         self(ctx).calls.push_back("latch " + std::to_string(gpio) + "=" + std::to_string(level));
     }
     static void enable_output(void* ctx, int gpio)
     {
-        self(ctx).pins[gpio].output = true;
+        if (!frozen(ctx, gpio)) self(ctx).pins[gpio].output = true;
         self(ctx).calls.push_back("output " + std::to_string(gpio) + " at " +
                                   std::to_string(self(ctx).pins[gpio].latch));
     }
@@ -161,8 +171,9 @@ struct FakeGpio {
     }
 };
 
-constexpr hv43_gpio_port kFakePort = {FakeGpio::set_latch, FakeGpio::enable_output, FakeGpio::output_enabled,
-                                      FakeGpio::latch_level, FakeGpio::pad_level};
+constexpr hv43_gpio_port kFakePort = {FakeGpio::release_hold, FakeGpio::set_latch,  FakeGpio::enable_output,
+                                      FakeGpio::output_enabled, FakeGpio::latch_level, FakeGpio::pad_level,
+                                      FakeGpio::pad_held};
 
 void test_hold_sequence()
 {
@@ -170,16 +181,42 @@ void test_hold_sequence()
     check(hv43_radio_hold_faults(&kFakePort, &gpio) == 0xF, "before the hold every step reads as a fault");
     hv43_radio_hold_apply(&kFakePort, &gpio);
     const std::vector<std::string> expected = {
-        "latch 5=0", "output 5 at 0", "latch 2=0", "output 2 at 0",
-        "latch 7=0", "output 7 at 0", "latch 12=0", "output 12 at 0",
+        "release 5",  "latch 5=0",  "output 5 at 0",  "release 2", "latch 2=0", "output 2 at 0",
+        "release 7",  "latch 7=0",  "output 7 at 0",  "release 12", "latch 12=0", "output 12 at 0",
     };
-    check(gpio.calls == expected, "each pin is preset low, then enabled, in hold order, and nothing else is touched");
+    check(gpio.calls == expected,
+          "each pin is released, preset low, then enabled, in hold order, and nothing else is touched");
     check(hv43_radio_hold_faults(&kFakePort, &gpio) == 0, "after the hold every step reads held");
     // Applying again is harmless and changes nothing.
     gpio.calls.clear();
     hv43_radio_hold_apply(&kFakePort, &gpio);
     check(gpio.calls == expected, "the hold can be applied again");
     check(hv43_radio_hold_faults(&kFakePort, &gpio) == 0, "still held after a second apply");
+}
+
+void test_leftover_rtc_hold_is_released()
+{
+    // Meshtastic sets rtc_gpio_hold_en on GPIO2, 5, 7 and 12 before sleep; the
+    // hold survives a software reset. Model it high (front end on, CTX high).
+    FakeGpio gpio;
+    for (const int pin : {HV43_GPIO_PA_CSD, HV43_GPIO_PA_CTX, HV43_GPIO_VFEM_CTRL, HV43_GPIO_LORA_RST}) {
+        gpio.pins[pin].rtc_hold = true;
+        gpio.pins[pin].output = true;
+        gpio.pins[pin].latch = 1;
+    }
+    gpio.pins[HV43_GPIO_PA_CTX].rtc_mux = true;
+    check(hv43_radio_hold_faults(&kFakePort, &gpio) == 0xF, "held-high pads read as faults");
+    // Without the release the writes would be ignored: prove the fake blocks them.
+    FakeGpio::set_latch(&gpio, HV43_GPIO_PA_CSD, 0);
+    check(gpio.pins[HV43_GPIO_PA_CSD].latch == 1, "a held pad ignores writes (fake models the part)");
+    hv43_radio_hold_apply(&kFakePort, &gpio);
+    check(hv43_radio_hold_faults(&kFakePort, &gpio) == 0, "the hold releases leftover RTC pad holds and drives low");
+    for (const int pin : {HV43_GPIO_PA_CSD, HV43_GPIO_PA_CTX, HV43_GPIO_VFEM_CTRL, HV43_GPIO_LORA_RST}) {
+        check(!gpio.pins[pin].rtc_hold && !gpio.pins[pin].rtc_mux, "no pad hold or RTC mux is left set");
+    }
+    // A hold engaged again later is reported.
+    gpio.pins[HV43_GPIO_LORA_RST].rtc_hold = true;
+    check(hv43_radio_hold_faults(&kFakePort, &gpio) == (1U << 3), "a re-engaged pad hold is step 4's fault");
 }
 
 void test_fault_detection()
@@ -213,6 +250,7 @@ int main()
     test_hold_plan();
     test_v42_differences();
     test_hold_sequence();
+    test_leftover_rtc_hold_is_released();
     test_fault_detection();
     if (failures != 0) {
         std::printf("heltec_v43_board_tests: %d failure(s)\n", failures);

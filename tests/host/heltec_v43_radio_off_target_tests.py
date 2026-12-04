@@ -77,7 +77,7 @@ def test_nothing_radio_is_built() -> None:
     app = strip_comments(APP_MAIN.read_text(encoding="utf-8"))
     for forbidden in ("esp_wifi", "esp_bt", "nimble", "ble_", "RadioLib", "SX126", "spi_bus_initialize",
                       "spi_bus_add_device", "esp_phy", "uart_driver_install"):
-        check(re.search(rf"{re.escape(forbidden)}", app, flags=re.I) is None,
+        check(re.search(rf"\b{re.escape(forbidden)}", app, flags=re.I) is None,
               f"app_main.cpp must not use {forbidden}")
     # The application may touch the radio pins only through the hold.
     for name in ("PA_CSD", "PA_CTX", "VFEM_CTRL", "LORA_RST", "LORA_NSS", "LORA_SCK", "LORA_MOSI",
@@ -85,6 +85,17 @@ def test_nothing_radio_is_built() -> None:
         check(f"HV43_GPIO_{name}" not in app, f"app_main.cpp must not use HV43_GPIO_{name} directly")
     for raw in ("GPIO_NUM_2", "GPIO_NUM_5", "GPIO_NUM_7", "GPIO_NUM_12", "GPIO_NUM_46"):
         check(raw not in app, f"app_main.cpp must not name {raw}")
+    # Every GPIO the app configures itself is the display supply switch, so a
+    # raw `1ULL << 7` (or any other pin) cannot slip into a gpio_config.
+    masks = re.findall(r"pin_bit_mask\s*=\s*([^;]+);", app)
+    check(len(masks) >= 1, "app_main.cpp configures the Vext pin through pin_bit_mask")
+    for mask in masks:
+        check(re.fullmatch(r"1ULL\s*<<\s*HV43_GPIO_VEXT_CTRL", mask.strip()) is not None,
+              f"pin_bit_mask must be exactly 1ULL << HV43_GPIO_VEXT_CTRL, found: {mask.strip()}")
+    for call in re.findall(r"gpio_set_level\(([^,]+),", app):
+        check("HV43_GPIO_VEXT_CTRL" in call, f"gpio_set_level only on the Vext pin, found: {call.strip()}")
+    check("rtc_gpio_hold_en" not in app and "gpio_hold_en" not in app,
+          "the app must not latch pad holds (a later image would find the pads stuck)")
 
 
 def test_hold_runs_first_everywhere() -> None:
@@ -111,9 +122,19 @@ def test_hold_runs_first_everywhere() -> None:
     apply_body = re.search(r"hv43_radio_hold_apply\(.*?\{(.*?)\n\}", board, flags=re.S)
     check(apply_body is not None, "the board header must define hv43_radio_hold_apply")
     if apply_body:
+        release = apply_body.group(1).find("release_hold")
         latch = apply_body.group(1).find("set_latch")
         output = apply_body.group(1).find("enable_output")
-        check(0 <= latch < output, "the hold presets the latch before enabling the output")
+        check(0 <= release < latch < output,
+              "the hold releases any RTC pad hold, then presets the latch, then enables the output")
+    # The register port clears the RTC pad hold and the RTC mux for each hold pin.
+    release = re.search(r"hv43_esp_release_hold\(.*?\{(.*?)\n\}", port, flags=re.S)
+    check(release is not None and "CLEAR_PERI_REG_MASK(RTC_CNTL_PAD_HOLD_REG" in release.group(1)
+          and "BIT(19)" in release.group(1), "the register port must clear the pad hold and the RTC mux")
+    holds = re.findall(r"case (HV43_GPIO_\w+): return RTC_CNTL_TOUCH_PAD(\d+)_HOLD_M;", port)
+    check(sorted(holds) == sorted([("HV43_GPIO_PA_CSD", "2"), ("HV43_GPIO_PA_CTX", "5"),
+                                   ("HV43_GPIO_VFEM_CTRL", "7"), ("HV43_GPIO_LORA_RST", "12")]),
+          "each hold pin's RTC pad hold bit is its own GPIO number")
 
 
 def test_upload_refused() -> None:

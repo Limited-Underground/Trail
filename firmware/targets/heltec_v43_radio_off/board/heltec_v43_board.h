@@ -21,8 +21,9 @@ extern "C" {
 #endif
 
 /* RF front end (KCT8103L) and its supply. */
-#define HV43_GPIO_PA_CSD 2    /* KCT8103L CSD (chip enable); 10 k pull-up to Vfem (R33) */
-#define HV43_GPIO_PA_CTX 5    /* KCT8103L CTX (1 = transmit path); 10 k pull-down (R40) */
+#define HV43_GPIO_PA_CSD 2    /* KCT8103L CSD: 0 = shutdown; 10 k pull-up to Vfem (R33) */
+#define HV43_GPIO_PA_CTX 5    /* KCT8103L CTX: with CPS=0, 0 = receive LNA, 1 = receive bypass;
+                                 transmit needs CSD=1, CTX=1, CPS=1. 10 k pull-down (R40) */
 #define HV43_GPIO_VFEM_CTRL 7 /* TLV75733P enable for Vfem; 5.1 M pull-up to 3V3 (R41) */
 /* SX1262. Its DIO2 drives KCT8103L CPS (net PA_CPS); DIO3 powers the 32 MHz TCXO. */
 #define HV43_GPIO_LORA_NSS 8   /* 10 k pull-up (R39) */
@@ -94,8 +95,21 @@ typedef struct {
 
 /*
  * The radio-off hold, in order. Every step drives its pin low.
- *  1. PA_CTX low: the KCT8103L transmit path can never be selected
- *     (it is already pulled down by R40; driving it removes any doubt).
+ * KCT8103L modes (CSD, CTX, CPS; CPS is SX1262 DIO2), from the datasheet
+ * table quoted in Meshtastic variants/esp32s3/heltec_v4/variant.h (read
+ * 2026-12-04, vendor-derived, not verified on hardware): CSD=0 shutdown;
+ * 1,0,0 receive LNA; 1,1,0 receive bypass; 1,1,1 transmit. Every hold level
+ * below is low, which is shutdown whatever the table says about the others.
+ *
+ * Before driving a pin, the hold releases any RTC pad hold on it and routes
+ * the pad back to the digital GPIO matrix: firmware such as Meshtastic sets
+ * rtc_gpio_hold_en on GPIO2, 5, 7 and 12 before sleep, and a pad hold
+ * survives a software reset, so it would otherwise block these writes. The
+ * hold is not latched again afterwards, so a later image (a restored
+ * factory or Meshtastic image) finds the pads free.
+ *
+ *  1. PA_CTX low: receive LNA rather than bypass, and one of the three highs
+ *     transmit needs is gone (R40 already pulls it down).
  *  2. PA_CSD low: front end shut down. R33 pulls CSD up to Vfem, so with the
  *     rail up and GPIO2 floating the front end sits in LNA receive (CSD=1,
  *     CTX=0); this ends that.
@@ -118,6 +132,9 @@ static const hv43_hold_step HV43_RADIO_HOLD[] HV43_MAYBE_UNUSED = {
 
 /* GPIO access used by the hold, so the host tests can record every call. */
 typedef struct {
+    /* Release any RTC pad hold on the pin and route the pad to the digital
+     * GPIO matrix, so the next two calls take effect. */
+    void (*release_hold)(void *ctx, int gpio);
     /* Preset the output latch (no effect on the pad until the output is enabled). */
     void (*set_latch)(void *ctx, int gpio, int level);
     /* Route the pin to the GPIO matrix as a plain output and enable the driver
@@ -126,21 +143,25 @@ typedef struct {
     int (*output_enabled)(void *ctx, int gpio);
     int (*latch_level)(void *ctx, int gpio);
     int (*pad_level)(void *ctx, int gpio);
+    /* 1 if an RTC pad hold is engaged or the pad is routed to the RTC mux. */
+    int (*pad_held)(void *ctx, int gpio);
 } hv43_gpio_port;
 
-/* Latch first, then enable, pin by pin in HV43_RADIO_HOLD order, so no pin
- * ever drives a high level on the way. Safe to call again at any time. */
+/* Release, latch, then enable, pin by pin in HV43_RADIO_HOLD order, so no
+ * pin ever drives a high level on the way. Safe to call again at any time. */
 static inline void hv43_radio_hold_apply(const hv43_gpio_port *port, void *ctx)
 {
     unsigned i;
     for (i = 0; i < HV43_RADIO_HOLD_COUNT; ++i) {
+        port->release_hold(ctx, HV43_RADIO_HOLD[i].gpio);
         port->set_latch(ctx, HV43_RADIO_HOLD[i].gpio, HV43_RADIO_HOLD[i].level);
         port->enable_output(ctx, HV43_RADIO_HOLD[i].gpio);
     }
 }
 
-/* Returns 0 when every hold pin is an enabled output whose latch and pad
- * both read the hold level; otherwise bit i is set for each failing step i. */
+/* Returns 0 when every hold pin is a free (no RTC hold, digital mux), enabled
+ * output whose latch and pad both read the hold level; otherwise bit i is set
+ * for each failing step i. */
 static inline unsigned hv43_radio_hold_faults(const hv43_gpio_port *port, void *ctx)
 {
     unsigned faults = 0;
@@ -148,7 +169,8 @@ static inline unsigned hv43_radio_hold_faults(const hv43_gpio_port *port, void *
     for (i = 0; i < HV43_RADIO_HOLD_COUNT; ++i) {
         const int gpio = HV43_RADIO_HOLD[i].gpio;
         const int level = HV43_RADIO_HOLD[i].level;
-        if (!port->output_enabled(ctx, gpio) || port->latch_level(ctx, gpio) != level ||
+        if (port->pad_held(ctx, gpio) || !port->output_enabled(ctx, gpio) ||
+            port->latch_level(ctx, gpio) != level ||
             port->pad_level(ctx, gpio) != level) {
             faults |= 1U << i;
         }
