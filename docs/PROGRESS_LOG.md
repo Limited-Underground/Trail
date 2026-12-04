@@ -20,6 +20,19 @@ Closes #381 (Portfolio I-224; earlier I-094).
 - Result: run 1 saved the cache (build 2 min 17 s); an empty commit restored it by exact match
   (build 56 s, job 1 min 13 s).
 
+### OT-0377 Opening a conversation clears its notifications (I-221)
+
+V1 requirement 3; checklist A3; issue #377. Found at the 2026-12-03 fix recheck (main
+`d4403476`, M5b-a/M5b-b): the Need assistance notification stayed after its chat was opened
+from the red strip, so the lock screen later listed two identical entries.
+
+- Each message notification records its conversation in the notification itself; when a
+  conversation is on screen (strip, Messages, Group tab or a notification), its notifications
+  are cleared. Other conversations' notifications stay; older paired-device notifications are
+  matched by their tag.
+- Tests: `V1MessagesUiTest` and `V1GroupChatUiTest` new cases; 1,010 Debug app tests and 158
+  protocol tests pass, Debug and Release lint clean, V1-Test compiles. Bench C1-C6 (PR #378).
+
 ## 2026-12-03
 
 ### OT-0373 Firmwright phase 2: Claude Code hooks that capture and enforce the records

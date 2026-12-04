@@ -176,7 +176,7 @@ class V1GroupChatUiTest {
             val left = manager.activeNotifications.toList()
             assertEquals(1, left.size)
             assertEquals(V1ConversationKey.Group(OTHER_GROUP).key,
-                left.single().notification.extras.getString(AndroidV1MessageNotifications.EXTRA_CONVERSATION_KEY))
+                V1NotificationConversation.of(left.single().notification))
         }
     }
 
