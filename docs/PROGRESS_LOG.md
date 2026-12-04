@@ -75,9 +75,17 @@ and opened again.
   permission, checked). With Bluetooth off it starts, shows Bluetooth off and finds the device
   once Bluetooth is on (I-207). An app update is not covered: opening MeshTrail restores it.
   `ARCHITECTURE.md` section 6 and `ConnectedDeviceManifestPolicyTest` state this one exception.
-- Tests: `ActivityServiceAttachmentTest` 4 new, `V1BackgroundConnectionRestoreTest` 6,
+- D-258: Disconnect and leaving Bluetooth mode turn the saved switch Off, so a restart after
+  either does not reconnect.
+- Review fixes: `RECEIVE_BOOT_COMPLETED` left the forbidden permission lists, and the admission
+  test now asserts authored and forbidden permissions never overlap; the restore start promotes to
+  the foreground before checking the switch, then stops cleanly; three older architecture and
+  platform docs state the D-257 exception. Release note: existing users find Background connection
+  off after updating until they turn it on once.
+- Tests: `ActivityServiceAttachmentTest` 6 new, `V1BackgroundConnectionRestoreTest` 6,
   `ConnectedDeviceManifestPolicyTest` updated; Debug app tests and 158 protocol tests pass, Debug
-  and Release lint clean, V1-Test compiles. `RECEIVE_BOOT_COMPLETED` admitted. Bench B1-B11 (PR #380).
+  and Release lint clean, V1-Test compiles. `RECEIVE_BOOT_COMPLETED` admitted (ten authored
+  permissions with I-222's). Bench B1-B12 (PR #380).
 
 ## 2026-12-03
 
