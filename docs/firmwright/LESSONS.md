@@ -37,7 +37,7 @@ new one.
 | L-11 | 11 | Clear secrets on every exit path | OT-164 |
 | L-12 | 12 | Unknown Windows serial failures: plan for USB dropouts | I-004, I-046 |
 | L-13 | 13 | Check the phone's own radio before blaming the device | I-207 |
-| L-14 | 14 | Background connection must be switchable at any time | I-208 |
+| L-14 | 14 | Background connection must be switchable at any time | I-208, I-223 |
 | L-15 | 15 | A feature works only when its whole path is built | I-212 |
 | L-16 | 16 | One clock per loop pass | I-020, I-212 |
 | L-17 | 17 | Signal every GATT table change to bonded phones | I-021, I-084, I-086 |
@@ -50,6 +50,8 @@ new one.
 | L-24 | 24 | A restore needs storage from the same moment as the image | I-165 |
 | L-25 | 25 | Decide what survives a restart, and test it | I-045, I-210, I-211, I-213 |
 | L-26 | 26 | A test build's own needs go in the bench prep | I-135 |
+| L-27 | - | Put every step that needs a phone link right after a fresh board restart | 2026-12-03 bench P5-P11 (D-212) |
+| L-28 | - | A bench tool that stops the app also stops its background work; restart it on purpose | 2026-12-03 bench P8-P11, I-223 |
 
 ## L-01: Freeze the board identity first
 
@@ -161,7 +163,7 @@ An app that cannot reach its saved device must first check that the phone's Blue
 - source: I-208
 - playbook: lesson 14
 
-If the phone app only keeps the device link while it is on screen, notifications and lock-screen alerts cannot be tested or relied on. Give the app a visible on/off switch that works after an automatic reconnect, and start notification tests by turning it on.
+If the phone app only keeps the device link while it is on screen, notifications and lock-screen alerts cannot be tested or relied on. Give the app a visible on/off switch that works after an automatic reconnect, and start notification tests by turning it on. *Strengthened 2026-12-03 (Heltec V4, I-223):* the switch was off again after the app had been stopped and opened (fix recheck P8b), because the app does not save it; the setting must survive the app being stopped, updated or the phone restarting, and a test checks that.
 
 ## L-15: A feature works only when its whole path is built (I-212, 2026-12-03)
 
@@ -258,3 +260,19 @@ A board restart lost a received text the phone had not collected (I-213), skippe
 - playbook: lesson 26
 
 The F7 test image needed a per-phone record that the prep did not make, and the first phone failed to connect. Every extra record, key or setting a test build needs is a checked line in the prep, with the tool that makes it.
+
+## L-27: Put every step that needs a phone link right after a fresh board restart (Heltec V4, D-212)
+
+- device: Heltec V4
+- date: 2026-12-03
+- source: bench recheck 2026-12-03 (main `a2f3fb7f`) steps P5-P6; fix recheck 2026-12-03 (main `d4403476`) steps P6-P8b; D-212
+
+The F7 test image takes a phone connection only during a message window of about two minutes after a joint board restart (D-212). In two bench runs in a row the step that turns on background connection came after a "wait for the window to end" step, so the phone could only report "couldn't connect" and the background check was lost (2026-12-03 recheck P5-P6; fix recheck P6, then P8b after a redo ran out of window). The prevention: in the step plan, mark every step that needs a live phone link, and check that each one follows a joint restart within the window, with the time each step takes; a step that changes a phone setting needing the link goes before the "wait" step, not after it.
+
+## L-28: A bench tool that stops the app also stops its background work; restart it on purpose (Heltec V4, I-223)
+
+- device: Heltec V4
+- date: 2026-12-03
+- source: fix recheck 2026-12-03 (main `d4403476`) steps P8-P11; bench recheck 2026-12-03 (main `a2f3fb7f`) steps P8-P11; I-223
+
+The bench window places the F7 session record in each phone's app storage, and to do that it runs `am force-stop` on the app. That also ends the app's background connection service, and Android does not start a force-stopped app again by itself, so the "phone in the background" steps that followed tested nothing: the phone was never connected (fix recheck P8-P10, first try; the same happened unseen in the earlier recheck's P8-P11, where I-213 was found). The redo then showed that the app does not remember its Background connection setting after it is stopped (I-223). The prevention: any tool step that stops, reinstalls or updates the app is followed by a step that opens it again and puts it in the state the next step needs (setting on, then Home, then screen off), and the step's PC check confirms the state (service running, notification posted) before the person is asked to look.
