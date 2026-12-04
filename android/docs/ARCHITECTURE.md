@@ -62,6 +62,13 @@ describe responsibilities inside one container; Kotlin modules are not extra dep
 
 1. Visible user intent starts/binds the connected-device service. `onStartCommand`
    rejects unrelated starts and failed permissions/foreground promotion; it is `START_NOT_STICKY`.
+   The person's Background connection choice is saved (I-223); when MeshTrail is next on screen and
+   finds its saved device only bound, a saved On promotes it once. The one start without a visible
+   app is D-257: after a phone restart, `V1BackgroundConnectionBootReceiver` starts the service on
+   `BOOT_COMPLETED` only when the saved switch is On and Nearby devices is allowed; the service checks
+   the switch again. Disconnect and leaving Bluetooth mode turn the saved switch Off (D-258), so a
+   restart after either does not reconnect. No other receiver, sticky restart or background
+   auto-start exists.
 2. The service constructs the facade/runtime/controller and attaches one generation-bound owner.
 3. The runtime selects setup versus saved-owner discovery. The facade performs
    Android discovery/read/MTU/descriptor operations and returns owned callbacks.

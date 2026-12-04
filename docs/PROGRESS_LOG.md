@@ -56,6 +56,37 @@ assistance showed only as a small MeshTrail icon until tapped.
 - Tests: `V1NeedAssistanceAlertTest` 11, updated wording tests; 1,021 Debug app tests and 158
   protocol tests pass, Debug and Release lint clean, V1-Test compiles. Bench N1-N10 (PR #379).
 
+### OT-0376 Background connection switch is remembered (I-223)
+
+V1 requirement 8 (reliable delivery); checklist A10; issue #376. Found at the 2026-12-03 fix
+recheck (main `d4403476`, P6-P8b): the switch turned on at P6 was off after the app was stopped
+and opened again.
+
+- The choice is saved in the app's private storage (`v1-background-connection`, one boolean),
+  on the switch and when Connect starts the connection.
+- When MeshTrail is opened again and finds its saved device only bound, a saved On promotes the
+  connection to the background again, once per visit, so a later Off is never undone. This
+  covers a force-stop, Android stopping the app, an update and a phone restart, once the app is
+  opened.
+- After a phone restart (D-257, I-225): `V1BackgroundConnectionBootReceiver` starts the service
+  on `BOOT_COMPLETED` only when the saved switch is On and Nearby devices is allowed; the service
+  checks the switch again. Android allows a connectedDevice service from this broadcast (Android
+  12+ exemption; not in Android 15's banned types; Android 14+ needs the granted Bluetooth
+  permission, checked). With Bluetooth off it starts, shows Bluetooth off and finds the device
+  once Bluetooth is on (I-207). An app update is not covered: opening MeshTrail restores it.
+  `ARCHITECTURE.md` section 6 and `ConnectedDeviceManifestPolicyTest` state this one exception.
+- D-258: Disconnect and leaving Bluetooth mode turn the saved switch Off, so a restart after
+  either does not reconnect.
+- Review fixes: `RECEIVE_BOOT_COMPLETED` left the forbidden permission lists, and the admission
+  test now asserts authored and forbidden permissions never overlap; the restore start promotes to
+  the foreground before checking the switch, then stops cleanly; three older architecture and
+  platform docs state the D-257 exception. Release note: existing users find Background connection
+  off after updating until they turn it on once.
+- Tests: `ActivityServiceAttachmentTest` 6 new, `V1BackgroundConnectionRestoreTest` 6,
+  `ConnectedDeviceManifestPolicyTest` updated; Debug app tests and 158 protocol tests pass, Debug
+  and Release lint clean, V1-Test compiles. `RECEIVE_BOOT_COMPLETED` admitted (ten authored
+  permissions with I-222's). Bench B1-B12 (PR #380).
+
 ## 2026-12-03
 
 ### OT-0373 Firmwright phase 2: Claude Code hooks that capture and enforce the records

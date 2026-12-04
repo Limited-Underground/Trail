@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- I-222: a received Need assistance lights a locked phone with a full-screen alert. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- D-257: after a phone restart, background connection comes back if the saved switch is On. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- D-170: scanning a group invite QR. Requested only when Scan invitation is tapped. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -53,6 +55,14 @@
             android:name=".TrailConnectedDeviceService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <!-- D-257: the one start without a visible app; it starts nothing unless the saved switch is On. -->
+        <receiver
+            android:name=".V1BackgroundConnectionBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.support-files"

@@ -86,6 +86,8 @@ class ConnectedDeviceManifestPolicyTest {
                 "android.permission.FOREGROUND_SERVICE",
                 "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
                 "android.permission.POST_NOTIFICATIONS",
+                // D-257: the saved Background connection switch is restored after a phone restart.
+                "android.permission.RECEIVE_BOOT_COMPLETED",
                 // I-222: a received Need assistance raises a full-screen alert on a locked phone.
                 "android.permission.USE_FULL_SCREEN_INTENT",
                 // D-170: group invite QR scanning, asked only when Scan is tapped.
@@ -98,7 +100,14 @@ class ConnectedDeviceManifestPolicyTest {
         assertTrue(manifest.contains("android:name=\".TrailConnectedDeviceService\""))
         assertTrue(manifest.contains("android:exported=\"false\""))
         assertTrue(manifest.contains("android:foregroundServiceType=\"connectedDevice\""))
-        assertFalse(manifest.contains("<receiver"))
+        // D-257: exactly one manifest receiver, not exported, for BOOT_COMPLETED only.
+        val receivers = Regex("""<receiver\b[\s\S]*?</receiver>""").findAll(manifest).map { it.value }.toList()
+        assertEquals(1, receivers.size)
+        val boot = receivers.single()
+        assertTrue(boot.contains("android:name=\".V1BackgroundConnectionBootReceiver\""))
+        assertTrue(boot.contains("android:exported=\"false\""))
+        assertEquals(listOf("android.intent.action.BOOT_COMPLETED"),
+            Regex("<action android:name=\"([^\"]+)\"").findAll(boot).map { it.groupValues[1] }.toList())
         listOf("ACCESS_BACKGROUND_LOCATION", "FOREGROUND_SERVICE_LOCATION",
             "INTERNET", "STORAGE", "MANAGE_EXTERNAL_STORAGE").forEach {
             assertFalse(manifest.contains(it))
@@ -114,6 +123,16 @@ class ConnectedDeviceManifestPolicyTest {
         assertTrue(source.contains("START_NOT_STICKY"))
         assertFalse(source.contains("START_STICKY"))
         assertFalse(source.contains("BOOT_COMPLETED"))
+        // D-257: the restart restore is the only other start, and only while the saved switch is On.
+        assertTrue(source.contains("intent?.action != ACTION_RESTORE_SAVED_BACKGROUND_CONNECTION"))
+        assertTrue(source.contains("!AndroidBackgroundConnectionChoice(this).load()"))
+        val boot = projectFile(
+            "src/main/kotlin/io/github/nbjelanovic/otclient/V1BackgroundConnectionBootReceiver.kt",
+        ).readText()
+        assertTrue(boot.contains("intent?.action == Intent.ACTION_BOOT_COMPLETED"))
+        assertTrue(boot.contains("choice.load()"))
+        assertTrue(boot.contains("NearbyDevicesPermissionState.GRANTED"))
+        assertFalse(boot.contains("MY_PACKAGE_REPLACED"))
         assertFalse(source.contains("startScan()"))
         assertFalse(source.contains("FakeCompanionTransport"))
         assertTrue(source.contains("FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE"))
