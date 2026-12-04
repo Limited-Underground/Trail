@@ -360,6 +360,9 @@ def test_plan_baseline_matches_android_source() -> None:
     assert len(source_permissions) == len(set(source_permissions)) == 10
     assert set(source_permissions) == set(admission.AUTHORED_PERMISSIONS)
     assert authored_permissions == admission.AUTHORED_PERMISSIONS
+    # A permission cannot be both authored and forbidden (review of #380: RECEIVE_BOOT_COMPLETED).
+    assert set(admission.AUTHORED_PERMISSIONS).isdisjoint(admission.FORBIDDEN_PERMISSIONS)
+    assert set(authored_permissions).isdisjoint(plan()["artifact_policy"]["forbidden_permissions"])
     assert set(source_permissions).isdisjoint(admission.GENERATED_PERMISSIONS)
 
 

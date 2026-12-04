@@ -31,19 +31,23 @@ class TrailConnectedDeviceService : Service() {
             stopSelfResult(startId)
             return START_NOT_STICKY
         }
-        // D-257: the restart restore runs only while the person's saved switch is still On.
-        if (intent?.action == ACTION_RESTORE_SAVED_BACKGROUND_CONNECTION &&
-            !AndroidBackgroundConnectionChoice(this).load()
-        ) {
-            stopSelfResult(startId)
-            return START_NOT_STICKY
-        }
         if (foregroundStarted) return START_NOT_STICKY
         if (!nearbyPermissionsGranted()) {
             stopSelfResult(startId)
             return START_NOT_STICKY
         }
         if (!promoteToForeground()) {
+            stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
+        // D-257: the restart restore runs only while the person's saved switch is still On. Checked after
+        // the promotion: a switch turned Off between the boot receiver and here must not stop the service
+        // before startForeground, which Android punishes by crashing the app. (Revoking a permission ends
+        // the app's process, so the permission check above has no such window.)
+        if (intent?.action == ACTION_RESTORE_SAVED_BACKGROUND_CONNECTION &&
+            !AndroidBackgroundConnectionChoice(this).load()
+        ) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelfResult(startId)
             return START_NOT_STICKY
         }

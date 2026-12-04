@@ -81,8 +81,10 @@ class V1BackgroundConnectionRestoreTest {
             Intent(app, TrailConnectedDeviceService::class.java)
                 .setAction(TrailConnectedDeviceService.ACTION_RESTORE_SAVED_BACKGROUND_CONNECTION))
             .create().startCommand(0, 1).get()
+        // Promoted first (Android requires startForeground after startForegroundService), then stopped.
+        assertTrue(shadowOf(service).lastForegroundNotificationId != 0) // startForeground ran
         assertTrue(shadowOf(service).isStoppedBySelf)
-        assertNull(shadowOf(service).lastForegroundNotification)
+        assertTrue(shadowOf(service).isForegroundStopped)
         service.onDestroy()
     }
 }

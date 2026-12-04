@@ -108,6 +108,8 @@ class TrailActivityController(
 
     private fun returnToModeChoiceNow() {
         returningOwnerSuppressed = true
+        // D-258: the person left Bluetooth mode, so a phone restart must not reconnect by itself (D-257).
+        if (mode == TrailConnectionMode.BLUETOOTH_DEVICE) saveBackgroundChoice(false)
         releaseLocalSession()
         stopServiceIfOwned(forceStop = mode == TrailConnectionMode.BLUETOOTH_DEVICE)
         mode = null
@@ -387,6 +389,8 @@ class TrailActivityController(
     override fun selectBluetoothDevice(endpointToken: String) = bluetoothOnly { it.authorize(endpointToken) }
     override fun disconnectBluetoothDevice() = bluetoothOnly {
         returningOwnerSuppressed = true
+        // D-258: after Disconnect a phone restart must not reconnect by itself (D-257).
+        saveBackgroundChoice(false)
         it.disconnect()
     }
     override fun submitText(recipient: V1QuickStatusRecipient, text: String): Boolean {

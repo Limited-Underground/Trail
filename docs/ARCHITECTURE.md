@@ -420,7 +420,9 @@ and independent rollback floor are not provisioned. See the
 OT-055 moves Android's real BLE graph out of the Activity into one explicit,
 user-started, non-exported `connectedDevice` foreground service. The service is
 `START_NOT_STICKY`, calls `startForeground` before constructing the BLE owner,
-has no boot receiver or background auto-start, and owns the facade, runtime,
+has no background auto-start except one (D-257: after a phone restart, a
+`BOOT_COMPLETED` receiver starts it only while the saved Background connection
+switch is On), and owns the facade, runtime,
 authorization controller, GATT leases, and timers exactly once. The Activity
 owns Local test state separately and observes the service through a bounded
 binder lease; stop/rotation/unbind cannot create a second BLE owner or retry a

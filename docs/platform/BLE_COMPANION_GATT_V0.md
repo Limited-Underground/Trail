@@ -467,7 +467,8 @@ proofs are unavailable; production code performs no NVS/eFuse/HMAC call.
 OT-055 moves the Android real-GATT graph into one explicit user-started,
 non-exported `connectedDevice` foreground service. It owns the facade, runtime,
 authorization controller, GATT leases, and timers while running, returns
-`START_NOT_STICKY`, has no boot/background auto-start, and never automatically
+`START_NOT_STICKY`, has no background auto-start except D-257 (after a phone
+restart, only while the saved Background connection switch is On), and never automatically
 retries a claim. Local test remains Activity-owned and separate. The Android
 gate passes 124 JVM tests across twelve suites, clean lint, manifest inspection,
 and a 9,660,781-byte debug APK with SHA-256

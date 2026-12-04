@@ -792,6 +792,35 @@ class ActivityServiceAttachmentTest {
         service.owner.close()
     }
 
+    /** D-258: leaving Bluetooth mode clears a saved On, so a phone restart does not reconnect (D-257). */
+    @Test
+    fun leavingBluetoothModeClearsTheSavedBackgroundChoice() {
+        val choice = SavedChoice(on = true)
+        val (service, activity) = reopenedWithSavedBoard(choice)
+        assertTrue(choice.on)
+        activity.returnToModeChoice()
+        assertFalse(choice.on)
+        assertEquals(TrailAppUiState.ChooseMode, activity.state)
+        activity.close()
+        service.owner.close()
+    }
+
+    /** D-258: Disconnect clears a saved On too; the next reopen leaves background connection off. */
+    @Test
+    fun disconnectClearsTheSavedBackgroundChoice() {
+        val choice = SavedChoice(on = true)
+        val (service, activity) = reopenedWithSavedBoard(choice)
+        assertEquals(1, service.starts)
+        activity.disconnectBluetoothDevice()
+        assertFalse(choice.on)
+        activity.close()
+        service.owner.close()
+        val (again, reopened) = reopenedWithSavedBoard(choice)
+        assertEquals(0, again.starts)
+        reopened.close()
+        again.owner.close()
+    }
+
     /** I-208 Connect starts the connection with background connection on; I-223 saves that choice. */
     @Test
     fun connectSavesBackgroundConnectionOn() {

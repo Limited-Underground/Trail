@@ -156,7 +156,9 @@ values are deterministic test state only.
 - OT-055 admits a real service start only from the visible explicit Bluetooth
   action after re-reading both Nearby permissions. The non-exported service
   calls `startForeground` before constructing its single BLE owner, returns
-  `START_NOT_STICKY`, has no boot receiver/background auto-start, and creates
+  `START_NOT_STICKY`, has no background auto-start except D-257 (a
+  `BOOT_COMPLETED` receiver restores it after a phone restart only while the
+  saved Background connection switch is On), and creates
   no owner from a null or stale intent. Stop, rotation, and unbind release only
   the Activity observation; explicit mode exit stops the service and service
   destruction closes the graph once. Android 13+ notification denial is
