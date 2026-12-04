@@ -68,11 +68,16 @@ and opened again.
   connection to the background again, once per visit, so a later Off is never undone. This
   covers a force-stop, Android stopping the app, an update and a phone restart, once the app is
   opened.
-- No boot or update receiver: the service still starts only while MeshTrail is on screen
-  (`android/docs/ARCHITECTURE.md` section 6). Restoring at boot needs an owner decision.
-- Tests: `ActivityServiceAttachmentTest` 4 new, `V1BackgroundConnectionRestoreTest` 2; 1,014
-  Debug app tests and 158 protocol tests pass, Debug and Release lint clean, V1-Test compiles.
-  Bench B1-B9 (PR #380).
+- After a phone restart (D-257, I-225): `V1BackgroundConnectionBootReceiver` starts the service
+  on `BOOT_COMPLETED` only when the saved switch is On and Nearby devices is allowed; the service
+  checks the switch again. Android allows a connectedDevice service from this broadcast (Android
+  12+ exemption; not in Android 15's banned types; Android 14+ needs the granted Bluetooth
+  permission, checked). With Bluetooth off it starts, shows Bluetooth off and finds the device
+  once Bluetooth is on (I-207). An app update is not covered: opening MeshTrail restores it.
+  `ARCHITECTURE.md` section 6 and `ConnectedDeviceManifestPolicyTest` state this one exception.
+- Tests: `ActivityServiceAttachmentTest` 4 new, `V1BackgroundConnectionRestoreTest` 6,
+  `ConnectedDeviceManifestPolicyTest` updated; Debug app tests and 158 protocol tests pass, Debug
+  and Release lint clean, V1-Test compiles. `RECEIVE_BOOT_COMPLETED` admitted. Bench B1-B11 (PR #380).
 
 ## 2026-12-03
 

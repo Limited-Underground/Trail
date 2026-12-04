@@ -49,6 +49,7 @@
       "android.permission.FOREGROUND_SERVICE",
       "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
       "android.permission.POST_NOTIFICATIONS",
+      "android.permission.RECEIVE_BOOT_COMPLETED",
       "android.permission.USE_FULL_SCREEN_INTENT"
     ],
     "generated_permissions": [

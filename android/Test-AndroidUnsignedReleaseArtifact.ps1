@@ -129,6 +129,7 @@ $expectedPermissions = @(
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE',
     'android.permission.POST_NOTIFICATIONS',
+    'android.permission.RECEIVE_BOOT_COMPLETED',
     'android.permission.USE_FULL_SCREEN_INTENT',
     'io.github.nbjelanovic.otclient.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
 ) | Sort-Object

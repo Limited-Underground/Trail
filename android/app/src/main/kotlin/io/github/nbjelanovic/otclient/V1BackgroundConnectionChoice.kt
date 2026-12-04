@@ -6,7 +6,7 @@ import android.content.Context
  * I-223: the person's Background connection choice, kept across app and phone restarts. Without it, a
  * stopped app (Android, an update, a restart) came back with background connection silently off, so
  * messages and Need assistance stopped reaching a locked phone. The choice is applied when MeshTrail is
- * next on screen: the service still starts only from a visible app (no boot receiver, ARCHITECTURE §6).
+ * next on screen, and after a phone restart by [V1BackgroundConnectionBootReceiver] (D-257).
  */
 interface BackgroundConnectionChoice {
     /** True only when the person turned background connection on and has not turned it off since. */

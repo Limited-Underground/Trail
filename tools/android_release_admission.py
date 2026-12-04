@@ -89,6 +89,8 @@ AUTHORED_PERMISSIONS = [
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
     "android.permission.POST_NOTIFICATIONS",
+    # D-257: restore the saved Background connection switch after a phone restart.
+    "android.permission.RECEIVE_BOOT_COMPLETED",
     # I-222: a received Need assistance raises a full-screen alert on a locked phone.
     "android.permission.USE_FULL_SCREEN_INTENT",
 ]

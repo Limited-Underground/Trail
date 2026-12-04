@@ -25,7 +25,16 @@ class TrailConnectedDeviceService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         assertMainThread()
         lastStartId = startId
-        if (intent?.action != ACTION_START_FROM_VISIBLE_USER) {
+        if (intent?.action != ACTION_START_FROM_VISIBLE_USER &&
+            intent?.action != ACTION_RESTORE_SAVED_BACKGROUND_CONNECTION
+        ) {
+            stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
+        // D-257: the restart restore runs only while the person's saved switch is still On.
+        if (intent?.action == ACTION_RESTORE_SAVED_BACKGROUND_CONNECTION &&
+            !AndroidBackgroundConnectionChoice(this).load()
+        ) {
             stopSelfResult(startId)
             return START_NOT_STICKY
         }
@@ -448,6 +457,9 @@ class TrailConnectedDeviceService : Service() {
 
     companion object {
         const val ACTION_START_FROM_VISIBLE_USER = "io.github.nbjelanovic.otclient.action.START_CONNECTED_DEVICE"
+        /** D-257: sent only by [V1BackgroundConnectionBootReceiver] after a phone restart, saved switch On. */
+        const val ACTION_RESTORE_SAVED_BACKGROUND_CONNECTION =
+            "io.github.nbjelanovic.otclient.action.RESTORE_SAVED_BACKGROUND_CONNECTION"
         private const val NOTIFICATION_ID = 1701
         private const val MAX_BINDER_OBSERVERS = 4
         private val serviceGeneration = AtomicLong(0L)

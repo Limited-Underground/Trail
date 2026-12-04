@@ -253,7 +253,7 @@ A received Need assistance now [lights a locked phone with a full-screen alert a
 (I-222, host-tested). Bench steps N1-N10 recheck it.
 
 The Background connection switch is now [remembered and turned back on when the app is opened again](PROGRESS_LOG.md#ot-0376-background-connection-switch-is-remembered-i-223)
-(I-223, host-tested; not at boot, owner decision). Bench steps B1-B9 recheck it.
+(I-223, host-tested), and after a phone restart when the switch is On (D-257). Bench steps B1-B11 recheck it.
 
 ## V1 tester build guards
 
