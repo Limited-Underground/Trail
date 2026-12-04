@@ -123,13 +123,26 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # I-224: restore the Gradle wrapper and downloaded dependencies so a run
+      # does not re-fetch everything from Maven Central (HTTP 429 rate limits).
+      # 'basic' is the open-source (MIT) provider over actions/cache; it also
+      # validates the wrapper jar checksum. PRs may write too, so a PR that
+      # changes build files gets a warm cache on its reruns.
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+          cache-read-only: false
+          add-job-summary: on-failure
+
+      # --no-build-cache: the cache holds downloads only; compilation always runs.
       - name: Compile V1-Test
         shell: bash
         working-directory: android
         run: |
           export JAVA_HOME="${JAVA_HOME_17_X64:?Java 17 is required}"
           export PATH="$JAVA_HOME/bin:$PATH"
-          bash ./gradlew --no-daemon :app:compileV1TestKotlin
+          bash ./gradlew --no-daemon --no-build-cache :app:compileV1TestKotlin
 
   host-tests:
     name: Windows host matrix

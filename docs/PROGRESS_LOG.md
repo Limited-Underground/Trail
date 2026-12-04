@@ -2,6 +2,24 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-04
+
+### OT-0382 Android CI: Gradle cache and retries for Maven Central rate limits (I-224)
+
+Closes #381 (Portfolio I-224; earlier I-094).
+
+- The "Android V1-Test compilation" job failed four times on Maven Central HTTP 429 while
+  resolving the Gradle classpath (PR #372, #373, twice on #374). It now restores the Gradle wrapper
+  and dependencies with `gradle/actions/setup-gradle` v6.4.1, pinned by SHA, `cache-provider: basic`
+  (the open-source provider over `actions/cache`), which also validates the wrapper jar.
+  `--no-build-cache` keeps compilation itself uncached; the job stays required by "Windows host matrix".
+- `android/gradle.properties`: dependency downloads are retried 6 times from a 2 s backoff
+  (`org.gradle.internal.repository.max.tentatives`, `org.gradle.internal.repository.initial.backoff`,
+  checked in the Gradle 8.11.1 source; 429, 408 and 5xx are retried). Repository order was already
+  `google()` before `mavenCentral()`.
+- Result: run 1 saved the cache (build 2 min 17 s); an empty commit restored it by exact match
+  (build 56 s, job 1 min 13 s).
+
 ## 2026-12-03
 
 ### OT-0373 Firmwright phase 2: Claude Code hooks that capture and enforce the records

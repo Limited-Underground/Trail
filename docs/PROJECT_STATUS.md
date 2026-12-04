@@ -327,6 +327,10 @@ same tests as the local `Test-Host.ps1` default, in about 12 minutes instead
 of 38. libsodium downloads use a cache only when the bytes equal the pins.
 See the [CI shards progress entry](PROGRESS_LOG.md#ot-220-run-the-core-host-tests-as-parallel-ci-shards).
 
+The Android V1-Test compilation job restores the Gradle wrapper and dependencies
+from the Actions cache and retries rate-limited downloads, so Maven Central HTTP 429
+no longer fails it on every fresh run (I-224, [progress entry](PROGRESS_LOG.md#ot-0382-android-ci-gradle-cache-and-retries-for-maven-central-rate-limits-i-224)).
+
 ## Development rules
 
 On 2026-11-11 the owner ended the November 2 product freeze and its November 3
