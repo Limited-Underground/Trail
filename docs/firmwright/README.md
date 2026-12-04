@@ -19,6 +19,7 @@ Wio Tracker L1 Pro port (#344).
 | [LESSONS.md](LESSONS.md) | Every lesson, L-01 onward: the lessons' only home (D-253). |
 | [templates/](templates/) | One template per record type. Copy, never edit in place. |
 | [devices/wio-tracker-l1-pro/](devices/wio-tracker-l1-pro/) | The Wio Tracker L1 Pro records: [journal](devices/wio-tracker-l1-pro/JOURNAL.md), [pre-mortem](devices/wio-tracker-l1-pro/PREMORTEM.md), [pin map](devices/wio-tracker-l1-pro/PINMAP.md). |
+| [devices/heltec-v4.3/](devices/heltec-v4.3/) | The Heltec WiFi LoRa 32 V4.3 records (board C, #385): [journal](devices/heltec-v4.3/JOURNAL.md), [pre-mortem](devices/heltec-v4.3/PREMORTEM.md), [pin map](devices/heltec-v4.3/PINMAP.md). |
 
 ## The record set
 
@@ -248,10 +249,15 @@ the settings files, in this checkout and in the worktrees under
 
 The journal gate applies to devices with a `journal` in `config.json` (now
 the Wio Tracker L1 Pro: `firmware/targets/wio_tracker_l1_*` and
-`docs/firmwright/devices/wio-tracker-l1-pro/`; the journal file itself does
-not count as a change). Other devices, such as the Heltec V4, are logged but
-not gated. A command is assigned to a device by the hints in `config.json`
-(`wio_tracker`, `heltec`); a command with no hint is logged as `unassigned`.
+`docs/firmwright/devices/wio-tracker-l1-pro/`; and the Heltec V4.3:
+`firmware/targets/heltec_v43_*` and `docs/firmwright/devices/heltec-v4.3/`;
+the journal file itself does not count as a change). Other devices, such as
+the Heltec V4 (V4.2 boards A and B), are logged but not gated. A command is
+assigned to a device by the first matching hint in `config.json`
+(`wio_tracker`, `heltec_v43` / `heltec-v4.3`, then `heltec`), so the V4.3
+entry sits before the V4 one; a command with no hint (for example a plain
+`esptool read-flash` with no board in its file names) is logged as
+`unassigned`.
 
 **Worktrees.** Work happens in worktrees under
 `D:\LimitedUnderground\Build\worktrees\` (AGENTS.md), while Claude Code's
