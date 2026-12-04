@@ -356,14 +356,15 @@ private fun V1ConversationScreen(
     }
     val lifecycleState by lifecycle.currentStateAsState()
     val context = LocalContext.current
-    LaunchedEffect(lifecycleState) {
-        // I-221: an open conversation leaves no old notification behind (strip, Messages or a tap).
+    val history = textMessages.history
+    val newest = V1ConversationRules.newestIncoming(history)
+    LaunchedEffect(lifecycleState, newest) {
+        // I-221: an open conversation leaves no old notification behind (strip, Messages or a tap), also
+        // one posted just as the conversation opened (the clear runs again for each newer message).
         if (lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) {
             AndroidV1MessageNotifications(context).clear(V1ConversationKey.Paired)
         }
     }
-    val history = textMessages.history
-    val newest = V1ConversationRules.newestIncoming(history)
     LaunchedEffect(newest, seenThrough, lifecycleState) {
         if (lifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
             newest > V1ConversationRules.effectiveSeen(history, seenThrough)) onSeen(newest)

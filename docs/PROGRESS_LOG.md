@@ -49,7 +49,11 @@ assistance showed only as a small MeshTrail icon until tapped.
   assistance". Free text stays off the lock screen for ordinary messages (D-221 Q-8).
 - `USE_FULL_SCREEN_INTENT` added to the manifest, the release admission plan and the unsigned
   release allowlist; a Play release needs the full-screen intent declaration.
-- Tests: `V1NeedAssistanceAlertTest` 8, updated wording tests; 1,016 Debug app tests and 158
+- Review fixes: kept #378's conversation marker in `post()`; the alert's request code comes from the
+  tag and id; the conversation screens clear again when the newest message changes; the full-screen
+  check is injectable, and a test covers Android 14+ refusing it. The new channel resets any custom
+  sound or Do Not Disturb exception set on the old one.
+- Tests: `V1NeedAssistanceAlertTest` 11, updated wording tests; 1,021 Debug app tests and 158
   protocol tests pass, Debug and Release lint clean, V1-Test compiles. Bench N1-N10 (PR #379).
 
 ## 2026-12-03

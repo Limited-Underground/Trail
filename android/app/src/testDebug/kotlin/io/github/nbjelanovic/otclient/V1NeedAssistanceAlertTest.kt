@@ -104,6 +104,48 @@ class V1NeedAssistanceAlertTest {
         assertNull(urgent.fullScreenIntent)
     }
 
+    /** Android 14+ said no to full-screen alerts: the plain high-priority alarm notification still posts. */
+    @Config(sdk = [35])
+    @Test fun whenAndroid14PlusRefusesFullScreenTheHighPriorityNotificationStillPosts() {
+        val notifications = AndroidV1MessageNotifications(app) { _, _ -> false }
+        val content = V1MessageNotificationContent.of(groupMessage("Need assistance"), "Bench Required", "Member 2")
+        notifications.post(content, V1ConversationKey.Group(0x2AuL), AndroidV1MessageNotifications.GROUP_NOTIFICATION_TAG, 7L, at)
+        val urgent = shadowOf(manager).allNotifications.single()
+        assertNull(urgent.fullScreenIntent)
+        assertEquals(AndroidV1MessageNotifications.ASSISTANCE_CHANNEL_ID, urgent.channelId)
+        assertEquals(NotificationManager.IMPORTANCE_HIGH,
+            manager.getNotificationChannel(AndroidV1MessageNotifications.ASSISTANCE_CHANNEL_ID).importance)
+        assertEquals(Notification.CATEGORY_ALARM, urgent.category)
+        assertEquals(Notification.VISIBILITY_PUBLIC, urgent.visibility)
+        assertEquals("Member 2: Need assistance", urgent.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+    }
+
+    @Test fun eachAndroidVersionUsesItsOwnFullScreenRule() {
+        val yes = { true }
+        val no = { false }
+        assertFalse(V1NeedAssistanceAlert.fullScreenAllowed(34, canUseFullScreenIntent = no, permissionGranted = yes))
+        assertFalse(V1NeedAssistanceAlert.fullScreenAllowed(35, canUseFullScreenIntent = no, permissionGranted = yes))
+        assertTrue(V1NeedAssistanceAlert.fullScreenAllowed(35, canUseFullScreenIntent = yes, permissionGranted = no))
+        assertTrue(V1NeedAssistanceAlert.fullScreenAllowed(33, canUseFullScreenIntent = no, permissionGranted = yes))
+        assertFalse(V1NeedAssistanceAlert.fullScreenAllowed(33, canUseFullScreenIntent = yes, permissionGranted = no))
+        assertTrue(V1NeedAssistanceAlert.fullScreenAllowed(28, canUseFullScreenIntent = no, permissionGranted = no))
+        assertFalse(V1NeedAssistanceAlert.fullScreenAllowed(35, canUseFullScreenIntent = { error("refused") },
+            permissionGranted = yes))
+    }
+
+    /** A paired-device and a group alert with the same id keep their own content (review of #379). */
+    @Test fun alertsWithTheSameIdUnderDifferentTagsKeepTheirOwnContent() {
+        AndroidV1MessageNotifications(app).show(V1ReceivedTextEntry(7, 0u, 0uL, "Need assistance", at, status = 2))
+        postGroup(groupMessage("Need assistance", id = 7L))
+        val alerts = shadowOf(manager).allNotifications.map { V1NeedAssistanceAlert.from(shadowOf(it.fullScreenIntent).savedIntent)!! }
+        assertEquals(setOf(V1ConversationKey.Paired.key, V1ConversationKey.Group(0x2AuL).key), alerts.map { it.conversation }.toSet())
+        val paired = alerts.single { it.conversation == V1ConversationKey.Paired.key }
+        val group = alerts.single { it.conversation != V1ConversationKey.Paired.key }
+        assertEquals("From your paired device", paired.from)
+        assertEquals("From Member 2 in Bench Required", group.from)
+        assertTrue(V1NeedAssistanceAlert.requestCode(paired) != V1NeedAssistanceAlert.requestCode(group))
+    }
+
     @Config(sdk = [35])
     @Test fun theAlertScreenShowsTheStatusSenderAndBothChoices() {
         var opened = 0

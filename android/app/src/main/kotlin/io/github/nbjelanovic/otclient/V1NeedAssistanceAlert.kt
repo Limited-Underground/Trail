@@ -77,14 +77,25 @@ internal object V1NeedAssistanceAlert {
     }
 
     /** Whether Android lets this app raise a full-screen alert (Android 14+ makes it a per-app setting). */
-    fun fullScreenAllowed(context: Context, manager: NotificationManager): Boolean = runCatching {
-        when {
-            Build.VERSION.SDK_INT >= 34 -> manager.canUseFullScreenIntent()
-            Build.VERSION.SDK_INT >= 29 -> context.checkSelfPermission(Manifest.permission.USE_FULL_SCREEN_INTENT) ==
-                PackageManager.PERMISSION_GRANTED
-            else -> true
-        }
-    }.getOrDefault(false) // A refused check must never cost the notification itself.
+    fun fullScreenAllowed(context: Context, manager: NotificationManager): Boolean = fullScreenAllowed(
+        Build.VERSION.SDK_INT,
+        // Each Android call stays behind its own version check (lint InlinedApi/NewApi).
+        canUseFullScreenIntent = { Build.VERSION.SDK_INT >= 34 && manager.canUseFullScreenIntent() },
+        permissionGranted = {
+            Build.VERSION.SDK_INT >= 29 &&
+                context.checkSelfPermission(Manifest.permission.USE_FULL_SCREEN_INTENT) == PackageManager.PERMISSION_GRANTED
+        },
+    )
+
+    /** The same rule with Android's answers passed in, so each Android version's branch can be tested. */
+    internal fun fullScreenAllowed(sdk: Int, canUseFullScreenIntent: () -> Boolean, permissionGranted: () -> Boolean) =
+        runCatching {
+            when {
+                sdk >= 34 -> canUseFullScreenIntent()
+                sdk >= 29 -> permissionGranted()
+                else -> true
+            }
+        }.getOrDefault(false) // A refused check must never cost the notification itself.
 
     fun intent(context: Context, content: Content): Intent =
         Intent(context.applicationContext, V1NeedAssistanceAlertActivity::class.java).apply {
@@ -98,8 +109,14 @@ internal object V1NeedAssistanceAlert {
             putExtra(EXTRA_ID, content.notificationId)
         }
 
+    /**
+     * One request code per posted notification, from its tag and id: a paired-device and a group notification
+     * can share an id, and a shared code would let a newer alert replace an older one's extras.
+     */
+    fun requestCode(content: Content): Int = 31 * content.notificationTag.hashCode() + content.notificationId
+
     fun pendingIntent(context: Context, content: Content): PendingIntent =
-        PendingIntent.getActivity(context.applicationContext, content.notificationId, intent(context, content),
+        PendingIntent.getActivity(context.applicationContext, requestCode(content), intent(context, content),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     fun from(intent: Intent?): Content? {

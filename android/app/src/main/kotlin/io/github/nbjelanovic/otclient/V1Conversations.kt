@@ -178,7 +178,11 @@ internal data class V1MessageNotificationContent(
 }
 
 /** Posts one notification per newly received message or status, from the connected-device service. */
-internal class AndroidV1MessageNotifications(context: Context) {
+internal class AndroidV1MessageNotifications(
+    context: Context,
+    /** Whether Android allows a full-screen alert now; a seam so tests can answer "no" on Android 14+. */
+    private val fullScreenAllowed: (Context, NotificationManager) -> Boolean = V1NeedAssistanceAlert::fullScreenAllowed,
+) {
     private val app = context.applicationContext
 
     fun show(entry: V1ReceivedTextEntry) {
@@ -227,7 +231,7 @@ internal class AndroidV1MessageNotifications(context: Context) {
                 // a full-screen alert that lights a locked phone where Android allows it.
                 builder.setCategory(Notification.CATEGORY_ALARM)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
-                if (V1NeedAssistanceAlert.fullScreenAllowed(app, manager)) {
+                if (fullScreenAllowed(app, manager)) {
                     builder.setFullScreenIntent(V1NeedAssistanceAlert.pendingIntent(app,
                         V1NeedAssistanceAlert.Content(content.title, content.sender, conversation.key,
                             atMillis, tag, notificationId)), true)
