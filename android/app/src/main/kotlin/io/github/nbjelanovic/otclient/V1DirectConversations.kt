@@ -178,6 +178,8 @@ class V1DirectConversations {
             null
         }
         is CompanionDirectResult.BlockedPeer -> null
+        // Requirement 7: the location view reads its own polls (app work, not here yet).
+        is CompanionDirectResult.Location -> null
     }
 
     private fun onPlain(result: CompanionDirectResult.Plain): CompanionDirectCommand? {

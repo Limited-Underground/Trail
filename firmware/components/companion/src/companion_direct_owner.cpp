@@ -168,6 +168,19 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
         }
         return result;
     }
+    case Op::location: {
+        if (traffic_ == nullptr) {
+            result.status = Status::unavailable;
+            return result;
+        }
+        DirectLocationPin pin{};
+        result.status = status(traffic_->location(command.text.slot, command.text.generation, pin));
+        // Only the exact conversation the phone named.
+        if (result.status == Status::ok && (pin.slot != command.text.slot || pin.generation != command.text.generation))
+            result.status = Status::stale;
+        if (result.status == Status::ok) result.location = pin;
+        return result;
+    }
     }
     return result;
 }

@@ -57,8 +57,46 @@ a new result or extend the lease.
 
 The Link Test resolves a group scope against the current trusted signed
 roster without a storage write. Consent, lease and fix occupy bounded RAM
-and add zero NVS entries. The current board rejects direct location while
-its authenticated direct-conversation owner remains open.
+and add zero NVS entries.
+
+## Direct location in the Link Test candidate (requirement 7)
+
+A direct scope ID is the first 8 bytes of the conversation's scope (the
+`scope` field that OTDC read returns), read little-endian. Its generation
+is the conversation's current traffic generation from OTDC read. The board
+verifies a direct scope only when exactly one accepted conversation has
+that ID and that current traffic generation. Each rekey starts a new
+generation, so sharing needs fresh consent after it.
+
+While the phone's lease is current, the board sends its own position to
+the peer at once, then at most every 60 s. When the lease ends and a
+position went out, it sends one stop. Each frame is a direct OTLP frame
+inside the conversation's Packet-v1 lease, the same lease that carries
+text. Only one DATA waits at a time. A position or stop never starts while
+a text waits. A text sent while a position waits answers busy for a few
+seconds. A location frame uses message IDs with the top bit set, and phone
+text IDs with that bit are refused. Location frames never enter the
+phone's delivery records or text inbox. A location frame has one attempt
+and a short expiry. Losing it ends only that frame, never the text lease.
+The board receives a position only when it names this conversation's scope
+ID. It keeps the peer's latest position in RAM for the live conversation.
+The pin is current until 150 s old, stale until 240 s, then gone. A stop
+clears it, as do End, Block, closing the conversation on the radio and any
+new traffic generation. Logs show counts only: `location sent total=n` and
+`location received total=n`.
+
+The phone polls the pin with OTDC operation 14 (`location`). The request
+uses the poll layout: slot, three zero bytes, u64 generation and a zero u32
+message ID (24 bytes). An ok answer is 32 bytes. After the 8-byte header,
+the body holds the slot, the pin state (1 current, 2 stale), two zero
+bytes, the u64 generation, the u32 age in seconds, then the i32 latitude
+and longitude in E4, all little-endian. Busy means no position is held.
+Stale means the slot or generation is no longer current. Unavailable means
+the board has no radio route. The codec refuses an age of 240 s or more, a
+pin state that does not match the age and coordinates out of range. The
+shared vectors are in `tests/fixtures/companion_direct_configuration_v1.tsv`.
+One conversation uses the radio at a time (I-190), so pins exist only for
+the live conversation.
 
 ## Radio fit and acceptance
 

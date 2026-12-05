@@ -2,6 +2,34 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-05
+
+### OT-0388 Location sharing in a direct conversation, board side (requirement 7)
+
+Part of #102 (V1 requirement 7; F10, A7; D-155). Board and protocol codec half; the app
+screens are separate work. Desk work only; no board was touched.
+
+- Direct scope for location: ID = first 8 bytes of the conversation's scope, little-endian;
+  generation = the conversation's current traffic generation, so a rekey needs fresh consent.
+  The Link Test audience source verifies a direct scope only when exactly one accepted
+  conversation has that ID at its current generation (`direct_location_audience`).
+- `ConfigurationLocationOwner::direct_position` gives the board's own position for that exact
+  scope and generation while the phone's lease is current.
+- `DirectTextSession` carries a direct `OTLP` frame as a second payload kind on the same
+  Packet-v1 lease. Location frames use message IDs with the top bit set (phone text IDs with it
+  are refused), never enter the delivery records or inbox, and are best effort: one attempt,
+  short expiry, and a loss ends only that frame (new `best_effort` send in the Packet-v1 node).
+  Receive admits only a direct frame naming this conversation's scope ID.
+- `DirectConversationRadio` sends the position at once when the lease starts, then at most
+  every 60 s, one stop after it ends; text goes first. It keeps the peer's latest position in
+  RAM (current until 150 s, stale until 240 s, then gone; cleared by stop, End, Block, closing
+  the chat on the radio and a new generation). Logs `location sent total=n` and
+  `location received total=n`, no coordinates. No NVS entries.
+- OTDC operation 14 `location` (phone poll, 24-byte request, 32-byte answer) in the board codec,
+  command owner, dispatcher, the Android protocol codec (`PollLocation`, `Location` with a
+  redacted `toString`) and the Console codec; 23 new shared vectors. Design text in
+  `docs/security/V1_LOCATION_SHARING.md`.
+
 ## 2026-12-04
 
 ### OT-0385 Heltec V4.3 radio-off build target (I-085, D-142)

@@ -41,6 +41,16 @@ struct DirectScopeStores {
     persistence::PersistentStorage* state_tail{};
 };
 
+// Requirement 7: the board's location owner, asked for this board's own
+// position for one conversation while the phone's sharing lease for exactly
+// that scope ID and traffic generation is current. Anything else: nothing.
+class DirectLocationSource {
+public:
+    virtual ~DirectLocationSource() = default;
+    virtual std::optional<location::v1::Frame> direct_position(std::uint64_t scope_id, std::uint64_t generation,
+                                                               std::uint64_t now_ms) = 0;
+};
+
 // The board side: storage, the identity hand-off and the radio queue.
 class DirectRadioPort {
 public:
@@ -80,6 +90,16 @@ public:
     static constexpr std::uint64_t kSwitchMs = 5000;
     // The text session's own deadline. After it, the keys are renewed.
     static constexpr std::uint64_t kTextLifetimeMs = 6ULL * 60 * 60 * 1000;
+    // Requirement 7: this board's position goes at once when the phone's lease
+    // starts, then at most this often; one stop after the lease ends.
+    static constexpr std::uint64_t kLocationIntervalMs = 60000;
+    // The peer's position shows as current until this age, stale until
+    // kRemovePinMs, then is gone.
+    static constexpr std::uint64_t kStalePinMs = 150000;
+    static constexpr std::uint64_t kRemovePinMs = 240000;
+    struct LocationCounters {
+        std::uint32_t sent{0}, received{0};
+    };
 
     DirectConversationRadio(DirectRadioPort& port, radio::RadioTransport& radio,
                             security::SecureRandomSource& random)
@@ -89,6 +109,9 @@ public:
     DirectConversationRadio& operator=(const DirectConversationRadio&) = delete;
 
     void bind(DirectConversationOwner& owner) { owner_ = &owner; }
+    // Requirement 7 (Link Test): without a source no position goes out.
+    void bind_location(DirectLocationSource* source) { location_ = source; }
+    [[nodiscard]] const LocationCounters& location_counters() const { return location_counters_; }
 
     // DirectPacketPort (called by the consent owner).
     bool claim(const DirectIdentity& scope, std::uint64_t generation) override;
@@ -130,6 +153,7 @@ public:
                           DirectReceivedText& out) override;
     DirectResult delivery(std::size_t slot, std::uint64_t generation, std::uint32_t id,
                           DirectConfigurationDelivery& out) override;
+    DirectResult location(std::size_t slot, std::uint64_t generation, DirectLocationPin& out) override;
 
 private:
     enum class Queued : std::uint8_t { none, rekey, text };
@@ -162,6 +186,16 @@ private:
         std::uint8_t size{};
         std::array<std::uint8_t, kDirectConfigurationMaxTextBytes> bytes{};
     };
+    // The peer's latest position for the live conversation (RAM only).
+    struct Pin {
+        bool held{};
+        std::size_t slot{};
+        DirectBinding binding{};
+        std::uint64_t generation{};
+        location::v1::Coordinates position{};
+        std::uint32_t fix_age_ms{};
+        std::uint64_t received_ms{};
+    };
     struct Outbound {
         bool used{};
         std::size_t slot{};
@@ -189,6 +223,9 @@ private:
     void drop_text();
     void take_inbound(std::uint64_t now);
     void fail_queued_sends();
+    void share_location(std::uint64_t now);
+    void keep_location(const location::v1::Frame& frame, std::uint64_t now);
+    void clear_location();
     bool current(std::size_t slot, std::uint64_t generation, DirectBinding& binding) const;
 
     DirectRadioPort& port_;
@@ -212,6 +249,13 @@ private:
     std::array<Outbound, kOutbox> outbox_{};
     std::uint32_t serial_{0};
     std::uint64_t order_{0};
+    DirectLocationSource* location_{nullptr};
+    LocationCounters location_counters_{};
+    Pin pin_{};
+    // This board's position under the current text session.
+    bool location_out_{false};
+    std::uint64_t location_at_ms_{0};
+    std::uint32_t location_sequence_{0};
     bool identity_held_{false}, allowed_{false}, may_send_{false};
 };
 
