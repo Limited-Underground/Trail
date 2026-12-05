@@ -23,6 +23,8 @@ namespace {
 companion::GroupJoinProgress g_join_progress{};
 GroupMessageHandler g_message_handler = nullptr;
 void* g_message_context = nullptr;
+MemberAcceptedHandler g_accepted_handler = nullptr;
+void* g_accepted_context = nullptr;
 
 class BoardGroupPlatform final : public companion::GroupConfigurationPlatform {
 public:
@@ -74,6 +76,29 @@ public:
     }
 
     bool local_key(identity::roster::PublicKey& out) noexcept { return read_key(&inputs_, out); }
+
+    // I-159: the board identity signs an introduced-pair start or binding
+    // (only that exact input; the identity owner checks it), through
+    // whichever owner holds the identity.
+    bool sign_pair(const std::uint8_t* bytes, std::size_t size, identity::roster::Signature& out) noexcept {
+#if OPENTRAIL_LORA_LINK_TEST
+        if (inputs_.pairing && inputs_.pairing->owns_enrollment_identity()) return false;
+        if (inputs_.messaging && inputs_.messaging->owns_enrollment_identity())
+            return inputs_.messaging->sign_qr_join_frame(bytes, size, out);
+        // F9: a live direct chat holds it; sign with that live copy (one owner).
+        if (auto* direct = ::opentrail::target::heltec_v4_bench::direct_identity_holder())
+            return direct->sign_qr_join_frame(bytes, size, out);
+#endif
+        return ::opentrail::targets::heltec_v4_bench::sign_retained_qr_join_frame(bytes, size, out);
+    }
+
+    void member_accepted(std::uint64_t group) noexcept override {
+        if (g_accepted_handler) g_accepted_handler(g_accepted_context, group);
+    }
+
+    void roster_stored(std::uint64_t group) noexcept override {
+        if (g_accepted_handler) g_accepted_handler(g_accepted_context, group);
+    }
 
     bool local_alias(std::array<char, identity::roster::kMaximumAliasBytes>& out,
                      std::size_t& size) noexcept override {
@@ -240,6 +265,23 @@ bool companion_group_local_key(identity::roster::PublicKey& out) {
 void register_group_message_handler(GroupMessageHandler handler, void* context) {
     g_message_context = context;
     g_message_handler = handler;
+}
+
+void register_member_accepted_handler(MemberAcceptedHandler handler, void* context) {
+    g_accepted_context = context;
+    g_accepted_handler = handler;
+}
+
+bool companion_group_sign_pair(const std::uint8_t* bytes, std::size_t size, identity::roster::Signature& out) {
+    return g_platform != nullptr && g_platform->sign_pair(bytes, size, out);
+}
+
+persistence::PersistentKvBackend* companion_group_roster_storage() {
+    return g_platform != nullptr && g_platform->rosters.ready() ? &g_platform->rosters : nullptr;
+}
+
+persistence::PersistentKvBackend* companion_group_catalog_storage() {
+    return g_platform != nullptr && g_platform->catalog.ready() ? &g_platform->catalog : nullptr;
 }
 
 #if OPENTRAIL_LORA_LINK_TEST

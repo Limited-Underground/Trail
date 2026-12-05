@@ -19,6 +19,7 @@ constexpr std::size_t kProofBytes = roster::kBindingBytes + 2 * roster::kSignatu
 constexpr std::size_t kRecordBytes = 4 + kScopeBytes + 1 + 4 + 4 + kProofBytes + 4;
 constexpr std::size_t kLaneBytes = 4 + kScopeBytes + 4 + 1 + std::tuple_size_v<Bytes> + 4;
 constexpr std::array<std::uint8_t, 4> kPairMagic{'O', 'T', 'P', 2}, kLaneMagic{'O', 'T', 'L', 1};
+static_assert(kRecordBytes == GroupPairRecords::kRecordBytes && kLaneBytes == GroupPairRecords::kLaneRecordBytes);
 
 struct Writer {
     std::uint8_t* at;
@@ -102,9 +103,10 @@ bool valid_blob(const std::array<std::uint8_t, Size>& blob,
 }
 
 template <std::size_t Size>
-Error read_blob(PersistentKvBackend& backend, const char* key, std::array<std::uint8_t, Size>& blob) {
+Error read_blob(PersistentKvBackend& backend, const char* space, const char* key,
+                std::array<std::uint8_t, Size>& blob) {
     std::size_t actual{};
-    const auto result = backend.read_blob(kPersistentKvPartitionLabel, kGroupPairRecordsNamespace,
+    const auto result = backend.read_blob(kPersistentKvPartitionLabel, space,
                                           key, blob.data(), blob.size(), actual);
     if (result == PersistentKvBackendError::not_found) return Error::missing;
     if (result != PersistentKvBackendError::none) return Error::storage_failure;
@@ -217,7 +219,7 @@ bool GroupPairRecords::current_binding(const Scope& scope, roster::PairStep step
 Error GroupPairRecords::load_record(std::size_t slot, Record& output) {
     std::array<std::uint8_t, kRecordBytes> blob{};
     const auto key = pair_key(slot);
-    const auto result = read_blob(backend_, key.data(), blob);
+    const auto result = read_blob(backend_, kGroupPairRecordsNamespace, key.data(), blob);
     if (result != Error::none) return result;
     if (!valid_blob(blob, kPairMagic)) return Error::malformed;
 
@@ -271,13 +273,13 @@ Error GroupPairRecords::store_record(const Scope& scope, Record& record) {
     writer.bytes(record.proof);
     writer.number(configuration_crc32({blob.data(), blob.size() - 4}));
     const auto key = pair_key(scope.location.slot);
-    return write_verified(key.data(), blob.data(), blob.size(), readback.data()) ? Error::none : Error::storage_failure;
+    return write_verified(kGroupPairRecordsNamespace, key.data(), blob.data(), blob.size(), readback.data()) ? Error::none : Error::storage_failure;
 }
 
 Error GroupPairRecords::load_lane(const Scope& scope, std::uint32_t epoch, GroupPairLane lane, Image& output) {
     std::array<std::uint8_t, kLaneBytes> blob{};
     const auto key = lane_key(scope.location.slot, lane);
-    const auto result = read_blob(backend_, key.data(), blob);
+    const auto result = read_blob(backend_, kGroupPairLanesNamespace, key.data(), blob);
     if (result != Error::none) return result;
     if (!valid_blob(blob, kLaneMagic)) return Error::malformed;
     Reader reader{blob.data() + kLaneMagic.size()};
@@ -304,16 +306,15 @@ Error GroupPairRecords::store_lane(const Scope& scope, std::uint32_t epoch, Grou
     writer.bytes(input);
     writer.number(configuration_crc32({blob.data(), blob.size() - 4}));
     const auto key = lane_key(scope.location.slot, lane);
-    if (!write_verified(key.data(), blob.data(), blob.size(), readback.data())) {
+    if (!write_verified(kGroupPairLanesNamespace, key.data(), blob.data(), blob.size(), readback.data())) {
         return Error::storage_failure;
     }
     lane_floors_[static_cast<std::size_t>(lane)] = input;
     return Error::none;
 }
 
-bool GroupPairRecords::write_verified(const char* key, const std::uint8_t* bytes, std::size_t size,
-                                      std::uint8_t* readback) {
-    constexpr auto space = kGroupPairRecordsNamespace;
+bool GroupPairRecords::write_verified(const char* space, const char* key, const std::uint8_t* bytes,
+                                      std::size_t size, std::uint8_t* readback) {
     constexpr auto partition = kPersistentKvPartitionLabel;
     std::size_t actual{};
     if (backend_.write_blob(partition, space, key, bytes, size) != PersistentKvBackendError::none ||

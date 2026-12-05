@@ -16,6 +16,9 @@
 //   (the F5 profile, unchanged).
 // Closing the link (failure, idle) keeps every lane. Lanes end only when the
 // pair's keys are wiped (Stop Trust) or replaced by a new join.
+// I-159: an introduced pair uses the same engine over the keys and lanes of
+// its committed binding (GroupIntroducedPairs, GroupPairRecords); the
+// transaction is the binding transcript and the label is its own.
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -43,6 +46,10 @@ public:
         identity::roster::Digest transaction{};
         Key transmit{}, receive{};
         bool local_is_admin{false};  // direction 0 runs from the admin to the member
+        // I-159: an introduced pair (two members, keys from its signed
+        // binding). Its lanes use their own HKDF label, and direction 0
+        // runs from the initiator (local_is_admin then names the initiator).
+        bool introduced{false};
     };
     struct Lanes {
         persistence::PersistentStorage *data_tx{}, *ack_tx{}, *data_rx{}, *ack_rx{};

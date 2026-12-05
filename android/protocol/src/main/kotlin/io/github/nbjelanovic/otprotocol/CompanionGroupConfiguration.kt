@@ -16,7 +16,35 @@ enum class CompanionGroupOperation(val wire: Int) {
     SEND_GROUP_TEXT(10), READ_GROUP_MESSAGES(11), GROUP_DELIVERY(12),
     /** I-212: one member position the board received for a group, by index. */
     READ_GROUP_LOCATIONS(13),
+    /** I-159: this person's one tap accepting a newer member (D-059), and each member's pair state. */
+    ACCEPT_MEMBER(14), GROUP_PAIRS(15),
 }
+
+/** I-159: whether this board has a pair with another member of a group (Group Pairs). */
+enum class CompanionGroupPairState(val wire: Int) {
+    /** Not paired with this member (no longer listed). */
+    NONE(0),
+    /** Texts and positions reach this member. */
+    CONNECTED(1),
+    /** A newer member waits for this person's one tap. */
+    NEEDS_YOUR_OK(2),
+    /** Waiting for the other member: their tap, or their device in range. */
+    WAITING(3),
+    /** The two devices are setting up their pair. */
+    CONNECTING(4),
+    /** The device could not keep the pair's records; it tries again. */
+    FAILED(5),
+}
+
+/** One other member of a group and its [state]. [member] is the first 8 bytes of its key. */
+class CompanionGroupPair(member: ByteArray, val state: CompanionGroupPairState) {
+    private val tag = member.copyOf()
+    val member: ByteArray get() = tag.copyOf()
+    override fun toString() = "CompanionGroupPair(state=$state, member=redacted)"
+}
+
+/** Group Pairs result (every other member, in roster order) and Accept Member result (one member). */
+data class CompanionGroupPairs(val groupId: ULong, val members: List<CompanionGroupPair>)
 
 /**
  * One member position a board received (I-212 Read Group Locations): the [index]th of [count] in
@@ -167,6 +195,7 @@ data class CompanionGroupResult(
     val message: CompanionGroupMessage? = null,
     val delivery: CompanionGroupDelivery? = null,
     val location: CompanionGroupLocation? = null,
+    val pairs: CompanionGroupPairs? = null,
 )
 
 class CompanionGroupRosterMember(
@@ -293,6 +322,67 @@ object CompanionGroupConfigurationCodec {
             member = bytes.copyOfRange(HEADER_BYTES + 10, HEADER_BYTES + 10 + SENDER_TAG_BYTES),
             stale = stale == 1, latitudeE4 = latitude, longitudeE4 = longitude, ageSeconds = age,
         ))
+    }
+
+    private const val ACCEPT_COMMAND_BYTES = HEADER_BYTES + 8 + SENDER_TAG_BYTES
+    private const val PAIRS_COMMAND_BYTES = HEADER_BYTES + 8
+    private const val PAIRS_RESULT_FIXED = HEADER_BYTES + 8 + 1
+    private const val PAIRS_ENTRY_BYTES = SENDER_TAG_BYTES + 1
+    const val MAX_PAIR_MEMBERS = 5
+
+    /**
+     * I-159: this person's one tap accepting [member] (its key or the first 8 bytes of it), a member
+     * added to [groupId] after this device. The board keeps the tap; its device then pairs with the
+     * member's device on its own.
+     */
+    fun acceptMember(groupId: ULong, member: ByteArray): ByteArray? {
+        if (groupId == 0uL || member.size < SENDER_TAG_BYTES) return null
+        val tag = member.copyOf(SENDER_TAG_BYTES)
+        if (tag.all { it == 0.toByte() }) return null
+        return command(ACCEPT_COMMAND_BYTES, CompanionGroupOperation.ACCEPT_MEMBER).also {
+            littleEndian(it).putLong(HEADER_BYTES, groupId.toLong())
+            tag.copyInto(it, HEADER_BYTES + 8)
+        }
+    }
+
+    /** I-159: the pair state of every other member of [groupId]. */
+    fun groupPairs(groupId: ULong): ByteArray? {
+        if (groupId == 0uL) return null
+        return command(PAIRS_COMMAND_BYTES, CompanionGroupOperation.GROUP_PAIRS).also {
+            littleEndian(it).putLong(HEADER_BYTES, groupId.toLong())
+        }
+    }
+
+    private fun decodePairsResult(
+        operation: CompanionGroupOperation,
+        status: CompanionGroupStatus,
+        bytes: ByteArray,
+    ): CompanionGroupResult? {
+        if (status != CompanionGroupStatus.OK) {
+            return CompanionGroupResult(operation, status).takeIf { bytes.size == HEADER_BYTES }
+        }
+        if (bytes.size < HEADER_BYTES + 8) return null
+        val group = littleEndian(bytes).getLong(HEADER_BYTES).toULong()
+        if (group == 0uL) return null
+        if (operation == CompanionGroupOperation.ACCEPT_MEMBER) {
+            if (bytes.size != ACCEPT_COMMAND_BYTES) return null
+            val tag = bytes.copyOfRange(HEADER_BYTES + 8, ACCEPT_COMMAND_BYTES)
+            if (tag.all { it == 0.toByte() }) return null
+            return CompanionGroupResult(operation, status, pairs = CompanionGroupPairs(
+                group, listOf(CompanionGroupPair(tag, CompanionGroupPairState.NONE)),
+            ))
+        }
+        if (bytes.size < PAIRS_RESULT_FIXED) return null
+        val count = u8(bytes[HEADER_BYTES + 8])
+        if (count > MAX_PAIR_MEMBERS || bytes.size != PAIRS_RESULT_FIXED + count * PAIRS_ENTRY_BYTES) return null
+        val members = (0 until count).map { i ->
+            val at = PAIRS_RESULT_FIXED + i * PAIRS_ENTRY_BYTES
+            val tag = bytes.copyOfRange(at, at + SENDER_TAG_BYTES)
+            val state = CompanionGroupPairState.entries.firstOrNull { it.wire == u8(bytes[at + SENDER_TAG_BYTES]) }
+            if (state == null || tag.all { it == 0.toByte() }) return null
+            CompanionGroupPair(tag, state)
+        }
+        return CompanionGroupResult(operation, status, pairs = CompanionGroupPairs(group, members))
     }
 
     /** F8: the delivery counts of sent text [number] in [groupId]. */
@@ -551,6 +641,11 @@ object CompanionGroupConfigurationCodec {
             CompanionGroupOperation.READ_GROUP_MESSAGES -> bytes.size == READ_MESSAGES_COMMAND_BYTES
             CompanionGroupOperation.READ_GROUP_LOCATIONS -> bytes.size == LOCATIONS_COMMAND_BYTES &&
                 littleEndian(bytes).getLong(HEADER_BYTES) != 0L && u8(bytes[HEADER_BYTES + 8]) < MAX_LOCATION_PEERS
+            CompanionGroupOperation.ACCEPT_MEMBER -> bytes.size == ACCEPT_COMMAND_BYTES &&
+                littleEndian(bytes).getLong(HEADER_BYTES) != 0L &&
+                (HEADER_BYTES + 8 until ACCEPT_COMMAND_BYTES).any { bytes[it] != 0.toByte() }
+            CompanionGroupOperation.GROUP_PAIRS -> bytes.size == PAIRS_COMMAND_BYTES &&
+                littleEndian(bytes).getLong(HEADER_BYTES) != 0L
             CompanionGroupOperation.GROUP_DELIVERY -> bytes.size == DELIVERY_COMMAND_BYTES &&
                 littleEndian(bytes).getLong(HEADER_BYTES) != 0L && littleEndian(bytes).getInt(HEADER_BYTES + 8) != 0
             CompanionGroupOperation.CREATE -> bytes.size > HEADER_BYTES && u8(bytes[HEADER_BYTES]) in 0..2 && (bytes.size == HEADER_BYTES + 1 ||
@@ -576,6 +671,8 @@ object CompanionGroupConfigurationCodec {
         val status = CompanionGroupStatus.entries.firstOrNull { it.wire == u8(bytes[6]) } ?: return null
         if (operation == CompanionGroupOperation.JOIN_PROGRESS) return decodeJoinProgress(status, bytes)
         if (operation == CompanionGroupOperation.READ_GROUP_LOCATIONS) return decodeLocationResult(status, bytes)
+        if (operation == CompanionGroupOperation.ACCEPT_MEMBER || operation == CompanionGroupOperation.GROUP_PAIRS)
+            return decodePairsResult(operation, status, bytes)
         if (operation == CompanionGroupOperation.SEND_GROUP_TEXT || operation == CompanionGroupOperation.READ_GROUP_MESSAGES ||
             operation == CompanionGroupOperation.GROUP_DELIVERY
         ) return decodeMessageResult(operation, status, bytes)

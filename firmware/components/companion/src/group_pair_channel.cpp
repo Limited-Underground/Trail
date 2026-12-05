@@ -29,6 +29,10 @@ bool nonzero(const std::array<std::uint8_t, Size>& value) {
 // Group pairs get their own label, so a group pair key can never produce an
 // F5 or direct-conversation binding even from equal inputs.
 constexpr char kLabel[] = "OpenTrail Packet-v1 QR group pair binding HKDF-SHA256 v1";
+// I-159: introduced pairs (two members, keys from their signed binding).
+constexpr char kIntroducedLabel[] = "OpenTrail Packet-v1 introduced group pair binding HKDF-SHA256 v1";
+constexpr std::size_t kLongestLabel = sizeof(kIntroducedLabel) > sizeof(kLabel) ? sizeof(kIntroducedLabel) - 1
+                                                                                : sizeof(kLabel) - 1;
 // From the admin to the member, and back.
 constexpr std::uint8_t kFromAdmin = 0, kFromMember = 1;
 // Group texts are rare: allow a few attempts and up to 40 seconds.
@@ -60,10 +64,12 @@ bool GroupPairChannel::derive(Binding& out, const Key& split, bool from_local, T
     const bool from_admin = from_local == keys_.local_is_admin;
     const std::uint8_t direction = from_admin ? kFromAdmin : kFromMember;
 
-    std::array<unsigned char, sizeof(kLabel) - 1 + 32 + 32 + 8 + 4 + 1 + 1> info{};
+    std::array<unsigned char, kLongestLabel + 32 + 32 + 8 + 4 + 1 + 1> info{};
     std::size_t at = 0;
-    std::memcpy(info.data(), kLabel, sizeof(kLabel) - 1);
-    at += sizeof(kLabel) - 1;
+    const char* label = keys_.introduced ? kIntroducedLabel : kLabel;
+    const std::size_t label_size = keys_.introduced ? sizeof(kIntroducedLabel) - 1 : sizeof(kLabel) - 1;
+    std::memcpy(info.data(), label, label_size);
+    at += label_size;
     std::memcpy(info.data() + at, sender.data(), 32);
     at += 32;
     std::memcpy(info.data() + at, recipient.data(), 32);

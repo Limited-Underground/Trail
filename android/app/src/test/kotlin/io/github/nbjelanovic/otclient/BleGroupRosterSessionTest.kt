@@ -1,5 +1,6 @@
 package io.github.nbjelanovic.otclient
 
+import io.github.nbjelanovic.otprotocol.CompanionGroupPairState
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -173,6 +174,74 @@ class BleGroupRosterSessionTest {
         }
     }
 
+    /** I-159: pair states are read after the roster; the tap is sent and read back. */
+    @Test
+    fun pairStatesFollowTheRosterAndAcceptIsReadBack() {
+        val h = Harness()
+        val bytes = wire.threeMemberRoster()
+        val scope = wire.scopeFor(bytes)
+        h.refresh()
+        h.roster(0, bytes = bytes, scope = scope)
+        (1..3).forEach(h::missing)
+        val group = h.session.state.groups.single()
+        assertEquals(listOf("Admin", "Bea", "Cal"), group.members.map { it.alias })
+        assertTrue(group.members.all { it.pairState == null })
+        // A read-only question follows for the three-member group.
+        h.expect(wire.message(wire.GROUP_PAIRS) + wire.groupIdBytes())
+        h.deliver(wire.message(wire.GROUP_PAIRS) + wire.groupIdBytes() + byteArrayOf(2) +
+            ByteArray(8) { 0x23 } + byteArrayOf(1) + ByteArray(8) { 0x55 } + byteArrayOf(2))
+        val read = h.session.state.groups.single()
+        assertEquals(listOf(CompanionGroupPairState.CONNECTED, null, CompanionGroupPairState.NEEDS_YOUR_OK),
+            read.members.map { it.pairState })
+        assertFalse(h.session.state.busy)
+
+        val cal = read.members[2]
+        assertFalse(h.session.submit(V1BoardGroupAction.AcceptMember(read, read.members[0])))  // the admin
+        assertTrue(h.session.submit(V1BoardGroupAction.AcceptMember(read, cal)))
+        h.expect(wire.message(wire.ACCEPT_MEMBER) + wire.groupIdBytes() + ByteArray(8) { 0x55 })
+        h.deliver(wire.message(wire.ACCEPT_MEMBER) + wire.groupIdBytes() + ByteArray(8) { 0x55 })
+        h.roster(0, bytes = bytes, scope = scope)
+        (1..3).forEach(h::missing)
+        assertTrue(assertNotNull(h.session.state.notice).contains("Accepted"))
+        h.expect(wire.message(wire.GROUP_PAIRS) + wire.groupIdBytes())
+        // An older device answers "unavailable": the states stay unknown, nothing fails.
+        h.deliver(wire.message(wire.GROUP_PAIRS, 1))
+        assertTrue(h.session.state.groups.single().members.all { it.pairState == null })
+        assertTrue(assertNotNull(h.session.state.notice).contains("Accepted"))
+        assertEquals(1, h.sent.count { it.payload[5] == wire.ACCEPT_MEMBER.toByte() })
+    }
+
+    /** I-159 (D-260 part 4): after an Accept the tab asks for the pair states again by itself. */
+    @Test
+    fun pairStatesCanBeReadAgainWithoutARosterRead() {
+        val h = Harness()
+        assertFalse(h.session.submit(V1BoardGroupAction.PairStates))  // no groups read yet
+        val bytes = wire.threeMemberRoster()
+        h.refresh()
+        h.roster(0, bytes = bytes, scope = wire.scopeFor(bytes))
+        (1..3).forEach(h::missing)
+        h.expect(wire.message(wire.GROUP_PAIRS) + wire.groupIdBytes())
+        assertFalse(h.session.submit(V1BoardGroupAction.PairStates))  // the first read is still open
+        h.deliver(wire.message(wire.GROUP_PAIRS) + wire.groupIdBytes() + byteArrayOf(1) +
+            ByteArray(8) { 0x55 } + byteArrayOf(3))
+        val before = h.session.state.groups.single()
+        assertEquals(CompanionGroupPairState.WAITING, before.members[2].pairState)
+        val sent = h.sent.size
+        assertTrue(h.session.submit(V1BoardGroupAction.PairStates))
+        assertEquals(sent + 1, h.sent.size)
+        h.expect(wire.message(wire.GROUP_PAIRS) + wire.groupIdBytes())
+        h.deliver(wire.message(wire.GROUP_PAIRS) + wire.groupIdBytes() + byteArrayOf(1) +
+            ByteArray(8) { 0x55 } + byteArrayOf(1))
+        val after = h.session.state.groups.single()
+        assertEquals(CompanionGroupPairState.CONNECTED, after.members[2].pairState)
+        assertEquals(before.members.map { it.alias }, after.members.map { it.alias })  // no roster read
+        assertFalse(h.session.state.busy)
+        val tag = after.members[2].senderTag
+        assertFalse(pairWatchDone(listOf(before), before.groupId, tag))
+        assertTrue(pairWatchDone(listOf(after), after.groupId, tag))
+        assertFalse(pairWatchDone(emptyList(), after.groupId, tag))  // groups still being read
+    }
+
     private class Harness {
         data class Sent(val exchange: UInt, val payload: ByteArray)
         private var nextExchange = 1u
@@ -210,11 +279,16 @@ class BleGroupRosterSessionTest {
             deliver(GroupRosterResponseFixture.message(GroupRosterResponseFixture.READ_ROSTER, GroupRosterResponseFixture.MISSING))
         }
 
-        fun roster(slot: Int, state: Int = GroupRosterResponseFixture.ACTIVE, bytes: ByteArray = GroupRosterResponseFixture.rosterBytes()) {
+        fun roster(
+            slot: Int,
+            state: Int = GroupRosterResponseFixture.ACTIVE,
+            bytes: ByteArray = GroupRosterResponseFixture.rosterBytes(),
+            scope: ByteArray = GroupRosterResponseFixture.scope(),
+        ) {
             for (offset in bytes.indices step 42) {
-                expect(GroupRosterResponseFixture.readRequest(slot, offset, state))
+                expect(GroupRosterResponseFixture.readRequest(slot, offset, state, scope))
                 assertTrue(session.state.groups.isEmpty())
-                deliver(GroupRosterResponseFixture.rosterResult(slot, offset, state = state, bytes = bytes))
+                deliver(GroupRosterResponseFixture.rosterResult(slot, offset, state = state, scope = scope, bytes = bytes))
             }
         }
     }
@@ -245,9 +319,30 @@ internal object GroupRosterResponseFixture {
             "01010100000001" + "23".repeat(32) + "0541646d696e" + "5a".repeat(64),
     )
 
-    fun readRequest(slot: Int, offset: Int = 0, state: Int = ACTIVE): ByteArray =
+    fun readRequest(slot: Int, offset: Int = 0, state: Int = ACTIVE, scope: ByteArray = scope()): ByteArray =
         message(READ_ROSTER) + position(slot, if (offset == 0) 0 else state, offset) +
-            if (offset == 0) byteArrayOf() else scope()
+            if (offset == 0) byteArrayOf() else scope
+
+    // I-159: Accept Member and Group Pairs.
+    const val ACCEPT_MEMBER = 14
+    const val GROUP_PAIRS = 15
+
+    fun groupIdBytes(): ByteArray = hex("08070605040302f1")
+
+    /** Version 3 of the sample group: Admin (0x23...), Bea (0x44...) and Cal (0x55...). */
+    fun threeMemberRoster(): ByteArray = hex(
+        "4f54475201f10203040506070800000003" + "11".repeat(32) + "0103" +
+            "0100000001" + "23".repeat(32) + "0541646d696e" +
+            "0200000002" + "44".repeat(32) + "03426561" +
+            "0200000003" + "55".repeat(32) + "0343616c" + "5a".repeat(64),
+    )
+
+    /** The scope the device returns for [bytes]: admin key, group, roster digest. */
+    fun scopeFor(bytes: ByteArray): ByteArray {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .apply { update("OpenTrail group roster digest v1".encodeToByteArray()) }.digest(bytes)
+        return hex("23".repeat(32)) + groupIdBytes() + digest
+    }
 
     fun rosterResult(
         slot: Int,

@@ -38,6 +38,12 @@ public:
     [[nodiscard]] virtual GroupConfigurationResult group_messages(const GroupConfigurationCommand& command) noexcept {
         return {command.operation, GroupConfigurationStatus::unavailable};
     }
+    // I-159: a member's acceptance was stored for `group` (the board's
+    // introduced pairs look again at once). The default does nothing.
+    virtual void member_accepted(std::uint64_t /*group*/) noexcept {}
+    // I-159 review: a new roster or a group's end was stored for `group` (a
+    // removed member's introduced pairs end at once). The default does nothing.
+    virtual void roster_stored(std::uint64_t /*group*/) noexcept {}
     // I-158: this board's roster alias, from its public name (cut to a whole
     // character within the alias limit). False when no usable name is set.
     [[nodiscard]] virtual bool local_alias(std::array<char, identity::roster::kMaximumAliasBytes>& /*out*/,
@@ -162,6 +168,9 @@ private:
     [[nodiscard]] GroupConfigurationResult read_invite(const GroupConfigurationCommand&);
     [[nodiscard]] GroupConfigurationResult join(const DeviceNameContext&, std::uint64_t admitted_ms,
         const GroupConfigurationCommand&, const identity::roster::RosterSigner&, const Slots&);
+    [[nodiscard]] GroupConfigurationResult accept_member(const DeviceNameContext&, std::uint64_t admitted_ms,
+        const GroupConfigurationCommand&, const identity::roster::RosterSigner&, const Slots&);
+    [[nodiscard]] GroupConfigurationResult stored(GroupConfigurationResult result) noexcept;
     [[nodiscard]] std::uint64_t now() noexcept { return authority_.current().now_ms; }
     [[nodiscard]] identity::roster::DurableRosterError open_qr_group(const identity::roster::qr::Descriptor&,
         identity::roster::DurableRosterSnapshot&);

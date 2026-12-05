@@ -9,7 +9,11 @@
 
 namespace opentrail::persistence {
 
-inline constexpr char kGroupPairRecordsNamespace[] = "ot_group_pair";
+// I-159: each pair's public record (history, evidence) and its four lanes,
+// in two namespaces of their own (one record size each on the board; the QR
+// pair keys keep `ot_group_pair`).
+inline constexpr char kGroupPairRecordsNamespace[] = "ot_group_ipr";
+inline constexpr char kGroupPairLanesNamespace[] = "ot_group_ipl";
 
 enum class GroupPairRecordsError : std::uint8_t {
     none, unavailable, missing, wrong_incarnation, malformed, storage_failure,
@@ -33,6 +37,10 @@ struct GroupPairHistory {
 // keys of a QR-joined pair are kept separately (GroupQrPairKeys, D-179).
 class GroupPairRecords final {
 public:
+    // Stored sizes: one pair record, and one record per lane.
+    static constexpr std::size_t kRecordBytes = 606;
+    static constexpr std::size_t kLaneRecordBytes = 262;
+
     GroupPairRecords(PersistentKvBackend& backend, identity::roster::DurableGroupRoster& roster,
                      identity::roster::GroupState& live_group,
                      const identity::roster::PublicKey& peer_key,
@@ -111,7 +119,7 @@ private:
     Error transition(GroupPairPhase from, GroupPairPhase to, identity::roster::PairStep step);
     bool access(GroupPairLane lane, Image& output);
     bool save(GroupPairLane lane, const Image& input);
-    bool write_verified(const char* key, const std::uint8_t* bytes, std::size_t size,
+    bool write_verified(const char* space, const char* key, const std::uint8_t* bytes, std::size_t size,
                         std::uint8_t* readback);
 
     PersistentKvBackend& backend_;

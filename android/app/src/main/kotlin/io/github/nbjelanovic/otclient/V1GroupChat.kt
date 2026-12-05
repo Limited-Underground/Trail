@@ -76,8 +76,8 @@ internal object V1GroupChatRules {
     /** What happened to a sent text, in plain words. */
     fun deliveryText(message: V1GroupChatMessage): String {
         val d = message.delivery ?: return "Sending"
-        val noPair = if (d.noPair == 0) "" else " · ${d.noPair} " + (if (d.noPair == 1) "member has" else "members have") + " no pair yet"
-        if (d.total == 0) return "Not sent: no member has a pair with your device yet"
+        val noPair = if (d.noPair == 0) "" else " · ${d.noPair} " + (if (d.noPair == 1) "member" else "members") + " not connected yet"
+        if (d.total == 0) return "Not sent: no member is connected with your device yet"
         val main = when {
             d.delivered == d.total -> if (d.total == 1) "Delivered" else "Delivered to all ${d.total}"
             d.failed == d.total -> "Not delivered"
@@ -95,11 +95,15 @@ internal object V1GroupChatRules {
         return d.total == 0 || d.failed > 0 || (message.deliveryFinal && d.delivered < d.total)
     }
 
-    /** Who a text goes to today (F8: admin and members only; member-to-member pairs don't exist yet). */
+    /**
+     * Who a text goes to (I-159: members pair with each other once each accepted the newer one, so
+     * texts reach everyone connected with this device; the Group tab shows who is connected).
+     */
     fun reachText(administrator: Boolean?): String = when (administrator) {
         true -> "Your messages go to every member who has joined through your device."
-        false -> "Your messages go to the group's administrator. Members can't reach each other directly yet."
-        null -> "Messages go only to members who have a pair with your device."
+        false -> "Your messages go to the administrator and to every member your device is connected with. " +
+            "See who is connected on the Group tab."
+        null -> "Messages go only to members connected with your device."
     }
 }
 

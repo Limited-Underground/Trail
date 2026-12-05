@@ -42,6 +42,8 @@ internal class BleGroupRosterSession(
     private var joinUpload: InviteBytes? = null
     private var joinReview: CompanionGroupInvite? = null
     private var issued: V1BoardGroupInvite? = null
+    // I-159: groups whose members' pair states are still to be read.
+    private val pairsQueue = ArrayDeque<ULong>()
 
     var state = V1BoardGroupState(supported = true)
         private set
@@ -56,9 +58,11 @@ internal class BleGroupRosterSession(
     fun submit(action: V1BoardGroupAction): Boolean {
         if (busy || !isCurrent()) return false
         if (action == V1BoardGroupAction.JoinProgress) return askJoinProgress()
+        if (action == V1BoardGroupAction.PairStates) return askPairStates()
         val selected = when (action) {
             is V1BoardGroupAction.StopTrust -> action.group
             is V1BoardGroupAction.Invite -> action.group
+            is V1BoardGroupAction.AcceptMember -> action.group
             else -> null
         }
         val target = selected?.let { group ->
@@ -71,7 +75,14 @@ internal class BleGroupRosterSession(
             CompanionGroupConfigurationCodec.decodeInvite(join.invite) ?: return false
         }
         val (operation, payload) = when (action) {
-            V1BoardGroupAction.JoinProgress -> return false
+            V1BoardGroupAction.JoinProgress, V1BoardGroupAction.PairStates -> return false
+            is V1BoardGroupAction.AcceptMember -> {
+                val member = checkNotNull(target).summary.members.firstOrNull {
+                    it == action.member && !it.administrator && it.senderTag.length == 16
+                } ?: return false
+                CompanionGroupOperation.ACCEPT_MEMBER to
+                    (CompanionGroupConfigurationCodec.acceptMember(target.scope.groupId, tagBytes(member.senderTag)) ?: return false)
+            }
             V1BoardGroupAction.Refresh ->
                 CompanionGroupOperation.DISCOVER to CompanionGroupConfigurationCodec.discover()
             is V1BoardGroupAction.Create -> {
@@ -107,6 +118,10 @@ internal class BleGroupRosterSession(
             joinProgressRead(result)
             return true
         }
+        if (request.operation == CompanionGroupOperation.GROUP_PAIRS) {
+            pairsRead(result)
+            return true
+        }
         when {
             result == null || result.operation != request.operation -> fail()
             result.operation == CompanionGroupOperation.READ_ROSTER -> read(result)
@@ -114,6 +129,8 @@ internal class BleGroupRosterSession(
             result.operation == CompanionGroupOperation.DISCOVER -> readSlot()
             result.operation == CompanionGroupOperation.READ_INVITE -> readInvitePage(result)
             result.operation == CompanionGroupOperation.JOIN -> joined(result)
+            // The tap is kept in the device's roster record: read the groups again.
+            result.operation == CompanionGroupOperation.ACCEPT_MEMBER -> readSlot()
             else -> {
                 val scope = result.scope
                 if (scope == null || expectedScope?.let { it != scope } == true) fail()
@@ -129,6 +146,13 @@ internal class BleGroupRosterSession(
 
     fun lost(exchange: UInt) {
         if (pending?.exchange != exchange || !isCurrent()) return
+        if (pending?.operation == CompanionGroupOperation.GROUP_PAIRS) {
+            // A lost pair-state read changes nothing; the next refresh asks again.
+            pending = null
+            intent = null
+            pairsQueue.clear()
+            return
+        }
         if (pending?.operation == CompanionGroupOperation.JOIN_PROGRESS) {
             // A lost progress read changes nothing; the next read asks again.
             pending = null
@@ -164,7 +188,59 @@ internal class BleGroupRosterSession(
         }
     }
 
+    // I-159: after each roster read, a read-only question per group with at
+    // least three members (only then can two members pair with each other):
+    // which other members this device has a pair with now. A refusal or an
+    // older device that doesn't know the question leaves the states unknown.
+    private fun startPairs() {
+        pairsQueue.clear()
+        confirmed.filter { !it.summary.distrusted && it.summary.members.size >= 3 }
+            .forEach { pairsQueue.addLast(it.summary.groupId) }
+        askPairs()
+    }
+
+    // I-159 (D-260 part 4): the Group tab reads the pair states again by itself
+    // after an Accept. Read-only: the groups stay as shown.
+    private fun askPairStates(): Boolean {
+        if (state.busy || confirmed.isEmpty()) return false
+        startPairs()
+        return intent == V1BoardGroupAction.PairStates
+    }
+
+    private fun askPairs() {
+        val group = pairsQueue.removeFirstOrNull() ?: return
+        val payload = CompanionGroupConfigurationCodec.groupPairs(group) ?: return askPairs()
+        val exchange = allocate() ?: return pairsQueue.clear()
+        val request = Pending(exchange, CompanionGroupOperation.GROUP_PAIRS)
+        intent = V1BoardGroupAction.PairStates
+        pending = request
+        val written = try { send(exchange, payload) } catch (_: Exception) { false }
+        if (!written && pending === request) {
+            pending = null
+            intent = null
+            pairsQueue.clear()
+        }
+    }
+
+    private fun pairsRead(result: CompanionGroupResult?) {
+        intent = null
+        val pairs = result?.takeIf { it.status == CompanionGroupStatus.OK }?.pairs
+        if (pairs != null) {
+            val states = pairs.members.associate { V1GroupChatRules.tag(it.member) to it.state }
+            confirmed = confirmed.map { group ->
+                if (group.summary.groupId != pairs.groupId) group
+                else Group(group.scope, group.summary.copy(members = group.summary.members.map { member ->
+                    member.copy(pairState = states[member.senderTag])
+                }))
+            }
+            state = state.copy(groups = confirmed.map { it.summary })
+            changed()
+        }
+        askPairs()
+    }
+
     fun close() {
+        pairsQueue.clear()
         clearTransaction()
         confirmed = emptyList()
         state = V1BoardGroupState()
@@ -299,6 +375,10 @@ internal class BleGroupRosterSession(
                 if (match == null || match.distrusted || issued == null) return fail()
                 "Invitation ready. It works once, for 3 minutes."
             }
+            is V1BoardGroupAction.AcceptMember -> {
+                if (match == null || match.distrusted) return fail()
+                "Accepted. Your device connects with theirs when both are in range."
+            }
             is V1BoardGroupAction.Join -> {
                 val accepted = joinReview ?: return fail()
                 "Your device accepted the invitation to ${accepted.label}. Joining finishes when " +
@@ -321,6 +401,7 @@ internal class BleGroupRosterSession(
             createdGroup = created,
         )
         changed()
+        startPairs()
     }
 
     private fun fail(status: CompanionGroupStatus? = null) {
@@ -338,6 +419,9 @@ internal class BleGroupRosterSession(
                 "Your device refused this invitation. It may be damaged or your own, or this device " +
                     "already has four groups."
             intent is V1BoardGroupAction.Join -> "Couldn't confirm the invitation. Refresh groups before trying again."
+            intent is V1BoardGroupAction.AcceptMember && status == CompanionGroupStatus.REFUSED ->
+                "Your device can't accept this member. Only a member who joined after you needs your OK."
+            intent is V1BoardGroupAction.AcceptMember -> "Couldn't confirm the acceptance. Refresh groups and try again."
             intent is V1BoardGroupAction.Create || intent is V1BoardGroupAction.StopTrust ->
                 "Couldn't confirm the group change. Refresh groups before trying again."
             status == CompanionGroupStatus.UNAVAILABLE ->
@@ -362,6 +446,8 @@ internal class BleGroupRosterSession(
         joinReview = null
         issued = null
     }
+
+    private fun tagBytes(hex: String) = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
 
     private fun request(operation: CompanionGroupOperation, payload: ByteArray, announce: Boolean = false): Boolean {
         val exchange = allocate()

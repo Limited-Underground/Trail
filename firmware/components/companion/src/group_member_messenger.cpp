@@ -14,6 +14,8 @@ namespace wire = group_member_wire;
 namespace loc = location::v1;
 using Pairs = persistence::GroupQrPairKeys;
 
+std::uint64_t bit_of(std::size_t pair) { return std::uint64_t{1} << pair; }
+
 std::uint64_t alias(const roster::PublicKey& key) {
     std::uint64_t value = 0;
     for (unsigned i = 0; i < 8; ++i) value = (value << 8) | key[i];
@@ -33,7 +35,7 @@ void put_be(std::uint8_t* out, std::size_t size, std::uint64_t value) {
     }
 }
 
-unsigned bits(std::uint32_t value) {
+unsigned bits(std::uint64_t value) {
     unsigned n = 0;
     for (; value != 0; value &= value - 1) ++n;
     return n;
@@ -57,6 +59,18 @@ GroupMemberMessenger::GroupMemberMessenger(GroupMessengerPort& port, radio::Radi
 
 // ---- Pair table ----
 
+void GroupMemberMessenger::forget_pair(std::size_t index) {
+    auto& pair = pairs_[index];
+    if (!pair.used) return;
+    // The pair ended or was replaced: its link and work end too.
+    for (std::size_t i = 0; i < live_.size(); ++i)
+        if (live_[i] && live_[i]->pair == index) drop_live(i);
+    const auto bit = bit_of(index);
+    for (auto& sent : sent_)
+        if (sent.used && (sent.recipients & bit) && !((sent.delivered | sent.failed) & bit)) sent.failed |= bit;
+    pair = {};
+}
+
 void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
     if (refresh_at_ != 0 && now_ms < refresh_at_) return;
     refresh_at_ = now_ms + kRefreshMs;
@@ -78,16 +92,7 @@ void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
             const bool kept = have_local_ && port_.pair_at(g, p, group, entry) && entry.peer != local_;
             const bool same = kept && pair.used && pair.group == group && pair.peer == entry.peer &&
                               pair.transaction == entry.transaction;
-            if (!same && pair.used) {
-                // The pair ended or was replaced: its link and work end too.
-                for (std::size_t i = 0; i < live_.size(); ++i)
-                    if (live_[i] && live_[i]->pair == index) drop_live(i);
-                const std::uint32_t bit = 1U << index;
-                for (auto& sent : sent_)
-                    if (sent.used && (sent.recipients & bit) && !((sent.delivered | sent.failed) & bit))
-                        sent.failed |= bit;
-                pair = {};
-            }
+            if (!same) forget_pair(index);
             if (kept && !same) {
                 pair.used = true;
                 pair.group = group;
@@ -104,9 +109,32 @@ void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
                     if (slot != owned.end()) *slot = {group, port_.owns_group(group)};
                 }
                 pair.local_is_admin = slot != owned.end() ? slot->second : port_.owns_group(group);
+                pair.admin = pair.local_is_admin ? local_ : pair.peer;
             }
             sodium_memzero(&entry, sizeof entry);
         }
+    }
+    // I-159: committed introduced pairs (names, keys and transcript only;
+    // their lanes are read when the link opens).
+    for (std::size_t i = 0; i < kIntroducedPairs; ++i) {
+        const auto index = kQrPairs + i;
+        auto& pair = pairs_[index];
+        GroupIntroducedPairs::Link link{};
+        const bool kept = have_local_ && port_.introduced_at(i, false, link) && link.peer != local_;
+        const bool same = kept && pair.used && pair.group == link.group && pair.peer == link.peer &&
+                          pair.transaction == link.transaction;
+        if (!same) forget_pair(index);
+        if (kept && !same) {
+            pair.used = true;
+            pair.introduced = true;
+            pair.group = link.group;
+            pair.peer = link.peer;
+            pair.admin = link.admin;
+            pair.transaction = link.transaction;
+            pair.local_is_admin = false;
+            pair.heard_at = now_ms;
+        }
+        sodium_memzero(&link, sizeof link);
     }
 }
 
@@ -170,6 +198,19 @@ GroupMemberMessenger::Live* GroupMemberMessenger::live_for(std::size_t pair, std
     }
     if (free == live_.end()) return nullptr;
 
+    auto& live = free->emplace(*this, pair);
+    live.used_at = now_ms;
+    const bool opened = state.introduced ? open_introduced(live, state, pair) : open_qr(live, state, pair);
+    if (!opened) {
+        ++counters_.storage_errors;
+        free->reset();
+        state.retry_at = now_ms + kRetryMs;
+        return nullptr;
+    }
+    return &live;
+}
+
+bool GroupMemberMessenger::open_qr(Live& live, Pair& state, std::size_t pair) {
     const auto group_slot = pair / Pairs::kPeers, peer_slot = pair % Pairs::kPeers;
     std::uint64_t group = 0;
     Pairs::Entry entry{};
@@ -177,7 +218,7 @@ GroupMemberMessenger::Live* GroupMemberMessenger::live_for(std::size_t pair, std
         entry.transaction != state.transaction) {
         sodium_memzero(&entry, sizeof entry);
         invalidate();
-        return nullptr;
+        return false;
     }
     persistence::GroupQrPairLanes::Binding binding{};
     binding.local = local_;
@@ -187,9 +228,8 @@ GroupMemberMessenger::Live* GroupMemberMessenger::live_for(std::size_t pair, std
     binding.group_slot = static_cast<std::uint8_t>(group_slot);
     binding.peer_slot = static_cast<std::uint8_t>(peer_slot);
     binding.lanes_started = entry.lanes_started;
-    auto& live = free->emplace(*this, pair, port_.lane_storage(), binding);
-    live.used_at = now_ms;
-    bool opened = live.lanes.open();
+    auto& lanes = live.lanes.emplace(port_.lane_storage(), binding);
+    bool opened = lanes.open();
     if (opened) {
         using Lane = persistence::GroupPairLane;
         GroupPairChannel::Keys keys{};
@@ -201,13 +241,13 @@ GroupMemberMessenger::Live* GroupMemberMessenger::live_for(std::size_t pair, std
         keys.transmit = entry.transmit;
         keys.receive = entry.receive;
         keys.local_is_admin = state.local_is_admin;
-        GroupPairChannel::Lanes lanes{live.lanes.lane(Lane::data_tx), live.lanes.lane(Lane::ack_tx),
-                                      live.lanes.lane(Lane::data_rx), live.lanes.lane(Lane::ack_rx),
-                                      live.lanes.blank(Lane::data_rx), live.lanes.blank(Lane::ack_rx)};
+        GroupPairChannel::Lanes channel_lanes{lanes.lane(Lane::data_tx), lanes.lane(Lane::ack_tx),
+                                              lanes.lane(Lane::data_rx), lanes.lane(Lane::ack_rx),
+                                              lanes.blank(Lane::data_rx), lanes.blank(Lane::ack_rx)};
         // A receive history starts only with a new pair's keys, before their
         // data lane takes its first frame (repeating it keeps what is there).
-        if (live.lanes.blank(Lane::data_rx)) opened = provision_history(state);
-        live.channel.emplace(keys, lanes, radio_, &GroupMemberMessenger::admit, &live);
+        if (lanes.blank(Lane::data_rx)) opened = provision_history(state);
+        live.channel.emplace(keys, channel_lanes, radio_, &GroupMemberMessenger::admit, &live);
         sodium_memzero(&keys, sizeof keys);
         opened = opened && live.channel->open();
         // F12: all four lanes now have committed records. The key record says
@@ -216,21 +256,44 @@ GroupMemberMessenger::Live* GroupMemberMessenger::live_for(std::size_t pair, std
             opened = port_.mark_lanes_started(group_slot, peer_slot, state.transaction);
     }
     sodium_memzero(&entry, sizeof entry);
-    if (!opened) {
-        ++counters_.storage_errors;
-        free->reset();
-        state.retry_at = now_ms + kRetryMs;
-        return nullptr;
+    return opened;
+}
+
+bool GroupMemberMessenger::open_introduced(Live& live, Pair& state, std::size_t pair) {
+    const auto index = pair - kQrPairs;
+    GroupIntroducedPairs::Link link{};
+    if (!port_.introduced_at(index, true, link) || link.group != state.group || link.peer != state.peer ||
+        link.transaction != state.transaction) {
+        sodium_memzero(&link, sizeof link);
+        invalidate();
+        return false;
     }
-    return &live;
+    GroupPairChannel::Keys keys{};
+    keys.local = local_;
+    keys.peer = link.peer;
+    keys.group = link.group;
+    keys.epoch = link.epoch;
+    keys.transaction = link.transaction;
+    keys.transmit = link.transmit;
+    keys.receive = link.receive;
+    keys.local_is_admin = link.local_is_initiator;  // direction 0 from the initiator
+    keys.introduced = true;
+    // A receive history starts with this member's first pair (repeating it
+    // keeps what is there, so a rekey keeps the history).
+    bool opened = !link.lanes.data_rx_blank || provision_history(state);
+    live.channel.emplace(keys, link.lanes, radio_, &GroupMemberMessenger::admit, &live);
+    sodium_memzero(&keys, sizeof keys);
+    sodium_memzero(&link, sizeof link);
+    opened = opened && live.channel->open();
+    if (opened) port_.introduced_opened(index, state.transaction);
+    return opened;
 }
 
 bool GroupMemberMessenger::provision_history(const Pair& state) {
     roster::GroupName name{};
     roster::Fingerprint local{}, peer{};
     name.group_id = state.group;
-    const auto& admin = state.local_is_admin ? local_ : state.peer;
-    if (!port_.fingerprint(admin, name.admin) || !port_.fingerprint(local_, local) ||
+    if (!port_.fingerprint(state.admin, name.admin) || !port_.fingerprint(local_, local) ||
         !port_.fingerprint(state.peer, peer))
         return false;
     delivery::GroupReceiveState history(port_.receive_storage(), name, local, peer);
@@ -286,8 +349,8 @@ bool GroupMemberMessenger::admit_plain(std::size_t pair, protocol::v1::View plai
     }
     if (kind == wire::kRosterPiece) {
         // Only a member board takes rosters, and only from its pair with the
-        // admin (a member's only QR pair).
-        if (state.local_is_admin || plain.size <= wire::kRosterHeader) return false;
+        // admin (a member's only QR pair), never from another member.
+        if (state.local_is_admin || state.introduced || plain.size <= wire::kRosterHeader) return false;
         const auto version = static_cast<std::uint32_t>(get_be(plain.data + 1, 4));
         const auto total = static_cast<std::size_t>(get_be(plain.data + 5, 2));
         const auto offset = static_cast<std::size_t>(get_be(plain.data + 7, 2));
@@ -362,7 +425,7 @@ void GroupMemberMessenger::delivered(std::size_t pair, protocol::v1::View plain)
         ++counters_.positions_received;
         return;
     }
-    if (plain.data[0] == wire::kRosterPiece && !state.local_is_admin) {
+    if (plain.data[0] == wire::kRosterPiece && !state.local_is_admin && !state.introduced) {
         auto* assembly = assembly_for(state.group);
         if (!assembly) return;
         const auto version = static_cast<std::uint32_t>(get_be(plain.data + 1, 4));
@@ -457,7 +520,7 @@ void GroupMemberMessenger::finish(std::size_t pair, bool acknowledged) {
     state.flight_id = 0;
     if (flight == Flight::text) {
         if (auto* sent = sent_for(state.group, state.flight_number)) {
-            const std::uint32_t bit = 1U << pair;
+            const auto bit = bit_of(pair);
             if (acknowledged) {
                 sent->delivered |= bit;
                 ++counters_.delivered;
@@ -560,8 +623,8 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
     state.retry_at = 0;
     GroupMemberView view{};
     const bool held = cached_view(state.group, view);
-    const bool roster_work = state.local_is_admin && held && view.version != state.roster_done;
-    const std::uint32_t bit = 1U << pair;
+    const bool roster_work = state.local_is_admin && !state.introduced && held && view.version != state.roster_done;
+    const auto bit = bit_of(pair);
     Sent* text = nullptr;
     for (auto& sent : sent_) {
         if (!sent.used || sent.group != state.group || !(sent.recipients & bit) ||
@@ -683,7 +746,7 @@ GroupMemberMessenger::SendResult GroupMemberMessenger::send_text(std::uint64_t g
         if (found == pairs_.end()) {
             ++staged.no_pair;
         } else {
-            staged.recipients |= 1U << static_cast<unsigned>(found - pairs_.begin());
+            staged.recipients |= bit_of(static_cast<std::size_t>(found - pairs_.begin()));
         }
     }
     claim_sent() = staged;
@@ -790,6 +853,21 @@ bool GroupMemberMessenger::has_work() const {
     for (const auto& s : sent_)
         if (s.used && (s.recipients & ~(s.delivered | s.failed)) != 0) return true;
     return false;
+}
+
+void GroupMemberMessenger::introduced_ending(std::size_t index) {
+    if (index >= kIntroducedPairs) return;
+    const auto pair = kQrPairs + index;
+    for (std::size_t i = 0; i < live_.size(); ++i)
+        if (live_[i] && live_[i]->pair == pair) drop_live(i);
+    // The next poll reads the pair table again.
+    refresh_at_ = 0;
+}
+
+bool GroupMemberMessenger::paired(std::uint64_t group, const roster::PublicKey& member) {
+    refresh(now_ms_);
+    return std::any_of(pairs_.begin(), pairs_.end(),
+                       [&](const Pair& p) { return p.used && p.group == group && p.peer == member; });
 }
 
 void GroupMemberMessenger::reset() {

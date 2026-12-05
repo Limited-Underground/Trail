@@ -230,8 +230,10 @@ Both boards then [keep the pair's keys](PROGRESS_LOG.md#ot-0306-keep-the-keys-of
 The app [shows the join's progress](PROGRESS_LOG.md#ot-0306-show-qr-group-join-progress-in-the-meshtrail-app).
 [Group texts now travel over the QR-joined pairs](PROGRESS_LOG.md#ot-0353-group-member-messages-on-the-board-f8)
 (Link Test only): the admin reaches every joined member, a member reaches the admin, and the
-admin's signed roster reaches each joiner. Member-to-member texts wait for introduced pairs.
-Host-tested; real phone and board acceptance remain open.
+admin's signed roster reaches each joiner. Members now [pair with each other](PROGRESS_LOG.md#ot-0383-introduced-pairs-between-group-members-i-159)
+from the signed roster once the older member taps Accept, and rekey by themselves after a
+restart (I-159, D-059), so a member's text reaches every member it has a pair with.
+Host-tested; real phone and board acceptance remain open (three-board bench step M8).
 Rosters now [keep the group's name and members' public names](PROGRESS_LOG.md#ot-0362-group-name-member-names-and-ending-a-group-for-everyone-i-158),
 and the admin board can end a group with a signed last roster (OTGC op 9). Delivering it to
 every member with resend (D-231) follows F8; host-tested, bench and app screens open.

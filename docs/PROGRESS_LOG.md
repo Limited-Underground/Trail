@@ -28,6 +28,44 @@ of down), so the V4.2 image must not run on it.
   Two offline builds of `8484fa51` (ESP-IDF 6.0.2): app 182,688 B, 0 warnings, identical;
   hashes in the journal. No hardware; the stage-1 bench plan for board C is in the journal W-003.
 
+### OT-0383 Introduced pairs between group members (I-159)
+
+Part of #99 (V1 requirement 4; F8, A5; Portfolio I-159; D-057 to D-060, D-072 to D-074).
+Desk work only; no board was touched.
+
+- Board: `GroupIntroducedPairs` (Link Test only, D-170 b) runs the host-tested `GroupState`
+  handshake and `GroupPairRecords` over the radio. The newer member starts; the older member's
+  board answers only after its person accepted the newer member (OTGC 14, kept in the roster
+  record). Four frames (`OTGP` start 219 B, reply 178 B, confirm 98 B, activation tag 50 B);
+  keys from X25519 over the two signed ephemerals and HKDF-SHA256 over the binding transcript,
+  in memory only. Responder commits on the verified confirm, initiator on the tag. After every
+  restart the pair rekeys at the next epoch with no tap (D-059).
+- Committed pairs are links of the member messenger (pair positions 20 to 35), so group texts
+  and positions reach every member; the `no pair` count drops as pairs form. OTGC 15 reports
+  each member's pair state; the app shows it on the Group tab with an Accept button, and the
+  chat line reads "n members not connected yet".
+- Board identity signs introduced-pair starts and bindings only as their exact inputs
+  (`roster::pair_signing_input`), through the existing identity owners.
+- Storage: the introduced records take the group pair reserve they were planned for, in
+  `ot_group_ipr` and `ot_group_ipl`; the QR keys and lanes are now counted on their own:
+  modeled total 13,774 of 16,128 (was 12,788).
+- Stack (L-07): `GroupState::record()` built a 3,088-byte temporary on the stack; it now
+  builds in place. The board logs `introduced ... app_stack minimum_free_bytes` after each
+  handshake step and group load. Frame sizes and image sizes: Portfolio `devices/HELTEC-V4.md`.
+- Tests: `group_introduced_pairs_tests` (10 groups, real libsodium, three and four boards),
+  `companion_group_owner_tests` 29 cases, `board_storage_budget_tests`,
+  `group_pair_records_tests`, Android protocol and app unit tests.
+- The design's open choices, listed in `docs/security/GROUP_PAIRWISE_V1.md` ("Introduced pairs
+  on the board (I-159)"), were accepted by the owner (D-260).
+- Review fixes (D-260): an unanswered start backs off 20, 40, 80 ... seconds up to 10 minutes,
+  back to 20 seconds on a roster change, a tap or any frame from that member; `has_work()` is
+  true only while a frame is queued, so the Link Test beacon is not held back. A stored roster,
+  a group's end or Stop Trust reaches the introduced pairs at once (`roster_stored`). A new reply
+  or confirm is checked in a spare records owner before it replaces the committed one. A board
+  added again sets its peers up again. The messenger closes before the introducer. The Group
+  tab reads pair states again by itself after Accept (every 3 seconds, up to 30 seconds). New
+  host tests: the backoff and its reset, and every handshake frame replayed after the commit.
+
 ### OT-0382 Android CI: Gradle cache and retries for Maven Central rate limits (I-224)
 
 Closes #381 (Portfolio I-224; earlier I-094).

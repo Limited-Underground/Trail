@@ -4,9 +4,10 @@
 // A group text is sent once to each other member over that member's own pair
 // link (GroupPairChannel). On V1 boards the only pairs are the QR-joined ones
 // (D-179): the admin has one with every joined member, and each member has
-// one with the admin. Introduced pairs between two members are not built yet,
-// so a member's text reaches the admin only; the result says how many members
-// have no pair yet. There is no relaying.
+// one with the admin. I-159 adds introduced pairs between two members
+// (GroupIntroducedPairs): once committed they are links like the others, so a
+// member's text reaches every member it has a pair with; the result says how
+// many members have no pair yet. There is no relaying.
 //
 // Inside each DATA plaintext the first byte names the content:
 //   3  group text: the 14-byte group header and 1 to 80 bytes of UTF-8;
@@ -38,6 +39,7 @@
 #include <optional>
 
 #include "opentrail/group_frame.hpp"
+#include "opentrail/group_introduced_pairs.hpp"
 #include "opentrail/group_message_numbers.hpp"
 #include "opentrail/group_pair_channel.hpp"
 #include "opentrail/group_qr_pair_keys.hpp"
@@ -104,12 +106,30 @@ public:
         (void)now_ms;
         return std::nullopt;
     }
+    // I-159: the committed introduced pair at `index` (GroupIntroducedPairs::link),
+    // with its lane storage only when `lanes` is true. The default has none.
+    [[nodiscard]] virtual bool introduced_at(std::size_t index, bool lanes, GroupIntroducedPairs::Link& out) {
+        (void)index;
+        (void)lanes;
+        (void)out;
+        return false;
+    }
+    // The messenger opened that link's lanes (later opens are not blank).
+    virtual void introduced_opened(std::size_t index, const identity::roster::Digest& transaction) {
+        (void)index;
+        (void)transaction;
+    }
 };
 
 class GroupMemberMessenger final {
 public:
-    static constexpr std::size_t kPairs =
+    // QR-joined pairs first (GroupQrPairKeys positions), then introduced pairs
+    // (GroupIntroducedPairs positions, I-159).
+    static constexpr std::size_t kQrPairs =
         persistence::GroupQrPairKeys::kGroups * persistence::GroupQrPairKeys::kPeers;
+    static constexpr std::size_t kIntroducedPairs = GroupIntroducedPairs::kLinks;
+    static constexpr std::size_t kPairs = kQrPairs + kIntroducedPairs;
+    static_assert(kPairs <= 64, "delivery masks hold one bit per pair position");
     static constexpr std::size_t kLive = 3;      // pair links open at once
     static constexpr std::size_t kSent = 8;      // sent texts tracked
     static constexpr std::size_t kInbox = 16;    // received texts kept for the phone
@@ -181,6 +201,11 @@ public:
     void service(std::uint64_t now_ms);
     // Drops every link and all memory state (Stop Trust, factory reset, radio loss).
     void reset();
+    // I-159: the introduced link at `index` is ending (rekey, roster change):
+    // its link closes now, before its lanes go away.
+    void introduced_ending(std::size_t index);
+    // True when this board has a pair (QR-joined or introduced) with `member` in `group`.
+    [[nodiscard]] bool paired(std::uint64_t group, const identity::roster::PublicKey& member);
     // A roster or a pair key changed: look again on the next poll.
     void invalidate() {
         refresh_at_ = 0;
@@ -193,8 +218,10 @@ private:
     enum class Flight : std::uint8_t { none, text, roster, position };
     struct Pair {
         bool used{false};
+        bool introduced{false};  // I-159: a pair between two members
         std::uint64_t group{0};
         identity::roster::PublicKey peer{};
+        identity::roster::PublicKey admin{};
         identity::roster::Digest transaction{};
         bool local_is_admin{false};
         // Admin side: the roster version fully delivered on this boot.
@@ -219,12 +246,11 @@ private:
         std::uint64_t pin_at{0};
     };
     struct Live {
-        Live(GroupMemberMessenger& messenger, std::size_t pair_index, persistence::PersistentKvBackend& kv,
-             const persistence::GroupQrPairLanes::Binding& binding)
-            : owner(messenger), pair(pair_index), lanes(kv, binding) {}
+        Live(GroupMemberMessenger& messenger, std::size_t pair_index) : owner(messenger), pair(pair_index) {}
         GroupMemberMessenger& owner;
         const std::size_t pair;
-        persistence::GroupQrPairLanes lanes;
+        // QR-joined pairs only; an introduced pair's lanes are its records'.
+        std::optional<persistence::GroupQrPairLanes> lanes;
         std::optional<GroupPairChannel> channel;
         std::uint64_t used_at{0};
     };
@@ -232,7 +258,7 @@ private:
         bool used{false};
         std::uint64_t group{0};
         std::uint32_t number{0};
-        std::uint32_t recipients{0}, delivered{0}, failed{0};  // bit per pair position
+        std::uint64_t recipients{0}, delivered{0}, failed{0};  // bit per pair position
         std::uint8_t no_pair{0};
         std::uint8_t size{0};
         std::uint32_t order{0};
@@ -254,9 +280,12 @@ private:
     void delivered(std::size_t pair, protocol::v1::View plain);
     [[nodiscard]] bool provision_history(const Pair& state);
     void refresh(std::uint64_t now_ms);
+    void forget_pair(std::size_t index);
     [[nodiscard]] bool cached_view(std::uint64_t group, GroupMemberView& out);
     [[nodiscard]] bool group_name(std::uint64_t group, const GroupMemberView& view, identity::roster::GroupName& out);
     [[nodiscard]] Live* live_for(std::size_t pair, std::uint64_t now_ms, bool evict);
+    [[nodiscard]] bool open_qr(Live& live, Pair& state, std::size_t pair);
+    [[nodiscard]] bool open_introduced(Live& live, Pair& state, std::size_t pair);
     void drop_live(std::size_t index);
     void finish(std::size_t pair, bool acknowledged);
     void pump(std::size_t pair, std::uint64_t now_ms);

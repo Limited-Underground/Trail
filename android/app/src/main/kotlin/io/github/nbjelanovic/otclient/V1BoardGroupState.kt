@@ -1,6 +1,7 @@
 package io.github.nbjelanovic.otclient
 
 import io.github.nbjelanovic.otprotocol.CompanionGroupJoinStep
+import io.github.nbjelanovic.otprotocol.CompanionGroupPairState
 
 /** Group readback is scoped to the current protected connection. */
 data class V1BoardGroupState(
@@ -44,6 +45,8 @@ data class V1BoardGroupMember(
     val administrator: Boolean,
     /** Hex of the first 8 bytes of the member's key: how group texts name their sender (task 5). */
     val senderTag: String = "",
+    /** I-159: whether this device has a pair with that member now; null when the device didn't say. */
+    val pairState: CompanionGroupPairState? = null,
 ) {
     override fun toString() = "V1BoardGroupMember(administrator=$administrator)"
 }
@@ -63,6 +66,10 @@ sealed interface V1BoardGroupAction {
     data class StopTrust(val group: V1BoardGroupSummary) : V1BoardGroupAction
     /** Admin board issues (or repeats) the live invite; [label] is what the joiner sees. */
     data class Invite(val group: V1BoardGroupSummary, val label: String) : V1BoardGroupAction
+    /** I-159: this person's one tap accepting a newer [member] of [group] (D-059). */
+    data class AcceptMember(val group: V1BoardGroupSummary, val member: V1BoardGroupMember) : V1BoardGroupAction
+    /** I-159: reads each member's pair state after a roster read. Changes nothing on the device. */
+    data object PairStates : V1BoardGroupAction
     /** Joiner board verifies and claims a scanned or pasted invite. */
     class Join(invite: ByteArray) : V1BoardGroupAction {
         private val bytes = invite.copyOf()

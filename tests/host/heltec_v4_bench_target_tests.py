@@ -234,6 +234,9 @@ def admitted_target_sources(cmake: str) -> list[str]:
                                  "board_group_messages_runtime.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_pair_channel.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_member_messenger.cpp",
+                                 # I-159 introduced pairs (Link Test only).
+                                 "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_introduced_pairs.cpp",
+                                 "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/group_pair_records.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/group_qr_pair_lanes.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_frame.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_inbox.cpp",
@@ -256,7 +259,7 @@ def admitted_target_sources(cmake: str) -> list[str]:
                                  "${OPENTRAIL_COMPONENT_ROOT}/security/src/aead_nonce.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/persistent_storage_kv.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/outbound_counter_lease_store.cpp"} and
-            len(lora_tokens) == 30 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
+            len(lora_tokens) == 32 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
             "LoRa link test sources must remain exact and opt-in")
     ordinary = ordinary[:lora_start] + ordinary[lora_end:]
     ordinary_tokens = re.findall(pattern, ordinary)

@@ -6,7 +6,7 @@
 #include "opentrail/secure_random.hpp"
 
 namespace opentrail::companion { class ConfigurationGroupOwner; class ConfigurationLocationOwner; }
-namespace opentrail::persistence { class GroupQrPairKeys; }
+namespace opentrail::persistence { class GroupQrPairKeys; class PersistentKvBackend; }
 
 namespace opentrail::target::heltec_v4_bench {
 
@@ -45,6 +45,17 @@ bool companion_group_local_key(identity::roster::PublicKey&);
 // one the commands report unavailable.
 using GroupMessageHandler = companion::GroupConfigurationResult (*)(void*, const companion::GroupConfigurationCommand&);
 void register_group_message_handler(GroupMessageHandler handler, void* context);
+// I-159 introduced pairs (app task only). Told when the group owner stored a
+// member's acceptance (OTGC 14), a new roster or a group's end.
+using MemberAcceptedHandler = void (*)(void*, std::uint64_t group);
+void register_member_accepted_handler(MemberAcceptedHandler handler, void* context);
+// Signs an introduced-pair start or binding with the board identity (the
+// identity owner refuses any other input); false while first pairing holds it.
+bool companion_group_sign_pair(const std::uint8_t* bytes, std::size_t size, identity::roster::Signature& out);
+// The group owner's roster and pair index stores (shared, same task), or null
+// before the owner exists or while the store is not ready.
+persistence::PersistentKvBackend* companion_group_roster_storage();
+persistence::PersistentKvBackend* companion_group_catalog_storage();
 // I-158: this board's roster alias from its stored public name, cut to a whole
 // character within the alias limit. False when no usable name is stored.
 bool board_public_alias(std::array<char, identity::roster::kMaximumAliasBytes>& out, std::size_t& size);

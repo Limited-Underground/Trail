@@ -21,12 +21,12 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,12 +48,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
-import io.github.nbjelanovic.otprotocol.CompanionGroupInvite
-import kotlinx.coroutines.delay
-import io.github.nbjelanovic.otprotocol.CompanionGroupJoinStep
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
+import io.github.nbjelanovic.otprotocol.CompanionGroupInvite
+import io.github.nbjelanovic.otprotocol.CompanionGroupJoinStep
+import io.github.nbjelanovic.otprotocol.CompanionGroupPairState
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun V1BoardGroupPanel(
@@ -192,6 +193,23 @@ internal fun V1BoardGroupPanel(
             delay(JOIN_PROGRESS_POLL_MS)
         }
     }
+    // I-159 (D-260 part 4): after an Accept, the pair states are read again by
+    // themselves: every 3 seconds until that member shows Connected (or
+    // Failed), or 30 seconds have passed. Refresh still reads them at any time.
+    var watchPair by remember { mutableStateOf<Pair<ULong, String>?>(null) }
+    val latestGroups by rememberUpdatedState(groups)
+    LaunchedEffect(watchPair, connected) {
+        val (groupId, tag) = watchPair ?: return@LaunchedEffect
+        if (!connected) return@LaunchedEffect
+        val until = System.currentTimeMillis() + PAIR_WATCH_MS
+        while (System.currentTimeMillis() < until) {
+            delay(PAIR_POLL_MS)
+            if (pairWatchDone(latestGroups, groupId, tag)) break
+            if (!latestBusy) latestAction(V1BoardGroupAction.PairStates)
+        }
+        watchPair = null
+    }
+
     // The join check compares codes on two device screens (D-221 Q-13).
     V1KeepScreenOnWhile(watching)
 
@@ -222,6 +240,10 @@ internal fun V1BoardGroupPanel(
                 administrator = known[group.groupId]?.administrator,
                 canChange = canChange,
                 onInvite = { send(V1BoardGroupAction.Invite(group, nameOf(group))) },
+                onAccept = { member ->
+                    send(V1BoardGroupAction.AcceptMember(group, member))
+                    if (!actionDidNotStart) watchPair = group.groupId to member.senderTag
+                },
                 onRemove = { removing = group },
                 onOpenChat = onOpenChat?.let { open -> { open(group) } },
             ) {
@@ -423,6 +445,19 @@ internal fun groupMemberLine(member: V1BoardGroupMember, thisPhoneAdministers: B
     else -> member.alias
 }
 
+/**
+ * I-159: whether this device can reach a member now, in plain words; empty when the device didn't
+ * say (an older device, a group of two, or not read yet).
+ */
+internal fun groupPairText(state: CompanionGroupPairState?): String = when (state) {
+    CompanionGroupPairState.CONNECTED -> "Connected"
+    CompanionGroupPairState.NEEDS_YOUR_OK -> "New member · accept to connect your devices"
+    CompanionGroupPairState.WAITING -> "Not connected yet · waiting for their device"
+    CompanionGroupPairState.CONNECTING -> "Connecting"
+    CompanionGroupPairState.FAILED -> "Not connected yet · your device keeps trying"
+    CompanionGroupPairState.NONE, null -> ""
+}
+
 @Composable
 private fun V1BoardGroupRoster(
     group: V1BoardGroupSummary,
@@ -430,6 +465,7 @@ private fun V1BoardGroupRoster(
     administrator: Boolean?,
     canChange: Boolean,
     onInvite: () -> Unit,
+    onAccept: (V1BoardGroupMember) -> Unit,
     onRemove: () -> Unit,
     onOpenChat: (() -> Unit)?,
     locationContent: @Composable () -> Unit,
@@ -446,7 +482,15 @@ private fun V1BoardGroupRoster(
             Text("Group rule: location sharing ${location.lowercase()}")
             if (onOpenChat != null) Button(onClick = onOpenChat) { Text("Open group chat") }
             Text("Members (${group.members.size} of $MAX_GROUP_MEMBERS)", style = MaterialTheme.typography.titleSmall)
-            group.members.forEach { member -> Text(groupMemberLine(member, administrator)) }
+            group.members.forEach { member ->
+                val pair = groupPairText(member.pairState)
+                Text(if (pair.isEmpty()) groupMemberLine(member, administrator)
+                else "${groupMemberLine(member, administrator)} · $pair")
+                // I-159 / D-059: one tap lets this device pair with a member who joined after it.
+                if (member.pairState == CompanionGroupPairState.NEEDS_YOUR_OK) {
+                    OutlinedButton(enabled = canChange, onClick = { onAccept(member) }) { Text("Accept ${member.alias}") }
+                }
+            }
             // Only the administrator's device can invite; a member's phone hides the button.
             if (administrator != false) {
                 if (group.members.size < MAX_GROUP_MEMBERS) {
@@ -464,6 +508,18 @@ private fun V1BoardGroupRoster(
 }
 
 private const val MAX_GROUP_MEMBERS = 6
+private const val PAIR_POLL_MS = 3_000L
+private const val PAIR_WATCH_MS = 30_000L
+
+/**
+ * I-159: the automatic pair-state reads after an Accept stop once that member is connected or failed
+ * (an unknown state, or groups still being read, keeps them going until the 30 seconds pass).
+ */
+internal fun pairWatchDone(groups: List<V1BoardGroupSummary>, groupId: ULong, tag: String): Boolean {
+    val state = groups.firstOrNull { it.groupId == groupId && !it.distrusted }
+        ?.members?.firstOrNull { it.senderTag == tag }?.pairState ?: return false
+    return state == CompanionGroupPairState.CONNECTED || state == CompanionGroupPairState.FAILED
+}
 private const val JOIN_PROGRESS_POLL_MS = 2_000L
 private const val JOIN_WATCH_MS = 300_000L
 private const val AUTO_REFRESH_TRIES = 5

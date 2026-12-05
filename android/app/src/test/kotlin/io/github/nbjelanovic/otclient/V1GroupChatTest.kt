@@ -141,18 +141,18 @@ class V1GroupChatTest {
         h.reply(sendResult(group = 5uL, number = 9u, total = 2, noPair = 1))
         val mine = h.store.messages.single()
         assertFalse(mine.incoming)
-        assertEquals("Sending to 2 · 1 member has no pair yet", V1GroupChatRules.deliveryText(mine))
+        assertEquals("Sending to 2 · 1 member not connected yet", V1GroupChatRules.deliveryText(mine))
         // The next poll asks for its delivery before reading new texts.
         h.session.poll()
         assertEquals(12, h.lastOperation())
         h.reply(deliveryResult(5uL, 9u, total = 2, noPair = 1, delivered = 1, failed = 0))
-        assertEquals("Delivered to 1 of 2, still sending · 1 member has no pair yet",
+        assertEquals("Delivered to 1 of 2, still sending · 1 member not connected yet",
             V1GroupChatRules.deliveryText(h.store.messages.single()))
         h.session.poll()
         h.reply(deliveryResult(5uL, 9u, total = 2, noPair = 1, delivered = 2, failed = 0))
         val done = h.store.messages.single()
         assertTrue(done.deliveryFinal)
-        assertEquals("Delivered to all 2 · 1 member has no pair yet", V1GroupChatRules.deliveryText(done))
+        assertEquals("Delivered to all 2 · 1 member not connected yet", V1GroupChatRules.deliveryText(done))
         h.session.poll()
         assertEquals(11, h.lastOperation())
     }
@@ -190,7 +190,7 @@ class V1GroupChatTest {
         // A text with no member to go to is final at once.
         h.session.sendText(5uL, "Hello?")
         h.reply(sendResult(5uL, 10u, total = 0, noPair = 2))
-        assertEquals("Not sent: no member has a pair with your device yet",
+        assertEquals("Not sent: no member is connected with your device yet",
             V1GroupChatRules.deliveryText(h.store.messages.last()))
         // Old sends stop being asked about.
         h.session.sendText(5uL, "Late")

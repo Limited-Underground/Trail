@@ -288,8 +288,8 @@ void enrollment_and_reopen() {
     const auto lease = counter.reserve({value<16>(7), 1, 4});
     CHECK(lease.reserved() && lease.first_counter == 1 && lease.last_counter == 4);
     CHECK(counter.reserve({value<16>(7), 1, 4}).first_counter == 5);
-    const auto old_data = f.disk.at("ot_group_pair/p00l0");
-    std::cout << "Payload bytes: pair record " << f.disk.at("ot_group_pair/p00").size()
+    const auto old_data = f.disk.at("ot_group_ipl/p00l0");
+    std::cout << "Payload bytes: pair record " << f.disk.at("ot_group_ipr/p00").size()
               << ", each lane " << old_data.size() << "\n";
 
     auto* replay_storage = f.owner.records.storage(receive_lane);
@@ -321,7 +321,7 @@ void enrollment_and_reopen() {
     CHECK(fresh.epoch() == 2 && reopened.records.prepare(fresh) == Error::none);
     f.activate(reopened.records, fresh);
     CHECK(reopened.records.storage(receive_lane));
-    f.disk["ot_group_pair/p00l0"] = old_data;
+    f.disk["ot_group_ipl/p00l0"] = old_data;
     no_traffic(reopened.records);  // A required lane has the prior epoch.
 }
 
@@ -335,8 +335,8 @@ void roster_change_and_reuse() {
     CHECK(old_storage);
     std::array<std::uint8_t, kPersistentSlotBytes> bytes{};
     CHECK(old_storage->read_slot(domain, 0, {bytes.data(), bytes.size()}).read());
-    const auto old = f.disk.at("ot_group_pair/p00");
-    const auto old_lane = f.disk.at("ot_group_pair/p00l2");
+    const auto old = f.disk.at("ot_group_ipr/p00");
+    const auto old_lane = f.disk.at("ot_group_ipl/p00l2");
 
     constexpr auto unaffected = id(4);
     f.offer(add(f.held, unaffected), Outcome::accepted, Outcome::accepted);
@@ -358,9 +358,9 @@ void roster_change_and_reuse() {
     f.activate(replacement, new_proof);
     CHECK(replacement.storage(receive_lane));
 
-    f.disk["ot_group_pair/p00l2"] = old_lane;
+    f.disk["ot_group_ipl/p00l2"] = old_lane;
     no_traffic(replacement);
-    f.disk["ot_group_pair/p00"] = old;
+    f.disk["ot_group_ipr/p00"] = old;
     CHECK(replacement.history(facts) == Error::wrong_incarnation);
     CHECK(replacement.provision() == Error::unavailable);
 }
@@ -416,24 +416,24 @@ void required_records() {
     CHECK(f.owner.records.provision() == Error::none);
     const auto proof = f.bind();
     CHECK(f.owner.records.prepare(proof) == Error::none);
-    const auto lane = f.disk.at("ot_group_pair/p00l2");
-    f.disk.erase("ot_group_pair/p00l2");
+    const auto lane = f.disk.at("ot_group_ipl/p00l2");
+    f.disk.erase("ot_group_ipl/p00l2");
     CHECK(f.first.pair_activation_possible(peer, proof.id()) == PairOutcome::ok);
     CHECK(f.owner.records.mark_activation_possible() == Error::missing);
-    f.disk["ot_group_pair/p00l2"] = lane;
+    f.disk["ot_group_ipl/p00l2"] = lane;
     CHECK(f.owner.records.mark_activation_possible() == Error::none);
     CHECK(f.first.pair_commit(peer, proof.id()) == PairOutcome::ok);
-    f.disk["ot_group_pair/p00l2"].back() ^= 1;
+    f.disk["ot_group_ipl/p00l2"].back() ^= 1;
     CHECK(f.owner.records.commit() == Error::malformed);
-    f.disk["ot_group_pair/p00l2"] = lane;
+    f.disk["ot_group_ipl/p00l2"] = lane;
     CHECK(f.owner.records.commit() == Error::none);
     auto* existing = f.owner.records.storage(GroupPairLane::data_tx);
     CHECK(existing);
-    f.disk.erase("ot_group_pair/p00l2");
+    f.disk.erase("ot_group_ipl/p00l2");
     std::array<std::uint8_t, kPersistentSlotBytes> bytes{};
     CHECK(!existing->read_slot(domain, 0, {bytes.data(), bytes.size()}).read());
     no_traffic(f.owner.records);
-    f.disk.erase("ot_group_pair/p00");
+    f.disk.erase("ot_group_ipr/p00");
     GroupPairHistory facts{};
     CHECK(f.owner.records.history(facts) == Error::missing);
     GroupPairRecords missing(f.owner.pair_kv, f.owner.roster, f.first, peer, peer);
@@ -455,7 +455,7 @@ void same_epoch_rollback() {
         OutboundCounterLeaseStore counter(*storage);
         const auto context = value<16>(9);
         CHECK(counter.reserve({context, 1, 4}).first_counter == 1);
-        const auto key = "ot_group_pair/p00l" + std::to_string(static_cast<unsigned>(lane));
+        const auto key = "ot_group_ipl/p00l" + std::to_string(static_cast<unsigned>(lane));
         const auto older = f.disk.at(key);
         CHECK(counter.reserve({context, 1, 4}).first_counter == 5);
         f.disk[key] = older;
@@ -477,7 +477,7 @@ void same_epoch_rollback() {
         EvaluationReplayStore first(*storage);
         CHECK(first.start(context, true) == ReplayError::none);
         CHECK(first.accept_authenticated(4) == ReplayError::none);
-        const auto key = "ot_group_pair/p00l" + std::to_string(static_cast<unsigned>(lane));
+        const auto key = "ot_group_ipl/p00l" + std::to_string(static_cast<unsigned>(lane));
         const auto older = f.disk.at(key);
         CHECK(first.accept_authenticated(8) == ReplayError::none);
         f.disk[key] = older;
@@ -713,7 +713,7 @@ void malformed_pair_records() {
     CHECK(f.owner.records.provision() == Error::none);
     const auto proof = f.bind();
     CHECK(f.owner.records.prepare(proof) == Error::none);
-    const auto original = f.disk.at("ot_group_pair/p00");
+    const auto original = f.disk.at("ot_group_ipr/p00");
     for (unsigned variant = 0; variant < 10; ++variant) {
         auto malformed = original;
         switch (variant) {
@@ -734,7 +734,7 @@ void malformed_pair_records() {
             case 8: malformed[3] = 1; fix_crc(malformed); break;
             case 9: malformed[evidence_offset + kBindingBytes] ^= 1; fix_crc(malformed); break;
         }
-        f.disk["ot_group_pair/p00"] = malformed;
+        f.disk["ot_group_ipr/p00"] = malformed;
         GroupState fresh(PairHistoryMode::durable);
         initialize_live(fresh);
         Owners reopened(f.disk, fresh);
@@ -746,7 +746,7 @@ void malformed_pair_records() {
                                 Signer(local), f.random, start) == PairOutcome::wrong_state);
         no_traffic(reopened.records);
     }
-    f.disk["ot_group_pair/p00"] = original;
+    f.disk["ot_group_ipr/p00"] = original;
 }
 
 void maximum_epoch_hydration() {
@@ -754,7 +754,7 @@ void maximum_epoch_hydration() {
     CHECK(f.owner.records.provision() == Error::none);
     const auto proof = f.bind();
     CHECK(f.owner.records.prepare(proof) == Error::none);
-    const auto original = f.disk.at("ot_group_pair/p00");
+    const auto original = f.disk.at("ot_group_ipr/p00");
     constexpr auto maximum = std::numeric_limits<std::uint32_t>::max();
     for (const auto floor : {maximum - 1, maximum}) {
         auto final = original;
@@ -763,7 +763,7 @@ void maximum_epoch_hydration() {
         put32(final, committed_offset, floor);
         put32(final, evidence_offset + kBindingDomain.size() + common_epoch_offset, floor);
         sign_stored_binding(final);  // Valid TEST-ONLY signatures over the synthetic final epoch.
-        f.disk["ot_group_pair/p00"] = final;
+        f.disk["ot_group_ipr/p00"] = final;
         GroupState fresh(PairHistoryMode::durable);
         initialize_live(fresh);
         Owners reopened(f.disk, fresh);
@@ -821,14 +821,14 @@ void malformed_signed_start_history() {
                                 Signer(peer), f.random, start) == PairOutcome::ok);
     CHECK(f.owner.records.answer(start, value<32>(103), value<16>(104), 11,
                                   crypto, Signer(local), f.random, reply) == Error::none);
-    const auto original = f.disk.at("ot_group_pair/p00");
+    const auto original = f.disk.at("ot_group_ipr/p00");
     for (unsigned variant = 0; variant < 3; ++variant) {
         auto altered = original;
         if (variant == 0) put32(altered, used_offset, 1);
         if (variant == 1) altered[evidence_offset + kStartBytes] ^= 1;
         if (variant == 2) put32(altered, evidence_offset + kStartDomain.size() + common_epoch_offset, 0);
         fix_crc(altered);
-        f.disk["ot_group_pair/p00"] = altered;
+        f.disk["ot_group_ipr/p00"] = altered;
         GroupState fresh(PairHistoryMode::durable);
         initialize_live(fresh);
         Owners reopened(f.disk, fresh);

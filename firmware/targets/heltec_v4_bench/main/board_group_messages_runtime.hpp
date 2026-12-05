@@ -15,19 +15,24 @@
 //   (the board's sharing lease, D-155), and "stopped" when sharing ends.
 // Pair keys, rosters and the board identity come only from the existing
 // owners (GroupQrPairKeys, ConfigurationGroupOwner, the identity owner).
+// I-159: it also runs the board's introduced pairs (GroupIntroducedPairs):
+// their handshake frames are routed to it first, its committed pairs are
+// links of the messenger, and it answers Group Pairs (OTGC 15).
 #include <cstdint>
 #include <optional>
 
 #include "heltec_group_roster_identity.hpp"
 #include "heltec_v4_lora.hpp"
 #include "opentrail/companion_group_configuration.hpp"
+#include "opentrail/group_introduced_pairs.hpp"
 #include "opentrail/group_member_messenger.hpp"
 #include "opentrail/secure_random.hpp"
 #include "pairing_nvs_storage.hpp"
 
 namespace opentrail::target::heltec_v4_bench {
 
-class BoardGroupMessagesRuntime final : private companion::GroupMessengerPort {
+class BoardGroupMessagesRuntime final : private companion::GroupMessengerPort,
+                                        private companion::IntroducedPairsPort {
 public:
     BoardGroupMessagesRuntime(HeltecV4Lora& radio, security::SecureRandomSource& random);
     BoardGroupMessagesRuntime(const BoardGroupMessagesRuntime&) = delete;
@@ -40,7 +45,9 @@ public:
     // A group frame this runtime queued is still in the radio queue.
     [[nodiscard]] bool frame_queued() const { return queued_; }
     void queue_drained() { queued_ = false; }
-    [[nodiscard]] bool has_work() const { return messenger_ != nullptr && messenger_->has_work(); }
+    [[nodiscard]] bool has_work() const {
+        return (messenger_ != nullptr && messenger_->has_work()) || (introduced_ != nullptr && introduced_->has_work());
+    }
     void close();
     // OTGC 10 to 13 (the phone's group chat and group locations).
     [[nodiscard]] companion::GroupConfigurationResult command(const companion::GroupConfigurationCommand&);
@@ -59,8 +66,38 @@ private:
         BoardGroupMessagesRuntime& owner_;
     };
 
+    // The board identity, for introduced-pair starts and bindings only.
+    class PairSigner final : public identity::roster::RosterSigner {
+    public:
+        bool refresh();
+        const identity::roster::PublicKey& public_key() const override { return key_; }
+        bool sign(const std::uint8_t* bytes, std::size_t size, identity::roster::Signature& out) const override;
+
+    private:
+        identity::roster::PublicKey key_{};
+    };
+    // The introduced pair records and lanes: two namespaces, one store each.
+    class PairStorage final : public persistence::PersistentKvBackend {
+    public:
+        using Error = persistence::PersistentKvBackendError;
+        [[nodiscard]] bool ready() { return records_.ready() && lanes_.ready(); }
+        void retire() {
+            records_.retire();
+            lanes_.retire();
+        }
+        Error read_blob(const char*, const char*, const char*, std::uint8_t*, std::size_t, std::size_t&) override;
+        Error write_blob(const char*, const char*, const char*, const std::uint8_t*, std::size_t) override;
+        Error erase_key(const char*, const char*, const char*) override;
+        Error commit(const char*, const char*) override;
+
+    private:
+        GroupNvsStorage* store(const char* space);
+        GroupNvsStorage records_{GroupNvsStorage::Store::pair_records};
+        GroupNvsStorage lanes_{GroupNvsStorage::Store::pair_lanes};
+    };
     bool begin();
-    // GroupMessengerPort
+    void log_introduced(const companion::GroupIntroducedPairs::Counters& before);
+    // GroupMessengerPort and IntroducedPairsPort
     bool local(identity::roster::PublicKey& out) override;
     bool fingerprint(const identity::roster::PublicKey&, identity::roster::Fingerprint&) override;
     bool pair_at(std::size_t group_slot, std::size_t peer_slot, std::uint64_t& group,
@@ -76,6 +113,16 @@ private:
     persistence::PersistentKvBackend& number_storage() override { return numbers_; }
     persistence::PersistentKvBackend& receive_storage() override { return receive_; }
     std::optional<location::v1::Frame> position(std::uint64_t group, std::uint64_t now_ms) override;
+    bool introduced_at(std::size_t index, bool lanes, companion::GroupIntroducedPairs::Link& out) override;
+    void introduced_opened(std::size_t index, const identity::roster::Digest& transaction) override;
+    // IntroducedPairsPort
+    const identity::roster::RosterCrypto& crypto() override { return crypto_; }
+    const identity::roster::RosterSigner* signer() override;
+    bool random(std::uint8_t* out, std::size_t size) override;
+    persistence::PersistentKvBackend& rosters() override;
+    persistence::PersistentKvBackend& catalog() override;
+    persistence::PersistentKvBackend& pair_records() override { return pairs_; }
+    companion::GroupConfigurationResult group_pairs(const companion::GroupConfigurationCommand&);
 
     HeltecV4Lora& radio_;
     security::SecureRandomSource& random_;
@@ -84,10 +131,18 @@ private:
     GroupNvsStorage lanes_{GroupNvsStorage::Store::qr_lanes};
     GroupNvsStorage numbers_{GroupNvsStorage::Store::numbers};
     GroupNvsStorage receive_{GroupNvsStorage::Store::receive};
+    PairStorage pairs_;
+    PairSigner signer_;
+    persistence::PersistentKvBackend* rosters_{nullptr};
+    persistence::PersistentKvBackend* catalog_{nullptr};
     // About 30 KB (three open pair links): made once in PSRAM at first use,
     // so internal RAM stays as before. The pair keys it holds are also kept
     // in plain flash (D-179), so PSRAM weakens nothing.
     companion::GroupMemberMessenger* messenger_{nullptr};
+    // I-159: the introduced pairs (rosters, handshake state and four records
+    // per group), made once in PSRAM next to the messenger. Their keys live in
+    // memory only and are wiped on close.
+    companion::GroupIntroducedPairs* introduced_{nullptr};
     std::uint64_t now_ms_{0}, retry_at_{0};
     std::uint32_t boot_{0};
     bool may_send_{false}, queued_{false}, closed_{false};

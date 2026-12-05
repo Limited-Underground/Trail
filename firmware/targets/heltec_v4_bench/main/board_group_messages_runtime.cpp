@@ -1,11 +1,14 @@
 #include "board_group_messages_runtime.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <new>
 
 #include "companion_group_runtime.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "opentrail/companion_group_owner.hpp"
 #include "opentrail/companion_location_owner.hpp"
 #include "sodium/utils.h"
@@ -16,7 +19,21 @@ constexpr char kTag[] = "group_messages";
 constexpr std::uint64_t kRetryMs = 5000;
 namespace roster = identity::roster;
 using Messenger = companion::GroupMemberMessenger;
+using Introducer = companion::GroupIntroducedPairs;
 using Status = companion::GroupConfigurationStatus;
+using KvError = persistence::PersistentKvBackendError;
+
+companion::GroupPairState pair_state_of(companion::IntroducedPairState state) {
+    switch (state) {
+    case companion::IntroducedPairState::connected: return companion::GroupPairState::connected;
+    case companion::IntroducedPairState::needs_your_ok: return companion::GroupPairState::needs_your_ok;
+    case companion::IntroducedPairState::waiting: return companion::GroupPairState::waiting;
+    case companion::IntroducedPairState::connecting: return companion::GroupPairState::connecting;
+    case companion::IntroducedPairState::failed: return companion::GroupPairState::failed;
+    case companion::IntroducedPairState::none: break;
+    }
+    return companion::GroupPairState::waiting;
+}
 
 Status status_of(Messenger::Status status) {
     switch (status) {
@@ -48,15 +65,99 @@ radio::SendResult BoardGroupMessagesRuntime::Air::send(radio::ByteView frame, st
     return sent;
 }
 
+// ---- I-159 introduced pairs: identity, stores ----
+
+bool BoardGroupMessagesRuntime::PairSigner::refresh() { return companion_group_local_key(key_); }
+
+bool BoardGroupMessagesRuntime::PairSigner::sign(const std::uint8_t* bytes, std::size_t size,
+                                                 roster::Signature& out) const {
+    return companion_group_sign_pair(bytes, size, out);
+}
+
+GroupNvsStorage* BoardGroupMessagesRuntime::PairStorage::store(const char* space) {
+    if (space == nullptr) return nullptr;
+    if (std::strcmp(space, persistence::kGroupPairRecordsNamespace) == 0) return &records_;
+    if (std::strcmp(space, persistence::kGroupPairLanesNamespace) == 0) return &lanes_;
+    return nullptr;
+}
+
+KvError BoardGroupMessagesRuntime::PairStorage::read_blob(const char* partition, const char* space, const char* key,
+                                                          std::uint8_t* out, std::size_t capacity, std::size_t& size) {
+    auto* target = store(space);
+    return target ? target->read_blob(partition, space, key, out, capacity, size) : KvError::invalid_argument;
+}
+
+KvError BoardGroupMessagesRuntime::PairStorage::write_blob(const char* partition, const char* space, const char* key,
+                                                           const std::uint8_t* in, std::size_t size) {
+    auto* target = store(space);
+    return target ? target->write_blob(partition, space, key, in, size) : KvError::invalid_argument;
+}
+
+KvError BoardGroupMessagesRuntime::PairStorage::erase_key(const char* partition, const char* space, const char* key) {
+    auto* target = store(space);
+    return target ? target->erase_key(partition, space, key) : KvError::invalid_argument;
+}
+
+KvError BoardGroupMessagesRuntime::PairStorage::commit(const char* partition, const char* space) {
+    auto* target = store(space);
+    return target ? target->commit(partition, space) : KvError::invalid_argument;
+}
+
+const roster::RosterSigner* BoardGroupMessagesRuntime::signer() {
+    return signer_.refresh() ? &signer_ : nullptr;
+}
+
+bool BoardGroupMessagesRuntime::random(std::uint8_t* out, std::size_t size) {
+    const auto filled = random_.fill(out, size);
+    return filled.ok() && filled.bytes_written == size;
+}
+
+// The group owner's stores, taken once begin() found them ready; they stay
+// with the owner for the whole boot.
+persistence::PersistentKvBackend& BoardGroupMessagesRuntime::rosters() { return *rosters_; }
+
+persistence::PersistentKvBackend& BoardGroupMessagesRuntime::catalog() { return *catalog_; }
+
+bool BoardGroupMessagesRuntime::introduced_at(std::size_t index, bool lanes, Introducer::Link& out) {
+    return introduced_ != nullptr && introduced_->link(index, out, lanes);
+}
+
+void BoardGroupMessagesRuntime::introduced_opened(std::size_t index, const roster::Digest& transaction) {
+    if (introduced_ != nullptr) introduced_->link_opened(index, transaction);
+}
+
+void BoardGroupMessagesRuntime::log_introduced(const Introducer::Counters& before) {
+    const auto& after = introduced_->counters();
+    if (after.starts == before.starts && after.replies == before.replies && after.confirms == before.confirms &&
+        after.activations == before.activations && after.committed == before.committed &&
+        after.refused == before.refused && after.storage_errors == before.storage_errors &&
+        after.groups_loaded == before.groups_loaded)
+        return;
+    // L-07: the main task's stack low-water mark after each handshake step
+    // (signatures, records and roster checks run on this task).
+    const auto stack = static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr));
+    ESP_LOGI(kTag,
+             "introduced groups=%u starts=%u replies=%u confirms=%u activations=%u committed=%u refused=%u "
+             "storage_errors=%u app_stack minimum_free_bytes=%u",
+             static_cast<unsigned>(after.groups_loaded),
+             static_cast<unsigned>(after.starts), static_cast<unsigned>(after.replies),
+             static_cast<unsigned>(after.confirms), static_cast<unsigned>(after.activations),
+             static_cast<unsigned>(after.committed), static_cast<unsigned>(after.refused),
+             static_cast<unsigned>(after.storage_errors), stack);
+}
+
 bool BoardGroupMessagesRuntime::begin() {
     if (messenger_) return true;
     if (closed_ || now_ms_ < retry_at_) return false;
     // The stores mount only once the group owner exists (after the companion
     // runtime started).
-    if (companion_group_owner_started() == nullptr || !lanes_.ready() || !numbers_.ready() || !receive_.ready()) {
+    if (companion_group_owner_started() == nullptr || !lanes_.ready() || !numbers_.ready() || !receive_.ready() ||
+        !pairs_.ready() || companion_group_roster_storage() == nullptr || companion_group_catalog_storage() == nullptr) {
         retry_at_ = now_ms_ + kRetryMs;
         return false;
     }
+    rosters_ = companion_group_roster_storage();
+    catalog_ = companion_group_catalog_storage();
     const auto filled = random_.fill(reinterpret_cast<std::uint8_t*>(&boot_), sizeof boot_);
     if (!filled.ok() || filled.bytes_written != sizeof boot_ || boot_ == 0) boot_ = 1;
     void* memory = heap_caps_malloc(sizeof(companion::GroupMemberMessenger), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -65,14 +166,46 @@ bool BoardGroupMessagesRuntime::begin() {
         retry_at_ = now_ms_ + kRetryMs;
         return false;
     }
+    void* introducer = heap_caps_malloc(sizeof(Introducer), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (introducer == nullptr) {
+        heap_caps_free(memory);
+        ESP_LOGW(kTag, "no PSRAM for the introduced pairs");
+        retry_at_ = now_ms_ + kRetryMs;
+        return false;
+    }
+    introduced_ = new (introducer) Introducer(static_cast<companion::IntroducedPairsPort&>(*this), air_);
     messenger_ = new (memory) companion::GroupMemberMessenger(static_cast<companion::GroupMessengerPort&>(*this), air_);
-    ESP_LOGI(kTag, "ready bytes=%u", static_cast<unsigned>(sizeof(companion::GroupMemberMessenger)));
+    // A link's lanes go away (rekey, roster change): the messenger closes it first.
+    introduced_->set_listener(
+        [](void* context, std::size_t index) {
+            auto& owner = *static_cast<BoardGroupMessagesRuntime*>(context);
+            if (owner.messenger_ != nullptr) owner.messenger_->introduced_ending(index);
+        },
+        this);
+    // A tap (OTGC 14), a new roster or a group's end stored by the group
+    // owner: look again on the next poll, so a removed member's pairs end at once.
+    register_member_accepted_handler(
+        [](void* context, std::uint64_t) {
+            auto& owner = *static_cast<BoardGroupMessagesRuntime*>(context);
+            if (owner.introduced_ != nullptr) owner.introduced_->invalidate();
+            if (owner.messenger_ != nullptr) owner.messenger_->invalidate();
+        },
+        this);
+    ESP_LOGI(kTag, "ready bytes=%u introduced_bytes=%u", static_cast<unsigned>(sizeof(companion::GroupMemberMessenger)),
+             static_cast<unsigned>(sizeof(Introducer)));
     return true;
 }
 
 bool BoardGroupMessagesRuntime::on_receive(const std::uint8_t* frame, std::size_t size, std::uint64_t now_ms) {
     now_ms_ = now_ms;
     if (!begin()) return false;
+    {
+        const auto before = introduced_->counters();
+        if (introduced_->on_receive(frame, size, now_ms)) {
+            log_introduced(before);
+            return true;
+        }
+    }
     const auto before = messenger_->counters();
     const bool taken = messenger_->on_receive(frame, size, now_ms);
     if (taken) {
@@ -92,6 +225,11 @@ void BoardGroupMessagesRuntime::service(std::uint64_t now_ms, bool may_send) {
     now_ms_ = now_ms;
     if (!begin()) return;
     may_send_ = may_send;
+    {
+        const auto before = introduced_->counters();
+        introduced_->service(now_ms);
+        log_introduced(before);
+    }
     const auto before = messenger_->counters().positions_sent;
     messenger_->service(now_ms);
     may_send_ = false;
@@ -103,6 +241,8 @@ void BoardGroupMessagesRuntime::service(std::uint64_t now_ms, bool may_send) {
 void BoardGroupMessagesRuntime::close() {
     closed_ = true;
     queued_ = false;
+    register_member_accepted_handler(nullptr, nullptr);
+    // The messenger first: its open introduced links borrow the introducer's lanes.
     if (messenger_ != nullptr) {
         messenger_->reset();
         messenger_->~GroupMemberMessenger();
@@ -110,9 +250,19 @@ void BoardGroupMessagesRuntime::close() {
         heap_caps_free(messenger_);
         messenger_ = nullptr;
     }
+    if (introduced_ != nullptr) {
+        // The keys and ephemeral secrets it holds are wiped with it.
+        introduced_->set_listener(nullptr, nullptr);
+        introduced_->reset();
+        introduced_->~GroupIntroducedPairs();
+        sodium_memzero(introduced_, sizeof(Introducer));
+        heap_caps_free(introduced_);
+        introduced_ = nullptr;
+    }
     lanes_.retire();
     numbers_.retire();
     receive_.retire();
+    pairs_.retire();
 }
 
 companion::GroupConfigurationResult BoardGroupMessagesRuntime::command(
@@ -180,9 +330,39 @@ companion::GroupConfigurationResult BoardGroupMessagesRuntime::command(
         l.age_s = pin.age_ms / 1000;
         break;
     }
+    case Operation::group_pairs:
+        return group_pairs(c);
     default:
         result.status = Status::refused;
         break;
+    }
+    return result;
+}
+
+// I-159 (OTGC 15): every other member of the group, in roster order, and
+// whether this board has a pair with it now.
+companion::GroupConfigurationResult BoardGroupMessagesRuntime::group_pairs(
+    const companion::GroupConfigurationCommand& c) {
+    companion::GroupConfigurationResult result{c.operation, Status::missing};
+    companion::GroupMemberView v{};
+    roster::PublicKey local{};
+    if (!view(c.text.group_id, v) || !companion_group_local_key(local)) return result;
+    result.status = Status::ok;
+    auto& pairs = result.pairs;
+    pairs.group_id = c.text.group_id;
+    for (std::size_t m = 0; m < v.member_count && pairs.count < pairs.entries.size(); ++m) {
+        const auto& member = v.members[m];
+        if (member == local) continue;
+        auto& entry = pairs.entries[pairs.count++];
+        std::copy_n(member.begin(), entry.member.size(), entry.member.begin());
+        if (messenger_->paired(c.text.group_id, member)) {
+            entry.state = companion::GroupPairState::connected;
+        } else if (member == v.admin || local == v.admin) {
+            // A QR-joined pair (with or as the admin) that is not kept yet.
+            entry.state = companion::GroupPairState::waiting;
+        } else {
+            entry.state = pair_state_of(introduced_->state(c.text.group_id, member));
+        }
     }
     return result;
 }

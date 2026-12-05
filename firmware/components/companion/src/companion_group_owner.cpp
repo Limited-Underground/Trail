@@ -89,6 +89,13 @@ std::optional<roster::LocationRule> ConfigurationGroupOwner::verified_location_r
                                            scope.admin, scope.digest);
 }
 
+// I-159 review: a roster or a group's state changed on this board: the
+// platform's introduced pairs look again at once.
+GroupConfigurationResult ConfigurationGroupOwner::stored(GroupConfigurationResult result) noexcept {
+    if (result.status == Status::ok) platform_.roster_stored(result.scope.group_id);
+    return result;
+}
+
 GroupConfigurationResult ConfigurationGroupOwner::execute(
     const DeviceNameContext& context, const GroupConfigurationCommand& request, std::uint64_t admitted_ms) noexcept {
     if (!current(context, admitted_ms)) return {request.operation, Status::refused};
@@ -103,7 +110,8 @@ GroupConfigurationResult ConfigurationGroupOwner::execute(
         return result;
     }
     if (request.operation == Operation::send_group_text || request.operation == Operation::read_group_messages ||
-        request.operation == Operation::group_delivery || request.operation == Operation::read_group_locations)
+        request.operation == Operation::group_delivery || request.operation == Operation::read_group_locations ||
+        request.operation == Operation::group_pairs)
         return platform_.group_messages(request);
 
     roster_.reset();
@@ -123,18 +131,63 @@ GroupConfigurationResult ConfigurationGroupOwner::execute(
     case Operation::read_roster:
         return read(request, slots);
     case Operation::stop_trust:
-        return stop_trust(context, admitted_ms, request, slots);
+        return stored(stop_trust(context, admitted_ms, request, slots));
     case Operation::end_group:
-        return end_group(context, admitted_ms, request, *signer, slots);
+        return stored(end_group(context, admitted_ms, request, *signer, slots));
     case Operation::invite:
         return invite(context, admitted_ms, request, *signer, slots);
     case Operation::read_invite:
         return read_invite(request);
     case Operation::join:
-        return join(context, admitted_ms, request, *signer, slots);
+        return stored(join(context, admitted_ms, request, *signer, slots));
+    case Operation::accept_member:
+        return accept_member(context, admitted_ms, request, *signer, slots);
     default:
         return {request.operation, Status::refused};
     }
+}
+
+// I-159 / D-059: this person's one tap accepting a newer member of a group
+// this board belongs to (not as its admin). Kept in the durable roster record;
+// the board's introduced pairs read it from there. Only a member added after
+// this board can be accepted; a removed and re-added member needs a new tap.
+GroupConfigurationResult ConfigurationGroupOwner::accept_member(const DeviceNameContext& context,
+    std::uint64_t admitted_ms, const GroupConfigurationCommand& request, const roster::RosterSigner& signer,
+    const Slots& slots) {
+    constexpr auto operation = Operation::accept_member;
+    const auto& wanted = request.text.member;
+    const auto selected = std::find_if(slots.begin(), slots.end(), [&](const Slot& slot) {
+        return slot.group_id != 0 && slot.group_id == request.text.group_id;
+    });
+    if (selected == slots.end()) return {operation, Status::missing};
+    if (selected->admin == signer.public_key()) return {operation, Status::refused};
+    roster::DurableRosterSnapshot snapshot{};
+    const auto opened = load_snapshot(*selected, snapshot);
+    if (opened != Error::none) return {operation, opened == Error::refused ? Status::refused : Status::uncertain};
+    if (snapshot.state != roster::State::active) return {operation, Status::refused};
+    auto& held = candidate_;
+    held = {};
+    if (roster::decode(roster_bytes_.data(), snapshot.bytes, held) != roster::FormatError::none)
+        return {operation, Status::uncertain};
+    // The member is named by the first 8 bytes of its key: exactly one match.
+    const roster::Member* match = nullptr;
+    for (std::size_t i = 0; i < held.member_count; ++i) {
+        const auto& m = held.members[i];
+        if (!std::equal(wanted.begin(), wanted.end(), m.key.begin())) continue;
+        if (match) return {operation, Status::refused};
+        match = &m;
+    }
+    if (!match || match->role == roster::Role::admin || match->key == signer.public_key())
+        return {operation, Status::refused};
+    if (!current(context, admitted_ms)) return {operation, Status::refused};
+    const auto accepted = roster_->accept_member(match->key);
+    if (accepted != Error::none) return {operation, mutation_status(accepted)};
+    platform_.member_accepted(request.text.group_id);
+    GroupConfigurationResult result{operation, Status::ok};
+    result.pairs.group_id = request.text.group_id;
+    result.pairs.count = 1;
+    result.pairs.entries[0].member = wanted;
+    return result;
 }
 
 GroupConfigurationResult ConfigurationGroupOwner::create(const DeviceNameContext& context, std::uint64_t admitted_ms,
@@ -569,8 +622,10 @@ bool ConfigurationGroupOwner::offer_member_roster(std::uint64_t group, const ros
         if (owner.initialize() != Error::none) return false;
     }
     const auto offered = roster_->offer(bytes, size);
-    return offered.error == Error::none &&
-           (offered.outcome == roster::Outcome::accepted || offered.outcome == roster::Outcome::duplicate);
+    const bool kept = offered.error == Error::none &&
+                      (offered.outcome == roster::Outcome::accepted || offered.outcome == roster::Outcome::duplicate);
+    if (kept && offered.outcome == roster::Outcome::accepted) platform_.roster_stored(group);
+    return kept;
 }
 
 bool ConfigurationGroupOwner::qr_join_roster(const roster::qr::Descriptor& d, roster::Roster& out) noexcept {
