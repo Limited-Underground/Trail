@@ -39,7 +39,16 @@ data class V1DirectConversation(
     override fun toString() = "V1DirectConversation(slot=$slot, state=$state)"
 }
 
-data class V1DirectMessage(val messageId: UInt, val outgoing: Boolean, val text: String, val delivery: CompanionDirectDelivery?) {
+data class V1DirectMessage(
+    val messageId: UInt,
+    val outgoing: Boolean,
+    val text: String,
+    val delivery: CompanionDirectDelivery?,
+    /** When this phone sent or received it (task 6: time shown in the chat). */
+    val atMillis: Long = 0L,
+    /** The traffic generation a sent message went out under; its delivery is asked only under it. */
+    val generation: ULong = 0uL,
+) {
     override fun toString() = "V1DirectMessage(outgoing=$outgoing, delivery=$delivery, text=redacted)"
 }
 
@@ -49,7 +58,7 @@ data class V1DirectMessage(val messageId: UInt, val outgoing: Boolean, val text:
  * through [onResult]. Drafts stay on the phone and are only offered once the exact same
  * conversation (peer and scope) is Ready; a different peer in a slot drops them.
  */
-class V1DirectConversations {
+class V1DirectConversations(private val nowMillis: () -> Long = System::currentTimeMillis) {
     var invite: V1DirectInvite = V1DirectInvite.None
         private set
     private val slots = arrayOfNulls<V1DirectConversation>(CompanionDirectConfigurationCodec.CONVERSATIONS)
@@ -114,7 +123,7 @@ class V1DirectConversations {
         val command = CompanionDirectCommand.Send(CompanionDirectText(conversation.slot, conversation.generation, id, text))
         if (CompanionDirectConfigurationCodec.encode(command) == null) return null
         nextMessageId = if (id == UInt.MAX_VALUE) 1u else id + 1u
-        messages.getOrPut(binding) { mutableListOf() } += V1DirectMessage(id, true, text, null)
+        messages.getOrPut(binding) { mutableListOf() } += V1DirectMessage(id, true, text, null, nowMillis(), conversation.generation)
         drafts.remove(binding)
         lastSend = binding to id
         return command
@@ -134,9 +143,40 @@ class V1DirectConversations {
     fun pollDelivery(binding: CompanionDirectBinding): CompanionDirectCommand? {
         val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
         val waiting = messages[binding]?.firstOrNull {
-            it.outgoing && (it.delivery == null || it.delivery == CompanionDirectDelivery.QUEUED)
+            it.outgoing && it.generation == conversation.generation &&
+                (it.delivery == null || it.delivery == CompanionDirectDelivery.QUEUED)
         } ?: return null
         return CompanionDirectCommand.PollDelivery(conversation.slot, conversation.generation, waiting.messageId)
+    }
+
+    /**
+     * The protected link changed: an invitation lives on that link, so it starts over. Chats stay shown
+     * until the board is read again (a reconnect is not an end); sending needs the link anyway.
+     */
+    fun linkChanged() {
+        if (invite !is V1DirectInvite.Ended) invite = V1DirectInvite.None
+    }
+
+    /** The invitation's request never reached the board. */
+    fun inviteNotSent() {
+        if (invite is V1DirectInvite.Waiting) invite = V1DirectInvite.Ended(V1DirectOutcome.UNAVAILABLE)
+    }
+
+    /** The board blocked the device of a pending invitation: it ends here. */
+    fun blockedInvite() {
+        if (invite is V1DirectInvite.Waiting || invite is V1DirectInvite.Review || invite is V1DirectInvite.Finishing) {
+            invite = V1DirectInvite.Ended(V1DirectOutcome.BLOCKED)
+        }
+    }
+
+    /** The board can no longer answer for this sent message: its delivery stays unconfirmed. */
+    fun deliveryUnknown(binding: CompanionDirectBinding, messageId: UInt) {
+        messages[binding]?.let { list ->
+            val index = list.indexOfFirst { it.outgoing && it.messageId == messageId }
+            if (index >= 0 && list[index].delivery.let { it == null || it == CompanionDirectDelivery.QUEUED }) {
+                list[index] = list[index].copy(delivery = CompanionDirectDelivery.UNCONFIRMED)
+            }
+        }
     }
 
     /** The protected connection dropped: board state must be read again, and invites start over. */
@@ -161,7 +201,7 @@ class V1DirectConversations {
                 val cursor = cursors[conversation.binding]?.takeIf { it.first == conversation.generation }?.second ?: 0u
                 if (result.text.messageId > cursor) {
                     messages.getOrPut(conversation.binding) { mutableListOf() } +=
-                        V1DirectMessage(result.text.messageId, false, result.text.text, null)
+                        V1DirectMessage(result.text.messageId, false, result.text.text, null, nowMillis())
                     cursors[conversation.binding] = conversation.generation to result.text.messageId
                 }
             }
@@ -222,6 +262,15 @@ class V1DirectConversations {
         }
         if (previous != null && previous.binding != binding) forget(previous.binding)
         slots[result.slot] = V1DirectConversation(result.slot, result.state, result.generation, binding)
+        // New keys (a restart or rekey): the board no longer answers for texts sent under the old ones.
+        messages[binding]?.let { list ->
+            for (i in list.indices) {
+                val m = list[i]
+                if (m.outgoing && m.generation != result.generation &&
+                    (m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED)
+                ) list[i] = m.copy(delivery = CompanionDirectDelivery.UNCONFIRMED)
+            }
+        }
     }
 
     private fun forget(binding: CompanionDirectBinding) {

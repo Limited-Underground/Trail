@@ -24,7 +24,7 @@ class V1SetupLaterUiTest {
         ui.setContent { MaterialTheme { TrailApp(controller) } }
         ui.mainClock.advanceTimeBy(2_000)
         ui.onNodeWithText("Set up later").performScrollTo().performClick()
-        ui.onNodeWithText("Nearby people").assertExists()
+        ui.onNodeWithText("No conversations yet").assertExists()
         ui.onNodeWithText("Device").performClick()
         ui.onNodeWithText("Find device").performScrollTo().assertExists()
         ui.runOnIdle { assertEquals(0, controller.connectionRequests) }

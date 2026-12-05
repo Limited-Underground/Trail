@@ -15,6 +15,7 @@ import io.github.nbjelanovic.otprotocol.CompanionLocationOperation
 import io.github.nbjelanovic.otprotocol.CompanionLocationReply
 import io.github.nbjelanovic.otprotocol.CompanionLocationStatus
 import io.github.nbjelanovic.otprotocol.CompanionConfigurationCodec
+import io.github.nbjelanovic.otprotocol.CompanionDirectConfigurationCodec
 import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
 import io.github.nbjelanovic.otprotocol.CompanionConfigurationInfo
 import io.github.nbjelanovic.otprotocol.CompanionConfigurationFrame
@@ -490,6 +491,8 @@ class BleCompanionRuntime(
      * its message numbers outlive this runtime when its owner closes and a new one starts.
      */
     private val groupChatStore: V1GroupChatStore = V1GroupChatStore(),
+    /** Task 6: chats outside a group; the service passes [V1DirectChatStore.process], like the group chat. */
+    private val directChatStore: V1DirectChatStore = V1DirectChatStore(),
 ) : AutoCloseable {
     private val benchTextPins = F7BenchPins.decode(benchTextRecord)
     private val benchQuickStatus = benchTextPins?.quickStatus == true
@@ -544,6 +547,11 @@ class BleCompanionRuntime(
     // I-212: read the members' positions every few group chat polls.
     private var groupLocationDue = false
     private var groupChatTicks = 0
+    // Task 6: off until the service turns it on; asks the board about chats outside a group.
+    private var directChatEnabled = false
+    private var onDirectChatReceived: (V1DirectChatEntry, V1DirectMessage) -> Unit = { _, _ -> }
+    private var directChatTimer: BleReconnectLease? = null
+    private var directChatDue = false
     private var automaticGroupReadPending = false
     private var pumpingAutomaticConfiguration = false
     private var normalProfileConfirmedAfterPromotion = false
@@ -584,6 +592,43 @@ class BleCompanionRuntime(
         val session = configurationSession
         return if (state is BleRuntimeState.Ready && session != null) session.groupChatState()
         else V1GroupChatState(groupChatStore.available, groupChatStore.messages)
+    }
+
+    /** Turns chats outside a group on for the connections that follow (task 6). */
+    internal fun attachDirectChat(onReceived: (V1DirectChatEntry, V1DirectMessage) -> Unit = { _, _ -> }) {
+        requireOwnerThread()
+        check(state == BleRuntimeState.Inactive)
+        directChatEnabled = true
+        onDirectChatReceived = onReceived
+    }
+
+    fun submitDirectAction(action: V1DirectAction): Boolean {
+        requireOwnerThread()
+        return directChatEnabled && configurationOperation { it.submitDirect(action) }
+    }
+
+    internal fun directChatState(): V1DirectChatState {
+        requireOwnerThread()
+        if (!directChatEnabled) return V1DirectChatState(available = false)
+        val session = configurationSession
+        return if (state is BleRuntimeState.Ready && session != null) session.directChatState() else directChatStore.state()
+    }
+
+    /** Asks the board about chats: often while a chat is being started, every few seconds while chats exist. */
+    private fun scheduleDirectChat() {
+        if (!directChatEnabled || directChatTimer != null || closed || state !is BleRuntimeState.Ready) return
+        val session = configurationSession ?: return
+        val delay = session.directPollDelayMillis() ?: return
+        val callbackGeneration = generation
+        directChatTimer = scheduler.schedule(delay) {
+            requireOwnerThread()
+            directChatTimer = null
+            if (accepts(callbackGeneration) && configurationSession === session && state is BleRuntimeState.Ready) {
+                directChatDue = true
+                pumpAutomaticConfiguration()
+                scheduleDirectChat()
+            }
+        }
     }
 
     /** Asks the board for group texts every few seconds while it holds a group. */
@@ -2411,8 +2456,10 @@ class BleCompanionRuntime(
         val session=configurationSession ?: return
         if (session.busy || (!session.hasLocationCleanup && !automaticNameReadPending && !automaticTimeSyncPending &&
                 !automaticGroupReadPending && !groupChatDue && !session.groupMessagesWaiting &&
-                !(session.groupLocationsPollable && (groupLocationDue || session.groupLocationsWaiting)))) {
+                !(session.groupLocationsPollable && (groupLocationDue || session.groupLocationsWaiting)) &&
+                !(directChatEnabled && (directChatDue || session.directWaiting)))) {
             scheduleGroupChat()
+            scheduleDirectChat()
             return
         }
         pumpingAutomaticConfiguration=true
@@ -2432,6 +2479,10 @@ class BleCompanionRuntime(
                     session.groupLocationsPollable && (groupLocationDue || session.groupLocationsWaiting) -> {
                         groupLocationDue=false;session.pollGroupLocations()
                     }
+                    directChatEnabled && (directChatDue || session.directWaiting) -> {
+                        directChatDue=false
+                        if (!session.pollDirect() && !session.busy) break
+                    }
                     else -> break
                 }
                 // Consume before sending, including an uncertain write: no automatic retry loop.
@@ -2439,6 +2490,7 @@ class BleCompanionRuntime(
             armConfigurationTimeout()
         } finally { pumpingAutomaticConfiguration=false }
         scheduleGroupChat()
+        scheduleDirectChat()
     }
     private fun configurationOperation(operation: (BleConfigurationSession)->Boolean): Boolean {
         if(deliveringObserver || state !is BleRuntimeState.Ready || pendingAction!=null ||
@@ -2479,6 +2531,8 @@ class BleCompanionRuntime(
             },
             groupChat = groupChatStore.takeIf { groupChatEnabled },
             onGroupReceived = { message -> onGroupChatReceived(message) },
+            directChat = directChatStore.takeIf { directChatEnabled },
+            onDirectReceived = { chat, message -> onDirectChatReceived(chat, message) },
             sendImmediateLocation = { bytes ->
                 info.minorVersion == CompanionPublicProfileCodec.PROFILE &&
                     gattLease?.writeImmediateCommandWithResponse(bytes) == true
@@ -2961,12 +3015,14 @@ class BleCompanionRuntime(
             return
         }
         if(configurationFrame?.kind in listOf(0x86,0x87,0x88,CompanionPublicProfileCodec.RESPONSE,
-                CompanionGroupConfigurationCodec.RESPONSE_KIND, CompanionLocationCodec.RESPONSE_KIND)) {
+                CompanionGroupConfigurationCodec.RESPONSE_KIND, CompanionLocationCodec.RESPONSE_KIND,
+                CompanionDirectConfigurationCodec.RESPONSE_KIND)) {
             val frame = checkNotNull(configurationFrame)
             if(configurationSession?.receive(frame) == true) {
                 armConfigurationTimeout()
                 if (frame.kind == CompanionGroupConfigurationCodec.RESPONSE_KIND ||
-                    frame.kind == CompanionLocationCodec.RESPONSE_KIND) pumpAutomaticConfiguration()
+                    frame.kind == CompanionLocationCodec.RESPONSE_KIND ||
+                    frame.kind == CompanionDirectConfigurationCodec.RESPONSE_KIND) pumpAutomaticConfiguration()
                 return
             }
             // Unsolicited or stale operation results cannot mutate current work.
@@ -3919,6 +3975,9 @@ class BleCompanionRuntime(
         groupLocationDue=false
         groupChatTimer?.close()
         groupChatTimer=null
+        directChatDue=false
+        directChatTimer?.close()
+        directChatTimer=null
         configurationSession?.close()
         configurationSession = null
         configurationTimeout?.close()

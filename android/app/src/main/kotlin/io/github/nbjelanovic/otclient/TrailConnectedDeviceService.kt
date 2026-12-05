@@ -151,6 +151,8 @@ class TrailConnectedDeviceService : Service() {
                 savedBoardAutoRetry = true,
                 // I-209: the group conversation outlives this owner (background connection off).
                 groupChatStore = V1GroupChatStore.process,
+                // Task 6: chats outside a group outlive this owner the same way.
+                directChatStore = V1DirectChatStore.process,
             ).apply {
                 // Task 3 (D-221 Q-8): one notification per newly received message or status.
                 val notifications = AndroidV1MessageNotifications(applicationContext)
@@ -158,6 +160,8 @@ class TrailConnectedDeviceService : Service() {
                 // Task 5: one notification per received group text, named with the phone's group names.
                 val groupNames = AndroidV1GroupNames(applicationContext)
                 attachGroupChat { message -> notifications.showGroup(message, boardGroupState(), groupNames) }
+                // Task 6: one notification per text received in a chat outside a group.
+                attachDirectChat { chat, message -> notifications.showDirect(chat, message) }
             }
             val createdController = TrailAppController(
                 localController = CompanionAppController(UnavailableProductionLocalTransport),
@@ -384,6 +388,10 @@ class TrailConnectedDeviceService : Service() {
         override fun submitGroupText(groupId: ULong, text: String): Boolean {
             assertMainThread()
             return attached?.submitGroupText(groupId, text) == true
+        }
+        override fun submitDirectAction(action: V1DirectAction): Boolean {
+            assertMainThread()
+            return attached?.submitDirectAction(action) == true
         }
         override fun groupLocationAuthority(group: V1BoardGroupSummary): V1GroupLocationAuthority? {
             assertMainThread()

@@ -372,6 +372,11 @@ class TrailActivityController(
         return canMutate() && lifecycleActive && mode == TrailConnectionMode.BLUETOOTH_DEVICE &&
             port?.submitGroupText(groupId, text) == true
     }
+    override fun submitDirectAction(action: V1DirectAction): Boolean {
+        requireOwnerThread()
+        return canMutate() && lifecycleActive && mode == TrailConnectionMode.BLUETOOTH_DEVICE &&
+            port?.submitDirectAction(action) == true
+    }
     override fun groupLocationAuthority(group: V1BoardGroupSummary): V1GroupLocationAuthority? {
         requireOwnerThread()
         if (mode != TrailConnectionMode.BLUETOOTH_DEVICE) return null
@@ -810,6 +815,7 @@ class TrailActivityController(
                 textMessages = portState?.textMessages ?: V1TextState(),
                 groupRoster = portState?.groupRoster ?: V1BoardGroupState(),
                 groupChat = portState?.groupChat ?: V1GroupChatState(),
+                directChat = portState?.directChat ?: V1DirectChatState(),
                 savedBoardRetryPending = portState?.savedBoardRetryPending == true,
                 runtimeState = runtime,
                 permissionState = permissionState,

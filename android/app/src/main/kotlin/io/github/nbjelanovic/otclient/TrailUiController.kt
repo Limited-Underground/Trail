@@ -54,6 +54,7 @@ interface TrailUiController {
     fun readPublicProfile(): Boolean = false
     fun submitBoardGroupAction(action: V1BoardGroupAction): Boolean = false
     fun submitGroupText(groupId: ULong, text: String): Boolean = false
+    fun submitDirectAction(action: V1DirectAction): Boolean = false
     fun groupLocationAuthority(group: V1BoardGroupSummary): V1GroupLocationAuthority? = null
     fun writePublicProfile(name: String, visible: Boolean): Boolean = false
     fun readDeviceName(): Boolean = false

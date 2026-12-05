@@ -9,6 +9,11 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -156,7 +161,46 @@ class V1MessagesUiTest {
         ui.setContent { MaterialTheme { V1MessagesScreen("No device connected", {}) } }
         ui.onNodeWithText("No conversations yet").assertExists()
         ui.onNodeWithText(V1_NO_CONVERSATIONS_TEXT).assertExists()
-        ui.onNodeWithText("Nearby people").assertExists()
+        // Task 6: no chat buttons until the device says it can do chats.
+        ui.onNodeWithText("Start a chat").assertDoesNotExist()
+    }
+
+    @Test fun startAChatShowsTheCodeAndEnterCodeTakesSixDigits() {
+        val actions = mutableListOf<V1DirectAction>()
+        var state by mutableStateOf(V1DirectChatState(available = true))
+        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {}, directChat = state,
+            onDirectAction = { actions += it; true }, connected = true) } }
+        ui.onNodeWithText("Start a chat").performClick()
+        ui.onNodeWithText("Show my code").performClick()
+        ui.runOnIdle { assertEquals(listOf<V1DirectAction>(V1DirectAction.StartChat), actions) }
+        state = state.copy(invite = V1DirectInvite.Waiting(io.github.nbjelanovic.otprotocol.CompanionDirectRole.START, 482913))
+        ui.onNodeWithText("482 913").assertExists()
+        ui.onNodeWithText("Cancel").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(V1DirectAction.Decline, actions.last()) }
+        state = V1DirectChatState(available = true)
+        ui.onNodeWithText("Back to Messages").performClick()
+        ui.onNodeWithText("Enter code").performClick()
+        ui.onNodeWithTag(V1_DIRECT_CODE_TAG).performTextInput("12345")
+        ui.onNodeWithText("Connect").assertIsNotEnabled()
+        ui.onNodeWithTag(V1_DIRECT_CODE_TAG).performTextInput("6")
+        ui.onNodeWithText("Connect").performClick()
+        ui.runOnIdle { assertEquals(V1DirectAction.EnterCode(123456), actions.last()) }
+    }
+
+    @Test fun aReadyChatIsListedAndOpensWithItsComposer() {
+        val binding = io.github.nbjelanovic.otprotocol.CompanionDirectBinding(ByteArray(32) { (it + 1).toByte() },
+            ByteArray(32) { (it + 0x41).toByte() })
+        val chat = V1DirectChatEntry(V1DirectConversation(0, io.github.nbjelanovic.otprotocol.CompanionDirectState.READY, 5uL, binding),
+            listOf(V1DirectMessage(1u, false, "hello A", null, 1_000L)))
+        val actions = mutableListOf<V1DirectAction>()
+        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {}, nowMillis = { 2_000L },
+            directChat = V1DirectChatState(available = true, chats = listOf(chat)),
+            onDirectAction = { actions += it; true }, connected = true) } }
+        ui.onNodeWithText("Chat with 0102 0304 0506").performClick()
+        ui.onNodeWithText("hello A").assertExists()
+        ui.onNodeWithText("Message").performTextInput("hi B")
+        ui.onNodeWithText("Send").performClick()
+        ui.runOnIdle { assertEquals(V1DirectAction.Send(binding, "hi B"), actions.last()) }
     }
 
     /** D-219 rule 8 (G7): with the keyboard open the tab bar steps aside. */

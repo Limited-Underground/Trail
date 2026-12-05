@@ -1,0 +1,301 @@
+package io.github.nbjelanovic.otclient
+
+import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
+import io.github.nbjelanovic.otprotocol.CompanionDirectCommand
+import io.github.nbjelanovic.otprotocol.CompanionDirectConfigurationCodec
+import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
+import io.github.nbjelanovic.otprotocol.CompanionDirectOperation
+import io.github.nbjelanovic.otprotocol.CompanionDirectRole
+import io.github.nbjelanovic.otprotocol.CompanionDirectState
+import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Task 6: the phone side of chats outside a group over the protected board connection (OTDC v1). */
+class BleDirectSessionTest {
+    private val peer = ByteArray(32) { (it + 1).toByte() }
+    private val scope = ByteArray(32) { (it + 0x41).toByte() }
+    private val binding = CompanionDirectBinding(peer, scope)
+
+    private class Harness(code: Int = 123456) {
+        var now = 1_000L
+        val store = V1DirectChatStore { now }
+        val sent = mutableListOf<Pair<UInt, CompanionDirectCommand>>()
+        val received = mutableListOf<V1DirectMessage>()
+        var current = true
+        var writes = true
+        private var next = 1u
+        val session = BleDirectSession(store, { current }, { next++ }, { id, bytes ->
+            sent += id to checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(bytes)); writes
+        }, {}, { _, m -> received += m }, { code })
+
+        val last get() = sent.last()
+        fun answer(payload: ByteArray) = assertTrue(session.receive(last.first, payload))
+        /** Answer every queued read: empty conversations and no blocked devices. */
+        fun drainReads(conversations: Map<Int, ByteArray> = emptyMap()) {
+            while (session.waiting) {
+                assertTrue(session.poll())
+                when (val c = last.second) {
+                    is CompanionDirectCommand.Read -> answer(conversations[c.slot] ?: readEmpty(c.slot))
+                    is CompanionDirectCommand.ReadBlocked -> answer(blocked(c.slot, null))
+                    else -> error("unexpected $c")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun connectReadsChatsAndBlockedDevicesThenMarksAvailable() {
+        val h = Harness()
+        h.session.connected()
+        assertNull(h.store.available)
+        h.drainReads()
+        assertEquals(8, h.sent.count { it.second is CompanionDirectCommand.Read })
+        assertEquals(16, h.sent.count { it.second is CompanionDirectCommand.ReadBlocked })
+        assertEquals(true, h.store.available)
+        assertNull(h.session.pollDelayMillis(), "nothing to ask about without chats or an invitation")
+    }
+
+    @Test
+    fun deviceWithoutChatsStopsAsking() {
+        val h = Harness()
+        h.session.connected()
+        assertTrue(h.session.poll())
+        h.answer(plain(CompanionDirectOperation.READ, CompanionDirectStatus.UNAVAILABLE))
+        assertEquals(false, h.store.available)
+        assertFalse(h.session.waiting)
+        assertFalse(h.session.poll())
+        assertFalse(h.session.submit(V1DirectAction.StartChat))
+    }
+
+    @Test
+    fun startShowsCodeThenReviewAcceptFinishAndReadsTheNewChat() {
+        val h = Harness(code = 482913)
+        h.session.connected(); h.drainReads()
+        assertTrue(h.session.submit(V1DirectAction.StartChat))
+        assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.START, 482913), h.last.second)
+        assertTrue(h.session.state().busy)
+        h.answer(plain(CompanionDirectOperation.BEGIN))
+        val waiting = assertIs<V1DirectInvite.Waiting>(h.store.model.invite)
+        assertEquals(482913, waiting.code)
+        assertEquals(DIRECT_POLL_FAST_MILLIS, h.session.pollDelayMillis())
+
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.Review, h.last.second)
+        h.answer(plain(CompanionDirectOperation.REVIEW, CompanionDirectStatus.BUSY))
+        assertIs<V1DirectInvite.Waiting>(h.store.model.invite)
+        assertTrue(h.session.poll())
+        h.answer(bindingResult(CompanionDirectOperation.REVIEW))
+        assertIs<V1DirectInvite.Review>(h.store.model.invite)
+
+        assertTrue(h.session.submit(V1DirectAction.Accept))
+        assertEquals(CompanionDirectCommand.Accept(binding), h.last.second)
+        h.answer(plain(CompanionDirectOperation.ACCEPT))
+        assertTrue(h.session.waiting, "Finish goes out at once")
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.Finish(binding), h.last.second)
+        h.answer(plain(CompanionDirectOperation.FINISH, CompanionDirectStatus.BUSY))
+        assertIs<V1DirectInvite.Finishing>(h.store.model.invite)
+        assertTrue(h.session.poll())
+        h.answer(plain(CompanionDirectOperation.FINISH))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.CONNECTED), h.store.model.invite)
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.ACCEPTED, 0uL)))
+        assertEquals(1, h.session.state().chats.size)
+        assertFalse(h.session.state().chats.single().conversation.composerEnabled)
+        assertTrue(h.session.submit(V1DirectAction.DismissOutcome))
+        assertEquals(V1DirectInvite.None, h.store.model.invite)
+    }
+
+    @Test
+    fun enterCodeUsesJoinAndARefusedBeginExplainsBoardPair() {
+        val h = Harness()
+        h.session.connected(); h.drainReads()
+        assertTrue(h.session.submit(V1DirectAction.EnterCode(654321)))
+        assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.JOIN, 654321), h.last.second)
+        h.answer(plain(CompanionDirectOperation.BEGIN, CompanionDirectStatus.REFUSED))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.REFUSED), h.store.model.invite)
+        assertTrue(V1DirectChatRules.outcomeText(V1DirectOutcome.REFUSED).contains("Pair two boards"))
+    }
+
+    @Test
+    fun blockingTheReviewedDeviceEndsTheInvitationAndRereadsBlocked() {
+        val h = Harness()
+        h.session.connected(); h.drainReads()
+        h.session.submit(V1DirectAction.EnterCode(111111)); h.answer(plain(CompanionDirectOperation.BEGIN))
+        h.session.poll(); h.answer(bindingResult(CompanionDirectOperation.REVIEW))
+        assertTrue(h.session.submit(V1DirectAction.BlockInvite))
+        assertEquals(CompanionDirectCommand.Block(binding), h.last.second)
+        h.answer(plain(CompanionDirectOperation.BLOCK))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.BLOCKED), h.store.model.invite)
+        val before = h.sent.size
+        while (h.session.waiting) {
+            h.session.poll()
+            when (val c = h.last.second) {
+                is CompanionDirectCommand.Read -> h.answer(readEmpty(c.slot))
+                is CompanionDirectCommand.ReadBlocked -> h.answer(blocked(c.slot, if (c.slot == 0) peer else null))
+                else -> error("unexpected")
+            }
+        }
+        assertTrue(h.sent.size - before >= 24)
+        val listed = h.session.state().blocked.single()
+        assertTrue(listed.peer.contentEquals(peer))
+        assertTrue(h.session.submit(V1DirectAction.Unblock(listed)))
+        assertIs<CompanionDirectCommand.Unblock>(h.last.second)
+    }
+
+    @Test
+    fun readyChatSendsPollsTextsAndDeliveryAndNotifiesOnce() {
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(2 to readResult(2, CompanionDirectState.READY, 7uL)))
+        val chat = h.session.state().chats.single()
+        assertTrue(chat.conversation.composerEnabled)
+        assertEquals(DIRECT_POLL_MILLIS, h.session.pollDelayMillis())
+
+        assertFalse(h.session.submit(V1DirectAction.Send(binding, " ")), "blank refused on the phone")
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "hello B")))
+        val send = assertIs<CompanionDirectCommand.Send>(h.last.second)
+        assertEquals(2, send.text.slot); assertEquals(7uL, send.text.generation)
+        h.answer(plain(CompanionDirectOperation.SEND))
+        assertEquals(CompanionDirectDelivery.QUEUED, h.store.model.messages(binding).single().delivery)
+
+        // Received and delivery take turns.
+        val asked = mutableListOf<CompanionDirectOperation>()
+        repeat(4) {
+            assertTrue(h.session.poll())
+            when (val c = h.last.second) {
+                is CompanionDirectCommand.PollReceived -> { asked += CompanionDirectOperation.RECEIVED
+                    if (c.after == 0u) h.answer(text(2, 7uL, 1u, "hello A")) else h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)) }
+                is CompanionDirectCommand.PollDelivery -> { asked += CompanionDirectOperation.DELIVERY
+                    h.answer(delivery(2, 7uL, c.messageId, CompanionDirectDelivery.DELIVERED)) }
+                else -> h.answer(readResult((c as CompanionDirectCommand.Read).slot, CompanionDirectState.READY, 7uL))
+            }
+            while (h.session.waiting) { h.session.poll(); val c = h.last.second
+                if (c is CompanionDirectCommand.PollReceived) h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
+                else if (c is CompanionDirectCommand.Read) h.answer(readResult(c.slot, if (c.slot == 2) CompanionDirectState.READY else CompanionDirectState.EMPTY, if (c.slot == 2) 7uL else 0uL)) }
+        }
+        assertTrue(CompanionDirectOperation.RECEIVED in asked && CompanionDirectOperation.DELIVERY in asked)
+        val messages = h.store.model.messages(binding)
+        assertEquals(listOf("hello B", "hello A"), messages.map { it.text })
+        assertEquals(CompanionDirectDelivery.DELIVERED, messages.first().delivery)
+        assertEquals(listOf("hello A"), h.received.map { it.text }, "one notification per new text")
+    }
+
+    @Test
+    fun unansweredSendIsNeverRepeatedAndStaysUnconfirmed() {
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "are you there")))
+        h.session.lost(h.last.first)
+        assertEquals(CompanionDirectDelivery.UNCONFIRMED, h.store.model.messages(binding).single().delivery)
+        assertTrue(h.session.state().notice!!.contains("didn't confirm"))
+        val sends = h.sent.count { it.second is CompanionDirectCommand.Send }
+        repeat(3) { if (h.session.poll()) h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)) }
+        assertEquals(sends, h.sent.count { it.second is CompanionDirectCommand.Send })
+    }
+
+    @Test
+    fun newKeysLeaveOldPendingTextsUnconfirmed() {
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        h.session.submit(V1DirectAction.Send(binding, "one")); h.answer(plain(CompanionDirectOperation.SEND))
+        h.session.submit(V1DirectAction.Refresh)
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 4uL)))
+        assertEquals(CompanionDirectDelivery.UNCONFIRMED, h.store.model.messages(binding).single().delivery)
+    }
+
+    @Test
+    fun aTapWhileAPollIsOutGoesNextAndReconnectKeepsChatsUntilReadAgain() {
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(1 to readResult(1, CompanionDirectState.READY, 9uL)))
+        assertTrue(h.session.poll(), "a poll holds the lane")
+        val polled = h.last
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "queued")))
+        assertTrue(h.session.state().busy)
+        assertFalse(h.session.submit(V1DirectAction.Send(binding, "second")), "one waiting request at a time")
+        assertTrue(h.session.state().notice!!.contains("Try again"))
+        h.session.receive(polled.first, plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
+        assertTrue(h.session.waiting)
+        assertTrue(h.session.poll())
+        assertIs<CompanionDirectCommand.Send>(h.last.second)
+        h.answer(plain(CompanionDirectOperation.SEND))
+
+        // The link drops and comes back: the chat stays listed until the board is read again.
+        h.session.connected()
+        assertEquals(1, h.session.state().chats.size)
+        h.drainReads()
+        assertTrue(h.session.state().chats.isEmpty(), "an empty slot on the board ends it")
+    }
+
+    @Test
+    fun aBeginThatNeverReachedTheBoardEndsTheInvitation() {
+        val h = Harness()
+        h.session.connected(); h.drainReads()
+        h.writes = false
+        assertFalse(h.session.submit(V1DirectAction.StartChat))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.UNAVAILABLE), h.store.model.invite)
+    }
+
+    @Test
+    fun replyForAnotherExchangeIsNotTaken() {
+        val h = Harness()
+        h.session.connected()
+        assertTrue(h.session.poll())
+        assertFalse(h.session.receive(h.last.first + 5u, readEmpty(0)))
+        assertTrue(h.session.busy)
+    }
+
+    @Test
+    fun codesAreSixDigits() {
+        assertEquals(123456, V1DirectChatRules.parseCode("123 456"))
+        assertNull(V1DirectChatRules.parseCode("12345"))
+        assertNull(V1DirectChatRules.parseCode("012345"))
+        assertEquals("482 913", V1DirectChatRules.showCode(482913))
+        assertEquals("direct:" + V1DirectChatRules.tag(peer), V1ConversationKey.parse("direct:" + V1DirectChatRules.tag(peer))?.key)
+        assertNull(V1ConversationKey.parse("direct:xyz"))
+    }
+
+    // Board results (firmware OTDC v1 layout, mirrored by the Kotlin codec).
+    private fun header(size: Int, op: CompanionDirectOperation, status: CompanionDirectStatus = CompanionDirectStatus.OK) =
+        ByteArray(size).also { "OTDC".encodeToByteArray().copyInto(it); it[4] = 1; it[5] = op.wire.toByte(); it[6] = status.wire.toByte() }
+    private fun plain(op: CompanionDirectOperation, status: CompanionDirectStatus = CompanionDirectStatus.OK) = header(8, op, status)
+    private fun bindingResult(op: CompanionDirectOperation) = header(8 + 64, op).also { peer.copyInto(it, 8); scope.copyInto(it, 40) }
+    private fun readResult(slot: Int, state: CompanionDirectState, generation: ULong) =
+        header(8 + 12 + 64, CompanionDirectOperation.READ).also {
+            it[8] = slot.toByte(); it[9] = state.wire.toByte()
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(12, generation.toLong())
+            if (state != CompanionDirectState.EMPTY) { peer.copyInto(it, 20); scope.copyInto(it, 52) }
+        }
+    private fun text(slot: Int, generation: ULong, id: UInt, body: String): ByteArray {
+        val bytes = body.encodeToByteArray()
+        return header(24 + bytes.size, CompanionDirectOperation.RECEIVED).also {
+            it[8] = slot.toByte()
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(12, generation.toLong()).putInt(20, id.toInt())
+            bytes.copyInto(it, 24)
+        }
+    }
+    private fun delivery(slot: Int, generation: ULong, id: UInt, phase: CompanionDirectDelivery) =
+        header(24, CompanionDirectOperation.DELIVERY).also {
+            it[8] = slot.toByte(); it[9] = phase.wire.toByte()
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(12, generation.toLong()).putInt(20, id.toInt())
+        }
+
+    companion object {
+        private fun h8(op: CompanionDirectOperation, size: Int) = ByteArray(size).also {
+            "OTDC".encodeToByteArray().copyInto(it); it[4] = 1; it[5] = op.wire.toByte()
+        }
+        fun readEmpty(slot: Int) = h8(CompanionDirectOperation.READ, 8 + 12 + 64).also { it[8] = slot.toByte() }
+        fun blocked(slot: Int, peer: ByteArray?) = h8(CompanionDirectOperation.READ_BLOCKED, 8 + 4 + 32).also {
+            it[8] = slot.toByte(); peer?.copyInto(it, 12)
+        }
+    }
+}

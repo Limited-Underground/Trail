@@ -84,11 +84,18 @@ internal sealed interface V1ConversationKey {
         override val key get() = "group:" + groupId.toString(16)
     }
 
+    /** Task 6: a chat outside a group, by the first 6 bytes of the other device's key (hex). */
+    data class Direct(val peerTag: String) : V1ConversationKey {
+        override val key get() = "direct:$peerTag"
+    }
+
     companion object {
         fun parse(key: String?): V1ConversationKey? = when {
             key == Paired.key -> Paired
             key != null && key.startsWith("group:") ->
                 key.removePrefix("group:").toULongOrNull(16)?.takeIf { it != 0uL }?.let(::Group)
+            key != null && key.startsWith("direct:") -> key.removePrefix("direct:")
+                .takeIf { tag -> tag.length == 12 && tag.all { it in '0'..'9' || it in 'a'..'f' } }?.let(::Direct)
             else -> null
         }
     }
@@ -166,6 +173,17 @@ internal data class V1MessageNotificationContent(
             )
         }
 
+        /** A text in a chat outside a group: the chat's name and what it says. */
+        fun of(message: V1DirectMessage, chatName: String): V1MessageNotificationContent {
+            val urgent = message.text == V1DirectChatRules.assistanceLabel
+            return V1MessageNotificationContent(
+                title = chatName,
+                text = message.text,
+                lockScreenText = if (urgent) V1DirectChatRules.assistanceLabel else "New message",
+                urgent = urgent,
+            )
+        }
+
         /** A group text: the group's name, then who sent it and what it says. */
         fun of(message: V1GroupChatMessage, groupName: String, sender: String) = V1MessageNotificationContent(
             title = groupName,
@@ -198,6 +216,13 @@ internal class AndroidV1MessageNotifications(
         val content = V1MessageNotificationContent.of(message, names.name(message.groupId) ?: V1GroupNameRules.FALLBACK,
             V1GroupChatRules.senderName(message.senderTag, group, administers))
         post(content, key, GROUP_NOTIFICATION_TAG, message.id, message.atMillis)
+    }
+
+    fun showDirect(chat: V1DirectChatEntry, message: V1DirectMessage) {
+        val key = chat.key
+        if (V1ConversationOnScreen.openKey == key.key) return
+        post(V1MessageNotificationContent.of(message, chat.name), key, DIRECT_NOTIFICATION_TAG,
+            (chat.conversation.slot.toLong() shl 24) or (message.messageId.toLong() and 0xff_ffffL), message.atMillis)
     }
 
     internal fun post(content: V1MessageNotificationContent, conversation: V1ConversationKey, tag: String, id: Long,
@@ -269,7 +294,7 @@ internal class AndroidV1MessageNotifications(
     private fun createChannels(manager: NotificationManager) {
         manager.createNotificationChannel(NotificationChannel(MESSAGES_CHANNEL_ID, "Messages",
             NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "New messages and quick statuses from your paired device and your groups."
+            description = "New messages and quick statuses from your paired device, your groups and your chats."
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         })
         // I-222: a channel's lock-screen setting cannot change once made, so Need assistance moved to a new
@@ -288,8 +313,11 @@ internal class AndroidV1MessageNotifications(
     private fun openConversation(conversation: V1ConversationKey): PendingIntent {
         val intent = V1ConversationOpenRequests.intent(app, conversation.key)
         // One request code per conversation, so each notification opens its own.
-        val request = if (conversation is V1ConversationKey.Group) OPEN_CONVERSATION_REQUEST + 1 +
-            (conversation.groupId.toLong() and 0x3fff_ffffL).toInt() else OPEN_CONVERSATION_REQUEST
+        val request = when (conversation) {
+            is V1ConversationKey.Group -> OPEN_CONVERSATION_REQUEST + 1 + (conversation.groupId.toLong() and 0x3fff_ffffL).toInt()
+            is V1ConversationKey.Direct -> -1 - (conversation.peerTag.hashCode() and 0x3fff_ffff)
+            else -> OPEN_CONVERSATION_REQUEST
+        }
         return PendingIntent.getActivity(app, request, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
@@ -301,6 +329,7 @@ internal class AndroidV1MessageNotifications(
         val ASSISTANCE_VIBRATION = longArrayOf(0L, 600L, 300L, 600L, 300L, 600L)
         const val NOTIFICATION_TAG = "meshtrail-message"
         const val GROUP_NOTIFICATION_TAG = "meshtrail-group-message"
+        const val DIRECT_NOTIFICATION_TAG = "meshtrail-direct-message"
         private const val OPEN_CONVERSATION_REQUEST = 1
     }
 }
