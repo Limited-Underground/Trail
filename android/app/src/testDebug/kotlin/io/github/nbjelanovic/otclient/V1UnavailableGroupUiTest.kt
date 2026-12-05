@@ -29,7 +29,7 @@ class V1UnavailableGroupUiTest {
             ui.onNodeWithText(label).assertDoesNotExist()
         }
         ui.onNodeWithText("Messages").performClick()
-        ui.onNodeWithText("Nearby people").assertExists()
+        ui.onNodeWithText("No conversations yet").assertExists()
     }
 
     @Test fun supportedDeviceConfirmationRemainsReachableWithoutGroupForms() {
