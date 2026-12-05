@@ -24,6 +24,11 @@ internal object V1DirectChatRules {
     const val CODE_MIN = 100_000
     const val CODE_MAX = 999_999
     const val HISTORY_LIMIT = 200
+    /** Design (V1_LOCATION_SHARING.md): a received position is stale at 150 s and removed by 240 s. */
+    const val STALE_PIN_SECONDS = 150L
+    const val REMOVE_PIN_SECONDS = 240L
+    /** Ask a Ready chat for the other person's position every this many polls (about 9 s). */
+    const val LOCATION_EVERY_TICKS = 3
 
     fun parseCode(value: String): Int? {
         val digits = value.filter { !it.isWhitespace() }
@@ -79,10 +84,31 @@ internal object V1DirectChatRules {
     internal val assistanceLabel = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
 }
 
+/**
+ * Requirement 7: the other person's last position the board received in this chat. Coordinates
+ * stay on the phone; the screen shows distance, direction and age only.
+ */
+class V1DirectPeerLocation internal constructor(
+    internal val latitudeE4: Int,
+    internal val longitudeE4: Int,
+    private val ageSecondsAtRead: Long,
+    private val readAtMillis: Long,
+) {
+    fun ageSeconds(nowMillis: Long): Long = ageSecondsAtRead + ((nowMillis - readAtMillis).coerceAtLeast(0L) / 1_000L)
+    fun stale(nowMillis: Long) = ageSeconds(nowMillis) >= V1DirectChatRules.STALE_PIN_SECONDS
+    fun gone(nowMillis: Long) = ageSeconds(nowMillis) >= V1DirectChatRules.REMOVE_PIN_SECONDS
+    internal fun coordinate() = GroupLocationCoordinate.create(latitudeE4 * 1_000, longitudeE4 * 1_000)
+    override fun toString() = "V1DirectPeerLocation(redacted)"
+}
+
 /** One chat outside a group, for the screens. */
 class V1DirectChatEntry internal constructor(
     val conversation: V1DirectConversation,
     val messages: List<V1DirectMessage>,
+    /** The other person's last shared position, if they share and the board holds one. */
+    val peerLocation: V1DirectPeerLocation? = null,
+    /** The person chose to share when this chat started; sharing begins when the chat is opened and Ready. */
+    val shareWhenReady: Boolean = false,
 ) {
     val binding: CompanionDirectBinding get() = conversation.binding
     val name: String get() = V1DirectChatRules.name(conversation.binding)
@@ -107,6 +133,8 @@ data class V1DirectChatState(
     /** A request the person made is on its way to the device. */
     val busy: Boolean = false,
     val notice: String? = null,
+    /** Requirement 7: the person ticked "Share my location" for the invitation under way. */
+    val shareChoice: Boolean = false,
 ) {
     fun chat(key: String): V1DirectChatEntry? = chats.firstOrNull { it.key.key == key }
     override fun toString() = "V1DirectChatState(available=$available, chats=${chats.size}, blocked=${blocked.size}, busy=$busy)"
@@ -131,11 +159,22 @@ sealed interface V1DirectAction {
     data class Block(val binding: CompanionDirectBinding) : V1DirectAction
     data class Unblock(val peer: V1DirectBlockedPeer) : V1DirectAction
     data object Refresh : V1DirectAction
+    /**
+     * Requirement 7: "Share when accepted" (the one who starts) or "Share back" (the one who enters the
+     * code), chosen during the invitation. It is bound to this invitation only and ends with it.
+     */
+    data class ShareWhenStarted(val share: Boolean) : V1DirectAction
+    /** The chosen sharing started (or the person turned it off): the choice is used up. */
+    data class ShareChoiceUsed(val binding: CompanionDirectBinding) : V1DirectAction
 }
 
 /** Process memory, like the group chat: chats survive reconnects and a new service owner, not an app restart. */
-class V1DirectChatStore internal constructor(nowMillis: () -> Long = System::currentTimeMillis) {
+class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long = System::currentTimeMillis) {
     internal val model = V1DirectConversations(nowMillis)
+    internal val peerLocations = HashMap<CompanionDirectBinding, V1DirectPeerLocation>()
+    /** Chosen during the current invitation (requirement 7); moves to [shareWhenReady] when it connects. */
+    internal var shareChoice = false
+    internal val shareWhenReady = HashSet<CompanionDirectBinding>()
     var available: Boolean? = null
         internal set
     internal val blocked = arrayOfNulls<ByteArray>(CompanionDirectConfigurationCodec.BLOCKED)
@@ -144,7 +183,12 @@ class V1DirectChatStore internal constructor(nowMillis: () -> Long = System::cur
     fun state(busy: Boolean = false) = V1DirectChatState(
         available = available,
         invite = model.invite,
-        chats = model.conversations.map { V1DirectChatEntry(it, model.messages(it.binding).takeLast(V1DirectChatRules.HISTORY_LIMIT)) },
+        chats = model.conversations.map {
+            V1DirectChatEntry(it, model.messages(it.binding).takeLast(V1DirectChatRules.HISTORY_LIMIT),
+                peerLocations[it.binding]?.takeIf { pin -> it.composerEnabled && !pin.gone(nowMillis()) },
+                it.binding in shareWhenReady)
+        },
+        shareChoice = shareChoice,
         blocked = blocked.withIndex().mapNotNull { (slot, peer) -> peer?.let { V1DirectBlockedPeer(slot, it) } },
         busy = busy,
         notice = notice,
@@ -180,6 +224,9 @@ internal class BleDirectSession(
     private val queue = ArrayDeque<CompanionDirectCommand>()
     private var ticks = 0
     private var receiveTurn = 0
+    private var locationTurn = 0
+    /** False once this board did not answer a location poll (older software): stop asking on this link. */
+    private var locationSupported = true
     private var closed = false
 
     val busy get() = pending != null
@@ -200,7 +247,9 @@ internal class BleDirectSession(
     /** A new protected connection: read the board's chats and blocked devices. */
     fun connected() {
         store.model.linkChanged()
+        store.shareChoice = false
         store.available = null
+        locationSupported = true
         queue.clear()
         readAll()
         readBlocked()
@@ -235,6 +284,13 @@ internal class BleDirectSession(
             is V1DirectAction.Block -> model.conversation(action.binding)?.let { model.block(action.binding) }
             is V1DirectAction.Unblock -> CompanionDirectCommand.Unblock(action.peer.peer)
             V1DirectAction.Refresh -> { readAll(); readBlocked(); changed(); return true }
+            is V1DirectAction.ShareWhenStarted -> {
+                val invite = model.invite
+                store.shareChoice = action.share && (invite is V1DirectInvite.None || invite is V1DirectInvite.Waiting ||
+                    invite is V1DirectInvite.Review)
+                changed(); return true
+            }
+            is V1DirectAction.ShareChoiceUsed -> { store.shareWhenReady.remove(action.binding); changed(); return true }
         }
         if (command == null) { changed(); return false }
         if (busy || !laneFree) {
@@ -261,6 +317,11 @@ internal class BleDirectSession(
         queue.removeFirstOrNull()?.let { return request(it, user = false) }
         val ready = chats.filter { it.composerEnabled }
         if (ready.isEmpty()) return false
+        // Requirement 7: the other person's position, now and then (the board keeps the latest only).
+        if (locationSupported && ticks % V1DirectChatRules.LOCATION_EVERY_TICKS == 0) {
+            val chat = ready[locationTurn++ % ready.size]
+            return request(CompanionDirectCommand.PollLocation(chat.slot, chat.generation), user = false)
+        }
         // Delivery and new texts take turns, so a text waiting for its answer never holds up new ones.
         val delivery = ready.firstNotNullOfOrNull { model.pollDelivery(it.binding) }
         val received = model.pollReceived(ready[receiveTurn++ % ready.size].binding)
@@ -290,8 +351,22 @@ internal class BleDirectSession(
         }
         store.available = true
         val command = request.command
+        val invitedPeer = (model.invite as? V1DirectInvite.Finishing)?.binding
         when {
             result is CompanionDirectResult.BlockedPeer -> store.blocked[result.slot] = result.peer
+            result is CompanionDirectResult.Location -> {
+                val chat = model.conversations.firstOrNull { it.slot == result.slot && it.generation == result.generation }
+                if (chat != null) store.peerLocations[chat.binding] = V1DirectPeerLocation(result.latitudeE4,
+                    result.longitudeE4, result.ageSeconds.toLong(), store.nowMillis())
+            }
+            result is CompanionDirectResult.Plain && command is CompanionDirectCommand.PollLocation -> {
+                val chat = model.conversations.firstOrNull { it.slot == command.slot }
+                when (result.status) {
+                    CompanionDirectStatus.BUSY -> chat?.let { store.peerLocations.remove(it.binding) }
+                    CompanionDirectStatus.STALE -> queue.addLast(CompanionDirectCommand.Read(command.slot))
+                    else -> locationSupported = false
+                }
+            }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.PollReceived -> {
                 if (result.status == CompanionDirectStatus.STALE) queue.addLast(CompanionDirectCommand.Read(command.slot))
             }
@@ -323,6 +398,14 @@ internal class BleDirectSession(
                 if (result is CompanionDirectResult.Plain) afterPlain(command, result.status)
             }
         }
+        // Requirement 7: a choice made during the invitation follows the chat it started.
+        val invite = model.invite
+        if (invite is V1DirectInvite.Ended) {
+            if (invite.outcome == V1DirectOutcome.CONNECTED && invitedPeer != null && store.shareChoice) {
+                store.shareWhenReady += invitedPeer
+            }
+            store.shareChoice = false
+        }
         changed()
         return true
     }
@@ -331,9 +414,16 @@ internal class BleDirectSession(
         val ok = status == CompanionDirectStatus.OK
         when (command) {
             is CompanionDirectCommand.Finish -> if (ok) readAll()
-            is CompanionDirectCommand.End -> if (ok) readAll()
+            is CompanionDirectCommand.End -> if (ok) {
+                // Closing a chat clears its pin and any sharing choice (V1_LOCATION_SHARING.md).
+                store.peerLocations.remove(command.binding)
+                store.shareWhenReady.remove(command.binding)
+                readAll()
+            }
             is CompanionDirectCommand.Block -> {
                 if (ok) {
+                    store.peerLocations.remove(command.binding)
+                    store.shareWhenReady.remove(command.binding)
                     if ((store.model.invite as? V1DirectInvite.Review)?.binding == command.binding) store.model.blockedInvite()
                     readAll()
                     readBlocked()
@@ -349,10 +439,16 @@ internal class BleDirectSession(
         }
     }
 
+    /** A Ready chat by its binding, for its location audience. */
+    fun readyConversation(binding: CompanionDirectBinding): V1DirectConversation? =
+        store.model.conversation(binding)?.takeIf { it.composerEnabled }
+
     fun lost(exchange: UInt) {
         val request = pending ?: return
         if (request.exchange != exchange || !isCurrent()) return
         pending = null
+        // A board without location in chats stays silent: don't ask it again on this link.
+        if (request.command is CompanionDirectCommand.PollLocation) locationSupported = false
         finish(request)
     }
 
@@ -434,6 +530,7 @@ internal class BleDirectSession(
         is CompanionDirectCommand.Send -> CompanionDirectOperation.SEND
         is CompanionDirectCommand.PollReceived -> CompanionDirectOperation.RECEIVED
         is CompanionDirectCommand.PollDelivery -> CompanionDirectOperation.DELIVERY
+        is CompanionDirectCommand.PollLocation -> CompanionDirectOperation.LOCATION
     }
 
     private fun operation(result: CompanionDirectResult): CompanionDirectOperation = when (result) {
@@ -443,5 +540,6 @@ internal class BleDirectSession(
         is CompanionDirectResult.BlockedPeer -> CompanionDirectOperation.READ_BLOCKED
         is CompanionDirectResult.Received -> CompanionDirectOperation.RECEIVED
         is CompanionDirectResult.Delivery -> CompanionDirectOperation.DELIVERY
+        is CompanionDirectResult.Location -> CompanionDirectOperation.LOCATION
     }
 }

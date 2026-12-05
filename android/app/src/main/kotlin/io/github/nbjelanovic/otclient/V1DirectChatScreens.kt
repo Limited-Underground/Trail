@@ -18,6 +18,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -38,6 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +50,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
 import io.github.nbjelanovic.otprotocol.CompanionDirectRole
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
@@ -160,6 +164,7 @@ internal fun V1DirectStartScreen(
 private fun StartCard(state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
     DirectCard("Meet the other person") {
         Text("Your phone shows a code. The other person taps Enter code on their phone and types it. Keep both devices close to each other.")
+        ShareChoice("Share my location when they accept", state, onAction)
         Button(onClick = { onAction(V1DirectAction.StartChat) }, enabled = !state.busy,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Show my code") }
     }
@@ -172,6 +177,7 @@ private fun EnterCodeCard(state: V1DirectChatState, onAction: (V1DirectAction) -
     val code = V1DirectChatRules.parseCode(value)
     DirectCard("Type their code") {
         Text("The other person taps Start a chat on their phone. Type the 6 digits it shows.")
+        ShareChoice("Share my location back", state, onAction)
         OutlinedTextField(value, { next -> if (next.count { it.isDigit() } <= V1DirectChatRules.CODE_DIGITS) value = next.filter { it.isDigit() } },
             label = { Text("Code") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -205,6 +211,7 @@ private fun ReviewCard(invite: V1DirectInvite.Review, state: V1DirectChatState, 
     DirectCard("Your devices found each other") {
         Text("Other device: ${invite.checkCode}", style = MaterialTheme.typography.titleLarge)
         Text("This chat will be named by this code. Accept to start the chat; the other person accepts on their phone too.")
+        ShareChoice("Share my location in this chat", state, onAction)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onAction(V1DirectAction.Accept) }, enabled = !state.busy,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Accept") }
@@ -213,6 +220,20 @@ private fun ReviewCard(invite: V1DirectInvite.Review, state: V1DirectChatState, 
         }
         TextButton(onClick = { onAction(V1DirectAction.BlockInvite) }, enabled = !state.busy,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Block this device") }
+    }
+}
+
+/**
+ * Requirement 7: a choice made with the invitation, off by default. Sharing starts only once the chat
+ * is Ready and open on screen, and either person can turn it off at any time.
+ */
+@Composable
+private fun ShareChoice(label: String, state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
+    Row(Modifier.fillMaxWidth().toggleable(value = state.shareChoice, role = Role.Checkbox,
+        onValueChange = { onAction(V1DirectAction.ShareWhenStarted(it)) }),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Checkbox(checked = state.shareChoice, onCheckedChange = null)
+        Text(label)
     }
 }
 
@@ -247,6 +268,7 @@ internal fun V1DirectConversationScreen(
     draft: String,
     onDraftChange: (String) -> Unit,
     connected: Boolean = true,
+    locationAuthority: ((CompanionDirectBinding) -> V1GroupLocationAuthority?)? = null,
 ) {
     val key = chat.key.key
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -300,6 +322,9 @@ internal fun V1DirectConversationScreen(
                 else "No messages yet.", style = MaterialTheme.typography.bodyMedium)
             chat.messages.forEach { DirectBubble(it, nowMillis()) }
             state.notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            if (chat.conversation.composerEnabled) {
+                V1DirectLocationSection(chat, connected, locationAuthority, onAction, nowMillis)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { confirm = "end" }, enabled = !state.busy) { Text("End chat") }
                 TextButton(onClick = { confirm = "block" }, enabled = !state.busy) { Text("Block") }

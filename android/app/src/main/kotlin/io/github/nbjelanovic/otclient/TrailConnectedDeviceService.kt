@@ -393,6 +393,10 @@ class TrailConnectedDeviceService : Service() {
             assertMainThread()
             return attached?.submitDirectAction(action) == true
         }
+        override fun directLocationAuthority(chat: io.github.nbjelanovic.otprotocol.CompanionDirectBinding): V1GroupLocationAuthority? {
+            assertMainThread()
+            return attached?.directLocationAuthority(chat)
+        }
         override fun groupLocationAuthority(group: V1BoardGroupSummary): V1GroupLocationAuthority? {
             assertMainThread()
             return attached?.groupLocationAuthority(group)
