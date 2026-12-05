@@ -62,7 +62,7 @@ Vfem), CTX=0 (R40) and CPS=0 (SX1262 idle): receive with the LNA on.
 
 | Net | ESP32-S3 GPIO | Function | Status | Date | Evidence | Notes |
 |---|---|---|---|---|---|---|
-| PA_CTX | 5 | KCT8103L CTX: with CPS=0, 0 = receive LNA, 1 = receive bypass; one of the three highs transmit needs (mode table above) | From schematic | 2026-12-04 | Schematic V4.3; Heltec LNA Guide; W-002, W-003, W-004 | **New on V4.3.** Pull-down R40 10 kΩ. Hold step 1, driven low from the bootloader. |
+| PA_CTX | 5 | KCT8103L CTX: 0 = receive LNA (CPS any); 1 with CPS=0 = receive bypass; one of the three highs transmit needs (mode table above) | From schematic | 2026-12-04 | Schematic V4.3; Heltec LNA Guide; W-002, W-003, W-004 | **New on V4.3.** Pull-down R40 10 kΩ. Hold step 1, driven low from the bootloader. |
 | PA_CSD | 2 | KCT8103L CSD, high = front end enabled | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Same GPIO as V4.2, **pull-up to Vfem (R33)** instead of V4.2's pull-down. Hold step 2, driven low. |
 | VFEM_Ctrl | 7 | Enable of U3 TLV75733P, the front-end supply Vfem | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Same as V4.2. Pull-up R41 5.1 MΩ to 3V3: rail on when not driven. Hold step 3, driven low. To measure: Vfem with the image running and in ROM download mode (M- row at stage 1). |
 | PA_CPS | none (SX1262 DIO2) | KCT8103L CPS | From schematic | 2026-12-04 | Schematic V4.3; W-002 | **Moved from GPIO46 (V4.2).** Inactive while the SX1262 is held in reset. |

@@ -350,10 +350,11 @@ no longer fails it on every fresh run (I-224, [progress entry](PROGRESS_LOG.md#o
 
 On 2026-11-11 the owner ended the November 2 product freeze and its November 3
 and November 4 exceptions. Development is active. Device sessions, signing, releases and merges
-that publish or deploy each need the owner's approval first. By standing owner
-decisions, pushing topic branches and opening PRs (D-156) and merging a
-reviewed PR that is green on its current head, conflict-free and publishes
-nothing (D-236) do not. The
+that publish or deploy each need the owner's approval first. Two things need
+no approval each time, by standing owner decisions: pushing topic branches and
+opening PRs for reviewed work (D-156), and merging a reviewed PR when every
+check passes on its current head, it is up to date with its base with no
+conflicts, and the merge publishes or deploys nothing (D-236). The
 [working contract](../CONTRIBUTING.md#working-contract) has the current rules.
 
 ## Reproducible bench build

@@ -29,7 +29,7 @@ A successful build, a documented command, or an earlier approval never authorize
 ## 3. Covered by standing owner decisions (no need to ask)
 
 - Host implementation, host tests, builds and documentation that serve the approved task (D-233, D-234).
-- **D-156:** pushing topic branches and opening PRs.
+- **D-156:** pushing topic branches (never `main`) and opening PRs, for work you have reviewed.
 - **D-236:** merging a PR when it is reviewed, every check passes on its current head, it is up to date with its base with no conflicts, and the merge itself publishes or deploys nothing. Merge through the PR, never by pushing to `main`.
 
 Never force-push, rewrite history, push to `main` directly, bypass branch protection, or disable a required check. These decisions change the repository's older "ask before push and merge" wording; if a repository file still says that, the workspace rules win (see the top of this skill), and the file should be corrected.

@@ -486,7 +486,15 @@ instead.
 
 ### Results
 
-Recorded in the PR.
+All on commit 52b85ddb's tree, 2026-12-05:
+
+- `check_repository_docs.py --base-ref origin/main`: "Repository documentation checks passed."
+- `repository_docs_tests.py`: OK.
+- `heltec_v43_radio_off_target_tests.py`: PASS.
+- `fwr.py check --base origin/main`: 134 records, 0 problems.
+
+No code changed (comments only in `heltec_v43_board.h` and the host test), so
+no target rebuild was needed.
 
 ### Dead ends
 

@@ -22,7 +22,7 @@ extern "C" {
 
 /* RF front end (KCT8103L) and its supply. */
 #define HV43_GPIO_PA_CSD 2    /* KCT8103L CSD: 0 = shutdown; 10 k pull-up to Vfem (R33) */
-#define HV43_GPIO_PA_CTX 5    /* KCT8103L CTX: with CPS=0, 0 = receive LNA, 1 = receive bypass;
+#define HV43_GPIO_PA_CTX 5    /* KCT8103L CTX: 0 = receive LNA (CPS any), 1 with CPS=0 = bypass;
                                  transmit needs CSD=1, CTX=1, CPS=1. 10 k pull-down (R40) */
 #define HV43_GPIO_VFEM_CTRL 7 /* TLV75733P enable for Vfem; 5.1 M pull-up to 3V3 (R41) */
 /* SX1262. Its DIO2 drives KCT8103L CPS (net PA_CPS); DIO3 powers the 32 MHz TCXO. */
