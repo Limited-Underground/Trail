@@ -31,8 +31,8 @@ pair is removed (D-232).
 
 ### OT-0388 Location sharing in a direct conversation, board side (requirement 7)
 
-Part of #102 (V1 requirement 7; F10, A7; D-155). Board and protocol codec half; the app
-screens are separate work. Desk work only; no board was touched.
+Part of #102 (V1 requirement 7; F10, A7; D-155). Board, protocol codec and MeshTrail App.
+Desk work only; no board was touched.
 
 - Direct scope for location: ID = first 8 bytes of the conversation's scope, little-endian;
   generation = the conversation's current traffic generation, so a rekey needs fresh consent.
@@ -54,6 +54,16 @@ screens are separate work. Desk work only; no board was touched.
   command owner, dispatcher, the Android protocol codec (`PollLocation`, `Location` with a
   redacted `toString`) and the Console codec; 23 new shared vectors. Design text in
   `docs/security/V1_LOCATION_SHARING.md`.
+- MeshTrail App: **Share my location when they accept** (Start a chat), **Share my location
+  back** (Enter code) and the same choice on the review, off by default and bound to that
+  invitation; it starts sharing once the chat is Ready and open. In a Ready chat, a Location card
+  shows the other person's distance, direction and age from this phone's GPS (no coordinates;
+  "(old)" from 150 s, gone at 240 s) and **Share my location** / **Stop sharing** with the same
+  permission, phone-location and Resume states as groups. Sharing runs only while the chat is open
+  on screen; leaving it withdraws consent. The phone's 15 s lease uses the location commands with
+  the direct kind (slot 255, scope ID and generation as above); OTDC 14 is asked about every 9 s
+  for a Ready chat, and a board that does not answer three times in a row is not asked again on
+  that link. Text message IDs stay below the location ID space.
 
 ### OT-0387 MeshTrail orientation skill and the push/merge rule (D-156, D-236)
 

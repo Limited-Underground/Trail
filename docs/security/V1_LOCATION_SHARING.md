@@ -85,6 +85,12 @@ clears it, as do End, Block, closing the conversation on the radio and any
 new traffic generation. Logs show counts only: `location sent total=n` and
 `location received total=n`.
 
+Not built in this candidate: the separate receiver freshness grant. Like the
+group candidate (I-212), the shown age relies on the frame's fix age,
+Packet-v1 replay admission and local aging. In the MeshTrail App the choice
+made with the invitation starts sharing only once the chat is Ready and open
+on screen, and leaving the chat withdraws consent.
+
 The phone polls the pin with OTDC operation 14 (`location`). The request
 uses the poll layout: slot, three zero bytes, u64 generation and a zero u32
 message ID (24 bytes). An ok answer is 32 bytes. After the 8-byte header,
