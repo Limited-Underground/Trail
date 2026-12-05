@@ -41,15 +41,17 @@ Every other ESP32-S3 pin below has the same net on both drawings.
 
 ## KCT8103L modes
 
-From a vendor-derived source, **not verified**: the KCT8103L datasheet table
-as quoted in Meshtastic `variants/esp32s3/heltec_v4/variant.h` (read
-2026-12-04, W-003). The KCT8103L datasheet itself was not available. CPS is
-driven by SX1262 DIO2, so it is low whenever the SX1262 is held in reset.
+From the board maker, **not verified on hardware**: Heltec's "LNA Guide"
+(https://wiki.heltec.org/news/lna/lna, dated 2026-07-30, read 2026-12-05,
+W-004), which gives the FEM control pins and this mode table for the WiFi
+LoRa 32 V4.3. The KCT8103L datasheet itself is not publicly available (the
+maker's portfolio marks it NDA-only). CPS is driven by SX1262 DIO2 (high in
+transmit, low in receive), so it is low whenever the SX1262 is held in reset.
 
 | CSD (GPIO2) | CTX (GPIO5) | CPS (DIO2) | Mode |
 |---|---|---|---|
 | 0 | any | any | Shutdown |
-| 1 | 0 | 0 | Receive, LNA on |
+| 1 | 0 | any | Receive, LNA on |
 | 1 | 1 | 0 | Receive, LNA bypassed |
 | 1 | 1 | 1 | Transmit |
 
@@ -60,7 +62,7 @@ Vfem), CTX=0 (R40) and CPS=0 (SX1262 idle): receive with the LNA on.
 
 | Net | ESP32-S3 GPIO | Function | Status | Date | Evidence | Notes |
 |---|---|---|---|---|---|---|
-| PA_CTX | 5 | KCT8103L CTX: with CPS=0, 0 = receive LNA, 1 = receive bypass; one of the three highs transmit needs (mode table above) | From schematic | 2026-12-04 | Schematic V4.3; W-002, W-003 | **New on V4.3.** Pull-down R40 10 kΩ. Hold step 1, driven low from the bootloader. |
+| PA_CTX | 5 | KCT8103L CTX: with CPS=0, 0 = receive LNA, 1 = receive bypass; one of the three highs transmit needs (mode table above) | From schematic | 2026-12-04 | Schematic V4.3; Heltec LNA Guide; W-002, W-003, W-004 | **New on V4.3.** Pull-down R40 10 kΩ. Hold step 1, driven low from the bootloader. |
 | PA_CSD | 2 | KCT8103L CSD, high = front end enabled | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Same GPIO as V4.2, **pull-up to Vfem (R33)** instead of V4.2's pull-down. Hold step 2, driven low. |
 | VFEM_Ctrl | 7 | Enable of U3 TLV75733P, the front-end supply Vfem | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Same as V4.2. Pull-up R41 5.1 MΩ to 3V3: rail on when not driven. Hold step 3, driven low. To measure: Vfem with the image running and in ROM download mode (M- row at stage 1). |
 | PA_CPS | none (SX1262 DIO2) | KCT8103L CPS | From schematic | 2026-12-04 | Schematic V4.3; W-002 | **Moved from GPIO46 (V4.2).** Inactive while the SX1262 is held in reset. |

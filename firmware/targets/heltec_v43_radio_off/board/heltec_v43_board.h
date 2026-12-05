@@ -95,18 +95,18 @@ typedef struct {
 
 /*
  * The radio-off hold, in order. Every step drives its pin low.
- * KCT8103L modes (CSD, CTX, CPS; CPS is SX1262 DIO2), from the datasheet
- * table quoted in Meshtastic variants/esp32s3/heltec_v4/variant.h (read
- * 2026-12-04, vendor-derived, not verified on hardware): CSD=0 shutdown;
- * 1,0,0 receive LNA; 1,1,0 receive bypass; 1,1,1 transmit. Every hold level
- * below is low, which is shutdown whatever the table says about the others.
+ * KCT8103L modes (CSD, CTX, CPS; CPS is SX1262 DIO2), from Heltec's LNA
+ * Guide (wiki.heltec.org/news/lna/lna, read 2026-12-05; not verified on
+ * hardware): CSD=0 shutdown; 1,0,any receive LNA; 1,1,0 receive bypass;
+ * 1,1,1 transmit. Every hold level below is low, which is shutdown whatever
+ * the table says about the others.
  *
  * Before driving a pin, the hold releases any RTC pad hold on it and routes
- * the pad back to the digital GPIO matrix: firmware such as Meshtastic sets
- * rtc_gpio_hold_en on GPIO2, 5, 7 and 12 before sleep, and a pad hold
- * survives a software reset, so it would otherwise block these writes. The
- * hold is not latched again afterwards, so a later image (a restored
- * factory or Meshtastic image) finds the pads free.
+ * the pad back to the digital GPIO matrix: earlier firmware on the board
+ * may have held these pads (ESP-IDF rtc_gpio_hold_en / gpio_hold_en), and
+ * a pad hold survives a software reset, so it would otherwise block these
+ * writes. The hold is not latched again afterwards, so a later image (a
+ * restored factory or other image) finds the pads free.
  *
  *  1. PA_CTX low: receive LNA rather than bypass, and one of the three highs
  *     transmit needs is gone (R40 already pulls it down).

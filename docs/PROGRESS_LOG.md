@@ -2,6 +2,27 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-05
+
+### OT-0387 MeshTrail orientation skill and the push/merge rule (D-156, D-236)
+
+Part of #387. Added `.claude/skills/meshtrail-orientation/SKILL.md`, an owner-approved routing
+aid that points sessions to the right records, the claim rules and the close-out. It grants no
+authority: the workspace rules and the owner's decisions come first, then this repository's
+`AGENTS.md`, `CONTRIBUTING.md` and `docs/PROJECT_STATUS.md`. `AGENTS.md` (completion gate) and
+the Development rules in `docs/PROJECT_STATUS.md` now state the owner's standing decisions:
+topic-branch pushes and PRs (D-156) and merges of reviewed, green, conflict-free PRs that publish
+or deploy nothing (D-236) need no per-change approval; device sessions, signing, releases and
+publishing merges still do.
+
+### OT-0385 Heltec V4.3 mode table from Heltec, not Meshtastic (W-004)
+
+Part of #385. The KCT8103L mode table in the V4.3 pin map and board header came from Meshtastic
+source, which the clean-room rule (AGENTS.md item 15) excludes. It now cites Heltec's LNA Guide
+(wiki.heltec.org, read 2026-12-05), which differs in one row: receive with the LNA is CSD=1,
+CTX=0 with CPS at either level. The RTC pad-hold reason (R-15) now rests on ESP-IDF behaviour.
+No code behaviour changed; the radio-off hold (all low) is shutdown in both tables. Journal W-004.
+
 ## 2026-12-04
 
 ### OT-0385 Heltec V4.3 radio-off build target (I-085, D-142)

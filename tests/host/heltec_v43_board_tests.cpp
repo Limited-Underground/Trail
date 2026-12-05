@@ -196,8 +196,9 @@ void test_hold_sequence()
 
 void test_leftover_rtc_hold_is_released()
 {
-    // Meshtastic sets rtc_gpio_hold_en on GPIO2, 5, 7 and 12 before sleep; the
-    // hold survives a software reset. Model it high (front end on, CTX high).
+    // Earlier firmware may leave an RTC pad hold on GPIO2, 5, 7 and 12 (ESP-IDF
+    // rtc_gpio_hold_en); the hold survives a software reset. Model it high
+    // (front end on, CTX high).
     FakeGpio gpio;
     for (const int pin : {HV43_GPIO_PA_CSD, HV43_GPIO_PA_CTX, HV43_GPIO_VFEM_CTRL, HV43_GPIO_LORA_RST}) {
         gpio.pins[pin].rtc_hold = true;
