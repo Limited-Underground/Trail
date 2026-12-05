@@ -144,6 +144,14 @@ void DirectConversationRadio::drop_text() {
         fail_queued_sends();
     }
     text_generation_ = 0;
+    // Location consent and pins belong to one traffic generation.
+    clear_location();
+}
+
+void DirectConversationRadio::clear_location() {
+    pin_ = {};
+    location_out_ = false;
+    location_at_ms_ = 0;
 }
 
 void DirectConversationRadio::close_live() {
@@ -179,6 +187,7 @@ void DirectConversationRadio::rest_live(std::uint64_t now) {
 
 void DirectConversationRadio::release_slot(std::size_t slot) {
     if (live_ && live_->slot == slot) close_live();
+    if (pin_.held && pin_.slot == slot) pin_ = {};
     for (auto& in : inbox_)
         if (in.used && in.slot == slot) in = {};
     for (auto& out : outbox_)
@@ -299,7 +308,8 @@ bool DirectConversationRadio::launch_allowed() {
 }
 
 bool DirectConversationRadio::has_work() const {
-    return queued_ != Queued::none || (pending_.size && rekey_ && rekey_->candidate_active()) || busy();
+    return queued_ != Queued::none || (pending_.size && rekey_ && rekey_->candidate_active()) || busy() ||
+           (text_ && text_->location_in_flight());
 }
 
 void DirectConversationRadio::ensure_text(std::uint64_t now) {
@@ -330,10 +340,15 @@ void DirectConversationRadio::ensure_text(std::uint64_t now) {
 void DirectConversationRadio::take_inbound(std::uint64_t now) {
     if (!text_ || !live_) return;
     auto free = std::find_if(inbox_.begin(), inbox_.end(), [](const Inbound& in) { return !in.used; });
-    // Full: leave the text unread, so further DATA is refused until the phone reads.
-    if (free == inbox_.end()) return;
-    const auto text = text_->take_received(now);
-    if (!text || text->size == 0 || text->size > kDirectConfigurationMaxTextBytes) return;
+    // Full: leave a text unread, so further DATA is refused until the phone
+    // reads. A location frame is taken either way.
+    const auto text = text_->take_received(now, free != inbox_.end());
+    if (!text) return;
+    if (text->kind == DirectTextSession::Payload::location) {
+        keep_location(text->location, now);
+        return;
+    }
+    if (free == inbox_.end() || text->size == 0 || text->size > kDirectConfigurationMaxTextBytes) return;
     if (++serial_ == 0) serial_ = 1;
     *free = {};
     free->used = true;
@@ -342,6 +357,47 @@ void DirectConversationRadio::take_inbound(std::uint64_t now) {
     free->serial = serial_;
     free->size = static_cast<std::uint8_t>(text->size);
     std::copy_n(text->bytes.begin(), text->size, free->bytes.begin());
+}
+
+void DirectConversationRadio::keep_location(const location::v1::Frame& frame, std::uint64_t now) {
+    namespace loc = location::v1;
+    if (!live_ || !text_ || frame.scope.kind != loc::ScopeKind::direct || frame.scope.id != text_->location_scope())
+        return;
+    if (frame.event == loc::Event::stop) {
+        pin_ = {};
+        return;
+    }
+    pin_ = Pin{true, live_->slot, live_->binding, text_generation_, frame.position, frame.fix_age_ms, now};
+    ++location_counters_.received;
+}
+
+// This board's own position (requirement 7): at once when the phone's lease
+// starts, then at most every kLocationIntervalMs; one stop once it ends if a
+// position went out. Text goes first: nothing starts while a text waits.
+void DirectConversationRadio::share_location(std::uint64_t now) {
+    namespace loc = location::v1;
+    if (location_ == nullptr || !text_ || !live_ || text_generation_ == 0 ||
+        text_->send_state() == DirectTextSession::SendState::queued || text_->location_in_flight()) return;
+    const auto scope = text_->location_scope();
+    if (scope == 0) return;
+    auto frame = location_->direct_position(scope, text_generation_, now);
+    if (frame && (frame->event != loc::Event::position || frame->scope.kind != loc::ScopeKind::direct ||
+                  frame->scope.id != scope)) frame.reset();
+    if (frame) {
+        if (location_out_ && now >= location_at_ms_ && now - location_at_ms_ < kLocationIntervalMs) return;
+    } else {
+        if (!location_out_) return;
+        frame = loc::Frame{{loc::ScopeKind::direct, scope}, loc::Event::stop, {}, 0};
+    }
+    if (++location_sequence_ == kDirectLocationIdBit) location_sequence_ = 1;
+    const auto id = kDirectLocationIdBit | location_sequence_;
+    const bool stop = frame->event == loc::Event::stop;
+    const bool sent = text_->send_location(id, *frame, now);
+    frame.reset();
+    if (!sent) return;
+    location_out_ = !stop;
+    location_at_ms_ = now;
+    if (!stop) ++location_counters_.sent;
 }
 
 void DirectConversationRadio::fail_queued_sends() {
@@ -419,6 +475,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
     send_offer(now);
     if (text_) {
         take_inbound(now);
+        share_location(now);
         text_->service(now);
         if (text_->send_state() == DirectTextSession::SendState::closed) {
             // A terminal delivery failure retired the lease: renew the keys soon.
@@ -459,6 +516,9 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
             if (out.used && out.phase == DirectConfigurationDelivery::queued && live_ && out.slot == live_->slot)
                 out.phase = DirectConfigurationDelivery::delivered;
         return true;
+    case DirectTextSession::Ingress::location_acknowledged:
+        // A location frame never enters the phone's delivery records.
+        return true;
     case DirectTextSession::Ingress::duplicate:
         return true;
     case DirectTextSession::Ingress::refused:
@@ -486,9 +546,13 @@ DirectResult DirectConversationRadio::send(std::size_t slot, std::uint64_t gener
     DirectBinding binding{};
     if (!current(slot, generation, binding)) return DirectResult::stale;
     if (!text_ || !live_ || live_->slot != slot || text_generation_ != generation) return DirectResult::unavailable;
-    if (id == 0 || bytes == nullptr || size == 0 || size > kDirectConfigurationMaxTextBytes)
+    // IDs with the top bit belong to the board's location frames.
+    if (id == 0 || (id & kDirectLocationIdBit) || bytes == nullptr || size == 0 ||
+        size > kDirectConfigurationMaxTextBytes)
         return DirectResult::refused;
-    if (text_->send_state() == DirectTextSession::SendState::queued) return DirectResult::busy;
+    // One DATA waits at a time; a location frame's single attempt ends within seconds.
+    if (text_->send_state() == DirectTextSession::SendState::queued || text_->location_in_flight())
+        return DirectResult::busy;
     if (!text_->send_text(id, {bytes, size}, port_.now_ms())) {
         if (text_->send_state() == DirectTextSession::SendState::closed) {
             drop_text();
@@ -540,6 +604,28 @@ DirectResult DirectConversationRadio::delivery(std::size_t slot, std::uint64_t g
         }
     }
     return DirectResult::refused;
+}
+
+DirectResult DirectConversationRadio::location(std::size_t slot, std::uint64_t generation, DirectLocationPin& out) {
+    if (owner_ == nullptr || !owner_->healthy()) return DirectResult::unavailable;
+    DirectBinding binding{};
+    if (!current(slot, generation, binding)) return DirectResult::stale;
+    if (!pin_.held || pin_.slot != slot || !(pin_.binding == binding) || pin_.generation != generation)
+        return DirectResult::busy;
+    const auto now = port_.now_ms();
+    const std::uint64_t age = now >= pin_.received_ms ? pin_.fix_age_ms + (now - pin_.received_ms) : kRemovePinMs;
+    if (age >= kRemovePinMs) {
+        pin_ = {};
+        return DirectResult::busy;
+    }
+    out = {};
+    out.slot = static_cast<std::uint8_t>(slot);
+    out.generation = generation;
+    out.current = age < kStalePinMs;
+    out.age_seconds = static_cast<std::uint32_t>(age / 1000);
+    out.latitude_e4 = pin_.position.latitude_e4;
+    out.longitude_e4 = pin_.position.longitude_e4;
+    return DirectResult::ok;
 }
 
 }  // namespace opentrail::companion

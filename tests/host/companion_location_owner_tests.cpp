@@ -237,6 +237,45 @@ void group_position_follows_the_lease() {
     CHECK(!f.owner.group_position(kGroup.id, f.authority.active.now_ms + 15000));
 }
 
+// Requirement 7: the same for one direct conversation, named by its location
+// scope ID and the traffic generation the phone consented under.
+void direct_position_follows_the_lease_and_generation() {
+    Fixture f;
+    f.audiences.direct_active = true;
+    const auto now = [&] { return f.authority.active.now_ms; };
+    CHECK(!f.owner.direct_position(kDirect.id, kDirect.generation, now()));
+    const auto lease = f.start(kDirect);
+    auto frame = f.owner.direct_position(kDirect.id, kDirect.generation, now());
+    CHECK(frame && frame->event == opentrail::location::v1::Event::position &&
+          frame->scope.kind == opentrail::location::v1::ScopeKind::direct && frame->scope.id == kDirect.id &&
+          frame->scope.roster_version == 0 && frame->position.latitude_e4 == 1001 &&
+          frame->position.longitude_e4 == -2002 && frame->fix_age_ms < 15000);
+    // Another conversation, another generation (a rekey) or a group ID: nothing.
+    CHECK(!f.owner.direct_position(kDirect.id + 1, kDirect.generation, now()));
+    CHECK(!f.owner.direct_position(kDirect.id, kDirect.generation + 1, now()));
+    CHECK(!f.owner.direct_position(kDirect.id, 0, now()));
+    CHECK(!f.owner.group_position(kDirect.id, now()));
+    CHECK(f.owner.direct_position(kDirect.id, kDirect.generation, now()));
+    // A rekey's new generation is not verified until the phone consents again.
+    auto rekeyed = kDirect;
+    ++rekeyed.generation;
+    CHECK(f.submit(Operation::start, 0, rekeyed, 2).status == Status::unavailable);
+    CHECK(f.submit(Operation::stop, lease, kDirect).status == Status::ok);
+    CHECK(!f.owner.direct_position(kDirect.id, kDirect.generation, now()));
+    // Lapsed without renewal: gone.
+    const auto again = f.submit(Operation::start, 0, kDirect, 3);
+    CHECK(again.status == Status::ok);
+    CHECK(f.owner.direct_position(kDirect.id, kDirect.generation, now()));
+    CHECK(!f.owner.direct_position(kDirect.id, kDirect.generation, now() + 15000));
+    // The audience no longer verifies the scope (End, Block, new generation):
+    // the next command clears it.
+    const auto third = f.submit(Operation::start, 0, kDirect, 4);
+    CHECK(third.status == Status::ok);
+    f.audiences.direct_active = false;
+    CHECK(f.submit(Operation::renew, third.lease, kDirect).status == Status::unavailable);
+    CHECK(!f.owner.direct_position(kDirect.id, kDirect.generation, now()));
+}
+
 }  // namespace
 
 int main() {
@@ -247,5 +286,6 @@ int main() {
     exact_scope_changes_require_fresh_consent();
     direct_without_authority_refuses_and_scopes_never_share_wire_leases();
     group_position_follows_the_lease();
-    std::puts("PASS: 7 protected location owner scenario groups");
+    direct_position_follows_the_lease_and_generation();
+    std::puts("PASS: 8 protected location owner scenario groups");
 }

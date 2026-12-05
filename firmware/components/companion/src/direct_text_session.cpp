@@ -31,6 +31,29 @@ bool start_replay(Replay& replay, const Binding& binding) {
 }
 }  // namespace
 
+std::uint64_t direct_location_scope_id(const DirectIdentity& scope) {
+    std::uint64_t value = 0;
+    for (std::size_t i = 0; i < 8; ++i) value |= static_cast<std::uint64_t>(scope[i]) << (8 * i);
+    return value;
+}
+
+bool direct_location_audience(const DirectConversationOwner& owner, std::uint64_t scope_id,
+                              std::uint64_t generation) {
+    if (!owner.healthy() || scope_id == 0 || generation == 0) return false;
+    bool matched = false;
+    for (std::size_t slot = 0; slot < DirectConversationOwner::kConversations; ++slot) {
+        const auto entry = owner.entry(slot);
+        if (entry.state != DirectEntryState::accepted || direct_location_scope_id(entry.binding.scope) != scope_id)
+            continue;
+        // Two conversations under one ID would be ambiguous: neither is verified.
+        if (matched) return false;
+        const auto grant = owner.traffic_grant(entry.binding);
+        if (!grant || grant->generation != generation) return false;
+        matched = true;
+    }
+    return matched;
+}
+
 bool DirectTextSession::start(std::uint64_t now, std::uint64_t deadline) {
     if (closed_ || grant_ || now >= deadline ||
         transport_.mtu() < packet::header_bytes + packet::tag_bytes + otxt::envelope_bytes + 1) return false;
@@ -64,7 +87,8 @@ bool DirectTextSession::start(std::uint64_t now, std::uint64_t deadline) {
 }
 
 bool DirectTextSession::send_text(std::uint32_t id, radio::ByteView bytes, std::uint64_t now) {
-    if (!packet_ || closed_ || send_state_ == SendState::queued || !id || !permitted(now)) return false;
+    if (!packet_ || closed_ || send_state_ == SendState::queued || location_queued_ || !id ||
+        (id & kDirectLocationIdBit) || !permitted(now)) return false;
     std::array<std::uint8_t, otxt::envelope_bytes + otxt::max_text_bytes> payload{};
     const auto size = otxt::encode({bytes.data, bytes.size}, {payload.data(), payload.size()}, transport_.mtu());
     if (!size) return false;
@@ -73,6 +97,22 @@ bool DirectTextSession::send_text(std::uint32_t id, radio::ByteView bytes, std::
     if (!accepted) return fail();
     data_deadline_ = now + std::min<std::uint64_t>(kDeliveryMs, deadline_ - now);
     send_state_ = SendState::queued;
+    return true;
+}
+
+bool DirectTextSession::send_location(std::uint32_t id, const location::v1::Frame& frame, std::uint64_t now) {
+    namespace loc = location::v1;
+    if (!packet_ || closed_ || send_state_ == SendState::queued || location_queued_ ||
+        !(id & kDirectLocationIdBit) || location_scope_ == 0 || frame.scope.kind != loc::ScopeKind::direct ||
+        frame.scope.id != location_scope_ || !permitted(now)) return false;
+    std::array<std::uint8_t, loc::kMaximumLocationFrameBytes> payload{};
+    const auto size = loc::encode_frame(frame, payload.data(), payload.size());
+    if (size == 0 || packet::header_bytes + packet::tag_bytes + size > transport_.mtu()) return false;
+    const auto accepted = packet_->node->send(id, {payload.data(), size}, now, true);
+    sodium_memzero(payload.data(), payload.size());
+    if (!accepted) return fail();
+    location_deadline_ = now + std::min<std::uint64_t>(kDeliveryMs, deadline_ - now);
+    location_queued_ = true;
     return true;
 }
 
@@ -89,6 +129,11 @@ DirectTextSession::Ingress DirectTextSession::receive(radio::ByteView frame, std
     }
     if (ack.size) pending_ack_ = ack;
     if (result == Outcome::acknowledged) {
+        // One DATA waits at a time: the ACK is for whichever is in flight.
+        if (location_queued_) {
+            location_queued_ = false;
+            return Ingress::location_acknowledged;
+        }
         send_state_ = SendState::acknowledged;
         return Ingress::acknowledged;
     }
@@ -99,13 +144,28 @@ DirectTextSession::Ingress DirectTextSession::receive(radio::ByteView frame, std
     return result == Outcome::duplicate ? Ingress::duplicate : Ingress::refused;
 }
 
-std::optional<DirectTextSession::Received> DirectTextSession::take_received(std::uint64_t now) {
+std::optional<DirectTextSession::Received> DirectTextSession::take_received(std::uint64_t now, bool text_room) {
     if (!unread_ || !permitted(now)) return std::nullopt;
     const auto identity = packet_->node->received_identity();
-    const auto text = otxt::decode(packet_->node->last_plain(), transport_.mtu());
-    if (!identity || !text.data) return std::nullopt;
+    if (!identity) return std::nullopt;
+    const auto plain = packet_->node->last_plain();
     Received result{};
     result.identity = *identity;
+    location::v1::Frame frame{};
+    if (location::v1::decode_frame(plain.data, plain.size, frame)) {
+        // Admission already checked the scope; check again before handing it on.
+        if (frame.scope.kind != location::v1::ScopeKind::direct || frame.scope.id != location_scope_ ||
+            location_scope_ == 0) {
+            unread_ = false;
+            return std::nullopt;
+        }
+        result.kind = Payload::location;
+        result.location = frame;
+        unread_ = false;
+        return result;
+    }
+    const auto text = otxt::decode(plain, transport_.mtu());
+    if (!text.data || !text_room) return std::nullopt;
     std::copy_n(text.data, text.size, result.bytes.data());
     result.size = text.size;
     unread_ = false;
@@ -122,7 +182,9 @@ void DirectTextSession::service(std::uint64_t now) {
                  sent.error != radio::RadioError::not_ready) return close();
     }
     packet_->node->service(now);
-    if (!permitted(now)) close();
+    if (!permitted(now)) return close();
+    // A location frame's single attempt ended without an ACK.
+    if (location_queued_ && !packet_->node->pending()) location_queued_ = false;
 }
 
 bool DirectTextSession::frame_eligible(radio::ByteView frame, std::uint64_t now) {
@@ -130,7 +192,8 @@ bool DirectTextSession::frame_eligible(radio::ByteView frame, std::uint64_t now)
         std::memcmp(frame.data, queued_frame_.bytes.data(), frame.size) != 0 || !permitted(now)) return false;
     const auto type = static_cast<packet::Type>(frame.data[3]);
     return type == packet::Type::ack || (type == packet::Type::data &&
-           send_state_ == SendState::queued && now < data_deadline_);
+           ((send_state_ == SendState::queued && now < data_deadline_) ||
+            (location_queued_ && now < location_deadline_)));
 }
 
 bool DirectTextSession::permitted(std::uint64_t now) {
@@ -154,8 +217,12 @@ bool DirectTextSession::packet_permitted(void* context, std::uint64_t now) {
 
 bool DirectTextSession::admit_data(void* context, packet::View plaintext) {
     const auto& self = *static_cast<DirectTextSession*>(context);
-    return !self.unread_ && self.pending_ack_.size == 0 &&
-        otxt::decode(plaintext, self.transport_.mtu()).data;
+    if (self.unread_ || self.pending_ack_.size != 0) return false;
+    if (otxt::decode(plaintext, self.transport_.mtu()).data) return true;
+    // Requirement 7: a direct location frame naming exactly this conversation.
+    location::v1::Frame frame{};
+    return self.location_scope_ != 0 && location::v1::decode_frame(plaintext.data, plaintext.size, frame) &&
+           frame.scope.kind == location::v1::ScopeKind::direct && frame.scope.id == self.location_scope_;
 }
 
 void DirectTextSession::close() {
@@ -163,6 +230,7 @@ void DirectTextSession::close() {
     closed_ = true;
     send_state_ = SendState::closed;
     unread_ = false;
+    location_queued_ = false;
     if (packet_) {
         if (packet_->node) packet_->node->shutdown();
         if (packet_->data_replay.ready()) (void)packet_->data_replay.retire();

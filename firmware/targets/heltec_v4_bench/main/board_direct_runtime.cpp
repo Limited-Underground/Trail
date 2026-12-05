@@ -4,6 +4,7 @@
 
 #include "board_messaging_runtime.hpp"
 #include "board_pairing_runtime.hpp"
+#include "companion_group_runtime.hpp"
 #include "companion_nimble_gatt.hpp"
 #include "direct_nvs_storage.hpp"
 #include "enrollment_identity_nvs_storage.hpp"
@@ -12,6 +13,7 @@
 #include "heltec_enrollment_identity_owner.hpp"
 #include "heltec_v4_lora.hpp"
 #include "opentrail/companion_direct_owner.hpp"
+#include "opentrail/companion_location_owner.hpp"
 #include "opentrail/direct_conversation_owner.hpp"
 
 namespace opentrail::target::heltec_v4_bench {
@@ -282,6 +284,19 @@ private:
     std::optional<SelectedEnrollmentRequest> active_;
 };
 
+// Requirement 7: the board's location owner gives this board's position for a
+// conversation only while the phone's lease names exactly its scope and generation.
+class LocationSource final : public companion::DirectLocationSource {
+public:
+    std::optional<location::v1::Frame> direct_position(std::uint64_t scope_id, std::uint64_t generation,
+                                                       std::uint64_t now_ms) override {
+        auto* owner = companion_location_owner_started();
+        return owner ? owner->direct_position(scope_id, generation, now_ms) : std::nullopt;
+    }
+};
+
+companion::DirectConversationOwner* g_owner = nullptr;
+
 DirectPorts& ports() {
     static DirectPorts instance;
     return instance;
@@ -311,13 +326,29 @@ void attach_direct_runtime(BoardPairingRuntime& pairing, BoardMessagingRuntime& 
 
 security_evaluation::F5RekeySession* direct_identity_holder() { return direct_radio().identity_holder(); }
 
+bool direct_location_audience(std::uint64_t scope_id, std::uint64_t generation) {
+    return g_owner != nullptr && companion::direct_location_audience(*g_owner, scope_id, generation);
+}
+
+void log_direct_location() {
+    static companion::DirectConversationRadio::LocationCounters last{};
+    const auto now = direct_radio().location_counters();
+    if (now.sent != last.sent) ESP_LOGI(kTag, "location sent total=%u", static_cast<unsigned>(now.sent));
+    if (now.received != last.received)
+        ESP_LOGI(kTag, "location received total=%u", static_cast<unsigned>(now.received));
+    last = now;
+}
+
 companion::ConfigurationDirectBackend& companion_direct_backend(
     companion::DeviceNameAuthoritySource& authority) {
     auto& p = ports();
     auto& radio = direct_radio();
     static companion::DirectConversationOwner owner{p.storage(), p, radio};
     static companion::ConfigurationDirectOwner backend{authority, owner, p, &radio};
+    static LocationSource location;
+    g_owner = &owner;
     radio.bind(owner);
+    radio.bind_location(&location);
     p.bind(authority, owner, radio);
     return backend;
 }

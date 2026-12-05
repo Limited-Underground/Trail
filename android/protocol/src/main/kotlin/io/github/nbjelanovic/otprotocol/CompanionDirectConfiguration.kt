@@ -5,7 +5,7 @@ import java.nio.ByteOrder
 
 enum class CompanionDirectOperation(val wire: Int) {
     BEGIN(1), REVIEW(2), ACCEPT(3), DECLINE(4), FINISH(5), READ(6), END(7), BLOCK(8), UNBLOCK(9),
-    READ_BLOCKED(10), SEND(11), RECEIVED(12), DELIVERY(13),
+    READ_BLOCKED(10), SEND(11), RECEIVED(12), DELIVERY(13), LOCATION(14),
 }
 
 /** Same order as the board's DirectResult. */
@@ -71,6 +71,8 @@ sealed interface CompanionDirectCommand {
     data class PollReceived(val slot: Int, val generation: ULong, val after: UInt) : CompanionDirectCommand
     /** Ask for the delivery phase of one sent message. */
     data class PollDelivery(val slot: Int, val generation: ULong, val messageId: UInt) : CompanionDirectCommand
+    /** Requirement 7: ask for the peer's latest position in this conversation. */
+    data class PollLocation(val slot: Int, val generation: ULong) : CompanionDirectCommand
 }
 
 sealed interface CompanionDirectResult {
@@ -107,6 +109,25 @@ sealed interface CompanionDirectResult {
         CompanionDirectResult {
         override val status get() = CompanionDirectStatus.OK
     }
+    /**
+     * Requirement 7: the peer's latest position. [current] is false once it is 150 s old (stale); the board drops
+     * it at 240 s. Coordinates are degrees times 10^4. Never log them: toString is redacted.
+     */
+    class Location(
+        val slot: Int,
+        val generation: ULong,
+        val current: Boolean,
+        val ageSeconds: UInt,
+        val latitudeE4: Int,
+        val longitudeE4: Int,
+    ) : CompanionDirectResult {
+        override val status get() = CompanionDirectStatus.OK
+        override fun equals(other: Any?) = other is Location && slot == other.slot && generation == other.generation &&
+            current == other.current && ageSeconds == other.ageSeconds && latitudeE4 == other.latitudeE4 &&
+            longitudeE4 == other.longitudeE4
+        override fun hashCode() = listOf(slot, generation, current, ageSeconds, latitudeE4, longitudeE4).hashCode()
+        override fun toString() = "Location(slot=$slot, current=$current, fields=redacted)"
+    }
 }
 
 /**
@@ -129,6 +150,9 @@ object CompanionDirectConfigurationCodec {
     private const val TEXT_HEADER = HEADER + 16
     private const val READ_RESULT = HEADER + 12 + 2 * ID
     private const val BLOCKED_RESULT = HEADER + 4 + ID
+    private const val LOCATION_RESULT = HEADER + 24
+    private const val STALE_SECONDS = 150u
+    private const val REMOVE_SECONDS = 240u
     private val magic = "OTDC".encodeToByteArray()
 
     fun encode(command: CompanionDirectCommand): ByteArray? = when (command) {
@@ -155,6 +179,8 @@ object CompanionDirectConfigurationCodec {
         is CompanionDirectCommand.PollDelivery ->
             if (command.messageId == 0u) null
             else poll(CompanionDirectOperation.DELIVERY, command.slot, command.generation, command.messageId)
+        is CompanionDirectCommand.PollLocation ->
+            poll(CompanionDirectOperation.LOCATION, command.slot, command.generation, 0u)
     }
 
     fun decodeCommand(bytes: ByteArray): CompanionDirectCommand? {
@@ -180,13 +206,16 @@ object CompanionDirectConfigurationCodec {
             CompanionDirectOperation.READ_BLOCKED ->
                 if (bytes.size != HEADER + 1) null else CompanionDirectCommand.ReadBlocked(u8(bytes[HEADER]))
             CompanionDirectOperation.SEND -> readText(bytes)?.let { CompanionDirectCommand.Send(it) }
-            CompanionDirectOperation.RECEIVED, CompanionDirectOperation.DELIVERY -> {
+            CompanionDirectOperation.RECEIVED, CompanionDirectOperation.DELIVERY, CompanionDirectOperation.LOCATION -> {
                 if (bytes.size != TEXT_HEADER || !zero(bytes, HEADER + 1, 3)) return null
                 val slot = u8(bytes[HEADER])
                 val generation = le(bytes).getLong(HEADER + 4).toULong()
                 val id = le(bytes).getInt(HEADER + 12).toUInt()
-                if (op == CompanionDirectOperation.RECEIVED) CompanionDirectCommand.PollReceived(slot, generation, id)
-                else CompanionDirectCommand.PollDelivery(slot, generation, id)
+                when (op) {
+                    CompanionDirectOperation.RECEIVED -> CompanionDirectCommand.PollReceived(slot, generation, id)
+                    CompanionDirectOperation.DELIVERY -> CompanionDirectCommand.PollDelivery(slot, generation, id)
+                    else -> if (id != 0u) null else CompanionDirectCommand.PollLocation(slot, generation)
+                }
             }
         } ?: return null
         // Canonical form only: the same bytes must come back.
@@ -196,7 +225,8 @@ object CompanionDirectConfigurationCodec {
     fun decodeResult(bytes: ByteArray): CompanionDirectResult? {
         val op = operation(bytes) ?: return null
         val status = CompanionDirectStatus.entries.firstOrNull { it.wire == u8(bytes[6]) } ?: return null
-        val event = op == CompanionDirectOperation.RECEIVED || op == CompanionDirectOperation.DELIVERY
+        val event = op == CompanionDirectOperation.RECEIVED || op == CompanionDirectOperation.DELIVERY ||
+            op == CompanionDirectOperation.LOCATION
         if (status != CompanionDirectStatus.OK || bytes.size == HEADER) {
             if (bytes.size != HEADER) return null
             val needsBody = op == CompanionDirectOperation.REVIEW || op == CompanionDirectOperation.READ ||
@@ -223,8 +253,24 @@ object CompanionDirectConfigurationCodec {
                 if (slot >= CONVERSATIONS || generation == 0uL) return null
                 CompanionDirectResult.Delivery(slot, generation, le(bytes).getInt(HEADER + 12).toUInt(), phase)
             }
+            CompanionDirectOperation.LOCATION -> readLocation(bytes)
             else -> null
         }
+    }
+
+    private fun readLocation(bytes: ByteArray): CompanionDirectResult.Location? {
+        if (bytes.size != LOCATION_RESULT || !zero(bytes, HEADER + 2, 2)) return null
+        val slot = u8(bytes[HEADER])
+        val current = when (u8(bytes[HEADER + 1])) { 1 -> true; 2 -> false; else -> return null }
+        val buffer = le(bytes)
+        val generation = buffer.getLong(HEADER + 4).toULong()
+        val age = buffer.getInt(HEADER + 12).toUInt()
+        val latitude = buffer.getInt(HEADER + 16)
+        val longitude = buffer.getInt(HEADER + 20)
+        if (slot >= CONVERSATIONS || generation == 0uL || age >= REMOVE_SECONDS || current != (age < STALE_SECONDS) ||
+            latitude !in -900_000..900_000 || longitude !in -1_800_000..1_800_000
+        ) return null
+        return CompanionDirectResult.Location(slot, generation, current, age, latitude, longitude)
     }
 
     private fun readConversation(bytes: ByteArray): CompanionDirectResult.Conversation? {

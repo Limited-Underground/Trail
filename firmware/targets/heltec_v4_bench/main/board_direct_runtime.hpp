@@ -39,4 +39,13 @@ companion::DirectConversationRadio& direct_radio();
 // signers go through it, as they go through the retained-pair messaging owner.
 security_evaluation::F5RekeySession* direct_identity_holder();
 
+// Requirement 7 (location audience): true only when an accepted conversation
+// has this location scope ID (direct_location_scope_id) and this current
+// traffic generation.
+bool direct_location_audience(std::uint64_t scope_id, std::uint64_t generation);
+
+// App task, after each radio poll: logs the direct location counters when they
+// change (counts only, never coordinates).
+void log_direct_location();
+
 }  // namespace opentrail::target::heltec_v4_bench

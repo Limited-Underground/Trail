@@ -132,6 +132,22 @@ std::optional<loc::Frame> ConfigurationLocationOwner::group_position(std::uint64
     return std::nullopt;
 }
 
+std::optional<loc::Frame> ConfigurationLocationOwner::direct_position(std::uint64_t scope_id,
+                                                                     std::uint64_t generation,
+                                                                     std::uint64_t now_ms) noexcept {
+    if (scope_id == 0 || generation == 0 || !attachment_) return std::nullopt;
+    const auto now = now_ms < last_now_ms_ ? last_now_ms_ : now_ms;
+    for (auto& entry : directs_) {
+        if (entry.scope.kind != Kind::direct || entry.scope.id != scope_id || entry.wire_lease == 0) continue;
+        // Consent was given for one generation only.
+        if (entry.scope.generation != generation) return std::nullopt;
+        auto frame = entry.sharing.position(entry.audience, now);
+        if (!frame) entry.wire_lease = 0;
+        return frame;
+    }
+    return std::nullopt;
+}
+
 ConfigurationLocationOwner::Entry* ConfigurationLocationOwner::entry_for(
     const ConfigurationLocationScope& scope, bool allow_new) {
     if (scope.kind == Kind::group) {

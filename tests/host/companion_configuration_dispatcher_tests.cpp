@@ -1147,6 +1147,25 @@ void direct_results_correlate_and_replay_once() {
     event.payload[5] = static_cast<std::uint8_t>(DirectOp::received);
     std::array<std::uint8_t, kConfigurationRecordBytes> record{};
     EXPECT(!encode_configuration_frame(event, record.data(), record.size()).encoded());
+
+    // Requirement 7: a location poll answers 32 bytes for exactly the named
+    // conversation; another slot or generation is dropped.
+    DirectConfigurationCommand where{DirectOp::location};
+    where.text.slot = 3;
+    where.text.generation = 9;
+    backend.result = {DirectOp::location, DirectStatus::ok};
+    backend.result.location = {3, 9, true, 12, 515074, -1278};
+    const auto asked = direct_frame(h, 7, where);
+    EXPECT(h.submit(asked).code == Dispatch::accepted);
+    const auto pin = direct_result(h.owner.execute(), asked, 32);
+    EXPECT(pin.location.slot == 3 && pin.location.generation == 9 && pin.location.current &&
+           pin.location.age_seconds == 12 && pin.location.latitude_e4 == 515074 && pin.location.longitude_e4 == -1278);
+    EXPECT(backend.command.operation == DirectOp::location && backend.command.text.slot == 3 &&
+           backend.command.text.generation == 9);
+    backend.result.location.generation = 10;
+    const auto other_generation = direct_frame(h, 8, where);
+    EXPECT(h.submit(other_generation).code == Dispatch::accepted);
+    EXPECT(h.owner.execute().code == Dispatch::no_result);
 }
 
 void direct_execution_respects_expiry_and_disconnect() {

@@ -232,7 +232,13 @@ public:
 
     std::optional<identity::roster::LocationRule> verified_rule(
         const companion::ConfigurationLocationScope& scope) noexcept override {
-        // Current firmware has no live authenticated direct-conversation owner.
+        // Requirement 7: a direct scope is verified only for an accepted
+        // conversation with that location scope ID at its current traffic
+        // generation. A direct conversation has no roster rule: off.
+        if (scope.kind == companion::ConfigurationLocationKind::direct) {
+            if (!direct_location_audience(scope.id, scope.generation)) return std::nullopt;
+            return identity::roster::LocationRule::off;
+        }
         return groups_.verified_location_rule(scope);
     }
 

@@ -58,6 +58,9 @@ bool direct_result_matches(const DirectConfigurationCommand& command, const Dire
     if (command.operation == DirectConfigurationOperation::delivery)
         return result.text.slot == command.text.slot && result.text.generation == command.text.generation &&
                result.text.message_id == command.text.message_id;
+    // Requirement 7: the position of exactly the conversation the phone named.
+    if (command.operation == DirectConfigurationOperation::location)
+        return result.location.slot == command.text.slot && result.location.generation == command.text.generation;
     return true;
 }
 ConfigurationDispatchResult status(ConfigurationDispatchCode code) { ConfigurationDispatchResult r{}; r.code=code; return r; }

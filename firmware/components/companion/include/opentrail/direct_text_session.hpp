@@ -3,8 +3,22 @@
 #include "opentrail/direct_conversation_owner.hpp"
 #include "opentrail/f5_rekey_session.hpp"
 #include "opentrail/otxt_payload_codec.hpp"
+#include "opentrail/v1_location_frame.hpp"
 
 namespace opentrail::companion {
+
+// Requirement 7: a conversation's location scope ID is the first 8 bytes of its
+// DirectIdentity scope read little-endian (zero when those bytes are all zero:
+// no location for that scope). The phone computes the same from the scope that
+// OTDC read returns.
+[[nodiscard]] std::uint64_t direct_location_scope_id(const DirectIdentity& scope);
+// The location audience check for a direct scope: true only when an accepted
+// conversation has this location scope ID and this current traffic generation.
+[[nodiscard]] bool direct_location_audience(const DirectConversationOwner& owner, std::uint64_t scope_id,
+                                            std::uint64_t generation);
+// Message IDs with the top bit set are the board's own location frames. Phone
+// text IDs never use it, so the two cannot meet in one delivery record.
+inline constexpr std::uint32_t kDirectLocationIdBit = 0x80000000U;
 
 // The serialized packet owner lends the four stable views of the exact claim.
 // A miss returns empty views. It destroys borrowers before retiring the claim.
@@ -18,7 +32,10 @@ public:
 
 // Owns one Packet-v1 text lease and one entry in the shared transport queue.
 // The launch caller must check frame_eligible for that exact queued copy.
-// A terminal delivery failure retires the Packet lease and requires fresh rekey.
+// A terminal text delivery failure retires the Packet lease and requires fresh
+// rekey. Requirement 7: the same lease also carries this conversation's
+// location frames (OTLP, direct scope), one DATA at a time with text. A
+// location frame is best effort: one attempt, and its loss ends only that frame.
 class DirectTextSession final {
     using Rekey = security_evaluation::F5RekeySession;
     using Node = protocol::v1::selected_packet_detail::Node;
@@ -48,11 +65,14 @@ class DirectTextSession final {
     };
 
 public:
-    enum class Ingress { refused, delivered, duplicate, acknowledged };
+    enum class Ingress { refused, delivered, duplicate, acknowledged, location_acknowledged };
+    enum class Payload : std::uint8_t { text, location };
     enum class SendState { idle, queued, acknowledged, closed };
 
     struct Received {
+        Payload kind{Payload::text};
         Node::MessageIdentity identity{};
+        location::v1::Frame location{};  // kind location: a valid direct frame for this scope
         std::array<std::uint8_t, otxt::max_text_bytes> bytes{};
         std::size_t size{};
     };
@@ -68,11 +88,18 @@ public:
 
     bool start(std::uint64_t now, std::uint64_t deadline);
     bool send_text(std::uint32_t id, radio::ByteView, std::uint64_t now);
+    // A direct position or stop for this conversation's scope under an ID with
+    // kDirectLocationIdBit. Refused while any DATA waits.
+    bool send_location(std::uint32_t id, const location::v1::Frame& frame, std::uint64_t now);
     Ingress receive(radio::ByteView frame, std::uint64_t now);
-    std::optional<Received> take_received(std::uint64_t now);
+    // text_room false leaves an unread text in place (the phone's inbox is
+    // full) while a location frame is still taken.
+    std::optional<Received> take_received(std::uint64_t now, bool text_room = true);
     void service(std::uint64_t now);
     bool frame_eligible(radio::ByteView exact_frame, std::uint64_t now);
     SendState send_state() const { return send_state_; }
+    [[nodiscard]] bool location_in_flight() const { return location_queued_; }
+    [[nodiscard]] std::uint64_t location_scope() const { return location_scope_; }
     void close();
 
 private:
@@ -93,7 +120,9 @@ private:
     Frame pending_ack_{}, queued_frame_{};
     std::uint64_t deadline_{}, last_now_{}, data_deadline_{};
     SendState send_state_{SendState::idle};
-    bool unread_{}, closed_{};
+    std::uint64_t location_deadline_{};
+    const std::uint64_t location_scope_{direct_location_scope_id(binding_.scope)};
+    bool unread_{}, closed_{}, location_queued_{};
 };
 
 }  // namespace opentrail::companion

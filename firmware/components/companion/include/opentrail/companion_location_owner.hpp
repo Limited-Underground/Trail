@@ -33,6 +33,12 @@ public:
     // sharing lease for that group is current, else nothing. Same app task.
     [[nodiscard]] std::optional<location::v1::Frame> group_position(std::uint64_t group_id,
                                                                     std::uint64_t now_ms) noexcept;
+    // Requirement 7: the same for one direct conversation, named by its
+    // location scope ID and current traffic generation (the scope's
+    // generation). A rekey changes the generation, so it needs fresh consent.
+    [[nodiscard]] std::optional<location::v1::Frame> direct_position(std::uint64_t scope_id,
+                                                                     std::uint64_t generation,
+                                                                     std::uint64_t now_ms) noexcept;
 
 private:
     struct Entry {
