@@ -120,8 +120,12 @@ public:
     static constexpr std::uint64_t kReloadMs = 10000;
     // A start, a confirm or a tag is sent again this often while it waits.
     static constexpr std::uint64_t kResendMs = 6000;
-    // After a start's 60-second lifetime ends unanswered, the next start waits this long.
+    // After a start's 60-second lifetime ends unanswered, the next start waits
+    // this long; each further unanswered round doubles the wait, up to
+    // kMaximumStartGapMs. A roster change, a tap (invalidate()) or any frame
+    // heard from that member brings it back to kStartGapMs (I-159 review).
     static constexpr std::uint64_t kStartGapMs = 20000;
+    static constexpr std::uint64_t kMaximumStartGapMs = 600000;
     // A rekey after a restart: the board with the higher fingerprint waits
     // this long first, so two restarted boards rarely cross.
     static constexpr std::uint64_t kRekeyDelayMs = 8000;
@@ -162,7 +166,11 @@ public:
     bool on_receive(const std::uint8_t* frame, std::size_t size, std::uint64_t now_ms);
     void service(std::uint64_t now_ms);
     // A roster or a member's acceptance changed: check the stores on the next poll.
-    void invalidate() { reload_at_ = 0; }
+    // Unanswered starts go back to the shortest gap.
+    void invalidate() {
+        reload_at_ = 0;
+        calm_ = true;
+    }
 
     // The committed link at `index` (group slot * kPeers + peer slot). The
     // lane storage is checked and filled only when `lanes` is true (it reads
@@ -171,7 +179,11 @@ public:
     // The messenger opened this link's lanes: later opens are not blank.
     void link_opened(std::size_t index, const identity::roster::Digest& transaction);
     [[nodiscard]] IntroducedPairState state(std::uint64_t group, const identity::roster::PublicKey& member);
-    [[nodiscard]] bool has_work() const;
+    // True only while a frame waits to be sent (the waits between starts and
+    // resends do not hold back other radio traffic).
+    [[nodiscard]] bool has_work() const { return outbox_.front().used; }
+    // The wait after the current or next unanswered start (tests).
+    [[nodiscard]] std::uint64_t start_gap(std::size_t index) const;
     // Drops every link, secret and attempt (radio loss, factory reset, close).
     void reset();
     [[nodiscard]] const Counters& counters() const { return counters_; }
@@ -192,7 +204,8 @@ private:
         identity::roster::Fingerprint fingerprint{};
         std::uint32_t added{0};
         bool peer_newer{false};  // added after this board: it starts, this board answers (needs consent)
-        std::optional<persistence::GroupPairRecords> records;
+        // One of holders_, or null.
+        persistence::GroupPairRecords* records{nullptr};
         bool hydrated{false};
         bool failed{false};
         std::uint64_t retry_at{0};
@@ -202,6 +215,7 @@ private:
         Secret own_secret{};
         identity::roster::Ephemeral own_ephemeral{};
         std::uint64_t own_started{0}, own_sent{0}, next_start{0};
+        std::uint64_t gap{kStartGapMs};  // after the next unanswered start
         // Answers awaiting a confirm (responder), one per GroupState pending slot.
         std::array<Answer, identity::roster::kAnswersPerWindow> answers{};
         // The binding being activated or committed.
@@ -258,7 +272,13 @@ private:
     void drop_group(std::size_t slot);
     void end_link(Group& group, std::size_t index);
     void forget_binding(Peer& peer);
-    persistence::GroupPairRecords* fresh_records(Group& group, Peer& peer);
+    // A new records owner for `peer` in a free holder (never null: one holder
+    // more than peers), and its release.
+    [[nodiscard]] persistence::GroupPairRecords* hold(Group& group, Peer& peer);
+    void release(persistence::GroupPairRecords*& records);
+    // A verified new binding's owner replaces the peer's (its link ends).
+    void adopt(Group& group, Peer& peer, persistence::GroupPairRecords* staged);
+    void calm(Peer& peer, std::uint64_t now_ms);
     void serve_peer(Group& group, std::size_t index, std::uint64_t now_ms);
     void begin_start(Group& group, Peer& peer, std::uint64_t now_ms);
     [[nodiscard]] bool derive(Peer& peer, const identity::roster::VerifiedPairBinding& proof, const Secret& secret);
@@ -296,12 +316,14 @@ private:
     std::optional<persistence::GroupPairIndex> index_;
     std::array<std::optional<Group>, kGroups> groups_{};
     std::array<Outgoing, kOutbox> outbox_{};
-    // A second records owner for answering a start while a binding is live,
-    // kept off the app task stack (I-149; about 1.7 KB).
-    std::optional<persistence::GroupPairRecords> staging_;
+    // Records owners (about 1.7 KB each), kept off the app task stack
+    // (I-149): one per peer plus a spare, so a new binding is checked in its
+    // own owner while the committed one keeps its lanes until it verifies.
+    std::array<std::optional<persistence::GroupPairRecords>, kLinks + 1> holders_{};
     // Roster bytes, kept off the app task stack (I-149).
     std::array<std::uint8_t, identity::roster::kMaximumRosterBytes> roster_scratch_{};
     std::uint64_t reload_at_{0};
+    bool calm_{false};
     Counters counters_{};
 };
 

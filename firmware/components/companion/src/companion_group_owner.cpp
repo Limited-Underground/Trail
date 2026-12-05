@@ -89,6 +89,13 @@ std::optional<roster::LocationRule> ConfigurationGroupOwner::verified_location_r
                                            scope.admin, scope.digest);
 }
 
+// I-159 review: a roster or a group's state changed on this board: the
+// platform's introduced pairs look again at once.
+GroupConfigurationResult ConfigurationGroupOwner::stored(GroupConfigurationResult result) noexcept {
+    if (result.status == Status::ok) platform_.roster_stored(result.scope.group_id);
+    return result;
+}
+
 GroupConfigurationResult ConfigurationGroupOwner::execute(
     const DeviceNameContext& context, const GroupConfigurationCommand& request, std::uint64_t admitted_ms) noexcept {
     if (!current(context, admitted_ms)) return {request.operation, Status::refused};
@@ -124,15 +131,15 @@ GroupConfigurationResult ConfigurationGroupOwner::execute(
     case Operation::read_roster:
         return read(request, slots);
     case Operation::stop_trust:
-        return stop_trust(context, admitted_ms, request, slots);
+        return stored(stop_trust(context, admitted_ms, request, slots));
     case Operation::end_group:
-        return end_group(context, admitted_ms, request, *signer, slots);
+        return stored(end_group(context, admitted_ms, request, *signer, slots));
     case Operation::invite:
         return invite(context, admitted_ms, request, *signer, slots);
     case Operation::read_invite:
         return read_invite(request);
     case Operation::join:
-        return join(context, admitted_ms, request, *signer, slots);
+        return stored(join(context, admitted_ms, request, *signer, slots));
     case Operation::accept_member:
         return accept_member(context, admitted_ms, request, *signer, slots);
     default:
@@ -615,8 +622,10 @@ bool ConfigurationGroupOwner::offer_member_roster(std::uint64_t group, const ros
         if (owner.initialize() != Error::none) return false;
     }
     const auto offered = roster_->offer(bytes, size);
-    return offered.error == Error::none &&
-           (offered.outcome == roster::Outcome::accepted || offered.outcome == roster::Outcome::duplicate);
+    const bool kept = offered.error == Error::none &&
+                      (offered.outcome == roster::Outcome::accepted || offered.outcome == roster::Outcome::duplicate);
+    if (kept && offered.outcome == roster::Outcome::accepted) platform_.roster_stored(group);
+    return kept;
 }
 
 bool ConfigurationGroupOwner::qr_join_roster(const roster::qr::Descriptor& d, roster::Roster& out) noexcept {

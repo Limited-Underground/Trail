@@ -211,6 +211,37 @@ class BleGroupRosterSessionTest {
         assertEquals(1, h.sent.count { it.payload[5] == wire.ACCEPT_MEMBER.toByte() })
     }
 
+    /** I-159 (D-260 part 4): after an Accept the tab asks for the pair states again by itself. */
+    @Test
+    fun pairStatesCanBeReadAgainWithoutARosterRead() {
+        val h = Harness()
+        assertFalse(h.session.submit(V1BoardGroupAction.PairStates))  // no groups read yet
+        val bytes = wire.threeMemberRoster()
+        h.refresh()
+        h.roster(0, bytes = bytes, scope = wire.scopeFor(bytes))
+        (1..3).forEach(h::missing)
+        h.expect(wire.message(wire.GROUP_PAIRS) + wire.groupIdBytes())
+        assertFalse(h.session.submit(V1BoardGroupAction.PairStates))  // the first read is still open
+        h.deliver(wire.message(wire.GROUP_PAIRS) + wire.groupIdBytes() + byteArrayOf(1) +
+            ByteArray(8) { 0x55 } + byteArrayOf(3))
+        val before = h.session.state.groups.single()
+        assertEquals(CompanionGroupPairState.WAITING, before.members[2].pairState)
+        val sent = h.sent.size
+        assertTrue(h.session.submit(V1BoardGroupAction.PairStates))
+        assertEquals(sent + 1, h.sent.size)
+        h.expect(wire.message(wire.GROUP_PAIRS) + wire.groupIdBytes())
+        h.deliver(wire.message(wire.GROUP_PAIRS) + wire.groupIdBytes() + byteArrayOf(1) +
+            ByteArray(8) { 0x55 } + byteArrayOf(1))
+        val after = h.session.state.groups.single()
+        assertEquals(CompanionGroupPairState.CONNECTED, after.members[2].pairState)
+        assertEquals(before.members.map { it.alias }, after.members.map { it.alias })  // no roster read
+        assertFalse(h.session.state.busy)
+        val tag = after.members[2].senderTag
+        assertFalse(pairWatchDone(listOf(before), before.groupId, tag))
+        assertTrue(pairWatchDone(listOf(after), after.groupId, tag))
+        assertFalse(pairWatchDone(emptyList(), after.groupId, tag))  // groups still being read
+    }
+
     private class Harness {
         data class Sent(val exchange: UInt, val payload: ByteArray)
         private var nextExchange = 1u

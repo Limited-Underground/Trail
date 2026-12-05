@@ -58,7 +58,7 @@ internal class BleGroupRosterSession(
     fun submit(action: V1BoardGroupAction): Boolean {
         if (busy || !isCurrent()) return false
         if (action == V1BoardGroupAction.JoinProgress) return askJoinProgress()
-        if (action == V1BoardGroupAction.PairStates) return false
+        if (action == V1BoardGroupAction.PairStates) return askPairStates()
         val selected = when (action) {
             is V1BoardGroupAction.StopTrust -> action.group
             is V1BoardGroupAction.Invite -> action.group
@@ -197,6 +197,14 @@ internal class BleGroupRosterSession(
         confirmed.filter { !it.summary.distrusted && it.summary.members.size >= 3 }
             .forEach { pairsQueue.addLast(it.summary.groupId) }
         askPairs()
+    }
+
+    // I-159 (D-260 part 4): the Group tab reads the pair states again by itself
+    // after an Accept. Read-only: the groups stay as shown.
+    private fun askPairStates(): Boolean {
+        if (state.busy || confirmed.isEmpty()) return false
+        startPairs()
+        return intent == V1BoardGroupAction.PairStates
     }
 
     private fun askPairs() {

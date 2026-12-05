@@ -7,6 +7,7 @@
 #include <sodium/crypto_hash_sha256.h>
 #include <sodium/crypto_sign.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -601,6 +602,102 @@ void test_no_identity_no_handshake() {
     std::fprintf(stderr, "  identity held elsewhere: ok\n");
 }
 
+
+// I-159 review: unanswered starts back off (20 s, 40 s, ... up to 10 min
+// between rounds); a tap or roster change, or any frame heard from that
+// member, brings the gap back to 20 s. The radio is free during the waits.
+void test_start_backoff() {
+    Three t;
+    using companion::introduced_wire::Kind;
+    // B never taps: C's starts go unanswered. Record when each starts.
+    std::vector<std::uint64_t> at;
+    std::uint32_t seen = 0;
+    bool idle_in_gap = false;
+    for (unsigned i = 0; i < 12000 && at.size() < 6; ++i) {
+        t.world.step();
+        const auto starts = t.c.intro->counters().starts;
+        if (starts != seen) {
+            seen = starts;
+            at.push_back(t.world.now);
+        }
+        // Between rounds nothing waits to be sent: the beacon is not held back.
+        if (at.size() >= 1 && t.world.now > at.back() + roster::kPairLifetimeMs + 1000 && !t.c.intro->has_work())
+            idle_in_gap = true;
+    }
+    expect(at.size() == 6, "six unanswered starts");
+    const std::uint64_t life = roster::kPairLifetimeMs;
+    const std::uint64_t gaps[] = {20000, 40000, 80000, 160000, 320000};
+    for (std::size_t i = 0; i + 1 < at.size(); ++i) {
+        const auto gap = at[i + 1] - at[i] - life;
+        expect(gap >= gaps[i] && gap <= gaps[i] + 200, "each unanswered round doubles the gap");
+    }
+    expect(t.c.intro->start_gap(0) == Introducer::kMaximumStartGapMs, "the gap stops at 10 minutes");
+    expect(idle_in_gap, "no work reported while only waiting");
+
+    // A tap or stored roster on C (invalidate) brings the gap back to 20 s.
+    t.c.intro->invalidate();
+    t.world.step();
+    expect(t.c.intro->start_gap(0) == Introducer::kStartGapMs, "invalidate resets the gap");
+
+    // Let it grow again, then any frame heard from B resets it too.
+    while (t.c.intro->start_gap(0) == Introducer::kStartGapMs) t.world.step();
+    expect(t.c.intro->start_gap(0) > Introducer::kStartGapMs, "grew again");
+    roster::Fingerprint fb{}, fc{};
+    expect(g_crypto.fingerprint(t.b.key, fb) && g_crypto.fingerprint(t.c.key, fc), "fingerprints");
+    std::vector<std::uint8_t> frame(companion::introduced_wire::kActivatedBytes, 0);
+    std::copy(companion::introduced_wire::kMagic.begin(), companion::introduced_wire::kMagic.end(), frame.begin());
+    frame[4] = companion::introduced_wire::kVersion;
+    frame[5] = static_cast<std::uint8_t>(Kind::activated);
+    for (int i = 0; i < 8; ++i) frame[6 + i] = static_cast<std::uint8_t>(kGroup >> (8 * (7 - i)));
+    std::copy_n(fb.begin(), 8, frame.begin() + 14);
+    std::copy_n(fc.begin(), 8, frame.begin() + 22);
+    expect(t.c.intro->on_receive(frame.data(), frame.size(), t.world.now), "C takes B's frame");
+    expect(t.c.intro->start_gap(0) == Introducer::kStartGapMs, "a frame heard from B resets the gap");
+
+    // And once B taps, the next start within the short gap pairs them.
+    accept(t.b, t.c, t.a.key);
+    expect(t.world.run_until(1500, [&] { return connected(t.b, t.c); }), "paired after the tap");
+    std::fprintf(stderr, "  start backoff and reset: ok\n");
+}
+
+// Every handshake frame replayed after the commit changes nothing: the same
+// binding stays, nothing commits again, and the text still flows.
+void test_replay_after_commit() {
+    Three t;
+    accept(t.b, t.c, t.a.key);
+    std::vector<std::pair<std::size_t, std::vector<std::uint8_t>>> heard;  // (receiver, frame)
+    t.world.filter = [&](std::size_t, std::size_t to, const std::vector<std::uint8_t>& f) {
+        if (f.size() > 4 && f[0] == 'O' && f[1] == 'T' && f[2] == 'G' && f[3] == 'P') heard.emplace_back(to, f);
+        return true;
+    };
+    expect(t.world.run_until(1500, [&] { return connected(t.b, t.c); }), "paired");
+    t.world.filter = nullptr;
+    const auto bl = link_of(t.b), cl = link_of(t.c);
+    const auto b_commits = t.b.intro->counters().committed, c_commits = t.c.intro->counters().committed;
+    using companion::introduced_wire::Kind;
+    bool kinds[5] = {};
+    for (const auto& h : heard) kinds[h.second[5] & 7] = true;
+    expect(kinds[1] && kinds[2] && kinds[3] && kinds[4], "start, reply, confirm and tag captured");
+    auto replay = [&] {
+        for (const auto& [to, f] : heard) (void)t.world.nodes[to]->intro->on_receive(f.data(), f.size(), t.world.now);
+        t.world.run(50);
+    };
+    replay();  // at once
+    t.world.run(700);
+    replay();  // after the 60-second lifetime
+    expect(connected(t.b, t.c), "still connected");
+    expect(link_of(t.b).transaction == bl.transaction && link_of(t.c).transaction == cl.transaction,
+           "the same binding");
+    expect(t.b.intro->counters().committed == b_commits && t.c.intro->counters().committed == c_commits,
+           "nothing committed again");
+    t.world.run(30);
+    const auto sent = say(t.c, "after replay", t.world.now);
+    expect(sent.recipients == 2, "texts go to both");
+    t.world.run(300);
+    expect(inbox_has(t.b, "after replay"), "B shows it");
+    std::fprintf(stderr, "  replay after commit refused: ok\n");
+}
+
 }  // namespace
 
 int main() {
@@ -612,6 +709,8 @@ int main() {
     test_removal_ends_pair();
     test_new_member_keeps_existing_pair();
     test_no_identity_no_handshake();
-    std::printf("PASS 8 I-159 introduced pair groups\n");
+    test_start_backoff();
+    test_replay_after_commit();
+    std::printf("PASS 10 I-159 introduced pair groups\n");
     return 0;
 }

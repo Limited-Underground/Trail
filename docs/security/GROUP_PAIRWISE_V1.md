@@ -1174,8 +1174,11 @@ older member's board answers only after its tap. After a restart each pair
 rekeys with no tap: either side may start, the board with the higher
 fingerprint waits 8 seconds first so two restarted boards rarely cross, and
 the crossing rule decides when they do. A start is repeated every 6 seconds
-for its 60-second lifetime; an unanswered one is followed by a new start 20
-seconds later.
+for its 60-second lifetime. After an unanswered round the next start waits 20
+seconds, and each further unanswered round doubles the wait (40, 80, 160, 320
+seconds), up to 10 minutes. A roster change, a tap, or any frame heard from
+that member brings the wait back to 20 seconds. The board reports radio work
+only while a frame is queued, so the waits do not hold back other traffic.
 
 **Radio frames** (raw, one per message, `OTGP`, at most 219 bytes, inside the
 236-byte cap; integers big-endian):
@@ -1212,7 +1215,17 @@ initiator commits when the tag matches, which proves the responder derived the
 same keys. A lost confirm or tag is sent again when the peer repeats its
 earlier message; an initiator with no tag within 60 seconds gives up (never
 resumed) and starts a rekey at the next epoch. The board that did not restart
-keeps its working pair until a new binding verifies.
+keeps its working pair until a new binding verifies: a new reply or confirm is
+checked in a spare records owner, and only a verified one replaces the
+committed owner and ends the old link. A forged or stale one leaves the link
+as it was.
+
+**Roster changes.** A roster the group owner stores (a join, a removal, a
+group's end, Stop Trust, a roster from the admin) or a tap tells the board's
+introduced pairs at once, so a removed member's pair ends without waiting for
+the next 10-second check. If this board is itself removed and added again,
+every peer is set up again, so the newer member, and so who starts, is decided
+again.
 
 **Signing.** The board identity signs only the exact start and binding inputs
 (`roster::pair_signing_input`: the domain and the exact size), through the
@@ -1251,7 +1264,11 @@ whole partition, both namespaces included.
 
 **App.** After each roster read the app asks Group Pairs for every group of
 three or more members and shows each member's state on the Group tab, with an
-Accept button for a member that needs this person's OK. A text's delivery
+Accept button for a member that needs this person's OK. After an Accept the
+tab asks Group Pairs again by itself every 3 seconds until that member shows
+connected or failed, or 30 seconds have passed (D-260 part 4). A text sent
+before a pair existed, or one that failed during a rekey, is not sent again
+(D-260 part 3). A text's delivery
 line says how many members are "not connected yet"; it drops to none once the
 pairs exist.
 
@@ -1263,9 +1280,16 @@ not on the signed roster and a tampered start get no answer; rekey after one
 or both boards restart (epoch 2, then 3, new keys, no tap); a lost confirm and
 lost tags, including giving up after 60 seconds; removal ending the pair; a
 later member needing each older member's own tap while the existing pair
-stays; no handshake while the identity is held elsewhere.
+stays; no handshake while the identity is held elsewhere; unanswered starts
+backing off (20, 40, 80, 160, 320 seconds, then capped at 10 minutes) and
+the gap returning to 20 seconds after a tap or a frame from that member;
+every start, reply, confirm and tag replayed after the commit, at once and
+after 60 seconds, changing nothing.
 
-**Choices made here, for the owner** (the design left them open):
+**Choices made here, accepted by the owner (D-260, 2026-12-04, "Yes, accept
+all")** (the design left them open):
+A short independent check of choice 1 (a new construction, D-058 part 1) is
+still recommended later.
 
 1. Handshake key agreement: plain X25519 over the two signed ephemerals with
    HKDF-SHA256 over the binding transcript (a signed Diffie-Hellman), rather

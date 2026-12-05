@@ -46,7 +46,7 @@ bool companion_group_local_key(identity::roster::PublicKey&);
 using GroupMessageHandler = companion::GroupConfigurationResult (*)(void*, const companion::GroupConfigurationCommand&);
 void register_group_message_handler(GroupMessageHandler handler, void* context);
 // I-159 introduced pairs (app task only). Told when the group owner stored a
-// member's acceptance (OTGC 14).
+// member's acceptance (OTGC 14), a new roster or a group's end.
 using MemberAcceptedHandler = void (*)(void*, std::uint64_t group);
 void register_member_accepted_handler(MemberAcceptedHandler handler, void* context);
 // Signs an introduced-pair start or binding with the board identity (the

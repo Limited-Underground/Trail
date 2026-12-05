@@ -28,11 +28,19 @@ Desk work only; no board was touched.
 - Stack (L-07): `GroupState::record()` built a 3,088-byte temporary on the stack; it now
   builds in place. The board logs `introduced ... app_stack minimum_free_bytes` after each
   handshake step and group load. Frame sizes and image sizes: Portfolio `devices/HELTEC-V4.md`.
-- Tests: `group_introduced_pairs_tests` (8 groups, real libsodium, three and four boards),
+- Tests: `group_introduced_pairs_tests` (10 groups, real libsodium, three and four boards),
   `companion_group_owner_tests` 29 cases, `board_storage_budget_tests`,
   `group_pair_records_tests`, Android protocol and app unit tests.
-- Choices left open by the design are listed in `docs/security/GROUP_PAIRWISE_V1.md`
-  ("Introduced pairs on the board (I-159)").
+- The design's open choices, listed in `docs/security/GROUP_PAIRWISE_V1.md` ("Introduced pairs
+  on the board (I-159)"), were accepted by the owner (D-260).
+- Review fixes (D-260): an unanswered start backs off 20, 40, 80 ... seconds up to 10 minutes,
+  back to 20 seconds on a roster change, a tap or any frame from that member; `has_work()` is
+  true only while a frame is queued, so the Link Test beacon is not held back. A stored roster,
+  a group's end or Stop Trust reaches the introduced pairs at once (`roster_stored`). A new reply
+  or confirm is checked in a spare records owner before it replaces the committed one. A board
+  added again sets its peers up again. The messenger closes before the introducer. The Group
+  tab reads pair states again by itself after Accept (every 3 seconds, up to 30 seconds). New
+  host tests: the backoff and its reset, and every handshake frame replayed after the commit.
 
 ### OT-0382 Android CI: Gradle cache and retries for Maven Central rate limits (I-224)
 

@@ -193,6 +193,23 @@ internal fun V1BoardGroupPanel(
             delay(JOIN_PROGRESS_POLL_MS)
         }
     }
+    // I-159 (D-260 part 4): after an Accept, the pair states are read again by
+    // themselves: every 3 seconds until that member shows Connected (or
+    // Failed), or 30 seconds have passed. Refresh still reads them at any time.
+    var watchPair by remember { mutableStateOf<Pair<ULong, String>?>(null) }
+    val latestGroups by rememberUpdatedState(groups)
+    LaunchedEffect(watchPair, connected) {
+        val (groupId, tag) = watchPair ?: return@LaunchedEffect
+        if (!connected) return@LaunchedEffect
+        val until = System.currentTimeMillis() + PAIR_WATCH_MS
+        while (System.currentTimeMillis() < until) {
+            delay(PAIR_POLL_MS)
+            if (pairWatchDone(latestGroups, groupId, tag)) break
+            if (!latestBusy) latestAction(V1BoardGroupAction.PairStates)
+        }
+        watchPair = null
+    }
+
     // The join check compares codes on two device screens (D-221 Q-13).
     V1KeepScreenOnWhile(watching)
 
@@ -223,7 +240,10 @@ internal fun V1BoardGroupPanel(
                 administrator = known[group.groupId]?.administrator,
                 canChange = canChange,
                 onInvite = { send(V1BoardGroupAction.Invite(group, nameOf(group))) },
-                onAccept = { member -> send(V1BoardGroupAction.AcceptMember(group, member)) },
+                onAccept = { member ->
+                    send(V1BoardGroupAction.AcceptMember(group, member))
+                    if (!actionDidNotStart) watchPair = group.groupId to member.senderTag
+                },
                 onRemove = { removing = group },
                 onOpenChat = onOpenChat?.let { open -> { open(group) } },
             ) {
@@ -488,6 +508,18 @@ private fun V1BoardGroupRoster(
 }
 
 private const val MAX_GROUP_MEMBERS = 6
+private const val PAIR_POLL_MS = 3_000L
+private const val PAIR_WATCH_MS = 30_000L
+
+/**
+ * I-159: the automatic pair-state reads after an Accept stop once that member is connected or failed
+ * (an unknown state, or groups still being read, keeps them going until the 30 seconds pass).
+ */
+internal fun pairWatchDone(groups: List<V1BoardGroupSummary>, groupId: ULong, tag: String): Boolean {
+    val state = groups.firstOrNull { it.groupId == groupId && !it.distrusted }
+        ?.members?.firstOrNull { it.senderTag == tag }?.pairState ?: return false
+    return state == CompanionGroupPairState.CONNECTED || state == CompanionGroupPairState.FAILED
+}
 private const val JOIN_PROGRESS_POLL_MS = 2_000L
 private const val JOIN_WATCH_MS = 300_000L
 private const val AUTO_REFRESH_TRIES = 5

@@ -182,11 +182,13 @@ bool BoardGroupMessagesRuntime::begin() {
             if (owner.messenger_ != nullptr) owner.messenger_->introduced_ending(index);
         },
         this);
-    // A tap stored by the group owner (OTGC 14): look again on the next poll.
+    // A tap (OTGC 14), a new roster or a group's end stored by the group
+    // owner: look again on the next poll, so a removed member's pairs end at once.
     register_member_accepted_handler(
         [](void* context, std::uint64_t) {
             auto& owner = *static_cast<BoardGroupMessagesRuntime*>(context);
             if (owner.introduced_ != nullptr) owner.introduced_->invalidate();
+            if (owner.messenger_ != nullptr) owner.messenger_->invalidate();
         },
         this);
     ESP_LOGI(kTag, "ready bytes=%u introduced_bytes=%u", static_cast<unsigned>(sizeof(companion::GroupMemberMessenger)),
@@ -240,6 +242,14 @@ void BoardGroupMessagesRuntime::close() {
     closed_ = true;
     queued_ = false;
     register_member_accepted_handler(nullptr, nullptr);
+    // The messenger first: its open introduced links borrow the introducer's lanes.
+    if (messenger_ != nullptr) {
+        messenger_->reset();
+        messenger_->~GroupMemberMessenger();
+        sodium_memzero(messenger_, sizeof(companion::GroupMemberMessenger));
+        heap_caps_free(messenger_);
+        messenger_ = nullptr;
+    }
     if (introduced_ != nullptr) {
         // The keys and ephemeral secrets it holds are wiped with it.
         introduced_->set_listener(nullptr, nullptr);
@@ -248,13 +258,6 @@ void BoardGroupMessagesRuntime::close() {
         sodium_memzero(introduced_, sizeof(Introducer));
         heap_caps_free(introduced_);
         introduced_ = nullptr;
-    }
-    if (messenger_ != nullptr) {
-        messenger_->reset();
-        messenger_->~GroupMemberMessenger();
-        sodium_memzero(messenger_, sizeof(companion::GroupMemberMessenger));
-        heap_caps_free(messenger_);
-        messenger_ = nullptr;
     }
     lanes_.retire();
     numbers_.retire();

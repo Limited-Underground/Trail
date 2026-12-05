@@ -96,6 +96,10 @@ public:
         if (g_accepted_handler) g_accepted_handler(g_accepted_context, group);
     }
 
+    void roster_stored(std::uint64_t group) noexcept override {
+        if (g_accepted_handler) g_accepted_handler(g_accepted_context, group);
+    }
+
     bool local_alias(std::array<char, identity::roster::kMaximumAliasBytes>& out,
                      std::size_t& size) noexcept override {
         return board_public_alias(out, size);

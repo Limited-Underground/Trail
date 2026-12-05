@@ -101,7 +101,7 @@ void GroupIntroducedPairs::drop_peer(Group& group, std::size_t index) {
     auto& peer = group.peers[index];
     if (!peer.used) return;
     end_link(group, index);
-    peer.records.reset();
+    release(peer.records);
     sodium_memzero(peer.own_secret.data(), peer.own_secret.size());
     for (auto& answer : peer.answers) sodium_memzero(&answer, sizeof answer);
     peer.used = peer.own = peer.hydrated = peer.failed = peer.peer_newer = false;
@@ -109,6 +109,7 @@ void GroupIntroducedPairs::drop_peer(Group& group, std::size_t index) {
     peer.fingerprint = {};
     peer.added = 0;
     peer.retry_at = peer.own_started = peer.own_sent = peer.next_start = 0;
+    peer.gap = kStartGapMs;
     peer.start_frame = {};
     peer.own_ephemeral = {};
 }
@@ -121,13 +122,14 @@ void GroupIntroducedPairs::drop_group(std::size_t slot) {
 }
 
 void GroupIntroducedPairs::reset() {
-    staging_.reset();
     for (std::size_t slot = 0; slot < kGroups; ++slot) drop_group(slot);
+    for (auto& holder : holders_) holder.reset();
     index_.reset();
     for (auto& out : outbox_) out = {};
     sodium_memzero(roster_scratch_.data(), roster_scratch_.size());
     have_local_ = false;
     reload_at_ = 0;
+    calm_ = false;
 }
 
 GroupIntroducedPairs::Group* GroupIntroducedPairs::group_for(std::uint64_t id) {
@@ -148,21 +150,45 @@ GroupIntroducedPairs::Peer* GroupIntroducedPairs::peer_for(
     return nullptr;
 }
 
-persistence::GroupPairRecords* GroupIntroducedPairs::fresh_records(Group& group, Peer& peer) {
+persistence::GroupPairRecords* GroupIntroducedPairs::hold(Group& group, Peer& peer) {
     // One records owner holds one binding; a new binding needs a new owner.
     // The GroupState already holds this peer's imported history.
-    if (peer.records) {
-        const auto index = static_cast<std::size_t>(&peer - group.peers.data());
-        end_link(group, index);
-        peer.records.reset();
-    }
-    peer.records.emplace(port_.pair_records(), *group.roster, *group.state, peer.key, peer.fingerprint);
-    return &*peer.records;
+    auto free = std::find_if(holders_.begin(), holders_.end(), [](const auto& h) { return !h.has_value(); });
+    if (free == holders_.end()) return nullptr;  // not reached: one holder more than peers
+    return &free->emplace(port_.pair_records(), *group.roster, *group.state, peer.key, peer.fingerprint);
+}
+
+void GroupIntroducedPairs::release(persistence::GroupPairRecords*& records) {
+    if (!records) return;
+    for (auto& holder : holders_)
+        if (holder && &*holder == records) holder.reset();
+    records = nullptr;
+}
+
+void GroupIntroducedPairs::adopt(Group& group, Peer& peer, persistence::GroupPairRecords* staged) {
+    if (peer.records == staged) return;
+    end_link(group, static_cast<std::size_t>(&peer - group.peers.data()));
+    release(peer.records);
+    peer.records = staged;
+}
+
+void GroupIntroducedPairs::calm(Peer& peer, std::uint64_t now_ms) {
+    peer.gap = kStartGapMs;
+    // A start already waiting out a longer gap comes sooner.
+    const auto base = peer.own ? peer.own_started + roster::kPairLifetimeMs : now_ms;
+    peer.next_start = std::min(peer.next_start, base + kStartGapMs);
+}
+
+std::uint64_t GroupIntroducedPairs::start_gap(std::size_t index) const {
+    if (index >= kLinks) return 0;
+    const auto& held = groups_[index / kPeers];
+    return held ? held->peers[index % kPeers].gap : 0;
 }
 
 bool GroupIntroducedPairs::add_peer(Group& group, Peer& peer, std::uint64_t now_ms) {
-    auto& records = peer.records.emplace(port_.pair_records(), *group.roster, *group.state, peer.key,
-                                         peer.fingerprint);
+    peer.records = hold(group, peer);
+    if (!peer.records) return false;
+    auto& records = *peer.records;
     persistence::GroupPairHistory history{};
     auto result = records.history(history);
     if (result == RecordsError::unavailable) {
@@ -173,7 +199,7 @@ bool GroupIntroducedPairs::add_peer(Group& group, Peer& peer, std::uint64_t now_
     if (result == RecordsError::none) result = records.hydrate(port_.crypto());
     if (result != RecordsError::none) {
         ++counters_.storage_errors;
-        peer.records.reset();
+        release(peer.records);
         peer.failed = true;
         peer.retry_at = now_ms + kFailureRetryMs;
         return false;
@@ -191,7 +217,12 @@ void GroupIntroducedPairs::sync_peers(Group& group, std::uint64_t now_ms) {
         for (std::size_t i = 0; i < kPeers; ++i) drop_peer(group, i);
         return;
     }
-    group.local_added = held.members[self].added_in;
+    if (held.members[self].added_in != group.local_added) {
+        // This board was added again (or read for the first time): which
+        // member is newer, and so who starts, is decided again for every peer.
+        for (std::size_t i = 0; i < kPeers; ++i) drop_peer(group, i);
+        group.local_added = held.members[self].added_in;
+    }
     // A member removed, or removed and added again, ends its pair (the
     // GroupState already ended its record when the roster was applied).
     for (std::size_t i = 0; i < kPeers; ++i) {
@@ -290,6 +321,7 @@ void GroupIntroducedPairs::refresh_group(Group& group, std::uint64_t now_ms) {
             if (peer.stage == Stage::activating && (!status || status->binding != roster::PairStep::activation_possible))
                 forget_binding(peer);
             if (!status || status->step != roster::PairStep::awaiting_reply) peer.own = false;
+            calm(peer, now_ms);
         }
     }
     sync_peers(group, now_ms);
@@ -336,6 +368,14 @@ void GroupIntroducedPairs::sync(std::uint64_t now_ms) {
             drop_group(slot);
             open_group(slot, found, now_ms);
         }
+    }
+    if (calm_) {
+        // A tap or a stored roster: every unanswered start goes back to the shortest gap.
+        calm_ = false;
+        for (auto& g : groups_)
+            if (g)
+                for (auto& peer : g->peers)
+                    if (peer.used) calm(peer, now_ms);
     }
 }
 
@@ -386,6 +426,7 @@ bool GroupIntroducedPairs::commit(Group& group, Peer& peer) {
         return false;
     }
     peer.stage = Stage::committed;
+    peer.gap = kStartGapMs;
     ++counters_.committed;
     return true;
 }
@@ -474,6 +515,8 @@ bool GroupIntroducedPairs::on_receive(const std::uint8_t* frame, std::size_t siz
     auto* group = group_for(h.group);
     std::size_t index = 0;
     auto* peer = group ? peer_for(*group, h.sender, index) : nullptr;
+    // Heard from this member: an unanswered start of ours goes back to the shortest gap.
+    if (peer) calm(*peer, now_ms);
     // Only a member of this board's roster, with its records in place.
     if (!peer || !peer->hydrated || !group->state) {
         ++counters_.refused;
@@ -524,20 +567,19 @@ void GroupIntroducedPairs::on_start(Group& group, Peer& peer, const Header& h, c
     // A start answered under a committed binding needs a new records owner;
     // the old link keeps working until the new binding verifies, unless the
     // owner swap would end it now (then the peer is restarting anyway).
-    auto* records = &*peer.records;
+    auto* records = peer.records;
+    persistence::GroupPairRecords* staged = nullptr;
     if (peer.stage != Stage::none) {
         // The records owner of a live binding cannot stage another one: a
         // repeat of an answered start is answered by GroupState from memory.
-        records = nullptr;
-    }
-    if (!records) {
         // Answer through a second owner of the same records; the committed
         // owner keeps the lanes of the current binding until the new one
         // verifies (design: the board that did not restart keeps its pair).
-        records = &staging_.emplace(port_.pair_records(), *group.roster, *group.state, peer.key, peer.fingerprint);
+        records = staged = hold(group, peer);
+        if (!records) return;
     }
     const auto result = records->answer(start, mine, boot_, now_ms, port_.crypto(), *signer, random_, reply);
-    staging_.reset();
+    release(staged);
     if (result != RecordsError::none) {
         sodium_memzero(secret.data(), secret.size());
         ++counters_.refused;
@@ -581,8 +623,18 @@ void GroupIntroducedPairs::on_reply(Group& group, Peer& peer, const Header& h, c
     if (!signer || signer->public_key() != local_) return;
     roster::PairConfirm confirm{};
     std::optional<roster::VerifiedPairBinding> proof;
-    auto* records = fresh_records(group, peer);
+    // Checked in a spare owner: a forged or stale reply leaves a committed
+    // link and its owner as they are.
+    auto* records = hold(group, peer);
+    if (!records) return;
     const auto result = records->finish_reply(reply, now_ms, port_.crypto(), *signer, confirm, proof);
+    if (result == RecordsError::none && proof) {
+        adopt(group, peer, records);
+    } else if (result == RecordsError::storage_failure) {
+        adopt(group, peer, records);  // the stored records moved on: the old owner no longer matches
+    } else {
+        release(records);
+    }
     if (result != RecordsError::none || !proof) {
         if (result == RecordsError::storage_failure) ++counters_.storage_errors;
         ++counters_.refused;
@@ -619,8 +671,18 @@ void GroupIntroducedPairs::on_confirm(Group& group, Peer& peer, const Header& h,
     }
     if (!std::any_of(peer.answers.begin(), peer.answers.end(), [](const Answer& a) { return a.live; })) return;
     std::optional<roster::VerifiedPairBinding> proof;
-    auto* records = fresh_records(group, peer);
+    // The signature is checked in a spare owner first: the board keeps its
+    // committed pair (and its owner) until the new binding verifies.
+    auto* records = hold(group, peer);
+    if (!records) return;
     const auto result = records->finish_confirm(confirm, now_ms, port_.crypto(), proof);
+    if (result == RecordsError::none && proof) {
+        adopt(group, peer, records);
+    } else if (result == RecordsError::storage_failure) {
+        adopt(group, peer, records);  // the stored records moved on: the old owner no longer matches
+    } else {
+        release(records);
+    }
     if (result != RecordsError::none || !proof) {
         if (result == RecordsError::storage_failure) ++counters_.storage_errors;
         ++counters_.refused;
@@ -681,7 +743,9 @@ void GroupIntroducedPairs::begin_start(Group& group, Peer& peer, std::uint64_t n
     put(at, start.signature);
     peer.own = true;
     peer.own_started = peer.own_sent = now_ms;
-    peer.next_start = now_ms + start.lifetime_ms + kStartGapMs;
+    // Unanswered, the next start waits `gap`; the one after that twice as long.
+    peer.next_start = now_ms + start.lifetime_ms + peer.gap;
+    peer.gap = std::min(peer.gap * 2, kMaximumStartGapMs);
     ++counters_.starts;
     queue(peer.start_frame.data(), peer.start_frame.size());
 }
@@ -743,16 +807,6 @@ void GroupIntroducedPairs::service(std::uint64_t now_ms) {
         }
     }
     pump(now_ms);
-}
-
-bool GroupIntroducedPairs::has_work() const {
-    if (outbox_.front().used) return true;
-    for (const auto& held : groups_) {
-        if (!held) continue;
-        for (const auto& peer : held->peers)
-            if (peer.used && (peer.own || peer.stage == Stage::activating)) return true;
-    }
-    return false;
 }
 
 // ---- Messenger and app ----
