@@ -31,6 +31,7 @@
 #if OPENTRAIL_LORA_LINK_TEST
 #include "esp_mac.h"
 #include "heltec_v4_lora.hpp"
+#include "f12_cut_hold.hpp"
 #include "lora_link_test.hpp"
 #include "board_pairing_runtime.hpp"
 #include "board_messaging_runtime.hpp"
@@ -537,6 +538,8 @@ extern "C" void app_main() {
 #if OPENTRAIL_LORA_LINK_TEST
     g_board_pairing_random.set_entropy_state(
         opentrail::security::EntropyState::ready);
+    // F12 B12 bench image only; an empty function in every other Link Test build.
+    opentrail::target::heltec_v4_bench::install_f12_cut_hold();
 #endif
 #if OPENTRAIL_LORA_F7_PHONE_TEST || OPENTRAIL_LORA_F6_PHONE_TEST
     opentrail::target::heltec_v4_bench::install_companion_phone_text_backend(g_phone_text);
