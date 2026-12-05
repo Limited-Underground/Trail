@@ -1526,7 +1526,8 @@ DirectNvsStorage::Error DirectNvsStorage::Scope::View::write_slot(Domain d, std:
 DirectNvsStorage::Error DirectNvsStorage::Scope::View::sync_slot(Domain d, std::size_t s) {
 #if defined(OPENTRAIL_F12_CUT_TEST) && OPENTRAIL_F12_CUT_TEST
     const auto result = scope_.owner_.sync_tuple({scope_.slot_, generation_, store_, d, s});
-    if (result == Error::none) persistence::f12_cut_point(*this, d, persistence::CutPath::direct_chat, store_, s);
+    if (result == Error::none) persistence::f12_cut_point(*this, d, persistence::CutPath::direct_chat, store_, s,
+                                                         scope_.slot_ * 1000U + static_cast<unsigned>(generation_));
     return result;
 #else
     return scope_.owner_.sync_tuple({scope_.slot_, generation_, store_, d, s});

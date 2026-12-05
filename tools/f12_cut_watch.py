@@ -10,8 +10,9 @@ check: reads a log and applies the B12 rule (exit 0 = pass, 1 = fail):
   - the chosen cut point was reached and the board then booted from power on (reset_reason=1);
   - on the group pair lanes (keys kept across restarts, D-179) committed send counters only go up
     (no counter is reserved twice) and committed receive floors never go down;
-  - on packet lanes (paired-device link, direct chats) the same inside one boot; a series that starts
-    lower after a restart is reported as a new series (a rekey starts new lanes), not as a failure.
+  - on packet lanes (paired-device link, direct chats) the same, except that a series may start lower
+    after a restart when the log shows a rekey in between (a new key epoch starts new lanes);
+  - after the power-on boot, a committed write of the same path and kind appears (the lanes resumed).
 Nothing secret is in the log. Usage:
   python tools/f12_cut_watch.py watch --port COM10 --log <file> --path group_qr_pair --kind send_counter --step committed
   python tools/f12_cut_watch.py check --log <file>
@@ -28,6 +29,8 @@ TARGET = "F12WATCH TARGET"
 LOST = "F12WATCH PORT LOST"
 KEPT_PATHS = {"group_qr_pair", "group_introduced"}
 POWER_ON = 1  # ESP_RST_POWERON
+# A new key epoch starts new lanes: the paired-device link and direct chats rekey after every restart.
+REKEY = re.compile(r"fresh session committed epoch=|chat lanes claimed generation=")
 
 
 def parse_hold(line):
@@ -48,44 +51,62 @@ def check(lines):
     """Returns (failures, notes) for one board's log."""
     failures, notes = [], []
     boot = 0
-    target_seen = lost_after_target = False
-    power_on_after_cut = False
+    target = None            # the HOLD the cut was made at
+    lost_after_target = False
+    cut_boot = None          # boot number of the power-on boot after the cut
+    rekeyed_since = set()    # boots after which a rekey line was seen
+    resumed = False          # a committed write on the cut path and kind after the cut boot
     last = {}  # (path, owner, lane, kind) -> (value, boot)
+    previous_hold = None
     for line in lines:
         if TARGET in line:
-            target_seen = True
+            target = previous_hold
             continue
-        if LOST in line and target_seen:
+        if LOST in line and target:
             lost_after_target = True
             continue
         b = BOOT.search(line)
         if b:
             boot += 1
-            if lost_after_target and int(b.group(1)) == POWER_ON:
-                power_on_after_cut = True
+            if lost_after_target and cut_boot is None and int(b.group(1)) == POWER_ON:
+                cut_boot = boot
+            continue
+        if REKEY.search(line):
+            rekeyed_since.add(boot)
             continue
         hold = parse_hold(line)
-        if not hold or hold["step"] != "committed":
+        if not hold:
+            continue
+        previous_hold = hold
+        if hold["step"] != "committed":
             continue
         key = (hold["path"], hold["owner"], hold["lane"], hold["kind"])
         value = hold["value"]
+        if (cut_boot is not None and boot >= cut_boot and target and
+                (hold["path"], hold["kind"]) == (target["path"], target["kind"])):
+            resumed = True
         if key in last:
             previous, previous_boot = last[key]
             grows = value > previous if hold["kind"] == "send_counter" else value >= previous
             if not grows:
                 name = "/".join(str(k) for k in key)
-                if hold["path"] in KEPT_PATHS or previous_boot == boot:
+                rekeyed = any(previous_boot <= k <= boot for k in rekeyed_since)
+                if hold["path"] in KEPT_PATHS or previous_boot == boot or not rekeyed:
                     what = "send counter reserved again" if hold["kind"] == "send_counter" else "receive floor lowered"
                     failures.append(f"{what}: {name} {previous} then {value} (n={hold['n']})")
                 else:
-                    notes.append(f"new series after restart: {name} {previous} then {value} (n={hold['n']})")
+                    notes.append(f"new series after a restart and rekey: {name} {previous} then {value} "
+                                 f"(n={hold['n']})")
         last[key] = (value, boot)
-    if not target_seen:
+    if not target:
         failures.append("the chosen cut point was never reached")
     elif not lost_after_target:
         failures.append("no power cut recorded after the cut point (port never lost)")
-    elif not power_on_after_cut:
+    elif cut_boot is None:
         failures.append("no power-on boot after the cut (reset_reason=1 missing)")
+    elif not resumed:
+        failures.append(f"no {target['path']} {target['kind']} write completed after the power came back "
+                        "(the lanes did not resume: send a text and log again)")
     return failures, notes
 
 

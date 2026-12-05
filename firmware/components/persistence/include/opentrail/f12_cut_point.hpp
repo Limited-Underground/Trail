@@ -39,7 +39,10 @@ struct CutPoint {
     CutPath path{CutPath::packet_lane};
     unsigned lane{0};  // the store's own lane index or store number
     std::size_t slot{0};
-    unsigned owner{0};  // packet_lane: the packet claim slot; otherwise 0
+    // Which lane set: packet_lane the packet claim slot; group_qr_pair
+    // group slot * 16 + peer slot; group_introduced the pair epoch;
+    // direct_chat scope slot * 1000 + generation.
+    unsigned owner{0};
     CutKind kind{CutKind::send_counter};
     CutStep step{CutStep::body};
     // Send counter: the highest counter the record reserves. Receive floor:

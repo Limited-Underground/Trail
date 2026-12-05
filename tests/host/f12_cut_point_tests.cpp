@@ -8,6 +8,10 @@
 //   counter issued before the cut);
 // - a receive floor never goes below a counter already accepted and released;
 // - "body" leaves the previous record in force, "committed" keeps the new one.
+// Scope: the QR group pair lanes, the only lanes whose keys are kept across a
+// restart (D-179). Packet lanes (paired-device link, direct chats) and
+// introduced pair lanes are bound to a key epoch that renews after every
+// restart, so a cut there is followed by new lanes; the bench checks that.
 #include <cstdio>
 #include <cstdlib>
 #include <map>

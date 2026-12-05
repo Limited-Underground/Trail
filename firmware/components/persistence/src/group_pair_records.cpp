@@ -521,7 +521,7 @@ StorageError GroupPairRecords::LaneStorage::sync_slot(StorageDomain domain, std:
     std::copy(working.bytes.begin(), working.bytes.end(), image.data() + slot * kPersistentSlotBytes);
     if (!owner_.save(lane_, image)) return StorageError::io_failure;
     working.dirty = false;
-    f12_cut_point(*this, domain, CutPath::group_introduced, static_cast<unsigned>(lane_), slot);
+    f12_cut_point(*this, domain, CutPath::group_introduced, static_cast<unsigned>(lane_), slot, owner_.epoch_);
     return StorageError::none;
 }
 
