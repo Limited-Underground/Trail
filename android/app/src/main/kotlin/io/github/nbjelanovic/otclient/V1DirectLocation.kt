@@ -112,7 +112,9 @@ internal fun V1DirectLocationSection(
     }
     DisposableEffect(chat.key.key, context, lifecycleOwner) {
         onDispose {
-            selection?.adapter?.close()
+            // Sharing is scoped to this open chat: leaving it withdraws consent (frees the board's slot);
+            // coming back needs a new tap.
+            selection?.adapter?.let { it.stopSharing(); it.close() }
             selection = null
         }
     }

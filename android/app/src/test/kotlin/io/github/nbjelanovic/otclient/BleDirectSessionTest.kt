@@ -174,6 +174,7 @@ class BleDirectSessionTest {
                     if (c.after == 0u) h.answer(text(2, 7uL, 1u, "hello A")) else h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)) }
                 is CompanionDirectCommand.PollDelivery -> { asked += CompanionDirectOperation.DELIVERY
                     h.answer(delivery(2, 7uL, c.messageId, CompanionDirectDelivery.DELIVERED)) }
+                is CompanionDirectCommand.PollLocation -> h.answer(plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY))
                 else -> h.answer(readResult((c as CompanionDirectCommand.Read).slot, CompanionDirectState.READY, 7uL))
             }
             while (h.session.waiting) { h.session.poll(); val c = h.last.second
@@ -285,7 +286,7 @@ class BleDirectSessionTest {
                 else -> h.answer(plain(CompanionDirectOperation.DELIVERY, CompanionDirectStatus.BUSY))
             }
         }
-        assertEquals(1, asked)
+        assertEquals(DIRECT_LOCATION_FAILURES_BEFORE_OFF, asked, "one lost reply is not enough to stop asking")
     }
 
     @Test

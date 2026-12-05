@@ -93,6 +93,8 @@ class V1DirectPeerLocation internal constructor(
     internal val longitudeE4: Int,
     private val ageSecondsAtRead: Long,
     private val readAtMillis: Long,
+    /** The traffic generation it was read under: new keys hide it at once. */
+    internal val generation: ULong = 0uL,
 ) {
     fun ageSeconds(nowMillis: Long): Long = ageSecondsAtRead + ((nowMillis - readAtMillis).coerceAtLeast(0L) / 1_000L)
     fun stale(nowMillis: Long) = ageSeconds(nowMillis) >= V1DirectChatRules.STALE_PIN_SECONDS
@@ -185,7 +187,9 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
         invite = model.invite,
         chats = model.conversations.map {
             V1DirectChatEntry(it, model.messages(it.binding).takeLast(V1DirectChatRules.HISTORY_LIMIT),
-                peerLocations[it.binding]?.takeIf { pin -> it.composerEnabled && !pin.gone(nowMillis()) },
+                peerLocations[it.binding]?.takeIf { pin ->
+                    it.composerEnabled && pin.generation == it.generation && !pin.gone(nowMillis())
+                },
                 it.binding in shareWhenReady)
         },
         shareChoice = shareChoice,
@@ -203,6 +207,8 @@ internal const val DIRECT_POLL_FAST_MILLIS = 1_000L
 internal const val DIRECT_POLL_MILLIS = 3_000L
 /** Every this many polls the conversations are read again (a new key, an end from the other side). */
 internal const val DIRECT_READ_EVERY_TICKS = 10
+/** Unanswered or refused location polls in a row before this link stops asking (an older board). */
+internal const val DIRECT_LOCATION_FAILURES_BEFORE_OFF = 3
 
 /**
  * Runs on the protected configuration owner and shares its one request at a time. A send is never
@@ -225,8 +231,9 @@ internal class BleDirectSession(
     private var ticks = 0
     private var receiveTurn = 0
     private var locationTurn = 0
-    /** False once this board did not answer a location poll (older software): stop asking on this link. */
-    private var locationSupported = true
+    /** Location polls in a row without an answer: an older board stays silent, so stop asking on this link. */
+    private var locationFailures = 0
+    private val locationSupported get() = locationFailures < DIRECT_LOCATION_FAILURES_BEFORE_OFF
     private var closed = false
 
     val busy get() = pending != null
@@ -249,7 +256,7 @@ internal class BleDirectSession(
         store.model.linkChanged()
         store.shareChoice = false
         store.available = null
-        locationSupported = true
+        locationFailures = 0
         queue.clear()
         readAll()
         readBlocked()
@@ -356,15 +363,16 @@ internal class BleDirectSession(
             result is CompanionDirectResult.BlockedPeer -> store.blocked[result.slot] = result.peer
             result is CompanionDirectResult.Location -> {
                 val chat = model.conversations.firstOrNull { it.slot == result.slot && it.generation == result.generation }
+                locationFailures = 0
                 if (chat != null) store.peerLocations[chat.binding] = V1DirectPeerLocation(result.latitudeE4,
-                    result.longitudeE4, result.ageSeconds.toLong(), store.nowMillis())
+                    result.longitudeE4, result.ageSeconds.toLong(), store.nowMillis(), result.generation)
             }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.PollLocation -> {
                 val chat = model.conversations.firstOrNull { it.slot == command.slot }
                 when (result.status) {
-                    CompanionDirectStatus.BUSY -> chat?.let { store.peerLocations.remove(it.binding) }
-                    CompanionDirectStatus.STALE -> queue.addLast(CompanionDirectCommand.Read(command.slot))
-                    else -> locationSupported = false
+                    CompanionDirectStatus.BUSY -> { locationFailures = 0; chat?.let { store.peerLocations.remove(it.binding) } }
+                    CompanionDirectStatus.STALE -> { locationFailures = 0; queue.addLast(CompanionDirectCommand.Read(command.slot)) }
+                    else -> locationFailures++
                 }
             }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.PollReceived -> {
@@ -448,7 +456,7 @@ internal class BleDirectSession(
         if (request.exchange != exchange || !isCurrent()) return
         pending = null
         // A board without location in chats stays silent: don't ask it again on this link.
-        if (request.command is CompanionDirectCommand.PollLocation) locationSupported = false
+        if (request.command is CompanionDirectCommand.PollLocation) locationFailures++
         finish(request)
     }
 

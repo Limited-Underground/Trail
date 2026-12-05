@@ -26,6 +26,9 @@ sealed interface V1DirectInvite {
     data class Ended(val outcome: V1DirectOutcome) : V1DirectInvite
 }
 
+/** Text message ids stay below the board's location id space (top bit set). */
+internal const val TEXT_ID_MAX = 0x7fff_ffffu
+
 enum class V1DirectOutcome { CONNECTED, DECLINED, BLOCKED, FULL, EXPIRED, STALE, REFUSED, UNAVAILABLE }
 
 data class V1DirectConversation(
@@ -122,7 +125,8 @@ class V1DirectConversations(private val nowMillis: () -> Long = System::currentT
         val id = nextMessageId
         val command = CompanionDirectCommand.Send(CompanionDirectText(conversation.slot, conversation.generation, id, text))
         if (CompanionDirectConfigurationCodec.encode(command) == null) return null
-        nextMessageId = if (id == UInt.MAX_VALUE) 1u else id + 1u
+        // The board keeps ids with the top bit set for location frames (requirement 7): text stays below.
+        nextMessageId = if (id >= TEXT_ID_MAX) 1u else id + 1u
         messages.getOrPut(binding) { mutableListOf() } += V1DirectMessage(id, true, text, null, nowMillis(), conversation.generation)
         drafts.remove(binding)
         lastSend = binding to id
@@ -219,6 +223,7 @@ class V1DirectConversations(private val nowMillis: () -> Long = System::currentT
         }
         is CompanionDirectResult.BlockedPeer -> null
         // Requirement 7: the location view reads its own polls (app work, not here yet).
+        // Requirement 7: positions are kept by the direct session, not the conversation model.
         is CompanionDirectResult.Location -> null
     }
 
