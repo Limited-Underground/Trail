@@ -318,6 +318,10 @@ The Wio port is recorded in [Firmwright records](firmwright/README.md) (#370). E
 
 Claude Code sessions in this repository now capture and enforce the Wio records (Firmwright phase 2, #370): flash and bootloader commands are refused without the owner's recorded go-ahead for the session, every build and flash is logged outside Git, and a session that touched the Wio cannot end without a new journal entry ([Capture and enforcement](firmwright/README.md#capture-and-enforcement), [progress entry](PROGRESS_LOG.md#ot-0373-firmwright-phase-2-claude-code-hooks-that-capture-and-enforce-the-records)).
 
+## Heltec V4.3 radio-off build target
+
+The Heltec V4.3 (PCB print HTIT-WB32LAF V4.3) has a KCT8103L front end with different control pins from the V4.2 boards, so it gets its own build-only target, `firmware/targets/heltec_v43_radio_off` (D-142, I-085, #385): the shared component sources of the Heltec V4 default build plus a V4.3 board layer that holds the front end unpowered and the SX1262 in reset from the second-stage bootloader on. No Bluetooth, Wi-Fi or radio. Display and USB serial work; upload is refused. Records: [Firmwright V4.3 journal](firmwright/devices/heltec-v4.3/JOURNAL.md). Next: the owner-present stage-1 session on board C (identify, save flash, one write of this image, check that the radio stays off).
+
 ## MeshTrail Console pre-device work
 
 The Windows simulator's Console link now carries the phone app's group member messages and direct conversation records (companion profile 5), checked against shared fixtures the firmware codec also checks, and the conversation screens show delivery from the Tracker's answers. The link's receive budget no longer drops ordinary chat traffic. No board or panel was used; the link design, its trust policy and the exact boards still need the owner. See the [Console entry](PROGRESS_LOG.md#ot-0262a-meshtrail-console-messages-over-the-local-link). Part of #345.

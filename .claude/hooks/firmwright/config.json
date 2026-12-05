@@ -17,6 +17,16 @@
       "transcripts_dir": "D:/LimitedUnderground/Backup/TRL-WIO/transcripts"
     },
     {
+      "id": "heltec-v4.3",
+      "hints": ["heltec[_-]?v4[.]?3"],
+      "paths": [
+        "firmware/targets/heltec_v43_*",
+        "docs/firmwright/devices/heltec-v4.3"
+      ],
+      "journal": "docs/firmwright/devices/heltec-v4.3/JOURNAL.md",
+      "transcripts_dir": "D:/LimitedUnderground/Backup/TRL-FW/heltec-v4.3/transcripts"
+    },
+    {
       "id": "heltec-v4",
       "hints": ["heltec"],
       "paths": ["firmware/targets/heltec_v4_*"]

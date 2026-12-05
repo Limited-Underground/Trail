@@ -4,6 +4,30 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-04
 
+### OT-0385 Heltec V4.3 radio-off build target (I-085, D-142)
+
+Part of #385. The owner's second Heltec V4.3 board becomes board C for three-board group
+tests. Its LoRa front end is a KCT8103L with different control pins from the V4.2 boards
+(CTX on GPIO5, CPS on SX1262 DIO2, GPIO46 unused; CSD pulled up to the front-end rail instead
+of down), so the V4.2 image must not run on it.
+
+- New build-only target `firmware/targets/heltec_v43_radio_off`: the 41 shared component
+  sources of the Heltec V4 default build plus a V4.3 board layer read from Heltec's
+  exact-print V4.3 schematic. A second-stage bootloader hook and then `app_main` drive
+  PA_CTX (GPIO5), PA_CSD (GPIO2), VFEM_Ctrl (GPIO7) and LoRa_RST (GPIO12) low, latch before
+  output; the self-check and every heartbeat read the hold back. No Bluetooth, Wi-Fi or radio
+  driver. OLED and USB serial show a boot line, a self-check and a heartbeat. Every flash and
+  erase target is refused.
+- First device port recorded with Firmwright from the first line: journal, pre-mortem and pin
+  map in `docs/firmwright/devices/heltec-v4.3/`; the device is registered in the hook config
+  ahead of `heltec-v4`.
+- Host tests `heltec_v43_board_tests.cpp` and `heltec_v43_radio_off_target_tests.py`. Review
+  fixes (W-003): the hold first releases any RTC pad hold left by earlier firmware (Meshtastic
+  holds GPIO2, 5, 7 and 12 before sleep); CTX described as receive LNA/bypass (KCT8103L table,
+  not verified); bench plan enters download mode on first power-up and writes the OTA data.
+  Two offline builds of `8484fa51` (ESP-IDF 6.0.2): app 182,688 B, 0 warnings, identical;
+  hashes in the journal. No hardware; the stage-1 bench plan for board C is in the journal W-003.
+
 ### OT-0383 Introduced pairs between group members (I-159)
 
 Part of #99 (V1 requirement 4; F8, A5; Portfolio I-159; D-057 to D-060, D-072 to D-074).
