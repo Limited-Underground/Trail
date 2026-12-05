@@ -436,3 +436,81 @@ failed or unequal backup, `radio hold` showing FAULT, Vfem not near 0 V with
 the image running, a boot loop.
 
 ### Later findings
+
+- 2026-12-05 corrected-by: W-004 (KCT8103L mode table source and receive-LNA row)
+
+## W-004: KCT8103L mode table from Heltec, Meshtastic citations removed
+
+- date: 2026-12-05
+- stage: 3 (build records)
+- author: Claude (coordinator session), owner's request to add the MeshTrail orientation skill
+- hardware: none (records and comments only)
+- go-ahead: none needed (no hardware, D-234)
+- commits: none (this entry's own commit)
+- pr: #388
+- issue: #385
+- refs: I-085, R-15
+- corrects: W-003
+
+### Goal
+
+Remove Meshtastic source as the evidence for V4.3 hardware facts, as the
+clean-room rule in AGENTS.md (item 15) requires, and cite the board maker
+instead.
+
+### Done
+
+1. W-003 took the KCT8103L mode table from Meshtastic
+   `variants/esp32s3/heltec_v4/variant.h`. It now comes from Heltec's "LNA
+   Guide" (https://wiki.heltec.org/news/lna/lna, dated 2026-07-30, read
+   2026-12-05), which lists the FEM control pins for the WiFi LoRa 32 V4.3
+   (VFEM_Ctrl GPIO7, PA_CSD GPIO2, PA_CTX GPIO5, PA_CPS on SX1262 DIO2) and
+   the mode table. PINMAP.md and the comment in `heltec_v43_board.h` now cite
+   it.
+2. One row differs from W-003: Heltec gives receive with the LNA as CSD=1,
+   CTX=0 with CPS either level (W-003 had CPS=0). The other rows agree. The
+   radio-off hold drives everything low, which is shutdown in both tables,
+   so the image is unaffected.
+3. The reason for releasing RTC pad holds (R-15, `heltec_v43_board.h`, the
+   host test comment) no longer cites Meshtastic code; it rests on ESP-IDF's
+   pad hold surviving a software reset. The behaviour is unchanged.
+4. The KCT8103L datasheet itself is still not public: Kangxi's product
+   portfolio marks it for NDA customers only.
+
+### Commands
+
+    python -B tools/check_repository_docs.py --base-ref origin/main
+    python -B tests/host/repository_docs_tests.py
+    python -B tests/host/heltec_v43_radio_off_target_tests.py
+    python -B tools/firmwright/fwr.py check
+
+### Results
+
+All on commit 52b85ddb's tree, 2026-12-05:
+
+- `check_repository_docs.py --base-ref origin/main`: "Repository documentation checks passed."
+- `repository_docs_tests.py`: OK.
+- `heltec_v43_radio_off_target_tests.py`: PASS.
+- `fwr.py check --base origin/main`: 134 records, 0 problems.
+
+No code changed (comments only in `heltec_v43_board.h` and the host test), so
+no target rebuild was needed.
+
+### Dead ends
+
+Searched for the KCT8103L datasheet from Kangxi and distributors; only
+gated downloads were found.
+
+### Decisions
+
+None.
+
+### Back-references
+
+- risk: R-15
+
+### Next
+
+Bench stage 1 on board C still waits for the owner (W-003 bench plan).
+
+### Later findings
