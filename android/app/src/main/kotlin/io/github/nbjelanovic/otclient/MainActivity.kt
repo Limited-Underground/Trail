@@ -313,6 +313,7 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
             onSubmitText = controller::submitText,
             onBoardGroupAction = controller::submitBoardGroupAction,
             onSubmitGroupText = controller::submitGroupText,
+            onDirectAction = controller::submitDirectAction,
             boardGroupLocationAuthority = controller::groupLocationAuthority,
             onRefreshGroupConfirmation = controller::refreshGroupConfirmation,
             onConfirmGroupConfirmation = controller::confirmGroupConfirmation,
@@ -875,7 +876,8 @@ private fun BluetoothReadyPanel(
     val device = connectedDevicePresentation(session.configuration)
     StatusCard(device.title, device.detail)
     DeviceStatusSummary(session)
-    if (session.boardPairing != null) {
+    // Task 6 (D-221 Q-6, D-232): Pair two boards stays in Debug builds only; testers start chats with a code.
+    if (session.boardPairing != null && BuildConfig.BUILD_TYPE == "debug") {
         androidx.compose.runtime.key(session.companion.endpointToken, session.sessionNonce, session.configuration.editorSessionId) {
             val pairingCodes = rememberBoardPairingCodeRetention()
             val scope = BoardPairingCodeScope(session.companion.endpointToken, session.sessionNonce)

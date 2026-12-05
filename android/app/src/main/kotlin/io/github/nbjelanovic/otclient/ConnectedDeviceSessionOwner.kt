@@ -94,6 +94,8 @@ class ConnectedDeviceSessionOwner(
         !closed && controller.submitBoardGroupAction(action)
     override fun submitGroupText(groupId: ULong, text: String): Boolean =
         !closed && controller.submitGroupText(groupId, text)
+    override fun submitDirectAction(action: V1DirectAction): Boolean =
+        !closed && controller.submitDirectAction(action)
     override fun groupLocationAuthority(group: V1BoardGroupSummary): V1GroupLocationAuthority? =
         if (closed) null else controller.groupLocationAuthority(group)
     override fun readPublicProfile(): Boolean = !closed && controller.readPublicProfile()

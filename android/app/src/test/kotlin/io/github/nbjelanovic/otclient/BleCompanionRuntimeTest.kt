@@ -1,5 +1,7 @@
 package io.github.nbjelanovic.otclient
 
+import io.github.nbjelanovic.otprotocol.CompanionDirectOperation
+
 import io.github.nbjelanovic.otprotocol.*
 
 import androidx.lifecycle.Lifecycle
@@ -3437,6 +3439,47 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun directChatReadsTheBoardsChatsThenStartsWithACodeAndAsksForTheReview() {
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, directChat = { _, _ -> })
+        f.name()
+        f.clock()
+        val owner = assertNotNull(f.owner)
+        // Task 6: right after connecting, the board's 8 chats and 16 blocked devices are read (OTDC on 0x0c).
+        repeat(8) { slot ->
+            assertEquals(0x0c, f.last().kind)
+            assertEquals(CompanionDirectOperation.READ.wire.toByte(), f.last().payload[5])
+            f.respond(0x90, BleDirectSessionTest.readEmpty(slot))
+        }
+        repeat(16) { slot ->
+            assertEquals(CompanionDirectOperation.READ_BLOCKED.wire.toByte(), f.last().payload[5])
+            f.respond(0x90, BleDirectSessionTest.blocked(slot, null))
+        }
+        assertEquals(true, owner.state.directChat.available)
+        val writes = f.gatt.commands.size
+        f.scheduler.advanceBy(DIRECT_POLL_MILLIS * 3)
+        assertEquals(writes, f.gatt.commands.size, "no chats and no invitation: nothing to ask")
+        assertTrue(owner.submitDirectAction(V1DirectAction.StartChat))
+        assertEquals(CompanionDirectOperation.BEGIN.wire.toByte(), f.last().payload[5])
+        f.respond(0x90, byteArrayOf(0x4f, 0x54, 0x44, 0x43, 1, 1, 0, 0))
+        assertIs<V1DirectInvite.Waiting>(owner.state.directChat.invite)
+        f.scheduler.advanceBy(DIRECT_POLL_FAST_MILLIS)
+        assertEquals(CompanionDirectOperation.REVIEW.wire.toByte(), f.last().payload[5])
+        owner.close()
+    }
+
+    @Test
+    fun directChatStaysOffUntilTheServiceTurnsItOn() {
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true)
+        f.name()
+        f.clock()
+        val owner = assertNotNull(f.owner)
+        assertTrue(f.gatt.commands.none { f.codec.decodeFrame(it, 5)?.kind == 0x0c })
+        assertFalse(owner.submitDirectAction(V1DirectAction.StartChat))
+        assertEquals(false, owner.state.directChat.available)
+        owner.close()
+    }
+
+    @Test
     fun groupChatStaysOffUntilTheServiceTurnsItOn() {
         val f = ConfigurationFixture(profile = 5, withSessionOwner = true)
         f.name()
@@ -3482,7 +3525,8 @@ class BleCompanionRuntimeTest {
         private val benchTextRecord: ByteArray? = null, parameterSupport: Boolean = false,
         onParameters: (io.github.nbjelanovic.otprotocol.CompanionDeviceParameters) -> Unit = {},
         onReceived: (V1ReceivedTextEntry) -> Unit = {},
-        groupChat: ((V1GroupChatMessage) -> Unit)? = null) {
+        groupChat: ((V1GroupChatMessage) -> Unit)? = null,
+        directChat: ((V1DirectChatEntry, V1DirectMessage) -> Unit)? = null) {
         val facade=TestBluetoothFacade(returningOwnerScanSupported=true,enforceOperationGate=true)
         val scheduler=TestRuntimeScheduler()
         var now=100L
@@ -3501,7 +3545,8 @@ class BleCompanionRuntimeTest {
                 if(!packetAdmission) null else proofTransform(BlePacketAuthority(query.lease,query.callbackGeneration,
                     query.nonce,query.peer,21u,22u,99u,100000L))
             }, benchTextRecord=benchTextRecord).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) }
-                groupChat?.let { runtime.attachGroupChat(it) } }
+                groupChat?.let { runtime.attachGroupChat(it) }
+                directChat?.let { runtime.attachDirectChat(it) } }
         val controller=if(withController || withSessionOwner) TrailAppController(CompanionAppController(FakeCompanionTransport()),runtime,
             NearbyDevicesPermissionReader { NearbyDevicesPermissionState.GRANTED },RuntimeDeviceAuthorizationClaimClient(runtime),scheduler,
             groupConfirmationAdapter=RuntimeV1GroupConfirmationAdapter(runtime),groupConfirmationClock={now}) else null

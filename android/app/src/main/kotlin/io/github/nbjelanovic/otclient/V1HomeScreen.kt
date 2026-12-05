@@ -32,6 +32,7 @@ internal fun V1HomeScreen(
     onSubmitText: (V1QuickStatusRecipient, String) -> Boolean = { _, _ -> false },
     onBoardGroupAction: (V1BoardGroupAction) -> Boolean = { false },
     onSubmitGroupText: (ULong, String) -> Boolean = { _, _ -> false },
+    onDirectAction: (V1DirectAction) -> Boolean = { false },
     boardGroupLocationAuthority: ((V1BoardGroupSummary) -> V1GroupLocationAuthority?)? = null,
     deviceContent: @Composable (onSetupComplete: (V1OnboardingScope) -> Unit, onSetUpLater: () -> Unit) -> Unit,
 ) {
@@ -77,8 +78,11 @@ internal fun V1HomeScreen(
     // Task 5: group texts count for the unread dot and the Need assistance banner too.
     val groupChat = bluetooth?.groupChat ?: V1GroupChatState()
     val groupSeen by V1GroupChatReadMarks.seen.collectAsState()
+    val directChat = bluetooth?.directChat ?: V1DirectChatState()
+    val directSeen by V1DirectChatReadMarks.seen.collectAsState()
     val unreadMessages = V1ConversationRules.unread(history, seenThrough).isNotEmpty() ||
-        V1GroupChatUnread.unread(groupChat.messages, groupSeen).isNotEmpty()
+        V1GroupChatUnread.unread(groupChat.messages, groupSeen).isNotEmpty() ||
+        directChat.chats.any { V1DirectChatReadMarks.unread(it, directSeen).isNotEmpty() }
     val assistance = V1ConversationRules.pendingAssistance(history, seenThrough)
     val groupAssistance = V1GroupChatUnread.pendingAssistance(groupChat.messages, groupSeen)
     var openConversationRequest by rememberSaveable { mutableIntStateOf(0) }
@@ -112,7 +116,8 @@ internal fun V1HomeScreen(
                 textMessages = bluetooth?.textMessages ?: V1TextState(), onSubmitText = onSubmitText,
                 seenThrough = seenThrough, onSeen = markSeen, openRequest = openConversationRequest,
                 openTarget = openConversationTarget, groupChat = groupChat,
-                groups = bluetooth?.groupRoster ?: V1BoardGroupState(), onSubmitGroupText = onSubmitGroupText)
+                groups = bluetooth?.groupRoster ?: V1BoardGroupState(), onSubmitGroupText = onSubmitGroupText,
+                directChat = directChat, onDirectAction = onDirectAction, connected = connected)
         } },
         group = { retainedPages.SaveableStateProvider("group") {
             V1BoardGroupPanel(

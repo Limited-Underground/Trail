@@ -1,0 +1,447 @@
+package io.github.nbjelanovic.otclient
+
+import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
+import io.github.nbjelanovic.otprotocol.CompanionDirectCommand
+import io.github.nbjelanovic.otprotocol.CompanionDirectConfigurationCodec
+import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
+import io.github.nbjelanovic.otprotocol.CompanionDirectOperation
+import io.github.nbjelanovic.otprotocol.CompanionDirectResult
+import io.github.nbjelanovic.otprotocol.CompanionDirectRole
+import io.github.nbjelanovic.otprotocol.CompanionDirectState
+import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
+import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
+import java.security.SecureRandom
+
+/**
+ * App task 6 (A6, F9): chats outside a group. A chat starts with an in-person code (D-230): one phone
+ * shows it (Start a chat), the other types it (Enter code); both devices then show each other's ID and
+ * each person holds the device button. The board owns consent, keys and delivery (OTDC on profile 5);
+ * the phone asks, because the board has no push.
+ */
+internal object V1DirectChatRules {
+    /** Codes are six digits so they read out and type easily (the board takes 1..999999). */
+    const val CODE_DIGITS = 6
+    const val CODE_MIN = 100_000
+    const val CODE_MAX = 999_999
+    const val HISTORY_LIMIT = 200
+
+    fun parseCode(value: String): Int? {
+        val digits = value.filter { !it.isWhitespace() }
+        if (digits.length != CODE_DIGITS || !digits.all { it in '0'..'9' }) return null
+        return digits.toInt().takeIf { it in CODE_MIN..CODE_MAX }
+    }
+
+    /** "123 456": easier to read out. */
+    fun showCode(code: Int) = code.toString().padStart(CODE_DIGITS, '0').chunked(3).joinToString(" ")
+
+    fun refusal(text: String): String? = when {
+        text.isBlank() -> "Enter a message before sending."
+        text.any { it.isISOControl() && it != '\n' } -> "This message contains text MeshTrail can't read."
+        text.encodeToByteArray().size > CompanionDirectConfigurationCodec.MAX_TEXT_BYTES -> "Shorten your message before sending."
+        else -> null
+    }
+
+    fun counter(text: String) = "${text.encodeToByteArray().size}/${CompanionDirectConfigurationCodec.MAX_TEXT_BYTES}"
+
+    /** The other device's short code, the same the chat is named by. */
+    fun name(binding: CompanionDirectBinding) = "Chat with ${binding.peerCheckCode()}"
+
+    fun tag(peer: ByteArray) = peer.copyOfRange(0, 6).joinToString("") { "%02x".format(it) }
+
+    fun stateText(state: CompanionDirectState): String = when (state) {
+        CompanionDirectState.READY -> "Connected"
+        CompanionDirectState.ACCEPTED -> "Setting up a secure connection. This can take up to 2 minutes."
+        CompanionDirectState.WAITING_FOR_PEER -> "Waiting for the other device."
+        CompanionDirectState.ENDING -> "Ending this chat."
+        CompanionDirectState.EMPTY -> "Ended"
+    }
+
+    fun deliveryText(message: V1DirectMessage): String = when (message.delivery) {
+        null -> "Sending"
+        CompanionDirectDelivery.QUEUED -> "Sent to your device"
+        CompanionDirectDelivery.DELIVERED -> "Delivered"
+        CompanionDirectDelivery.FAILED -> "Not delivered"
+        CompanionDirectDelivery.UNCONFIRMED -> "Delivery not confirmed"
+    }
+
+    fun outcomeText(outcome: V1DirectOutcome): String = when (outcome) {
+        V1DirectOutcome.CONNECTED -> "Chat started. It opens for typing once both devices have a secure connection."
+        V1DirectOutcome.DECLINED -> "No chat was started."
+        V1DirectOutcome.BLOCKED -> "No chat was started. That device is blocked."
+        V1DirectOutcome.FULL -> "Your device already has 8 chats. End one before starting another."
+        V1DirectOutcome.EXPIRED -> "The code ran out of time. Start again with a new code."
+        V1DirectOutcome.STALE -> "The other device changed. Start again with a new code."
+        V1DirectOutcome.REFUSED ->
+            "Your device couldn't start a chat. A device paired with another device by \"Pair two boards\" can't start chats."
+        V1DirectOutcome.UNAVAILABLE -> "Your device isn't ready for chats. Check it is connected and try again."
+    }
+
+    internal val assistanceLabel = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
+}
+
+/** One chat outside a group, for the screens. */
+class V1DirectChatEntry internal constructor(
+    val conversation: V1DirectConversation,
+    val messages: List<V1DirectMessage>,
+) {
+    val binding: CompanionDirectBinding get() = conversation.binding
+    val name: String get() = V1DirectChatRules.name(conversation.binding)
+    internal val key get() = V1ConversationKey.Direct(V1DirectChatRules.tag(conversation.binding.peer))
+    override fun toString() = "V1DirectChatEntry(slot=${conversation.slot}, state=${conversation.state}, count=${messages.size})"
+}
+
+/** A device this board refuses chats from; [peer] is what Unblock sends back. */
+class V1DirectBlockedPeer internal constructor(val slot: Int, peer: ByteArray) {
+    private val key = peer.copyOf()
+    val peer: ByteArray get() = key.copyOf()
+    val code: String get() = CompanionDirectBinding(key, ByteArray(32) { 1 }).peerCheckCode()
+    override fun toString() = "V1DirectBlockedPeer(slot=$slot, redacted)"
+}
+
+data class V1DirectChatState(
+    /** Null until the device answered once; false when its software has no chats outside a group. */
+    val available: Boolean? = null,
+    val invite: V1DirectInvite = V1DirectInvite.None,
+    val chats: List<V1DirectChatEntry> = emptyList(),
+    val blocked: List<V1DirectBlockedPeer> = emptyList(),
+    /** A request the person made is on its way to the device. */
+    val busy: Boolean = false,
+    val notice: String? = null,
+) {
+    fun chat(key: String): V1DirectChatEntry? = chats.firstOrNull { it.key.key == key }
+    override fun toString() = "V1DirectChatState(available=$available, chats=${chats.size}, blocked=${blocked.size}, busy=$busy)"
+}
+
+sealed interface V1DirectAction {
+    /** Show a new code on this phone for the other person to type. */
+    data object StartChat : V1DirectAction
+    data class EnterCode(val code: Int) : V1DirectAction {
+        override fun toString() = "EnterCode(redacted)"
+    }
+    data object Accept : V1DirectAction
+    /** Cancel while waiting, or say no after the devices found each other. */
+    data object Decline : V1DirectAction
+    /** Refuse the device just found, now and later. */
+    data object BlockInvite : V1DirectAction
+    data object DismissOutcome : V1DirectAction
+    data class Send(val binding: CompanionDirectBinding, val text: String) : V1DirectAction {
+        override fun toString() = "Send(redacted)"
+    }
+    data class End(val binding: CompanionDirectBinding) : V1DirectAction
+    data class Block(val binding: CompanionDirectBinding) : V1DirectAction
+    data class Unblock(val peer: V1DirectBlockedPeer) : V1DirectAction
+    data object Refresh : V1DirectAction
+}
+
+/** Process memory, like the group chat: chats survive reconnects and a new service owner, not an app restart. */
+class V1DirectChatStore internal constructor(nowMillis: () -> Long = System::currentTimeMillis) {
+    internal val model = V1DirectConversations(nowMillis)
+    var available: Boolean? = null
+        internal set
+    internal val blocked = arrayOfNulls<ByteArray>(CompanionDirectConfigurationCodec.BLOCKED)
+    internal var notice: String? = null
+
+    fun state(busy: Boolean = false) = V1DirectChatState(
+        available = available,
+        invite = model.invite,
+        chats = model.conversations.map { V1DirectChatEntry(it, model.messages(it.binding).takeLast(V1DirectChatRules.HISTORY_LIMIT)) },
+        blocked = blocked.withIndex().mapNotNull { (slot, peer) -> peer?.let { V1DirectBlockedPeer(slot, it) } },
+        busy = busy,
+        notice = notice,
+    )
+
+    companion object {
+        val process: V1DirectChatStore by lazy { V1DirectChatStore() }
+    }
+}
+
+internal const val DIRECT_POLL_FAST_MILLIS = 1_000L
+internal const val DIRECT_POLL_MILLIS = 3_000L
+/** Every this many polls the conversations are read again (a new key, an end from the other side). */
+internal const val DIRECT_READ_EVERY_TICKS = 10
+
+/**
+ * Runs on the protected configuration owner and shares its one request at a time. A send is never
+ * repeated: an unanswered send stays "Delivery not confirmed".
+ */
+internal class BleDirectSession(
+    private val store: V1DirectChatStore,
+    private val isCurrent: () -> Boolean,
+    private val allocate: () -> UInt?,
+    private val send: (UInt, ByteArray) -> Boolean,
+    private val changed: () -> Unit,
+    private val onReceived: (V1DirectChatEntry, V1DirectMessage) -> Unit = { _, _ -> },
+    private val newCode: () -> Int = { SecureRandom().nextInt(V1DirectChatRules.CODE_MAX - V1DirectChatRules.CODE_MIN + 1) + V1DirectChatRules.CODE_MIN },
+) {
+    private class Pending(val exchange: UInt, val command: CompanionDirectCommand, val user: Boolean)
+    private var pending: Pending? = null
+    /** A request the person made while the shared lane was busy; it goes out before any poll. */
+    private var userNext: CompanionDirectCommand? = null
+    private val queue = ArrayDeque<CompanionDirectCommand>()
+    private var ticks = 0
+    private var receiveTurn = 0
+    private var closed = false
+
+    val busy get() = pending != null
+    val pendingExchange get() = pending?.exchange
+    /** Follow-up questions are waiting; the runtime asks again at once. */
+    val waiting get() = !closed && store.available != false && (userNext != null || queue.isNotEmpty())
+
+    fun state() = store.state(busy = pending?.user == true || userNext != null)
+
+    /** How soon to ask the board again, or null when there is nothing to ask about. */
+    fun pollDelayMillis(): Long? {
+        if (closed || store.available == false) return null
+        val invite = store.model.invite
+        if (invite is V1DirectInvite.Waiting || invite is V1DirectInvite.Finishing) return DIRECT_POLL_FAST_MILLIS
+        return if (store.model.conversations.isNotEmpty()) DIRECT_POLL_MILLIS else null
+    }
+
+    /** A new protected connection: read the board's chats and blocked devices. */
+    fun connected() {
+        store.model.linkChanged()
+        store.available = null
+        queue.clear()
+        readAll()
+        readBlocked()
+    }
+
+    /**
+     * [laneFree] false: another request holds the shared lane; this one waits and goes out first
+     * when it is free. Only one such request waits at a time.
+     */
+    fun submit(action: V1DirectAction, laneFree: Boolean = true): Boolean {
+        if (closed || !isCurrent()) return false
+        if (userNext != null || (pending?.user == true)) {
+            store.notice = "Your device is still answering. Try again in a moment."
+            changed()
+            return false
+        }
+        val model = store.model
+        store.notice = null
+        val command: CompanionDirectCommand? = when (action) {
+            V1DirectAction.StartChat -> if (store.available != true) null else model.start(CompanionDirectRole.START, newCode())
+            is V1DirectAction.EnterCode -> if (store.available != true) null else model.start(CompanionDirectRole.JOIN, action.code)
+            V1DirectAction.Accept -> model.accept()
+            V1DirectAction.Decline -> model.decline()
+            V1DirectAction.BlockInvite -> (model.invite as? V1DirectInvite.Review)?.let { model.block(it.binding) }
+            V1DirectAction.DismissOutcome -> { model.clearOutcome(); changed(); return true }
+            is V1DirectAction.Send -> {
+                val refusal = V1DirectChatRules.refusal(action.text)
+                if (refusal != null) { store.notice = refusal; changed(); return false }
+                model.send(action.binding, action.text)
+            }
+            is V1DirectAction.End -> model.end(action.binding)
+            is V1DirectAction.Block -> model.conversation(action.binding)?.let { model.block(action.binding) }
+            is V1DirectAction.Unblock -> CompanionDirectCommand.Unblock(action.peer.peer)
+            V1DirectAction.Refresh -> { readAll(); readBlocked(); changed(); return true }
+        }
+        if (command == null) { changed(); return false }
+        if (busy || !laneFree) {
+            userNext = command
+            changed()
+            return true
+        }
+        return request(command, user = true)
+    }
+
+    /** One automatic question: queued reads first, then the invitation, then the chats' texts and delivery. */
+    fun poll(): Boolean {
+        if (closed || busy || !isCurrent() || store.available == false) return false
+        userNext?.let { userNext = null; return request(it, user = true) }
+        queue.removeFirstOrNull()?.let { return request(it, user = false) }
+        val model = store.model
+        model.pollReview()?.let { return request(it, user = false) }
+        model.pollFinish()?.let { return request(it, user = false) }
+        val chats = model.conversations
+        if (chats.isEmpty()) return false
+        ticks++
+        if (ticks % DIRECT_READ_EVERY_TICKS == 0) readAll()
+        else if (ticks % 2 == 0) chats.filter { !it.composerEnabled }.forEach { queue.addLast(CompanionDirectCommand.Read(it.slot)) }
+        queue.removeFirstOrNull()?.let { return request(it, user = false) }
+        val ready = chats.filter { it.composerEnabled }
+        if (ready.isEmpty()) return false
+        // Delivery and new texts take turns, so a text waiting for its answer never holds up new ones.
+        val delivery = ready.firstNotNullOfOrNull { model.pollDelivery(it.binding) }
+        val received = model.pollReceived(ready[receiveTurn++ % ready.size].binding)
+        val next = if (ticks % 2 == 1) delivery ?: received else received ?: delivery
+        return next?.let { request(it, user = false) } ?: false
+    }
+
+    /** True when the reply belonged to this session. */
+    fun receive(exchange: UInt, payload: ByteArray): Boolean {
+        val request = pending ?: return false
+        if (request.exchange != exchange || !isCurrent()) return false
+        pending = null
+        val result = CompanionDirectConfigurationCodec.decodeResult(payload)
+        if (result == null || operation(result) != operation(request.command)) {
+            finish(request)
+            return true
+        }
+        val model = store.model
+        if (result is CompanionDirectResult.Plain && result.status == CompanionDirectStatus.UNAVAILABLE &&
+            (request.command is CompanionDirectCommand.Read || request.command is CompanionDirectCommand.ReadBlocked)
+        ) {
+            // The device's software has no chats outside a group (not a Link Test build): stop asking.
+            store.available = false
+            queue.clear()
+            changed()
+            return true
+        }
+        store.available = true
+        val command = request.command
+        when {
+            result is CompanionDirectResult.BlockedPeer -> store.blocked[result.slot] = result.peer
+            result is CompanionDirectResult.Plain && command is CompanionDirectCommand.PollReceived -> {
+                if (result.status == CompanionDirectStatus.STALE) queue.addLast(CompanionDirectCommand.Read(command.slot))
+            }
+            result is CompanionDirectResult.Plain && command is CompanionDirectCommand.PollDelivery -> {
+                val chat = model.conversations.firstOrNull { it.slot == command.slot }
+                when (result.status) {
+                    CompanionDirectStatus.BUSY -> Unit
+                    CompanionDirectStatus.STALE -> queue.addLast(CompanionDirectCommand.Read(command.slot))
+                    else -> chat?.let { model.deliveryUnknown(it.binding, command.messageId) }
+                }
+            }
+            result is CompanionDirectResult.Received -> {
+                val before = model.conversations.firstOrNull { it.slot == result.text.slot }
+                    ?.let { model.messages(it.binding).size } ?: 0
+                model.onResult(result)
+                val chat = model.conversations.firstOrNull { it.slot == result.text.slot }
+                if (chat != null) {
+                    val messages = model.messages(chat.binding)
+                    if (messages.size > before) {
+                        onReceived(V1DirectChatEntry(chat, messages), messages.last())
+                        // More may be waiting: ask again for this chat at once.
+                        model.pollReceived(chat.binding)?.let { queue.addFirst(it) }
+                    }
+                }
+            }
+            else -> {
+                val follow = model.onResult(result)
+                if (follow != null) queue.addFirst(follow)
+                if (result is CompanionDirectResult.Plain) afterPlain(command, result.status)
+            }
+        }
+        changed()
+        return true
+    }
+
+    private fun afterPlain(command: CompanionDirectCommand, status: CompanionDirectStatus) {
+        val ok = status == CompanionDirectStatus.OK
+        when (command) {
+            is CompanionDirectCommand.Finish -> if (ok) readAll()
+            is CompanionDirectCommand.End -> if (ok) readAll()
+            is CompanionDirectCommand.Block -> {
+                if (ok) {
+                    if ((store.model.invite as? V1DirectInvite.Review)?.binding == command.binding) store.model.blockedInvite()
+                    readAll()
+                    readBlocked()
+                } else store.notice = "Your device didn't block it. Try again."
+            }
+            is CompanionDirectCommand.Unblock -> if (ok) readBlocked() else store.notice = "Your device didn't unblock it. Try again."
+            is CompanionDirectCommand.Send -> if (!ok) store.notice = when (status) {
+                CompanionDirectStatus.BUSY -> "Your device is still sending. Try again in a moment."
+                CompanionDirectStatus.STALE -> "The secure connection was renewed. Send it again."
+                else -> "Not sent: your device refused this message."
+            }.also { if (status == CompanionDirectStatus.STALE) readAll() }
+            else -> Unit
+        }
+    }
+
+    fun lost(exchange: UInt) {
+        val request = pending ?: return
+        if (request.exchange != exchange || !isCurrent()) return
+        pending = null
+        finish(request)
+    }
+
+    fun close() {
+        closed = true
+        val waitingSend = userNext
+        pending?.let { abandon(it.command) }
+        userNext?.let { abandon(it) }
+        pending = null
+        userNext = null
+        queue.clear()
+        store.model.linkChanged()
+        if (waitingSend != null) changed()
+    }
+
+    /** A request that will get no answer: never sent again by itself, and the invitation ends. */
+    private fun abandon(command: CompanionDirectCommand) {
+        when (command) {
+            is CompanionDirectCommand.Send -> store.model.conversations.firstOrNull { it.slot == command.text.slot }
+                ?.let { store.model.deliveryUnknown(it.binding, command.text.messageId) }
+            is CompanionDirectCommand.Begin -> store.model.inviteNotSent()
+            else -> Unit
+        }
+    }
+
+    private fun finish(request: Pending) {
+        val command = request.command
+        if (command is CompanionDirectCommand.Begin) store.model.inviteNotSent()
+        if (command is CompanionDirectCommand.Send) {
+            // It may have reached the device: never send it again by itself.
+            abandon(command)
+            store.notice = "Your device didn't confirm this message. Check the chat before sending it again."
+        } else if (request.user) {
+            store.notice = "Your device didn't answer. Try again."
+        }
+        changed()
+    }
+
+    private fun readAll() {
+        queue.removeAll { it is CompanionDirectCommand.Read }
+        repeat(CompanionDirectConfigurationCodec.CONVERSATIONS) { queue.addLast(CompanionDirectCommand.Read(it)) }
+    }
+
+    private fun readBlocked() {
+        queue.removeAll { it is CompanionDirectCommand.ReadBlocked }
+        repeat(CompanionDirectConfigurationCodec.BLOCKED) { queue.addLast(CompanionDirectCommand.ReadBlocked(it)) }
+    }
+
+    private fun request(command: CompanionDirectCommand, user: Boolean): Boolean {
+        val exchange = CompanionDirectConfigurationCodec.encode(command)?.let { payload -> allocate()?.let { it to payload } }
+        if (exchange == null) {
+            if (user) { abandon(command); store.notice = "Your device didn't take this. Try again."; changed() }
+            return false
+        }
+        val (id, payload) = exchange
+        val request = Pending(id, command, user)
+        pending = request
+        if (user) changed()
+        val written = try { send(id, payload) } catch (_: Exception) { false }
+        if (!written && pending === request) {
+            pending = null
+            finish(request)
+            return false
+        }
+        return true
+    }
+
+    private fun operation(command: CompanionDirectCommand): CompanionDirectOperation = when (command) {
+        is CompanionDirectCommand.Begin -> CompanionDirectOperation.BEGIN
+        CompanionDirectCommand.Review -> CompanionDirectOperation.REVIEW
+        is CompanionDirectCommand.Accept -> CompanionDirectOperation.ACCEPT
+        CompanionDirectCommand.Decline -> CompanionDirectOperation.DECLINE
+        is CompanionDirectCommand.Finish -> CompanionDirectOperation.FINISH
+        is CompanionDirectCommand.Read -> CompanionDirectOperation.READ
+        is CompanionDirectCommand.End -> CompanionDirectOperation.END
+        is CompanionDirectCommand.Block -> CompanionDirectOperation.BLOCK
+        is CompanionDirectCommand.Unblock -> CompanionDirectOperation.UNBLOCK
+        is CompanionDirectCommand.ReadBlocked -> CompanionDirectOperation.READ_BLOCKED
+        is CompanionDirectCommand.Send -> CompanionDirectOperation.SEND
+        is CompanionDirectCommand.PollReceived -> CompanionDirectOperation.RECEIVED
+        is CompanionDirectCommand.PollDelivery -> CompanionDirectOperation.DELIVERY
+    }
+
+    private fun operation(result: CompanionDirectResult): CompanionDirectOperation = when (result) {
+        is CompanionDirectResult.Plain -> result.operation
+        is CompanionDirectResult.Reviewed -> CompanionDirectOperation.REVIEW
+        is CompanionDirectResult.Conversation -> CompanionDirectOperation.READ
+        is CompanionDirectResult.BlockedPeer -> CompanionDirectOperation.READ_BLOCKED
+        is CompanionDirectResult.Received -> CompanionDirectOperation.RECEIVED
+        is CompanionDirectResult.Delivery -> CompanionDirectOperation.DELIVERY
+    }
+}

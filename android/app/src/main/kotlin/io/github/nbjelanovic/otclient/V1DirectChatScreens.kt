@@ -1,0 +1,380 @@
+package io.github.nbjelanovic.otclient
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
+import io.github.nbjelanovic.otprotocol.CompanionDirectRole
+import io.github.nbjelanovic.otprotocol.CompanionDirectState
+import kotlinx.coroutines.flow.MutableStateFlow
+
+internal const val V1_DIRECT_CODE_TAG = "direct-code"
+
+/** Which chat texts the person has seen, per chat: the time of the newest one seen. While the app runs. */
+internal object V1DirectChatReadMarks {
+    val seen = MutableStateFlow<Map<String, Long>>(emptyMap())
+
+    fun mark(key: String, atMillis: Long) {
+        val current = seen.value
+        if ((current[key] ?: 0L) < atMillis) seen.value = current + (key to atMillis)
+    }
+
+    fun unread(chat: V1DirectChatEntry, seen: Map<String, Long>): List<V1DirectMessage> =
+        chat.messages.filter { !it.outgoing && it.atMillis > (seen[chat.key.key] ?: 0L) }
+}
+
+/** The Messages list's way in: start a chat or enter a code, and the blocked devices. */
+@Composable
+internal fun V1DirectChatButtons(state: V1DirectChatState, onStart: () -> Unit, onEnterCode: () -> Unit, onBlocked: () -> Unit) {
+    if (state.available != true) return
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = onStart, modifier = Modifier.heightIn(min = 48.dp)) { Text("Start a chat") }
+        OutlinedButton(onClick = onEnterCode, modifier = Modifier.heightIn(min = 48.dp)) { Text("Enter code") }
+    }
+    if (state.blocked.isNotEmpty()) {
+        TextButton(onClick = onBlocked, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Blocked devices (${state.blocked.size})")
+        }
+    }
+}
+
+@Composable
+internal fun V1DirectChatCard(chat: V1DirectChatEntry, seen: Map<String, Long>, nowMillis: () -> Long, onOpen: () -> Unit) {
+    val last = chat.messages.lastOrNull()
+    val unread = V1DirectChatReadMarks.unread(chat, seen)
+    val urgent = unread.any { it.text == V1DirectChatRules.assistanceLabel }
+    val preview = when {
+        last == null -> if (chat.conversation.state == CompanionDirectState.READY) "Chat · no messages yet"
+            else V1DirectChatRules.stateText(chat.conversation.state)
+        !last.outgoing -> last.text
+        else -> "You: ${last.text}"
+    }
+    Card(onClick = onOpen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(chat.name, style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (unread.isNotEmpty()) FontWeight.Bold else null, modifier = Modifier.weight(1f))
+                if (unread.isNotEmpty()) {
+                    Badge(Modifier.semantics { contentDescription = "${unread.size} unread" }) { Text("${unread.size}") }
+                }
+            }
+            val time = last?.let { V1ConversationRules.timeLabel(it.atMillis, nowMillis()) }.orEmpty()
+            Text(listOf(preview, time).filter { it.isNotEmpty() }.joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/**
+ * Start a chat (this phone shows a code) or Enter code (this phone types the other one), then the
+ * device check, Accept and the result. [enterCode] picks the first page when nothing is under way.
+ */
+@Composable
+internal fun V1DirectStartScreen(
+    state: V1DirectChatState,
+    enterCode: Boolean,
+    connected: Boolean,
+    onAction: (V1DirectAction) -> Boolean,
+    onBack: () -> Unit,
+    onOpenChats: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to Messages") }
+        val invite = state.invite
+        Text(when (invite) {
+            is V1DirectInvite.Waiting -> if (invite.role == CompanionDirectRole.START) "Start a chat" else "Enter code"
+            is V1DirectInvite.Review, is V1DirectInvite.Finishing -> "Check the other device"
+            is V1DirectInvite.Ended -> if (invite.outcome == V1DirectOutcome.CONNECTED) "Chat started" else "No chat started"
+            V1DirectInvite.None -> if (enterCode) "Enter code" else "Start a chat"
+        }, style = MaterialTheme.typography.headlineMedium)
+        when {
+            !connected -> Text("Connect your device first. Chats go through your device.")
+            state.available == false -> Text("Chats outside a group aren't available on your device.")
+            else -> when (invite) {
+                V1DirectInvite.None -> if (enterCode) EnterCodeCard(state, onAction) else StartCard(state, onAction)
+                is V1DirectInvite.Waiting -> WaitingCard(invite, state, onAction)
+                is V1DirectInvite.Review -> ReviewCard(invite, state, onAction)
+                is V1DirectInvite.Finishing -> DirectCard("Waiting for the other person") {
+                    Text("You accepted. Waiting for ${invite.binding.peerCheckCode()} to accept too.")
+                }
+                is V1DirectInvite.Ended -> DirectCard(if (invite.outcome == V1DirectOutcome.CONNECTED) "Done" else "Not started") {
+                    Text(V1DirectChatRules.outcomeText(invite.outcome))
+                    Button(onClick = {
+                        onAction(V1DirectAction.DismissOutcome)
+                        if (invite.outcome == V1DirectOutcome.CONNECTED) onOpenChats()
+                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (invite.outcome == V1DirectOutcome.CONNECTED) "Go to Messages" else "OK") }
+                }
+            }
+        }
+        state.notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
+private fun StartCard(state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
+    DirectCard("Meet the other person") {
+        Text("Your phone shows a code. The other person taps Enter code on their phone and types it. Keep both devices close to each other.")
+        Button(onClick = { onAction(V1DirectAction.StartChat) }, enabled = !state.busy,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Show my code") }
+    }
+}
+
+@Composable
+private fun EnterCodeCard(state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
+    // Not saved with the screen's state: the code is only for this moment.
+    var value by remember { mutableStateOf("") }
+    val code = V1DirectChatRules.parseCode(value)
+    DirectCard("Type their code") {
+        Text("The other person taps Start a chat on their phone. Type the 6 digits it shows.")
+        OutlinedTextField(value, { next -> if (next.count { it.isDigit() } <= V1DirectChatRules.CODE_DIGITS) value = next.filter { it.isDigit() } },
+            label = { Text("Code") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            modifier = Modifier.fillMaxWidth().testTag(V1_DIRECT_CODE_TAG))
+        Button(onClick = { code?.let { if (onAction(V1DirectAction.EnterCode(it))) value = "" } },
+            enabled = code != null && !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Connect") }
+    }
+}
+
+@Composable
+private fun WaitingCard(invite: V1DirectInvite.Waiting, state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
+    if (invite.role == CompanionDirectRole.START) {
+        DirectCard("Your code") {
+            Text(V1DirectChatRules.showCode(invite.code), style = MaterialTheme.typography.displayMedium,
+                modifier = Modifier.semantics { contentDescription = "Code ${invite.code.toString().toList().joinToString(" ")}" })
+            Text("Ask the other person to tap Enter code on their phone and type this code.")
+        }
+    } else {
+        DirectCard("Connecting") { Text("Your device is looking for the other device.") }
+    }
+    DirectCard("On both devices") {
+        Text("When both device screens show each other's ID, compare them: the other device's ID on your device's screen must match the ID on their device's screen, and the other way round.")
+        Text("When they match, hold the button on each device for one second. If anything differs, tap Cancel.")
+    }
+    OutlinedButton(onClick = { onAction(V1DirectAction.Decline) }, enabled = !state.busy,
+        modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+}
+
+@Composable
+private fun ReviewCard(invite: V1DirectInvite.Review, state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
+    DirectCard("Your devices found each other") {
+        Text("Other device: ${invite.checkCode}", style = MaterialTheme.typography.titleLarge)
+        Text("This chat will be named by this code. Accept to start the chat; the other person accepts on their phone too.")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onAction(V1DirectAction.Accept) }, enabled = !state.busy,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Accept") }
+            OutlinedButton(onClick = { onAction(V1DirectAction.Decline) }, enabled = !state.busy,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Decline") }
+        }
+        TextButton(onClick = { onAction(V1DirectAction.BlockInvite) }, enabled = !state.busy,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Block this device") }
+    }
+}
+
+/** Devices this device refuses chats from, with Unblock. */
+@Composable
+internal fun V1DirectBlockedScreen(state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to Messages") }
+        Text("Blocked devices", style = MaterialTheme.typography.headlineMedium)
+        if (state.blocked.isEmpty()) Text("No devices are blocked.")
+        state.blocked.forEach { peer ->
+            DirectCard(peer.code) {
+                Text("Can't start a chat with your device.")
+                OutlinedButton(onClick = { onAction(V1DirectAction.Unblock(peer)) }, enabled = !state.busy,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Unblock") }
+            }
+        }
+        state.notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+/** One chat outside a group: history both ways, the composer once the chat is Ready, End and Block. */
+@Composable
+internal fun V1DirectConversationScreen(
+    chat: V1DirectChatEntry,
+    state: V1DirectChatState,
+    onAction: (V1DirectAction) -> Boolean,
+    onBack: () -> Unit,
+    nowMillis: () -> Long,
+    choices: List<String>,
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    connected: Boolean = true,
+) {
+    val key = chat.key.key
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, key) {
+        val observer = LifecycleEventObserver { _, _ ->
+            V1ConversationOnScreen.openKey = key.takeIf { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+        }
+        lifecycle.addObserver(observer)
+        V1ConversationOnScreen.openKey = key.takeIf { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+        onDispose {
+            lifecycle.removeObserver(observer)
+            if (V1ConversationOnScreen.openKey == key) V1ConversationOnScreen.openKey = null
+        }
+    }
+    val lifecycleState by lifecycle.currentStateAsState()
+    val newest = chat.messages.filter { !it.outgoing }.maxOfOrNull { it.atMillis } ?: 0L
+    LaunchedEffect(newest, lifecycleState) {
+        if (lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && newest > 0L) V1DirectChatReadMarks.mark(key, newest)
+    }
+    val context = LocalContext.current
+    LaunchedEffect(key, lifecycleState, newest) {
+        if (lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) AndroidV1MessageNotifications(context).clear(chat.key)
+    }
+    val historyScroll = rememberScrollState()
+    var followNewest by remember { mutableStateOf(true) }
+    LaunchedEffect(historyScroll) {
+        snapshotFlow { historyScroll.value }.collect { value ->
+            val max = historyScroll.maxValue
+            if (max in 1 until Int.MAX_VALUE) followNewest = value >= max - 4
+        }
+    }
+    LaunchedEffect(chat.messages.size) { followNewest = true }
+    LaunchedEffect(chat.messages.size, historyScroll.maxValue, followNewest) {
+        val max = historyScroll.maxValue
+        if (followNewest && max < Int.MAX_VALUE && historyScroll.value != max) historyScroll.scrollTo(max)
+    }
+    var confirm by rememberSaveable { mutableStateOf<String?>(null) }
+    val canSend = connected && chat.conversation.composerEnabled && !state.busy
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+            Text(chat.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        }
+        Column(Modifier.weight(1f).fillMaxWidth().testTag(V1_CONVERSATION_HISTORY_TAG).verticalScroll(historyScroll)
+            .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (connected) V1DirectChatRules.stateText(chat.conversation.state)
+                else "Your device isn't connected. Connect it to send messages.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (chat.messages.isEmpty()) Text(if (canSend) "No messages yet. Write the first one below."
+                else "No messages yet.", style = MaterialTheme.typography.bodyMedium)
+            chat.messages.forEach { DirectBubble(it, nowMillis()) }
+            state.notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { confirm = "end" }, enabled = !state.busy) { Text("End chat") }
+                TextButton(onClick = { confirm = "block" }, enabled = !state.busy) { Text("Block") }
+            }
+        }
+        Row(Modifier.fillMaxWidth().testTag(V1_QUICK_MESSAGES_TAG).horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            choices.forEach { value ->
+                SuggestionChip(onClick = { onAction(V1DirectAction.Send(chat.binding, value)) },
+                    enabled = canSend && V1DirectChatRules.refusal(value) == null,
+                    label = { Text(value) }, modifier = Modifier.semantics { contentDescription = "Send: $value" })
+            }
+        }
+        val refusal = V1DirectChatRules.refusal(draft).takeIf { draft.isNotEmpty() }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = draft, onValueChange = onDraftChange, label = { Text("Message") },
+                minLines = 1, maxLines = 4, isError = refusal != null, modifier = Modifier.weight(1f),
+                supportingText = refusal?.let { { Text(it) } })
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Button(onClick = { if (onAction(V1DirectAction.Send(chat.binding, draft))) onDraftChange("") },
+                    enabled = canSend && V1DirectChatRules.refusal(draft) == null,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Send") }
+                Text(V1DirectChatRules.counter(draft), style = MaterialTheme.typography.bodySmall,
+                    color = if (refusal != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    when (confirm) {
+        "end" -> AlertDialog(onDismissRequest = { confirm = null },
+            title = { Text("End this chat?") },
+            text = { Text("Your device stops this chat and forgets its keys. To talk again, start a new chat with a code.") },
+            confirmButton = { TextButton(onClick = { confirm = null; onAction(V1DirectAction.End(chat.binding)) }) { Text("End chat") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Keep") } })
+        "block" -> AlertDialog(onDismissRequest = { confirm = null },
+            title = { Text("Block this device?") },
+            text = { Text("This chat ends and ${chat.binding.peerCheckCode()} can't start a new chat with your device until you unblock it.") },
+            confirmButton = { TextButton(onClick = { confirm = null; onAction(V1DirectAction.Block(chat.binding)) }) { Text("Block") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } })
+    }
+}
+
+@Composable
+private fun DirectBubble(message: V1DirectMessage, nowMillis: Long) {
+    val urgent = !message.outgoing && message.text == V1DirectChatRules.assistanceLabel
+    val failed = message.outgoing && (message.delivery == CompanionDirectDelivery.FAILED ||
+        message.delivery == CompanionDirectDelivery.UNCONFIRMED)
+    val side = if (!message.outgoing) Alignment.Start else Alignment.End
+    Box(Modifier.fillMaxWidth(), contentAlignment = if (!message.outgoing) Alignment.CenterStart else Alignment.CenterEnd) {
+        Box(Modifier.fillMaxWidth(0.85f).wrapContentWidth(side)) {
+            Surface(shape = RoundedCornerShape(12.dp), color = when {
+                urgent -> MaterialTheme.colorScheme.errorContainer
+                !message.outgoing -> MaterialTheme.colorScheme.surfaceVariant
+                else -> MaterialTheme.colorScheme.primaryContainer
+            }) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(message.text, style = MaterialTheme.typography.bodyLarge, fontWeight = if (urgent) FontWeight.Bold else null)
+                    val meta = listOfNotNull(
+                        V1ConversationRules.timeLabel(message.atMillis, nowMillis).takeIf { it.isNotEmpty() },
+                        V1DirectChatRules.deliveryText(message).takeIf { message.outgoing },
+                    ).joinToString(" · ")
+                    if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall,
+                        color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DirectCard(title: String, content: @Composable () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            content()
+        }
+    }
+}
