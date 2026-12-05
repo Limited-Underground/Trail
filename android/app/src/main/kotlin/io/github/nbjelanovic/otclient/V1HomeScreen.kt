@@ -34,6 +34,7 @@ internal fun V1HomeScreen(
     onSubmitGroupText: (ULong, String) -> Boolean = { _, _ -> false },
     onDirectAction: (V1DirectAction) -> Boolean = { false },
     boardGroupLocationAuthority: ((V1BoardGroupSummary) -> V1GroupLocationAuthority?)? = null,
+    directLocationAuthority: ((io.github.nbjelanovic.otprotocol.CompanionDirectBinding) -> V1GroupLocationAuthority?)? = null,
     deviceContent: @Composable (onSetupComplete: (V1OnboardingScope) -> Unit, onSetUpLater: () -> Unit) -> Unit,
 ) {
     val launchSaver=remember { Saver<V1HomeLaunchState,Any>(
@@ -117,7 +118,8 @@ internal fun V1HomeScreen(
                 seenThrough = seenThrough, onSeen = markSeen, openRequest = openConversationRequest,
                 openTarget = openConversationTarget, groupChat = groupChat,
                 groups = bluetooth?.groupRoster ?: V1BoardGroupState(), onSubmitGroupText = onSubmitGroupText,
-                directChat = directChat, onDirectAction = onDirectAction, connected = connected)
+                directChat = directChat, onDirectAction = onDirectAction, connected = connected,
+                directLocationAuthority = directLocationAuthority)
         } },
         group = { retainedPages.SaveableStateProvider("group") {
             V1BoardGroupPanel(

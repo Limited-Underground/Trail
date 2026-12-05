@@ -58,6 +58,10 @@ class CompanionDirectConfigurationTest {
         // The phone's polls: slot, generation and the cursor or message id, no text.
         assertContentEquals(row("received-poll"), codec.encode(CompanionDirectCommand.PollReceived(5, 0x0807060504030201uL, 0x4du)))
         assertContentEquals(row("delivery-poll"), codec.encode(CompanionDirectCommand.PollDelivery(5, 0x0807060504030201uL, 0x4du)))
+        assertContentEquals(row("location-poll"), codec.encode(CompanionDirectCommand.PollLocation(5, 0x0807060504030201uL)))
+        assertEquals(CompanionDirectCommand.PollLocation(5, 0x0807060504030201uL), codec.decodeCommand(row("location-poll")))
+        assertNull(codec.encode(CompanionDirectCommand.PollLocation(8, 1uL)))
+        assertNull(codec.encode(CompanionDirectCommand.PollLocation(0, 0uL)))
         assertNull(codec.encode(CompanionDirectCommand.PollDelivery(5, 1uL, 0u)))
         assertNull(codec.encode(CompanionDirectCommand.PollReceived(8, 1uL, 0u)))
         assertNull(codec.encode(CompanionDirectCommand.PollReceived(0, 0uL, 0u)))
@@ -96,6 +100,27 @@ class CompanionDirectConfigurationTest {
         assertEquals(CompanionDirectOperation.RECEIVED, nothing.operation)
         assertEquals(CompanionDirectStatus.BUSY, nothing.status)
         assertNull(codec.decodeResult(row("received-ok-without-text")))
+    }
+
+    @Test
+    fun locationResultsCarryThePinAndStayRedacted() {
+        val codec = CompanionDirectConfigurationCodec
+        val current = assertIs<CompanionDirectResult.Location>(codec.decodeResult(row("location-current")))
+        assertEquals(
+            CompanionDirectResult.Location(5, 0x0807060504030201uL, true, 42u, 515074, -1278),
+            current,
+        )
+        val stale = assertIs<CompanionDirectResult.Location>(codec.decodeResult(row("location-stale")))
+        assertEquals(false, stale.current)
+        assertEquals(200u, stale.ageSeconds)
+        assertEquals(-337000, stale.latitudeE4)
+        assertEquals(1512000, stale.longitudeE4)
+        val none = assertIs<CompanionDirectResult.Plain>(codec.decodeResult(row("location-busy")))
+        assertEquals(CompanionDirectOperation.LOCATION, none.operation)
+        assertEquals(CompanionDirectStatus.BUSY, none.status)
+        assertNull(codec.decodeResult(row("location-ok-without-body")))
+        val text = current.toString()
+        assertTrue("515074" !in text && "1278" !in text && "42" !in text, text)
     }
 
     @Test

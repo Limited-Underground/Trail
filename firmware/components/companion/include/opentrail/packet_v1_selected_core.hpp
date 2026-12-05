@@ -42,15 +42,21 @@ public:
  dc_(data_counter),ac_(ack_counter),drep_(data_replay),arep_(ack_replay),delivery_(delivery),fdt_(data_tx),fat_(ack_tx),fdr_(data_rx),far_(ack_rx),validity_(validity),validity_context_(validity_context),policy_(policy),admit_data_(admit_data),admission_context_(admission_context){}
  Node(const Node&)=delete;Node& operator=(const Node&)=delete;Node(Node&&)=delete;Node& operator=(Node&&)=delete;
  ~Node(){sodium_memzero(fdt_.key.data(),32);sodium_memzero(fat_.key.data(),32);sodium_memzero(fdr_.key.data(),32);sodium_memzero(far_.key.data(),32);sodium_memzero(last_plain_.data(),last_plain_.size());}
- void service(std::uint64_t now){if(!ready(now))return;delivery_.service(now);auto event=delivery_.next_event();if(event.has_event&&event.event.outcome!=delivery::DeliveryOutcome::confirmed){close();pending_=false;}}
- bool send(std::uint32_t id,View plain,std::uint64_t now) {
+ // A best-effort DATA (send with best_effort) has one attempt and a short
+ // expiry. Its failure only ends that message; any other failure closes.
+ void service(std::uint64_t now){if(!ready(now))return;delivery_.service(now);auto event=delivery_.next_event();if(event.has_event&&event.event.outcome!=delivery::DeliveryOutcome::confirmed){if(best_effort_&&pending_&&event.event.message_id==pending_id_){pending_=false;best_effort_=false;return;}close();pending_=false;}}
+ bool send(std::uint32_t id,View plain,std::uint64_t now,bool best_effort=false) {
   if(!ready(now)||pending_||!id||!dt_.active)return false;
+  auto policy=policy_;
+  if(best_effort&&policy.requires_acknowledgement){policy.maximum_attempts=1;const std::uint64_t expiry=2ULL*policy.retry_interval_ms;if(expiry<policy.expiry_ms)policy.expiry_ms=static_cast<std::uint32_t>(expiry);}
   Frame staged{};std::uint64_t counter=0;
   if(!seal(dt_,dc_,Type::data,id,plain,staged,counter)){close();return false;}
-  if(!delivery_.enqueue(id,delivery::MessageClass::direct_message,policy_, {staged.bytes.data(),staged.size},now).accepted())return false;
+  if(!delivery_.enqueue(id,best_effort?delivery::MessageClass::position:delivery::MessageClass::direct_message,policy, {staged.bytes.data(),staged.size},now).accepted())return false;
   if(!ready(now))return false;
-  pending_=true;pending_id_=id;pending_counter_=counter;return true;
+  pending_=true;best_effort_=best_effort;pending_id_=id;pending_counter_=counter;return true;
  }
+ // True while a DATA waits for its ACK (or, best effort, its single attempt).
+ bool pending()const{return !closed_&&pending_;}
  Outcome receive(View frame,Type expected,Frame& ack,std::uint64_t now) {
   ack={};if(!ready(now))return Outcome::rejected;if(expected!=Type::data&&expected!=Type::ack)return Outcome::rejected;Binding& b=expected==Type::data?dr_:ar_;
   if(!b.active||b.purpose!=expected)return Outcome::rejected;
@@ -76,7 +82,7 @@ public:
   if(!ready(now))return Outcome::rejected;
   if(expected==Type::ack){
    if(!delivery_.acknowledge(pending_id_,now))return Outcome::rejected;
-   pending_=false;++acknowledgements_;return Outcome::acknowledged;
+   pending_=false;best_effort_=false;++acknowledgements_;return Outcome::acknowledged;
   }
   // Persistence precedes delivery authority; ACK failure cannot undo delivery.
   ++deliveries_;std::memcpy(last_plain_.data(),temporary.data(),length);last_size_=length;
@@ -120,7 +126,7 @@ private:
  Binding& dt_;Binding& at_;Binding& dr_;Binding& ar_;
  persistence::OutboundCounterAllocator& dc_;persistence::OutboundCounterAllocator& ac_;
  security_eval::EvaluationReplayStore& drep_;security_eval::EvaluationReplayStore& arep_;delivery::DeliveryController& delivery_;
- Binding fdt_,fat_,fdr_,far_;bool closed_=false;bool pending_=false,cache_valid_=false;std::uint32_t pending_id_=0;std::uint64_t pending_counter_=0;
+ Binding fdt_,fat_,fdr_,far_;bool closed_=false;bool pending_=false,best_effort_=false,cache_valid_=false;std::uint32_t pending_id_=0;std::uint64_t pending_counter_=0;
  bool(*validity_)(void*,std::uint64_t)=nullptr;void*validity_context_=nullptr;delivery::DeliveryPolicy policy_{};
  DataAdmission admit_data_{};void* admission_context_{};
  MessageIdentity received_identity_{};

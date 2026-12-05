@@ -105,6 +105,8 @@ internal fun V1MessagesScreen(
     directChat: V1DirectChatState = V1DirectChatState(),
     onDirectAction: (V1DirectAction) -> Boolean = { false },
     connected: Boolean = false,
+    /** Requirement 7: sharing this phone's position in a Ready chat. */
+    directLocationAuthority: ((io.github.nbjelanovic.otprotocol.CompanionDirectBinding) -> V1GroupLocationAuthority?)? = null,
 ) {
     var page by rememberSaveable {
         mutableStateOf(when {
@@ -235,6 +237,7 @@ internal fun V1MessagesScreen(
             choices = (V1QuickMessages.builtIn + CompanionQuickStatus.entries.map(V1QuickStatusComposer::label) +
                 templates).distinct(),
             connected = connected,
+            locationAuthority = directLocationAuthority,
             draft = directDrafts[selectedDirect.key.key].orEmpty(),
             onDraftChange = { value ->
                 if (value.length <= V1_NAVIGATION_DRAFT_MAX_CHARS) {

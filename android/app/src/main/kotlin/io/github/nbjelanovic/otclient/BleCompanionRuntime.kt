@@ -2434,6 +2434,53 @@ class BleCompanionRuntime(
         return V1GroupLocationAuthority(binding, board, ::current)
     }
 
+    /** Requirement 7: sharing this phone's position in one Ready chat outside a group. */
+    internal fun directLocationAuthority(chat: io.github.nbjelanovic.otprotocol.CompanionDirectBinding): V1GroupLocationAuthority? {
+        requireOwnerThread()
+        if (state !is BleRuntimeState.Ready || !directChatEnabled) return null
+        val session = configurationSession ?: return null
+        val binding = session.directLocationBinding(chat) ?: return null
+        fun current(): Boolean {
+            requireOwnerThread()
+            return state is BleRuntimeState.Ready && configurationSession === session &&
+                session.directLocationBinding(chat) == binding
+        }
+        val board = object : PhoneLocationBoard {
+            override fun laneAvailable(binding: LocationBinding): Boolean =
+                binding == session.directLocationBinding(chat) && current() && !deliveringObserver &&
+                    pendingAction == null && pendingStatusRefresh == null && groupConfirmationSession?.busy != true &&
+                    !session.busy && !session.hasLocationCleanup && gattLease?.immediateCommandAvailable == true
+
+            private fun submit(selected: LocationBinding, operation: CompanionLocationOperation, lease: Long = 0L,
+                fix: PhoneLocationFix? = null, result: (CompanionLocationReply?) -> Unit) {
+                if (selected != binding || !current() || !configurationOperation {
+                    it.submitDirectLocation(chat, binding, operation, lease, fix, result)
+                }) result(null)
+            }
+
+            override fun consent(binding: LocationBinding, result: (Boolean) -> Unit) =
+                submit(binding, CompanionLocationOperation.CONSENT) { result(it?.status == CompanionLocationStatus.OK) }
+
+            override fun start(binding: LocationBinding, fix: PhoneLocationFix, result: (Long?) -> Unit) =
+                submit(binding, CompanionLocationOperation.START, fix = fix) {
+                    result(it?.takeIf { reply -> reply.status == CompanionLocationStatus.OK }?.lease?.toLong())
+                }
+
+            override fun renew(binding: LocationBinding, lease: Long, fix: PhoneLocationFix?, result: (Boolean) -> Unit) =
+                submit(binding, CompanionLocationOperation.RENEW, lease, fix) { result(it?.status == CompanionLocationStatus.OK) }
+
+            override fun stop(binding: LocationBinding, lease: Long) = retire(binding, CompanionLocationOperation.STOP, lease)
+            override fun withdraw(binding: LocationBinding) = retire(binding, CompanionLocationOperation.WITHDRAW)
+
+            private fun retire(selected: LocationBinding, operation: CompanionLocationOperation, lease: Long = 0L) {
+                if (selected != binding || !current()) return
+                session.queueDirectLocationCleanup(chat, binding, operation, lease)
+                pumpAutomaticConfiguration()
+            }
+        }
+        return V1GroupLocationAuthority(binding, board, ::current)
+    }
+
     fun boardGroupState(): V1BoardGroupState {
         requireOwnerThread()
         return if (state is BleRuntimeState.Ready) configurationSession?.boardGroupState() ?: V1BoardGroupState()

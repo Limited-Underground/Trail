@@ -341,6 +341,10 @@ void send_waits_for_the_radio_route() {
     send.text.bytes[0] = 'h';
     send.text.bytes[1] = 'i';
     CHECK(f.run(send).status == Status::unavailable);
+    DirectConfigurationCommand where{Op::location};
+    where.text.slot = 0;
+    where.text.generation = send.text.generation;
+    CHECK(f.run(where).status == Status::unavailable);
 }
 
 void send_and_polls_reach_the_radio_route() {
@@ -374,6 +378,20 @@ void send_and_polls_reach_the_radio_route() {
                               DirectConfigurationDelivery& out) override {
             slot = s; generation = g; id = i;
             out = DirectConfigurationDelivery::delivered;
+            return answer;
+        }
+        // Requirement 7: the slot it reports (wrong_slot names another one).
+        bool wrong_slot{false};
+        DirectResult location(std::size_t s, std::uint64_t g, DirectLocationPin& out) override {
+            slot = s; generation = g; id = 0;
+            if (answer != DirectResult::ok) return answer;
+            out = {};
+            out.slot = static_cast<std::uint8_t>(wrong_slot ? s + 1 : s);
+            out.generation = g;
+            out.current = false;
+            out.age_seconds = 151;
+            out.latitude_e4 = -337000;
+            out.longitude_e4 = 1512000;
             return answer;
         }
     } traffic;
@@ -418,6 +436,24 @@ void send_and_polls_reach_the_radio_route() {
           phase.text.message_id == 11 && phase.text.generation == 7);
     traffic.answer = DirectResult::stale;
     CHECK(run(delivery).status == Status::stale);
+
+    // Requirement 7: the location poll reaches the route and returns only the
+    // exact conversation the phone named.
+    DirectConfigurationCommand where{Op::location};
+    where.text.slot = 4;
+    where.text.generation = 6;
+    traffic.answer = DirectResult::busy;
+    CHECK(run(where).status == Status::busy && traffic.slot == 4 && traffic.generation == 6);
+    traffic.answer = DirectResult::ok;
+    const auto pin = run(where);
+    CHECK(pin.status == Status::ok && pin.location.slot == 4 && pin.location.generation == 6 &&
+          !pin.location.current && pin.location.age_seconds == 151 && pin.location.latitude_e4 == -337000 &&
+          pin.location.longitude_e4 == 1512000);
+    traffic.wrong_slot = true;
+    const auto other = run(where);
+    CHECK(other.status == Status::stale && other.location.latitude_e4 == 0);
+    traffic.wrong_slot = false;
+    traffic.answer = DirectResult::stale;
     // A storage failure gates the route like every other command.
     Fixture broken;
     broken.storage.fail_read = true;

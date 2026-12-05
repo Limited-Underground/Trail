@@ -315,6 +315,7 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
             onSubmitGroupText = controller::submitGroupText,
             onDirectAction = controller::submitDirectAction,
             boardGroupLocationAuthority = controller::groupLocationAuthority,
+            directLocationAuthority = controller::directLocationAuthority,
             onRefreshGroupConfirmation = controller::refreshGroupConfirmation,
             onConfirmGroupConfirmation = controller::confirmGroupConfirmation,
             onCancelGroupConfirmation = controller::cancelGroupConfirmation,

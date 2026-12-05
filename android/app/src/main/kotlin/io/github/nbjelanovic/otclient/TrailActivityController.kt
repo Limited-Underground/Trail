@@ -377,6 +377,15 @@ class TrailActivityController(
         return canMutate() && lifecycleActive && mode == TrailConnectionMode.BLUETOOTH_DEVICE &&
             port?.submitDirectAction(action) == true
     }
+    override fun directLocationAuthority(chat: io.github.nbjelanovic.otprotocol.CompanionDirectBinding): V1GroupLocationAuthority? {
+        requireOwnerThread()
+        if (mode != TrailConnectionMode.BLUETOOTH_DEVICE) return null
+        val current = currentRecoveryPort() ?: return null
+        val authority = current.directLocationAuthority(chat) ?: return null
+        return V1GroupLocationAuthority(authority.binding, authority.board) {
+            mode == TrailConnectionMode.BLUETOOTH_DEVICE && currentRecoveryPort() === current && authority.isCurrent()
+        }
+    }
     override fun groupLocationAuthority(group: V1BoardGroupSummary): V1GroupLocationAuthority? {
         requireOwnerThread()
         if (mode != TrailConnectionMode.BLUETOOTH_DEVICE) return null

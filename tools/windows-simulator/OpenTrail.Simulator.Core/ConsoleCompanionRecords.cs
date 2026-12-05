@@ -231,7 +231,7 @@ internal static class GroupMessageCodec
 
 internal enum DirectOp : byte
 {
-    Begin = 1, Review, Accept, Decline, Finish, Read, End, Block, Unblock, ReadBlocked, Send, Received, Delivery,
+    Begin = 1, Review, Accept, Decline, Finish, Read, End, Block, Unblock, ReadBlocked, Send, Received, Delivery, Location,
 }
 internal enum DirectStatus : byte { Ok, Busy, Refused, Blocked, Full, Expired, Stale, Unavailable }
 internal enum DirectState : byte { Empty, WaitingForPeer, Accepted, Ready, Ending }
@@ -242,7 +242,8 @@ internal sealed record DirectCommand(DirectOp Op, byte Role = 0, uint Code = 0, 
     byte[]? Peer = null, byte[]? Scope = null, ulong Generation = 0, uint MessageId = 0, byte[]? Text = null);
 internal sealed record DirectResult(DirectOp Op, DirectStatus Status, byte Slot = 0, DirectState State = DirectState.Empty,
     ulong Generation = 0, byte[]? Peer = null, byte[]? Scope = null, uint MessageId = 0, byte[]? Text = null,
-    DirectPhase Phase = DirectPhase.Queued);
+    DirectPhase Phase = DirectPhase.Queued, byte PinState = 0, uint AgeSeconds = 0, int LatitudeE4 = 0,
+    int LongitudeE4 = 0);
 
 internal static class DirectRecordCodec
 {
@@ -258,6 +259,7 @@ internal static class DirectRecordCodec
     private const int TextHeader = Header + 16;
     private const int ReadResultBytes = Header + 12 + 2 * Id;
     private const int BlockedResultBytes = Header + 4 + Id;
+    private const int LocationResultBytes = Header + 24;
 
     internal static bool IsConsent(DirectOp op) => op is DirectOp.Begin or DirectOp.Accept or DirectOp.Decline or
         DirectOp.Finish or DirectOp.End or DirectOp.Block or DirectOp.Unblock;
@@ -284,7 +286,7 @@ internal static class DirectRecordCodec
                 WriteTextHeader(body, c.Slot, c.Generation, c.MessageId);
                 c.Text!.CopyTo(body[16..]);
                 break;
-            case DirectOp.Received or DirectOp.Delivery:
+            case DirectOp.Received or DirectOp.Delivery or DirectOp.Location:
                 WriteTextHeader(body, c.Slot, c.Generation, c.MessageId);
                 break;
             case DirectOp.Accept or DirectOp.Finish or DirectOp.End or DirectOp.Block:
@@ -320,7 +322,7 @@ internal static class DirectRecordCodec
                 c = new(op, Slot: body[0], Generation: BinaryPrimitives.ReadUInt64LittleEndian(body[4..]),
                     MessageId: BinaryPrimitives.ReadUInt32LittleEndian(body[12..]), Text: body[16..].ToArray());
                 break;
-            case DirectOp.Received or DirectOp.Delivery:
+            case DirectOp.Received or DirectOp.Delivery or DirectOp.Location:
                 // F9: the phone's polls (cursor or sent message id), no text.
                 if (b.Length != TextHeader || !Zero(body.Slice(1, 3))) return null;
                 c = new(op, Slot: body[0], Generation: BinaryPrimitives.ReadUInt64LittleEndian(body[4..]),
@@ -368,6 +370,14 @@ internal static class DirectRecordCodec
             case DirectOp.Delivery:
                 WriteTextHeader(body, r.Slot, r.Generation, r.MessageId);
                 body[1] = (byte)r.Phase;
+                break;
+            case DirectOp.Location:
+                body[0] = r.Slot;
+                body[1] = r.PinState;
+                BinaryPrimitives.WriteUInt64LittleEndian(body[4..], r.Generation);
+                BinaryPrimitives.WriteUInt32LittleEndian(body[12..], r.AgeSeconds);
+                BinaryPrimitives.WriteInt32LittleEndian(body[16..], r.LatitudeE4);
+                BinaryPrimitives.WriteInt32LittleEndian(body[20..], r.LongitudeE4);
                 break;
         }
         return bytes;
@@ -418,6 +428,17 @@ internal static class DirectRecordCodec
                         MessageId = BinaryPrimitives.ReadUInt32LittleEndian(body[12..]),
                     };
                     break;
+                case DirectOp.Location:
+                    if (b.Length != LocationResultBytes || !Zero(body.Slice(2, 2))) return null;
+                    r = r with
+                    {
+                        Slot = body[0], PinState = body[1],
+                        Generation = BinaryPrimitives.ReadUInt64LittleEndian(body[4..]),
+                        AgeSeconds = BinaryPrimitives.ReadUInt32LittleEndian(body[12..]),
+                        LatitudeE4 = BinaryPrimitives.ReadInt32LittleEndian(body[16..]),
+                        LongitudeE4 = BinaryPrimitives.ReadInt32LittleEndian(body[20..]),
+                    };
+                    break;
                 default:
                     return null;
             }
@@ -436,16 +457,22 @@ internal static class DirectRecordCodec
         DirectOp.Send => TextValid(c.Slot, c.Generation, c.Text) ? TextHeader + c.Text!.Length : 0,
         DirectOp.Received => PollValid(c) ? TextHeader : 0,
         DirectOp.Delivery => PollValid(c) && c.MessageId != 0 ? TextHeader : 0,
+        DirectOp.Location => PollValid(c) && c.MessageId == 0 ? TextHeader : 0,
         _ => 0,
     };
 
     private static int ResultSize(DirectResult r)
     {
         if ((byte)r.Status > (byte)DirectStatus.Unavailable || !Enum.IsDefined(r.Op)) return 0;
-        if (r.Op is DirectOp.Received or DirectOp.Delivery)
+        if (r.Op is DirectOp.Received or DirectOp.Delivery or DirectOp.Location)
         {
             // A poll answer without a body: busy (nothing new), stale, refused...
             if (r.Status != DirectStatus.Ok) return Header;
+            // Requirement 7: pin state 1 current (under 150 s) or 2 stale (under 240 s).
+            if (r.Op == DirectOp.Location)
+                return r.Slot < Conversations && r.Generation != 0 && r.PinState is 1 or 2 && r.AgeSeconds < 240 &&
+                    (r.PinState == 1) == (r.AgeSeconds < 150) && r.LatitudeE4 is >= -900000 and <= 900000 &&
+                    r.LongitudeE4 is >= -1800000 and <= 1800000 ? LocationResultBytes : 0;
             if (r.Op == DirectOp.Received) return TextValid(r.Slot, r.Generation, r.Text) ? TextHeader + r.Text!.Length : 0;
             return r.Slot < Conversations && r.Generation != 0 && (r.Text?.Length ?? 0) == 0 &&
                 (byte)r.Phase is >= 1 and <= 4 ? TextHeader : 0;
@@ -492,7 +519,7 @@ internal static class DirectRecordCodec
 
     private static bool HeaderValid(ReadOnlySpan<byte> b) =>
         b.Length is >= Header and <= ConsoleRecordCodec.MaxPayload && b[..4].SequenceEqual("OTDC"u8) &&
-        b[4] == 1 && b[5] is >= 1 and <= (byte)DirectOp.Delivery && b[7] == 0;
+        b[4] == 1 && b[5] is >= 1 and <= (byte)DirectOp.Location && b[7] == 0;
 
     private static void WriteTextHeader(Span<byte> body, byte slot, ulong generation, uint messageId)
     {

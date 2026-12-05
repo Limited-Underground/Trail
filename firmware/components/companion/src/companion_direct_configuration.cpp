@@ -21,6 +21,10 @@ constexpr std::size_t kTextHeaderBytes = kHeader + 16;  // slot, 3 reserved, gen
 constexpr std::size_t kReadResultBytes = kHeader + 12 + 2 * kId;
 constexpr std::size_t kBlockedResultBytes = kHeader + 4 + kId;
 constexpr std::size_t kDeliveryBytes = kTextHeaderBytes;
+constexpr std::size_t kLocationResultBytes = kHeader + 24;
+constexpr std::uint32_t kLocationStaleSeconds = 150;
+constexpr std::uint32_t kLocationRemoveSeconds = 240;
+static_assert(kLocationResultBytes == 32);
 static_assert(kTextHeaderBytes + kDirectConfigurationMaxTextBytes <= kConfigurationPayloadBytes);
 static_assert(kReadResultBytes <= kConfigurationPayloadBytes);
 
@@ -38,9 +42,18 @@ bool binding_valid(const DirectConfigurationBinding& b) { return nonzero(b.peer)
 bool zero(const std::uint8_t* in, std::size_t size) {
     return std::all_of(in, in + size, [](std::uint8_t v) { return v == 0; });
 }
-bool known_op(std::uint8_t value) { return value >= 1 && value <= static_cast<std::uint8_t>(Op::delivery); }
+bool known_op(std::uint8_t value) { return value >= 1 && value <= static_cast<std::uint8_t>(Op::location); }
 bool binding_op(Op op) { return op == Op::accept || op == Op::finish || op == Op::end || op == Op::block; }
-bool event_op(Op op) { return op == Op::received || op == Op::delivery; }
+bool event_op(Op op) { return op == Op::received || op == Op::delivery || op == Op::location; }
+
+// A held position: a current conversation, a valid E4 coordinate, an age below
+// removal and a pin state that matches the age.
+bool location_valid(const DirectConfigurationLocation& l) {
+    return l.slot < kDirectConfigurationConversations && l.generation != 0 &&
+           l.age_seconds < kLocationRemoveSeconds && l.current == (l.age_seconds < kLocationStaleSeconds) &&
+           l.latitude_e4 >= -900000 && l.latitude_e4 <= 900000 &&
+           l.longitude_e4 >= -1800000 && l.longitude_e4 <= 1800000;
+}
 
 void write_binding(std::uint8_t* out, const DirectConfigurationBinding& b) {
     std::copy(b.peer.begin(), b.peer.end(), out);
@@ -103,6 +116,8 @@ std::size_t command_size(const DirectConfigurationCommand& c) {
         return poll_valid(c.text) ? kTextHeaderBytes : 0;
     case Op::delivery:
         return poll_valid(c.text) && c.text.message_id != 0 ? kTextHeaderBytes : 0;
+    case Op::location:
+        return poll_valid(c.text) && c.text.message_id == 0 ? kTextHeaderBytes : 0;
     }
     return 0;
 }
@@ -123,6 +138,7 @@ std::size_t result_size(const DirectConfigurationResult& r) {
     if (event_op(r.operation)) {
         if (r.status != Status::ok) return kHeader;
         if (r.operation == Op::received) return text_valid(r.text) ? kTextHeaderBytes + r.text.size : 0;
+        if (r.operation == Op::location) return location_valid(r.location) ? kLocationResultBytes : 0;
         const auto phase = static_cast<std::uint8_t>(r.phase);
         return r.text.slot < kDirectConfigurationConversations && r.text.generation != 0 &&
                r.text.size == 0 && phase >= 1 && phase <= 4 ? kDeliveryBytes : 0;
@@ -164,7 +180,7 @@ ConfigurationEncodeResult encode_direct_configuration_command(const DirectConfig
         write_text_header(body, c.text);
         std::copy_n(c.text.bytes.begin(), c.text.size, body + 16);
         break;
-    case Op::received: case Op::delivery: write_text_header(body, c.text); break;
+    case Op::received: case Op::delivery: case Op::location: write_text_header(body, c.text); break;
     default:
         if (binding_op(c.operation)) write_binding(body, c.binding);
         break;
@@ -197,7 +213,7 @@ ConfigurationDecodeResult<DirectConfigurationCommand> decode_direct_configuratio
             !zero(body + 1, 3)) return {ConfigurationCodecError::malformed, {}};
         c.text = read_text(body, body_size - 16);
         break;
-    case Op::received: case Op::delivery:
+    case Op::received: case Op::delivery: case Op::location:
         if (size != kTextHeaderBytes || !zero(body + 1, 3)) return {ConfigurationCodecError::malformed, {}};
         c.text = read_text(body, 0);
         break;
@@ -239,6 +255,14 @@ ConfigurationEncodeResult encode_direct_configuration_result(const DirectConfigu
             write_text_header(body, r.text);
             body[1] = static_cast<std::uint8_t>(r.phase);
             break;
+        case Op::location:
+            body[0] = r.location.slot;
+            body[1] = static_cast<std::uint8_t>(r.location.current ? 1 : 2);
+            put(body + 4, r.location.generation);
+            put(body + 12, r.location.age_seconds);
+            put(body + 16, static_cast<std::uint32_t>(r.location.latitude_e4));
+            put(body + 20, static_cast<std::uint32_t>(r.location.longitude_e4));
+            break;
         default: break;
         }
     }
@@ -278,6 +302,16 @@ ConfigurationDecodeResult<DirectConfigurationResult> decode_direct_configuration
             if (size != kDeliveryBytes || !zero(body + 2, 2)) return {ConfigurationCodecError::malformed, {}};
             r.phase = static_cast<DirectConfigurationDelivery>(body[1]);
             r.text = read_text(body, 0);
+            break;
+        case Op::location:
+            if (size != kLocationResultBytes || !zero(body + 2, 2) || (body[1] != 1 && body[1] != 2))
+                return {ConfigurationCodecError::malformed, {}};
+            r.location.slot = body[0];
+            r.location.current = body[1] == 1;
+            r.location.generation = get<std::uint64_t>(body + 4);
+            r.location.age_seconds = get<std::uint32_t>(body + 12);
+            r.location.latitude_e4 = static_cast<std::int32_t>(get<std::uint32_t>(body + 16));
+            r.location.longitude_e4 = static_cast<std::int32_t>(get<std::uint32_t>(body + 20));
             break;
         default: return {ConfigurationCodecError::malformed, {}};
         }

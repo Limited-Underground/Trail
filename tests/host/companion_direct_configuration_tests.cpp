@@ -118,6 +118,31 @@ void fields() {
     read.state = DirectConfigurationState::ready;
     check(encode_direct_configuration_result(read, out.data(), out.size()).encoded_bytes == 84, "ready read size");
 
+    // Requirement 7 (op 14): the poll has message id 0; the result is 32 bytes.
+    DirectConfigurationCommand where{DirectConfigurationOperation::location};
+    where.text.slot = 5;
+    where.text.generation = 0x0807060504030201ULL;
+    const auto asked = encode_direct_configuration_command(where, out.data(), out.size());
+    check(asked.encoded() && asked.encoded_bytes == 24, "location poll size");
+    where.text.message_id = 1;
+    check(!encode_direct_configuration_command(where, out.data(), out.size()).encoded(), "location poll id refused");
+    DirectConfigurationResult pin{DirectConfigurationOperation::location, DirectConfigurationStatus::ok};
+    pin.location = {5, 0x0807060504030201ULL, false, 200, -337000, 1512000};
+    const auto sent = encode_direct_configuration_result(pin, out.data(), out.size());
+    check(sent.encoded() && sent.encoded_bytes == 32 && out[9] == 2 && out[20] == 200, "location result layout");
+    const auto pin_back = decode_direct_configuration_result(out.data(), sent.encoded_bytes);
+    check(pin_back.decoded() && !pin_back.value.location.current && pin_back.value.location.age_seconds == 200 &&
+          pin_back.value.location.latitude_e4 == -337000 && pin_back.value.location.longitude_e4 == 1512000 &&
+          pin_back.value.location.generation == 0x0807060504030201ULL && pin_back.value.location.slot == 5,
+          "location result fields");
+    pin.location.current = true;  // a 200 s old position is never current
+    check(!encode_direct_configuration_result(pin, out.data(), out.size()).encoded(), "location state follows age");
+    pin.location = {5, 1, true, 0, 900001, 0};
+    check(!encode_direct_configuration_result(pin, out.data(), out.size()).encoded(), "location latitude range");
+    DirectConfigurationResult none_held{DirectConfigurationOperation::location, DirectConfigurationStatus::busy};
+    check(encode_direct_configuration_result(none_held, out.data(), out.size()).encoded_bytes == 8,
+          "location busy is a header");
+
     check(!decode_direct_configuration_command(nullptr, 8).decoded(), "null input");
     std::vector<std::uint8_t> long_payload(kConfigurationPayloadBytes + 1, 0);
     check(!decode_direct_configuration_result(long_payload.data(), long_payload.size()).decoded(), "oversize");

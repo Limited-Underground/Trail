@@ -390,6 +390,50 @@ void exercise() {
     const auto ack_b = radio_b.launch(text_b, b.now);
     CHECK(text_a.receive(view(ack_b), a.now) == Text::Ingress::acknowledged);
 
+    f5_test::active_case = "requirement 7: a direct location frame on the same lease";
+    namespace loc = location::v1;
+    const auto scope_id = direct_location_scope_id(binding_a->scope);
+    CHECK(scope_id != 0 && scope_id == text_b.location_scope() && scope_id == text_a.location_scope());
+    std::uint64_t little = 0;
+    for (int i = 7; i >= 0; --i) little = (little << 8) | binding_a->scope[static_cast<std::size_t>(i)];
+    CHECK(scope_id == little);
+    const loc::Frame here{{loc::ScopeKind::direct, scope_id, 0, {}}, loc::Event::position, {515000, -1250000}, 1500};
+    auto wrong = here;
+    wrong.scope.id ^= 1;
+    const auto quiet = fake::changes();
+    CHECK(!text_b.send_location(kDirectLocationIdBit | 1, wrong, b.now));
+    CHECK(!text_b.send_location(1, here, b.now));  // the phone's ID space
+    CHECK(!text_b.send_text(kDirectLocationIdBit | 9, view(peer_text), b.now));
+    CHECK(fake::changes() == quiet && !radio_b.queued && text_b.send_state() == Text::SendState::acknowledged);
+    CHECK(text_b.send_location(kDirectLocationIdBit | 1, here, b.now) && text_b.location_in_flight());
+    // One DATA at a time: text and another position wait.
+    CHECK(!text_b.send_text(9, view(peer_text), b.now));
+    CHECK(!text_b.send_location(kDirectLocationIdBit | 2, here, b.now));
+    text_b.service(b.now);
+    const auto position_b = radio_b.launch(text_b, b.now);
+    CHECK(text_a.receive(view(position_b), a.now) == Text::Ingress::delivered);
+    const auto got = text_a.take_received(a.now);
+    CHECK(got && got->kind == Text::Payload::location && got->size == 0 &&
+          got->location.event == loc::Event::position && got->location.scope.id == scope_id &&
+          got->location.position.latitude_e4 == 515000 && got->location.position.longitude_e4 == -1250000 &&
+          got->location.fix_age_ms == 1500 && (got->identity.message_id & kDirectLocationIdBit));
+    CHECK(!text_a.take_received(a.now));
+    text_a.service(a.now);
+    const auto ack_position = radio_a.launch(text_a, a.now);
+    CHECK(text_b.receive(view(ack_position), b.now) == Text::Ingress::location_acknowledged);
+    // The earlier text's state is untouched by the position's ACK.
+    CHECK(!text_b.location_in_flight() && text_b.send_state() == Text::SendState::acknowledged);
+
+    f5_test::active_case = "requirement 7: a lost location frame ends only itself";
+    const loc::Frame stopped{{loc::ScopeKind::direct, scope_id, 0, {}}, loc::Event::stop, {}, 0};
+    CHECK(text_b.send_location(kDirectLocationIdBit | 2, stopped, b.now));
+    text_b.service(b.now);
+    (void)radio_b.launch(text_b, b.now);  // never heard
+    b.now += 4000;
+    text_b.service(b.now);
+    CHECK(!text_b.location_in_flight() && text_b.send_state() == Text::SendState::acknowledged && b.rekey->ready());
+    CHECK(!radio_b.queued);
+
     f5_test::active_case = "durable block cancels stale queued DATA and refuses authenticated ingress";
     const auto late_b = offer(text_b, radio_b, 4, peer_text, b.now);
     CHECK(text_a.send_text(5, view(long_text), a.now));
@@ -625,6 +669,25 @@ struct Air {
     }
 };
 
+// Requirement 7: the board's location owner as the chat radio sees it. It
+// answers only for the exact scope ID and generation the test sets.
+class FakeLocation final : public DirectLocationSource {
+public:
+    std::optional<location::v1::Frame> direct_position(std::uint64_t scope_id, std::uint64_t generation,
+                                                       std::uint64_t) override {
+        ++asked;
+        asked_scope = scope_id;
+        asked_generation = generation;
+        if (!sharing || scope_id != scope || generation != this->generation) return std::nullopt;
+        return location::v1::Frame{{location::v1::ScopeKind::direct, scope, 0, {}}, location::v1::Event::position,
+                                   {latitude, -1278}, 2000};
+    }
+    bool sharing{false};
+    std::uint64_t scope{0}, generation{0}, asked_scope{0}, asked_generation{0};
+    std::int32_t latitude{515074};
+    unsigned asked{0};
+};
+
 std::uint64_t generation(DirectConversationOwner& owner, const DirectBinding& binding) {
     const auto grant = owner.traffic_grant(binding);
     return grant ? grant->generation : 0;
@@ -757,6 +820,86 @@ void radio_conversation() {
     CHECK(radio_b->delivery(slot_b, gen_b1, 4, phase) == DirectResult::ok &&
           phase == DirectConfigurationDelivery::delivered);
 
+    f5_test::active_case = "requirement 7: the location audience is the exact scope ID and generation";
+    const auto scope_id = direct_location_scope_id(binding_a->scope);
+    CHECK(scope_id != 0 && scope_id == direct_location_scope_id(binding_b->scope));
+    CHECK(direct_location_audience(owner_a, scope_id, gen_a1));
+    CHECK(!direct_location_audience(owner_a, scope_id, gen_a));       // an earlier generation
+    CHECK(!direct_location_audience(owner_a, scope_id, gen_a1 + 1));  // not yet
+    CHECK(!direct_location_audience(owner_a, scope_id ^ 1, gen_a1));  // another scope ID
+    CHECK(!direct_location_audience(owner_a, 0, gen_a1) && !direct_location_audience(owner_a, scope_id, 0));
+
+    f5_test::active_case = "requirement 7: A's position goes at once, then at most every 60 s";
+    FakeLocation where_a;
+    where_a.scope = scope_id;
+    where_a.generation = gen_a1;
+    radio_a.bind_location(&where_a);
+    DirectLocationPin pin{};
+    CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::busy);
+    air.run(3000);
+    CHECK(where_a.asked && where_a.asked_scope == scope_id && where_a.asked_generation == gen_a1);
+    CHECK(radio_a.location_counters().sent == 0);  // no lease: nothing, not even a stop
+    where_a.sharing = true;
+    air.run(3000);
+    CHECK(radio_a.location_counters().sent == 1 && radio_b->location_counters().received == 1);
+    CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::ok);
+    CHECK(pin.slot == slot_b && pin.generation == gen_b1 && pin.current && pin.age_seconds >= 2 &&
+          pin.age_seconds < 6 && pin.latitude_e4 == 515074 && pin.longitude_e4 == -1278);
+    CHECK(radio_b->location(slot_b, gen_b1 + 1, pin) == DirectResult::stale);
+    // Location frames never enter the phone's text records: no delivery entry,
+    // no inbox entry, and a phone text ID with the top bit is refused.
+    CHECK(radio_a.delivery(slot_a, gen_a1, kDirectLocationIdBit | 1, phase) == DirectResult::refused);
+    CHECK(radio_b->received(slot_b, gen_b1, 1, in) == DirectResult::busy);
+    CHECK(radio_a.send(slot_a, gen_a1, kDirectLocationIdBit | 5, hello.data(), hello.size()) ==
+          DirectResult::refused);
+    air.run(50000);
+    CHECK(radio_a.location_counters().sent == 1);
+    air.run(10000);
+    CHECK(radio_a.location_counters().sent == 2 && radio_b->location_counters().received == 2);
+
+    f5_test::active_case = "requirement 7: a stop clears the pin; text goes before a new position";
+    where_a.sharing = false;
+    air.run(3000);
+    CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::busy);
+    const auto sent_before = radio_a.location_counters().sent;
+    air.run(3000);
+    CHECK(radio_a.location_counters().sent == sent_before);  // one stop, then quiet
+    CHECK(radio_a.send(slot_a, gen_a1, 20, hello.data(), hello.size()) == DirectResult::ok);
+    where_a.sharing = true;  // the lease starts again while a text waits
+    air.tick(100);
+    CHECK(radio_a.location_counters().sent == sent_before);
+    air.run(3000);
+    CHECK(radio_a.delivery(slot_a, gen_a1, 20, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::delivered);
+    CHECK(radio_a.location_counters().sent == sent_before + 1);
+    CHECK(radio_b->received(slot_b, gen_b1, 1, in) == DirectResult::ok && in.size == hello.size());
+
+    f5_test::active_case = "requirement 7: a phone text waits while a position is in flight";
+    where_a.sharing = false;
+    air.run(3000);  // the stop
+    where_a.sharing = true;
+    a.now += 100;
+    radio_a.service(true, false);  // the position is queued in the session, not on air
+    CHECK(radio_a.has_work());
+    CHECK(radio_a.send(slot_a, gen_a1, 21, hello.data(), hello.size()) == DirectResult::busy);
+    air.run(9000);  // its single attempt waits for the next send slot, then ends
+    CHECK(radio_a.send(slot_a, gen_a1, 21, hello.data(), hello.size()) == DirectResult::ok);
+    air.run(3000);
+
+    f5_test::active_case = "requirement 7: a pin ages to stale at 150 s and is gone at 240 s";
+    CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::ok && pin.current);
+    air.b_on = false;
+    where_a.sharing = false;  // the stop is lost: B keeps the pin
+    air.run(3000);
+    CHECK(owner_a.traffic_grant(*binding_a) && generation(owner_a, *binding_a) == gen_a1);  // the loss ends only it
+    air.b_on = true;
+    air.run(144000);
+    CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::ok && !pin.current && pin.age_seconds >= 150 &&
+          pin.age_seconds < 240);
+    air.run(90000);
+    CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::busy);
+    radio_a.bind_location(nullptr);
+
     f5_test::active_case = "chat radio: B restarts; keys renewed again, new generation";
     radio_b->close();
     CHECK(!port_b.held && !queue_b.queued);
@@ -780,6 +923,19 @@ void radio_conversation() {
     CHECK(radio_a.delivery(slot_a, gen_a2, 9, phase) == DirectResult::ok &&
           phase == DirectConfigurationDelivery::delivered);
 
+    f5_test::active_case = "requirement 7: a new generation needs fresh consent; it clears the pin";
+    FakeLocation where_b;
+    where_b.scope = scope_id;
+    where_b.generation = gen_b1;  // consent given under the old generation
+    where_b.sharing = true;
+    radio_b->bind_location(&where_b);
+    air2.run(3000);
+    CHECK(where_b.asked_generation == gen_b2 && radio_b->location_counters().sent == 0);
+    where_b.generation = gen_b2;
+    air2.run(3000);
+    CHECK(radio_b->location_counters().sent == 1 && radio_a.location_counters().received >= 1);
+    CHECK(radio_a.location(slot_a, gen_a2, pin) == DirectResult::ok && pin.current);
+
     f5_test::active_case = "chat radio: peer gone; the send ends failed, never delivered";
     air2.b_on = false;
     CHECK(radio_a.send(slot_a, gen_a2, 10, hello.data(), hello.size()) == DirectResult::ok);
@@ -787,7 +943,17 @@ void radio_conversation() {
     // The failed lease ends the generation: the phone reads the conversation again.
     CHECK(radio_a.delivery(slot_a, gen_a2, 10, phase) == DirectResult::stale);
     CHECK(!owner_a.traffic_grant(*binding_a));
+    CHECK(radio_a.location(slot_a, gen_a2, pin) == DirectResult::stale);
     air2.b_on = true;
+    for (std::uint64_t spent = 0; spent < 150000 && !(generation(owner_a, *binding_a) > gen_a2 &&
+                                                      generation(*owner_b, *binding_b) > gen_b2); spent += 100)
+        air2.tick(100);
+    const auto gen_a3 = generation(owner_a, *binding_a);
+    CHECK(gen_a3 > gen_a2);
+    // B's phone consented under its old generation: nothing new; A's old pin is gone.
+    air2.run(3000);
+    CHECK(radio_a.location(slot_a, gen_a3, pin) == DirectResult::busy);
+    radio_b->bind_location(nullptr);
 
     f5_test::active_case = "chat radio: End stops the chat, frees the identity and the lanes";
     const auto retires = port_a.retires;

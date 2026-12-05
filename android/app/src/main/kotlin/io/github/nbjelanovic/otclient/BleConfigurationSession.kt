@@ -46,7 +46,10 @@ internal class BleConfigurationSession(
     private var regionPending: RegionPending? = null
     private data class PublicPending(val exchange: UInt, val request: CompanionPublicProfilePayload)
     private var publicPending: PublicPending? = null
-    private class LocationTarget(val group: V1BoardGroupSummary, val binding: LocationBinding)
+    /** A group's verified roster, or (requirement 7) a Ready chat outside a group. */
+    private class LocationTarget(val group: V1BoardGroupSummary?, val direct: CompanionDirectBinding?, val binding: LocationBinding)
+    private fun currentBinding(target: LocationTarget): LocationBinding? =
+        target.group?.let { groupLocationBinding(it) } ?: target.direct?.let { directLocationBinding(it) }
     private class LocationPending(
         val exchange: UInt,
         val target: LocationTarget,
@@ -167,7 +170,41 @@ internal class BleConfigurationSession(
         result: (CompanionLocationReply?) -> Unit,
     ): Boolean {
         if (locationCleanup.isNotEmpty()) return false
-        return sendLocation(LocationTarget(group, binding), operation, lease, fix, result)
+        return sendLocation(LocationTarget(group, null, binding), operation, lease, fix, result)
+    }
+
+    /**
+     * Requirement 7: a Ready chat's location audience. Scope id: the first 8 bytes of the chat's
+     * scope (little-endian); generation: its current traffic generation, so new keys need new consent.
+     */
+    fun directLocationBinding(chat: CompanionDirectBinding): LocationBinding? {
+        if (closed || !isCurrent()) return null
+        val conversation = direct?.readyConversation(chat) ?: return null
+        val scope = chat.scope
+        var id = 0L
+        for (i in 7 downTo 0) id = (id shl 8) or (scope[i].toLong() and 0xff)
+        val generation = conversation.generation.toLong()
+        if (id == 0L || generation <= 0L) return null
+        return LocationBinding(LocationAudience(LocationAudienceKind.DIRECT, id, generation), context.device)
+    }
+
+    fun submitDirectLocation(
+        chat: CompanionDirectBinding,
+        binding: LocationBinding,
+        operation: CompanionLocationOperation,
+        lease: Long,
+        fix: PhoneLocationFix?,
+        result: (CompanionLocationReply?) -> Unit,
+    ): Boolean {
+        if (locationCleanup.isNotEmpty()) return false
+        return sendLocation(LocationTarget(null, chat, binding), operation, lease, fix, result)
+    }
+
+    fun queueDirectLocationCleanup(chat: CompanionDirectBinding, binding: LocationBinding,
+        operation: CompanionLocationOperation, lease: Long = 0L) {
+        if ((operation != CompanionLocationOperation.STOP && operation != CompanionLocationOperation.WITHDRAW) ||
+            directLocationBinding(chat) != binding) return
+        queueCleanup(LocationTarget(null, chat, binding), operation, lease)
     }
 
     fun queueGroupLocationCleanup(
@@ -178,12 +215,18 @@ internal class BleConfigurationSession(
     ) {
         if ((operation != CompanionLocationOperation.STOP && operation != CompanionLocationOperation.WITHDRAW) ||
             groupLocationBinding(group) != binding) return
-        // Only the current board's four verified slots can contribute cleanup work.
-        locationCleanup.entries.removeAll { groupLocationBinding(it.value.target.group) != it.key }
+        queueCleanup(LocationTarget(group, null, binding), operation, lease)
+    }
+
+    private fun queueCleanup(target: LocationTarget, operation: CompanionLocationOperation, lease: Long) {
+        val binding = target.binding
+        // Only the current board's verified groups and Ready chats can contribute cleanup work.
+        locationCleanup.entries.removeAll { currentBinding(it.value.target) != it.key }
         val previous = locationCleanup[binding]
         if (previous?.operation == CompanionLocationOperation.WITHDRAW) return
-        if (locationCleanup.size >= CompanionGroupConfigurationCodec.SLOT_COUNT && previous == null) return
-        locationCleanup[binding] = LocationCleanup(LocationTarget(group, binding), operation, lease)
+        if (locationCleanup.size >= CompanionGroupConfigurationCodec.SLOT_COUNT +
+            CompanionDirectConfigurationCodec.CONVERSATIONS && previous == null) return
+        locationCleanup[binding] = LocationCleanup(target, operation, lease)
     }
 
     val hasLocationCleanup: Boolean get() = locationCleanup.isNotEmpty()
@@ -204,19 +247,27 @@ internal class BleConfigurationSession(
         fix: PhoneLocationFix?,
         result: (CompanionLocationReply?) -> Unit,
     ): Boolean {
-        if (busy || groupLocationBinding(target.group) != target.binding) return false
+        if (busy || currentBinding(target) != target.binding) return false
         if (fix != null && (fix.capturedAtMs <= 0L || fix.ageMs !in 0L until PHONE_FIX_FRESH_MS)) return false
-        val scope = groups?.locationGroup(target.group)?.scope ?: return false
-        val request = CompanionLocationRequest(
-            operation = operation, kind = CompanionLocationCodec.GROUP_KIND, slot = target.group.slot,
-            scopeId = scope.groupId, generation = target.group.version.toULong(), lease = lease.toULong(),
-            sample = fix?.capturedAtMs?.toULong() ?: 0uL, ageMs = fix?.ageMs?.toInt() ?: 0,
+        val group = target.group
+        val request = if (group != null) {
+            val scope = groups?.locationGroup(group)?.scope ?: return false
+            CompanionLocationRequest(
+                operation = operation, kind = CompanionLocationCodec.GROUP_KIND, slot = group.slot,
+                scopeId = scope.groupId, generation = group.version.toULong(), lease = lease.toULong(),
+                sample = fix?.capturedAtMs?.toULong() ?: 0uL, ageMs = fix?.ageMs?.toInt() ?: 0,
+                latitudeE4 = fix?.latitudeE4 ?: 0, longitudeE4 = fix?.longitudeE4 ?: 0,
+                adminFingerprint = scope.adminFingerprint, rosterDigest = scope.rosterDigest,
+            )
+        } else CompanionLocationRequest(
+            operation = operation, kind = CompanionLocationCodec.DIRECT_KIND, slot = CompanionLocationCodec.DIRECT_SLOT,
+            scopeId = target.binding.audience.scopeId.toULong(), generation = target.binding.audience.generation.toULong(),
+            lease = lease.toULong(), sample = fix?.capturedAtMs?.toULong() ?: 0uL, ageMs = fix?.ageMs?.toInt() ?: 0,
             latitudeE4 = fix?.latitudeE4 ?: 0, longitudeE4 = fix?.longitudeE4 ?: 0,
-            adminFingerprint = scope.adminFingerprint, rosterDigest = scope.rosterDigest,
         )
         val payload = CompanionLocationCodec.encode(request) ?: return false
         val exchange = allocate() ?: return false
-        if (groupLocationBinding(target.group) != target.binding) return false
+        if (currentBinding(target) != target.binding) return false
         val pending = LocationPending(exchange, target, operation, lease.toULong(), result)
         locationPending = pending
         // Keep the coordinate buffer inside this dispatch. No observer runs between admission and the write.
@@ -232,7 +283,7 @@ internal class BleConfigurationSession(
     private fun finishLocation(pending: LocationPending, reply: CompanionLocationReply?) {
         locationPending = null
         update(state.copy(busy = busy))
-        pending.result(reply.takeIf { groupLocationBinding(pending.target.group) == pending.target.binding })
+        pending.result(reply.takeIf { currentBinding(pending.target) == pending.target.binding })
     }
 
     fun readRegion(): Boolean = startRegion(CompanionRegionPayload(1))

@@ -174,6 +174,7 @@ class BleDirectSessionTest {
                     if (c.after == 0u) h.answer(text(2, 7uL, 1u, "hello A")) else h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)) }
                 is CompanionDirectCommand.PollDelivery -> { asked += CompanionDirectOperation.DELIVERY
                     h.answer(delivery(2, 7uL, c.messageId, CompanionDirectDelivery.DELIVERED)) }
+                is CompanionDirectCommand.PollLocation -> h.answer(plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY))
                 else -> h.answer(readResult((c as CompanionDirectCommand.Read).slot, CompanionDirectState.READY, 7uL))
             }
             while (h.session.waiting) { h.session.poll(); val c = h.last.second
@@ -246,6 +247,72 @@ class BleDirectSessionTest {
     }
 
     @Test
+    fun readyChatAsksForTheOtherPositionAndAgesItOut() {
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 4uL)))
+        var location: CompanionDirectCommand.PollLocation? = null
+        repeat(V1DirectChatRules.LOCATION_EVERY_TICKS) {
+            assertTrue(h.session.poll())
+            when (val c = h.last.second) {
+                is CompanionDirectCommand.PollLocation -> { location = c; h.answer(position(0, 4uL, ageSeconds = 20u)) }
+                is CompanionDirectCommand.PollReceived -> h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
+                is CompanionDirectCommand.Read -> h.answer(readResult(c.slot, CompanionDirectState.READY, 4uL))
+                else -> error("unexpected $c")
+            }
+        }
+        assertEquals(CompanionDirectCommand.PollLocation(0, 4uL), location)
+        val pin = h.session.state().chats.single().peerLocation!!
+        assertEquals(20L, pin.ageSeconds(h.now))
+        assertFalse(pin.stale(h.now))
+        h.now += 130_000
+        assertTrue(pin.stale(h.now))
+        h.now += 100_000
+        assertNull(h.session.state().chats.single().peerLocation, "gone by 240 s")
+    }
+
+    @Test
+    fun aBoardWithoutLocationIsNotAskedAgainOnThisLink() {
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 4uL)))
+        var asked = 0
+        repeat(V1DirectChatRules.LOCATION_EVERY_TICKS * 3) {
+            if (!h.session.poll()) return@repeat
+            when (val c = h.last.second) {
+                is CompanionDirectCommand.PollLocation -> { asked++; h.session.lost(h.last.first) }
+                is CompanionDirectCommand.PollReceived -> h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
+                is CompanionDirectCommand.Read -> h.answer(readResult(c.slot, CompanionDirectState.READY, 4uL))
+                else -> h.answer(plain(CompanionDirectOperation.DELIVERY, CompanionDirectStatus.BUSY))
+            }
+        }
+        assertEquals(DIRECT_LOCATION_FAILURES_BEFORE_OFF, asked, "one lost reply is not enough to stop asking")
+    }
+
+    @Test
+    fun shareChosenWithTheInvitationFollowsTheChatItStarted() {
+        val h = Harness()
+        h.session.connected(); h.drainReads()
+        assertTrue(h.session.submit(V1DirectAction.ShareWhenStarted(true)))
+        assertTrue(h.session.state().shareChoice)
+        h.session.submit(V1DirectAction.StartChat); h.answer(plain(CompanionDirectOperation.BEGIN))
+        h.session.poll(); h.answer(bindingResult(CompanionDirectOperation.REVIEW))
+        h.session.submit(V1DirectAction.Accept); h.answer(plain(CompanionDirectOperation.ACCEPT))
+        h.session.poll(); h.answer(plain(CompanionDirectOperation.FINISH))
+        assertFalse(h.session.state().shareChoice, "used up by this invitation")
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 2uL)))
+        assertTrue(h.session.state().chats.single().shareWhenReady)
+        h.session.submit(V1DirectAction.ShareChoiceUsed(binding))
+        assertFalse(h.session.state().chats.single().shareWhenReady)
+
+        // A declined invitation carries nothing over.
+        h.session.submit(V1DirectAction.ShareWhenStarted(true))
+        h.session.submit(V1DirectAction.EnterCode(222222)); h.answer(plain(CompanionDirectOperation.BEGIN))
+        h.session.submit(V1DirectAction.Decline); h.answer(plain(CompanionDirectOperation.DECLINE))
+        assertFalse(h.session.state().shareChoice)
+    }
+
+    @Test
     fun replyForAnotherExchangeIsNotTaken() {
         val h = Harness()
         h.session.connected()
@@ -283,6 +350,12 @@ class BleDirectSessionTest {
             bytes.copyInto(it, 24)
         }
     }
+    private fun position(slot: Int, generation: ULong, ageSeconds: UInt) =
+        header(32, CompanionDirectOperation.LOCATION).also {
+            it[8] = slot.toByte(); it[9] = 1
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(12, generation.toLong())
+                .putInt(20, ageSeconds.toInt()).putInt(24, 451_234).putInt(28, -1_221_234)
+        }
     private fun delivery(slot: Int, generation: ULong, id: UInt, phase: CompanionDirectDelivery) =
         header(24, CompanionDirectOperation.DELIVERY).also {
             it[8] = slot.toByte(); it[9] = phase.wire.toByte()
