@@ -262,6 +262,14 @@ def admitted_target_sources(cmake: str) -> list[str]:
             len(lora_tokens) == 32 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
             "LoRa link test sources must remain exact and opt-in")
     ordinary = ordinary[:lora_start] + ordinary[lora_end:]
+    # F12 B12: the power-cut hold adds exactly two sources, only to a Link Test image.
+    cut_start = ordinary.index("if(OPENTRAIL_LORA_LINK_TEST AND OPENTRAIL_F12_CUT_TEST)")
+    cut_end = ordinary.index("endif()", cut_start) + len("endif()")
+    require(set(re.findall(pattern, ordinary[cut_start:cut_end])) ==
+            {"f12_cut_hold.cpp", "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/f12_cut_point.cpp"} and
+            "list(APPEND OPENTRAIL_LORA_SOURCES" in ordinary[cut_start:cut_end],
+            "the F12 power-cut hold sources must stay exact and Link Test only")
+    ordinary = ordinary[:cut_start] + ordinary[cut_end:]
     ordinary_tokens = re.findall(pattern, ordinary)
     require("if(OPENTRAIL_CONFIRMATION_EVALUATION)" in evaluation and
             set(evaluation_tokens) == expected_evaluation and len(evaluation_tokens) == 7,
@@ -414,6 +422,8 @@ def test_contract() -> None:
         "main/board_direct_runtime.cpp",  # F9 direct conversations, Link Test only (D-232)
         "main/board_direct_runtime.hpp",
         "main/board_phone_text_backend.hpp",  # D-143 opt-in app-task F7 bridge
+        "main/f12_cut_hold.cpp",  # F12 B12 power-cut hold, Link Test bench image only
+        "main/f12_cut_hold.hpp",
         "main/companion_phone_text_gatt.hpp",  # D-143 route on existing protected attributes
         "main/board_pairing_result.hpp",  # D-111: guarded pure result projection, real-session tested
         "main/idf_component.yml",
@@ -3968,6 +3978,31 @@ def test_f6_phone_status_surface() -> None:
             "phone quick statuses must enter the bounded F5 packet session and report its correlated ACK")
 
 
+def test_f12_cut_hold_surface() -> None:
+    # F12 B12: the power-cut hold is a Link Test bench opt-in, refused by a V1
+    # production build, and compiles to nothing in every other image.
+    cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
+    component = (TARGET / "main/CMakeLists.txt").read_text(encoding="utf-8")
+    app = SOURCE.read_text(encoding="utf-8")
+    hold = (TARGET / "main/f12_cut_hold.hpp").read_text(encoding="utf-8")
+    hook = (ROOT / "firmware/components/persistence/include/opentrail/f12_cut_point.hpp").read_text(encoding="utf-8")
+    require(bool(re.search(r'option\(OPENTRAIL_F12_CUT_TEST "[^"]+" OFF\)', cmake)),
+            "the F12 power-cut hold must be a default-off bench opt-in")
+    production_switches = re.search(r"foreach\(bench_switch IN ITEMS([^)]*)\)", cmake)
+    require(production_switches is not None and "OPENTRAIL_F12_CUT_TEST" in production_switches[1].split(),
+            "a V1 production build must refuse the F12 power-cut hold")
+    require("if(OPENTRAIL_F12_CUT_TEST AND NOT OPENTRAIL_LORA_LINK_TEST)" in cmake,
+            "the F12 power-cut hold must require Link Test")
+    require("OPENTRAIL_F12_CUT_TEST=$<AND:$<BOOL:${OPENTRAIL_LORA_LINK_TEST}>,$<BOOL:${OPENTRAIL_F12_CUT_TEST}>>"
+            in component, "the F12 define must be off unless Link Test is on")
+    require("opentrail::target::heltec_v4_bench::install_f12_cut_hold();" in app and
+            "OPENTRAIL_F12_CUT_TEST" not in app,
+            "app_main registers the hold only through the Link Test block")
+    require("inline void install_f12_cut_hold() {}" in hold and
+            "inline void f12_cut_point(PersistentStorage&, StorageDomain, CutPath, unsigned, std::size_t,"
+            in hook, "without the opt-in the hold and the hook are empty inline functions")
+
+
 def main() -> int:
     tests = (test_contract, test_lora_link_test_filter, test_executed_oled_startup_flash_plan,
              test_physical_flash_plan, test_recovery_partition_layout,
@@ -3988,7 +4023,7 @@ def main() -> int:
     tests = (*tests, test_f5_messaging_runtime_surface, test_companion_gatt_layout_migration,
              test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface,
              test_f5_exchange_fits_status_session_cap,
-             test_f5_start_offer_repeats_while_attempt_open)
+             test_f5_start_offer_repeats_while_attempt_open, test_f12_cut_hold_surface)
     for test in tests:
         test()
         print(f"PASS: {test.__name__}")

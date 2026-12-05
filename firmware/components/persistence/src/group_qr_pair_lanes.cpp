@@ -1,4 +1,5 @@
 #include "opentrail/group_qr_pair_lanes.hpp"
+#include "opentrail/f12_cut_point.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -212,6 +213,7 @@ StorageError GroupQrPairLanes::LaneStorage::sync_slot(StorageDomain domain, std:
     std::copy(working.bytes.begin(), working.bytes.end(), image.data() + slot * kPersistentSlotBytes);
     if (!owner_.save(lane_, image)) return StorageError::io_failure;
     working.dirty = false;
+    f12_cut_point(*this, domain, CutPath::group_qr_pair, static_cast<unsigned>(lane_), slot);
     return StorageError::none;
 }
 

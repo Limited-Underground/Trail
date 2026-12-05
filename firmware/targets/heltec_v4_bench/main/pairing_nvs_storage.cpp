@@ -11,6 +11,7 @@
 #include "freertos/semphr.h"
 #include "nvs_flash.h"
 #include "opentrail/durable_group_roster.hpp"
+#include "opentrail/f12_cut_point.hpp"
 #include "opentrail/group_join_claims.hpp"
 #include "opentrail/group_message_numbers.hpp"
 #include "opentrail/group_pair_records.hpp"
@@ -846,12 +847,29 @@ PairingNvsStorage::Error PairingNvsStorage::PacketView::write_slot(
     return owner_.write_tuple(claim_.slot_, lane, domain, bank, offset, in);
 }
 
+#if defined(OPENTRAIL_F12_CUT_TEST) && OPENTRAIL_F12_CUT_TEST
+// F12 B12 (Link Test only): report the synced slot after the storage lock is
+// released, so a bench hold at this point blocks no other storage user.
+PairingNvsStorage::Error PairingNvsStorage::PacketView::sync_slot(Domain domain, std::size_t bank) {
+    Error result = Error::invalid_argument;
+    {
+        Guard guard;
+        const auto lane = lane_namespace();
+        if (lane) result = owner_.sync_tuple(claim_.slot_, lane, domain, bank);
+    }
+    if (result == Error::none)
+        persistence::f12_cut_point(*this, domain, persistence::CutPath::packet_lane,
+                                   static_cast<unsigned>(store_), bank, static_cast<unsigned>(claim_.slot_));
+    return result;
+}
+#else
 PairingNvsStorage::Error PairingNvsStorage::PacketView::sync_slot(Domain domain, std::size_t bank) {
     Guard guard;
     const auto lane = lane_namespace();
     if (!lane) return Error::invalid_argument;
     return owner_.sync_tuple(claim_.slot_, lane, domain, bank);
 }
+#endif
 
 bool PairingNvsStorage::budget_ok() {
     Guard guard;
@@ -1506,6 +1524,12 @@ DirectNvsStorage::Error DirectNvsStorage::Scope::View::write_slot(Domain d, std:
 }
 
 DirectNvsStorage::Error DirectNvsStorage::Scope::View::sync_slot(Domain d, std::size_t s) {
+#if defined(OPENTRAIL_F12_CUT_TEST) && OPENTRAIL_F12_CUT_TEST
+    const auto result = scope_.owner_.sync_tuple({scope_.slot_, generation_, store_, d, s});
+    if (result == Error::none) persistence::f12_cut_point(*this, d, persistence::CutPath::direct_chat, store_, s);
+    return result;
+#else
     return scope_.owner_.sync_tuple({scope_.slot_, generation_, store_, d, s});
+#endif
 }
 }  // namespace opentrail::target::heltec_v4_bench
