@@ -4,6 +4,31 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-05
 
+### OT-0386 MeshTrail App: chats outside a group (app task 6; A6, F9)
+
+Part of #100 and #102. Requirement 5 and D-230: a chat starts with an in-person code. The
+Messages tab now has **Start a chat** (this phone shows a 6-digit code) and **Enter code** (the
+other phone types it). Both devices then show each other's ID; each person holds the device
+button, then both phones show the other device's short code with **Accept**, **Decline** or
+**Block this device**. Accepted chats appear in the Messages list, named by that short code,
+with a chat screen (history both ways with time and delivery state, composer and quick
+messages once the chat is Ready, **End chat**, **Block**), a list of blocked devices with
+**Unblock**, and one notification per received text.
+
+The app side was the missing piece: `BleDirectSession` carries the OTDC v1 commands (kinds 0x0c
+and 0x90 on profile 5, PRs #304, #313, #341, #342, #352) on the shared configuration lane, one
+request at a time: it reads the 8 chats and 16 blocked devices after each connection, asks for
+the review every second during an invitation, and asks each Ready chat for new texts and
+delivery every 3 seconds. A send is never repeated by itself; one without an answer stays
+"Delivery not confirmed", as do texts sent under keys that were renewed since. A board without
+the direct backend (not a Link Test image) answers unavailable and the buttons stay hidden.
+**Pair two boards** is now shown only in Debug builds (D-221 Q-6; D-232). Chats are kept in
+memory while the app runs, like group chats.
+
+Host: `BleDirectSessionTest` (12), `V1DirectConversationsTest` (10), two runtime cases in
+`BleCompanionRuntimeTest`; full Android matrix in the PR. Bench: F9 session, after the board
+pair is removed (D-232).
+
 ### OT-0237e F12 B12 power-cut hold at counter and receive-floor writes
 
 Part of #88. A power cut at a random moment almost never hits a counter or

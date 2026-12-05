@@ -67,14 +67,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
 
-/** Task 3 (D-221 Q-1): the conversation list, one conversation, the quick-message editor, Nearby people. */
-internal enum class V1MessagesPage { LIST, CONVERSATION, CUSTOMIZE, NEARBY }
+/**
+ * Task 3 (D-221 Q-1): the conversation list, one conversation, the quick-message editor. Task 6 (D-230):
+ * Start a chat, Enter code and the blocked devices replace Nearby people.
+ */
+internal enum class V1MessagesPage { LIST, CONVERSATION, CUSTOMIZE, START_CHAT, ENTER_CODE, BLOCKED }
 
 internal const val V1_QUICK_MESSAGES_TAG = "quick-messages"
 internal const val V1_CONVERSATION_HISTORY_TAG = "conversation-history"
 
 internal const val V1_NO_CONVERSATIONS_TEXT =
-    "Pair your device with another MeshTrail device on the Device tab. Your conversation shows up here."
+    "Start a chat with someone next to you, or join a group on the Group tab. Your conversations show up here."
 
 @Composable
 internal fun V1MessagesScreen(
@@ -98,6 +101,10 @@ internal fun V1MessagesScreen(
     groupChat: V1GroupChatState = V1GroupChatState(),
     groups: V1BoardGroupState = V1BoardGroupState(),
     onSubmitGroupText: (ULong, String) -> Boolean = { _, _ -> false },
+    /** Task 6: chats outside a group, and whether the device is connected now. */
+    directChat: V1DirectChatState = V1DirectChatState(),
+    onDirectAction: (V1DirectAction) -> Boolean = { false },
+    connected: Boolean = false,
 ) {
     var page by rememberSaveable {
         mutableStateOf(when {
@@ -133,6 +140,10 @@ internal fun V1MessagesScreen(
     }
     // D-219: a group draft survives a rotation in memory; group IDs stay out of the saved state.
     var groupDrafts by rememberAcrossRotation { emptyMap<ULong, String>() }
+    val selectedDirectKey = V1ConversationKey.parse(selected) as? V1ConversationKey.Direct
+    val selectedDirect = selectedDirectKey?.let { directChat.chat(it.key) }
+    val directSeen by V1DirectChatReadMarks.seen.collectAsState()
+    var directDrafts by rememberAcrossRotation { emptyMap<String, String>() }
     val hasConversation = textMessages.recipient != null || quickStatus.recipient != null ||
         textMessages.history.isNotEmpty() || textMessages.queued.isNotEmpty() || textMessages.received != null
     androidx.activity.compose.BackHandler(enabled = page != V1MessagesPage.LIST) {
@@ -197,9 +208,15 @@ internal fun V1MessagesScreen(
     }
 
     when (page) {
-        V1MessagesPage.NEARBY -> V1PeopleScreen(V1PeopleScreenState(
-            statusMessage = "Finding nearby people isn't available yet."),
-            onAction = { if (it == V1PeopleUiAction.Back) page = V1MessagesPage.LIST })
+        V1MessagesPage.START_CHAT, V1MessagesPage.ENTER_CODE -> V1DirectStartScreen(
+            state = directChat,
+            enterCode = page == V1MessagesPage.ENTER_CODE,
+            connected = connected,
+            onAction = onDirectAction,
+            onBack = { page = V1MessagesPage.LIST },
+            onOpenChats = { page = V1MessagesPage.LIST },
+        )
+        V1MessagesPage.BLOCKED -> V1DirectBlockedScreen(directChat, onDirectAction) { page = V1MessagesPage.LIST }
         V1MessagesPage.CUSTOMIZE -> V1QuickMessageEditor(
             templates = templates,
             editable = loadedTemplates != null,
@@ -209,7 +226,26 @@ internal fun V1MessagesScreen(
                 page = if (hasConversation || selectedGroup != null) V1MessagesPage.CONVERSATION else V1MessagesPage.LIST
             },
         )
-        V1MessagesPage.CONVERSATION -> if (selectedGroup != null) V1GroupConversationScreen(
+        V1MessagesPage.CONVERSATION -> if (selectedDirect != null) V1DirectConversationScreen(
+            chat = selectedDirect,
+            state = directChat,
+            onAction = onDirectAction,
+            onBack = { page = V1MessagesPage.LIST },
+            nowMillis = nowMillis,
+            choices = (V1QuickMessages.builtIn + CompanionQuickStatus.entries.map(V1QuickStatusComposer::label) +
+                templates).distinct(),
+            connected = connected,
+            draft = directDrafts[selectedDirect.key.key].orEmpty(),
+            onDraftChange = { value ->
+                if (value.length <= V1_NAVIGATION_DRAFT_MAX_CHARS) {
+                    val k = selectedDirect.key.key
+                    directDrafts = if (value.isEmpty()) directDrafts - k else directDrafts + (k to value)
+                }
+            },
+        ) else if (selectedDirectKey != null) {
+            // The chat ended or this device no longer has it.
+            LaunchedEffect(selectedDirectKey) { page = V1MessagesPage.LIST }
+        } else if (selectedGroup != null) V1GroupConversationScreen(
             entry = selectedGroup,
             chat = groupChat,
             onBack = { page = V1MessagesPage.LIST },
@@ -253,11 +289,16 @@ internal fun V1MessagesScreen(
             seenThrough = seenThrough,
             nowMillis = nowMillis,
             onOpen = { selected = V1ConversationKey.Paired.key; page = V1MessagesPage.CONVERSATION },
-            onNearby = { page = V1MessagesPage.NEARBY },
             groupEntries = groupEntries,
             groupChat = groupChat,
             groupSeen = groupSeen,
             onOpenGroup = { entry -> selected = entry.key.key; page = V1MessagesPage.CONVERSATION },
+            directChat = directChat,
+            directSeen = directSeen,
+            onOpenDirect = { chat -> selected = chat.key.key; page = V1MessagesPage.CONVERSATION },
+            onStartChat = { page = V1MessagesPage.START_CHAT },
+            onEnterCode = { page = V1MessagesPage.ENTER_CODE },
+            onBlocked = { page = V1MessagesPage.BLOCKED },
         )
     }
 }
@@ -271,11 +312,16 @@ private fun V1ConversationList(
     seenThrough: Long,
     nowMillis: () -> Long,
     onOpen: () -> Unit,
-    onNearby: () -> Unit,
     groupEntries: List<V1GroupConversationEntry> = emptyList(),
     groupChat: V1GroupChatState = V1GroupChatState(),
     groupSeen: Map<ULong, Long> = emptyMap(),
     onOpenGroup: (V1GroupConversationEntry) -> Unit = {},
+    directChat: V1DirectChatState = V1DirectChatState(),
+    directSeen: Map<String, Long> = emptyMap(),
+    onOpenDirect: (V1DirectChatEntry) -> Unit = {},
+    onStartChat: () -> Unit = {},
+    onEnterCode: () -> Unit = {},
+    onBlocked: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -309,7 +355,7 @@ private fun V1ConversationList(
                         color = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        } else if (groupEntries.isEmpty()) {
+        } else if (groupEntries.isEmpty() && directChat.chats.isEmpty()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("No conversations yet", style = MaterialTheme.typography.titleLarge)
@@ -320,7 +366,9 @@ private fun V1ConversationList(
         groupEntries.forEach { entry ->
             V1GroupConversationCard(entry, groupChat.conversation(entry.groupId), groupSeen, nowMillis) { onOpenGroup(entry) }
         }
-        OutlinedButton(onClick = onNearby, modifier = Modifier.heightIn(min = 48.dp)) { Text("Nearby people") }
+        directChat.chats.forEach { chat -> V1DirectChatCard(chat, directSeen, nowMillis) { onOpenDirect(chat) } }
+        // Task 6 (D-230): chats outside a group start with a code shown on one phone and typed on the other.
+        V1DirectChatButtons(directChat, onStartChat, onEnterCode, onBlocked)
     }
 }
 

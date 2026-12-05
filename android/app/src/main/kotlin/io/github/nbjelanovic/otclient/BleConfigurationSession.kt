@@ -35,6 +35,9 @@ internal class BleConfigurationSession(
     /** Task 5: the group conversation, kept by the runtime across reconnects. */
     private val groupChat: V1GroupChatStore? = null,
     private val onGroupReceived: (V1GroupChatMessage) -> Unit = {},
+    /** Task 6: chats outside a group, kept by the runtime across reconnects. */
+    private val directChat: V1DirectChatStore? = null,
+    private val onDirectReceived: (V1DirectChatEntry, V1DirectMessage) -> Unit = { _, _ -> },
 ) {
     private val names = V1NameTransaction(V1NameAuthoritySource {
         V1NameAuthority(if(isCurrent()) V1NamePhase.READY else V1NamePhase.DISCONNECTED,context)
@@ -75,6 +78,22 @@ internal class BleConfigurationSession(
         changed = { update(state.copy(busy = busy)) },
         onReceived = onGroupReceived,
     ) else null
+    private val direct: BleDirectSession? = if (groups != null && directChat != null) BleDirectSession(
+        store = directChat,
+        isCurrent = isCurrent,
+        allocate = allocate,
+        send = { exchange, payload -> transmit(CompanionDirectConfigurationCodec.REQUEST_KIND, exchange, payload) },
+        changed = { update(state.copy(busy = busy)) },
+        onReceived = onDirectReceived,
+    ).also { it.connected() } else null
+
+    fun directChatState(): V1DirectChatState = direct?.state() ?: directChat?.state() ?: V1DirectChatState(available = false)
+    fun submitDirect(action: V1DirectAction): Boolean = !closed && direct?.submit(action, laneFree = !busy) == true
+    fun pollDirect(): Boolean = !closed && !busy && direct?.poll() == true
+    /** Follow-up questions about chats are waiting; the runtime asks again at once. */
+    val directWaiting: Boolean get() = direct?.waiting == true
+    fun directPollDelayMillis(): Long? = direct?.pollDelayMillis()
+
     /** Set when the board has more texts waiting; the runtime asks again at once. */
     var groupMessagesWaiting = false
         private set
@@ -103,7 +122,7 @@ internal class BleConfigurationSession(
 
     val busy: Boolean get() = namePending != null || timeExchange != null || regionPending != null ||
         publicPending != null || groups?.busy == true || locationPending != null || groupMessages?.busy == true ||
-            groupLocations?.busy == true
+            groupLocations?.busy == true || direct?.busy == true
 
     fun groupChatState(): V1GroupChatState = groupMessages?.state() ?: V1GroupChatState(available = groupChat?.available)
 
@@ -295,6 +314,10 @@ internal class BleConfigurationSession(
             finishLocation(pending, reply)
             return true
         }
+        if (frame.kind == CompanionDirectConfigurationCodec.RESPONSE_KIND) {
+            if (direct?.pendingExchange != frame.exchangeId) return false
+            return direct.receive(frame.exchangeId, frame.payload)
+        }
         if (frame.kind == CompanionGroupConfigurationCodec.RESPONSE_KIND) {
             if (groupMessages?.pendingExchange == frame.exchangeId) {
                 return groupMessages.receive(frame.exchangeId,
@@ -400,6 +423,10 @@ internal class BleConfigurationSession(
             update(state.copy(busy = busy))
             return
         }
+        if (direct?.pendingExchange == exchange) {
+            direct.lost(exchange)
+            return
+        }
         if(publicPending?.exchange==exchange) { publicPending=null;uncertainPublic();return }
         if(regionPending?.exchange==exchange) { regionPending=null;uncertainRegion();return }
         if(namePending?.exchangeId==exchange) {
@@ -411,12 +438,13 @@ internal class BleConfigurationSession(
     }
     fun pendingExchange(): UInt? = namePending?.exchangeId ?: timeExchange ?: regionPending?.exchange ?:
         publicPending?.exchange ?: groups?.pendingExchange ?: locationPending?.exchange ?: groupMessages?.pendingExchange ?:
-        groupLocations?.pendingExchange
+        groupLocations?.pendingExchange ?: direct?.pendingExchange
     fun close() {
         closed = true
         groups?.close()
         groupMessages?.close()
         groupLocations?.close()
+        direct?.close()
         val pending = locationPending
         locationPending = null
         locationCleanup.clear()
