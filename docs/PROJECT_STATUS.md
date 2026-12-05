@@ -320,7 +320,7 @@ Claude Code sessions in this repository now capture and enforce the Wio records 
 
 ## Heltec V4.3 radio-off build target
 
-The Heltec V4.3 (PCB print HTIT-WB32LAF V4.3) has a KCT8103L front end with different control pins from the V4.2 boards, so it gets its own build-only target, `firmware/targets/heltec_v43_radio_off` (D-142, I-085, #385): the shared component sources of the Heltec V4 default build plus a V4.3 board layer that holds the front end unpowered and the SX1262 in reset from the second-stage bootloader on. No Bluetooth, Wi-Fi or radio. Display and USB serial work; upload is refused. Records: [Firmwright V4.3 journal](firmwright/devices/heltec-v4.3/JOURNAL.md). Next: the owner-present stage-1 session on board C (identify, save flash, one write of this image, check that the radio stays off).
+The Heltec V4.3 (PCB print HTIT-WB32LAF V4.3) has a KCT8103L front end with different control pins from the V4.2 boards, so it gets its own build-only target, `firmware/targets/heltec_v43_radio_off` (D-142, I-085, #385): the shared component sources of the Heltec V4 default build plus a V4.3 board layer that holds the front end unpowered and the SX1262 in reset from the second-stage bootloader on. No Bluetooth, Wi-Fi or radio. Display and USB serial work; upload is refused. Records: [Firmwright V4.3 journal](firmwright/devices/heltec-v4.3/JOURNAL.md). The KCT8103L mode table cites Heltec's LNA Guide (W-004). Next: the owner-present stage-1 session on board C (identify, save flash, one write of this image, check that the radio stays off).
 
 ## MeshTrail Console pre-device work
 
@@ -349,8 +349,12 @@ no longer fails it on every fresh run (I-224, [progress entry](PROGRESS_LOG.md#o
 ## Development rules
 
 On 2026-11-11 the owner ended the November 2 product freeze and its November 3
-and November 4 exceptions. Development is active; device sessions, pushing,
-merging, signing and releases each need the owner's approval first. The
+and November 4 exceptions. Development is active. Device sessions, signing, releases and merges
+that publish or deploy each need the owner's approval first. Two things need
+no approval each time, by standing owner decisions: pushing topic branches and
+opening PRs for reviewed work (D-156), and merging a reviewed PR when every
+check passes on its current head, it is up to date with its base with no
+conflicts, and the merge publishes or deploys nothing (D-236). The
 [working contract](../CONTRIBUTING.md#working-contract) has the current rules.
 
 ## Reproducible bench build
