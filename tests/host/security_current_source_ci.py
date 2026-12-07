@@ -358,6 +358,16 @@ def run(output, cached_component=None, part="all"):
                    ROOT / "tests/host/group_introduced_pairs_tests.cpp"],
                   [*base, *f5_includes, f5_components / "identity/include", f5_components / "location/include"],
                   (), " I-159 introduced pair groups")
+            # F12 B12: the Link Test power-cut hook at every counter and receive
+            # floor write, and a cut copy of the store reopened at each point.
+            suite("f12_cut_point_tests",
+                  [f5_components / "persistence/src/f12_cut_point.cpp",
+                   f5_components / "persistence/src/group_qr_pair_lanes.cpp",
+                   f5_components / "persistence/src/configuration_store.cpp",
+                   f5_components / "persistence/src/outbound_counter_lease_store.cpp",
+                   ROOT / "tests/host/f12_cut_point_tests.cpp"],
+                  [*base, f5_components / "identity/include", f5_components / "delivery/include"],
+                  (), " groups)", defines=("-DOPENTRAIL_F12_CUT_TEST=1",))
             suite("companion_direct_configuration_tests",
                   [f5_components / "companion/src/companion_direct_configuration.cpp",
                    ROOT / "tests/host/companion_direct_configuration_tests.cpp"],

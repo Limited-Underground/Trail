@@ -29,6 +29,24 @@ Host: `BleDirectSessionTest` (12), `V1DirectConversationsTest` (10), two runtime
 `BleCompanionRuntimeTest`; full Android matrix in the PR. Bench: F9 session, after the board
 pair is removed (D-232).
 
+### OT-0237e F12 B12 power-cut hold at counter and receive-floor writes
+
+Part of #88. A power cut at a random moment almost never hits a counter or
+receive-floor write (one lease write per 16 counters, writes take milliseconds).
+The new Link Test only switch `OPENTRAIL_F12_CUT_TEST` reports each slot just
+written by the QR group pair lanes, introduced pair lanes, packet lanes and
+direct chat scopes, and the Heltec V4 cut image logs `F12CUT HOLD` and holds
+8 seconds there. A production build refuses the switch; with it off, the hook is
+an empty inline function. `tools/f12_cut_watch.py` watches one board's serial
+log, beeps at the chosen write, and its `check` mode applies the pass rule:
+power-on boot after the cut, lanes resumed, committed send counters only go up
+and receive floors never go down (packet lanes may start a new series only after
+a rekey). Tests: new native suite `f12_cut_point_tests` (cuts at every hook point
+on the real QR lanes, lease and replay stores), `f12_cut_watch_tests.py`
+(9 groups), target admission (30 groups); native matrix exit 0; cut image
+1,071,136 bytes, 0 warnings; with the switch off the Link Test image has the
+same size as main's. Not yet run on the boards.
+
 ### OT-0387 MeshTrail orientation skill and the push/merge rule (D-156, D-236)
 
 Part of #387. Added `.claude/skills/meshtrail-orientation/SKILL.md`, an owner-approved routing

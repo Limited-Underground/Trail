@@ -455,6 +455,14 @@ between its two writes reads as erased, so a cut write no longer closes a pair
 for good. Host-tested, not yet on the boards
 ([progress entry](PROGRESS_LOG.md#ot-0237e-f12-security-checks-a-lost-group-lane-record-is-refused)). Part of #88.
 
+For the power cut on the boards (bench row B12), a Link Test only switch,
+`OPENTRAIL_F12_CUT_TEST`, builds a cut image that logs and holds for 8 seconds
+after each send counter or receive floor write (body, then committed), so the
+owner can cut power at that exact state. A production build refuses the switch,
+and it needs the Link Test build. `tools/f12_cut_watch.py` beeps at the chosen
+write and checks the log afterwards. Host-tested; not yet run on the boards
+([progress entry](PROGRESS_LOG.md#ot-0237e-f12-b12-power-cut-hold-at-counter-and-receive-floor-writes)). Part of #88.
+
 ## Firmware host composition
 
 [OT-0005i](https://github.com/Limited-Underground/Trail/issues/75) has a local,
