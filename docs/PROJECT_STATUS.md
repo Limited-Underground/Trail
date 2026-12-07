@@ -361,7 +361,9 @@ conflicts, and the merge publishes or deploys nothing (D-236). The
 
 Public files in this repository do not name other mesh firmware projects (D-262, #392). Use
 "third-party firmware", "third-party companion" or "other mesh firmware"; the exact names, and
-links that carry them, stay in the owner's local records. A few pinned or append-only records
+links that carry them, stay in the owner's local records. The third-party companion bench tools
+and the Windows simulator's USB-companion path were retired; the simulator now offers its two
+local simulated companions only. A few pinned or append-only records
 keep the old wording; the [progress entry](PROGRESS_LOG.md#ot-0392-no-names-of-other-mesh-firmware-in-public-files-d-262)
 lists them.
 

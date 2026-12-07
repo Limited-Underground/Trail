@@ -8,7 +8,6 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $coreTestProject = Join-Path $projectRoot 'tests\windows-simulator\OpenTrail.Simulator.Core.Tests\OpenTrail.Simulator.Core.Tests.csproj'
 $windowsTestProject = Join-Path $projectRoot 'tests\windows-simulator\OpenTrail.Simulator.Windows.Tests\OpenTrail.Simulator.Windows.Tests.csproj'
 $uiTestProject = Join-Path $projectRoot 'tests\windows-simulator\OpenTrail.Simulator.Tests\OpenTrail.Simulator.Tests.csproj'
-$helperTest = Join-Path $projectRoot 'tests\host\windows_simulator_companion_bridge_tests.py'
 $nativeProtocolTest = Join-Path $projectRoot 'tests\host\portable_ui_host_protocol_tests.py'
 $nugetConfig = Join-Path $projectRoot 'tools\windows-loader\NuGet.Config'
 $temporaryRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
@@ -30,7 +29,7 @@ if ($null -eq $dotnet) {
 }
 $python = Get-Command python -ErrorAction SilentlyContinue
 if ($null -eq $python) {
-    throw 'Python is required for the private companion simulator helper tests.'
+    throw 'Python is required for the portable UI native protocol tests.'
 }
 
 $previousAppData = $env:APPDATA
@@ -70,11 +69,6 @@ try {
     & $dotnet.Source $windowsAssembly
     if ($LASTEXITCODE -ne 0) {
         throw "Simulator Windows bridge tests failed with exit code $LASTEXITCODE."
-    }
-
-    & $python.Source $helperTest
-    if ($LASTEXITCODE -ne 0) {
-        throw "Private companion simulator helper tests failed with exit code $LASTEXITCODE."
     }
 
     & $python.Source $nativeProtocolTest

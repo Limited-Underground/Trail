@@ -2752,16 +2752,6 @@ if (-not $?) {
     throw 'Wio Tracker L1 preflight host tests failed.'
 }
 
-& $python.Source (Join-Path $projectRoot 'tests\host\companion_channel_lease_tests.py')
-if ($LASTEXITCODE -ne 0) {
-    throw "Companion channel lease tests failed with exit code $LASTEXITCODE."
-}
-
-& $python.Source (Join-Path $projectRoot 'tests\host\companion_gnss_status_tests.py')
-if ($LASTEXITCODE -ne 0) {
-    throw "Companion GNSS status tests failed with exit code $LASTEXITCODE."
-}
-
 & $python.Source (Join-Path $projectRoot 'tests\host\wio_tracker_l1_gnss_authority_tests.py')
 if ($LASTEXITCODE -ne 0) {
     throw "Wio Tracker L1 GNSS authority tests failed with exit code $LASTEXITCODE."

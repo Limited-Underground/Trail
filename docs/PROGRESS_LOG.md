@@ -13,16 +13,27 @@ removed links to such projects or to vendor pages named after them are kept in t
 local records. The clean-room rule (AGENTS.md item 15, the orientation skill and the hardware
 runbook) now excludes "other mesh firmware projects (named in the owner's local records)".
 
-Code: 16 files renamed and identifiers, schema strings and labels changed to neutral words, for
-example `tools/companion_channel_lease.py`, `CompanionRuntimeProbe`, `UsbCompanionHost`,
-`ot_companion_runtime_evidence_v0`, `third_party_companion`, and the Heltec V4 bench contract
-keys `prior_firmware_*`. Historical source manifests (OT-232 to OT-242) list the renamed test
-paths; their hashes are of the files as they were then.
+Code: identifiers, schema strings and labels use neutral words, for example
+`CompanionRuntimeProbe`, `CompanionUsbRuntimeFamily`, `ot_companion_runtime_evidence_v0`,
+`third_party_companion`, and the Heltec V4 bench contract keys `prior_firmware_*`. Historical
+source manifests (OT-232 to OT-242) list the renamed test paths; their hashes are of the files
+as they were then.
+
+Retired (coordinator's decision, option B): the August–September 2026 bench tools that drove
+third-party companion radios over USB through that firmware's Python client (two-node,
+private-sample, three-node soak, critical-alert ACK and packet-v0 runs, GNSS status, channel
+diagnostics, USB health snapshot), the temporary-channel lease helper, their two host tests, and
+the Windows simulator's USB-companion path (the private Python bridge, its host, its 15-group
+host test and the helper and process groups of the simulator Windows tests). The simulator now
+offers only its two local simulated companions; the Console link, the dual virtual-LCD windows
+and the redacted runtime-evidence discovery parser are unchanged. Boards A and B run MeshTrail,
+so none of this had V1 use. Copies are in the owner's local archive and in Git history.
 
 Left as they were, listed in #392: earlier Firmwright journal entries (append-only), the
-hash-pinned OT-061 hardware record and one key of the hash-pinned OT-113 radio-profile
-contract (with its generator and test), and the import line of the third-party client package
-in the bench tools that use it. Git history keeps old text.
+OT-061 hardware record (pinned by the OT-103 evidence chain) and one key of the OT-113
+radio-profile contract with its generator and test (pinned by the crypto evidence chain).
+Rewriting either chain would rewrite well over a hundred pinned evidence records. Git history
+keeps old text.
 
 ## 2026-12-05
 

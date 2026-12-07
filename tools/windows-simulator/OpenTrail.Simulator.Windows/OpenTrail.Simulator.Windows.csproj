@@ -7,8 +7,5 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\OpenTrail.Simulator.Core\OpenTrail.Simulator.Core.csproj" />
-    <Content Include="..\usb_companion_bridge.py"
-             Link="usb_companion_bridge.py"
-             CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
