@@ -1,4 +1,4 @@
-"""Run a low-duty, crash-recoverable three-node MeshCore bench soak.
+"""Run a low-duty, crash-recoverable three-node third-party bench soak.
 
 Two USB Companions exchange ephemeral private-channel markers. A repeater is
 queried through its serial CLI before, during, and after the run. No identity,
@@ -17,11 +17,11 @@ import statistics
 import time
 from typing import Any
 
-from meshcore import MeshCore
+from meshcore import MeshCore as CompanionClient
 from meshcore.events import EventType
 import serial
 
-from meshcore_channel_lease import (
+from companion_channel_lease import (
     cleanup_lease,
     configure_lease,
     load_journal,
@@ -33,7 +33,7 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-async def companion_snapshot(node: MeshCore) -> dict[str, Any]:
+async def companion_snapshot(node: CompanionClient) -> dict[str, Any]:
     core = (await node.commands.get_stats_core()).payload
     radio = (await node.commands.get_stats_radio()).payload
     packets = (await node.commands.get_stats_packets()).payload
@@ -97,7 +97,7 @@ def repeater_snapshot(port: str) -> dict[str, Any]:
 
 
 async def wait_for_marker(
-    receiver: MeshCore, marker: str, timeout: float
+    receiver: CompanionClient, marker: str, timeout: float
 ) -> tuple[float, Any]:
     deadline = time.perf_counter() + timeout
     while time.perf_counter() < deadline:
@@ -114,7 +114,7 @@ async def wait_for_marker(
     raise TimeoutError("Timed out waiting for a soak marker")
 
 
-async def drain_duplicates(receiver: MeshCore, marker: str) -> int:
+async def drain_duplicates(receiver: CompanionClient, marker: str) -> int:
     duplicates = 0
     while True:
         event = await receiver.commands.get_msg(timeout=1.0)
@@ -206,13 +206,13 @@ async def run(
     journal_path: Path,
     output_path: Path,
 ) -> dict[str, Any]:
-    node_a: MeshCore | None = None
-    node_b: MeshCore | None = None
+    node_a: CompanionClient | None = None
+    node_b: CompanionClient | None = None
     cleanup = {port_a: False, port_b: False}
     samples: list[dict[str, Any]] = []
     result: dict[str, Any] = {
         "success": False,
-        "test": "low-duty three-node MeshCore bench soak",
+        "test": "low-duty three-node third-party bench soak",
         "started_utc": utc_now(),
         "requested_duration_minutes": duration_minutes,
         "interval_seconds": interval_seconds,
@@ -228,14 +228,14 @@ async def run(
     started = time.monotonic()
 
     try:
-        node_a = await MeshCore.create_serial(
+        node_a = await CompanionClient.create_serial(
             port=port_a, only_error=True, default_timeout=10
         )
-        node_b = await MeshCore.create_serial(
+        node_b = await CompanionClient.create_serial(
             port=port_b, only_error=True, default_timeout=10
         )
         if node_a is None or node_b is None:
-            raise ConnectionError("One or both MeshCore serial connections failed")
+            raise ConnectionError("One or both companion serial connections failed")
         nodes = {port_a: node_a, port_b: node_b}
         lease = await configure_lease(
             nodes,
@@ -389,7 +389,7 @@ def main() -> int:
         default=project_root
         / "build"
         / "hardware-test-state"
-        / "meshcore-soak-channel.json",
+        / "companion-soak-channel.json",
     )
     parser.add_argument(
         "--output",
@@ -397,7 +397,7 @@ def main() -> int:
         default=project_root
         / "build"
         / "hardware-test-state"
-        / "meshcore-three-node-soak.json",
+        / "companion-three-node-soak.json",
     )
     args = parser.parse_args()
     if not 0.1 <= args.duration_minutes <= 480:

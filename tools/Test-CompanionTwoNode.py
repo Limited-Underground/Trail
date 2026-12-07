@@ -1,4 +1,4 @@
-"""Run a bounded, read-only-except-for-two-messages MeshCore bench test.
+"""Run a bounded, read-only-except-for-two-messages third-party bench test.
 
 The script verifies that two USB Companion nodes share channel 0, captures
 baseline counters, sends one non-sensitive channel marker in each direction, and
@@ -15,11 +15,11 @@ import secrets
 import time
 from typing import Any
 
-from meshcore import MeshCore
+from meshcore import MeshCore as CompanionClient
 from meshcore.events import EventType
 
 
-async def snapshot(node: MeshCore) -> dict[str, Any]:
+async def snapshot(node: CompanionClient) -> dict[str, Any]:
     core = (await node.commands.get_stats_core()).payload
     radio = (await node.commands.get_stats_radio()).payload
     packets = (await node.commands.get_stats_packets()).payload
@@ -49,7 +49,7 @@ def deltas(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
 
 
 async def receive_matching(
-    receiver: MeshCore, expected: str, timeout: float
+    receiver: CompanionClient, expected: str, timeout: float
 ) -> tuple[float, Any]:
     deadline = time.perf_counter() + timeout
     while True:
@@ -59,7 +59,7 @@ async def receive_matching(
         event = await receiver.commands.get_msg(timeout=min(remaining, 2.0))
         received_at = time.perf_counter()
         if event is not None and event.type == EventType.CHANNEL_MSG_RECV:
-            # MeshCore prepends sender display text to channel
+            # The companion firmware prepends sender display text to channel
             # messages. Match the unique marker within the returned display
             # string instead of requiring the entire string to be identical.
             if expected in event.payload.get("text", ""):
@@ -67,7 +67,7 @@ async def receive_matching(
         await asyncio.sleep(0.1)
 
 
-async def drain_duplicates(receiver: MeshCore, expected: str) -> int:
+async def drain_duplicates(receiver: CompanionClient, expected: str) -> int:
     duplicates = 0
     while True:
         event = await receiver.commands.get_msg(timeout=2.0)
@@ -82,8 +82,8 @@ async def drain_duplicates(receiver: MeshCore, expected: str) -> int:
 
 
 async def run(port_a: str, port_b: str, timeout: float) -> dict[str, Any]:
-    node_a: MeshCore | None = None
-    node_b: MeshCore | None = None
+    node_a: CompanionClient | None = None
+    node_b: CompanionClient | None = None
     result: dict[str, Any] = {
         "ports": [port_a, port_b],
         "messages_attempted": 0,
@@ -92,14 +92,14 @@ async def run(port_a: str, port_b: str, timeout: float) -> dict[str, Any]:
     }
 
     try:
-        node_a = await MeshCore.create_serial(
+        node_a = await CompanionClient.create_serial(
             port=port_a, only_error=True, default_timeout=10
         )
-        node_b = await MeshCore.create_serial(
+        node_b = await CompanionClient.create_serial(
             port=port_b, only_error=True, default_timeout=10
         )
         if node_a is None or node_b is None:
-            raise ConnectionError("One or both MeshCore serial connections failed")
+            raise ConnectionError("One or both companion serial connections failed")
 
         channel_a = (await node_a.commands.get_channel(0)).payload
         channel_b = (await node_b.commands.get_channel(0)).payload
@@ -115,8 +115,8 @@ async def run(port_a: str, port_b: str, timeout: float) -> dict[str, Any]:
         before_b = await snapshot(node_b)
 
         async def send_one(
-            sender: MeshCore,
-            receiver: MeshCore,
+            sender: CompanionClient,
+            receiver: CompanionClient,
             direction: str,
         ) -> None:
             message = f"MC-TST-{secrets.token_hex(4)}"

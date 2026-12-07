@@ -31,7 +31,7 @@ public static class WindowsSerialInspectionProvider
             {
                 return CreateDocument(
                     allowlistedCandidates,
-                    MeshCoreRuntimeProbe.Inspect,
+                    CompanionRuntimeProbe.Inspect,
                     cancellationToken);
             }
         }
@@ -100,17 +100,17 @@ public static class WindowsSerialInspectionProvider
         var candidates = uniquePortNames
             .Select(static portName => new WindowsUsbSerialCandidate(
                 portName,
-                MeshCoreUsbRuntimeFamily.Unknown))
+                CompanionUsbRuntimeFamily.Unknown))
             .ToArray();
         return CreateDocument(
             candidates,
-            static (_, _) => MeshCoreRuntimeObservation.Unavailable,
+            static (_, _) => CompanionRuntimeObservation.Unavailable,
             CancellationToken.None);
     }
 
     internal static LoaderInspectionDocument CreateDocument(
         IEnumerable<WindowsUsbSerialCandidate> privateCandidates,
-        Func<WindowsUsbSerialCandidate, CancellationToken, MeshCoreRuntimeObservation>
+        Func<WindowsUsbSerialCandidate, CancellationToken, CompanionRuntimeObservation>
             runtimeProbe,
         CancellationToken cancellationToken)
     {
@@ -185,7 +185,7 @@ public static class WindowsSerialInspectionProvider
                     ]
                     :
                     [
-                        "Recognized MeshCore runtime evidence required",
+                        "Recognized third-party runtime evidence required",
                         "Low-level processor and memory probe required",
                         "Exact hardware profile required",
                         "Product target role unresolved",
@@ -216,7 +216,7 @@ public static class WindowsSerialInspectionProvider
                 Summary = $"{candidateCount} USB {noun} found · " +
                     $"{runtimeIdentifiedCount} runtime-identified · 0 ready to flash",
                 Notice =
-                    "An installed MeshCore runtime name is not an exact supported-board claim. " +
+                    "An installed third-party runtime name is not an exact supported-board claim. " +
                     "Port names and device identity remain private, and Flash stays disabled.",
             },
             GlobalActions = new LoaderGlobalActions

@@ -2,6 +2,28 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-07
+
+### OT-0392 No names of other mesh firmware in public files (D-262)
+
+Part of #392. The owner decided on 2026-12-07 (D-262) that files which are or may become public
+do not name other mesh firmware projects. Prose in docs, hardware and test records, the backlog
+and this log now says "third-party firmware", "third-party companion" or "other mesh firmware";
+removed links to such projects or to vendor pages named after them are kept in the owner's
+local records. The clean-room rule (AGENTS.md item 15, the orientation skill and the hardware
+runbook) now excludes "other mesh firmware projects (named in the owner's local records)".
+
+Code: 16 files renamed and identifiers, schema strings and labels changed to neutral words, for
+example `tools/companion_channel_lease.py`, `CompanionRuntimeProbe`, `UsbCompanionHost`,
+`ot_companion_runtime_evidence_v0`, `third_party_companion`, and the Heltec V4 bench contract
+keys `prior_firmware_*`. Historical source manifests (OT-232 to OT-242) list the renamed test
+paths; their hashes are of the files as they were then.
+
+Left as they were, listed in #392: earlier Firmwright journal entries (append-only), the
+hash-pinned OT-061 hardware record and one key of the hash-pinned OT-113 radio-profile
+contract (with its generator and test), and the import line of the third-party client package
+in the bench tools that use it. Git history keeps old text.
+
 ## 2026-12-05
 
 ### OT-0386 MeshTrail App: chats outside a group (app task 6; A6, F9)
@@ -58,10 +80,10 @@ topic-branch pushes and PRs (D-156) and merges of reviewed, green, conflict-free
 or deploy nothing (D-236) need no per-change approval; device sessions, signing, releases and
 publishing merges still do.
 
-### OT-0385 Heltec V4.3 mode table from Heltec, not Meshtastic (W-004)
+### OT-0385 Heltec V4.3 mode table from Heltec, not other firmware (W-004)
 
-Part of #385. The KCT8103L mode table in the V4.3 pin map and board header came from Meshtastic
-source, which the clean-room rule (AGENTS.md item 15) excludes. It now cites Heltec's LNA Guide
+Part of #385. The KCT8103L mode table in the V4.3 pin map and board header came from another
+mesh firmware project's source, which the clean-room rule (AGENTS.md item 15) excludes. It now cites Heltec's LNA Guide
 (wiki.heltec.org, read 2026-12-05), which differs in one row: receive with the LNA is CSD=1,
 CTX=0 with CPS at either level. The RTC pad-hold reason (R-15) now rests on ESP-IDF behaviour.
 No code behaviour changed; the radio-off hold (all low) is shutdown in both tables. Journal W-004.
@@ -86,8 +108,8 @@ of down), so the V4.2 image must not run on it.
   map in `docs/firmwright/devices/heltec-v4.3/`; the device is registered in the hook config
   ahead of `heltec-v4`.
 - Host tests `heltec_v43_board_tests.cpp` and `heltec_v43_radio_off_target_tests.py`. Review
-  fixes (W-003): the hold first releases any RTC pad hold left by earlier firmware (Meshtastic
-  holds GPIO2, 5, 7 and 12 before sleep); CTX described as receive LNA/bypass (KCT8103L table,
+  fixes (W-003): the hold first releases any RTC pad hold left by earlier firmware (other
+  firmware holds GPIO2, 5, 7 and 12 before sleep); CTX described as receive LNA/bypass (KCT8103L table,
   not verified); bench plan enters download mode on first power-up and writes the OTA data.
   Two offline builds of `8484fa51` (ESP-IDF 6.0.2): app 182,688 B, 0 warnings, identical;
   hashes in the journal. No hardware; the stage-1 bench plan for board C is in the journal W-003.
@@ -8587,7 +8609,7 @@ and remaining gates](../tests/hardware/OT-169-177-HOST-FOUNDATIONS-2026-09-04.md
 
 - Selected only `OT-DEV-001`; `OT-DEV-002` remained disconnected and
   untouched. Manual ESP32-S3 ROM entry/exit returned to the unchanged public
-  MeshCore runtime before the owner authorized one full-chip erase and one
+  third-party runtime before the owner authorized one full-chip erase and one
   write of the four frozen OpenTrail regions. No private flash backup was
   requested.
 - Exact input hashes matched. The single erase/write completed, a separate
@@ -9268,7 +9290,7 @@ and remaining gates](../tests/hardware/OT-169-177-HOST-FOUNDATIONS-2026-09-04.md
   outgoing-queue, message-history, alert-history, freshness, and error state.
 - The current injected transport is explicitly local synthetic loopback. Two
   allowlisted simulated companions use private opaque endpoints with exclusive
-  assignment; no USB enumeration/open, MeshCore command, reset, flash,
+  assignment; no USB enumeration/open, third-party command, reset, flash,
   configuration, network service, cloud, account, or persistent assignment is
   present.
 - Fixed limits are 32 outgoing commands per client, 128 message entries, 32
@@ -9294,7 +9316,7 @@ and remaining gates](../tests/hardware/OT-169-177-HOST-FOUNDATIONS-2026-09-04.md
   publication-safety layers, and this warning-free 17-core/10-WPF simulator
   gate. The aggregate loader roster is separate, pre-existing loader evidence;
   remote CI confirmation remains a per-push gate.
-- OT-030 remains `partial`: live two-device USB/MeshCore binding, generation-
+- OT-030 remains `partial`: live two-device USB/third-party binding, generation-
   safe reconnect, private remembered assignments, actual protocol/firmware,
   real LoRa, physical LCD/touch/readability/power/thermal/boot/recovery, real-
   monitor DPI/theme/assistive-technology acceptance, packaging, installer,
@@ -9332,7 +9354,7 @@ and remaining gates](../tests/hardware/OT-169-177-HOST-FOUNDATIONS-2026-09-04.md
   groups` and, separately, `PASS: 15 host-only Wio GNSS lifecycle scenario
   groups`. The hardened complete host gate exited 0 with publication safety;
   Windows PowerShell parsing and the final diff check passed.
-- OT-020B contains no serial, PnP, BLE, MeshCore, discovery, live-device, or
+- OT-020B contains no serial, PnP, BLE, third-party firmware, discovery, live-device, or
   mutable device-command surface. The complete gate's pre-existing read-only
   loader precheck separately observed the public one-Heltec/one-SenseCAP/one-
   Wio roster; it is not OT-020B device evidence.
@@ -9441,7 +9463,7 @@ and remaining gates](../tests/hardware/OT-169-177-HOST-FOUNDATIONS-2026-09-04.md
   retaining a transient COM assignment, device path, serial number, identity,
   channel value, PIN, BLE address, or coordinate. No `TRACKER L1` DFU volume was
   present in normal runtime; DFU was not entered.
-- Recorded the owner's boundary that the unit was already flashed as MeshCore
+- Recorded the owner's boundary that the unit was already flashed as third-party firmware
   USB Companion and configured for a USA frequency plan before inspection.
   Shipping/pre-write firmware, role, settings, exact flasher target, and erase
   history therefore were not preserved or independently verified.
@@ -9850,7 +9872,7 @@ See [the dated OT-020 evidence](../tests/hardware/OT-020-2026-08-13.md).
   inspected firmware manifest. It compares only exact hardware-profile ID,
   processor, product role, received board revision, bootloader schema, and
   image-size capacity from a separate authoritative device profile.
-- Runtime model names, USB family, installed MeshCore role, vendor-family
+- Runtime model names, USB family, installed third-party role, vendor-family
   baseline, and the visible profile-candidate label cannot manufacture that
   authority. The two Heltec cards and SenseCAP card therefore remain
   `Exact-device match unavailable`.
@@ -9920,10 +9942,10 @@ See [the dated OT-020 evidence](../tests/hardware/OT-020-2026-08-13.md).
   assembled bench client `OT-DEV-002`. Host serial configuration failed before
   the ROM handshake; no stub, flash read, erase, write, eFuse, or firmware
   action occurred, and the attempt was not repeated.
-- The selected Heltec temporarily stopped answering its normal MeshCore runtime
+- The selected Heltec temporarily stopped answering its normal third-party runtime
   query. After USB reconnection/re-enumeration, all three bench candidates were
   again runtime-identified and zero were ready to flash.
-- The recovered unit retained its MeshCore firmware, companion role, repeat
+- The recovered unit retained its third-party firmware, companion role, repeat
   setting, and complete radio configuration; it reported 0 errors, an empty
   queue, and 0 receive errors. This is manual recovery evidence for one unit on
   this host, not a working automatic ROM-entry or supported-board claim.
@@ -10068,7 +10090,7 @@ See [the dated OT-020 evidence](../tests/hardware/OT-020-2026-08-13.md).
   OLED companions and the SenseCAP Solar repeater, with zero ready to flash.
   This does not change the evidence-weighted V1 percentage.
 
-### Source-free Windows MeshCore runtime identification
+### Source-free Windows third-party runtime identification
 
 - Replaced the packaged utility's generic-only serial-map view with direct
   Windows SetupAPI Ports-class discovery. This path does not use the laptop's
@@ -10076,13 +10098,13 @@ See [the dated OT-020 evidence](../tests/hardware/OT-020-2026-08-13.md).
   service. Exact allowlisted USB VID/PID pairs and COM names remain private to
   the probe and are never serialized or shown.
 - Added bounded native 115200-baud inspection for two fixed runtime shapes. The
-  companion path sends only MeshCore app-start and device-info requests and
+  companion path sends only third-party app-start and device-info requests and
   skips the private BLE-PIN bytes without decoding them. The repeater path sends
   only `board`, `ver`, and `get role`. There is no arbitrary serial command,
   line-toggle, reset, erase, bootloader, or firmware-write API.
 - The live built-in C# path independently reports three connected candidates,
   three runtime identities, and zero ready to flash: two `Heltec V4 OLED`
-  MeshCore USB companions and one `SenseCAP Solar` MeshCore repeater. The public
+  third-party firmware USB companions and one `SenseCAP Solar` third-party repeater. The public
   result contains no ports, serials, hardware-instance paths, raw replies,
   pairing data, device identities, keys, PINs, or coordinates.
 - Runtime identity is explicitly non-authoritative for the enclosed received
@@ -10234,8 +10256,8 @@ See [the dated OT-020 evidence](../tests/hardware/OT-020-2026-08-13.md).
   cards, blocker explanations, action state, and aggregate counts without
   exposing transport or device identity.
 - The live three-device result reads `3 found · 3 inspected · 0 ready to flash`
-  and presents one SenseCAP Solar MeshCore repeater plus two Heltec V4 OLED
-  MeshCore companions, all on the observed firmware build.
+  and presents one SenseCAP Solar third-party repeater plus two Heltec V4 OLED
+  third-party companions, all on the observed firmware build.
 - Refresh and Inspect are enabled. Select Firmware, Flash, Clean Install, and
   Recovery are disabled with fixed reasons. The five unresolved board-evidence
   gates are shown in plain language on each card.
@@ -10291,9 +10313,9 @@ See [the dated OT-020 evidence](../tests/hardware/OT-020-2026-08-13.md).
   because low-level processor/memory, exact profile/revision, target role, and
   bootloader evidence remain unresolved. Discovery performs no serial I/O,
   erase, write, reset, DFU, firmware, settings, or recovery action.
-- Added a second read-only layer that strictly reduces MeshCore `ver`, `board`,
+- Added a second read-only layer that strictly reduces third-party firmware `ver`, `board`,
   and runtime-role responses. The live run identified two Heltec V4 OLED
-  MeshCore companions and one Seeed SenseCAP Solar MeshCore repeater on the
+  third-party companions and one Seeed SenseCAP Solar third-party repeater on the
   same firmware build. Raw replies, pairing fields, identity, local ports, and
   unexpected values are never emitted.
 - Runtime role remains separate from the unresolved OpenTrail target role and
@@ -10304,7 +10326,7 @@ See [the dated OT-020 evidence](../tests/hardware/OT-020-2026-08-13.md).
 
 ### Privacy-safe three-device GNSS evidence
 
-- Confirmed through official MeshCore source that Heltec V4 USB Companion
+- Confirmed through the third-party firmware's public source that Heltec V4 USB Companion
   includes the GNSS pins/sensor manager and exposes its custom `gps` variable
   only after detecting serial GNSS data. Both connected Heltecs exposed that
   variable, changed from disabled to enabled under authorized bench testing,
@@ -10352,7 +10374,7 @@ See [the dated OT-020 evidence](../tests/hardware/OT-020-2026-08-13.md).
   post-flash check must handle initialization and no-fix behavior separately.
 - Owner-provided purchase records identify the two clients as the Meshnology
   V4 GPS two-unit bundle (ASIN `B0FS1WQWKF`) and the repeater as SenseCAP Solar
-  Node P1-Pro (ASIN `B0FMDHBWX8`). Seeed currently maps its MeshCore P1-Pro to
+  Node P1-Pro (ASIN `B0FMDHBWX8`). Seeed currently maps its preflashed P1-Pro to
   SKU `100023690`. Received-unit labels/minor revisions remain open; GNSS
   performance evidence remains only partial under the bounded result above.
 - The assembled Heltecs are bench clients, not parts for the first complete
@@ -11732,7 +11754,7 @@ See [the dated OT-020 evidence](../tests/hardware/OT-020-2026-08-13.md).
   frozen firmware/radio configuration before any authorization claim.
 - Kept OT-003A partial: a USA preset, 902-928 MHz center frequency, or lower
   transmit power does not independently prove Part 15 authorization for the
-  62.5 kHz MeshCore mode.
+  62.5 kHz third-party mode.
 
 ### OT-003E Portable-client composition and whole-contract review
 
@@ -11839,7 +11861,7 @@ See [the dated OT-020 evidence](../tests/hardware/OT-020-2026-08-13.md).
   retries, latency distribution, counters, queues, resets, GPS state, power, and
   route/environment context.
 - Passed the expanded matrix locally and in public GitHub Actions: 24 strict C++
-  executables, three CLI builds, and the four-group Python MeshCore lease suite.
+  executables, three CLI builds, and the four-group Python companion-channel lease suite.
 
 ### Four-person pilot definition
 
@@ -12059,7 +12081,7 @@ See [the dated OT-020 evidence](../tests/hardware/OT-020-2026-08-13.md).
   and this dated log are visible before the deeper architecture material.
 - Added OpenTrail's own public GitHub Actions workflow. The commit-pinned Windows
   2025/Python 3.13/UCRT64 job builds both verifier CLIs and passes all 23 C++
-  test executables plus the four-group Python MeshCore lease suite. Its
+  test executables plus the four-group Python companion-channel lease suite. Its
   current-main
   warning-free run returned zero annotations.
 - Linked the public OpenGauge GitHub Actions workflow that validates the shared
@@ -12080,7 +12102,7 @@ See [the dated OT-020 evidence](../tests/hardware/OT-020-2026-08-13.md).
 
 ### Three-radio repeater evidence
 
-- Runtime-identified the Seeed SenseCAP Solar node as a MeshCore repeater.
+- Runtime-identified the Seeed SenseCAP Solar node as a third-party repeater.
 - Proved bidirectional close-bench relay and then a software-forced one-hop route;
   disabling repeat made the same route fail, providing the negative control.
 - Preserved the temporary-channel cleanup evidence and recorded the remaining

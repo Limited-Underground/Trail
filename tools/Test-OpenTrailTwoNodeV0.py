@@ -1,7 +1,7 @@
-"""Send C++-encoded OpenTrail v0 probes across two MeshCore USB companions.
+"""Send C++-encoded OpenTrail v0 probes across two third-party firmware USB companions.
 
 The adapter wraps each opaque binary frame in URL-safe base64 because the
-current MeshCore companion API exposes channel text, not a stable OpenTrail raw
+current third-party companion API exposes channel text, not a stable OpenTrail raw
 radio binding. A temporary private channel and ephemeral test identifiers are
 created in memory. A non-secret lease journal makes cleanup recoverable.
 """
@@ -20,10 +20,10 @@ import subprocess
 import time
 from typing import Any
 
-from meshcore import MeshCore
+from meshcore import MeshCore as CompanionClient
 from meshcore.events import EventType
 
-from meshcore_channel_lease import (
+from companion_channel_lease import (
     cleanup_lease,
     configure_lease,
     load_journal,
@@ -80,8 +80,8 @@ class PacketCodec:
         return json.loads(self._run("decode", frame.hex()))
 
 
-class MeshCoreUsbTextTransport:
-    def __init__(self, node: MeshCore, channel_index: int) -> None:
+class CompanionUsbTextTransport:
+    def __init__(self, node: CompanionClient, channel_index: int) -> None:
         self.node = node
         self.channel_index = channel_index
 
@@ -105,7 +105,7 @@ class MeshCoreUsbTextTransport:
         event = await self.node.commands.send_chan_msg(self.channel_index, wrapped)
         if event is None or event.is_error():
             reason = None if event is None else event.payload.get("reason")
-            raise RuntimeError(f"MeshCore rejected frame: {reason or 'no response'}")
+            raise RuntimeError(f"Companion firmware rejected frame: {reason or 'no response'}")
         return wrapped
 
     async def receive_matching(
@@ -140,7 +140,7 @@ class MeshCoreUsbTextTransport:
                 duplicates += 1
 
 
-async def snapshot(node: MeshCore) -> dict[str, Any]:
+async def snapshot(node: CompanionClient) -> dict[str, Any]:
     core = (await node.commands.get_stats_core()).payload
     radio = (await node.commands.get_stats_radio()).payload
     packets = (await node.commands.get_stats_packets()).payload
@@ -201,21 +201,21 @@ async def run(
     journal_path: Path,
 ) -> dict[str, Any]:
     codec = PacketCodec(codec_path)
-    node_a: MeshCore | None = None
-    node_b: MeshCore | None = None
+    node_a: CompanionClient | None = None
+    node_b: CompanionClient | None = None
     temporary_index: int | None = None
     cleanup = {port_a: False, port_b: False}
     result: dict[str, Any] = {"success": False, "cleanup": cleanup}
 
     try:
-        node_a = await MeshCore.create_serial(
+        node_a = await CompanionClient.create_serial(
             port=port_a, only_error=True, default_timeout=10
         )
-        node_b = await MeshCore.create_serial(
+        node_b = await CompanionClient.create_serial(
             port=port_b, only_error=True, default_timeout=10
         )
         if node_a is None or node_b is None:
-            raise ConnectionError("One or both MeshCore serial connections failed")
+            raise ConnectionError("One or both companion serial connections failed")
 
         temporary_secret = secrets.token_bytes(16)
         nodes = {port_a: node_a, port_b: node_b}
@@ -228,8 +228,8 @@ async def run(
         temporary_index = lease.channel_index
 
         transports = {
-            port_a: MeshCoreUsbTextTransport(node_a, temporary_index),
-            port_b: MeshCoreUsbTextTransport(node_b, temporary_index),
+            port_a: CompanionUsbTextTransport(node_a, temporary_index),
+            port_b: CompanionUsbTextTransport(node_b, temporary_index),
         }
         network_id = secrets.randbits(32) or 1
         node_ids = {port_a: secrets.randbits(32) or 1, port_b: secrets.randbits(32) or 1}
@@ -298,7 +298,7 @@ async def run(
                     summary["delivered"] == summary["attempted"]
                     for summary in summaries.values()
                 ),
-                "transport": "MeshCore USB channel text with URL-safe base64",
+                "transport": "companion USB channel text with URL-safe base64",
                 "experimental_packet_version": 0,
                 "packet_overhead_bytes": 22,
                 "count_per_direction": count,
@@ -366,7 +366,7 @@ def main() -> int:
         default=project_root
         / "build"
         / "hardware-test-state"
-        / "meshcore-packet-v0-channel.json",
+        / "companion-packet-v0-channel.json",
     )
     args = parser.parse_args()
     if args.count < 1 or args.count > 10:

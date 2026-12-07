@@ -165,7 +165,7 @@ WORKING NAME - ATTORNEY REVIEW PENDING
 
 This is a local engineering package, not a public release or supported product.
 It performs privacy-safe Windows USB-family discovery and fixed read-only
-MeshCore runtime-identity queries. Installed runtime names are not authoritative
+third-party runtime-identity queries. Installed runtime names are not authoritative
 hardware profiles. It shows a vendor-family profile candidate, the exact
 runtime evidence observed, the published family baseline, and the deliberate
 maintenance step still required; those hints never authorize Flash. It can
@@ -202,7 +202,7 @@ or arbitrary serial-command surface.
         capabilities = [ordered]@{
             connected_device_inspection = $true
             windows_usb_family_discovery = $true
-            meshcore_runtime_identity_query = $true
+            companion_runtime_identity_query = $true
             hardware_profile_authoritative = $false
             firmware_selection = $true
             firmware_bundle_structural_inspection = $true
@@ -241,7 +241,7 @@ or arbitrary serial-command surface.
     if ($extractedManifest.schema -ne 'ot_windows_device_utility_package_v0' -or
         $extractedManifest.self_contained -ne $true -or
         $extractedManifest.capabilities.windows_usb_family_discovery -ne $true -or
-        $extractedManifest.capabilities.meshcore_runtime_identity_query -ne $true -or
+        $extractedManifest.capabilities.companion_runtime_identity_query -ne $true -or
         $extractedManifest.capabilities.hardware_profile_authoritative -ne $false -or
         $extractedManifest.capabilities.firmware_selection -ne $true -or
         $extractedManifest.capabilities.firmware_bundle_structural_inspection -ne $true -or

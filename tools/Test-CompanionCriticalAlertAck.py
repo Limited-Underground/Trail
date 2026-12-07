@@ -1,4 +1,4 @@
-"""Run one host-mediated OGA0/OGK0 round trip over two MeshCore companions.
+"""Run one host-mediated OGA0/OGK0 round trip over two third-party companions.
 
 The SenseCAP repeater is observed read-only. The temporary channel secret is
 generated in memory, never printed or written, and an exact-name non-secret
@@ -20,11 +20,11 @@ import subprocess
 import time
 from typing import Any
 
-from meshcore import MeshCore
+from meshcore import MeshCore as CompanionClient
 from meshcore.events import EventType
 import serial
 
-from meshcore_channel_lease import (
+from companion_channel_lease import (
     cleanup_lease,
     configure_lease,
     load_journal,
@@ -317,7 +317,7 @@ def unwrap(prefix: str, text: str) -> bytes:
 
 
 async def receive_exact(
-    node: MeshCore,
+    node: CompanionClient,
     prefix: str,
     expected_text: str,
     timeout: float,
@@ -337,7 +337,7 @@ async def receive_exact(
     raise TimeoutError(f"Timed out waiting for {prefix[:4]} frame")
 
 
-async def drain_exact(node: MeshCore, expected_text: str) -> int:
+async def drain_exact(node: CompanionClient, expected_text: str) -> int:
     duplicates = 0
     while True:
         event = await node.commands.get_msg(timeout=1.0)
@@ -350,7 +350,7 @@ async def drain_exact(node: MeshCore, expected_text: str) -> int:
             duplicates += 1
 
 
-async def companion_snapshot(node: MeshCore) -> dict[str, Any]:
+async def companion_snapshot(node: CompanionClient) -> dict[str, Any]:
     core = (await node.commands.get_stats_core()).payload
     radio = (await node.commands.get_stats_radio()).payload
     packets = (await node.commands.get_stats_packets()).payload
@@ -441,31 +441,31 @@ async def run(
         else OpenGaugeRoundTripVerifier(opengauge_cli_path)
     )
     fixture = load_fixture(fixture_path)
-    node_a: MeshCore | None = None
-    node_b: MeshCore | None = None
+    node_a: CompanionClient | None = None
+    node_b: CompanionClient | None = None
     live_session: OpenGaugeLiveRetrySession | None = None
     cleanup = {port_a: False, port_b: False}
     result: dict[str, Any] = {
         "success": False,
-        "test": "host-mediated OGA0 alert and correlated OGK0 ACK over MeshCore",
+        "test": "host-mediated OGA0 alert and correlated OGK0 ACK over third-party companion firmware",
         "fixture": fixture["name"],
         "cleanup": cleanup,
         "limitations": [
             "host supplies authenticated and authorized ingress context",
-            "MeshCore channel text uses URL-safe base64 adapter",
+            "Companion channel text uses URL-safe base64 adapter",
             "close-bench flood traffic does not prove the route required the repeater",
         ],
     }
 
     try:
-        node_a = await MeshCore.create_serial(
+        node_a = await CompanionClient.create_serial(
             port=port_a, only_error=True, default_timeout=10
         )
-        node_b = await MeshCore.create_serial(
+        node_b = await CompanionClient.create_serial(
             port=port_b, only_error=True, default_timeout=10
         )
         if node_a is None or node_b is None:
-            raise ConnectionError("One or both MeshCore serial connections failed")
+            raise ConnectionError("One or both companion serial connections failed")
         nodes = {port_a: node_a, port_b: node_b}
         lease = await configure_lease(
             nodes,
@@ -499,7 +499,7 @@ async def run(
         alert_sent = time.perf_counter()
         sent = await node_a.commands.send_chan_msg(lease.channel_index, alert_text)
         if sent is None or sent.is_error():
-            raise RuntimeError("MeshCore rejected the OGA0 alert")
+            raise RuntimeError("Companion firmware rejected the OGA0 alert")
         alert_received, alert_frame, alert_event = await receive_exact(
             node_b, ALERT_PREFIX, alert_text, timeout
         )
@@ -527,7 +527,7 @@ async def run(
         ack_sent = time.perf_counter()
         sent = await node_b.commands.send_chan_msg(lease.channel_index, ack_text)
         if sent is None or sent.is_error():
-            raise RuntimeError("MeshCore rejected the OGK0 acknowledgement")
+            raise RuntimeError("Companion firmware rejected the OGK0 acknowledgement")
         ack_received, returned_ack, ack_event = await receive_exact(
             node_a, ACK_PREFIX, ack_text, timeout
         )
@@ -587,7 +587,7 @@ async def run(
                 lease.channel_index, alert_text
             )
             if sent is None or sent.is_error():
-                raise RuntimeError("MeshCore rejected the retry OGA0 alert")
+                raise RuntimeError("Companion firmware rejected the retry OGA0 alert")
             retry_alert_received, retry_alert_frame, retry_alert_event = (
                 await receive_exact(node_b, ALERT_PREFIX, alert_text, timeout)
             )
@@ -608,7 +608,7 @@ async def run(
                 lease.channel_index, accepted_text
             )
             if sent is None or sent.is_error():
-                raise RuntimeError("MeshCore rejected the retry OGK0 ACK")
+                raise RuntimeError("Companion firmware rejected the retry OGK0 ACK")
             accepted_received, returned_accepted, accepted_event = (
                 await receive_exact(node_a, ACK_PREFIX, accepted_text, timeout)
             )
@@ -858,7 +858,7 @@ def main() -> int:
         default=root
         / "build"
         / "hardware-test-state"
-        / "meshcore-critical-alert-ack-channel.json",
+        / "companion-critical-alert-ack-channel.json",
     )
     args = parser.parse_args()
 

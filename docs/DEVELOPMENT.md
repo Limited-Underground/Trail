@@ -17,7 +17,8 @@ the in-tree .NET 8 shell below is historical.
 
 ## Recorded host toolchain
 
-- Python 3.14.6 with `meshcore` 2.3.8, `meshcore-cli` 1.5.7, and `pyserial`
+- Python 3.14.6 with the third-party companion firmware's Python client 2.3.8 and CLI 1.5.7
+  packages (names in the owner's local records), and `pyserial`
 - MSYS2 UCRT64 GCC 16.1.0 under `C:\msys64`
 - PowerShell 7
 
@@ -84,7 +85,7 @@ process path, compiles with C++17 and strict warnings-as-errors, and runs:
 - position payload validation/round-trip and packet/transport integration tests; and
 - deterministic LoRa airtime formula and invalid-input tests;
 - two-slot persistent-configuration version, CRC, migration, safe-default, secret-separation, wear, and power-loss tests; and
-- non-secret MeshCore temporary-channel lease, uncertain-response recovery, mismatch protection, and journal validation tests.
+- non-secret third-party temporary-channel lease, uncertain-response recovery, mismatch protection, and journal validation tests.
 
 The security-policy lifecycle suite downloads the exact pinned Espressif
 libsodium 1.0.22 archive and checksum inventory over HTTPS into its fresh
@@ -116,12 +117,12 @@ automatically retry a consumed session or run an old cleanup journal against a
 new session. Inspect the retained evidence and reconcile current ownership first.
 Enumeration-only checks remain distinct from serial access and physical acceptance.
 
-## Inspect connected MeshCore USB companions
+## Inspect connected third-party firmware USB companions
 
-Disconnect every MeshCore browser tab from Web Serial first, then run:
+Disconnect every third-party firmware's browser tab from Web Serial first, then run:
 
 ```powershell
-.\tools\Test-MeshCoreUsbNodes.ps1
+.\tools\Test-CompanionUsbNodes.ps1
 ```
 
 The script discovers compatible Espressif USB ports and prints a redacted health
@@ -164,8 +165,8 @@ The hardware script creates a temporary private channel, uses ephemeral test
 identifiers and non-sensitive markers, and sends three frames each direction.
 It now uses the same non-secret lease journal and exact-name cleanup as the soak
 harness, so an interrupted run can be recovered with
-`Test-MeshCorePrivateSample.py --recover-only` and its
-`meshcore-packet-v0-channel.json` journal. Port assignments may change. The
+`Test-CompanionPrivateSample.py --recover-only` and its
+`companion-packet-v0-channel.json` journal. Port assignments may change. The
 refactored script must complete one fresh physical packet-v0 run after the
 active soak releases the ports before unattended packet-v0 use is claimed.
 
@@ -185,7 +186,7 @@ $latest = Get-ChildItem .\build\host-tests -Directory |
   Sort-Object LastWriteTime -Descending | Select-Object -First 1
 $ogLatest = Get-ChildItem (Join-Path $ogRoot 'build\host-tests') -Directory |
   Sort-Object LastWriteTime -Descending | Select-Object -First 1
-python .\tools\Test-MeshCoreCriticalAlertAck.py `
+python .\tools\Test-CompanionCriticalAlertAck.py `
   --port-a COM6 --port-b COM11 --repeater-port COM17 `
   --codec (Join-Path $latest.FullName 'critical_alert_bridge_cli.exe') `
   --opengauge-cli (Join-Path $ogLatest.FullName 'critical_alert_round_trip_cli.exe')
@@ -216,14 +217,14 @@ exact-backoff/same-frame/final-completion verifier.
 If interrupted, recover only the retained lease before another run:
 
 ```powershell
-python .\tools\Test-MeshCorePrivateSample.py `
+python .\tools\Test-CompanionPrivateSample.py `
   --port-a COM6 --port-b COM11 --recover-only `
-  --journal .\build\hardware-test-state\meshcore-critical-alert-ack-channel.json
+  --journal .\build\hardware-test-state\companion-critical-alert-ack-channel.json
 ```
 
 ## Run a recoverable three-node bench soak
 
-`Test-MeshCoreThreeNodeSoak.py` uses a low-duty temporary private channel
+`Test-CompanionThreeNodeSoak.py` uses a low-duty temporary private channel
 between two USB Companions and reads the repeater console at the beginning,
 every ten probes, and the end. It checkpoints only redacted counters and
 summaries. Its lease journal records the two port labels, ephemeral channel
@@ -233,7 +234,7 @@ or message marker.
 First run a short smoke test and inspect its cleanup result:
 
 ```powershell
-python .\tools\Test-MeshCoreThreeNodeSoak.py `
+python .\tools\Test-CompanionThreeNodeSoak.py `
   --port-a COM6 --port-b COM11 --repeater-port COM17 `
   --duration-minutes 1 --interval-seconds 15
 ```
@@ -244,9 +245,9 @@ test. Reconnect the same two logical companions and run recovery against the
 retained soak journal:
 
 ```powershell
-python .\tools\Test-MeshCorePrivateSample.py `
+python .\tools\Test-CompanionPrivateSample.py `
   --port-a COM6 --port-b COM11 --recover-only `
-  --journal .\build\hardware-test-state\meshcore-soak-channel.json
+  --journal .\build\hardware-test-state\companion-soak-channel.json
 ```
 
 Recovery reads the journal, verifies the exact ephemeral channel name in the

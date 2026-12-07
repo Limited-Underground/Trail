@@ -253,7 +253,7 @@ string ValidDocument(bool flashEnabled = false, string extra = "") => $$"""
   "devices": [{
     "candidate": "usb_candidate_1",
     "display_name": "Heltec V4 OLED",
-    "installed_runtime": "MeshCore companion",
+    "installed_runtime": "Third-party companion",
     "firmware": "v1.16.0-test",
     "connection": "USB",
     "inspection_status": "Connected and inspected",
@@ -283,7 +283,7 @@ Expect(valid.Devices[0].DisplayName == "Heltec V4 OLED", "valid board label");
 Expect(valid.Devices[0].FirmwareDisplay == "v1.16.0-test", "firmware display");
 Expect(!valid.GlobalActions.Flash.Enabled, "Flash remains disabled");
 Expect(valid.Devices[0].AccessibleSummary ==
-    "Heltec V4 OLED. MeshCore companion. USB. Connected and inspected. Firmware v1.16.0-test. Hardware profile Runtime candidate only. Flash blocked.",
+    "Heltec V4 OLED. Third-party companion. USB. Connected and inspected. Firmware v1.16.0-test. Hardware profile Runtime candidate only. Flash blocked.",
     "accessible device summary uses validated public fields");
 Expect(!valid.Devices[0].AccessibleSummary.Contains("usb_candidate_1", StringComparison.Ordinal),
     "accessible device summary omits the internal candidate reference");
@@ -336,30 +336,30 @@ ExpectIdentityRejected(
 
 Expect(WindowsUsbSerialDiscovery.ClassifyHardwareIds(
         "USB\\VID_303A&PID_0002&REV_0101") ==
-        MeshCoreUsbRuntimeFamily.HeltecV4Companion &&
+        CompanionUsbRuntimeFamily.HeltecV4Companion &&
     WindowsUsbSerialDiscovery.ClassifyHardwareIds(
         "USB\\VID_2886&PID_0059") ==
-        MeshCoreUsbRuntimeFamily.SenseCapSolarRepeater &&
+        CompanionUsbRuntimeFamily.SenseCapSolarRepeater &&
     WindowsUsbSerialDiscovery.ClassifyHardwareIds(
         "USB\\VID_2886&PID_1667&REV_0100") ==
-        MeshCoreUsbRuntimeFamily.WioTrackerL1Companion &&
+        CompanionUsbRuntimeFamily.WioTrackerL1Companion &&
     WindowsUsbSerialDiscovery.ClassifyHardwareIds(
-        "USB\\VID_303A&PID_0003") == MeshCoreUsbRuntimeFamily.Unknown &&
+        "USB\\VID_303A&PID_0003") == CompanionUsbRuntimeFamily.Unknown &&
     WindowsUsbSerialDiscovery.ClassifyHardwareIds(
-        "USB\\VID_2886&PID_16670") == MeshCoreUsbRuntimeFamily.Unknown,
+        "USB\\VID_2886&PID_16670") == CompanionUsbRuntimeFamily.Unknown,
     "USB runtime-family discovery uses exact allowlisted VID/PID pairs");
 
 var heltecHardwareProfile = LoaderHardwareProfileEvidenceResolver.Resolve(
-    MeshCoreUsbRuntimeFamily.HeltecV4Companion,
+    CompanionUsbRuntimeFamily.HeltecV4Companion,
     runtimeIdentified: true);
 var senseCapHardwareProfile = LoaderHardwareProfileEvidenceResolver.Resolve(
-    MeshCoreUsbRuntimeFamily.SenseCapSolarRepeater,
+    CompanionUsbRuntimeFamily.SenseCapSolarRepeater,
     runtimeIdentified: true);
 var wioHardwareProfile = LoaderHardwareProfileEvidenceResolver.Resolve(
-    MeshCoreUsbRuntimeFamily.WioTrackerL1Companion,
+    CompanionUsbRuntimeFamily.WioTrackerL1Companion,
     runtimeIdentified: true);
 var unknownHardwareProfile = LoaderHardwareProfileEvidenceResolver.Resolve(
-    MeshCoreUsbRuntimeFamily.Unknown,
+    CompanionUsbRuntimeFamily.Unknown,
     runtimeIdentified: false);
 Expect(
     heltecHardwareProfile.ProfileCandidate == "Heltec WiFi LoRa 32 V4 family" &&
@@ -426,7 +426,7 @@ Expect(
     !maintenanceNotOffered.CanStartProbe,
     "maintenance probe policy allows one confirmed attempt and blocks retry pending runtime recovery");
 
-var decoder = new MeshCoreSerialFrameDecoder(300);
+var decoder = new CompanionSerialFrameDecoder(300);
 decoder.Feed([0x00, 0x7F, 0x3E, 0x03]);
 decoder.Feed([0x00, 0x0D, 0x01, 0x02, 0x3E, 0x01, 0x00, 0x05]);
 Expect(decoder.TryTakeFrame(out var firstFrame) &&
@@ -434,25 +434,25 @@ Expect(decoder.TryTakeFrame(out var firstFrame) &&
     decoder.TryTakeFrame(out var secondFrame) &&
     secondFrame.SequenceEqual(new byte[] { 0x05 }) &&
     !decoder.TryTakeFrame(out _),
-    "MeshCore frame decoder handles junk, fragmentation, and adjacent frames");
+    "Companion frame decoder handles junk, fragmentation, and adjacent frames");
 
-var parsedCompanion = MeshCoreRuntimeProbe.ParseCompanionDeviceInfo(
+var parsedCompanion = CompanionRuntimeProbe.ParseCompanionDeviceInfo(
     CompanionDeviceInfo());
 Expect(parsedCompanion.Succeeded &&
     parsedCompanion.DisplayName == "Heltec V4 OLED" &&
-    parsedCompanion.InstalledRuntime == "MeshCore USB companion" &&
+    parsedCompanion.InstalledRuntime == "Third-party USB companion" &&
     parsedCompanion.Firmware == "v1.16.0-07a3ca9" &&
     !parsedCompanion.ToString().Contains("11223344", StringComparison.OrdinalIgnoreCase),
     "companion parser retains only allowlisted runtime evidence and skips the private PIN");
 
-var parsedWioCompanion = MeshCoreRuntimeProbe.ParseCompanionDeviceInfo(
+var parsedWioCompanion = CompanionRuntimeProbe.ParseCompanionDeviceInfo(
     CompanionDeviceInfo(
         model: "Seeed Wio Tracker L1",
         firmware: "v1.17.0-727fc05"),
-    MeshCoreUsbRuntimeFamily.WioTrackerL1Companion);
+    CompanionUsbRuntimeFamily.WioTrackerL1Companion);
 Expect(parsedWioCompanion.Succeeded &&
     parsedWioCompanion.DisplayName == "Wio Tracker L1" &&
-    parsedWioCompanion.InstalledRuntime == "MeshCore USB companion" &&
+    parsedWioCompanion.InstalledRuntime == "Third-party USB companion" &&
     parsedWioCompanion.Firmware == "v1.17.0-727fc05" &&
     !parsedWioCompanion.ToString().Contains(
         "11223344",
@@ -461,7 +461,7 @@ Expect(parsedWioCompanion.Succeeded &&
 
 try
 {
-    _ = MeshCoreRuntimeProbe.ParseCompanionDeviceInfo(
+    _ = CompanionRuntimeProbe.ParseCompanionDeviceInfo(
         CompanionDeviceInfo(model: "Unrecognized board"));
     Expect(false, "unrecognized companion model must fail closed");
 }
@@ -471,16 +471,16 @@ catch (InvalidDataException)
 
 try
 {
-    _ = MeshCoreRuntimeProbe.ParseCompanionDeviceInfo(
+    _ = CompanionRuntimeProbe.ParseCompanionDeviceInfo(
         CompanionDeviceInfo(model: "Heltec V4 OLED"),
-        MeshCoreUsbRuntimeFamily.WioTrackerL1Companion);
+        CompanionUsbRuntimeFamily.WioTrackerL1Companion);
     Expect(false, "a Heltec runtime must not satisfy the Wio USB family");
 }
 catch (InvalidDataException)
 {
 }
 
-var parsedRepeater = MeshCoreRuntimeProbe.ParseRepeaterResponses(
+var parsedRepeater = CompanionRuntimeProbe.ParseRepeaterResponses(
     new Dictionary<string, string>
     {
         ["board"] = "board\r\n-> Seeed SenseCap Solar\r\n",
@@ -489,7 +489,7 @@ var parsedRepeater = MeshCoreRuntimeProbe.ParseRepeaterResponses(
     });
 Expect(parsedRepeater.Succeeded &&
     parsedRepeater.DisplayName == "SenseCAP Solar" &&
-    parsedRepeater.InstalledRuntime == "MeshCore repeater" &&
+    parsedRepeater.InstalledRuntime == "Third-party repeater" &&
     parsedRepeater.Firmware == "v1.16.0-07a3ca9",
     "repeater parser accepts only the fixed board/version/role response set");
 
@@ -752,24 +752,24 @@ finally
 var runtimeQualifiedDocument = WindowsSerialInspectionProvider.CreateDocument(
     [
         new WindowsUsbSerialCandidate(
-            "COM6", MeshCoreUsbRuntimeFamily.HeltecV4Companion),
+            "COM6", CompanionUsbRuntimeFamily.HeltecV4Companion),
         new WindowsUsbSerialCandidate(
-            "COM17", MeshCoreUsbRuntimeFamily.SenseCapSolarRepeater),
+            "COM17", CompanionUsbRuntimeFamily.SenseCapSolarRepeater),
         new WindowsUsbSerialCandidate(
-            "COM18", MeshCoreUsbRuntimeFamily.WioTrackerL1Companion),
+            "COM18", CompanionUsbRuntimeFamily.WioTrackerL1Companion),
     ],
     static (candidate, _) => candidate.RuntimeFamily switch
     {
-        MeshCoreUsbRuntimeFamily.HeltecV4Companion =>
-            new MeshCoreRuntimeObservation(
-                true, "Heltec V4 OLED", "MeshCore USB companion", "v1.16.0-07a3ca9"),
-        MeshCoreUsbRuntimeFamily.SenseCapSolarRepeater =>
-            new MeshCoreRuntimeObservation(
-                true, "SenseCAP Solar", "MeshCore repeater", "v1.16.0-07a3ca9"),
-        MeshCoreUsbRuntimeFamily.WioTrackerL1Companion =>
-            new MeshCoreRuntimeObservation(
-                true, "Wio Tracker L1", "MeshCore USB companion", "v1.17.0-727fc05"),
-        _ => MeshCoreRuntimeObservation.Unavailable,
+        CompanionUsbRuntimeFamily.HeltecV4Companion =>
+            new CompanionRuntimeObservation(
+                true, "Heltec V4 OLED", "Third-party USB companion", "v1.16.0-07a3ca9"),
+        CompanionUsbRuntimeFamily.SenseCapSolarRepeater =>
+            new CompanionRuntimeObservation(
+                true, "SenseCAP Solar", "Third-party repeater", "v1.16.0-07a3ca9"),
+        CompanionUsbRuntimeFamily.WioTrackerL1Companion =>
+            new CompanionRuntimeObservation(
+                true, "Wio Tracker L1", "Third-party USB companion", "v1.17.0-727fc05"),
+        _ => CompanionRuntimeObservation.Unavailable,
     },
     CancellationToken.None);
 var runtimeQualifiedJson = JsonSerializer.Serialize(runtimeQualifiedDocument);

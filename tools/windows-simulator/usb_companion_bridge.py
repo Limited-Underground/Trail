@@ -1,4 +1,4 @@
-"""Private, bounded MeshCore USB companion bridge for the Windows simulator.
+"""Private, bounded third-party firmware USB companion bridge for the Windows simulator.
 
 The process accepts NDJSON on stdin and emits redacted NDJSON on stdout. Local
 ports and USB/runtime identity material remain process-private and are never
@@ -211,7 +211,7 @@ class BridgeServer:
         return {"v": PROTOCOL_VERSION, "ok": False, "error": code}
 
 
-class MeshCoreBackend:
+class CompanionBackend:
     _USB = {
         (0x303A, 0x0002): (
             "esp32_s3_usb", "ESP32-S3 USB candidate", "Heltec V4 OLED",
@@ -255,9 +255,9 @@ class MeshCoreBackend:
         return await self._connect(candidate, admission)
 
     async def _connect(self, candidate: PrivateCandidate, admission: tuple[str, ...]) -> Any:
-        from meshcore import MeshCore
+        from meshcore import MeshCore as CompanionClient
 
-        node = await MeshCore.create_serial(
+        node = await CompanionClient.create_serial(
             candidate.port,
             115200,
             debug=False,
@@ -311,7 +311,7 @@ class MeshCoreBackend:
 
 async def _run() -> int:
     logging.disable(logging.CRITICAL)
-    server = BridgeServer(MeshCoreBackend())
+    server = BridgeServer(CompanionBackend())
     try:
         while True:
             data = await asyncio.to_thread(sys.stdin.buffer.readline, MAX_LINE + 2)

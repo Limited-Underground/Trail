@@ -46,7 +46,7 @@ validation, turnaround, and ACK transmission.
 
 The ROM bootloader plus committed source and exact built image is sufficient
 recovery for these disposable test nodes. There is no requirement to preserve
-or restore MeshCore or a prior diagnostic state, and the diagnostic image may
+or restore third-party or a prior diagnostic state, and the diagnostic image may
 remain after testing. Separately recorded owner authority may cover device
 access, build, flash, and low-power close-bench transmit. It cannot authorize
 benchmark execution, candidate selection, secure LoRa, Packet V1, or score

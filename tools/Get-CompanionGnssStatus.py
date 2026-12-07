@@ -1,4 +1,4 @@
-"""Emit a redacted, read-only MeshCore GNSS status snapshot.
+"""Emit a redacted, read-only companion GNSS status snapshot.
 
 Companion telemetry can contain coordinates and device identity. This tool
 reduces responses in memory to coarse GNSS state and never prints raw frames,
@@ -79,11 +79,11 @@ def parse_repeater_gps_response(command: str, response: str) -> dict[str, Any]:
 
 
 async def query_companion(port: str, role: str) -> dict[str, Any]:
-    from meshcore import MeshCore
+    from meshcore import MeshCore as CompanionClient
 
     node = None
     try:
-        node = await MeshCore.create_serial(
+        node = await CompanionClient.create_serial(
             port=port, only_error=True, default_timeout=10
         )
         if node is None:
@@ -162,7 +162,7 @@ async def collect(args: argparse.Namespace) -> dict[str, Any]:
             result["local_port"] = port
         devices.append(result)
     return {
-        "schema": "ot_meshcore_gnss_snapshot_v0",
+        "schema": "ot_companion_gnss_snapshot_v0",
         "read_only": True,
         "privacy": {
             "coordinates_included": False,

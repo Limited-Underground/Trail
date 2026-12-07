@@ -5,7 +5,7 @@ using System.Text;
 
 namespace OpenTrail.Loader;
 
-internal enum MeshCoreUsbRuntimeFamily
+internal enum CompanionUsbRuntimeFamily
 {
     Unknown = 0,
     HeltecV4Companion = 1,
@@ -15,7 +15,7 @@ internal enum MeshCoreUsbRuntimeFamily
 
 internal sealed record WindowsUsbSerialCandidate(
     string PrivatePortName,
-    MeshCoreUsbRuntimeFamily RuntimeFamily);
+    CompanionUsbRuntimeFamily RuntimeFamily);
 
 /// <summary>
 /// Enumerates present Windows Ports-class interfaces without CIM/WMI. Hardware
@@ -86,7 +86,7 @@ internal static class WindowsUsbSerialDiscovery
                     ref deviceInfo,
                     SpdrpHardwareId);
                 var family = ClassifyHardwareIds(hardwareIds);
-                if (family == MeshCoreUsbRuntimeFamily.Unknown)
+                if (family == CompanionUsbRuntimeFamily.Unknown)
                 {
                     continue;
                 }
@@ -121,24 +121,24 @@ internal static class WindowsUsbSerialDiscovery
         }
     }
 
-    internal static MeshCoreUsbRuntimeFamily ClassifyHardwareIds(string value)
+    internal static CompanionUsbRuntimeFamily ClassifyHardwareIds(string value)
     {
         if (ContainsExactHardwareIdPair(value, "VID_303A&PID_0002"))
         {
-            return MeshCoreUsbRuntimeFamily.HeltecV4Companion;
+            return CompanionUsbRuntimeFamily.HeltecV4Companion;
         }
 
         if (ContainsExactHardwareIdPair(value, "VID_2886&PID_0059"))
         {
-            return MeshCoreUsbRuntimeFamily.SenseCapSolarRepeater;
+            return CompanionUsbRuntimeFamily.SenseCapSolarRepeater;
         }
 
         if (ContainsExactHardwareIdPair(value, "VID_2886&PID_1667"))
         {
-            return MeshCoreUsbRuntimeFamily.WioTrackerL1Companion;
+            return CompanionUsbRuntimeFamily.WioTrackerL1Companion;
         }
 
-        return MeshCoreUsbRuntimeFamily.Unknown;
+        return CompanionUsbRuntimeFamily.Unknown;
     }
 
     private static bool ContainsExactHardwareIdPair(string value, string pair)

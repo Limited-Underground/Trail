@@ -52,7 +52,7 @@ Every requirement remains blocked with no closure-evidence digest. The baseline
 generated sdkconfig remains explicitly
 `PRE-SELECTION-BASELINE-NOT-FINAL-OTCB0`. The target's exact received revision
 and RF variant remain null and `supported` remains false. Existing historical
-MeshCore settings are not an OpenTrail benchmark-radio profile.
+third-party settings are not an OpenTrail benchmark-radio profile.
 
 ## Legacy admission boundary
 

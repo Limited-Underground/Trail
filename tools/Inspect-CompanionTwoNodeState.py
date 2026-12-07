@@ -12,7 +12,7 @@ import json
 import time
 from typing import Any
 
-from meshcore import MeshCore
+from meshcore import MeshCore as CompanionClient
 
 
 def event_payload(event: Any, label: str) -> dict[str, Any]:
@@ -23,14 +23,14 @@ def event_payload(event: Any, label: str) -> dict[str, Any]:
 
 
 async def run(port_a: str, port_b: str, sync_clocks: bool = False) -> dict[str, Any]:
-    nodes: list[MeshCore] = []
+    nodes: list[CompanionClient] = []
     try:
         for port in (port_a, port_b):
-            node = await MeshCore.create_serial(
+            node = await CompanionClient.create_serial(
                 port=port, only_error=True, default_timeout=10
             )
             if node is None:
-                raise ConnectionError(f"MeshCore serial connection failed on {port}")
+                raise ConnectionError(f"Companion serial connection failed on {port}")
             nodes.append(node)
 
         if sync_clocks:
@@ -49,7 +49,7 @@ async def run(port_a: str, port_b: str, sync_clocks: bool = False) -> dict[str, 
         )
 
         async def channel_match_counts(
-            node: MeshCore, reference: dict[str, Any]
+            node: CompanionClient, reference: dict[str, Any]
         ) -> dict[str, int]:
             hash_matches = 0
             secret_matches = 0

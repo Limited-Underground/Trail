@@ -9,7 +9,7 @@ and [ID scheme](../../README.md#ids)).
 
 The first V4.3 unit for MeshTrail is **board C**, the third board for group
 tests (Trail V1 F8 step M8). It is the second of the owner's two V4.3 boards;
-the first one runs Meshtastic as MeshParty's test radio and is not part of
+the first one is MeshParty's test radio and is not part of
 this work.
 
 Related records: [pre-mortem](PREMORTEM.md) · [pin map](PINMAP.md) · owner's
@@ -512,5 +512,57 @@ None.
 ### Next
 
 Bench stage 1 on board C still waits for the owner (W-003 bench plan).
+
+### Later findings
+
+## W-005: Names of other mesh firmware removed from this device's records (D-262)
+
+- date: 2026-12-07
+- stage: 3 (build records)
+- author: Claude (D-262 public-names session), coordinator's task
+- hardware: none (records and comments only)
+- go-ahead: none needed (no hardware, D-234)
+- commits: none (this entry's own commit)
+- issue: #392
+- refs: R-04
+- decision: D-262
+
+### Goal
+
+Apply the owner's decision D-262: files that are or may become public do not
+name other mesh firmware projects.
+
+### Done
+
+1. The journal introduction and PREMORTEM.md (R-04) now call the owner's
+   other V4.3 "MeshParty's test radio" instead of naming its firmware.
+2. W-001, W-003 and W-004 still name that firmware. Earlier entries are append-only, so they keep their wording
+   unless the owner makes an exception; the list is in #392.
+
+### Commands
+
+    python -B tools/firmwright/fwr.py check --base origin/main --portfolio C:\Projects\LimitedUnderground\Portfolio
+    python -B tools/check_repository_docs.py --base-ref origin/main
+
+### Results
+
+`fwr.py check`: 0 problems. Documentation check passed. No code changed for
+this device, so no rebuild was needed.
+
+### Dead ends
+
+None.
+
+### Decisions
+
+- decision: D-262
+
+### Back-references
+
+None.
+
+### Next
+
+Unchanged from the previous entry.
 
 ### Later findings

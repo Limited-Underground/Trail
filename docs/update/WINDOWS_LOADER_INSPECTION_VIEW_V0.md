@@ -27,7 +27,7 @@ Each successfully inspected card contains only:
 
 - a call-local candidate ordinal;
 - familiar allowlisted board-family label;
-- installed MeshCore runtime role and firmware version;
+- installed third-party runtime role and firmware version;
 - generic USB connection label;
 - fixed inspection/Flash status;
 - fixed human-readable evidence blockers;
@@ -57,10 +57,10 @@ an action beyond this model's device authority.
 The current-tree default run was repeated on 2026-08-14 and produced:
 
 - `3 found · 3 inspected · 0 ready to flash`;
-- one `SenseCAP Solar / MeshCore repeater` card;
-- one `Heltec V4 OLED / MeshCore companion` card;
-- one `Wio Tracker L1 / MeshCore companion` card;
-- installed MeshCore `v1.16.0-07a3ca9` on the Heltec and SenseCAP and
+- one `SenseCAP Solar / third-party repeater` card;
+- one `Heltec V4 OLED / third-party companion` card;
+- one `Wio Tracker L1 / third-party companion` card;
+- installed third-party firmware `v1.16.0-07a3ca9` on the Heltec and SenseCAP and
   `v1.17.0-727fc05` on the Wio; and
 - the same five fixed blockers on every candidate: low-level processor/memory,
   exact profile, product target role, board revision, and bootloader schema.
@@ -102,9 +102,9 @@ not add exact-board authority or a hardware compatibility claim.
 
 - [Heltec WiFi LoRa 32 official documentation](https://github.com/HelTecAutomation/HeltecDocs/blob/master/doc/node/esp32/source/wifi_lora_32/index.rst)
   supplies the V4 family baseline.
-- [Seeed SenseCAP Solar Node official documentation](https://wiki.seeedstudio.com/meshtastic_solar_node/)
+- Seeed SenseCAP Solar Node official documentation
   supplies the Solar Node/P1-Pro family baseline.
-- [Seeed Wio Tracker L1 Pro for MeshCore product](https://www.seeedstudio.com/Wio-Tracker-L1-Pro-for-Meshcore-p-6717.html)
+- Seeed Wio Tracker L1 Pro (third-party firmware variant) product
   supplies the Wio Tracker L1 family baseline.
 
 These sources are current family specifications. They do not prove the exact

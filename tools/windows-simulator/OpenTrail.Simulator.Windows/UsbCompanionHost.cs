@@ -39,7 +39,7 @@ internal interface IPrivateCompanionHelper : IAsyncDisposable
 /// USB identities, helper tokens, and raw device replies never enter the public
 /// simulator model or exceptions.
 /// </summary>
-public sealed class MeshCoreCompanionHost :
+public sealed class UsbCompanionHost :
     ICompanionDeviceDiscovery, ICompanionTransportFactory, IAsyncDisposable
 {
     private const int MaximumCandidates = 8;
@@ -49,9 +49,9 @@ public sealed class MeshCoreCompanionHost :
     private readonly Dictionary<CompanionEndpoint, string> _sessions = [];
     private bool _disposed;
 
-    public MeshCoreCompanionHost() : this(new ProcessPrivateCompanionHelper()) { }
+    public UsbCompanionHost() : this(new ProcessPrivateCompanionHelper()) { }
 
-    internal MeshCoreCompanionHost(IPrivateCompanionHelper helper) =>
+    internal UsbCompanionHost(IPrivateCompanionHelper helper) =>
         _helper = helper ?? throw new ArgumentNullException(nameof(helper));
 
     public async ValueTask<IReadOnlyList<CompanionCandidate>> DiscoverAsync(
@@ -346,7 +346,7 @@ public sealed class MeshCoreCompanionHost :
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
 
     private sealed class LiveTransport(
-        MeshCoreCompanionHost owner,
+        UsbCompanionHost owner,
         CompanionEndpoint endpoint) : ICompanionTransport
     {
         private int _closed;
@@ -696,7 +696,7 @@ internal sealed class ProcessPrivateCompanionHelper : IPrivateCompanionHelper
         ArgumentException.ThrowIfNullOrWhiteSpace(baseDirectory);
         var root = Path.GetFullPath(baseDirectory);
         var candidate = Path.GetFullPath(Path.Combine(
-            root, "meshcore_companion_bridge.py"));
+            root, "usb_companion_bridge.py"));
         var prefix = root.EndsWith(Path.DirectorySeparatorChar)
             ? root
             : root + Path.DirectorySeparatorChar;

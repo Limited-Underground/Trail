@@ -1,4 +1,4 @@
-"""Run a bounded bidirectional sample on a temporary private MeshCore channel.
+"""Run a bounded bidirectional sample on a temporary private third-party channel.
 
 The channel secret is generated in memory, never printed or written. A
 non-secret lease journal makes cleanup recoverable if the process loses a
@@ -16,10 +16,10 @@ import statistics
 import time
 from typing import Any
 
-from meshcore import MeshCore
+from meshcore import MeshCore as CompanionClient
 from meshcore.events import EventType
 
-from meshcore_channel_lease import (
+from companion_channel_lease import (
     cleanup_lease,
     configure_lease,
     load_journal,
@@ -27,7 +27,7 @@ from meshcore_channel_lease import (
 )
 
 
-async def snapshot(node: MeshCore) -> dict[str, Any]:
+async def snapshot(node: CompanionClient) -> dict[str, Any]:
     core = (await node.commands.get_stats_core()).payload
     radio = (await node.commands.get_stats_radio()).payload
     packets = (await node.commands.get_stats_packets()).payload
@@ -54,7 +54,7 @@ def delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
 
 
 async def wait_for_marker(
-    receiver: MeshCore, marker: str, timeout: float
+    receiver: CompanionClient, marker: str, timeout: float
 ) -> tuple[float, Any]:
     deadline = time.perf_counter() + timeout
     while time.perf_counter() < deadline:
@@ -71,7 +71,7 @@ async def wait_for_marker(
     raise TimeoutError("Timed out waiting for the private-channel marker")
 
 
-async def drain_marker_duplicates(receiver: MeshCore, marker: str) -> int:
+async def drain_marker_duplicates(receiver: CompanionClient, marker: str) -> int:
     duplicates = 0
     while True:
         event = await receiver.commands.get_msg(timeout=1.0)
@@ -117,21 +117,21 @@ async def run(
     timeout: float,
     journal_path: Path,
 ) -> dict[str, Any]:
-    node_a: MeshCore | None = None
-    node_b: MeshCore | None = None
+    node_a: CompanionClient | None = None
+    node_b: CompanionClient | None = None
     temporary_index: int | None = None
     cleanup = {port_a: False, port_b: False}
     result: dict[str, Any] = {"success": False, "cleanup": cleanup}
 
     try:
-        node_a = await MeshCore.create_serial(
+        node_a = await CompanionClient.create_serial(
             port=port_a, only_error=True, default_timeout=10
         )
-        node_b = await MeshCore.create_serial(
+        node_b = await CompanionClient.create_serial(
             port=port_b, only_error=True, default_timeout=10
         )
         if node_a is None or node_b is None:
-            raise ConnectionError("One or both MeshCore serial connections failed")
+            raise ConnectionError("One or both companion serial connections failed")
 
         temporary_secret = secrets.token_bytes(16)
         nodes = {port_a: node_a, port_b: node_b}
@@ -151,8 +151,8 @@ async def run(
         }
 
         async def send_sample(
-            sender: MeshCore,
-            receiver: MeshCore,
+            sender: CompanionClient,
+            receiver: CompanionClient,
             direction: str,
             number: int,
         ) -> None:
@@ -235,17 +235,17 @@ async def recover_only(
         raise RuntimeError(
             "Journal ports do not match --port-a and --port-b; no channel changed"
         )
-    node_a: MeshCore | None = None
-    node_b: MeshCore | None = None
+    node_a: CompanionClient | None = None
+    node_b: CompanionClient | None = None
     try:
-        node_a = await MeshCore.create_serial(
+        node_a = await CompanionClient.create_serial(
             port=port_a, only_error=True, default_timeout=10
         )
-        node_b = await MeshCore.create_serial(
+        node_b = await CompanionClient.create_serial(
             port=port_b, only_error=True, default_timeout=10
         )
         if node_a is None or node_b is None:
-            raise ConnectionError("One or both MeshCore serial connections failed")
+            raise ConnectionError("One or both companion serial connections failed")
         cleanup = await cleanup_lease(
             {port_a: node_a, port_b: node_b}, record, journal_path
         )
@@ -274,7 +274,7 @@ def main() -> int:
         default=project_root
         / "build"
         / "hardware-test-state"
-        / "meshcore-private-channel.json",
+        / "companion-private-channel.json",
     )
     parser.add_argument("--recover-only", action="store_true")
     args = parser.parse_args()

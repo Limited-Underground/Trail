@@ -1,4 +1,4 @@
-"""Deterministic tests for the private Windows simulator MeshCore helper."""
+"""Deterministic tests for the private Windows simulator companion helper."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MODULE_PATH = ROOT / "tools" / "windows-simulator" / "meshcore_companion_bridge.py"
-SPEC = importlib.util.spec_from_file_location("meshcore_companion_bridge", MODULE_PATH)
+MODULE_PATH = ROOT / "tools" / "windows-simulator" / "usb_companion_bridge.py"
+SPEC = importlib.util.spec_from_file_location("usb_companion_bridge", MODULE_PATH)
 if SPEC is None or SPEC.loader is None:
     raise RuntimeError("bridge module could not be loaded")
 BRIDGE = importlib.util.module_from_spec(SPEC)
@@ -78,23 +78,23 @@ async def run() -> None:
     assert backend.opened == [], "passive discovery must not open or query any endpoint"
 
     groups += 1
-    assert (0x2886, 0x0059) not in BRIDGE.MeshCoreBackend._USB
-    heltec_admission = BRIDGE.MeshCoreBackend._USB[(0x303A, 0x0002)]
+    assert (0x2886, 0x0059) not in BRIDGE.CompanionBackend._USB
+    heltec_admission = BRIDGE.CompanionBackend._USB[(0x303A, 0x0002)]
     exact_runtime = {
         "model": "Heltec V4 OLED", "ver": "v1.16.0-07a3ca9",
         "fw_build": "06-Jun-2026", "fw ver": 3,
     }
-    assert BRIDGE.MeshCoreBackend.runtime_matches(exact_runtime, heltec_admission)
-    assert not BRIDGE.MeshCoreBackend.runtime_matches(
+    assert BRIDGE.CompanionBackend.runtime_matches(exact_runtime, heltec_admission)
+    assert not BRIDGE.CompanionBackend.runtime_matches(
         {**exact_runtime, "ver": "v9.9.9-fffffff"}, heltec_admission
     )
-    assert not BRIDGE.MeshCoreBackend.runtime_matches(
+    assert not BRIDGE.CompanionBackend.runtime_matches(
         {**exact_runtime, "model": "Seeed SenseCap Solar"}, heltec_admission
     )
 
     groups += 1
     connect_calls = 0
-    passive_backend = BRIDGE.MeshCoreBackend()
+    passive_backend = BRIDGE.CompanionBackend()
 
     async def forbidden_connect(*_args):
         nonlocal connect_calls
@@ -256,7 +256,7 @@ async def run() -> None:
         "v": 1, "ok": True, "shutdown": True
     }
 
-    print(f"PASS: {groups} private MeshCore simulator bridge groups")
+    print(f"PASS: {groups} private companion simulator bridge groups")
 
 
 if __name__ == "__main__":

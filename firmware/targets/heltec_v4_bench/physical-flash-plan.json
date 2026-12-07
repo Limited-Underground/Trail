@@ -14,9 +14,9 @@
   },
   "owner_decisions": {
     "recorded_on": "2026-08-16",
-    "preserve_existing_meshcore_state": false,
+    "preserve_existing_prior_firmware_state": false,
     "private_flash_backup": false,
-    "restore_route": "owner-operated official MeshCore web flasher"
+    "restore_route": "owner-operated official web flasher of the prior firmware"
   },
   "write_policy": {
     "physical_write_authorized": false,
@@ -85,7 +85,7 @@
   "recovery_reference": {
     "execution_authorized": false,
     "owner_operated": true,
-    "source": "https://github.com/meshcore-dev/MeshCore/releases/tag/companion-v1.16.0",
+    "source": "official v1.16.0 companion release of the prior firmware (URL in the owner's local records, D-262)",
     "asset": "heltec_v4_companion_radio_usb-v1.16.0-07a3ca9-merged.bin",
     "bytes": 724976,
     "sha256": "91A7AE8AABBF6DCDEE41880719FCAD849327C24CEC84CD23AFFAB1EF38CAA334",

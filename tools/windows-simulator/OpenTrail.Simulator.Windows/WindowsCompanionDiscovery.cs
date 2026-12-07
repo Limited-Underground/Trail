@@ -45,7 +45,7 @@ internal sealed partial class WindowsCompanionDiscovery : ICompanionDeviceDiscov
         });
         var root = document.RootElement;
         RequireObject(root);
-        if (ReadRequiredString(root, "schema") != "ot_meshcore_runtime_evidence_v0" ||
+        if (ReadRequiredString(root, "schema") != "ot_companion_runtime_evidence_v0" ||
             !ReadRequiredBoolean(root, "read_only") ||
             ReadRequiredBoolean(root, "state_changes_made"))
             throw new InvalidDataException("Runtime evidence does not prove a read-only snapshot.");
@@ -67,7 +67,7 @@ internal sealed partial class WindowsCompanionDiscovery : ICompanionDeviceDiscov
                 throw new InvalidDataException("Runtime evidence has an invalid candidate ordinal.");
             if (!ReadRequiredBoolean(device, "runtime_query_succeeded"))
                 continue;
-            if (ReadRequiredString(device, "runtime_role") != "meshcore_companion" ||
+            if (ReadRequiredString(device, "runtime_role") != "third_party_companion" ||
                 ReadRequiredBoolean(device, "flashing_allowed") ||
                 ReadRequiredBoolean(device, "runtime_identity_authoritative_for_flash"))
                 continue;

@@ -1,6 +1,6 @@
 """Host-only lifecycle boundary for a future supervised Wio GNSS check.
 
-This module deliberately has no serial, USB, PnP, BLE, or MeshCore imports.
+This module deliberately has no serial, USB, PnP, BLE, or third-party imports.
 Callers must supply a narrowly scoped adapter and an opaque HMAC binding token.
 The only mutable adapter operation is ``set_gps_enabled(bool)``.
 

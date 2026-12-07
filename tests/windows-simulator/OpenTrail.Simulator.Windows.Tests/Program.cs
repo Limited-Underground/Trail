@@ -16,7 +16,7 @@ Dictionary<string, object?> Device(
     string ordinal,
     string family,
     string firmware,
-    string role = "meshcore_companion",
+    string role = "third_party_companion",
     int protocol = 10,
     bool succeeded = true) => new()
 {
@@ -33,7 +33,7 @@ Dictionary<string, object?> Device(
 string Evidence(params Dictionary<string, object?>[] devices) =>
     JsonSerializer.Serialize(new Dictionary<string, object?>
     {
-        ["schema"] = "ot_meshcore_runtime_evidence_v0",
+        ["schema"] = "ot_companion_runtime_evidence_v0",
         ["read_only"] = true,
         ["state_changes_made"] = false,
         ["privacy"] = new Dictionary<string, object?>
@@ -55,7 +55,7 @@ var admitted = WindowsCompanionDiscovery.ParseRedactedEvidence(Evidence(
     Device("usb_candidate_1", "heltec_v4_oled", "v1.16.0-07a3ca9"),
     Device("usb_candidate_2", "seeed_wio_tracker_l1", "v1.17.0-727fc05"),
     Device("usb_candidate_3", "seeed_sensecap_solar", "v1.16.0-07a3ca9",
-        role: "meshcore_repeater", protocol: 0)));
+        role: "third_party_repeater", protocol: 0)));
 Expect(admitted.Count == 2 &&
     admitted.Select(item => item.PublicLabel).SequenceEqual(
         new[] { "Heltec V4 OLED", "Wio Tracker L1" }) &&
@@ -69,7 +69,7 @@ var unsupported = WindowsCompanionDiscovery.ParseRedactedEvidence(Evidence(
     Device("usb_candidate_2", "seeed_wio_tracker_l1", "v1.17.0-727fc05",
         protocol: 2),
     Device("usb_candidate_3", "heltec_v4_oled", "v1.16.0-07a3ca9",
-        role: "meshcore_repeater")));
+        role: "third_party_repeater")));
 Expect(unsupported.Count == 0,
     "unsupported firmware, protocol, and role observations must be omitted");
 
@@ -157,7 +157,7 @@ var helper = new FakePrivateHelper(
     new("candidate_token_alpha_1234", "esp32_s3_usb", "ESP32-S3 USB candidate", true),
     new("candidate_token_bravo_1234", "wio_tracker_l1", "Wio Tracker L1 USB candidate", true),
 ]);
-await using (var host = new MeshCoreCompanionHost(helper))
+await using (var host = new UsbCompanionHost(helper))
 {
     var candidates = await host.DiscoverAsync(CancellationToken.None);
     Expect(candidates.Count == 2 && candidates.All(candidate =>
@@ -233,7 +233,7 @@ var privateFailureHelper = new FakePrivateHelper(
 [
     new("candidate_token_charlie_12", "esp32_s3_usb", "ESP32-S3 USB candidate", true),
 ]) { FailDiscovery = true };
-await using (var host = new MeshCoreCompanionHost(privateFailureHelper))
+await using (var host = new UsbCompanionHost(privateFailureHelper))
 {
     try
     {
@@ -258,7 +258,7 @@ var composedHelper = new FakePrivateHelper(
     new("candidate_token_echo_123456", "esp32_s3_usb", "ESP32-S3 USB candidate", true),
 ]);
 await using (var runtime = new WindowsSimulatorRuntime(
-    new MeshCoreCompanionHost(composedHelper)))
+    new UsbCompanionHost(composedHelper)))
 {
     var choices = await runtime.Bridge.RefreshDeviceChoicesAsync();
     Expect(choices.Count == 3 &&
@@ -285,7 +285,7 @@ var malformedHelper = new FakePrivateHelper(
 [
     new("candidate_token_delta_1234", "unsupported", "private device", true),
 ]);
-await using (var host = new MeshCoreCompanionHost(malformedHelper))
+await using (var host = new UsbCompanionHost(malformedHelper))
 {
     try
     {
@@ -301,7 +301,7 @@ var terminalHelper = new FakePrivateHelper(
     new("candidate_token_golf_123456", "esp32_s3_usb", "ESP32-S3 USB candidate", true),
 ]) { FailSend = true };
 await using (var runtime = new WindowsSimulatorRuntime(
-    new MeshCoreCompanionHost(terminalHelper)))
+    new UsbCompanionHost(terminalHelper)))
 {
     var usb = (await runtime.Bridge.RefreshDeviceChoicesAsync()).Single(choice =>
         choice.Source == SimulatorConnectionSource.CompatibleUsbCompanion);
@@ -327,7 +327,7 @@ var runtimeRejectedHelper = new FakePrivateHelper(
     new("candidate_token_hotel_12345", "esp32_s3_usb", "ESP32-S3 USB candidate", true),
 ]) { FailOpen = true };
 await using (var runtime = new WindowsSimulatorRuntime(
-    new MeshCoreCompanionHost(runtimeRejectedHelper)))
+    new UsbCompanionHost(runtimeRejectedHelper)))
 {
     var usb = (await runtime.Bridge.RefreshDeviceChoicesAsync()).Single(choice =>
         choice.Source == SimulatorConnectionSource.CompatibleUsbCompanion);
@@ -344,7 +344,7 @@ var invalidSessionHelper = new FakePrivateHelper(
 [
     new("candidate_token_foxtrot_123", "esp32_s3_usb", "ESP32-S3 USB candidate", true),
 ]) { OpenSessionToken = "invalid token with spaces" };
-await using (var host = new MeshCoreCompanionHost(invalidSessionHelper))
+await using (var host = new UsbCompanionHost(invalidSessionHelper))
 {
     var candidate = (await host.DiscoverAsync(CancellationToken.None)).Single();
     try
@@ -375,9 +375,9 @@ try
     Directory.CreateDirectory(bundledRoot);
     Directory.CreateDirectory(Path.Combine(
         unrelatedRoot, "tools", "windows-simulator"));
-    var bundledHelper = Path.Combine(bundledRoot, "meshcore_companion_bridge.py");
+    var bundledHelper = Path.Combine(bundledRoot, "usb_companion_bridge.py");
     var unrelatedHelper = Path.Combine(unrelatedRoot, "tools", "windows-simulator",
-        "meshcore_companion_bridge.py");
+        "usb_companion_bridge.py");
     File.WriteAllText(bundledHelper, "# exact bundled helper", new System.Text.UTF8Encoding(false));
     File.WriteAllText(unrelatedHelper, "# unrelated helper", new System.Text.UTF8Encoding(false));
     var previousDirectory = Environment.CurrentDirectory;

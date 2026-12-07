@@ -38,17 +38,17 @@ def candidate(number: int, family: str, role: str) -> dict[str, object]:
 
 
 def snapshot(devices: list[dict[str, object]]) -> dict[str, object]:
-    return {"schema": "ot_meshcore_runtime_evidence_v0", "devices": devices}
+    return {"schema": "ot_companion_runtime_evidence_v0", "devices": devices}
 
 
 def test_four_device_view_is_clear_and_blocked() -> None:
     view = MODULE.build_loader_view(
         snapshot(
             [
-                candidate(1, "seeed_sensecap_solar", "meshcore_repeater"),
-                candidate(2, "heltec_v4_oled", "meshcore_companion"),
-                candidate(3, "heltec_v4_oled", "meshcore_companion"),
-                candidate(4, "seeed_wio_tracker_l1", "meshcore_companion"),
+                candidate(1, "seeed_sensecap_solar", "third_party_repeater"),
+                candidate(2, "heltec_v4_oled", "third_party_companion"),
+                candidate(3, "heltec_v4_oled", "third_party_companion"),
+                candidate(4, "seeed_wio_tracker_l1", "third_party_companion"),
             ]
         )
     )
@@ -115,7 +115,7 @@ def test_four_device_view_is_clear_and_blocked() -> None:
 
 
 def test_sensitive_runtime_fields_are_discarded() -> None:
-    item = candidate(1, "heltec_v4_oled", "meshcore_companion")
+    item = candidate(1, "heltec_v4_oled", "third_party_companion")
     item.update(
         {
             "local_port": "PRIVATE_PORT",
@@ -163,7 +163,7 @@ def test_unexpected_shape_or_permissions_fail_closed() -> None:
     else:
         raise AssertionError("wrong schema must fail closed")
 
-    item = candidate(1, "heltec_v4_oled", "meshcore_companion")
+    item = candidate(1, "heltec_v4_oled", "third_party_companion")
     item["flashing_allowed"] = True
     try:
         MODULE.build_loader_view(snapshot([item]))

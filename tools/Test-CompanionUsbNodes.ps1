@@ -22,7 +22,7 @@ function Resolve-MeshCli {
     throw 'meshcli was not found on PATH or in the expected Python user Scripts directory.'
 }
 
-function Invoke-MeshCoreJson {
+function Invoke-CompanionJson {
     param(
         [Parameter(Mandatory)]
         [string] $MeshCli,
@@ -35,7 +35,7 @@ function Invoke-MeshCoreJson {
     $output = & $MeshCli -j -s $SerialPort @Command 2>&1
     $text = ($output | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
     if ($LASTEXITCODE -ne 0 -or $text -match '(?m)^Error:') {
-        throw "MeshCLI could not query $SerialPort. Make sure the MeshCore browser is disconnected. $text"
+        throw "MeshCLI could not query $SerialPort. Make sure the third-party firmware's browser is disconnected. $text"
     }
 
     try {
@@ -68,11 +68,11 @@ if (-not $Port) {
 
 foreach ($serialPort in $Port) {
     try {
-        $version = Invoke-MeshCoreJson -MeshCli $meshCli -SerialPort $serialPort -Command @('ver')
-        $info = Invoke-MeshCoreJson -MeshCli $meshCli -SerialPort $serialPort -Command @('infos')
-        $core = Invoke-MeshCoreJson -MeshCli $meshCli -SerialPort $serialPort -Command @('get', 'stats_core')
-        $radio = Invoke-MeshCoreJson -MeshCli $meshCli -SerialPort $serialPort -Command @('get', 'stats_radio')
-        $packets = Invoke-MeshCoreJson -MeshCli $meshCli -SerialPort $serialPort -Command @('get', 'stats_packets')
+        $version = Invoke-CompanionJson -MeshCli $meshCli -SerialPort $serialPort -Command @('ver')
+        $info = Invoke-CompanionJson -MeshCli $meshCli -SerialPort $serialPort -Command @('infos')
+        $core = Invoke-CompanionJson -MeshCli $meshCli -SerialPort $serialPort -Command @('get', 'stats_core')
+        $radio = Invoke-CompanionJson -MeshCli $meshCli -SerialPort $serialPort -Command @('get', 'stats_radio')
+        $packets = Invoke-CompanionJson -MeshCli $meshCli -SerialPort $serialPort -Command @('get', 'stats_packets')
 
         [pscustomobject]@{
             Port             = $serialPort

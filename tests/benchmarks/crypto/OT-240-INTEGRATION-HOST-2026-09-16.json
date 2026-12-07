@@ -383,7 +383,7 @@
         "bytes": 23879,
         "sha256": "04c24d8ca51c87b59c35de74f0f6c34c6a3300fc07bd1296e439b08c5b7beb5b"
       },
-      "tests/host/meshcore_gnss_status_tests.py": {
+      "tests/host/companion_gnss_status_tests.py": {
         "bytes": 4266,
         "sha256": "6d011aad73ac5045be9fcdcd8c74a7d6489802f4d7948d7004b2f8a5a9803bb1"
       },
@@ -1991,7 +1991,7 @@
         "bytes": 12312,
         "sha256": "09db096ac8491e1d4e377e61328017a1423d865aa18d4ff346e17ac90dc60817"
       },
-      "tests/host/meshcore_channel_lease_tests.py": {
+      "tests/host/companion_channel_lease_tests.py": {
         "bytes": 5331,
         "sha256": "68b43599118d18d20eb36132d7f4a7a19d1455b2568c82c858989062a4c13cfb"
       },
@@ -2039,7 +2039,7 @@
         "bytes": 2720,
         "sha256": "7a5c0a53c80830d4764c581abfe8ab2a9c9fba7facf17b6556e81c1aa70f3ec9"
       },
-      "tests/host/meshcore_runtime_evidence_tests.py": {
+      "tests/host/companion_runtime_evidence_tests.py": {
         "bytes": 7634,
         "sha256": "5dbfe0eb5bc47f2d4ba04fe4fa8762cc2b6e25a2740ed5b387377214f0bace64"
       },
@@ -3063,7 +3063,7 @@
         "bytes": 5788,
         "sha256": "9fad2c29d46ab9a1dc2343bf1e9f3b3ae0a63799209c485943a3c7f788bb45cd"
       },
-      "tests/host/windows_simulator_meshcore_bridge_tests.py": {
+      "tests/host/windows_simulator_companion_bridge_tests.py": {
         "bytes": 10089,
         "sha256": "05c95a95ded51faafe63cf4b840b123dc7f9f95190f2e852e73a408720298003"
       },

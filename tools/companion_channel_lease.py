@@ -1,4 +1,4 @@
-"""Crash-recoverable temporary MeshCore channel allocation for bench tools.
+"""Crash-recoverable temporary third-party channel allocation for bench tools.
 
 The journal contains only port labels, slot index, and an ephemeral channel
 name. The channel secret remains in memory and is never printed or persisted.
@@ -96,7 +96,7 @@ async def read_channels(node: Any) -> list[dict[str, Any]]:
 
 async def find_shared_empty_slot(nodes: Mapping[str, Any]) -> int:
     if not nodes:
-        raise ValueError("At least one MeshCore node is required")
+        raise ValueError("At least one companion node is required")
     channel_sets = [await read_channels(node) for node in nodes.values()]
     shared_slots = min(len(channels) for channels in channel_sets)
     for index in range(1, shared_slots):
@@ -115,7 +115,7 @@ async def configure_lease(
     channel_secret: bytes,
 ) -> ChannelLeaseRecord:
     if len(channel_secret) != 16:
-        raise ValueError("MeshCore channel secret must contain 16 bytes")
+        raise ValueError("Companion channel secret must contain 16 bytes")
     channel_index = await find_shared_empty_slot(nodes)
     record = create_journal(
         journal_path, list(nodes.keys()), channel_index, channel_name

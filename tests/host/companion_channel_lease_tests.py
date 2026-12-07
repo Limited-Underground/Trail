@@ -10,7 +10,7 @@ import tempfile
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT / "tools"))
 
-from meshcore_channel_lease import (  # noqa: E402
+from companion_channel_lease import (  # noqa: E402
     ZERO_SECRET,
     cleanup_lease,
     configure_lease,
@@ -140,7 +140,7 @@ async def main() -> None:
     await test_response_loss_remains_recoverable()
     await test_mismatched_slot_is_never_erased()
     test_malformed_and_existing_journal()
-    print("PASS: 4 MeshCore channel lease scenario groups")
+    print("PASS: 4 companion channel lease scenario groups")
 
 
 if __name__ == "__main__":

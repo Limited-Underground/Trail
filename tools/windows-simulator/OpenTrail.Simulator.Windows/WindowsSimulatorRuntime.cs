@@ -9,18 +9,18 @@ namespace OpenTrail.Simulator.Windows;
 /// </summary>
 public sealed class WindowsSimulatorRuntime : IAsyncDisposable
 {
-    private readonly MeshCoreCompanionHost _usb;
+    private readonly UsbCompanionHost _usb;
     private readonly LocalLoopbackSimulator _simulator;
     private bool _disposed;
 
     public WindowsSimulatorRuntime()
     {
-        _usb = new MeshCoreCompanionHost();
+        _usb = new UsbCompanionHost();
         _simulator = LocalLoopbackSimulator.CreateWithAdditionalCompanions(
             _usb, _usb);
     }
 
-    internal WindowsSimulatorRuntime(MeshCoreCompanionHost usb)
+    internal WindowsSimulatorRuntime(UsbCompanionHost usb)
     {
         _usb = usb ?? throw new ArgumentNullException(nameof(usb));
         _simulator = LocalLoopbackSimulator.CreateWithAdditionalCompanions(

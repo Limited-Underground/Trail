@@ -42,7 +42,7 @@ and the fail-closed field gate.
 ## Candidate OT-CAND-004
 
 The owner identifies the arrived unit as a **Seeed Studio Wio Tracker L1 Pro**.
-It had already been flashed as a MeshCore USB Companion and configured for a
+It had already been flashed as a third-party USB companion firmware and configured for a
 USA frequency plan before OpenTrail inspection, so its shipping/pre-write state
 was not preserved or independently verified. The first privacy-safe pass is
 classified `experimented` for USB/runtime/configuration evidence only.
@@ -52,7 +52,7 @@ classified `experimented` for USB/runtime/configuration evidence only.
 | Evidence state | `experimented`; OT-020 `partial` | USB/runtime/configuration evidence only; no compatibility, validation, or support claim |
 | Retail identity | Owner reports Wio Tracker L1 Pro; Windows public USB model is `Seeed Wio Tracker L1`, USB family `2886:1667` | The runtime descriptor does not establish the exact Pro SKU/revision. Exterior label and package evidence remain unrecorded; transient COM assignment is intentionally omitted |
 | Shipping/pre-write state | Not available | The owner had already flashed USB Companion and selected a USA frequency plan; shipping firmware/role/configuration and exact write history were not preserved or verified |
-| Firmware/role observed 2026-08-13 | MeshCore USB Companion `v1.17.0-727fc05`, build 09-Aug-2026; repeat false | Four fixed read-only cycles returned stable model/firmware/profile values and increasing uptime; no write, reset, reboot, or transmit action was used |
+| Firmware/role observed 2026-08-13 | Third-party USB companion firmware `v1.17.0-727fc05`, build 09-Aug-2026; repeat false | Four fixed read-only cycles returned stable model/firmware/profile values and increasing uptime; no write, reset, reboot, or transmit action was used |
 | Radio snapshot 2026-08-13 | 910.525 MHz, 62.5 kHz bandwidth, SF7, CR5, configured/max power 22/22 dBm | Configuration only; not proof of exact RF hardware, antenna fit, FCC grant coverage, or authorized operation. No radio packet was sent |
 | Runtime snapshot 2026-08-13 | 4.111 V; queue, packet, airtime, core-error, and receive-error counters all zero; three more cycles remained error/traffic-free | Transient bounded bench evidence, not power/endurance or load evidence |
 | GNSS | Detected true, active false, no GPS telemetry present | No setting changed; physical module, activation, fix, accuracy, stale/loss/recovery, cadence, and power behavior remain untested |
@@ -88,7 +88,7 @@ The [2026-09-21 target audit](../docs/testing/OT-0101c-TARGET-CONFIGURATION-AUDI
 and trial establish the bounded evaluation profile: 915 MHz, BW125 kHz, SF7,
 CR4:5, commanded 2 dBm and at most 158 bytes per frame. Measured RF output/EIRP,
 antenna characteristics, regulatory acceptance and production configuration
-remain open. Historical MeshCore 910.525 MHz snapshots below describe a different
+remain open. Historical third-party firmware 910.525 MHz snapshots below describe a different
 firmware configuration.
 
 ## Device OT-DEV-001
@@ -117,19 +117,19 @@ Connected directly to the development laptop for bounded inventory beginning 202
 | Last verified installed application | On 2026-09-23, trial role A matched this unit through private exact custody identity. Its original 733,184-byte application at 0x10000 and 12,288-byte NVS at 0xD000 were restored and independently read back; normal Trail screen confirmed. The 563,824-byte OT-168 image is a historical 2026-09-04 installation. | [OT-0247d restoration](../docs/testing/OT-0247d-G-PHYSICAL-2026-09-23.md); [OT-168 historical image](../tests/hardware/OT-168-2026-09-04.md) |
 | Dated bounded runtime | Authenticated Ready, saved-owner persistence and warm-reset reconnect were observed on the retained Note20 pair. An earlier 2026-09-04 long-absence trial exhausted retries. The subsequent periodic-recovery implementation passed 387 final host tests and two bounded physical absence/recovery trials with no phone input during absence or return. This supersedes the unimplemented-recovery claim; cold-power, endurance and full-product acceptance remain open. | [OT-168 historical failure](../tests/hardware/OT-168-2026-09-04.md); [periodic recovery and final repeat](../tests/hardware/OT-168-PERIODIC-2026-09-04.md) |
 | Protected-storage source proof | A bounded read-only operation matched the exact installed 3,072-byte partition table and verified that the complete 1 MiB source region was all `0xFF`; it retained no raw bytes or private binding details, and its temporary executor was deleted. Manual RST returned the Trail logo and `BLE ADVERTISING`. This satisfies only the OT-070 source prerequisite | [OT-074 evidence](../tests/hardware/OT-074-2026-08-17.md) |
-| Prior installed application | MeshCore `v1.16.0-07a3ca9` | Historical application strings and pre-OT-061 public runtime evidence |
+| Prior installed application | Third-party firmware `v1.16.0-07a3ca9` | Historical application strings and pre-OT-061 public runtime evidence |
 | Exact application recovery artifact | The complete 470,928-byte OT-064 factory application was captured read-only and independently verified after connection close; SHA-256 `A7D8E672CF9169F1D1D4E86EEFF80399C47A145E7D64904C207DD5F1B23F359B`; retained only as a private ignored recovery artifact, with no restore/write authority | [OT-076 evidence](../tests/hardware/OT-076-2026-08-17.md) |
-| Firmware date reported by MeshCore | 06-Jun-2026 | Connected MeshCore browser application's Device Info |
-| Prior MeshCore transport/role | **USB Companion** before OT-061; BLE Companion was installed during the initial inventory | Historical official MeshCore web-flasher and Web Serial evidence; MeshCore was intentionally erased by OT-061 |
-| USB Companion flash result | Successful clean flash using `heltec_v4_companion_radio_usb` `v1.16.0-07a3ca9`; erase enabled | Post-flash application boot and first-run Device Setup observed in the connected MeshCore browser app, 2026-08-08 |
+| Firmware date reported by third-party firmware | 06-Jun-2026 | Connected third-party firmware's browser application's Device Info |
+| Prior third-party transport/role | **USB Companion** before OT-061; BLE Companion was installed during the initial inventory | Historical official third-party web-flasher and Web Serial evidence; third-party was intentionally erased by OT-061 |
+| USB Companion flash result | Successful clean flash using `heltec_v4_companion_radio_usb` `v1.16.0-07a3ca9`; erase enabled | Post-flash application boot and first-run Device Setup observed in the connected third-party firmware's browser app, 2026-08-08 |
 | Framework/build | Arduino on ESP-IDF 4.4.7; build date March 5, 2024 | ESP application descriptor in OTA slot `app0` |
-| Prior MeshCore flash layout | NVS, OTA metadata, two 6.25 MB app slots, 3.38 MB SPIFFS, 64 KB coredump; `app1` was empty | Historical partition-table/application-descriptor evidence before OT-061; private contents were never read |
-| Prior MeshCore radio configuration snapshots | USA/Canada preset 910.525 MHz, 62.5 kHz bandwidth, spreading factor 7, coding rate 5, transmit power 10 dBm; clean-flash default 869.618 MHz, 62.5 kHz, SF8, CR5, 10 dBm | Historical pre-OT-061 MeshCore configuration evidence only; OpenTrail LoRa was not enabled or tested at that historical checkpoint |
-| Battery snapshots | 48%, 3.58 V before charging; 97%, 4.17 V after charging; 4.226 V after the USB Companion flash | Connected MeshCore browser telemetry and `meshcli get stats_core`, 2026-08-08; transient observations only |
-| MeshCore capacity/status | 1/40 channels, 0/350 contacts, storage 0% used (0 KB of 3169 KB) | Connected MeshCore browser application's Device Info, 2026-08-08 |
-| Prior MeshCore post-flash USB runtime snapshot | USB serial connection successful; uptime 670 seconds; 0 errors; queue length 0; 0 packets sent/received; 0 transmit/receive airtime | Historical 2026-08-08 read-only MeshCore evidence |
+| Prior third-party flash layout | NVS, OTA metadata, two 6.25 MB app slots, 3.38 MB SPIFFS, 64 KB coredump; `app1` was empty | Historical partition-table/application-descriptor evidence before OT-061; private contents were never read |
+| Prior third-party radio configuration snapshots | USA/Canada preset 910.525 MHz, 62.5 kHz bandwidth, spreading factor 7, coding rate 5, transmit power 10 dBm; clean-flash default 869.618 MHz, 62.5 kHz, SF8, CR5, 10 dBm | Historical pre-OT-061 third-party configuration evidence only; OpenTrail LoRa was not enabled or tested at that historical checkpoint |
+| Battery snapshots | 48%, 3.58 V before charging; 97%, 4.17 V after charging; 4.226 V after the USB Companion flash | Connected third-party firmware's browser telemetry and `meshcli get stats_core`, 2026-08-08; transient observations only |
+| Third-party capacity/status | 1/40 channels, 0/350 contacts, storage 0% used (0 KB of 3169 KB) | Connected third-party firmware's browser application's Device Info, 2026-08-08 |
+| Prior third-party post-flash USB runtime snapshot | USB serial connection successful; uptime 670 seconds; 0 errors; queue length 0; 0 packets sent/received; 0 transmit/receive airtime | Historical 2026-08-08 read-only third-party evidence |
 | Firmware-reported repeater frequency points | 433.000 MHz, 869.495 MHz, and 918.000 MHz | `meshcli get allowed_repeat_freq`, 2026-08-08; firmware-reported permitted repeater points, not proof of antenna suitability, exact RF front end, legal authorization, or full supported band |
-| GPS/GNSS bench evidence | OpenTrail now powers and parses the connected GNSS source and presents its current satellite count; the owner visually confirmed a populated `GPS` value after OT-147. Historical MeshCore detection/activation and an OT-103 privacy-safe photo showing a module marked `QUECTEL` and `L76K` remain corroborating evidence | [OT-147](../tests/hardware/OT-147-2026-08-26.md), privacy-safe historical `meshcli` telemetry, and [OT-103](../tests/hardware/OT-103-2026-08-20.md); no coordinates or identity were saved. This proves the live satellite-count path, not a current position fix, accuracy, stale/loss/recovery behavior, radio compatibility, or support |
+| GPS/GNSS bench evidence | OpenTrail now powers and parses the connected GNSS source and presents its current satellite count; the owner visually confirmed a populated `GPS` value after OT-147. Historical third-party detection/activation and an OT-103 privacy-safe photo showing a module marked `QUECTEL` and `L76K` remain corroborating evidence | [OT-147](../tests/hardware/OT-147-2026-08-26.md), privacy-safe historical `meshcli` telemetry, and [OT-103](../tests/hardware/OT-103-2026-08-20.md); no coordinates or identity were saved. This proves the live satellite-count path, not a current position fix, accuracy, stale/loss/recovery behavior, radio compatibility, or support |
 
 The device-specific MAC address was observed during the private diagnostic pass
 but is deliberately excluded from this public inventory.
@@ -148,14 +148,14 @@ but is deliberately excluded from this public inventory.
 - Production radio configuration and regulatory/operating acceptance; the
   bounded evaluation PHY/frame limits are recorded above
 
-MeshCore's historical runtime code reported `Heltec V4 OLED`; OT-103 now supersedes that runtime-only identity boundary for OT-DEV-001 with exact privacy-safe received-unit markings. The admitted `HTIT-WB32LAF` / `V4.2` profile does not prove the installed antenna, electrical radio path, full usable band, legal operating mode, regulatory acceptance, compatibility, or support.
+The third-party firmware's historical runtime code reported `Heltec V4 OLED`; OT-103 now supersedes that runtime-only identity boundary for OT-DEV-001 with exact privacy-safe received-unit markings. The admitted `HTIT-WB32LAF` / `V4.2` profile does not prove the installed antenna, electrical radio path, full usable band, legal operating mode, regulatory acceptance, compatibility, or support.
 
 Official references used for family matching:
 
 - [Heltec WiFi LoRa 32 V4 product specification](https://heltec.org/project/wifi-lora-32-v4/)
 - [Heltec WiFi LoRa 32 V4.2 datasheet](https://resource.heltec.cn/download/WiFi_LoRa_32_V4/datasheet/WiFi_LoRa_32_V4.2.0.pdf)
-- [MeshCore Heltec V4 board target](https://github.com/meshcore-dev/MeshCore/blob/main/boards/heltec_v4.json)
-- [MeshCore Heltec V4 runtime model detection](https://github.com/meshcore-dev/MeshCore/blob/main/variants/heltec_v4/HeltecV4Board.cpp)
+- Third-party firmware Heltec V4 board target
+- Third-party firmware Heltec V4 runtime model detection
 
 ## Development laptop tooling
 
@@ -166,10 +166,10 @@ Official references used for family matching:
   [project status](../docs/PROJECT_STATUS.md).
 - Windows enumerated the native USB Serial/JTAG interface using the Microsoft `usbser.inf` driver.
 - `esptool 5.3.1` is installed for the current Windows user and is available as `python -m esptool`.
-- At the pre-OT-061 MeshCore acceptance checkpoint, `meshcore-cli 1.5.7`,
-  `meshcore 2.3.8`, and `bleak 3.0.2` were installed for the current Windows
+- At the pre-OT-061 third-party acceptance checkpoint, the third-party firmware's
+  Python client 2.3.8 and CLI 1.5.7 packages and `bleak 3.0.2` were installed for the current Windows
   user. BLE discovery worked, but direct BLE CLI connections on this laptop
-  failed in the Windows WinRT GATT address-resolution layer before a MeshCore
+  failed in the Windows WinRT GATT address-resolution layer before a third-party firmware
   command was sent. OT-DEV-001 then ran USB Companion so serial CLI validation
   could proceed after the browser released the Web Serial port; OT-061 later
   replaced that installation with the experimental OpenTrail image.
@@ -177,19 +177,19 @@ Official references used for family matching:
   MeshCLI connected, confirmed firmware `v1.16.0-07a3ca9`, and returned
   read-only configuration/runtime statistics. The browser and MeshCLI could
   not own the Web Serial/COM port simultaneously.
-- `tools/Test-MeshCoreUsbNodes.ps1` automatically discovers connected Espressif USB Companion ports and returns a redacted, read-only health snapshot (model/firmware, battery, radio settings, errors, queue, packet counts, and airtime). It deliberately omits node names, public keys, coordinates, PINs, and channel data. Run it only while MeshCore browser tabs are disconnected.
-- `tools/Get-MeshCoreGnssStatus.py` returns a read-only role-labeled GNSS snapshot for USB Companions and a serial repeater. It reduces companion telemetry in memory to GPS-field presence and emits only detection/active/fix/satellite state; default output omits local ports, raw replies, coordinates, identities, keys, and PINs. Its four parser/redaction groups pass, and the three-device live snapshot succeeded on 2026-08-12.
+- `tools/Test-CompanionUsbNodes.ps1` automatically discovers connected Espressif USB Companion ports and returns a redacted, read-only health snapshot (model/firmware, battery, radio settings, errors, queue, packet counts, and airtime). It deliberately omits node names, public keys, coordinates, PINs, and channel data. Run it only while third-party firmware's browser tabs are disconnected.
+- `tools/Get-CompanionGnssStatus.py` returns a read-only role-labeled GNSS snapshot for USB Companions and a serial repeater. It reduces companion telemetry in memory to GPS-field presence and emits only detection/active/fix/satellite state; default output omits local ports, raw replies, coordinates, identities, keys, and PINs. Its four parser/redaction groups pass, and the three-device live snapshot succeeded on 2026-08-12.
 - The historical August OT-019 source-free Windows device utility used SetupAPI plus only fixed
-  MeshCore runtime-identity requests, with no CIM/WMI, Python, MeshCLI, shell, or
+  third-party runtime-identity requests, with no CIM/WMI, Python, MeshCLI, shell, or
   network dependency. On 2026-08-13 its built-in C# path runtime-identified both
   attached Heltec V4 OLED companions and the SenseCAP Solar repeater while
   retaining every exact-hardware/Flash blocker. It does not expose ports,
   serials, hardware-instance paths, raw replies, BLE PINs, identities, keys, or
   coordinates; see `tests/hardware/OT-019H-2026-08-13.md`.
-- `tools/meshcore_channel_lease.py` and the three-node soak harness add a non-secret crash-recovery journal for temporary private-channel tests. A real stopped-session recovery cleared and verified both Heltecs; short traffic/smoke cycles passed; and a 300-minute alternating run delivered 300/300 with zero loss/duplicates/errors, exact +300 repeater flood RX/TX, repeat preserved, and verified channel/journal cleanup. See `tests/hardware/OT-009A-2026-08-09.md`.
-- Windows pairing is required before the browser can open the encrypted MeshCore GATT service. A stale or malfunctioning laptop Bluetooth state can preserve the device record while hiding live advertisements; clearing the pairing and restarting the laptop Bluetooth radio restored discovery during this test.
-- The initial inventory and BLE diagnostic pass performed no flash write or erase. The user then intentionally flashed the official Heltec v4 USB Companion `v1.16.0-07a3ca9` image with erase enabled; the old MeshCore identity/configuration was expected to be replaced.
-- The MeshCore browser inspection was read-only: no settings were changed, and precise location/public-key data visible in the live application were intentionally not copied into this inventory.
+- `tools/companion_channel_lease.py` and the three-node soak harness add a non-secret crash-recovery journal for temporary private-channel tests. A real stopped-session recovery cleared and verified both Heltecs; short traffic/smoke cycles passed; and a 300-minute alternating run delivered 300/300 with zero loss/duplicates/errors, exact +300 repeater flood RX/TX, repeat preserved, and verified channel/journal cleanup. See `tests/hardware/OT-009A-2026-08-09.md`.
+- Windows pairing is required before the browser can open the encrypted third-party firmware GATT service. A stale or malfunctioning laptop Bluetooth state can preserve the device record while hiding live advertisements; clearing the pairing and restarting the laptop Bluetooth radio restored discovery during this test.
+- The initial inventory and BLE diagnostic pass performed no flash write or erase. The user then intentionally flashed the official Heltec v4 USB Companion `v1.16.0-07a3ca9` image with erase enabled; the old third-party identity/configuration was expected to be replaced.
+- The third-party firmware's browser inspection was read-only: no settings were changed, and precise location/public-key data visible in the live application were intentionally not copied into this inventory.
 
 ## Device OT-DEV-002
 
@@ -212,14 +212,14 @@ Connected independently to the development laptop and queried read-only over USB
 | Current installed application | The 2026-09-25 read-only capture found a 733,184-byte application span, SHA-256 `3b184889cb659bc7c779dbc4e529e950f7765ae18ea7d14480c15ea793e3f5d8`; its 589,824-byte prefix matches the retained OT-163 original. This is a point-in-time read, not permission to overwrite it. | [OT-0101e read-only preflight](../docs/testing/OT-0101e-TRIAL-PREFLIGHT-2026-09-25.md) |
 | Current bounded runtime | In one 2026-09-25 temporary GNSS-display trial, Bench 2 showed current `GPS FIX` at six and later ten satellites. Its clock stayed unset while S24 V1-Test connection was not established. The original application and saved NVS were independently restored/read back and the owner confirmed the normal Trail screen. On 2026-09-27, the S24's preserved V1-Test bond and app history were verified; its ordinary saved-owner route reached protected Ready and reported display-clock synchronization on the restored original without re-pairing. This does not accept the candidate's sustained clock or GNSS loss/recovery. | [OT-0101e physical result](../tests/hardware/OT-0101e-2026-09-25.md), [OT-0101e preflight](../docs/testing/OT-0101e-TRIAL-PREFLIGHT-2026-09-25.md), [OT-164 evidence](../tests/hardware/OT-164-2026-08-29.md), and [OT-147 evidence](../tests/hardware/OT-147-2026-08-26.md) |
 | Historical installation boundary | The 2026-09-23 OT-0247d trial restored both role originals and normal screens before the numbered electronic mapping above was established. Its role-B installation was not independently assigned to this numbered row by that earlier report. | [OT-0247d restoration](../docs/testing/OT-0247d-G-PHYSICAL-2026-09-23.md) |
-| Prior MeshCore firmware/role | USB Companion `v1.16.0-07a3ca9`, firmware date 06-Jun-2026; 350 contacts, 40 channels; repeat disabled; path-hash mode 0 | Historical MeshCLI evidence before OT-112 |
-| Prior MeshCore radio configuration | User-applied USA/Canada preset: 910.525 MHz, 62.5 kHz bandwidth, SF7, CR5, 10 dBm transmit power; maximum reported 22 dBm | Historical filtered `meshcli infos` query before OT-112 |
+| Prior third-party firmware/role | USB Companion `v1.16.0-07a3ca9`, firmware date 06-Jun-2026; 350 contacts, 40 channels; repeat disabled; path-hash mode 0 | Historical MeshCLI evidence before OT-112 |
+| Prior third-party radio configuration | User-applied USA/Canada preset: 910.525 MHz, 62.5 kHz bandwidth, SF7, CR5, 10 dBm transmit power; maximum reported 22 dBm | Historical filtered `meshcli infos` query before OT-112 |
 | Telemetry/contact defaults | Environment, location, and base telemetry disabled; manual contact addition disabled | Filtered `meshcli infos` query |
 | Battery snapshot | 4.069 V | `meshcli get stats_core`; transient observation only |
-| Prior MeshCore runtime snapshot after USB recovery | Latest 2026-08-13 recovery read: uptime 133 seconds; 0 errors; queue length 0; 0 packets sent/received; 0 transmit/receive airtime; 0 receive errors; firmware and radio configuration unchanged | Historical `meshcli` evidence and [OT-019O](../tests/hardware/OT-019O-2026-08-13.md) before OT-112 |
+| Prior third-party runtime snapshot after USB recovery | Latest 2026-08-13 recovery read: uptime 133 seconds; 0 errors; queue length 0; 0 packets sent/received; 0 transmit/receive airtime; 0 receive errors; firmware and radio configuration unchanged | Historical `meshcli` evidence and [OT-019O](../tests/hardware/OT-019O-2026-08-13.md) before OT-112 |
 | Firmware-reported repeater frequency points | 433.000 MHz, 869.495 MHz, and 918.000 MHz | `meshcli get allowed_repeat_freq`; not proof of antenna suitability, exact RF front end, legal authorization, or full supported band |
 | Low-level ROM/flash query | OT-119 completed one bounded privacy-safe no-stub read-only observation for the owner-selected `OT-DEV-002`: ESP32-S3 revision v0.2, 40 MHz crystal, 16 MiB flash, and 2 MiB embedded PSRAM. The normal `ot_bench` heartbeat returned. Raw output, port, MAC/chip identifier, USB serial/hardware path, flash bytes, and raw eFuse contents were not retained or read. The older OT-019O failed attempt remains historical recovery evidence. | [OT-119 admission](../tests/hardware/OT-119-2026-08-22.md) and [OT-019O negative/recovery evidence](../tests/hardware/OT-019O-2026-08-13.md) |
-| GPS/GNSS bench evidence | OpenTrail now powers and parses the connected GNSS source and presents its current satellite count; the owner visually confirmed a populated `GPS` value after OT-147. Historical MeshCore detection/activation remains corroborating evidence | [OT-147](../tests/hardware/OT-147-2026-08-26.md) and the same privacy-safe historical method as `OT-DEV-001`; no coordinates or identity were saved. This proves the live satellite-count path, not a current position fix, accuracy, stale/loss/recovery behavior, exact physical module marking, or support |
+| GPS/GNSS bench evidence | OpenTrail now powers and parses the connected GNSS source and presents its current satellite count; the owner visually confirmed a populated `GPS` value after OT-147. Historical third-party detection/activation remains corroborating evidence | [OT-147](../tests/hardware/OT-147-2026-08-26.md) and the same privacy-safe historical method as `OT-DEV-001`; no coordinates or identity were saved. This proves the live satellite-count path, not a current position fix, accuracy, stale/loss/recovery behavior, exact physical module marking, or support |
 
 Device-specific identity/public-key values returned by MeshCLI were deliberately excluded from this inventory.
 
@@ -233,7 +233,7 @@ Device-specific identity/public-key values returned by MeshCLI were deliberately
 
 ## Device OT-DEV-003
 
-Connected to the development laptop and queried over its MeshCore repeater USB
+Connected to the development laptop and queried over its third-party repeater USB
 console on 2026-08-08 after the user installed the official repeater firmware
 and selected the USA region.
 
@@ -241,19 +241,19 @@ and selected the USA region.
 | --- | --- | --- |
 | Inventory state | Runtime board/firmware identity, USB interface, active radio configuration, battery, repeater role, and close-range forwarding behavior identified; purchase record identifies P1-Pro while the exact received label/revision and physical internals remain unresolved | MeshCLI repeater console, USB enumeration, owner purchase record, and the bounded OT-009 bench experiment |
 | Evidence role | Integrated solar packaged-repeater candidate | May be evaluated as the actual optional repeater after exact received-profile, recovery, GNSS, power, weather, radio, and regulatory gates |
-| Purchase record | SenseCAP Solar Node **P1-Pro**, Amazon ASIN `B0FMDHBWX8` | Owner-provided purchase link, 2026-08-12. The referenced MeshCore P1-Pro product is SKU `100023690` with XIAO nRF52840 Plus, Wio-SX1262, L76K GNSS, and battery; exact received label/revision remains to be transcribed |
+| Purchase record | SenseCAP Solar Node **P1-Pro**, Amazon ASIN `B0FMDHBWX8` | Owner-provided purchase link, 2026-08-12. The referenced preflashed P1-Pro product is SKU `100023690` with XIAO nRF52840 Plus, Wio-SX1262, L76K GNSS, and battery; exact received label/revision remains to be transcribed |
 | Runtime board | `Seeed SenseCap Solar` | Repeater `board` command |
 | USB interface during test | USB `VID 2886`, `PID 0059`; transient port assignment omitted | pySerial enumeration |
-| Firmware/role observed 2026-08-08 | MeshCore Repeater `v1.16.0-07a3ca9`, build 06-Jun-2026 | Repeater `ver` command |
+| Firmware/role observed 2026-08-08 | Third-party repeater firmware `v1.16.0-07a3ca9`, build 06-Jun-2026 | Repeater `ver` command |
 | Radio snapshot 2026-08-08 | 910.5250244 MHz, 62.5 kHz bandwidth, SF7, CR5, 22 dBm transmit power; repeating enabled | Repeater `get radio`, `get tx`, and `get repeat` commands |
 | Battery snapshot 2026-08-08 | 4.155 V while USB-connected | Repeater `stats-core`; transient observation only |
 | Runtime health snapshot | Uptime 448 seconds, 0 core errors, empty queue, -110 dBm reported noise floor, and 0 receive errors | Repeater `stats-core`, `stats-radio`, and `stats-packets` |
 | Clock | Fresh flash initially reported 15-May-2024; synchronized over USB to current UTC and verified remotely from both Heltec companions | Repeater `clock sync`; Companion `req_clock` from both Heltec units |
 | Companion discovery | Both Heltec companions independently stored the SenseCAP repeater advert | Redacted contact-list comparison on both Heltec units |
 | Close-range forwarding | One temporary private-channel message delivered in each Heltec direction with 0 loss, 0 duplicates, 240.8/276.9 ms latency, and 11.5/12.0 dB SNR; the repeater recorded exactly +2 flood RX/+2 flood TX. Explicit one-hop direct routes then succeeded in both directions (1,121 ms and 880 ms acknowledgement round trips), each with exactly +2 direct RX/+2 direct TX at the repeater. With repeat temporarily off, the repeater recorded +1 direct RX/+0 direct TX, the sender timed out, and the destination received no message. | `tests/hardware/OT-009-2026-08-08.md` |
-| GPS/GNSS bench evidence | The documented status initially reported off; explicit bench enablement produced active/no-fix/0 satellites for the first 27 seconds, followed later by a live fix and checks at 4, 7, and 8 satellites | MeshCore repeater bare `gps` status, 2026-08-12; no coordinates or identity were saved. This proves the installed firmware/GNSS path can obtain a live fix, not exact physical module/wiring, accuracy, repeatable cold-start time, loss/obstruction behavior, or power cost |
+| GPS/GNSS bench evidence | The documented status initially reported off; explicit bench enablement produced active/no-fix/0 satellites for the first 27 seconds, followed later by a live fix and checks at 4, 7, and 8 satellites | Third-party repeater bare `gps` status, 2026-08-12; no coordinates or identity were saved. This proves the installed firmware/GNSS path can obtain a live fix, not exact physical module/wiring, accuracy, repeatable cold-start time, loss/obstruction behavior, or power cost |
 
-The device-specific USB serial number, MeshCore public key, and node identity
+The device-specific USB serial number, third-party public key, and node identity
 were deliberately excluded from this inventory.
 
 ### Still unresolved for OT-DEV-003
@@ -276,19 +276,19 @@ were deliberately excluded from this inventory.
 
 Both boards were connected simultaneously to the development laptop on 2026-08-08 and detected independently; transient port assignments are omitted. The redacted USB health check confirmed:
 
-- Both report Heltec V4 OLED and MeshCore USB Companion `v1.16.0-07a3ca9`.
+- Both report Heltec V4 OLED and third-party USB companion firmware `v1.16.0-07a3ca9`.
 - Both use 910.525 MHz, 62.5 kHz bandwidth, SF7, CR5, and 10 dBm transmit power.
 - Battery snapshots were approximately 4.21 V and 4.07 V.
 - Both reported 0 errors, empty queues, 0 packets sent/received, 0 receive errors, and 0 transmit/receive airtime.
 
-The user subsequently confirmed both LoRa antennas were attached. OT-007A establishes authenticated bidirectional application delivery. A temporary private-channel sample delivered 5/5 numbered messages in each direction with 0 loss, 0 duplicates, 233.3-247.2 ms observed latency, 11.25-12.25 dB SNR, zero receive/core errors, and empty queues. The temporary channel was erased and verified empty on both devices. Earlier application timeouts were harness false negatives caused by requiring the full MeshCore display text to equal the marker; MeshCore includes sender display text around channel messages. `OT-DEV-002` also had a stale clock, which was synchronized but was not the root cause. See `tests/hardware/OT-007A-2026-08-08.md`.
+The user subsequently confirmed both LoRa antennas were attached. OT-007A establishes authenticated bidirectional application delivery. A temporary private-channel sample delivered 5/5 numbered messages in each direction with 0 loss, 0 duplicates, 233.3-247.2 ms observed latency, 11.25-12.25 dB SNR, zero receive/core errors, and empty queues. The temporary channel was erased and verified empty on both devices. Earlier application timeouts were harness false negatives caused by requiring the full third-party display text to equal the marker; third-party includes sender display text around channel messages. `OT-DEV-002` also had a stale clock, which was synchronized but was not the root cause. See `tests/hardware/OT-007A-2026-08-08.md`.
 
 ## Purchase-record references
 
 - [Meshnology two-unit V4 GPS bundle, ASIN B0FS1WQWKF](https://www.amazon.com/dp/B0FS1WQWKF)
 - [Heltec WiFi LoRa 32 V4 family](https://heltec.org/project/wifi-lora-32-v4/)
 - [SenseCAP Solar Node P1-Pro purchase listing, ASIN B0FMDHBWX8](https://www.amazon.com/dp/B0FMDHBWX8)
-- [Seeed SenseCAP Solar Node P1-Pro for MeshCore, SKU 100023690](https://www.seeedstudio.com/SenseCAP-Solar-Node-P1-Pro-for-Meshcore-p-6741.html)
+- Seeed SenseCAP Solar Node P1-Pro (third-party firmware variant), SKU 100023690
 
 ## Historical three-node repeater bench proof (2026-08-08)
 

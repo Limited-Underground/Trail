@@ -28,22 +28,22 @@ SPEC.loader.exec_module(RUNTIME)
 _FIRMWARE = re.compile(r"^v\d{1,3}\.\d{1,3}\.\d{1,3}-[0-9a-f]{7,40}$")
 
 _FAMILY_VIEW = {
-    ("heltec_v4_oled", "meshcore_companion"): (
+    ("heltec_v4_oled", "third_party_companion"): (
         "Heltec V4 OLED",
-        "MeshCore companion",
+        "Third-party companion",
     ),
-    ("seeed_sensecap_solar", "meshcore_repeater"): (
+    ("seeed_sensecap_solar", "third_party_repeater"): (
         "SenseCAP Solar",
-        "MeshCore repeater",
+        "Third-party repeater",
     ),
-    ("seeed_wio_tracker_l1", "meshcore_companion"): (
+    ("seeed_wio_tracker_l1", "third_party_companion"): (
         "Wio Tracker L1",
-        "MeshCore companion",
+        "Third-party companion",
     ),
 }
 
 _HARDWARE_PROFILE_VIEW = {
-    ("heltec_v4_oled", "meshcore_companion"): {
+    ("heltec_v4_oled", "third_party_companion"): {
         "profile_candidate": "Heltec WiFi LoRa 32 V4 family",
         "evidence_level": "Runtime candidate only",
         "observed_now": (
@@ -68,7 +68,7 @@ _HARDWARE_PROFILE_VIEW = {
         ),
         "authoritative_for_flash": False,
     },
-    ("seeed_sensecap_solar", "meshcore_repeater"): {
+    ("seeed_sensecap_solar", "third_party_repeater"): {
         "profile_candidate": "SenseCAP Solar Node family",
         "evidence_level": "Runtime candidate only",
         "observed_now": (
@@ -91,7 +91,7 @@ _HARDWARE_PROFILE_VIEW = {
         ),
         "authoritative_for_flash": False,
     },
-    ("seeed_wio_tracker_l1", "meshcore_companion"): {
+    ("seeed_wio_tracker_l1", "third_party_companion"): {
         "profile_candidate": "Wio Tracker L1 family",
         "evidence_level": "Runtime candidate only",
         "observed_now": (
@@ -128,7 +128,7 @@ _UNKNOWN_HARDWARE_PROFILE = {
         "No vendor hardware baseline is applied to an unidentified device."
     ),
     "next_step": (
-        "Identify an allowlisted MeshCore runtime before offering any maintenance "
+        "Identify an allowlisted third-party runtime before offering any maintenance "
         "profiling step."
     ),
     "maintenance_restart_required": False,
@@ -212,7 +212,7 @@ def _safe_candidate_card(candidate: Any) -> dict[str, Any]:
 
 
 def build_loader_view(snapshot: Any) -> dict[str, Any]:
-    if not isinstance(snapshot, dict) or snapshot.get("schema") != "ot_meshcore_runtime_evidence_v0":
+    if not isinstance(snapshot, dict) or snapshot.get("schema") != "ot_companion_runtime_evidence_v0":
         raise ValueError("invalid runtime evidence snapshot")
     devices = snapshot.get("devices")
     if not isinstance(devices, list) or len(devices) > 64:

@@ -1,4 +1,4 @@
-"""Diagnose one MeshCore channel packet without exposing sensitive material.
+"""Diagnose one third-party channel packet without exposing sensitive material.
 
 The script sends one short non-sensitive channel-0 marker, observes the receiving
 companion's raw RX log, validates/decrypts it using the receiver's own channel
@@ -14,22 +14,22 @@ import json
 import secrets
 from typing import Any
 
-from meshcore import MeshCore
+from meshcore import MeshCore as CompanionClient
 from meshcore.events import EventType
 
 
 async def run(sender_port: str, receiver_port: str, timeout: float) -> dict[str, Any]:
-    sender: MeshCore | None = None
-    receiver: MeshCore | None = None
+    sender: CompanionClient | None = None
+    receiver: CompanionClient | None = None
     try:
-        sender = await MeshCore.create_serial(
+        sender = await CompanionClient.create_serial(
             port=sender_port, only_error=True, default_timeout=10
         )
-        receiver = await MeshCore.create_serial(
+        receiver = await CompanionClient.create_serial(
             port=receiver_port, only_error=True, default_timeout=10
         )
         if sender is None or receiver is None:
-            raise ConnectionError("One or both MeshCore serial connections failed")
+            raise ConnectionError("One or both companion serial connections failed")
 
         sender_channel = (await sender.commands.get_channel(0)).payload
         receiver_channel = (await receiver.commands.get_channel(0)).payload

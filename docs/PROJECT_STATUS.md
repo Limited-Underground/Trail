@@ -357,6 +357,14 @@ check passes on its current head, it is up to date with its base with no
 conflicts, and the merge publishes or deploys nothing (D-236). The
 [working contract](../CONTRIBUTING.md#working-contract) has the current rules.
 
+## Names of other mesh firmware (D-262)
+
+Public files in this repository do not name other mesh firmware projects (D-262, #392). Use
+"third-party firmware", "third-party companion" or "other mesh firmware"; the exact names, and
+links that carry them, stay in the owner's local records. A few pinned or append-only records
+keep the old wording; the [progress entry](PROGRESS_LOG.md#ot-0392-no-names-of-other-mesh-firmware-in-public-files-d-262)
+lists them.
+
 ## Reproducible bench build
 
 On 2026-11-13 the bench build was made independent of the checkout folder

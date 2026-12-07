@@ -5,8 +5,8 @@ from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-MODULE_PATH = PROJECT_ROOT / "tools" / "Get-MeshCoreGnssStatus.py"
-SPEC = importlib.util.spec_from_file_location("meshcore_gnss_status", MODULE_PATH)
+MODULE_PATH = PROJECT_ROOT / "tools" / "Get-CompanionGnssStatus.py"
+SPEC = importlib.util.spec_from_file_location("companion_gnss_status", MODULE_PATH)
 if SPEC is None or SPEC.loader is None:
     raise RuntimeError("GNSS status tool could not be loaded")
 MODULE = importlib.util.module_from_spec(SPEC)
@@ -118,7 +118,7 @@ def main() -> None:
     test_companion_telemetry_reduction()
     test_repeater_status_parsing()
     test_repeater_rejects_unexpected_output()
-    print("PASS: 4 redacted MeshCore GNSS status scenario groups")
+    print("PASS: 4 redacted companion GNSS status scenario groups")
 
 
 if __name__ == "__main__":

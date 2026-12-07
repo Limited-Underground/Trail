@@ -3,30 +3,30 @@
 Status: partially executed, 2026-08-13; loader follow-up accepted locally
 2026-08-14. The first bounded pass provides USB/runtime/configuration evidence
 only. OT-020 is `partial`, the unit is `experimented`, and no OpenTrail or
-MeshCore compatibility result is claimed.
+third-party compatibility result is claimed.
 
 ## Candidate role
 
-The Wio Tracker L1 Pro is being evaluated first as a self-contained MeshCore
+The Wio Tracker L1 Pro is being evaluated first as a self-contained third-party firmware
 Bluetooth Companion with GNSS, not as an OpenTrail firmware target. The vendor
 currently identifies its main controller as an nRF52840 and its LoRa module as
 a Wio-SX1262. That makes it useful for network/GNSS interoperability evidence,
 but it does not validate the ESP32 OpenTrail target architecture.
 
-The vendor's MeshCore retail page lists SKU `100030144` and says that variant
-ships with MeshCore Bluetooth Companion firmware. A related Wio Tracker L1 Pro
-datasheet identifies SKU `114993649` for a Meshtastic-flashed variant. The
+The vendor's retail page for the preflashed variant lists SKU `100030144` and says that variant
+ships with third-party Bluetooth companion firmware. A related Wio Tracker L1 Pro
+datasheet identifies SKU `114993649` for a variant preflashed with different third-party firmware. The
 Amazon package label and device revision must resolve which exact unit arrived.
 
 Official references:
 
-- [MeshCore product page](https://www.seeedstudio.com/Wio-Tracker-L1-Pro-for-Meshcore-p-6717.html)
-- [Seeed MeshCore bring-up and recovery guide](https://wiki.seeedstudio.com/get_started_with_other_mesh_firmware/)
+- Seeed product page for the preflashed Wio Tracker L1 Pro
+- [Seeed bring-up and recovery guide](https://wiki.seeedstudio.com/get_started_with_other_mesh_firmware/)
 - [Wio Tracker L1 Pro datasheet](https://files.seeedstudio.com/Bazaar/product_pdf/114993649.pdf)
 
 ## 2026-08-13 bounded execution result
 
-The owner reports that the arrived unit had already been flashed as a MeshCore
+The owner reports that the arrived unit had already been flashed as a third-party firmware
 USB Companion and configured for a USA frequency plan before this procedure
 began. Shipping/pre-write firmware, role, settings, exact flasher target, and
 erase history therefore were not preserved or independently verified.
@@ -37,7 +37,7 @@ The privacy-safe read-only pass established:
   healthy `TinyUSB Serial` runtime enumeration; the transient COM assignment is
   intentionally omitted;
 - no mounted `TRACKER L1` volume in normal runtime; DFU was not entered;
-- MeshCore USB Companion `v1.17.0-727fc05`, build 09-Aug-2026, repeat false;
+- Third-party USB companion firmware `v1.17.0-727fc05`, build 09-Aug-2026, repeat false;
 - 910.525 MHz, 62.5 kHz, SF7, CR5, and configured/max power 22/22 dBm;
 - a 4.111 V battery snapshot and zero errors, queue, packets, airtime, and
   receive errors;
@@ -71,10 +71,10 @@ evidence, not Wio hardware compatibility, support, or clean-machine evidence.
 
 - Attach the supplied LoRa antenna before intentional transmission.
 - Charge from the laptop or a conservative 5 V USB source first. Seeed's
-  MeshCore guide specifically advises against a fast-charging charger during
+  third-party guide specifically advises against a fast-charging charger during
   initial recovery/troubleshooting.
 - Do not disconnect USB during erase, bootloader, or firmware transfer.
-- Do not publish the bottom-label MAC, Bluetooth PIN, MeshCore public key,
+- Do not publish the bottom-label MAC, Bluetooth PIN, third-party public key,
   precise GPS coordinates, private channels, or device serial number.
 - Do not erase or flash until the shipping firmware, visible version, USB
   state, and recovery entry have been recorded.
@@ -119,13 +119,13 @@ must be proven, double-press `RST`; the official procedure says the yellow LED
 stays solid and a `TRACKER L1` drive appears after roughly 10-15 seconds. Press
 `User` once to exit DFU without copying or deleting anything.
 
-## Phase C: preserve and inspect shipping MeshCore
+## Phase C: preserve and inspect shipping third-party firmware
 
 Shipping-state preservation is no longer possible for this unit. Apply the
 steps below to any future untouched unit; for this unit, retain only the dated
 owner report and the post-write observations above.
 
-1. Use the MeshCore browser application over BLE. The pairing passkey must be
+1. Use the third-party firmware's browser application over BLE. The pairing passkey must be
    read from the device screen; never paste it into a test record.
 2. Record only redacted model, board/firmware version, role, battery, radio
    preset, and GNSS enable/fix state.
@@ -165,7 +165,7 @@ owner report and the post-write observations above.
 > step. The full host gate's existing read-only loader roster precheck is
 > separate and is not OT-020B hardware evidence.
 
-1. Enable GNSS through the device GPS page or MeshCore position settings.
+1. Enable GNSS through the device GPS page or third-party position settings.
 2. Move outdoors with a clear sky view; do not judge first-fix performance from
    inside the house or vehicle.
 3. Record cold-start time to first valid fix, satellite/fix-quality indicators,
@@ -174,7 +174,7 @@ owner report and the post-write observations above.
 4. Disable/re-enable GNSS once and verify that a missing/stale fix is visibly
    distinct from a current fix.
 
-## Phase E: bounded MeshCore interoperability
+## Phase E: bounded third-party interoperability
 
 With both existing Heltec antennas and the Wio antenna attached:
 
@@ -192,7 +192,7 @@ state behind.
 ## Phase F: flashing decision and recovery
 
 Keep the shipping Bluetooth Companion firmware if it provides the intended
-GNSS and MeshCore path. USB enumeration alone is not a reason to reflash.
+GNSS and third-party path. USB enumeration alone is not a reason to reflash.
 
 If a different role is needed:
 
