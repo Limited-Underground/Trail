@@ -8,6 +8,9 @@ option(OPENTRAIL_CONFIRMATION_EVALUATION "Enable OT216 protected BLE confirmatio
 option(OPENTRAIL_LORA_LINK_TEST "Enable the bench LoRa link test beacons" OFF)
 option(OPENTRAIL_LORA_F7_TEXT_TEST "Exercise typed board-to-board text in the LoRa link test" OFF)
 option(OPENTRAIL_LORA_F6_PHONE_TEST "Exercise bounded phone-to-phone quick statuses in the LoRa Link Test" OFF)
+# F12 B12 bench image: hold after every send counter and receive floor write so the
+# operator can cut the power at that exact point. Link Test only; never a product build.
+option(OPENTRAIL_F12_CUT_TEST "Hold after each counter or receive-floor write for the F12 power-cut bench" OFF)
 # Board-pinned qualification builds keep their existing release-generation path.
 # A V1 tester build must use a qualified product radio and security composition.
 option(OPENTRAIL_V1_PRODUCTION "Request a MeshTrail V1 tester build" OFF)
@@ -18,7 +21,8 @@ if(OPENTRAIL_V1_PRODUCTION)
             OPENTRAIL_CONFIRMATION_EVALUATION
             OPENTRAIL_LORA_LINK_TEST
             OPENTRAIL_LORA_F7_TEXT_TEST
-            OPENTRAIL_LORA_F6_PHONE_TEST)
+            OPENTRAIL_LORA_F6_PHONE_TEST
+            OPENTRAIL_F12_CUT_TEST)
         if(${bench_switch})
             list(APPEND enabled_bench_switches "${bench_switch}")
         endif()
@@ -48,6 +52,9 @@ if(OPENTRAIL_LORA_F6_PHONE_TEST AND
 endif()
 if(OPENTRAIL_LORA_LINK_TEST AND OPENTRAIL_CONFIRMATION_EVALUATION)
     message(FATAL_ERROR "The LoRa link test and the confirmation evaluation are separate builds")
+endif()
+if(OPENTRAIL_F12_CUT_TEST AND NOT OPENTRAIL_LORA_LINK_TEST)
+    message(FATAL_ERROR "The F12 power-cut hold requires the LoRa link test")
 endif()
 if(OPENTRAIL_CONFIRMATION_EVALUATION)
     get_filename_component(OPENTRAIL_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
