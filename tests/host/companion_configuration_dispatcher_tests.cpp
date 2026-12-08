@@ -1211,6 +1211,53 @@ void direct_execution_respects_expiry_and_disconnect() {
     EXPECT(h.submit(lost).code == Dispatch::accepted);
     EXPECT(h.owner.execute().bytes == 0 && !h.owner.ready() && backend.executions == 1);
 }
+
+// I-245: the real selected Command gate must admit the app's direct-chat
+// command (0x0c) after Ready, under the same rule as location, and only then.
+void selected_command_gate_admits_direct_chats() {
+    using opentrail::target::heltec_v4_bench::ConfigurationParametersContinuation;
+    using opentrail::target::heltec_v4_bench::SelectedCommandGate;
+    using opentrail::target::heltec_v4_bench::selected_command_kind_admissible;
+    DirectBackend backend;
+    Harness h(kPublicProfileMinor, nullptr, nullptr, &backend);
+    const ConfigurationParametersContinuation parameters;
+    const auto wire = [&](const ConfigurationFrame& frame) {
+        std::array<std::uint8_t, kConfigurationRecordBytes> record{};
+        const auto encoded = encode_configuration_frame(frame, record.data(), record.size());
+        EXPECT(encoded.encoded());
+        const auto decoded = decode_configuration_frame(record.data(), encoded.encoded_bytes, kPublicProfileMinor);
+        EXPECT(decoded.decoded());
+        return decoded.value;
+    };
+    const auto admits = [&](const ConfigurationFrame& frame, const SelectedCommandGate& gate) {
+        return selected_command_kind_admissible(wire(frame), gate, parameters, h.source.state, 0);
+    };
+    const SelectedCommandGate ready{kPublicProfileMinor, kPublicProfileMinor, true, true, true};
+    const auto read = direct_frame(h, 2, direct_read(3));
+    const auto blocked = direct_frame(h, 3, {DirectOp::read_blocked});
+    EXPECT(admits(read, ready));
+    EXPECT(admits(blocked, ready));
+
+    auto not_ready = ready; not_ready.phone_ready = false;
+    auto no_backend = ready; no_backend.direct_backend = false;
+    auto wrong_minor = ready; wrong_minor.wire_minor = 0x40;
+    EXPECT(!admits(read, not_ready));
+    EXPECT(!admits(read, no_backend));
+    EXPECT(!admits(read, wrong_minor));
+    // Location keeps its own backend condition; one does not stand in for the other.
+    auto location_only = ready; location_only.direct_backend = false;
+    auto direct_only = ready; direct_only.location_backend = false;
+    const auto location = h.frame(kConfigurationLocationCommandKind, 4);
+    EXPECT(selected_command_kind_admissible(location, location_only, parameters, h.source.state, 0));
+    EXPECT(!selected_command_kind_admissible(location, direct_only, parameters, h.source.state, 0));
+    EXPECT(!admits(read, location_only) && admits(read, direct_only));
+
+    // An admitted frame is the one the dispatcher then serves.
+    h.ready();
+    EXPECT(h.submit(read).code == Dispatch::accepted);
+    // Kinds no owner serves stay refused (the codec cannot even encode them).
+    EXPECT(!selected_command_kind_admissible(h.frame(0x0d, 5), ready, parameters, h.source.state, 0));
+}
 }
 
 void parameters_read_requires_confirmed_same_session_continuation() {
@@ -1414,7 +1461,7 @@ void protected_location_frames_drive_the_actual_board_lease_owner() {
 
 int main(){location_configuration_codec_uses_profile_five_and_canonical_bytes();
     protected_location_frames_drive_the_actual_board_lease_owner();
-    parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();group_backend_availability_is_protected();group_member_message_results_correlate();group_locations_codec_and_correlation();group_codec_requires_canonical_version_and_length();group_mutations_correlate_and_replay_once();group_execution_respects_expiry_and_disconnect();direct_backend_absence_is_reported_after_ready();direct_results_correlate_and_replay_once();direct_execution_respects_expiry_and_disconnect();pairing_read_requires_selected_v0_ready_and_matching_response();public_profile_dispatch_composition();protected_snapshot_phone_ready();selected_enrollment_requires_exact_ready_lane();ready_capacity_and_exact_fence();shared_challenge_slot_and_replay();deadline_and_queue_consumption();ambiguity_reconciliation_and_authority_loss();lifecycle_and_malformed_snapshot();challenge_expiry_and_disconnect_clock();exhausted_exchange_and_postcommit_deadline();actual_target_lane_composes_with_dispatcher();region_versions_lane_and_catalog();region_uncertainty_lifecycle_and_queue();
+    parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();group_backend_availability_is_protected();group_member_message_results_correlate();group_locations_codec_and_correlation();group_codec_requires_canonical_version_and_length();group_mutations_correlate_and_replay_once();group_execution_respects_expiry_and_disconnect();direct_backend_absence_is_reported_after_ready();direct_results_correlate_and_replay_once();direct_execution_respects_expiry_and_disconnect();selected_command_gate_admits_direct_chats();pairing_read_requires_selected_v0_ready_and_matching_response();public_profile_dispatch_composition();protected_snapshot_phone_ready();selected_enrollment_requires_exact_ready_lane();ready_capacity_and_exact_fence();shared_challenge_slot_and_replay();deadline_and_queue_consumption();ambiguity_reconciliation_and_authority_loss();lifecycle_and_malformed_snapshot();challenge_expiry_and_disconnect_clock();exhausted_exchange_and_postcommit_deadline();actual_target_lane_composes_with_dispatcher();region_versions_lane_and_catalog();region_uncertainty_lifecycle_and_queue();
     if(failures) return 1;
     std::cout<<"PASS: composed configuration dispatcher groups, including protected location and direct conversation flows\n";
     return 0;
