@@ -143,6 +143,53 @@ void fields() {
     check(encode_direct_configuration_result(none_held, out.data(), out.size()).encoded_bytes == 8,
           "location busy is a header");
 
+    // I-213: received names the sender's message id before the text.
+    DirectConfigurationResult got{DirectConfigurationOperation::received, DirectConfigurationStatus::ok};
+    got.text = send.text;
+    got.text.message_id = 2;
+    got.text.sender_id = 0x0a0b0c0dU;
+    const auto delivered = encode_direct_configuration_result(got, out.data(), out.size());
+    check(delivered.encoded() && delivered.encoded_bytes == 28 + body.size() && out[20] == 2 && out[24] == 0x0d &&
+          out[27] == 0x0a && out[28] == 'M', "received layout");
+    const auto got_back = decode_direct_configuration_result(out.data(), delivered.encoded_bytes);
+    check(got_back.decoded() && got_back.value.text.message_id == 2 && got_back.value.text.sender_id == 0x0a0b0c0dU &&
+          got_back.value.text.size == body.size() && got_back.value.text.bytes[0] == 'M', "received fields");
+    got.text.sender_id = 0;
+    check(!encode_direct_configuration_result(got, out.data(), out.size()).encoded(), "received sender 0 refused");
+    got.text.sender_id = kDirectConfigurationTextIdLimit;
+    check(!encode_direct_configuration_result(got, out.data(), out.size()).encoded(), "received board id refused");
+    got.text.sender_id = 1;
+    got.text.size = kDirectConfigurationMaxTextBytes;
+    check(encode_direct_configuration_result(got, out.data(), out.size()).encoded_bytes == 118, "received 90 fits");
+
+    // I-213 (op 15): collected is a poll naming a phone text id; the answer is plain.
+    DirectConfigurationCommand stored{DirectConfigurationOperation::collected};
+    stored.text.slot = 5;
+    stored.text.generation = 0x0807060504030201ULL;
+    stored.text.message_id = 0x7fffffffU;
+    const auto said = encode_direct_configuration_command(stored, out.data(), out.size());
+    check(said.encoded() && said.encoded_bytes == 24 && out[5] == 15, "collected size");
+    const auto said_back = decode_direct_configuration_command(out.data(), said.encoded_bytes);
+    check(said_back.decoded() && said_back.value.operation == DirectConfigurationOperation::collected &&
+          said_back.value.text.message_id == 0x7fffffffU && said_back.value.text.slot == 5, "collected fields");
+    for (const std::uint32_t id : {0U, 0x80000001U, 0xc0000001U}) {
+        stored.text.message_id = id;
+        check(!encode_direct_configuration_command(stored, out.data(), out.size()).encoded(),
+              "collected id refused " + std::to_string(id));
+    }
+    DirectConfigurationResult held{DirectConfigurationOperation::collected, DirectConfigurationStatus::ok};
+    held.text = got.text;  // a plain answer whatever the fields hold
+    check(encode_direct_configuration_result(held, out.data(), out.size()).encoded_bytes == 8, "collected ok is a header");
+    DirectConfigurationResult phase{DirectConfigurationOperation::delivery, DirectConfigurationStatus::ok};
+    phase.text.slot = 5;
+    phase.text.generation = 1;
+    phase.text.message_id = 9;
+    phase.phase = DirectConfigurationDelivery::collected;
+    const auto phased = encode_direct_configuration_result(phase, out.data(), out.size());
+    check(phased.encoded() && out[9] == 5 &&
+          decode_direct_configuration_result(out.data(), phased.encoded_bytes).value.phase ==
+              DirectConfigurationDelivery::collected, "delivery collected");
+
     check(!decode_direct_configuration_command(nullptr, 8).decoded(), "null input");
     std::vector<std::uint8_t> long_payload(kConfigurationPayloadBytes + 1, 0);
     check(!decode_direct_configuration_result(long_payload.data(), long_payload.size()).decoded(), "oversize");
@@ -152,7 +199,7 @@ void fields() {
 int main(int argc, char** argv) {
     if (argc != 2) { std::fprintf(stderr, "usage: %s vectors.tsv\n", argv[0]); return 2; }
     const auto rows = load(argv[1]);
-    check(rows.size() >= 50, "vector count");
+    check(rows.size() >= 115, "vector count");
     std::size_t commands = 0, results = 0;
     for (const auto& row : rows) {
         if (row.type == "command") {

@@ -8,13 +8,19 @@
 // conversation's own D-163 scope, renews the keys automatically (after Finish
 // and after every restart, D-059 part 2), activates the traffic generation in
 // the consent owner and runs one DirectTextSession for the fresh lease. The
-// phone sends and polls through DirectTrafficPort (OTDC 11 to 13).
+// phone sends and polls through DirectTrafficPort (OTDC 11 to 15).
+//
+// I-213 (D-264): when the receiving phone has stored a text it says collected
+// (OTDC 15); the board keeps a receipt in RAM and sends it to the other board
+// as an ACKed DATA (text first, then receipts, then location). The sending
+// board marks that send collected for its phone. Nothing here is in flash.
 //
 // Trust is never decided here: the rekey verifies the scope's D-112 record and
 // every frame; the consent owner alone grants traffic; DirectTextSession checks
 // both again for every frame. Frames go out one at a time, only on a poll the
 // app task allows and only into an empty radio queue (the F8 rule).
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -97,8 +103,16 @@ public:
     // kRemovePinMs, then is gone.
     static constexpr std::uint64_t kStalePinMs = 150000;
     static constexpr std::uint64_t kRemovePinMs = 240000;
+    // I-213: collected receipts waiting for the other board (all conversations).
+    static constexpr std::size_t kReceipts = 8;
+    // Sends of one receipt (each a full ACKed delivery) before it is dropped;
+    // the other phone resends the text and this phone says collected again.
+    static constexpr std::uint8_t kReceiptAttempts = 4;
     struct LocationCounters {
         std::uint32_t sent{0}, received{0};
+    };
+    struct ReceiptCounters {
+        std::uint32_t sent{0}, received{0}, dropped{0};
     };
 
     DirectConversationRadio(DirectRadioPort& port, radio::RadioTransport& radio,
@@ -112,6 +126,11 @@ public:
     // Requirement 7 (Link Test): without a source no position goes out.
     void bind_location(DirectLocationSource* source) { location_ = source; }
     [[nodiscard]] const LocationCounters& location_counters() const { return location_counters_; }
+    [[nodiscard]] const ReceiptCounters& receipt_counters() const { return receipt_counters_; }
+    [[nodiscard]] std::size_t receipts_waiting() const {
+        return static_cast<std::size_t>(std::count_if(receipts_.begin(), receipts_.end(),
+                                                      [](const Receipt& r) { return r.used; }));
+    }
 
     // DirectPacketPort (called by the consent owner).
     bool claim(const DirectIdentity& scope, std::uint64_t generation) override;
@@ -146,7 +165,7 @@ public:
     [[nodiscard]] bool launch_allowed();
     [[nodiscard]] bool has_work() const;
 
-    // DirectTrafficPort (OTDC 11 to 13).
+    // DirectTrafficPort (OTDC 11 to 15).
     DirectResult send(std::size_t slot, std::uint64_t generation, std::uint32_t id,
                       const std::uint8_t* bytes, std::size_t size) override;
     DirectResult received(std::size_t slot, std::uint64_t generation, std::uint32_t after,
@@ -154,6 +173,10 @@ public:
     DirectResult delivery(std::size_t slot, std::uint64_t generation, std::uint32_t id,
                           DirectConfigurationDelivery& out) override;
     DirectResult location(std::size_t slot, std::uint64_t generation, DirectLocationPin& out) override;
+    // I-213: send with an id the other phone already collected answers ok
+    // without going on air again; its delivery stays collected. A resend of an
+    // id that is not collected goes on air again and reuses its record.
+    DirectResult collected(std::size_t slot, std::uint64_t generation, std::uint32_t sender_id) override;
 
 private:
     enum class Queued : std::uint8_t { none, rekey, text };
@@ -183,6 +206,7 @@ private:
         std::size_t slot{};
         DirectBinding binding{};
         std::uint32_t serial{};
+        std::uint32_t sender{};  // the other phone's message id (I-213)
         std::uint8_t size{};
         std::array<std::uint8_t, kDirectConfigurationMaxTextBytes> bytes{};
     };
@@ -202,6 +226,16 @@ private:
         DirectBinding binding{};
         std::uint32_t id{};
         DirectConfigurationDelivery phase{DirectConfigurationDelivery::queued};
+        std::uint64_t order{};
+    };
+    // I-213: a receipt to send. It stays until ACKed, End, Block, a changed
+    // binding or kReceiptAttempts sends; a new generation keeps it.
+    struct Receipt {
+        bool used{};
+        std::size_t slot{};
+        DirectBinding binding{};
+        std::uint32_t id{};  // the collected text's sender id
+        std::uint8_t attempts{};
         std::uint64_t order{};
     };
 
@@ -224,6 +258,10 @@ private:
     void take_inbound(std::uint64_t now);
     void fail_queued_sends();
     void share_location(std::uint64_t now);
+    void send_receipt(std::uint64_t now);
+    void mark_collected(std::uint32_t id);
+    Outbound* find_sent(std::size_t slot, const DirectBinding& binding, std::uint32_t id);
+    Outbound& outbox_place();
     void keep_location(const location::v1::Frame& frame, std::uint64_t now);
     void clear_location();
     bool current(std::size_t slot, std::uint64_t generation, DirectBinding& binding) const;
@@ -256,6 +294,11 @@ private:
     bool location_out_{false};
     std::uint64_t location_at_ms_{0};
     std::uint32_t location_sequence_{0};
+    std::array<Receipt, kReceipts> receipts_{};
+    ReceiptCounters receipt_counters_{};
+    std::uint32_t receipt_sequence_{0};
+    // The sender id of the receipt the text session carries now, 0 for none.
+    std::uint32_t receipt_out_{0};
     bool identity_held_{false}, allowed_{false}, may_send_{false};
 };
 

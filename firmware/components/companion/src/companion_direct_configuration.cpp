@@ -21,11 +21,13 @@ constexpr std::size_t kTextHeaderBytes = kHeader + 16;  // slot, 3 reserved, gen
 constexpr std::size_t kReadResultBytes = kHeader + 12 + 2 * kId;
 constexpr std::size_t kBlockedResultBytes = kHeader + 4 + kId;
 constexpr std::size_t kDeliveryBytes = kTextHeaderBytes;
+// I-213: received ok adds the sender's message id before the text.
+constexpr std::size_t kReceivedHeaderBytes = kTextHeaderBytes + 4;
 constexpr std::size_t kLocationResultBytes = kHeader + 24;
 constexpr std::uint32_t kLocationStaleSeconds = 150;
 constexpr std::uint32_t kLocationRemoveSeconds = 240;
 static_assert(kLocationResultBytes == 32);
-static_assert(kTextHeaderBytes + kDirectConfigurationMaxTextBytes <= kConfigurationPayloadBytes);
+static_assert(kReceivedHeaderBytes + kDirectConfigurationMaxTextBytes <= kConfigurationPayloadBytes);
 static_assert(kReadResultBytes <= kConfigurationPayloadBytes);
 
 template<class T> void put(std::uint8_t* out, T value) {
@@ -42,9 +44,11 @@ bool binding_valid(const DirectConfigurationBinding& b) { return nonzero(b.peer)
 bool zero(const std::uint8_t* in, std::size_t size) {
     return std::all_of(in, in + size, [](std::uint8_t v) { return v == 0; });
 }
-bool known_op(std::uint8_t value) { return value >= 1 && value <= static_cast<std::uint8_t>(Op::location); }
+bool known_op(std::uint8_t value) { return value >= 1 && value <= static_cast<std::uint8_t>(Op::collected); }
 bool binding_op(Op op) { return op == Op::accept || op == Op::finish || op == Op::end || op == Op::block; }
 bool event_op(Op op) { return op == Op::received || op == Op::delivery || op == Op::location; }
+// The phone's text message ids (the board's own frames use the top bit).
+bool text_id(std::uint32_t id) { return id != 0 && id < kDirectConfigurationTextIdLimit; }
 
 // A held position: a current conversation, a valid E4 coordinate, an age below
 // removal and a pin state that matches the age.
@@ -77,6 +81,9 @@ bool text_valid(const DirectConfigurationText& t) {
            t.size >= 1 && t.size <= kDirectConfigurationMaxTextBytes &&
            std::all_of(t.bytes.begin() + t.size, t.bytes.end(), [](std::uint8_t v) { return v == 0; });
 }
+
+// I-213: a received text names the sender's message id.
+bool received_valid(const DirectConfigurationText& t) { return text_valid(t) && text_id(t.sender_id); }
 
 // A poll names a conversation and its generation and carries no text.
 bool poll_valid(const DirectConfigurationText& t) {
@@ -118,6 +125,8 @@ std::size_t command_size(const DirectConfigurationCommand& c) {
         return poll_valid(c.text) && c.text.message_id != 0 ? kTextHeaderBytes : 0;
     case Op::location:
         return poll_valid(c.text) && c.text.message_id == 0 ? kTextHeaderBytes : 0;
+    case Op::collected:
+        return poll_valid(c.text) && text_id(c.text.message_id) ? kTextHeaderBytes : 0;
     }
     return 0;
 }
@@ -137,11 +146,11 @@ std::size_t result_size(const DirectConfigurationResult& r) {
     if (static_cast<std::uint8_t>(r.status) > static_cast<std::uint8_t>(Status::unavailable)) return 0;
     if (event_op(r.operation)) {
         if (r.status != Status::ok) return kHeader;
-        if (r.operation == Op::received) return text_valid(r.text) ? kTextHeaderBytes + r.text.size : 0;
+        if (r.operation == Op::received) return received_valid(r.text) ? kReceivedHeaderBytes + r.text.size : 0;
         if (r.operation == Op::location) return location_valid(r.location) ? kLocationResultBytes : 0;
         const auto phase = static_cast<std::uint8_t>(r.phase);
         return r.text.slot < kDirectConfigurationConversations && r.text.generation != 0 &&
-               r.text.size == 0 && phase >= 1 && phase <= 4 ? kDeliveryBytes : 0;
+               r.text.size == 0 && phase >= 1 && phase <= 5 ? kDeliveryBytes : 0;
     }
     if (r.status != Status::ok) return kHeader;
     switch (r.operation) {
@@ -180,7 +189,9 @@ ConfigurationEncodeResult encode_direct_configuration_command(const DirectConfig
         write_text_header(body, c.text);
         std::copy_n(c.text.bytes.begin(), c.text.size, body + 16);
         break;
-    case Op::received: case Op::delivery: case Op::location: write_text_header(body, c.text); break;
+    case Op::received: case Op::delivery: case Op::location: case Op::collected:
+        write_text_header(body, c.text);
+        break;
     default:
         if (binding_op(c.operation)) write_binding(body, c.binding);
         break;
@@ -213,7 +224,7 @@ ConfigurationDecodeResult<DirectConfigurationCommand> decode_direct_configuratio
             !zero(body + 1, 3)) return {ConfigurationCodecError::malformed, {}};
         c.text = read_text(body, body_size - 16);
         break;
-    case Op::received: case Op::delivery: case Op::location:
+    case Op::received: case Op::delivery: case Op::location: case Op::collected:
         if (size != kTextHeaderBytes || !zero(body + 1, 3)) return {ConfigurationCodecError::malformed, {}};
         c.text = read_text(body, 0);
         break;
@@ -249,7 +260,8 @@ ConfigurationEncodeResult encode_direct_configuration_result(const DirectConfigu
             break;
         case Op::received:
             write_text_header(body, r.text);
-            std::copy_n(r.text.bytes.begin(), r.text.size, body + 16);
+            put(body + 16, r.text.sender_id);
+            std::copy_n(r.text.bytes.begin(), r.text.size, body + 20);
             break;
         case Op::delivery:
             write_text_header(body, r.text);
@@ -294,9 +306,12 @@ ConfigurationDecodeResult<DirectConfigurationResult> decode_direct_configuration
             std::copy_n(body + 4, kId, r.binding.peer.begin());
             break;
         case Op::received:
-            if (size <= kTextHeaderBytes || size > kTextHeaderBytes + kDirectConfigurationMaxTextBytes ||
+            if (size <= kReceivedHeaderBytes || size > kReceivedHeaderBytes + kDirectConfigurationMaxTextBytes ||
                 !zero(body + 1, 3)) return {ConfigurationCodecError::malformed, {}};
-            r.text = read_text(body, size - kTextHeaderBytes);
+            r.text = read_text(body, 0);
+            r.text.sender_id = get<std::uint32_t>(body + 16);
+            r.text.size = static_cast<std::uint8_t>(size - kReceivedHeaderBytes);
+            std::copy_n(body + 20, r.text.size, r.text.bytes.begin());
             break;
         case Op::delivery:
             if (size != kDeliveryBytes || !zero(body + 2, 2)) return {ConfigurationCodecError::malformed, {}};

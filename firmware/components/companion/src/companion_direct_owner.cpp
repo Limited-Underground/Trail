@@ -181,6 +181,14 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
         if (result.status == Status::ok) result.location = pin;
         return result;
     }
+    case Op::collected:
+        if (traffic_ == nullptr) {
+            result.status = Status::unavailable;
+            return result;
+        }
+        result.status = status(traffic_->collected(command.text.slot, command.text.generation,
+                                                   command.text.message_id));
+        return result;
     }
     return result;
 }

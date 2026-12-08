@@ -1166,6 +1166,34 @@ void direct_results_correlate_and_replay_once() {
     const auto other_generation = direct_frame(h, 8, where);
     EXPECT(h.submit(other_generation).code == Dispatch::accepted);
     EXPECT(h.owner.execute().code == Dispatch::no_result);
+
+    // I-213: a received text names its sender id (28-byte header); collected
+    // reaches the backend with that id and answers a plain status.
+    DirectConfigurationCommand poll{DirectOp::received};
+    poll.text.slot = 3;
+    poll.text.generation = 9;
+    backend.result = {DirectOp::received, DirectStatus::ok};
+    backend.result.text.slot = 3;
+    backend.result.text.generation = 9;
+    backend.result.text.message_id = 1;
+    backend.result.text.sender_id = 7;
+    backend.result.text.size = 2;
+    backend.result.text.bytes[0] = 'h';
+    backend.result.text.bytes[1] = 'i';
+    const auto polled = direct_frame(h, 9, poll);
+    EXPECT(h.submit(polled).code == Dispatch::accepted);
+    const auto text = direct_result(h.owner.execute(), polled, 30);
+    EXPECT(text.text.sender_id == 7 && text.text.message_id == 1 && text.text.bytes[1] == 'i');
+    DirectConfigurationCommand stored{DirectOp::collected};
+    stored.text.slot = 3;
+    stored.text.generation = 9;
+    stored.text.message_id = 7;
+    backend.result = {DirectOp::collected, DirectStatus::busy};
+    const auto said = direct_frame(h, 10, stored);
+    EXPECT(h.submit(said).code == Dispatch::accepted);
+    EXPECT(direct_result(h.owner.execute(), said, 8).status == DirectStatus::busy);
+    EXPECT(backend.command.operation == DirectOp::collected && backend.command.text.message_id == 7 &&
+           backend.command.text.slot == 3 && backend.command.text.generation == 9);
 }
 
 void direct_execution_respects_expiry_and_disconnect() {

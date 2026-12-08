@@ -9,7 +9,8 @@
 namespace opentrail::companion {
 
 // One received text for the phone. message_id is the board's receive serial
-// for the conversation (the phone's cursor); generation is the current one.
+// for the conversation (the phone's cursor); generation is the current one;
+// sender_id is the other phone's message id for the text (I-213).
 using DirectReceivedText = DirectConfigurationText;
 using DirectLocationPin = DirectConfigurationLocation;
 
@@ -20,6 +21,8 @@ using DirectLocationPin = DirectConfigurationLocation;
 // is none yet; delivery returns the phase of one sent message id.
 // Requirement 7 (OTDC 14): location returns the peer's latest position for the
 // conversation, or busy when none is held.
+// I-213 (OTDC 15): collected holds a receipt for the other board saying this
+// phone stored the text with that sender id; busy when there is no room yet.
 class DirectTrafficPort {
 public:
     virtual ~DirectTrafficPort() = default;
@@ -30,6 +33,7 @@ public:
     virtual DirectResult delivery(std::size_t slot, std::uint64_t generation, std::uint32_t id,
                                   DirectConfigurationDelivery& out) = 0;
     virtual DirectResult location(std::size_t slot, std::uint64_t generation, DirectLocationPin& out) = 0;
+    virtual DirectResult collected(std::size_t slot, std::uint64_t generation, std::uint32_t sender_id) = 0;
 };
 
 }  // namespace opentrail::companion
