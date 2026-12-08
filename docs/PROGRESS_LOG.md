@@ -2,6 +2,31 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-08
+
+### OT-0396 Heltec V4.3 radio check: radio on for board C with a hard power cap
+
+Part of #385 (D-266, D-267, D-268). Desk work only; no board was touched.
+
+- New build-only target `firmware/targets/heltec_v43_radio_check`: an SX1262 command layer written
+  from the Semtech datasheet and reference driver, and the KCT8103L sequence from the public V4.3
+  research (Firmwright W-008): DIO2 set as the front-end switch before Vfem; Vfem, then CSD; CTX=1
+  for 2 ms before every transmit; CTX=0 only after the SX1262 confirms standby; fault path CSD,
+  reset, CTX, Vfem.
+- Power cap per board and profile, as SX1262 settings: −3 dBm on the D-135 bench profile (DTS
+  grant 11.9 dBm; Heltec's worst sample at −3 is 10.63 dBm), −6 dBm on the US hopping profile
+  (DSS grant 8 dBm), refused for any other board or profile. First transmit −9 dBm, then 1 dB steps
+  after a completed transmit. The governor and the driver both enforce it.
+- The board is identified by its CSD resistor (pulled up to the front-end rail on V4.3, down on
+  V4.2) before any radio use. The radio stays held off until typed USB commands. It uses the bench
+  profile and Link Test beacons of boards A and B, so they hear each other.
+- Tests: `heltec_v43_radio_tests` (fake SX1262 that checks the front-end rules at every step; 14
+  of 15 code mutations caught) and `heltec_v43_radio_check_target_tests`, both in
+  `tools/Test-Host.ps1`. Two offline ESP-IDF 6.0.2 builds of each V4.3 target, identical, 0
+  warnings; hashes in W-009. No V4.2 file changed.
+- Firmwright: W-008 (research), W-009 (code, results, board C bench plan), PINMAP, PREMORTEM
+  R-16 to R-21.
+
 ## 2026-12-07
 
 ### OT-0395 Collected receipt for direct texts (I-213)

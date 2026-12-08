@@ -1,0 +1,32 @@
+# Heltec V4.3 radio check (board C), build-only. Not flash-authorized (see CMakeLists.txt).
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# L-07, I-149: same main-task floor as every Heltec V4 build.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+CONFIG_APP_COMPILE_TIME_DATE=n
+CONFIG_APP_REPRODUCIBLE_BUILD=y
+# Flash: the documented W25Q128, 16 MiB, QIO, 80 MHz, as on V4.2.
+CONFIG_ESPTOOLPY_OCT_FLASH=n
+CONFIG_ESPTOOLPY_FLASH_MODE_AUTO_DETECT=n
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASH_SAMPLE_MODE_STR=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_HEADER_FLASHSIZE_UPDATE=n
+# Same layout as the Heltec V4 builds, so a board can move between images.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../heltec_v4_bench/partitions.csv"
+# PSRAM: the R2 population has 2 MiB quad PSRAM. A missing or different PSRAM
+# (an R8 board has octal PSRAM) does not stop the boot: the self-check reports
+# it, and a failed self-check refuses the radio.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_TYPE_AUTO=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_BOOT_HW_INIT=y
+CONFIG_SPIRAM_BOOT_INIT=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+# No Bluetooth and no Wi-Fi: the LoRa radio is the only radio, on command only.
+CONFIG_BT_ENABLED=n

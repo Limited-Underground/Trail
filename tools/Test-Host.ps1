@@ -128,6 +128,7 @@ $fastStructuralTests = @(
     @{ File = 'f12_cut_watch_tests.py'; Failure = 'F12 power-cut log check tests failed.' },
     @{ File = 'wio_tracker_l1_target_tests.py'; Failure = 'Wio Tracker L1 radio-off target admission tests failed.' },
     @{ File = 'heltec_v43_radio_off_target_tests.py'; Failure = 'Heltec V4.3 radio-off target admission tests failed.' },
+    @{ File = 'heltec_v43_radio_check_target_tests.py'; Failure = 'Heltec V4.3 radio check target admission tests failed.' },
     @{ File = 'heltec_v4_ble_stack_config_tests.py'; Failure = 'Heltec V4 BLE stack configuration admission tests failed.' },
     @{ File = 'heltec_v4_factory_reset_storage_tests.py'; Failure = 'Heltec V4 factory-reset storage admission tests failed.' },
     @{ File = 'enrollment_identity_nvs_tests.py'; Failure = 'Identity NVS and factory-reset behavioral tests failed.' },
@@ -1283,6 +1284,13 @@ $builds = @(
         Output = Join-Path $buildDirectory 'heltec_v43_board_tests.exe'
         Sources = @(
             (Join-Path $projectRoot 'tests\host\heltec_v43_board_tests.cpp')
+        )
+    },
+    @{
+        Name = 'Heltec V4.3 radio-on board layer'
+        Output = Join-Path $buildDirectory 'heltec_v43_radio_tests.exe'
+        Sources = @(
+            (Join-Path $projectRoot 'tests\host\heltec_v43_radio_tests.cpp')
         )
     },
     @{

@@ -670,3 +670,451 @@ None.
 Unchanged from the previous entry.
 
 ### Later findings
+
+## W-008: Radio-on research: grant limits, Heltec's measured output, the front-end sequence
+
+- date: 2026-12-08
+- stage: 1 (desk research)
+- author: Claude (coordinator session, two research agents; written up by the V4.3 radio-on session)
+- hardware: none (public sources only)
+- go-ahead: none needed (no hardware, D-233)
+- commits: none (this entry's own commit)
+- issue: #385
+- refs: I-085, I-079, R-13
+- decision: D-266, D-267, D-268
+
+### Goal
+
+Record the public research that the radio-on code (W-009) is built on: what
+the FCC grant allows, what the V4.3 front end does to the SX1262 setting,
+and the order in which to switch it on.
+
+### Done
+
+1. The owner lifted the "wait for Heltec" condition on V4.3 transmit
+   (D-266) and on frequency hopping (D-267), and made the assembled V4.3
+   board C (D-268). The coordinator ran two research agents on public
+   sources only; neither opened mesh-firmware source (clean-room rule,
+   AGENTS.md item 15). The coordinator reviewed and saved both reports:
+
+   | Report | SHA-256 |
+   |---|---|
+   | `D:\LimitedUnderground\Build\radio-research-1208\REPORT-V43.md` | `1c8535e80306871086c58f976ac2d008fa8d7358624252b8f0a067bd9d2e134b` |
+   | `D:\LimitedUnderground\Build\radio-research-1208\REPORT-FCC.md` | `b3b47dab248839e8636706368243e4da6ceec3fa80c76e6a6ca5875e0439cfc0` |
+
+   Every downloaded source, its URL and SHA-256 is listed in
+   `sources\v43\SOURCES.md` and `sources\fcc\SOURCES.md` beside the reports.
+2. **Coordinator correction (read first in both reports).** REPORT-FCC
+   estimated the front-end gain at about +6 dB and proposed an SX1262 cap of
+   0 dBm. Heltec's measured V4.3.1 table shows about +13 dB, so 0 dBm would
+   give about 13 dBm, over the 8 dBm hopping grant. That cap is superseded
+   for the V4.3: the US hopping cap is SX1262 −6 dBm. The V4.2 (GC1109) has
+   no published table, so its setting stays an open measurement (I-079).
+3. In the V4.3 session (W-009) the whole Heltec spreadsheet was read
+   directly (`sources\v43\heltec-HTIT-WB32LAF_V4.3.1_Transmi-Power-Comparison.xlsx`,
+   SHA-256 `d25626c50203ddf68a4e7486675600c4ec767ad1a6ad6a9e14a8cd16f859522e`):
+   it lists every setting from −9 to +22, while REPORT-V43 section 2.1 shows
+   a subset. The rows used for the caps are in Results.
+
+### Commands
+
+None for the research (browser and download work by the agents, recorded in
+the reports). The spreadsheet rows were read from its sheet XML with a
+short Python script (no Excel library installed), output kept in this
+session's scratch folder.
+
+### Results
+
+FCC ID 2A2GJ-HTIT-WBR2H (Heltec, granted 2026-06-03), tested on a board
+printed `HTIT-WB32LAF V4.3`:
+
+| Grant line | Band | Power | Test |
+|---|---|---|---|
+| 15C DSS | 902.3–914.9 MHz, 64 × 125 kHz hopping | 0.0063 W (about 8.0 dBm) conducted | peak 7.90–8.01 dBm, software setting "7" |
+| 15C DTS | 923.3–927.5 MHz, 500 kHz | 0.0155 W (about 11.9 dBm) | 11.66–11.89 dBm, software setting "11" |
+
+Heltec measured board output, dBm (two V4.3.1 samples at 868 and 915 MHz;
+measurement point not stated, probably conducted at the IPEX socket):
+
+| SX1262 setting | 868 #1 | 868 #2 | 915 #1 | 915 #2 | Worst |
+|---|---|---|---|---|---|
+| −9 | 4.24 | 3.77 | 4.80 | 4.26 | 4.80 |
+| −8 | 5.30 | 4.89 | 5.90 | 5.41 | 5.90 |
+| −7 | 6.28 | 5.80 | 6.83 | 6.33 | 6.83 |
+| −6 | 7.19 | 6.77 | 7.82 | 7.40 | 7.82 |
+| −5 | 8.73 | 8.30 | 9.30 | 8.91 | 9.30 |
+| −4 | 9.37 | 9.04 | 9.92 | 9.64 | 9.92 |
+| −3 | 10.06 | 9.64 | 10.63 | 10.33 | 10.63 |
+| −2 | 11.12 | 10.90 | 11.71 | 11.44 | 11.71 |
+| −1 | 12.09 | 11.84 | 12.71 | 12.41 | 12.71 |
+| 0 | 13.09 | 12.80 | 13.64 | 13.33 | 13.64 |
+
+Saturation is near 29 dBm (+17 and up). There is no transmit bypass on the
+V4.3 (Heltec LNA Guide), so every transmit passes the PA: the board minimum
+is about 4 dBm.
+
+KCT8103L front end (Heltec LNA Guide; the Kangxi datasheet is NDA-only):
+
+| CSD (GPIO2) | CTX (GPIO5) | CPS (SX1262 DIO2) | Mode |
+|---|---|---|---|
+| 0 | any | any | Shutdown |
+| 1 | 0 | any | Receive, LNA on |
+| 1 | 1 | 0 | Receive, LNA bypassed |
+| 1 | 1 | 1 | Transmit |
+
+Proposed radio-on sequence (REPORT-V43 section 6, from Heltec's library
+order and waits and the Semtech SX1262 datasheet Rev 2.2): core up with the
+front end off; DIO2 as the RF switch before the front end gets power; Vfem,
+1 ms, CSD, 1 ms; CTX for receive, 1 ms; before transmit, standby and CTX=1
+for 2 ms; never CTX=0 while DIO2 may be high; off in the order standby,
+CTX, CSD, Vfem. First transmit at −9 dBm (about 4 dBm), PA config
+04 07 00 01, ramp 200 µs, antenna always fitted, receiver at least 2 m away.
+
+Open gaps (REPORT-V43 section 8), carried into W-009 and the pre-mortem:
+
+| # | Gap | Bench check |
+|---|---|---|
+| U-1 | KCT8103L logic levels and switching times | Keep Heltec's 1–2 ms waits; scope if available |
+| U-2 | Bypass loss and LNA gain on board C | RSSI with CTX toggled, fixed transmitter |
+| U-3 | Board C's output per setting | RSSI steps −9 to the cap, about 1 dB each |
+| U-4 | SAW filter at U10 fitted or not | Inspect U10/R32, photograph |
+| U-5 | Vfem start-up | Measure Vfem with the front end on |
+| U-6 | TCXO voltage (Heltec uses 1.8 V) | Device errors clean, packets received |
+| U-7 | RSSI/SNR offset of the external LNA | Compare with a V4.2 |
+| U-8 | Front-end ruggedness without an antenna | Not tested: antenna always fitted |
+| U-9 | Whether the grant covers MeshTrail's waveform | Open; does not block (D-266, D-267) |
+| U-10 | Heltec's undocumented 0x08B5 register write | Left out |
+| U-11 | Board C's antenna and gain | Read the label (the FCC unit used 2.39 dBi) |
+
+### Dead ends
+
+- apps.fcc.gov returned HTTP 403 to command-line tools; the FCC agent saved
+  the exhibits from the browser pane (hashes match earlier copies).
+- The Kangxi KCT8103L datasheet is not public; only a summary row
+  (Psat 28 dBm, TX gain 33 dB, RX gain 21 dB, NF 1.9 dB at 3.3 V).
+
+### Decisions
+
+- decision: D-266, D-267, D-268
+- Coordinator: REPORT-FCC's 0 dBm cap superseded for the V4.3; US hopping
+  cap SX1262 −6 dBm until board C is measured.
+
+### Back-references
+
+- risk: R-13 (its D-142 condition is removed by D-266)
+- journal-entry: W-004 (the KCT8103L mode table, same source)
+
+### Next
+
+W-009: the radio-on code built on this research.
+
+### Later findings
+
+## W-009: Radio check target: front-end sequence, hard power cap, board C bench plan
+
+- date: 2026-12-08
+- stage: 3 (build), 4 (host tests)
+- author: Claude (V4.3 radio-on session, started from the coordinator session)
+- hardware: none (build only)
+- go-ahead: none needed (no hardware, D-233)
+- commits: 2cc14266, 7974c459
+- issue: #385
+- refs: I-085, R-13, R-16, R-17, R-18, R-19, R-20, R-21
+- decision: D-266, D-267, D-268, D-135
+
+### Goal
+
+Firmware that turns the radio on safely on board C (Heltec V4.3), from the
+W-008 research: the KCT8103L sequence, a per-board and per-profile power cap
+that no command can exceed, host tests, two identical builds, and the plan
+for the first owner-present radio check. Desk work only.
+
+### Done
+
+1. New build-only target `firmware/targets/heltec_v43_radio_check`
+   (`2cc14266`, cap corrected in `7974c459`):
+   - `board/hv43_radio.hpp`, header only and host-testable: the power cap
+     table, the transmit power governor, board identification, and an
+     SX1262 command layer written from the Semtech datasheet Rev 2.2 and
+     Semtech's reference driver (no RadioLib, no component manager);
+   - `board/hv43_radio_esp.hpp`: SPI2 (SCK 9, MISO 11, MOSI 10, NSS 8,
+     mode 0, 2 MHz), BUSY 13 and DIO1 14 inputs; the four front-end and
+     reset pins written only through the radio-off register port, which
+     refuses any other pin;
+   - `main/app_main.cpp`: hold first, board probe, self-check, then a USB
+     console (`status`, `rx [lna]`, `lna on|off`, `power <dBm>`,
+     `tx [1..20]`, `off`); nothing transmits without a typed `tx`; OLED
+     shows board, radio state, power and cap, last RSSI;
+   - the bootloader is the radio-off target's hook, pulled in by
+     `bootloader_components/radio_hold_boot_link` (the bootloader binary is
+     byte-identical to the radio-off one);
+   - upload refused as on the radio-off target; no Bluetooth, no Wi-Fi.
+2. Front-end sequence, as REPORT-V43 section 6 (W-008), with Heltec's
+   waits:
+   - core up with the front end off: reset (200 µs low), standby, TCXO
+     1.8 V / 5 ms, calibrate, clear and check device errors, DC-DC,
+     **DIO2 as the RF switch**, LoRa, image calibration E1 E9, frequency,
+     PA config 04 07 00 01, **SetTxParams −9 dBm / 200 µs**, TX clamp fix
+     (15.2), modulation, packet (IQ fix 15.4), sync word 0x1424, IRQs;
+     device errors and standby checked again;
+   - front end on: **Vfem, 1 ms, CSD, 1 ms**; receive: CTX (1 bypass by
+     default, 0 LNA), 1 ms, continuous receive;
+   - transmit: standby confirmed by GetStatus, **CTX=1, 2 ms**, the 500 kHz
+     modulation fix (15.1), power, payload, SetTx; after TxDone, standby
+     confirmed, then CTX for receive;
+   - **CTX=0 only after a GetStatus has confirmed standby**, so CTX=0 never
+     meets DIO2=1 (R-16);
+   - stop: standby, CTX, CSD, Vfem, reset. Fault (SPI or BUSY failure,
+     device errors, no TxDone within 500 ms): CSD (shutdown) first, then
+     the SX1262 reset (DIO2 drops), then CTX, then Vfem; no more SPI.
+3. Power cap (SX1262 `SetTxParams` values; board output is about 13 dB
+   higher, W-008):
+
+   | Board, profile | Grant | Cap | Reasoning |
+   |---|---|---|---|
+   | V4.3, D-135 bench (925.1 MHz, 500 kHz, fixed) | DTS 923.3–927.5 MHz, 0.0155 W = 11.9 dBm | **−3** | Highest setting whose worst sample stays at least 1 dB under 11.9 dBm: −3 measured 9.64 to 10.63 dBm, worst 1.27 dB under. −2 measured up to 11.71 dBm (0.19 dB under), the level Heltec's DTS test ran at (11.66–11.89). |
+   | V4.3, US hopping (902.3–914.9 MHz, 125 kHz) | DSS, 0.0063 W = 8.0 dBm | **−6** | Coordinator's cap (W-008): −6 measured 6.77 to 7.82 dBm, matching the tested 7.90–8.01 dBm peak; −5 reaches 9.30. |
+   | Any other board, profile, band or bandwidth (e.g. the 915.0 MHz legacy profile) | none | refused | |
+
+   - First transmit after every start: −9 (about 4 dBm, 3.77–4.80
+     measured).
+   - Up 1 dB at a time, only above a level whose TxDone was seen; down at
+     any time. A timed-out transmit does not count.
+   - Enforced twice: the governor refuses the request, and the driver keeps
+     its own copy of the cap and step rule and refuses any `SetTxParams`
+     above its cap.
+   - Board C runs the bench profile only (the profile boards A and B use);
+     the hopping cap is in the table for the hopping work that follows.
+     The profile's own +2 dBm setpoint is the V4.2 SX1262 value and is not
+     used on the V4.3.
+   - The first commit used −4 from interpolating the subset in REPORT-V43
+     section 2.1; reading the full spreadsheet gave −3 (Dead ends).
+4. Board identification before any radio use (R-18): CSD is pulled up to the
+   switched Vfem rail on the V4.3 (R33) and down on the V4.2 (R4). The probe
+   reads GPIO2 with Vfem off and the pad pull-up (V4.3: 0, waits up to
+   500 ms for the rail to discharge), then with Vfem on and the pad
+   pull-down (V4.3: 1), and ends in the hold. CSD is never driven high
+   during the probe; the front end sits in its own power-on state (LNA
+   receive, SX1262 in reset). Any other reading, a failed self-check or a
+   failed SPI bus gives no cap: no receive and no transmit.
+5. Interoperation with boards A and B: the image uses the D-135 bench
+   profile (`bench_us915_v2`: 925.1 MHz, 500 kHz, SF7, CR 4/5, sync 0x12,
+   preamble 8, explicit header, CRC 2 bytes, no LDRO) and sends the V4.2
+   Link Test beacon (`OTLT` v1, 21 bytes, tag = low four MAC bytes), whose
+   header and packet-status decoder it includes unchanged from
+   `heltec_v4_bench/main`. Boards A and B log board C's beacons as
+   `lora_link rx from=… rssi=… snr_q=…`; board C logs theirs with the raw
+   packet-status bytes and the front-end mode (L-22).
+6. Host tests: `tests/host/heltec_v43_radio_tests.cpp` (cap table,
+   governor with an exhaustive request range and 2,000 random walks,
+   identification with V4.3, V4.2, no-resistor and slow-discharge models,
+   and the full sequence through a fake SX1262 that checks at every pin
+   write and command: no CTX=0 with DIO2 high, no control pin high without
+   Vfem, Vfem off only after the control pins, CSD at least 1 ms after
+   Vfem, DIO2 switch set before Vfem, SetTx only with Vfem/CSD/CTX high and
+   CTX high for 2 ms, the 500 kHz bit clear, every SetTxParams within
+   −9..cap with a 200 µs ramp, no command while BUSY or in reset) and
+   `tests/host/heltec_v43_radio_check_target_tests.py` (source admission).
+   Both registered in `tools/Test-Host.ps1`.
+7. Nothing of the V4.2 targets changed (no file under
+   `firmware/targets/heltec_v4_*` is in the diff); the radio-off target's
+   files are unchanged and its rebuild is byte-identical to W-003.
+
+### Commands
+
+Worktree `D:\LimitedUnderground\Build\worktrees\trl-v43-radio-on`, branch
+`feat/heltec-v43-radio-on` from `origin/main` `1ddcb8ca`. Scratch, logs and
+receipts: `D:\LimitedUnderground\Build\trl-v43-radio-on\`.
+
+Builds, from PowerShell 7, each from an empty folder, offline (dead proxy,
+`IDF_COMPONENT_CHECK_NEW_VERSION=0`, `SOURCE_DATE_EPOCH` = commit time of
+HEAD), by `D:\LimitedUnderground\Build\trl-v43-radio-on\Build-V43Target.ps1 -Target <target> -Label <c|d>`,
+which dot-sources ESP-IDF v6.0.2's `export.ps1` and runs in the target
+folder:
+
+    idf.py --no-ccache -B D:\LimitedUnderground\Build\trl-v43-radio-on\out\<target>-<label> -DSDKCONFIG=D:\LimitedUnderground\Build\trl-v43-radio-on\out\<target>-<label>\sdkconfig -DIDF_TARGET=esp32s3 -DCCACHE_ENABLE=0 build
+
+ELF checks:
+
+    xtensa-esp32s3-elf-nm.exe <build>\bootloader\bootloader.elf | Select-String 'bootloader_before_init|bootloader_hooks_include'
+    xtensa-esp32s3-elf-nm.exe -C <build>\heltec_v43_radio_check.elf | Select-String 'esp_wifi_init|esp_bt_controller|nimble|ble_hs|RadioLib|esp_phy_enable'
+
+Host tests, from the worktree root:
+
+    C:\msys64\ucrt64\bin\g++.exe -std=c++17 -Wall -Wextra -Wpedantic -Werror -O2 -I firmware\components\radio\include tests\host\heltec_v43_radio_tests.cpp -o <out>\heltec_v43_radio_tests.exe
+    <out>\heltec_v43_radio_tests.exe
+    python -X utf8 -B tests\host\heltec_v43_radio_check_target_tests.py
+    python -X utf8 -B tests\host\heltec_v43_radio_off_target_tests.py
+    C:\msys64\ucrt64\bin\g++.exe -std=c++17 -Wall -Wextra -Wpedantic -Werror -O2 tests\host\heltec_v43_board_tests.cpp -o <out>\heltec_v43_board_tests.exe
+    python -X utf8 -B tests\host\firmwright_hooks_tests.py
+    python tools\Test-PublicationSafety.py --root .
+    python -B tools\firmwright\fwr.py check --base origin/main --portfolio C:\Projects\LimitedUnderground\Portfolio
+    python -B tools\check_repository_docs.py --base-ref origin/main
+
+Mutation runs (scripts `mutate.py`, `mut2.py` in the scratch folder) edit
+`hv43_radio.hpp` one change at a time, rebuild the host test and restore
+the file.
+
+### Results
+
+Toolchain: ESP-IDF v6.0.2 (`%USERPROFILE%\esp\esp-idf-v6.0.2`),
+xtensa-esp-elf GCC 15.2.0 (`esp-15.2.0_20251204`), ESP-IDF Python 3.14.6,
+esptool 5.3.1; host MSYS2 UCRT64 g++.
+
+`heltec_v43_radio_check` at `7974c459` (`heltec_v43_radio_check-c` and `-d`, empty folders, offline): both pass with **0 warnings**, every listed file byte-identical between the two builds. Receipts `D:\LimitedUnderground\Build\trl-v43-radio-on\out\heltec_v43_radio_check-c.json` and `-d.json`, logs beside them.
+
+| File (flash offset) | Bytes | SHA-256 (both builds) |
+|---|---|---|
+| `heltec_v43_radio_check.bin` (0x10000, app) | 221,968 | `03d48db5f25a924f5d333a3b35e4eab7f5209fe992d3afb273c48bd4d04f35e0` |
+| `heltec_v43_radio_check.elf` | 4,463,800 | `5ee8a6a7543a16384dfd939d76b2c7071d8cdf9ea9b6db7afe25adbdda3f1ba1` |
+| `bootloader\bootloader.bin` (0x0) | 22,992 | `ca61ded0c7e0057778562e55fc0a18740d9593b7c959c465d9e4c4474cb91abc` |
+| `bootloader\bootloader.elf` | 626,236 | `65bba4ba199d811a2010115ef7982862222a7e54812972e9236b8bf03e2c0f37` |
+| `partition_table\partition-table.bin` (0x8000) | 3,072 | `f3372a1f30cbdd98d6fbcf7808c85c46dcaa249105ba9da883ef21e05efe90a4` |
+| `ota_data_initial.bin` (0x9000) | 8,192 | `7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f` |
+
+`heltec_v43_radio_off` at `7974c459` (`heltec_v43_radio_off-c` and `-d`, empty folders, offline): both pass with **0 warnings**, every listed file byte-identical between the two builds. Receipts `D:\LimitedUnderground\Build\trl-v43-radio-on\out\heltec_v43_radio_off-c.json` and `-d.json`, logs beside them.
+
+| File (flash offset) | Bytes | SHA-256 (both builds) |
+|---|---|---|
+| `heltec_v43_radio_off.bin` (0x10000, app) | 182,688 | `07488dcce3728dfc5d541e4d43b47235db29ace62a255017c65d846563b863b5` |
+| `heltec_v43_radio_off.elf` | 4,021,328 | `54778251d225dc4229484d72225a7d3fbb1a7c19abb43b034471f63559f6fccb` |
+| `bootloader\bootloader.bin` (0x0) | 22,992 | `ca61ded0c7e0057778562e55fc0a18740d9593b7c959c465d9e4c4474cb91abc` |
+| `bootloader\bootloader.elf` | 626,236 | `65bba4ba199d811a2010115ef7982862222a7e54812972e9236b8bf03e2c0f37` |
+| `partition_table\partition-table.bin` (0x8000) | 3,072 | `f3372a1f30cbdd98d6fbcf7808c85c46dcaa249105ba9da883ef21e05efe90a4` |
+| `ota_data_initial.bin` (0x9000) | 8,192 | `7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f` |
+
+The radio-off files are the same bytes as W-003 (`8484fa51`): app, ELF, bootloader, partition table and OTA data. The radio check bootloader (bin and ELF) is the same as the radio-off one.
+
+| Check | Result |
+|---|---|
+| Radio check bootloader ELF | `bootloader_before_init` and `bootloader_hooks_include` present (`T`); `bootloader.bin` byte-identical to the radio-off one |
+| Radio check app ELF | 0 symbols matching Wi-Fi init, BT controller, NimBLE, RadioLib, PHY enable; `spi_bus_initialize` and `draw_text_row` present; text 155,079 B, data 66,765 B, bss 371,316 B; app uses 4.3 % of the 0x4F0000 slot |
+| Generated sdkconfig | `# CONFIG_BT_ENABLED is not set`, `CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384`, `CONFIG_FREERTOS_HZ=100` |
+| Flash refusal in `build.ninja` | `flash`, `app-flash`, `bootloader-flash`, `partition-table-flash`, `otadata-flash`, `erase-flash`, `erase-otadata` and the encrypted variants depend on `v43_upload_refused` |
+| `heltec_v43_radio_tests.exe` | PASS |
+| `heltec_v43_radio_check_target_tests.py` | PASS |
+| `heltec_v43_radio_off_target_tests.py`, `heltec_v43_board_tests.exe` | PASS (unchanged target) |
+| `firmwright_hooks_tests.py` | 43 tests OK |
+| `Test-PublicationSafety.py` | PASS |
+| Mutations of `hv43_radio.hpp` (15) | 14 caught: bench cap −2, hopping cap −5, first transmit −8, no 2 ms CTX wait, CSD before Vfem, driver step rule off, no 500 kHz fix, no standby check before receive, governor step rule off, board check off, looser identification, DIO2 switch not set, fault path CTX first, fault path reset last. One not caught: removing the cap check inside the `SetTxParams` builder, which no caller can reach because `transmit()` checks the same cap first (kept as defence in depth). |
+| Control characters in new and changed files | none (one backspace byte from a script edit was found in the target test and fixed before commit) |
+| Full `tools/Test-Host.ps1` locally | Not run (CI runs it on the PR) |
+| Firmwright evidence log | This session was started from the workspace folder, so Trail's hooks did not log the builds (I-227); they are recorded here and in the receipts. |
+
+### Dead ends
+
+- The first build linked no bootloader hook: a component from
+  `BOOTLOADER_EXTRA_COMPONENT_DIRS` is only built when one of the project's
+  own `bootloader_components` requires it (ESP-IDF example
+  `custom_bootloader/bootloader_extra_dir`). The `radio_hold_boot_link`
+  component fixes that; the bootloader is now the radio-off bytes.
+- The first cap commit (`2cc14266`) used −4, interpolated from REPORT-V43
+  section 2.1, which lists only some settings. The spreadsheet itself lists
+  every setting; −3 has 1.27 dB margin, so `7974c459` raises the cap to the
+  highest setting that keeps the 1 dB margin, as the task asked.
+- In a fault during a transmit the first fault order (CSD, CTX, Vfem,
+  reset) wrote CTX=0 while DIO2 was still high (harmless behind CSD=0, but
+  against R-16); the fake chip caught it, and the reset now comes before CTX.
+
+### Decisions
+
+- decision: D-266, D-267, D-268, D-135, D-233
+- Claude's design choices, for review in the PR: a separate bench image
+  rather than radio in the full application; own SX1262 command layer
+  rather than RadioLib (full control of every front-end step, testable on
+  the host, offline build); radio held off until `rx`; receive in bypass by
+  default; the bench profile only on air; board identity from the CSD
+  resistor; Heltec's waits kept.
+
+### Back-references
+
+- journal-entry: W-008
+- risk: R-13, R-16, R-17, R-18, R-19, R-20, R-21
+- pin: PA_CTX, PA_CSD, VFEM_Ctrl, PA_CPS, LoRa_RST, LoRa_NSS, LoRa_BUSY, DIO1
+- lesson: L-06, L-07, L-12, L-22, L-24
+
+### Next
+
+First board C session, owner present (D-255), one board written at a time.
+Board C is the **assembled V4.3 in the different-colour case**, still
+running Meshtastic as MeshParty's test radio; it leaves that role only once
+Heltec V3 unit 1 runs Meshtastic (D-268). File sets: the `c` builds in
+Results (or a rebuild of the merged commit, whose hashes then go in that
+session's entry). `<off>` is
+`D:\LimitedUnderground\Build\trl-v43-radio-on\out\heltec_v43_radio_off-c`,
+`<chk>` is `…\heltec_v43_radio_check-c`; both names contain `heltec_v43`, so
+the flash gate assigns the commands to `heltec-v4.3`. The backup folder is
+`D:\LimitedUnderground\Backup\TRL-FW\<date>_heltec-v4.3-boardC-meshtastic\`.
+
+Go-ahead lines for the owner to record with `New-GoAhead.ps1`, in a normal
+PowerShell window in the Trail checkout, with the session ID the flash gate
+shows (Claude never runs it):
+
+    pwsh -File .claude\hooks\firmwright\New-GoAhead.ps1 -Device heltec-v4.3 -Session <session ID>
+
+| For | Owner's words to type when it asks |
+|---|---|
+| Parts a and b | Board C, the assembled V4.3 in the different-colour case, on COM<n>: read it in download mode, save its whole flash twice and verify, then erase it and write the heltec_v43_radio_off files from W-009 once. |
+| Parts c and d | Board C on COM<n>: write the heltec_v43_radio_check files from W-009 once, then the first radio check with board A receiving at 2 m or more: transmit from -9 dBm up to the -3 dBm cap only, and the RSSI checks U-2, U-3 and U-4. |
+
+A go-ahead lasts 12 hours and covers one session; record the second line
+before part c if it is a new session.
+
+**a. Identify and save (read-only).**
+
+| Step | Device | Action | Info |
+|---|---|---|---|
+| a1 | Owner | Confirm Heltec V3 unit 1 already runs Meshtastic for MeshParty (D-268). Only board C on the USB dock; boards A and B, the V3 and the other V4.3 unplugged. | If the V3 is not ready, stop: board C keeps its MeshParty role. |
+| a2 | Board C, owner | Antenna fitted on the LoRa IPEX socket. Read the PCB print, the front-end part U8 marking, the ESP32-S3 marking, the antenna label (U-11) and, if the case opens without strain, whether U10 is fitted or R32 bridges it (U-4); photograph each; put a "C" label on the case. | Must read `HTIT-WB32LAF V4.3` and U8 `KCT8103L` (else stop, R-03). U10 fitted means newer SAW build, about −2.5 dB RSSI; record "not inspected" if the case stays shut. |
+| a3 | Board C, PC, owner | **Hold PRG while plugging in USB**, release once Windows has found it: ROM download mode, so Meshtastic never runs (it would transmit). Note COM<n>. Then `python -m esptool --chip esp32s3 --port COM<n> --before no-reset --after no-reset read-mac`, `… chip-id`, `… flash-id`, `… get-security-info`. | Record MAC (board C's identity from here on, R-04), chip revision, flash 16 MiB, security info (flash encryption and secure boot expected off). Plugged in without PRG by mistake: unplug at once and note it. |
+| a4 | Board C, PC | Save the whole flash: `python -m esptool --chip esp32s3 --port COM<n> --before no-reset --after no-reset read-flash 0x0 0x1000000 D:\LimitedUnderground\Backup\TRL-FW\<date>_heltec-v4.3-boardC-meshtastic\heltec-v4.3-boardC-meshtastic-a.bin`, then the same to `…-b.bin`. | Each 16,777,216 B; the two byte-identical (equal SHA-256). If a full read fails (L-12): replug with PRG held, `read-mac` again (same MAC), then read in four 4 MiB parts (0x0, 0x400000, 0x800000, 0xC00000, length 0x400000) twice each and join them. |
+| a5 | Board C, PC | Verify on the chip: `python -m esptool --chip esp32s3 --port COM<n> --before no-reset --after no-reset verify-flash 0x0 D:\LimitedUnderground\Backup\TRL-FW\<date>_heltec-v4.3-boardC-meshtastic\heltec-v4.3-boardC-meshtastic-a.bin` | Must say the flash matches (L-24: image and storage from one moment). Any mismatch: stop, no write. Note the backup in Portfolio BACKUP.md. |
+
+**b. Radio-off image.**
+
+| Step | Device | Action | Info |
+|---|---|---|---|
+| b1 | Board C, PC | Still in download mode, `read-mac` (same MAC), then `python -m esptool --chip esp32s3 --port COM<n> --before no-reset --after no-reset erase-flash` | Only after a4 and a5 passed. Clears Meshtastic's data from regions MeshTrail uses later. |
+| b2 | Board C, PC, owner | Check the four SHA-256 values against Results, then `python -m esptool --chip esp32s3 --port COM<n> --before no-reset --after hard-reset write-flash 0x0 <off>\bootloader\bootloader.bin 0x8000 <off>\partition_table\partition-table.bin 0x9000 <off>\ota_data_initial.bin 0x10000 <off>\heltec_v43_radio_off.bin` | Bootloader too: it carries the hold (R-11). |
+| b3 | Board C, PC | Open a log tool that keeps the port open (L-06), unplug and replug without PRG. | Expect the W-003 boot lines: `Radio held off.`, `unit mac` equal to a3, all four hold pins `low`, `self-check PASS`, `display on`, heartbeats `radio_hold=held`. |
+| b4 | Board C | Display; then, if a meter is at hand, Vfem (U3 output) and USB current. | `RADIO OFF`, `SELF-CHECK PASS`. Vfem about 0 V (M-03); a non-zero Vfem: stop and unplug. |
+| b5 | Board C | Leave 5 minutes; press RST once. | Heartbeats continuous, `stack_free_min` recorded (L-07), same boot lines after RST. |
+
+**c. Radio check image and first transmit.**
+
+| Step | Device | Action | Info |
+|---|---|---|---|
+| c1 | Board C, PC, owner | Enter download mode (PRG held while plugging in), `read-mac` (same MAC), check the four SHA-256 values against Results, then `python -m esptool --chip esp32s3 --port COM<n> --before no-reset --after hard-reset write-flash 0x0 <chk>\bootloader\bootloader.bin 0x8000 <chk>\partition_table\partition-table.bin 0x9000 <chk>\ota_data_initial.bin 0x10000 <chk>\heltec_v43_radio_check.bin` | Only board C on the dock while writing. |
+| c2 | Board C, PC | Log tool open, replug without PRG. | Expect `radio check image. Radio held off until a command.`, `unit mac` as a3 and `beacon_tag=` (its last 8 hex digits), `board probe csd_vfem_off_pull_up=0 csd_vfem_on_pull_down=1 -> heltec-v4.3`, all hold pins `low`, `self-check … PASS`, `profile … cap_dbm=-3`, `spi ready`, `radio allowed on command`. Any `NOT IDENTIFIED` or `REFUSED`: stop and record the probe values (R-18). |
+| c3 | Board A, owner | Board A (COM10) on its own USB, with its current Link Test image and region US915 saved, **at least 2 m** from board C, antennas fitted on both. Open its log. | Board A beacons about every 5 s at its usual +2 dBm (V4.2 setting) and logs `lora_link rx from=…` for beacons it hears. |
+| c4 | Board C | Antenna check, then type `rx`. | `rx on fe=bypass ctx=1`, no `RADIO FAULT`. Within 10 s, `rx beacon from=<A tag> … rssi=… fe=bypass`. A fault with `chip-error`: record `device_errors` (U-6) and stop. |
+| c5 | Board C | `status` | `power_dbm=-9 cap_dbm=-3 highest_done_dbm=none`. |
+| c6 | Board C, board A | `tx 1` | Board C: `tx start seq=1 setting_dbm=-9`, `tx done seq=1 setting_dbm=-9`. Board A: `lora_link rx from=<C tag> seq=1 … rssi=…`. **First MeshTrail transmit on a V4.3, about 4 dBm.** No `tx done` or A hears nothing: `off`, stop, record. |
+| c7 | Board A, owner | Move board A to a far position (another room or at least 5 m) where `tx 5` at −9 gives an RSSI at A between −70 and −45 dBm. | Close range saturates the receivers (R-19, L-22). Keep this position for c8 and d1. |
+| c8 | Board C, board A | At −9: `tx 20`. Then for each of −8, −7, −6, −5, −4, −3: `power <n>`, then `tx 20`. | U-3. Per step, board A's mean RSSI should rise about 1 dB (Heltec: −9 to −3 adds about 5.8 dB). **Stop** and type `power -9` if one step rises more than 2.5 dB, the total exceeds 8 dB, or any `tx TIMEOUT` or fault. `power -2` must print `refused: above the cap` (check it once). |
+| c9 | Board C | `power -9`, `status`. | Stepping down is always allowed; `highest_done_dbm=-3` if all steps ran. |
+
+**d. Receive checks with RSSI.**
+
+| Step | Device | Action | Info |
+|---|---|---|---|
+| d1 | Board C, board A | Board A at the c7 position, beaconing. On board C: 20 beacons in bypass (`lna off`), then `lna on` and 20 beacons, then `lna off` and 20 again. | U-2: RSSI(LNA) − RSSI(bypass) = LNA gain plus bypass loss (Kangxi: 21 dB LNA). The second bypass set checks drift. If an LNA reading goes above −25 dBm, move A further and repeat (R-19). |
+| d2 | Board C, board B | Optional, same position: repeat c8 at −9 and −3 with board B (COM3) as the receiver. | Separates board C's output from board A's receiver. |
+| d3 | Owner | U-4 from a2: U10 fitted or not; if fitted, d1 RSSI is expected about 2.5 dB lower than without. | Photo and note in the session entry. |
+| d4 | Board C | `off`, then `status`. | `radio=off`, hold pins `low`. Board C keeps the radio check image until the next MeshTrail image (Bluetooth and storage layer). |
+
+Stop conditions at any step: wrong PCB print or front-end marking, a board
+other than C on the dock during a write, Meshtastic started (no PRG),
+unequal or failed backup, `verify-flash` mismatch, a probe that does not
+identify a V4.3, `RADIO FAULT`, `tx TIMEOUT`, a step jump as in c8, an
+antenna missing.
+
+Restore of the Meshtastic state if ever needed: download mode as in a3, then
+`python -m esptool --chip esp32s3 --port COM<n> --before no-reset --after no-reset write-flash 0x0 D:\LimitedUnderground\Backup\TRL-FW\<date>_heltec-v4.3-boardC-meshtastic\heltec-v4.3-boardC-meshtastic-a.bin`
+and `verify-flash` against the same file (R-06).
+
+Record the results in that session's W-entry and the Portfolio workbook:
+the c8 and d1 RSSI tables (mean, min, max, raw status bytes), MAC, probe
+values, U-2/U-3/U-4/U-11 answers, Vfem and current as M- rows.
+
+### Later findings
