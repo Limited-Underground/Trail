@@ -42,7 +42,7 @@ public sealed class LoaderHardwareProfileEvidence
 internal static class LoaderHardwareProfileEvidenceResolver
 {
     internal static LoaderHardwareProfileEvidence Resolve(
-        CompanionUsbRuntimeFamily runtimeFamily,
+        MeshCoreUsbRuntimeFamily runtimeFamily,
         bool runtimeIdentified)
     {
         if (!runtimeIdentified)
@@ -52,7 +52,7 @@ internal static class LoaderHardwareProfileEvidenceResolver
 
         return runtimeFamily switch
         {
-            CompanionUsbRuntimeFamily.HeltecV4Companion =>
+            MeshCoreUsbRuntimeFamily.HeltecV4Companion =>
                 new LoaderHardwareProfileEvidence
                 {
                     ProfileCandidate = "Heltec WiFi LoRa 32 V4 family",
@@ -70,7 +70,7 @@ internal static class LoaderHardwareProfileEvidenceResolver
                         "ONE ATTEMPT PER SESSION. If automatic reset fails, stop. Do not try again until the USB cable has been reconnected when needed and normal runtime inspection succeeds.",
                     AuthoritativeForFlash = false,
                 },
-            CompanionUsbRuntimeFamily.SenseCapSolarRepeater =>
+            MeshCoreUsbRuntimeFamily.SenseCapSolarRepeater =>
                 new LoaderHardwareProfileEvidence
                 {
                     ProfileCandidate = "SenseCAP Solar Node family",
@@ -88,7 +88,7 @@ internal static class LoaderHardwareProfileEvidenceResolver
                         "ONE ATTEMPT PER SESSION. If maintenance entry fails, stop. Do not try again until normal USB enumeration and runtime inspection both succeed.",
                     AuthoritativeForFlash = false,
                 },
-            CompanionUsbRuntimeFamily.WioTrackerL1Companion =>
+            MeshCoreUsbRuntimeFamily.WioTrackerL1Companion =>
                 new LoaderHardwareProfileEvidence
                 {
                     ProfileCandidate = "Wio Tracker L1 family",
@@ -118,7 +118,7 @@ internal static class LoaderHardwareProfileEvidenceResolver
             ObservedNow = "A bounded USB serial candidate is present; its runtime was not identified.",
             PublishedBaseline = "No vendor hardware baseline is applied to an unidentified device.",
             NextStep =
-                "Identify an allowlisted third-party runtime before offering any maintenance profiling step.",
+                "Identify an allowlisted MeshCore runtime before offering any maintenance profiling step.",
             MaintenanceRestartRequired = false,
             MaintenanceAttemptLimit = 0,
             RuntimeRecoveryRequiredBeforeRetry = true,

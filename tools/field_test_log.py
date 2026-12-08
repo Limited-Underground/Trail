@@ -120,7 +120,7 @@ def _copy_counter(counter: dict[str, Any]) -> dict[str, int | float]:
     return result
 
 
-def summarize_companion_soak(
+def summarize_meshcore_soak(
     raw: dict[str, Any],
     *,
     session_id: str,
@@ -702,7 +702,7 @@ def main() -> int:
             validate_public_plan(_require_mapping(raw, "document"))
             print(f"PASS: valid {PLAN_SCHEMA}/v{PLAN_VERSION} public field-test plan")
             return 0
-        log = summarize_companion_soak(
+        log = summarize_meshcore_soak(
             _require_mapping(raw, "document"),
             session_id=args.session_id,
             phase=args.phase,

@@ -9,7 +9,7 @@ and [ID scheme](../../README.md#ids)).
 
 The first V4.3 unit for MeshTrail is **board C**, the third board for group
 tests (Trail V1 F8 step M8). It is the second of the owner's two V4.3 boards;
-the first one is MeshParty's test radio and is not part of
+the first one runs Meshtastic as MeshParty's test radio and is not part of
 this work.
 
 Related records: [pre-mortem](PREMORTEM.md) · [pin map](PINMAP.md) · owner's
@@ -560,6 +560,57 @@ None.
 ### Back-references
 
 None.
+
+### Next
+
+Unchanged from the previous entry.
+
+### Later findings
+
+## W-006: D-262 cleanup reverted (scope corrected)
+
+- date: 2026-12-07
+- stage: 3 (build records)
+- author: Claude (coordinator)
+- hardware: none (records and comments only)
+- go-ahead: none needed (no hardware, D-234)
+- commits: none (this entry's own commit)
+- issue: #392
+- refs: R-04
+- decision: D-262
+
+### Goal
+
+Undo W-005. The owner corrected the scope of D-262: it covers only the
+Firmware Loader's board-identification research, not this device's records.
+
+### Done
+
+1. The journal introduction and PREMORTEM.md (R-04) are restored to their wording before Trail PR #393.
+2. W-005 stays as written, because journal entries are append-only; this entry
+   supersedes it.
+
+### Commands
+
+    python -B tools/firmwright/fwr.py check --base origin/main --portfolio C:\Projects\LimitedUnderground\Portfolio
+    python -B tools/check_repository_docs.py --base-ref origin/main
+
+### Results
+
+`fwr.py check`: 0 problems. Documentation check passed. No code changed for
+this device, so no rebuild was needed.
+
+### Dead ends
+
+None.
+
+### Decisions
+
+- decision: D-262
+
+### Back-references
+
+- journal-entry: W-005
 
 ### Next
 

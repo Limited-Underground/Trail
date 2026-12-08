@@ -34,7 +34,7 @@ The historical [OT-114 profile](../../tests/benchmarks/crypto/OT-114-OT005-US915
 records US915 and the same basic PHY with bounded over-air evidence, explicitly
 uncalibrated. Its different historical frame sizes do not establish the current
 158-byte enrolled path. [OT-234 pair evaluation](OT-234-PAIR-RADIO-TARGET-2026-09-14.md)
-has a separate 154-byte bound. Earlier third-party firmware 910.525 MHz / 62.5 kHz settings are
+has a separate 154-byte bound. Earlier MeshCore 910.525 MHz / 62.5 kHz settings are
 historical configuration, not this OpenTrail baseline.
 
 The twelve saved region choices are configuration labels, not twelve accepted

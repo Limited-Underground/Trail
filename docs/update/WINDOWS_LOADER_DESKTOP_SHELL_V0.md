@@ -112,15 +112,15 @@ When the repository inspection script is unavailable, the same application now
 uses Windows SetupAPI directly instead of the laptop's access-denied CIM/PnP
 inventory path. It privately selects only exact allowlisted USB VID/PID pairs
 and holds each validated COM name only inside a bounded fixed-command runtime
-probe. The companion probe sends third-party app-start and device-info only; it
+probe. The companion probe sends MeshCore app-start and device-info only; it
 skips rather than decodes the private BLE-PIN bytes. The repeater probe sends
 only `board`, `ver`, and `get role`. No arbitrary command or line-toggle/reset
 surface exists. The resulting document contains generic ordinals plus
 allowlisted runtime model, role, and firmware; it never contains a COM name,
 transport label, serial number, hardware-instance ID, raw reply, BLE PIN,
 device identity, pairing data, key, or coordinate. The live C# path identifies
-one Heltec V4 OLED third-party firmware USB companion, one SenseCAP Solar third-party firmware
-repeater, and one Wio Tracker L1 third-party firmware USB companion. These are installed-
+one Heltec V4 OLED MeshCore USB companion, one SenseCAP Solar MeshCore
+repeater, and one Wio Tracker L1 MeshCore USB companion. These are installed-
 runtime identities, not exact received-hardware
 or support claims.
 
@@ -173,7 +173,7 @@ After inspection, a separate pure matcher compares the bundle manifest with
 the selected card. It accepts only an authoritative received-unit profile and
 checks exact hardware-profile ID, processor, product role, board-revision
 range, minimum bootloader schema, and image-size capacity. Runtime model names,
-USB family, installed third-party role, and vendor-family candidate text are never
+USB family, installed MeshCore role, and vendor-family candidate text are never
 substituted. The current three cards therefore report that exact-device match
 is unavailable. Even a complete match is only compatibility evidence; it
 cannot approve a signer or release, enable a writer, or grant Flash permission.
@@ -372,7 +372,7 @@ cancellation, invalid output, or excessive output triggers best-effort
 termination of the exact helper process tree owned by the inspection. The raw
 failure content is never shown in the UI.
 
-The shell cannot turn USB or installed third-party runtime identity into Flash
+The shell cannot turn USB or installed MeshCore runtime identity into Flash
 permission. The final firmware-write admission remains a separate pure gate,
 and no code currently consumes an admitted result to mutate a device.
 
@@ -478,7 +478,7 @@ non-remediating Windows Defender custom scan inspected the exact ZIP with
 exclusions ignored and found no threats.
 
 The manifest fixes the capability boundary to inspection only, explicitly
-permits Windows USB-family discovery and fixed third-party runtime-identity
+permits Windows USB-family discovery and fixed MeshCore runtime-identity
 queries plus bounded local bundle structure/image-SHA-256 inspection and the
 RSA-PSS-3072/SHA-256 verifier, and declares the exact selected-device matcher.
 It also declares that no production signer is configured, rejects signature
@@ -554,7 +554,7 @@ focused enabled Refresh with the unavailable error and all actions blocked.
 3. Build and lifecycle-test an installer, then repeat package and installer
    acceptance on a clean Windows machine; add code signing before distribution.
 4. Add an approved authoritative received-board profile and low-level probe
-   without weakening the privacy or fail-closed boundary; installed third-party firmware
+   without weakening the privacy or fail-closed boundary; installed MeshCore
    runtime identity and published vendor-family specifications alone cannot
    close this gate. A maintenance restart remains a separate operator-approved
    future action. Its pure gate is already limited to one confirmed attempt per

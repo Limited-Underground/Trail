@@ -62,7 +62,7 @@ target's variant uses an identity pin map.
 | P0.09_DIO_NFC | P0.09 | 9 | Used as GPIO (NFC pins) | From schematic | 2026-12-01 | Schematic net name; `variant.h` comment; W-001 | What it connects to: Unknown (not recorded). NFC pins need the NFC function turned off to work as GPIO. |
 | P0.10_DIO_NFC | P0.10 | 10 | Used as GPIO (NFC pins) | From schematic | 2026-12-01 | Schematic net name; `variant.h` comment; W-001 | As P0.09_DIO_NFC. |
 | Buzzer drive | Unknown | Unknown | Buzzer | Unknown | 2026-12-01 | Not traced (Portfolio workbook) | Trace from the schematic before the buzzer is used. |
-| USB_D+ / USB_D- | nRF52840 USB pins | — | Native USB (no USB-serial chip) | From schematic | 2026-12-01 | Schematic; W-001 | USB ID `2886:1667` was seen on the unit on 2026-08-13 under third-party firmware; that does not verify anything about MeshTrail. |
+| USB_D+ / USB_D- | nRF52840 USB pins | — | Native USB (no USB-serial chip) | From schematic | 2026-12-01 | Schematic; W-001 | USB ID `2886:1667` was seen on the unit on 2026-08-13 under MeshCore firmware; that does not verify anything about MeshTrail. |
 
 Other board facts the firmware depends on, not pins:
 

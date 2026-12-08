@@ -215,3 +215,54 @@ None.
 Unchanged from the previous entry.
 
 ### Later findings
+
+## W-003: D-262 cleanup reverted (scope corrected)
+
+- date: 2026-12-07
+- stage: 3 (build records)
+- author: Claude (coordinator)
+- hardware: none (records and comments only)
+- go-ahead: none needed (no hardware, D-234)
+- commits: none (this entry's own commit)
+- issue: #392
+- refs: R-04, R-17
+- decision: D-262
+
+### Goal
+
+Undo W-002. The owner corrected the scope of D-262: it covers only the
+Firmware Loader's board-identification research, not this device's records.
+
+### Done
+
+1. PREMORTEM.md (R-04, R-17), PINMAP.md (USB row) and the schematic citation in `wio_l1_board.hpp` are restored to their wording before Trail PR #393.
+2. W-002 stays as written, because journal entries are append-only; this entry
+   supersedes it.
+
+### Commands
+
+    python -B tools/firmwright/fwr.py check --base origin/main --portfolio C:\Projects\LimitedUnderground\Portfolio
+    python -B tools/check_repository_docs.py --base-ref origin/main
+
+### Results
+
+`fwr.py check`: 0 problems. Documentation check passed. No code changed for
+this device, so no rebuild was needed.
+
+### Dead ends
+
+None.
+
+### Decisions
+
+- decision: D-262
+
+### Back-references
+
+- journal-entry: W-002
+
+### Next
+
+Unchanged from the previous entry.
+
+### Later findings

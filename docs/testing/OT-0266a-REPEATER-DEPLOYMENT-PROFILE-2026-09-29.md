@@ -50,7 +50,7 @@ A future relay-capable protected construction and its resource costs remain a
 separate gate. No algorithm, outer envelope or new wire identifier is selected.
 
 The [prototype inventory](OT-0264a-REPEATER-EVIDENCE-2026-09-23.md) records
-historical third-party experiments and host policy evidence. Those results neither
+historical MeshCore experiments and host policy evidence. Those results neither
 select a current Trail target nor prove a received unit's present identity,
 restoration state, radio configuration or field performance.
 

@@ -71,7 +71,7 @@ a failed boot.
 - `OT-DEV-002` has only runtime-level board evidence and still needs its own
   low-level memory/security probe plus exact-profile resolution.
 - The purchase record for `OT-DEV-003` is the SenseCAP Solar Node P1-Pro,
-  Amazon ASIN `B0FMDHBWX8`. Seeed's current preflashed product identifies the
+  Amazon ASIN `B0FMDHBWX8`. Seeed's current MeshCore product identifies the
   P1-Pro as SKU `100023690` with XIAO nRF52840 Plus, Wio-SX1262, and L76K GNSS.
   The exact received label/revision and low-level target profile remain open.
   Unlike the Heltec bench clients, this integrated solar unit is the physical
@@ -115,5 +115,5 @@ board is supported.
 - [Two-unit V4 GPS purchase listing](https://www.amazon.com/dp/B0FS1WQWKF)
 - [Heltec WiFi LoRa 32 V4 family](https://heltec.org/project/wifi-lora-32-v4/)
 - [SenseCAP P1-Pro purchase listing](https://www.amazon.com/dp/B0FMDHBWX8)
-- Seeed SenseCAP P1-Pro (third-party firmware variant)
-- Seeed third-party setup and recovery guide
+- [Seeed SenseCAP P1-Pro for MeshCore](https://www.seeedstudio.com/SenseCAP-Solar-Node-P1-Pro-for-Meshcore-p-6741.html)
+- [Seeed MeshCore setup and recovery guide](https://wiki.seeedstudio.com/get_started_with_meshcore_solar_node/)

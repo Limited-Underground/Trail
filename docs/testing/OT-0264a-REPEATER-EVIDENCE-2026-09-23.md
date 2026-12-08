@@ -10,7 +10,7 @@ implementation, supported hardware or release acceptance.
 
 A Trail Repeater would help pass radio messages onward. Some forwarding and
 restart rules already exist as computer-tested components. Older physical tests
-used third-party radios, so they do not prove finished Trail Repeater firmware.
+used MeshCore radios, so they do not prove finished Trail Repeater firmware.
 No equipment or attendance is needed for this review.
 
 ## Authority, ownership and release boundary
@@ -38,7 +38,7 @@ nor automatically added to V1.
 | Save before transmit | [replay coordinator](../../firmware/components/delivery/include/opentrail/single_repeater_replay_coordinator.hpp), [contract](../protocol/SINGLE_REPEATER_REPLAY_COORDINATOR_V0.md), [tests](../../tests/host/single_repeater_replay_coordinator_tests.cpp) | Host boot/repair and verified checkpoint save before releasing the queued frame. Failed or uncertain persistence stops forwarding. Saved-but-unsent RAM frames can be lost; this is not durable delivery. |
 | Concrete storage shape | [checkpoint KV contract](../persistence/DUPLICATE_CHECKPOINT_KV_TARGET_ADAPTER_V0.md) | Backend-neutral exact namespaces/slot semantics. Not proof of protected target storage, physical interruption/endurance or a repeater boot implementation. |
 | Secure transport obligations | [Decision 0035](../decisions/0035-host-tested-secure-lora-key-transport-contract.md) | Existing key/identity, epoch, replay and bounded-delivery boundaries. Direct pairwise enrollment/traffic evidence does not automatically authorize a group broadcast relay. The forwarding contract must reconcile the selected current security profile explicitly. |
-| Historical physical candidate | [inventory](../../hardware/INVENTORY.md), [OT-009A soak](../../tests/hardware/OT-009A-2026-08-09.md) | Two Heltec companions plus Seeed SenseCAP Solar running third-party in a close-bench recovery/soak setup. Useful historical radio/harness evidence, not Trail repeater firmware, selected Trail RF configuration, field range or current connected-device inventory. |
+| Historical physical candidate | [inventory](../../hardware/INVENTORY.md), [OT-009A soak](../../tests/hardware/OT-009A-2026-08-09.md) | Two Heltec companions plus Seeed SenseCAP Solar running MeshCore in a close-bench recovery/soak setup. Useful historical radio/harness evidence, not Trail repeater firmware, selected Trail RF configuration, field range or current connected-device inventory. |
 | Combined client/repeater direction | [future register](../FUTURE_CONCEPTS.md) | Owner-accepted direction only. Simultaneous client fairness, relay scheduling, power and actual three-radio forwarding remain unproved. No general support claim for every existing board. |
 
 No accepted deployable Trail Repeater target or combined client/repeater

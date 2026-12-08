@@ -7,9 +7,9 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MODULE_PATH = PROJECT_ROOT / "tools" / "Get-OpenTrailRuntimeEvidence.py"
-SPEC = importlib.util.spec_from_file_location("companion_runtime_evidence", MODULE_PATH)
+SPEC = importlib.util.spec_from_file_location("meshcore_runtime_evidence", MODULE_PATH)
 if SPEC is None or SPEC.loader is None:
-    raise RuntimeError("Companion runtime evidence tool could not be loaded")
+    raise RuntimeError("MeshCore runtime evidence tool could not be loaded")
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
@@ -34,7 +34,7 @@ def test_companion_response_reduction() -> None:
     )
     result = MODULE.parse_companion_version_json(payload)
     serialized = json.dumps(result)
-    expect(result["runtime_role"] == "third_party_companion", "companion role required")
+    expect(result["runtime_role"] == "meshcore_companion", "companion role required")
     expect(result["runtime_protocol_version"] == 13, "protocol version required")
     for private in ("123456", "private-node-name", "private-public-key", "ble_pin"):
         expect(private not in serialized, f"companion private field leaked: {private}")
@@ -80,7 +80,7 @@ def test_wio_companion_response_reduction_is_exact() -> None:
         result["runtime_board_family"] == "seeed_wio_tracker_l1",
         "exact Wio runtime family required",
     )
-    expect(result["runtime_role"] == "third_party_companion", "Wio companion role required")
+    expect(result["runtime_role"] == "meshcore_companion", "Wio companion role required")
     for private in ("123456", "private-wio-name", "private-wio-key", "ble_pin"):
         expect(private not in serialized, f"Wio private field leaked: {private}")
 
@@ -103,7 +103,7 @@ def test_repeater_response_reduction() -> None:
             "get role": "get role\r\n-> > repeater\r\n",
         }
     )
-    expect(result["runtime_role"] == "third_party_repeater", "repeater role required")
+    expect(result["runtime_role"] == "meshcore_repeater", "repeater role required")
     expect(
         result["runtime_board_family"] == "seeed_sensecap_solar",
         "repeater family required",
@@ -139,7 +139,7 @@ def test_four_candidate_runtime_integration_and_errors() -> None:
             "runtime_firmware": "v1.16.0-07a3ca9",
             "runtime_build_date": "06-Jun-2026",
             "runtime_protocol_version": 13,
-            "runtime_role": "third_party_companion",
+            "runtime_role": "meshcore_companion",
             "runtime_identity_authoritative_for_flash": False,
         }
 
@@ -150,7 +150,7 @@ def test_four_candidate_runtime_integration_and_errors() -> None:
             "runtime_firmware": "v1.16.0-07a3ca9",
             "runtime_build_date": "06-Jun-2026",
             "runtime_protocol_version": None,
-            "runtime_role": "third_party_repeater",
+            "runtime_role": "meshcore_repeater",
             "runtime_identity_authoritative_for_flash": False,
         }
 
@@ -162,7 +162,7 @@ def test_four_candidate_runtime_integration_and_errors() -> None:
             "runtime_firmware": "v1.16.0-07a3ca9",
             "runtime_build_date": "06-Jun-2026",
             "runtime_protocol_version": 13,
-            "runtime_role": "third_party_companion",
+            "runtime_role": "meshcore_companion",
             "runtime_identity_authoritative_for_flash": False,
         }
 
@@ -190,7 +190,7 @@ def main() -> None:
     test_wio_companion_response_reduction_is_exact()
     test_repeater_response_reduction()
     test_four_candidate_runtime_integration_and_errors()
-    print("PASS: 5 redacted companion runtime evidence scenario groups")
+    print("PASS: 5 redacted MeshCore runtime evidence scenario groups")
 
 
 if __name__ == "__main__":

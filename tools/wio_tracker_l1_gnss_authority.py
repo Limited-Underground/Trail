@@ -1,7 +1,7 @@
 """Windows host authority for a future Wio Tracker L1 GNSS adapter.
 
 This module is deliberately below any discovery or command transport.  It has
-no serial, USB, PnP, BLE, or third-party dependency and cannot access a device.
+no serial, USB, PnP, BLE, or MeshCore dependency and cannot access a device.
 It supplies only the host-side authority that the OT-020A lifecycle contract
 requires: a private DPAPI-protected HMAC key, opaque target/boot bindings, a
 nonblocking per-target Windows mutex, and settled counter evidence across a

@@ -47,7 +47,7 @@ decide and prove:
 
 Until those gates close, OpenTrail must not split `OGA0` or `OGK0` for a
 production radio path. Existing physical tests transported each 64-byte frame
-inside third-party text and remain host-mediated composition evidence, not this
+inside MeshCore text and remain host-mediated composition evidence, not this
 candidate protected framing.
 
 ## Host evidence

@@ -31,7 +31,7 @@ must fit the received-unit capacity.
 The following remain useful inspection hints but can never satisfy this gate:
 
 - USB vendor/product family;
-- runtime model or installed third-party role;
+- runtime model or installed MeshCore role;
 - firmware version text;
 - vendor-published family specifications;
 - profile-candidate display text; or

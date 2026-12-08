@@ -62,7 +62,7 @@ Never force-push, rewrite history, push to `main` directly, bypass branch protec
 
 ## 6. Engineering rules (summary of AGENTS.md)
 
-- **Clean-room:** use manufacturer docs, schematics and reference drivers, published standards and public LoRa specs. Exclude the source, architecture and implementation patterns of other mesh firmware projects (named in the owner's local records), including from your own background knowledge. Don't cite their source files as the evidence for a hardware fact either; find the manufacturer's page or datasheet, or mark the fact unknown. Third-party libraries count only as dependencies actually used, with their licenses preserved.
+- **Clean-room:** use manufacturer docs, schematics and reference drivers, published standards and public LoRa specs. Exclude Meshtastic and MeshCore source, architecture and implementation patterns, including from your own background knowledge. Don't cite their source files as the evidence for a hardware fact either; find the manufacturer's page or datasheet, or mark the fact unknown. Third-party libraries count only as dependencies actually used, with their licenses preserved.
 - Board-specific code goes behind interfaces in `firmware/components/`. Deployable board apps go in `firmware/targets/`. No giant `.ino` files. Keep protocol and state logic host-testable.
 - Version every over-the-air protocol, and reject malformed or incompatible packets defensively. Keep LoRa payloads compact: no map data, no high-rate telemetry.
 - Never hard-code credentials, group secrets, private keys or device identifiers.

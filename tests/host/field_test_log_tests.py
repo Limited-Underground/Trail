@@ -12,7 +12,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "tools"))
 
 from field_test_log import (  # noqa: E402
     FieldLogError,
-    summarize_companion_soak,
+    summarize_meshcore_soak,
     validate_public_log,
     validate_public_plan,
     write_public_log,
@@ -81,7 +81,7 @@ def raw_soak() -> dict:
 
 
 def summarize(raw: dict | None = None) -> dict:
-    return summarize_companion_soak(
+    return summarize_meshcore_soak(
         raw or raw_soak(),
         session_id="20260810-bench-a",
         phase="bench-two-plus-repeater",
