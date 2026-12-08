@@ -337,6 +337,16 @@ void log_direct_location() {
     if (now.received != last.received)
         ESP_LOGI(kTag, "location received total=%u", static_cast<unsigned>(now.received));
     last = now;
+    // I-213: collected receipts, counts only.
+    static companion::DirectConversationRadio::ReceiptCounters last_receipts{};
+    const auto receipts = direct_radio().receipt_counters();
+    if (receipts.sent != last_receipts.sent)
+        ESP_LOGI(kTag, "receipt sent total=%u", static_cast<unsigned>(receipts.sent));
+    if (receipts.received != last_receipts.received)
+        ESP_LOGI(kTag, "receipt received total=%u", static_cast<unsigned>(receipts.received));
+    if (receipts.dropped != last_receipts.dropped)
+        ESP_LOGI(kTag, "receipt dropped total=%u", static_cast<unsigned>(receipts.dropped));
+    last_receipts = receipts;
 }
 
 companion::ConfigurationDirectBackend& companion_direct_backend(

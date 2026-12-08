@@ -75,7 +75,10 @@ inside the conversation's Packet-v1 lease, the same lease that carries
 text. Only one DATA waits at a time. A position or stop never starts while
 a text waits. A text sent while a position waits answers busy for a few
 seconds. A location frame uses message IDs with the top bit set, and phone
-text IDs with that bit are refused. Location frames never enter the
+text IDs with that bit are refused. Since I-213 location IDs stay in
+0x80000001 to 0xbfffffff; collected receipts use 0xc0000001 and up
+([direct conversations](DIRECT_CONVERSATIONS_V1.md#collected-receipts-i-213-d-264)).
+Text and receipts go before a position. Location frames never enter the
 phone's delivery records or text inbox. A location frame has one attempt
 and a short expiry. Losing it ends only that frame, never the text lease.
 The board receives a position only when it names this conversation's scope

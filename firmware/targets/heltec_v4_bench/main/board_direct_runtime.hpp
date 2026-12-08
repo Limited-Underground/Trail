@@ -44,8 +44,8 @@ security_evaluation::F5RekeySession* direct_identity_holder();
 // traffic generation.
 bool direct_location_audience(std::uint64_t scope_id, std::uint64_t generation);
 
-// App task, after each radio poll: logs the direct location counters when they
-// change (counts only, never coordinates).
+// App task, after each radio poll: logs the direct location and collected
+// receipt counters when they change (counts only, never coordinates or ids).
 void log_direct_location();
 
 }  // namespace opentrail::target::heltec_v4_bench

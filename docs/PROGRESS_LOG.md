@@ -4,6 +4,57 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-07
 
+### OT-0395 Collected receipt for direct texts (I-213)
+
+Part of #366 (I-213, D-264). Board firmware, the three OTDC codecs and the MeshTrail App. Desk work only; no board was touched. Nothing new is stored in flash (D-247).
+
+- OTDC 12 `received` now names the sender's message ID: slot, 3 zero, u64 generation, u32 receive
+  serial, u32 sender ID (1 to 0x7fffffff), then the text (28 + n bytes). The board keeps a resent
+  copy once while the first is still waiting for the phone.
+- New OTDC 15 `collected` (poll layout, the sender ID the phone stored; bare status answer: ok held,
+  busy no room, stale, unavailable; ID 0 and board ID spaces refused). OTDC 13 gains phase 5
+  collected. Kotlin: `COLLECTED(15)`, `Collected(slot, generation, messageId)`,
+  `Received(text, senderId)`, `CompanionDirectDelivery.COLLECTED(5)`; the Console codec likewise.
+- Receipt on the radio: a 20-byte `OTCR` payload (version 1, kind 1, conversation scope ID,
+  collected ID) on the conversation's Packet-v1 lease, admitted only for this conversation's scope
+  ID, ACKed like a text, never shown as a text. Message IDs: text 1 to 0x7fffffff, location
+  0x80000001 to 0xbfffffff, receipts 0xc0000001 and up. Order: text, receipts, location.
+- Up to 8 waiting receipts in RAM; one stays until ACKed, End, Block, another conversation in the
+  slot, or 4 unanswered sends. A new generation keeps them (every rekey makes one, including the
+  rekey an unanswered receipt causes). Logs `receipt sent/received/dropped total=n`.
+- Sending board: a receipt marks the send collected, or makes a collected record after a
+  restart; an ACK never turns collected back into delivered; a resend reuses its record; a send
+  whose ID is already collected answers ok and does not go on air.
+- Design text: `docs/security/DIRECT_CONVERSATIONS_V1.md` (Collected receipts) and
+  `V1_LOCATION_SHARING.md`. 30 new or changed shared vectors (118 rows).
+
+Tests: `tools/Test-Host.ps1` full matrix (see BACKLOG row), including direct protected text
+(receipt frame and scope, ID spaces, duplicate inbox copy, collected to receipt to collected,
+unACKed receipt kept across new keys, End clears), command owner, dispatcher and 116 codec
+vectors; Kotlin `:protocol:test` 160 tests, 0 failures; Console core 59 groups. Heltec V4 Link
+Test images (ESP-IDF 6.0.2, 0 warnings): F7 phone ON 1,083,216 B `41D97A46…`, OFF 1,074,512 B
+`74ECC858…`; Heltec V4.3 radio-off 182,688 B `07488DCC…` (shared codec; heltec-v4.3 W-007).
+
+MeshTrail App (chats outside a group only; "Pair two boards" keeps the D-247 wording):
+
+- The receiving phone sends `collected` for each stored text, sends it again for a resent copy, and
+  shows that copy once (dropped by sender ID). A busy board is asked again after 5 s; other polls
+  run meanwhile.
+- The sending phone keeps each text in memory and sends it again with the same ID under the
+  current keys until it is collected: 1, 2, 4, 8, 16 minutes apart, then every 30 minutes, for
+  24 hours. A busy board is tried again after 5 s. A text that reached the other device keeps
+  being asked about after new keys. Message IDs start at a random place so a restarted app does
+  not reuse IDs.
+- Wording: "Delivered to the device" (the other board has it), "Delivered" (the other phone has
+  it), "Not delivered yet. Trying again." / "Not confirmed yet. Trying again." while copies still go.
+- Limits: resends live in app memory only (Portfolio I-236); the Console never sends `collected`
+  and the wire version is unchanged, so both boards and both phones need this build (I-237).
+
+Tests: Android `:protocol:test` 160, `:app:testDebugUnitTest` 1063, `:app:testReleaseUnitTest`
+887, `:app:testV1TestUnitTest` 944, 0 failures; `lintDebug` and `lintRelease` no issues. New
+`V1DirectReceiptTest` (8 cases) and two `BleDirectSessionTest` cases. Bench pending: F9 playbook
+steps 12, 13, 17, 18 and R1-R8.
+
 ### OT-0392 D-262 cleanup reverted
 
 Part of #392. The owner corrected the scope of D-262 on 2026-12-07: it covers only the Firmware

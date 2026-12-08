@@ -36,6 +36,10 @@ enum class DirectConfigurationOperation : std::uint8_t {
     // serial the phone has, 0 for none); ok returns the next text with its
     // serial in the id field, busy means nothing new. delivery: the id is a
     // sent message; ok returns its phase. Other statuses carry no body.
+    // I-213 (D-264): the received ok body is slot, 3 reserved, u64 generation,
+    // u32 receive serial, u32 sender message id (the id the other phone gave
+    // the text: 1 to 0x7fffffff), then the text. The phone keeps the sender id
+    // to drop a resent copy and names it in collected.
     received = 12,
     delivery = 13,
     // Requirement 7: the peer's latest position in this conversation. Request:
@@ -43,6 +47,12 @@ enum class DirectConfigurationOperation : std::uint8_t {
     // current, 2 stale), 2 reserved, u64 generation, u32 age in seconds, i32
     // latitude E4, i32 longitude E4. busy: no position held.
     location = 14,
+    // I-213 (D-264): the phone has stored the received text whose sender
+    // message id is named (poll layout; the id is 1 to 0x7fffffff). Plain
+    // answer: ok, the board holds a receipt for the other board (holding the
+    // same id twice is ok and takes one place); busy, no room yet, ask again
+    // later; stale or unavailable as the polls; refused for anything else.
+    collected = 15,
 };
 
 // Same order as DirectResult.
@@ -54,9 +64,14 @@ enum class DirectConfigurationState : std::uint8_t {
     empty = 0, waiting_for_peer = 1, accepted = 2, ready = 3, ending = 4,
 };
 
+// delivered: the other board ACKed it. collected (I-213): the other phone
+// stored it and its receipt came back; never goes back to delivered.
 enum class DirectConfigurationDelivery : std::uint8_t {
-    queued = 1, delivered = 2, failed = 3, unconfirmed = 4,
+    queued = 1, delivered = 2, failed = 3, unconfirmed = 4, collected = 5,
 };
+
+// Phone text message ids: 1 to 0x7fffffff. The board's own frames use the top bit.
+inline constexpr std::uint32_t kDirectConfigurationTextIdLimit = 0x80000000U;
 
 struct DirectConfigurationBinding {
     std::array<std::uint8_t, kDirectConfigurationIdentityBytes> peer{};
@@ -71,6 +86,7 @@ struct DirectConfigurationText {
     std::uint8_t slot{0};
     std::uint64_t generation{0};
     std::uint32_t message_id{0};
+    std::uint32_t sender_id{0};  // received ok only: the other phone's message id
     std::uint8_t size{0};
     std::array<std::uint8_t, kDirectConfigurationMaxTextBytes> bytes{};
 };
@@ -91,7 +107,7 @@ struct DirectConfigurationCommand {
     std::uint32_t code{0};         // begin
     std::uint8_t slot{0};          // read, read_blocked
     DirectConfigurationBinding binding{};  // accept, finish, end, block; unblock uses peer only
-    DirectConfigurationText text{};        // send; received, delivery and location polls
+    DirectConfigurationText text{};        // send; received, delivery, location and collected
 };
 
 struct DirectConfigurationResult {

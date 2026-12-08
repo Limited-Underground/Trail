@@ -132,8 +132,8 @@ class V1DirectConversationsTest {
         val model = V1DirectConversations()
         model.onResult(read(0, CompanionDirectState.READY, alice, 8uL))
         val sent = model.send(alice, "out") as CompanionDirectCommand.Send
-        model.onResult(CompanionDirectResult.Received(CompanionDirectText(0, 7uL, 1u, "old session")))
-        model.onResult(CompanionDirectResult.Received(CompanionDirectText(0, 8uL, 2u, "in")))
+        model.onResult(CompanionDirectResult.Received(CompanionDirectText(0, 7uL, 1u, "old session"), 11u))
+        model.onResult(CompanionDirectResult.Received(CompanionDirectText(0, 8uL, 2u, "in"), 12u))
         model.onResult(CompanionDirectResult.Delivery(0, 7uL, sent.text.messageId, CompanionDirectDelivery.FAILED))
         model.onResult(CompanionDirectResult.Delivery(0, 8uL, sent.text.messageId, CompanionDirectDelivery.DELIVERED))
         val list = model.messages(alice)
@@ -147,10 +147,10 @@ class V1DirectConversationsTest {
         assertNull(model.pollReceived(alice))
         model.onResult(read(0, CompanionDirectState.READY, alice, 8uL))
         assertEquals(CompanionDirectCommand.PollReceived(0, 8uL, 0u), model.pollReceived(alice))
-        model.onResult(CompanionDirectResult.Received(CompanionDirectText(0, 8uL, 1u, "one")))
+        model.onResult(CompanionDirectResult.Received(CompanionDirectText(0, 8uL, 1u, "one"), 21u))
         assertEquals(CompanionDirectCommand.PollReceived(0, 8uL, 1u), model.pollReceived(alice))
         // A repeat of the same serial is not shown twice.
-        model.onResult(CompanionDirectResult.Received(CompanionDirectText(0, 8uL, 1u, "one")))
+        model.onResult(CompanionDirectResult.Received(CompanionDirectText(0, 8uL, 1u, "one"), 21u))
         assertEquals(listOf("one"), model.messages(alice).map { it.text })
         model.onResult(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
         assertNull(model.pollDelivery(alice))
@@ -159,6 +159,9 @@ class V1DirectConversationsTest {
         assertEquals(CompanionDirectDelivery.QUEUED, model.messages(alice).last().delivery)
         assertEquals(CompanionDirectCommand.PollDelivery(0, 8uL, first.text.messageId), model.pollDelivery(alice))
         model.onResult(CompanionDirectResult.Delivery(0, 8uL, first.text.messageId, CompanionDirectDelivery.DELIVERED))
+        // D-264: reached the other device; asked again until the other phone has collected it.
+        assertEquals(CompanionDirectCommand.PollDelivery(0, 8uL, first.text.messageId), model.pollDelivery(alice))
+        model.onResult(CompanionDirectResult.Delivery(0, 8uL, first.text.messageId, CompanionDirectDelivery.COLLECTED))
         assertNull(model.pollDelivery(alice))
         model.send(alice, "refused")
         model.onResult(plain(CompanionDirectOperation.SEND, CompanionDirectStatus.BUSY))

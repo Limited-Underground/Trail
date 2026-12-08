@@ -434,6 +434,71 @@ void exercise() {
     CHECK(!text_b.location_in_flight() && text_b.send_state() == Text::SendState::acknowledged && b.rekey->ready());
     CHECK(!radio_b.queued);
 
+    f5_test::active_case = "I-213: text, location and receipt ID spaces never meet";
+    static_assert(direct_text_id(1) && direct_text_id(0x7fffffffU) && !direct_text_id(0) &&
+                  !direct_text_id(kDirectLocationIdBit | 1));
+    static_assert(direct_location_id(kDirectLocationIdBit | 1) && direct_location_id(0xbfffffffU) &&
+                  !direct_location_id(kDirectLocationIdBit) && !direct_location_id(kDirectReceiptIdBase | 1) &&
+                  !direct_location_id(7));
+    static_assert(direct_receipt_id(kDirectReceiptIdBase | 1) && direct_receipt_id(0xffffffffU) &&
+                  !direct_receipt_id(kDirectReceiptIdBase) && !direct_receipt_id(0xbfffffffU) && !direct_receipt_id(7));
+    static_assert((kDirectLocationIdBit | (kDirectIdSequenceLimit - 1)) < kDirectReceiptIdBase);
+    for (std::uint32_t id : {1U, 0x7fffffffU, 0x80000001U, 0xbfffffffU, 0xc0000001U, 0xffffffffU})
+        CHECK(int{direct_text_id(id)} + int{direct_location_id(id)} + int{direct_receipt_id(id)} == 1);
+
+    f5_test::active_case = "I-213: the receipt frame names exactly one scope and one text id";
+    std::array<std::uint8_t, direct_receipt::frame_bytes> receipt_frame{};
+    const protocol::v1::View receipt_view{receipt_frame.data(), receipt_frame.size()};
+    CHECK(direct_receipt::encode(scope_id, 0x01020304U, {receipt_frame.data(), receipt_frame.size()}) == 20);
+    CHECK(receipt_frame[0] == 'O' && receipt_frame[1] == 'T' && receipt_frame[2] == 'C' && receipt_frame[3] == 'R' &&
+          receipt_frame[4] == 1 && receipt_frame[5] == 1 && receipt_frame[16] == 1 && receipt_frame[19] == 4);
+    CHECK(direct_receipt::decode(receipt_view, scope_id) == std::optional<std::uint32_t>{0x01020304U});
+    CHECK(!direct_receipt::decode(receipt_view, scope_id ^ 1) && !direct_receipt::decode(receipt_view, 0));
+    CHECK(!direct_receipt::decode({receipt_frame.data(), receipt_frame.size() - 1}, scope_id));
+    CHECK(!otxt::decode(receipt_view).data);
+    loc::Frame not_location{};
+    CHECK(!loc::decode_frame(receipt_frame.data(), receipt_frame.size(), not_location));
+    for (std::size_t i = 0; i < 8; ++i) {
+        auto damaged = receipt_frame;
+        damaged[i] ^= 1;
+        CHECK(!direct_receipt::decode({damaged.data(), damaged.size()}, scope_id));
+    }
+    auto board_id = receipt_frame;
+    board_id[16] = 0x80;
+    CHECK(!direct_receipt::decode({board_id.data(), board_id.size()}, scope_id));
+    std::array<std::uint8_t, direct_receipt::frame_bytes> unused{};
+    CHECK(direct_receipt::encode(scope_id, 0, {unused.data(), unused.size()}) == 0 &&
+          direct_receipt::encode(scope_id, kDirectLocationIdBit, {unused.data(), unused.size()}) == 0 &&
+          direct_receipt::encode(0, 1, {unused.data(), unused.size()}) == 0 &&
+          direct_receipt::encode(scope_id, 1, {unused.data(), unused.size() - 1}) == 0);
+
+    f5_test::active_case = "I-213: a collected receipt on the same lease, ACKed, never a text";
+    const auto no_receipt = fake::changes();
+    CHECK(!text_b.send_receipt(kDirectLocationIdBit | 3, 4, b.now));  // location space
+    CHECK(!text_b.send_receipt(3, 4, b.now));                         // phone space
+    CHECK(!text_b.send_receipt(kDirectReceiptIdBase | 1, 0, b.now));
+    CHECK(!text_b.send_receipt(kDirectReceiptIdBase | 1, kDirectLocationIdBit | 4, b.now));
+    CHECK(!text_b.send_location(kDirectReceiptIdBase | 1, here, b.now));
+    CHECK(fake::changes() == no_receipt && !radio_b.queued && !text_b.data_waiting());
+    CHECK(text_b.send_receipt(kDirectReceiptIdBase | 1, 3, b.now) && text_b.receipt_in_flight() &&
+          text_b.data_waiting());
+    // One DATA at a time: text, a position and another receipt wait.
+    CHECK(!text_b.send_text(9, view(peer_text), b.now));
+    CHECK(!text_b.send_location(kDirectLocationIdBit | 3, here, b.now));
+    CHECK(!text_b.send_receipt(kDirectReceiptIdBase | 2, 4, b.now));
+    text_b.service(b.now);
+    const auto receipt_b = radio_b.launch(text_b, b.now);
+    CHECK(text_a.receive(view(receipt_b), a.now) == Text::Ingress::delivered);
+    const auto receipt = text_a.take_received(a.now, false);  // taken even when the inbox is full
+    CHECK(receipt && receipt->kind == Text::Payload::receipt && receipt->collected_id == 3 && receipt->size == 0 &&
+          receipt->identity.message_id == (kDirectReceiptIdBase | 1));
+    CHECK(!text_a.take_received(a.now));
+    text_a.service(a.now);
+    const auto ack_receipt = radio_a.launch(text_a, a.now);
+    CHECK(text_b.receive(view(ack_receipt), b.now) == Text::Ingress::receipt_acknowledged);
+    CHECK(!text_b.receipt_in_flight() && !text_b.data_waiting() &&
+          text_b.send_state() == Text::SendState::acknowledged && b.rekey->ready());
+
     f5_test::active_case = "durable block cancels stale queued DATA and refuses authenticated ingress";
     const auto late_b = offer(text_b, radio_b, 4, peer_text, b.now);
     CHECK(text_a.send_text(5, view(long_text), a.now));
@@ -955,10 +1020,119 @@ void radio_conversation() {
     CHECK(radio_a.location(slot_a, gen_a3, pin) == DirectResult::busy);
     radio_b->bind_location(nullptr);
 
+    f5_test::active_case = "I-213: received names the sender id; a resend before collection is kept once";
+    const auto gen_b3 = generation(*owner_b, *binding_b);
+    CHECK(gen_b3 > gen_b2);
+    std::uint32_t cursor_a = 0, cursor_b = 0;
+    while (radio_a.received(slot_a, gen_a3, cursor_a, in) == DirectResult::ok) cursor_a = in.message_id;
+    while (radio_b->received(slot_b, gen_b3, cursor_b, in) == DirectResult::ok) cursor_b = in.message_id;
+    const Packet note{'n', 'o', 't', 'e'};
+    CHECK(radio_b->send(slot_b, gen_b3, 60, note.data(), note.size()) == DirectResult::ok);
+    air2.run(3000);
+    CHECK(radio_b->delivery(slot_b, gen_b3, 60, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::delivered);
+    // The app resends the same id until the receipt comes; the record is reused.
+    CHECK(radio_b->send(slot_b, gen_b3, 60, note.data(), note.size()) == DirectResult::ok);
+    CHECK(radio_b->delivery(slot_b, gen_b3, 60, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::queued);
+    air2.run(3000);
+    CHECK(radio_b->delivery(slot_b, gen_b3, 60, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::delivered);
+    CHECK(radio_a.received(slot_a, gen_a3, cursor_a, in) == DirectResult::ok && in.sender_id == 60 &&
+          in.size == note.size() && std::equal(note.begin(), note.end(), in.bytes.begin()));
+    cursor_a = in.message_id;
+    CHECK(radio_a.received(slot_a, gen_a3, cursor_a, in) == DirectResult::busy);  // one copy
+
+    f5_test::active_case = "I-213: collected goes back as a receipt; the sender reads collected";
+    CHECK(radio_a.collected(slot_a, gen_a3 + 1, 60) == DirectResult::stale);
+    CHECK(radio_a.collected(slot_a, gen_a3, 0) == DirectResult::refused);
+    CHECK(radio_a.collected(slot_a, gen_a3, kDirectLocationIdBit | 60) == DirectResult::refused);
+    CHECK(radio_a.collected(slot_a, gen_a3, kDirectReceiptIdBase | 60) == DirectResult::refused);
+    CHECK(radio_a.receipts_waiting() == 0);
+    CHECK(radio_a.collected(slot_a, gen_a3, 60) == DirectResult::ok);
+    CHECK(radio_a.collected(slot_a, gen_a3, 60) == DirectResult::ok && radio_a.receipts_waiting() == 1);
+    const auto receipts_sent = radio_a.receipt_counters().sent;
+    air2.run(3000);
+    CHECK(radio_a.receipts_waiting() == 0 && radio_a.receipt_counters().sent == receipts_sent + 1);
+    CHECK(radio_b->receipt_counters().received == 1);
+    CHECK(radio_b->delivery(slot_b, gen_b3, 60, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::collected);
+    // A receipt is never a text on either side; the lease carries on.
+    CHECK(radio_a.received(slot_a, gen_a3, cursor_a, in) == DirectResult::busy);
+    CHECK(radio_b->received(slot_b, gen_b3, cursor_b, in) == DirectResult::busy);
+    CHECK(generation(owner_a, *binding_a) == gen_a3 && generation(*owner_b, *binding_b) == gen_b3);
+
+    f5_test::active_case = "I-213: a collected send is not sent again; a resend's ACK never undoes collected";
+    const auto frames_before = air2.frames;
+    CHECK(radio_b->send(slot_b, gen_b3, 60, note.data(), note.size()) == DirectResult::ok);
+    air2.run(3000);
+    CHECK(air2.frames == frames_before);
+    CHECK(radio_b->delivery(slot_b, gen_b3, 60, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::collected);
+    CHECK(radio_b->send(slot_b, gen_b3, 61, note.data(), note.size()) == DirectResult::ok);
+    air2.run(3000);
+    CHECK(radio_a.received(slot_a, gen_a3, cursor_a, in) == DirectResult::ok && in.sender_id == 61);
+    cursor_a = in.message_id;
+    CHECK(radio_b->send(slot_b, gen_b3, 61, note.data(), note.size()) == DirectResult::ok);  // a resend
+    CHECK(radio_a.collected(slot_a, gen_a3, 61) == DirectResult::ok);                       // crossing it
+    air2.run(3000);
+    CHECK(radio_b->delivery(slot_b, gen_b3, 61, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::collected);
+    air2.run(3000);
+    CHECK(radio_b->delivery(slot_b, gen_b3, 61, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::collected);
+    // The resent copy met the first one still on the board: nothing new.
+    CHECK(radio_a.received(slot_a, gen_a3, cursor_a, in) == DirectResult::busy);
+
+    f5_test::active_case = "I-213: text goes before a receipt; a receipt with no record makes one";
+    CHECK(radio_a.collected(slot_a, gen_a3, 62) == DirectResult::ok);
+    CHECK(radio_a.send(slot_a, gen_a3, 70, hello.data(), hello.size()) == DirectResult::ok);
+    air2.tick(100);
+    CHECK(radio_a.receipts_waiting() == 1);
+    CHECK(radio_a.send(slot_a, gen_a3, 71, hello.data(), hello.size()) == DirectResult::busy);
+    air2.run(3000);
+    CHECK(radio_a.delivery(slot_a, gen_a3, 70, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::delivered);
+    CHECK(radio_a.receipts_waiting() == 0);
+    // B never sent 62 (as after a restart): it now has a collected record.
+    CHECK(radio_b->delivery(slot_b, gen_b3, 62, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::collected);
+    CHECK(radio_b->received(slot_b, gen_b3, cursor_b, in) == DirectResult::ok && in.sender_id == 70);
+    cursor_b = in.message_id;
+
+    f5_test::active_case = "I-213: an unACKed receipt stays queued and goes again under new keys";
+    air2.b_on = false;
+    constexpr auto kReceipts = DirectConversationRadio::kReceipts;
+    for (std::uint32_t id = 80; id < 80 + kReceipts; ++id)
+        CHECK(radio_a.collected(slot_a, gen_a3, id) == DirectResult::ok);
+    CHECK(radio_a.collected(slot_a, gen_a3, 99) == DirectResult::busy && radio_a.receipts_waiting() == kReceipts);
+    CHECK(radio_a.collected(slot_a, gen_a3, 80) == DirectResult::ok);  // already held
+    air2.run(40000);
+    // The unanswered receipt ended the lease like a text; all eight wait.
+    CHECK(!owner_a.traffic_grant(*binding_a) && radio_a.receipts_waiting() == kReceipts);
+    CHECK(radio_a.collected(slot_a, gen_a3, 81) == DirectResult::stale);
+    air2.b_on = true;
+    for (std::uint64_t spent = 0; spent < 150000 && !(generation(owner_a, *binding_a) > gen_a3 &&
+                                                      generation(*owner_b, *binding_b) > gen_b3); spent += 100)
+        air2.tick(100);
+    const auto gen_a4 = generation(owner_a, *binding_a), gen_b4 = generation(*owner_b, *binding_b);
+    CHECK(gen_a4 > gen_a3 && gen_b4 > gen_b3);
+    air2.run(20000);
+    CHECK(radio_a.receipts_waiting() == 0 && radio_a.receipt_counters().dropped == 0);
+    for (std::uint32_t id = 80; id < 80 + kReceipts; ++id)
+        CHECK(radio_b->delivery(slot_b, gen_b4, id, phase) == DirectResult::ok &&
+              phase == DirectConfigurationDelivery::collected);
+    CHECK(radio_b->received(slot_b, gen_b4, cursor_b, in) == DirectResult::busy);
+
+    f5_test::active_case = "I-213: End clears the waiting receipts";
+    air2.b_on = false;
+    CHECK(radio_a.collected(slot_a, gen_a4, 90) == DirectResult::ok && radio_a.receipts_waiting() == 1);
+
     f5_test::active_case = "chat radio: End stops the chat, frees the identity and the lanes";
     const auto retires = port_a.retires;
     CHECK(owner_a.end(*binding_a) == DirectResult::ok);
     CHECK(!radio_a.live_slot() && !port_a.held && !radio_a.identity_holder() && !queue_a.queued);
+    CHECK(radio_a.receipts_waiting() == 0);
     CHECK(port_a.retires > retires);
     radio_a.service(true, true);
     CHECK(!radio_a.live_slot() && !port_a.held);

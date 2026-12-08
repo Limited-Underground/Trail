@@ -64,9 +64,11 @@ internal object V1DirectChatRules {
     fun deliveryText(message: V1DirectMessage): String = when (message.delivery) {
         null -> "Sending"
         CompanionDirectDelivery.QUEUED -> "Sent to your device"
-        CompanionDirectDelivery.DELIVERED -> "Delivered"
-        CompanionDirectDelivery.FAILED -> "Not delivered"
-        CompanionDirectDelivery.UNCONFIRMED -> "Delivery not confirmed"
+        // D-264: the other device has it; "Delivered" once the other phone has collected it.
+        CompanionDirectDelivery.DELIVERED -> "Delivered to the device"
+        CompanionDirectDelivery.COLLECTED -> "Delivered"
+        CompanionDirectDelivery.FAILED -> if (message.retrying) "Not delivered yet. Trying again." else "Not delivered"
+        CompanionDirectDelivery.UNCONFIRMED -> if (message.retrying) "Not confirmed yet. Trying again." else "Delivery not confirmed"
     }
 
     fun outcomeText(outcome: V1DirectOutcome): String = when (outcome) {
@@ -211,8 +213,9 @@ internal const val DIRECT_READ_EVERY_TICKS = 10
 internal const val DIRECT_LOCATION_FAILURES_BEFORE_OFF = 3
 
 /**
- * Runs on the protected configuration owner and shares its one request at a time. A send is never
- * repeated: an unanswered send stays "Delivery not confirmed".
+ * Runs on the protected configuration owner and shares its one request at a time. A sent text goes
+ * again by itself, with the same id, until the other phone has collected it (D-264,
+ * [V1DirectConversations.resendDue]); a text that came again is shown once and its receipt is sent.
  */
 internal class BleDirectSession(
     private val store: V1DirectChatStore,
@@ -329,6 +332,9 @@ internal class BleDirectSession(
             val chat = ready[locationTurn++ % ready.size]
             return request(CompanionDirectCommand.PollLocation(chat.slot, chat.generation), user = false)
         }
+        // D-264: receipts for texts this phone has, then sent texts due to go again.
+        ready.firstNotNullOfOrNull { model.pollCollected(it.binding) }?.let { return request(it, user = false) }
+        ready.firstNotNullOfOrNull { model.resendDue(it.binding) }?.let { return request(it, user = false) }
         // Delivery and new texts take turns, so a text waiting for its answer never holds up new ones.
         val delivery = ready.firstNotNullOfOrNull { model.pollDelivery(it.binding) }
         val received = model.pollReceived(ready[receiveTurn++ % ready.size].binding)
@@ -378,6 +384,18 @@ internal class BleDirectSession(
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.PollReceived -> {
                 if (result.status == CompanionDirectStatus.STALE) queue.addLast(CompanionDirectCommand.Read(command.slot))
             }
+            result is CompanionDirectResult.Plain && command is CompanionDirectCommand.Collected -> {
+                val chat = model.conversations.firstOrNull { it.slot == command.slot }
+                // Busy: no room on the board yet. Stale: read the chat; the receipt goes under the new keys.
+                val keep = result.status == CompanionDirectStatus.BUSY || result.status == CompanionDirectStatus.STALE
+                chat?.let { model.collectedAnswered(it.binding, command.messageId, keep) }
+                if (result.status == CompanionDirectStatus.STALE) queue.addLast(CompanionDirectCommand.Read(command.slot))
+            }
+            result is CompanionDirectResult.Plain && command is CompanionDirectCommand.Send -> {
+                model.conversations.firstOrNull { it.slot == command.text.slot }
+                    ?.let { model.sendAnswered(it.binding, command.text.messageId, result.status) }
+                afterPlain(command, result.status, request.user)
+            }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.PollDelivery -> {
                 val chat = model.conversations.firstOrNull { it.slot == command.slot }
                 when (result.status) {
@@ -393,17 +411,16 @@ internal class BleDirectSession(
                 val chat = model.conversations.firstOrNull { it.slot == result.text.slot }
                 if (chat != null) {
                     val messages = model.messages(chat.binding)
-                    if (messages.size > before) {
-                        onReceived(V1DirectChatEntry(chat, messages), messages.last())
-                        // More may be waiting: ask again for this chat at once.
-                        model.pollReceived(chat.binding)?.let { queue.addFirst(it) }
-                    }
+                    // A text that came again (D-264) is not shown or announced twice.
+                    if (messages.size > before) onReceived(V1DirectChatEntry(chat, messages), messages.last())
+                    // More may be waiting: ask again for this chat at once.
+                    model.pollReceived(chat.binding)?.let { queue.addFirst(it) }
                 }
             }
             else -> {
                 val follow = model.onResult(result)
                 if (follow != null) queue.addFirst(follow)
-                if (result is CompanionDirectResult.Plain) afterPlain(command, result.status)
+                if (result is CompanionDirectResult.Plain) afterPlain(command, result.status, request.user)
             }
         }
         // Requirement 7: a choice made during the invitation follows the chat it started.
@@ -418,7 +435,7 @@ internal class BleDirectSession(
         return true
     }
 
-    private fun afterPlain(command: CompanionDirectCommand, status: CompanionDirectStatus) {
+    private fun afterPlain(command: CompanionDirectCommand, status: CompanionDirectStatus, user: Boolean = true) {
         val ok = status == CompanionDirectStatus.OK
         when (command) {
             is CompanionDirectCommand.Finish -> if (ok) readAll()
@@ -438,9 +455,10 @@ internal class BleDirectSession(
                 } else store.notice = "Your device didn't block it. Try again."
             }
             is CompanionDirectCommand.Unblock -> if (ok) readBlocked() else store.notice = "Your device didn't unblock it. Try again."
-            is CompanionDirectCommand.Send -> if (!ok) store.notice = when (status) {
-                CompanionDirectStatus.BUSY -> "Your device is still sending. Try again in a moment."
-                CompanionDirectStatus.STALE -> "The secure connection was renewed. Send it again."
+            // A copy sent again by itself says nothing: it goes again later (D-264).
+            is CompanionDirectCommand.Send -> if (!ok && user) store.notice = when (status) {
+                CompanionDirectStatus.BUSY -> "Your device is still sending. MeshTrail will send it in a moment."
+                CompanionDirectStatus.STALE -> "The secure connection was renewed. MeshTrail will send it again."
                 else -> "Not sent: your device refused this message."
             }.also { if (status == CompanionDirectStatus.STALE) readAll() }
             else -> Unit
@@ -486,9 +504,10 @@ internal class BleDirectSession(
         val command = request.command
         if (command is CompanionDirectCommand.Begin) store.model.inviteNotSent()
         if (command is CompanionDirectCommand.Send) {
-            // It may have reached the device: never send it again by itself.
+            // It may have reached the device; it goes again by itself with the same id (D-264), and the
+            // other phone shows it once.
             abandon(command)
-            store.notice = "Your device didn't confirm this message. Check the chat before sending it again."
+            if (request.user) store.notice = "Your device didn't confirm this message. MeshTrail will try again."
         } else if (request.user) {
             store.notice = "Your device didn't answer. Try again."
         }
@@ -539,6 +558,7 @@ internal class BleDirectSession(
         is CompanionDirectCommand.PollReceived -> CompanionDirectOperation.RECEIVED
         is CompanionDirectCommand.PollDelivery -> CompanionDirectOperation.DELIVERY
         is CompanionDirectCommand.PollLocation -> CompanionDirectOperation.LOCATION
+        is CompanionDirectCommand.Collected -> CompanionDirectOperation.COLLECTED
     }
 
     private fun operation(result: CompanionDirectResult): CompanionDirectOperation = when (result) {

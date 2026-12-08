@@ -1,6 +1,7 @@
 #pragma once
 
 #include "opentrail/direct_conversation_owner.hpp"
+#include "opentrail/direct_receipt_frame.hpp"
 #include "opentrail/f5_rekey_session.hpp"
 #include "opentrail/otxt_payload_codec.hpp"
 #include "opentrail/v1_location_frame.hpp"
@@ -16,9 +17,22 @@ namespace opentrail::companion {
 // conversation has this location scope ID and this current traffic generation.
 [[nodiscard]] bool direct_location_audience(const DirectConversationOwner& owner, std::uint64_t scope_id,
                                             std::uint64_t generation);
-// Message IDs with the top bit set are the board's own location frames. Phone
-// text IDs never use it, so the two cannot meet in one delivery record.
+// Message IDs with the top bit set are the board's own frames. Phone text IDs
+// never use it, so they cannot meet in one delivery record. I-213 splits the
+// top half: location frames use 0x80000000 to 0xbfffffff, collected receipts
+// 0xc0000000 and up.
 inline constexpr std::uint32_t kDirectLocationIdBit = 0x80000000U;
+inline constexpr std::uint32_t kDirectReceiptIdBase = 0xC0000000U;
+inline constexpr std::uint32_t kDirectIdSpaceMask = 0xC0000000U;
+// Sequence numbers within the location or receipt space: 1 to kDirectIdSequenceLimit - 1.
+inline constexpr std::uint32_t kDirectIdSequenceLimit = 0x40000000U;
+[[nodiscard]] constexpr bool direct_text_id(std::uint32_t id) { return id != 0 && !(id & kDirectLocationIdBit); }
+[[nodiscard]] constexpr bool direct_location_id(std::uint32_t id) {
+    return (id & kDirectIdSpaceMask) == kDirectLocationIdBit && id != kDirectLocationIdBit;
+}
+[[nodiscard]] constexpr bool direct_receipt_id(std::uint32_t id) {
+    return (id & kDirectIdSpaceMask) == kDirectReceiptIdBase && id != kDirectReceiptIdBase;
+}
 
 // The serialized packet owner lends the four stable views of the exact claim.
 // A miss returns empty views. It destroys borrowers before retiring the claim.
@@ -36,6 +50,8 @@ public:
 // rekey. Requirement 7: the same lease also carries this conversation's
 // location frames (OTLP, direct scope), one DATA at a time with text. A
 // location frame is best effort: one attempt, and its loss ends only that frame.
+// I-213: it also carries collected receipts (OTCR, this conversation's scope
+// ID), ACKed like text: an unACKed receipt ends the lease as a text does.
 class DirectTextSession final {
     using Rekey = security_evaluation::F5RekeySession;
     using Node = protocol::v1::selected_packet_detail::Node;
@@ -65,14 +81,15 @@ class DirectTextSession final {
     };
 
 public:
-    enum class Ingress { refused, delivered, duplicate, acknowledged, location_acknowledged };
-    enum class Payload : std::uint8_t { text, location };
+    enum class Ingress { refused, delivered, duplicate, acknowledged, location_acknowledged, receipt_acknowledged };
+    enum class Payload : std::uint8_t { text, location, receipt };
     enum class SendState { idle, queued, acknowledged, closed };
 
     struct Received {
         Payload kind{Payload::text};
         Node::MessageIdentity identity{};
         location::v1::Frame location{};  // kind location: a valid direct frame for this scope
+        std::uint32_t collected_id{};    // kind receipt: the sender's text id the peer phone stored
         std::array<std::uint8_t, otxt::max_text_bytes> bytes{};
         std::size_t size{};
     };
@@ -91,6 +108,9 @@ public:
     // A direct position or stop for this conversation's scope under an ID with
     // kDirectLocationIdBit. Refused while any DATA waits.
     bool send_location(std::uint32_t id, const location::v1::Frame& frame, std::uint64_t now);
+    // I-213: a collected receipt for collected_id (a text id) under a receipt
+    // space ID (direct_receipt_id). Refused while any DATA waits.
+    bool send_receipt(std::uint32_t id, std::uint32_t collected_id, std::uint64_t now);
     Ingress receive(radio::ByteView frame, std::uint64_t now);
     // text_room false leaves an unread text in place (the phone's inbox is
     // full) while a location frame is still taken.
@@ -99,6 +119,11 @@ public:
     bool frame_eligible(radio::ByteView exact_frame, std::uint64_t now);
     SendState send_state() const { return send_state_; }
     [[nodiscard]] bool location_in_flight() const { return location_queued_; }
+    [[nodiscard]] bool receipt_in_flight() const { return receipt_queued_; }
+    // Any DATA (text, location or receipt) waits for its ACK or its attempt.
+    [[nodiscard]] bool data_waiting() const {
+        return send_state_ == SendState::queued || location_queued_ || receipt_queued_;
+    }
     [[nodiscard]] std::uint64_t location_scope() const { return location_scope_; }
     void close();
 
@@ -120,9 +145,9 @@ private:
     Frame pending_ack_{}, queued_frame_{};
     std::uint64_t deadline_{}, last_now_{}, data_deadline_{};
     SendState send_state_{SendState::idle};
-    std::uint64_t location_deadline_{};
+    std::uint64_t location_deadline_{}, receipt_deadline_{};
     const std::uint64_t location_scope_{direct_location_scope_id(binding_.scope)};
-    bool unread_{}, closed_{}, location_queued_{};
+    bool unread_{}, closed_{}, location_queued_{}, receipt_queued_{};
 };
 
 }  // namespace opentrail::companion

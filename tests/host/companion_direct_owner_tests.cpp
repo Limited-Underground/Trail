@@ -345,6 +345,11 @@ void send_waits_for_the_radio_route() {
     where.text.slot = 0;
     where.text.generation = send.text.generation;
     CHECK(f.run(where).status == Status::unavailable);
+    DirectConfigurationCommand stored{Op::collected};
+    stored.text.slot = 0;
+    stored.text.generation = send.text.generation;
+    stored.text.message_id = 4;
+    CHECK(f.run(stored).status == Status::unavailable);
 }
 
 void send_and_polls_reach_the_radio_route() {
@@ -370,6 +375,7 @@ void send_and_polls_reach_the_radio_route() {
             out.slot = static_cast<std::uint8_t>(s);
             out.generation = g;
             out.message_id = after + 1;
+            out.sender_id = 0x1234;
             out.size = 1;
             out.bytes[0] = 'x';
             return answer;
@@ -392,6 +398,11 @@ void send_and_polls_reach_the_radio_route() {
             out.age_seconds = 151;
             out.latitude_e4 = -337000;
             out.longitude_e4 = 1512000;
+            return answer;
+        }
+        // I-213: the receipt the phone asks the board to hold.
+        DirectResult collected(std::size_t s, std::uint64_t g, std::uint32_t i) override {
+            slot = s; generation = g; id = i;
             return answer;
         }
     } traffic;
@@ -425,7 +436,7 @@ void send_and_polls_reach_the_radio_route() {
     traffic.answer = DirectResult::ok;
     const auto got = run(poll);
     CHECK(got.status == Status::ok && got.text.slot == 3 && got.text.generation == 7 &&
-          got.text.message_id == 5 && got.text.size == 1);
+          got.text.message_id == 5 && got.text.sender_id == 0x1234 && got.text.size == 1);
 
     DirectConfigurationCommand delivery{Op::delivery};
     delivery.text.slot = 3;
@@ -453,6 +464,16 @@ void send_and_polls_reach_the_radio_route() {
     const auto other = run(where);
     CHECK(other.status == Status::stale && other.location.latitude_e4 == 0);
     traffic.wrong_slot = false;
+
+    // I-213: collected reaches the route with the sender id; a plain answer.
+    DirectConfigurationCommand stored{Op::collected};
+    stored.text.slot = 1;
+    stored.text.generation = 8;
+    stored.text.message_id = 0x7fffffff;
+    const auto held = run(stored);
+    CHECK(held.status == Status::ok && traffic.slot == 1 && traffic.generation == 8 && traffic.id == 0x7fffffff);
+    traffic.answer = DirectResult::busy;
+    CHECK(run(stored).status == Status::busy);
     traffic.answer = DirectResult::stale;
     // A storage failure gates the route like every other command.
     Fixture broken;

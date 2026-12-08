@@ -617,3 +617,56 @@ None.
 Unchanged from the previous entry.
 
 ### Later findings
+
+## W-007: Shared OTDC codec gains collected and the sender ID (I-213), radio-off rebuild
+
+- date: 2026-12-07
+- stage: 3 (build records)
+- author: Claude (I-213 firmware subagent)
+- hardware: none (build only)
+- go-ahead: none needed (no hardware, D-234)
+- commits: none (this entry's own commit)
+- issue: #366
+- refs: I-213
+- decision: D-264
+
+### Goal
+
+Trail OT-0395 changes the shared OTDC direct-conversation codec
+(`companion_direct_configuration.cpp`) and the configuration dispatcher, both
+compiled into this device's radio-off target. Check that the target still
+builds.
+
+### Done
+
+1. Built `firmware/targets/heltec_v43_radio_off` from the topic branch. No
+   board-layer file of this device changed; the direct conversation radio is
+   not in this target.
+
+### Commands
+
+    idf.py --no-ccache -C D:\LimitedUnderground\Build\worktrees\trl-i213\firmware\targets\heltec_v43_radio_off -B D:\LimitedUnderground\Build\task-i213\v43 -DSDKCONFIG=D:\LimitedUnderground\Build\task-i213\v43\sdkconfig -DIDF_TARGET=esp32s3 -DCCACHE_ENABLE=0 build
+
+### Results
+
+Exit 0, 0 warnings. `heltec_v43_radio_off.bin` 182,688 bytes, SHA-256
+`07488dcce3728dfc5d541e4d43b47235db29ace62a255017c65d846563b863b5`. Log:
+`D:\LimitedUnderground\Build\task-i213\heltec-v43-radio-off.log`.
+
+### Dead ends
+
+None.
+
+### Decisions
+
+- decision: D-264
+
+### Back-references
+
+None.
+
+### Next
+
+Unchanged from the previous entry.
+
+### Later findings

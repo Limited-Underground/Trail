@@ -26,7 +26,7 @@ internal static class ConsoleCompanionTests
         Verify("direct records match the shared OTDC fixture", () =>
         {
             var rows = Fixture("companion_direct_configuration_v1.tsv");
-            Require(rows.Count >= 50, "direct vector count");
+            Require(rows.Count >= 115, "direct vector count");
             foreach (var (name, type, accepted, bytes) in rows)
             {
                 if (type == "command")
@@ -113,10 +113,10 @@ internal static class ConsoleCompanionTests
             var result = Record(ConsoleRecordCodec.DirectResult, 1, DirectRecordCodec.EncodeResult(new(DirectOp.Review, DirectStatus.Busy))!);
             Require(pair.Panel.TryQueueRecord(result, 1) == LocalLinkWrite.InvalidRecord, "Console sent a result");
             var eventLow = Record(ConsoleRecordCodec.DirectResult, 1, DirectRecordCodec.EncodeResult(
-                new(DirectOp.Received, DirectStatus.Ok, 1, Generation: 9, MessageId: 1, Text: "hi"u8.ToArray()))!);
+                new(DirectOp.Received, DirectStatus.Ok, 1, Generation: 9, MessageId: 1, Text: "hi"u8.ToArray(), SenderId: 5))!);
             Require(pair.Tracker.TryQueueRecord(eventLow, 1) == LocalLinkWrite.InvalidRecord, "event outside the event range");
             var eventHigh = Record(ConsoleRecordCodec.DirectResult, LocalLinkCodec.TrackerEventExchange, DirectRecordCodec.EncodeResult(
-                new(DirectOp.Received, DirectStatus.Ok, 1, Generation: 9, MessageId: 1, Text: "hi"u8.ToArray()))!);
+                new(DirectOp.Received, DirectStatus.Ok, 1, Generation: 9, MessageId: 1, Text: "hi"u8.ToArray(), SenderId: 5))!);
             Require(pair.Tracker.TryQueueRecord(eventHigh, 1) == LocalLinkWrite.Queued, "event in the event range");
             // A Tracker that sends a record outside the rules closes the link at the Console.
             pair = Connect(LocalLinkMessaging.Messages, LocalLinkMessaging.Messages);
@@ -199,9 +199,9 @@ internal static class ConsoleCompanionTests
             Require(run.Client.DirectThread(2).Single().State == ConsoleSendState.Delivered, "delivered event");
             run.Event(new(DirectOp.Delivery, DirectStatus.Ok, 2, Generation: 77, MessageId: 1, Phase: DirectPhase.Unconfirmed));
             Require(run.Client.DirectThread(2).Single().State == ConsoleSendState.Delivered, "a final phase never goes back");
-            run.Event(new(DirectOp.Received, DirectStatus.Ok, 2, Generation: 77, MessageId: 40, Text: "See you"u8.ToArray()));
+            run.Event(new(DirectOp.Received, DirectStatus.Ok, 2, Generation: 77, MessageId: 40, Text: "See you"u8.ToArray(), SenderId: 9));
             Require(run.Client.DirectThread(2).Last() is { Outgoing: false, Text: "See you" }, "received event");
-            run.Event(new(DirectOp.Received, DirectStatus.Ok, 2, Generation: 76, MessageId: 41, Text: "old"u8.ToArray()));
+            run.Event(new(DirectOp.Received, DirectStatus.Ok, 2, Generation: 76, MessageId: 41, Text: "old"u8.ToArray(), SenderId: 10));
             Require(run.Client.DirectThread(2).Count == 2, "an older generation is not shown");
             var replay = run.LastEvent!;
             run.Tracker.Push(replay);

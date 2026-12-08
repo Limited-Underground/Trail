@@ -143,6 +143,8 @@ void DirectConversationRadio::drop_text() {
         text_.reset();
         fail_queued_sends();
     }
+    // A receipt in flight stays queued for the next session (I-213).
+    receipt_out_ = 0;
     text_generation_ = 0;
     // Location consent and pins belong to one traffic generation.
     clear_location();
@@ -192,6 +194,8 @@ void DirectConversationRadio::release_slot(std::size_t slot) {
         if (in.used && in.slot == slot) in = {};
     for (auto& out : outbox_)
         if (out.used && out.slot == slot) out = {};
+    for (auto& receipt : receipts_)
+        if (receipt.used && receipt.slot == slot) receipt = {};
 }
 
 void DirectConversationRadio::close() {
@@ -214,7 +218,7 @@ void DirectConversationRadio::pick(std::uint64_t now) {
 
 bool DirectConversationRadio::busy() const {
     if (rekey_ && rekey_->candidate_active()) return true;
-    return text_ && text_->send_state() == DirectTextSession::SendState::queued;
+    return text_ && (text_->send_state() == DirectTextSession::SendState::queued || text_->receipt_in_flight());
 }
 
 // A peer's START for another accepted conversation. The live one gives way only
@@ -309,7 +313,7 @@ bool DirectConversationRadio::launch_allowed() {
 
 bool DirectConversationRadio::has_work() const {
     return queued_ != Queued::none || (pending_.size && rekey_ && rekey_->candidate_active()) || busy() ||
-           (text_ && text_->location_in_flight());
+           (text_ && (text_->location_in_flight() || text_->receipt_in_flight()));
 }
 
 void DirectConversationRadio::ensure_text(std::uint64_t now) {
@@ -348,13 +352,22 @@ void DirectConversationRadio::take_inbound(std::uint64_t now) {
         keep_location(text->location, now);
         return;
     }
+    if (text->kind == DirectTextSession::Payload::receipt) {
+        mark_collected(text->collected_id);
+        return;
+    }
     if (free == inbox_.end() || text->size == 0 || text->size > kDirectConfigurationMaxTextBytes) return;
+    // I-213: a resend that arrived before the phone took the first copy.
+    const auto sender = text->identity.message_id;
+    for (const auto& in : inbox_)
+        if (in.used && in.slot == live_->slot && in.binding == live_->binding && in.sender == sender) return;
     if (++serial_ == 0) serial_ = 1;
     *free = {};
     free->used = true;
     free->slot = live_->slot;
     free->binding = live_->binding;
     free->serial = serial_;
+    free->sender = sender;
     free->size = static_cast<std::uint8_t>(text->size);
     std::copy_n(text->bytes.begin(), text->size, free->bytes.begin());
 }
@@ -376,8 +389,7 @@ void DirectConversationRadio::keep_location(const location::v1::Frame& frame, st
 // position went out. Text goes first: nothing starts while a text waits.
 void DirectConversationRadio::share_location(std::uint64_t now) {
     namespace loc = location::v1;
-    if (location_ == nullptr || !text_ || !live_ || text_generation_ == 0 ||
-        text_->send_state() == DirectTextSession::SendState::queued || text_->location_in_flight()) return;
+    if (location_ == nullptr || !text_ || !live_ || text_generation_ == 0 || text_->data_waiting()) return;
     const auto scope = text_->location_scope();
     if (scope == 0) return;
     auto frame = location_->direct_position(scope, text_generation_, now);
@@ -389,7 +401,8 @@ void DirectConversationRadio::share_location(std::uint64_t now) {
         if (!location_out_) return;
         frame = loc::Frame{{loc::ScopeKind::direct, scope}, loc::Event::stop, {}, 0};
     }
-    if (++location_sequence_ == kDirectLocationIdBit) location_sequence_ = 1;
+    // Location IDs stay below the receipt space (I-213).
+    if (++location_sequence_ >= kDirectIdSequenceLimit) location_sequence_ = 1;
     const auto id = kDirectLocationIdBit | location_sequence_;
     const bool stop = frame->event == loc::Event::stop;
     const bool sent = text_->send_location(id, *frame, now);
@@ -398,6 +411,56 @@ void DirectConversationRadio::share_location(std::uint64_t now) {
     location_out_ = !stop;
     location_at_ms_ = now;
     if (!stop) ++location_counters_.sent;
+}
+
+// I-213: the oldest waiting receipt of the live conversation goes out when no
+// DATA waits. Text goes first (a phone send waits for it), location after.
+void DirectConversationRadio::send_receipt(std::uint64_t now) {
+    if (!text_ || !live_ || text_generation_ == 0 || receipt_out_ != 0 || text_->data_waiting()) return;
+    Receipt* next = nullptr;
+    for (auto& receipt : receipts_) {
+        if (!receipt.used || receipt.slot != live_->slot) continue;
+        // Another conversation now holds the slot, or the tries are used up.
+        if (!(receipt.binding == live_->binding) || receipt.attempts >= kReceiptAttempts) {
+            receipt = {};
+            ++receipt_counters_.dropped;
+            continue;
+        }
+        if (next == nullptr || receipt.order < next->order) next = &receipt;
+    }
+    if (next == nullptr) return;
+    if (++receipt_sequence_ >= kDirectIdSequenceLimit) receipt_sequence_ = 1;
+    if (!text_->send_receipt(kDirectReceiptIdBase | receipt_sequence_, next->id, now)) return;
+    ++next->attempts;
+    receipt_out_ = next->id;
+}
+
+DirectConversationRadio::Outbound* DirectConversationRadio::find_sent(std::size_t slot, const DirectBinding& binding,
+                                                                      std::uint32_t id) {
+    for (auto& sent : outbox_)
+        if (sent.used && sent.slot == slot && sent.binding == binding && sent.id == id) return &sent;
+    return nullptr;
+}
+
+// Keep the newest kOutbox sends; the oldest one makes room.
+DirectConversationRadio::Outbound& DirectConversationRadio::outbox_place() {
+    auto place = std::find_if(outbox_.begin(), outbox_.end(), [](const Outbound& o) { return !o.used; });
+    if (place == outbox_.end())
+        place = std::min_element(outbox_.begin(), outbox_.end(),
+                                 [](const Outbound& a, const Outbound& b) { return a.order < b.order; });
+    return *place;
+}
+
+// I-213: the other phone stored our text with this id. Without a record (this
+// board restarted since) one is made, so the phone can still read collected.
+void DirectConversationRadio::mark_collected(std::uint32_t id) {
+    if (!live_ || !direct_text_id(id)) return;
+    ++receipt_counters_.received;
+    if (auto* sent = find_sent(live_->slot, live_->binding, id)) {
+        sent->phase = DirectConfigurationDelivery::collected;
+        return;
+    }
+    outbox_place() = Outbound{true, live_->slot, live_->binding, id, DirectConfigurationDelivery::collected, ++order_};
 }
 
 void DirectConversationRadio::fail_queued_sends() {
@@ -475,6 +538,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
     send_offer(now);
     if (text_) {
         take_inbound(now);
+        send_receipt(now);
         share_location(now);
         text_->service(now);
         if (text_->send_state() == DirectTextSession::SendState::closed) {
@@ -519,6 +583,14 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
     case DirectTextSession::Ingress::location_acknowledged:
         // A location frame never enters the phone's delivery records.
         return true;
+    case DirectTextSession::Ingress::receipt_acknowledged:
+        // I-213: the other board has it; this receipt is done.
+        for (auto& receipt : receipts_)
+            if (receipt.used && live_ && receipt.slot == live_->slot && receipt.binding == live_->binding &&
+                receipt.id == receipt_out_) receipt = {};
+        if (receipt_out_ != 0) ++receipt_counters_.sent;
+        receipt_out_ = 0;
+        return true;
     case DirectTextSession::Ingress::duplicate:
         return true;
     case DirectTextSession::Ingress::refused:
@@ -546,13 +618,14 @@ DirectResult DirectConversationRadio::send(std::size_t slot, std::uint64_t gener
     DirectBinding binding{};
     if (!current(slot, generation, binding)) return DirectResult::stale;
     if (!text_ || !live_ || live_->slot != slot || text_generation_ != generation) return DirectResult::unavailable;
-    // IDs with the top bit belong to the board's location frames.
-    if (id == 0 || (id & kDirectLocationIdBit) || bytes == nullptr || size == 0 ||
-        size > kDirectConfigurationMaxTextBytes)
+    // IDs with the top bit belong to the board's own frames.
+    if (!direct_text_id(id) || bytes == nullptr || size == 0 || size > kDirectConfigurationMaxTextBytes)
         return DirectResult::refused;
+    // I-213: the other phone already has it; nothing goes on air again.
+    auto* earlier = find_sent(slot, binding, id);
+    if (earlier && earlier->phase == DirectConfigurationDelivery::collected) return DirectResult::ok;
     // One DATA waits at a time; a location frame's single attempt ends within seconds.
-    if (text_->send_state() == DirectTextSession::SendState::queued || text_->location_in_flight())
-        return DirectResult::busy;
+    if (text_->data_waiting()) return DirectResult::busy;
     if (!text_->send_text(id, {bytes, size}, port_.now_ms())) {
         if (text_->send_state() == DirectTextSession::SendState::closed) {
             drop_text();
@@ -560,12 +633,9 @@ DirectResult DirectConversationRadio::send(std::size_t slot, std::uint64_t gener
         }
         return DirectResult::refused;
     }
-    // Keep the newest kOutbox sends; the oldest finished one makes room.
-    auto slot_it = std::find_if(outbox_.begin(), outbox_.end(), [](const Outbound& o) { return !o.used; });
-    if (slot_it == outbox_.end())
-        slot_it = std::min_element(outbox_.begin(), outbox_.end(),
-                                   [](const Outbound& a, const Outbound& b) { return a.order < b.order; });
-    *slot_it = Outbound{true, slot, binding, id, DirectConfigurationDelivery::queued, ++order_};
+    // A resend (same id, I-213) reuses its record.
+    auto& place = earlier ? *earlier : outbox_place();
+    place = Outbound{true, slot, binding, id, DirectConfigurationDelivery::queued, ++order_};
     return DirectResult::ok;
 }
 
@@ -587,6 +657,7 @@ DirectResult DirectConversationRadio::received(std::size_t slot, std::uint64_t g
     out.slot = static_cast<std::uint8_t>(slot);
     out.generation = generation;
     out.message_id = next->serial;
+    out.sender_id = next->sender;
     out.size = next->size;
     std::copy_n(next->bytes.begin(), next->size, out.bytes.begin());
     return DirectResult::ok;
@@ -604,6 +675,23 @@ DirectResult DirectConversationRadio::delivery(std::size_t slot, std::uint64_t g
         }
     }
     return DirectResult::refused;
+}
+
+DirectResult DirectConversationRadio::collected(std::size_t slot, std::uint64_t generation, std::uint32_t sender_id) {
+    if (owner_ == nullptr || !owner_->healthy()) return DirectResult::unavailable;
+    DirectBinding binding{};
+    if (!current(slot, generation, binding)) return DirectResult::stale;
+    if (!direct_text_id(sender_id)) return DirectResult::refused;
+    Receipt* free = nullptr;
+    for (auto& receipt : receipts_) {
+        // Holding the same id again is ok and takes no second place.
+        if (receipt.used && receipt.slot == slot && receipt.binding == binding && receipt.id == sender_id)
+            return DirectResult::ok;
+        if (!receipt.used && free == nullptr) free = &receipt;
+    }
+    if (free == nullptr) return DirectResult::busy;
+    *free = Receipt{true, slot, binding, sender_id, 0, ++order_};
+    return DirectResult::ok;
 }
 
 DirectResult DirectConversationRadio::location(std::size_t slot, std::uint64_t generation, DirectLocationPin& out) {

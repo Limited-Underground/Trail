@@ -5,7 +5,7 @@ import java.nio.ByteOrder
 
 enum class CompanionDirectOperation(val wire: Int) {
     BEGIN(1), REVIEW(2), ACCEPT(3), DECLINE(4), FINISH(5), READ(6), END(7), BLOCK(8), UNBLOCK(9),
-    READ_BLOCKED(10), SEND(11), RECEIVED(12), DELIVERY(13), LOCATION(14),
+    READ_BLOCKED(10), SEND(11), RECEIVED(12), DELIVERY(13), LOCATION(14), COLLECTED(15),
 }
 
 /** Same order as the board's DirectResult. */
@@ -17,8 +17,9 @@ enum class CompanionDirectState(val wire: Int) {
     EMPTY(0), WAITING_FOR_PEER(1), ACCEPTED(2), READY(3), ENDING(4),
 }
 
+/** DELIVERED: the other board has it. COLLECTED (I-213): the other phone stored it; final. */
 enum class CompanionDirectDelivery(val wire: Int) {
-    QUEUED(1), DELIVERED(2), FAILED(3), UNCONFIRMED(4),
+    QUEUED(1), DELIVERED(2), FAILED(3), UNCONFIRMED(4), COLLECTED(5),
 }
 
 enum class CompanionDirectRole(val wire: Int) { START(1), JOIN(2) }
@@ -73,6 +74,12 @@ sealed interface CompanionDirectCommand {
     data class PollDelivery(val slot: Int, val generation: ULong, val messageId: UInt) : CompanionDirectCommand
     /** Requirement 7: ask for the peer's latest position in this conversation. */
     data class PollLocation(val slot: Int, val generation: ULong) : CompanionDirectCommand
+    /**
+     * I-213 (D-264): this phone stored the received text whose sender message id is [messageId]
+     * ([CompanionDirectResult.Received.senderId], 1 to 0x7fffffff). OK: the board holds a receipt for the other board;
+     * BUSY: no room yet, ask again later.
+     */
+    data class Collected(val slot: Int, val generation: ULong, val messageId: UInt) : CompanionDirectCommand
 }
 
 sealed interface CompanionDirectResult {
@@ -101,8 +108,11 @@ sealed interface CompanionDirectResult {
         override val status get() = CompanionDirectStatus.OK
         override fun toString() = "BlockedPeer(slot=$slot, redacted)"
     }
-    /** The text's messageId is the board's receive serial: the phone's next cursor. */
-    data class Received(val text: CompanionDirectText) : CompanionDirectResult {
+    /**
+     * The text's messageId is the board's receive serial: the phone's next cursor. [senderId] (I-213) is the
+     * message id the other phone gave the text: the same for a resent copy, and the id to name in COLLECTED.
+     */
+    data class Received(val text: CompanionDirectText, val senderId: UInt) : CompanionDirectResult {
         override val status get() = CompanionDirectStatus.OK
     }
     data class Delivery(val slot: Int, val generation: ULong, val messageId: UInt, val phase: CompanionDirectDelivery) :
@@ -144,10 +154,13 @@ object CompanionDirectConfigurationCodec {
     const val MAX_PAYLOAD_BYTES = 128
     const val CODE_MIN = 1
     const val CODE_MAX = 999_999
+    /** Phone text message ids stay below this; the boards use the space above. */
+    const val TEXT_ID_LIMIT = 0x8000_0000u
 
     private const val HEADER = 8
     private const val ID = CompanionDirectBinding.ID_BYTES
     private const val TEXT_HEADER = HEADER + 16
+    private const val RECEIVED_HEADER = TEXT_HEADER + 4
     private const val READ_RESULT = HEADER + 12 + 2 * ID
     private const val BLOCKED_RESULT = HEADER + 4 + ID
     private const val LOCATION_RESULT = HEADER + 24
@@ -181,6 +194,9 @@ object CompanionDirectConfigurationCodec {
             else poll(CompanionDirectOperation.DELIVERY, command.slot, command.generation, command.messageId)
         is CompanionDirectCommand.PollLocation ->
             poll(CompanionDirectOperation.LOCATION, command.slot, command.generation, 0u)
+        is CompanionDirectCommand.Collected ->
+            if (command.messageId == 0u || command.messageId >= TEXT_ID_LIMIT) null
+            else poll(CompanionDirectOperation.COLLECTED, command.slot, command.generation, command.messageId)
     }
 
     fun decodeCommand(bytes: ByteArray): CompanionDirectCommand? {
@@ -206,7 +222,8 @@ object CompanionDirectConfigurationCodec {
             CompanionDirectOperation.READ_BLOCKED ->
                 if (bytes.size != HEADER + 1) null else CompanionDirectCommand.ReadBlocked(u8(bytes[HEADER]))
             CompanionDirectOperation.SEND -> readText(bytes)?.let { CompanionDirectCommand.Send(it) }
-            CompanionDirectOperation.RECEIVED, CompanionDirectOperation.DELIVERY, CompanionDirectOperation.LOCATION -> {
+            CompanionDirectOperation.RECEIVED, CompanionDirectOperation.DELIVERY, CompanionDirectOperation.LOCATION,
+            CompanionDirectOperation.COLLECTED -> {
                 if (bytes.size != TEXT_HEADER || !zero(bytes, HEADER + 1, 3)) return null
                 val slot = u8(bytes[HEADER])
                 val generation = le(bytes).getLong(HEADER + 4).toULong()
@@ -214,6 +231,7 @@ object CompanionDirectConfigurationCodec {
                 when (op) {
                     CompanionDirectOperation.RECEIVED -> CompanionDirectCommand.PollReceived(slot, generation, id)
                     CompanionDirectOperation.DELIVERY -> CompanionDirectCommand.PollDelivery(slot, generation, id)
+                    CompanionDirectOperation.COLLECTED -> CompanionDirectCommand.Collected(slot, generation, id)
                     else -> if (id != 0u) null else CompanionDirectCommand.PollLocation(slot, generation)
                 }
             }
@@ -244,7 +262,7 @@ object CompanionDirectConfigurationCodec {
                 val peer = bytes.copyOfRange(HEADER + 4, HEADER + 4 + ID)
                 CompanionDirectResult.BlockedPeer(slot, peer.takeIf { p -> p.any { it != 0.toByte() } })
             }
-            CompanionDirectOperation.RECEIVED -> readText(bytes)?.let { CompanionDirectResult.Received(it) }
+            CompanionDirectOperation.RECEIVED -> readReceived(bytes)
             CompanionDirectOperation.DELIVERY -> {
                 if (bytes.size != TEXT_HEADER || !zero(bytes, HEADER + 2, 2)) return null
                 val slot = u8(bytes[HEADER])
@@ -256,6 +274,22 @@ object CompanionDirectConfigurationCodec {
             CompanionDirectOperation.LOCATION -> readLocation(bytes)
             else -> null
         }
+    }
+
+    // I-213: slot, 3 reserved, generation, receive serial, sender id, then the text.
+    private fun readReceived(bytes: ByteArray): CompanionDirectResult.Received? {
+        if (bytes.size !in RECEIVED_HEADER + 1..RECEIVED_HEADER + MAX_TEXT_BYTES || !zero(bytes, HEADER + 1, 3)) return null
+        val slot = u8(bytes[HEADER])
+        val generation = le(bytes).getLong(HEADER + 4).toULong()
+        val sender = le(bytes).getInt(HEADER + 16).toUInt()
+        if (slot >= CONVERSATIONS || generation == 0uL || sender == 0u || sender >= TEXT_ID_LIMIT) return null
+        val text = runCatching {
+            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, RECEIVED_HEADER, bytes.size - RECEIVED_HEADER)).toString()
+        }.getOrNull() ?: return null
+        return CompanionDirectResult.Received(
+            CompanionDirectText(slot, generation, le(bytes).getInt(HEADER + 12).toUInt(), text),
+            sender,
+        )
     }
 
     private fun readLocation(bytes: ByteArray): CompanionDirectResult.Location? {
