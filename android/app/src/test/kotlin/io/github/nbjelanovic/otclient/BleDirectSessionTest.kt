@@ -175,6 +175,7 @@ class BleDirectSessionTest {
                 is CompanionDirectCommand.PollDelivery -> { asked += CompanionDirectOperation.DELIVERY
                     h.answer(delivery(2, 7uL, c.messageId, CompanionDirectDelivery.DELIVERED)) }
                 is CompanionDirectCommand.PollLocation -> h.answer(plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY))
+                is CompanionDirectCommand.Collected -> h.answer(plain(CompanionDirectOperation.COLLECTED))
                 else -> h.answer(readResult((c as CompanionDirectCommand.Read).slot, CompanionDirectState.READY, 7uL))
             }
             while (h.session.waiting) { h.session.poll(); val c = h.last.second
@@ -189,7 +190,7 @@ class BleDirectSessionTest {
     }
 
     @Test
-    fun unansweredSendIsNeverRepeatedAndStaysUnconfirmed() {
+    fun unansweredSendIsNotRepeatedAtOnceButGoesAgainLaterWithTheSameId() {
         val h = Harness()
         h.session.connected()
         h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
@@ -200,6 +201,56 @@ class BleDirectSessionTest {
         val sends = h.sent.count { it.second is CompanionDirectCommand.Send }
         repeat(3) { if (h.session.poll()) h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)) }
         assertEquals(sends, h.sent.count { it.second is CompanionDirectCommand.Send })
+        // D-264: a minute later it goes again by itself, same id, and says nothing on screen.
+        val first = h.sent.last { it.second is CompanionDirectCommand.Send }.second as CompanionDirectCommand.Send
+        h.store.notice = null
+        h.now += DIRECT_RESEND_FIRST_MILLIS
+        assertTrue(h.session.poll())
+        val again = assertIs<CompanionDirectCommand.Send>(h.last.second)
+        assertEquals(first.text.messageId, again.text.messageId)
+        h.answer(plain(CompanionDirectOperation.SEND, CompanionDirectStatus.BUSY))
+        assertNull(h.session.state().notice, "an automatic copy shows no notice")
+        assertEquals(CompanionDirectDelivery.UNCONFIRMED, h.store.model.messages(binding).single().delivery)
+    }
+
+    @Test
+    fun receiptForATextThatCameAgainGoesBeforeOtherPollsAndNotifiesOnce() {
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        fun step(answer: (CompanionDirectCommand) -> ByteArray) { assertTrue(h.session.poll()); h.answer(answer(h.last.second)) }
+        // Wait for the first received poll.
+        while (true) {
+            assertTrue(h.session.poll())
+            val c = h.last.second
+            if (c is CompanionDirectCommand.PollReceived) { h.answer(text(0, 3uL, 1u, "hi", 900u)); break }
+            h.answer(when (c) {
+                is CompanionDirectCommand.PollLocation -> plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
+                is CompanionDirectCommand.Read -> readResult(c.slot, if (c.slot == 0) CompanionDirectState.READY else CompanionDirectState.EMPTY, if (c.slot == 0) 3uL else 0uL)
+                else -> error("unexpected $c")
+            })
+        }
+        // More may be waiting: asked again at once; the same text came again under a new serial.
+        step { assertIs<CompanionDirectCommand.PollReceived>(it); text(0, 3uL, 2u, "hi", 900u) }
+        step { assertIs<CompanionDirectCommand.PollReceived>(it); plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY) }
+        assertEquals(listOf("hi"), h.received.map { it.text }, "one notification")
+        assertEquals(1, h.store.model.messages(binding).size)
+        step { assertEquals(CompanionDirectCommand.Collected(0, 3uL, 900u), it); plain(CompanionDirectOperation.COLLECTED, CompanionDirectStatus.BUSY) }
+        // A busy board is asked again after a short pause; other polls run meanwhile.
+        fun other(c: CompanionDirectCommand) = when (c) {
+            is CompanionDirectCommand.PollLocation -> plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
+            is CompanionDirectCommand.PollReceived -> plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)
+            else -> error("unexpected $c")
+        }
+        step { assertTrue(it !is CompanionDirectCommand.Collected, "paused"); other(it) }
+        h.now += DIRECT_BUSY_RETRY_MILLIS
+        while (true) {
+            assertTrue(h.session.poll())
+            val c = h.last.second
+            if (c is CompanionDirectCommand.Collected) { assertEquals(CompanionDirectCommand.Collected(0, 3uL, 900u), c); h.answer(plain(CompanionDirectOperation.COLLECTED)); break }
+            h.answer(other(c))
+        }
+        assertNull(h.store.model.pollCollected(binding))
     }
 
     @Test
@@ -342,12 +393,13 @@ class BleDirectSessionTest {
             ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(12, generation.toLong())
             if (state != CompanionDirectState.EMPTY) { peer.copyInto(it, 20); scope.copyInto(it, 52) }
         }
-    private fun text(slot: Int, generation: ULong, id: UInt, body: String): ByteArray {
+    private fun text(slot: Int, generation: ULong, id: UInt, body: String, senderId: UInt = 0x1000u + id): ByteArray {
         val bytes = body.encodeToByteArray()
-        return header(24 + bytes.size, CompanionDirectOperation.RECEIVED).also {
+        return header(28 + bytes.size, CompanionDirectOperation.RECEIVED).also {
             it[8] = slot.toByte()
             ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(12, generation.toLong()).putInt(20, id.toInt())
-            bytes.copyInto(it, 24)
+                .putInt(24, senderId.toInt())
+            bytes.copyInto(it, 28)
         }
     }
     private fun position(slot: Int, generation: ULong, ageSeconds: UInt) =

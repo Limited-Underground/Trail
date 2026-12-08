@@ -370,7 +370,8 @@ internal fun V1DirectConversationScreen(
 @Composable
 private fun DirectBubble(message: V1DirectMessage, nowMillis: Long) {
     val urgent = !message.outgoing && message.text == V1DirectChatRules.assistanceLabel
-    val failed = message.outgoing && (message.delivery == CompanionDirectDelivery.FAILED ||
+    // Shown as failed only once MeshTrail has stopped trying again (D-264).
+    val failed = message.outgoing && !message.retrying && (message.delivery == CompanionDirectDelivery.FAILED ||
         message.delivery == CompanionDirectDelivery.UNCONFIRMED)
     val side = if (!message.outgoing) Alignment.Start else Alignment.End
     Box(Modifier.fillMaxWidth(), contentAlignment = if (!message.outgoing) Alignment.CenterStart else Alignment.CenterEnd) {
