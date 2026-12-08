@@ -27,7 +27,7 @@ class CompanionDirectConfigurationTest {
 
     @Test
     fun sharedVectorsMatchTheBoardCodec() {
-        assertTrue(rows.size >= 50)
+        assertTrue(rows.size >= 115)
         for (r in rows) {
             when (r.type) {
                 "command" -> {
@@ -60,6 +60,17 @@ class CompanionDirectConfigurationTest {
         assertContentEquals(row("delivery-poll"), codec.encode(CompanionDirectCommand.PollDelivery(5, 0x0807060504030201uL, 0x4du)))
         assertContentEquals(row("location-poll"), codec.encode(CompanionDirectCommand.PollLocation(5, 0x0807060504030201uL)))
         assertEquals(CompanionDirectCommand.PollLocation(5, 0x0807060504030201uL), codec.decodeCommand(row("location-poll")))
+        // I-213: collected names a phone text id (the sender's) in the poll layout.
+        assertContentEquals(row("collected"), codec.encode(CompanionDirectCommand.Collected(5, 0x0807060504030201uL, 0x4du)))
+        assertContentEquals(
+            row("collected-max-id"),
+            codec.encode(CompanionDirectCommand.Collected(5, 0x0807060504030201uL, 0x7fffffffu)),
+        )
+        assertEquals(CompanionDirectCommand.Collected(5, 0x0807060504030201uL, 0x4du), codec.decodeCommand(row("collected")))
+        assertNull(codec.encode(CompanionDirectCommand.Collected(5, 1uL, 0u)))
+        assertNull(codec.encode(CompanionDirectCommand.Collected(5, 1uL, 0x8000_0001u)))
+        assertNull(codec.encode(CompanionDirectCommand.Collected(8, 1uL, 1u)))
+        assertNull(codec.encode(CompanionDirectCommand.Collected(5, 0uL, 1u)))
         assertNull(codec.encode(CompanionDirectCommand.PollLocation(8, 1uL)))
         assertNull(codec.encode(CompanionDirectCommand.PollLocation(0, 0uL)))
         assertNull(codec.encode(CompanionDirectCommand.PollDelivery(5, 1uL, 0u)))
@@ -93,6 +104,17 @@ class CompanionDirectConfigurationTest {
         val received = assertIs<CompanionDirectResult.Received>(codec.decodeResult(row("received")))
         assertEquals("Meet at the ridge", received.text.text)
         assertEquals(77u, received.text.messageId)
+        assertEquals(0x0a0b0c0du, received.senderId)
+        assertEquals(0x7fffffffu, assertIs<CompanionDirectResult.Received>(codec.decodeResult(row("received-sender-max"))).senderId)
+        assertNull(codec.decodeResult(row("received-sender-0")))
+        assertNull(codec.decodeResult(row("received-sender-top-bit")))
+        val collected = assertIs<CompanionDirectResult.Delivery>(codec.decodeResult(row("delivery-collected")))
+        assertEquals(CompanionDirectDelivery.COLLECTED, collected.phase)
+        val held = assertIs<CompanionDirectResult.Plain>(codec.decodeResult(row("collected-ok")))
+        assertEquals(CompanionDirectOperation.COLLECTED, held.operation)
+        assertEquals(CompanionDirectStatus.OK, held.status)
+        assertEquals(CompanionDirectStatus.BUSY, assertIs<CompanionDirectResult.Plain>(codec.decodeResult(row("collected-busy"))).status)
+        assertNull(codec.decodeResult(row("collected-ok-with-body")))
         val delivered = assertIs<CompanionDirectResult.Delivery>(codec.decodeResult(row("delivery-delivered")))
         assertEquals(CompanionDirectDelivery.DELIVERED, delivered.phase)
         assertEquals(5, delivered.slot)

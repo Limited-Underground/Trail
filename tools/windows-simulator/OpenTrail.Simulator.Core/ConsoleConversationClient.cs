@@ -233,7 +233,7 @@ internal sealed class ConsoleConversationClient
             State = r.Phase switch
             {
                 DirectPhase.Queued => ConsoleSendState.Sent,
-                DirectPhase.Delivered => ConsoleSendState.Delivered,
+                DirectPhase.Delivered or DirectPhase.Collected => ConsoleSendState.Delivered,
                 DirectPhase.Failed => ConsoleSendState.Failed,
                 _ => ConsoleSendState.Unknown,
             },
