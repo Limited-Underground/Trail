@@ -4,6 +4,24 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-08
 
+### OT-0396 Heltec V4.3 board C bench session: first transmit and receive at −9 dBm
+
+Part of #385. Owner present, go-ahead recorded by the owner at 08:56 (D-255). Recorded in Firmwright
+W-011; this entry adds no code.
+
+- Board C (MAC `f8:5b:1b:a2:d0:2c`, battery fitted): Meshtastic flash saved twice in 4 KiB pieces
+  (full reads failed at two fixed pieces), identical, `verify-flash` passed. Radio-off image run
+  clean for 5 minutes. Radio check image from `6f868752` (after the W-010 SPI fix): probe identified
+  the V4.3, 11 of 11 transmits at SX1262 −9 dBm completed and were heard by board A, 249 frames
+  received with no error, LNA minus bypass 26.6 dB (U-2). Board C is left on that image, radio off.
+- Not done: the 1 dB power steps (c8, U-3). Board A's RSSI of board C stayed at −30 to −32 dBm at
+  two positions while the path changed by about 10 dB, so it cannot guard the steps (I-243). U-4 and
+  U-11 not read (case shut).
+- Lessons: L-12 strengthened (read native-USB flash in 4 KiB pieces with a 1 KiB fallback, then
+  `verify-flash`), new L-29 (a battery board is not restarted by a USB replug) and L-30 (check RSSI
+  against distance before using it as a meter). Pre-mortem R-22 and R-23 added, statuses updated;
+  PINMAP notes record what board C exercised.
+
 ### OT-0396 Heltec V4.3 radio check: SPI frames of at most 64 bytes (found on board C)
 
 Part of #385. The first board C session (coordinator session, owner present) stopped at bench step

@@ -52,6 +52,8 @@ new one.
 | L-26 | 26 | A test build's own needs go in the bench prep | I-135 |
 | L-27 | - | Put every step that needs a phone link right after a fresh board restart | 2026-12-03 bench P5-P11 (D-212) |
 | L-28 | - | A bench tool that stops the app also stops its background work; restart it on purpose | 2026-12-03 bench P8-P11, I-223 |
+| L-29 | - | On a battery-fitted board a USB replug is not a restart | heltec-v4.3/W-011 |
+| L-30 | - | Check that a receiver's RSSI follows distance before using it as a meter | heltec-v4.3/W-011, I-243 |
 
 ## L-01: Freeze the board identity first
 
@@ -147,7 +149,7 @@ A pairing PIN could stay on screen if a display update failed; timeout, reset, c
 - source: I-004, I-046
 - playbook: lesson 12
 
-Unknown Windows serial failures (2026-11-08/09) are still unexplained (ISSUES I-004); start each bench session with a read-only port check. *Strengthened 2026-12-03 (Heltec V4, I-004, I-046):* large flash reads failed again (2026-11-13, 2026-11-25) and board B's USB stopped answering on 2026-11-14, -15, -28 and twice on -30, also after its cable was swapped. Plan for it: back up the app region plus storage instead of a full read, keep a replug step (with its time) in every bench table, and confirm the board by MAC after every replug before writing. Since 2026-12-03 the boards go through a USB dock; record whether the failures stop.
+Unknown Windows serial failures (2026-11-08/09) are still unexplained (ISSUES I-004); start each bench session with a read-only port check. *Strengthened 2026-12-03 (Heltec V4, I-004, I-046):* large flash reads failed again (2026-11-13, 2026-11-25) and board B's USB stopped answering on 2026-11-14, -15, -28 and twice on -30, also after its cable was swapped. Plan for it: back up the app region plus storage instead of a full read, keep a replug step (with its time) in every bench table, and confirm the board by MAC after every replug before writing. Since 2026-12-03 the boards go through a USB dock; record whether the failures stop. *Strengthened 2026-12-08 (Heltec V4.3 board C, heltec-v4.3/W-011):* the first V4.3 backup failed too, but not at random: whole, 4 MiB and 64 KiB reads stopped every time, and in 4 KiB pieces only the pieces at 0x0A7000 and 0x136000 failed ("Packet content transfer stopped"), while 1 KiB reads of them worked. On a native-USB ESP32-S3, read the whole flash in 4 KiB pieces over one connection with a 1 KiB fallback for a failing piece (the script is `D:\LimitedUnderground\Build\trl-v43-boardC\read-chunks.py`), read it twice, compare the two copies and finish with `verify-flash` on the chip. A full backup is then possible again; the app-plus-storage fallback is only for a board where this fails as well.
 
 ## L-13: Check the phone's own radio before blaming the device (I-207, 2026-12-03)
 
@@ -276,3 +278,19 @@ The F7 test image takes a phone connection only during a message window of about
 - source: fix recheck 2026-12-03 (main `d4403476`) steps P8-P11; bench recheck 2026-12-03 (main `a2f3fb7f`) steps P8-P11; I-223
 
 The bench window places the F7 session record in each phone's app storage, and to do that it runs `am force-stop` on the app. That also ends the app's background connection service, and Android does not start a force-stopped app again by itself, so the "phone in the background" steps that followed tested nothing: the phone was never connected (fix recheck P8-P10, first try; the same happened unseen in the earlier recheck's P8-P11, where I-213 was found). The redo then showed that the app does not remember its Background connection setting after it is stopped (I-223). The prevention: any tool step that stops, reinstalls or updates the app is followed by a step that opens it again and puts it in the state the next step needs (setting on, then Home, then screen off), and the step's PC check confirms the state (service running, notification posted) before the person is asked to look.
+
+## L-29: On a battery-fitted board a USB replug is not a restart (Heltec V4.3, heltec-v4.3/W-011)
+
+- device: Heltec V4.3
+- date: 2026-12-08
+- source: heltec-v4.3/W-011 step b
+
+Board C has a LiPo battery in its case. After the radio-off image was written it showed nothing: neither esptool's reset nor a USB replug restarted it, because the battery kept it powered and the ESP32-S3 latches the GPIO0 strap at reset, so it stayed in the download mode entered with PRG + RST (the strap register read 0x1, GPIO0 low). Holding PRG while plugging in does nothing for the same reason. The prevention: record at stage 1 whether a battery is fitted; on such a board every bench step that restarts the board uses RST (PRG + RST for download mode), and the step's check is a boot line, not the replug itself.
+
+## L-30: Check that a receiver's RSSI follows distance before using it as a meter (Heltec V4.3, heltec-v4.3/W-011)
+
+- device: Heltec V4.3
+- date: 2026-12-08
+- source: heltec-v4.3/W-011 steps c6 to c7, I-243
+
+The board C power-step test (c8) depended on board A's RSSI of board C. Board A read −30 to −32 dBm at two positions while board C's reading of board A fell by about 10 dB between them; a radio path is the same both ways, so board A's reading was not following the real level and the step test could not have caught an overshoot. The prevention: before a reading guards a transmit-power change, move the receiver (or add attenuation) and check that its RSSI moves the way the path does, in both directions between the two boards; if it does not, use another receiver or an instrument. This adds to L-22 (check readings against the raw chip reply).
