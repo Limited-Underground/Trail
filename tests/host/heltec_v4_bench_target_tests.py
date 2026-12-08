@@ -3544,8 +3544,16 @@ def test_configuration_transport_and_storage_surface() -> None:
             "erase_user_namespace_and_verify(kCompanionRegionNvsNamespace)" in reset and
             "inspect_user_namespace(kCompanionRegionNvsNamespace)" in reset,
             "region must use strict profile3 and whole-namespace reset admission")
-    require("kSelectedConfigurationMinor == kPublicProfileMinor && frame.value.kind == 8" in gatt and
-            "kSelectedConfigurationMinor == kPublicProfileMinor ? public_profile : nullptr" in gatt and
+    lane = (TARGET / "main" / "companion_configuration_lane.hpp").read_text(encoding="utf-8")
+    # I-245: command_access admits kinds only through the host-tested predicate,
+    # with the direct-chat backend the dispatcher was given.
+    require("selected_command_kind_admissible(frame.value, gate, g_parameters_continuation," in gatt and
+            "g_location_backend != nullptr, g_direct_backend != nullptr," in gatt and
+            "g_direct_backend = direct;" in gatt and
+            "return gate.selected_minor == companion::kPublicProfileMinor;" in lane and
+            "case companion::kConfigurationDirectCommandKind:" in lane,
+            "selected Command kind admission must use the shared predicate and the wired direct backend")
+    require("kSelectedConfigurationMinor == kPublicProfileMinor ? public_profile : nullptr" in gatt and
             "companion_public_profile_storage()" in runtime and
             "kCompanionPublicProfileNvsNamespace" in reset,
             "public profile must use exact negotiated operation, actual storage and reset inventory")

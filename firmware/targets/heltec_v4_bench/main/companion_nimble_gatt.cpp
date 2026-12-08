@@ -175,6 +175,7 @@ void configuration_response_event(ble_npl_event*);
 ConfigurationDispatcher* g_configuration_dispatcher = nullptr;
 ConfigurationConfirmationBackend* g_confirmation_backend = nullptr;
 ConfigurationLocationBackend* g_location_backend = nullptr;
+ConfigurationDirectBackend* g_direct_backend = nullptr;
 void update_configuration_authority();
 class ConfigurationSource final : public DeviceNameAuthoritySource {
 public:
@@ -763,6 +764,25 @@ int public_link_info_access(std::uint16_t connection_handle,
                : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
+// I-245: say which kind a selected Command refused, at most once a second.
+// Only the kind byte and a reason code; never payload bytes.
+std::uint64_t g_command_refusal_logged_ms = 0;
+std::uint32_t g_command_refusals_suppressed = 0;
+int refuse_selected_command(std::uint8_t kind, unsigned reason) {
+    const auto now = now_ms();
+    if (g_command_refusal_logged_ms != 0 && now >= g_command_refusal_logged_ms &&
+        now - g_command_refusal_logged_ms < 1000) {
+        ++g_command_refusals_suppressed;
+    } else {
+        ESP_LOGW(kLogTag, "selected command refused kind=0x%02x reason=%u suppressed=%u",
+                 static_cast<unsigned>(kind), reason,
+                 static_cast<unsigned>(g_command_refusals_suppressed));
+        g_command_refusal_logged_ms = now;
+        g_command_refusals_suppressed = 0;
+    }
+    return BLE_ATT_ERR_INSUFFICIENT_AUTHOR;
+}
+
 int command_access(std::uint16_t connection_handle,
                    std::uint16_t attribute_handle,
                    ble_gatt_access_ctxt* context,
@@ -814,7 +834,7 @@ int command_access(std::uint16_t connection_handle,
             authority.phase != DeviceNamePhase::connected ||
             g_configuration_token == std::numeric_limits<std::uint64_t>::max() ||
             length <= 5 || request[5] != wire_minor) {
-            return BLE_ATT_ERR_INSUFFICIENT_AUTHOR;
+            return refuse_selected_command(length > 6 ? request[6] : 0, 1);
         }
         const auto admitted_ms = now_ms();
         const auto phone = phone_text_gatt::decode(encoded, phone_text_gatt::target_payload);
@@ -825,7 +845,7 @@ int command_access(std::uint16_t connection_handle,
                 g_phone_text_connection != connection_handle ||
                 (phone.kind == phone_text_gatt::Kind::send &&
                  !g_phone_status.ready(authority, status.transport_generation))) {
-                return BLE_ATT_ERR_INSUFFICIENT_AUTHOR;
+                return refuse_selected_command(length > 6 ? request[6] : 0, 2);
             }
             nonce = phone.nonce;
             exchange = phone.exchange;
@@ -834,29 +854,21 @@ int command_access(std::uint16_t connection_handle,
             // Normalize only the version byte for the selected dispatcher.
             request[5] = kSelectedConfigurationMinor;
             const auto frame = decode_configuration_frame(encoded.data, encoded.size, kSelectedConfigurationMinor);
-            const bool location = frame.decoded() && frame.value.kind == kConfigurationLocationCommandKind;
-            const bool parameters_read = frame.decoded() &&
-                frame.value.kind == kConfigurationParametersRequest;
-            if (!frame.decoded() ||
-                (frame.value.kind != 1 && frame.value.kind != 2 && frame.value.kind != 4 &&
-                 frame.value.kind != 5 && frame.value.kind != 6 &&
-                 !(kSelectedConfigurationMinor == kConfirmationEvaluationMinor && frame.value.kind == 7) &&
-                 !(kSelectedConfigurationMinor == kPublicProfileMinor && frame.value.kind == 8) &&
-                 !(wire_minor == kPublicProfileMinor && frame.value.kind == kConfigurationGroupCommandKind) &&
-                 !(kSelectedConfigurationMinor == kPublicProfileMinor && parameters_read) &&
-                 !(wire_minor == kPublicProfileMinor && location && g_location_backend != nullptr)) ||
-                ((frame.value.kind == kConfigurationGroupCommandKind || location) &&
-                 !g_phone_status.ready(authority, status.transport_generation)) ||
-                (parameters_read &&
-                 (!g_phone_status.ready(authority, status.transport_generation) ||
-                  !g_parameters_continuation.permits(frame.value, authority, admitted_ms)))) {
-                return BLE_ATT_ERR_INSUFFICIENT_AUTHOR;
+            if (!frame.decoded()) return refuse_selected_command(length > 6 ? request[6] : 0, 3);
+            const SelectedCommandGate gate{kSelectedConfigurationMinor, wire_minor,
+                g_location_backend != nullptr, g_direct_backend != nullptr,
+                g_phone_status.ready(authority, status.transport_generation)};
+            if (!selected_command_kind_admissible(frame.value, gate, g_parameters_continuation,
+                    authority, admitted_ms)) {
+                return refuse_selected_command(frame.value.kind, 4);
             }
             nonce = frame.value.session_nonce;
             exchange = frame.value.exchange_id;
             request_kind = frame.value.kind;
         }
-        if (nonce != authority.context.session_nonce) return BLE_ATT_ERR_INSUFFICIENT_AUTHOR;
+        if (nonce != authority.context.session_nonce) {
+            return refuse_selected_command(length > 6 ? request[6] : 0, 5);
+        }
         const auto token = ++g_configuration_token;
         if (g_indication_port.reserve(connection_handle, status.transport_generation,
                 nonce, g_stream_handle, token, kConfigurationRecordBytes) != CompanionGattSinkError::none)
@@ -1396,6 +1408,7 @@ bool initialize_companion_configuration(DeviceNamePersistence& storage, Configur
     g_location_backend = &companion_location_backend(g_location_source);
     // F9: conversations outside a group (D-230, D-232), Link Test only.
     direct = &companion_direct_backend(g_configuration_source);
+    g_direct_backend = direct;
 #endif
 #endif
     static ConfigurationDispatcher dispatcher{g_configuration_source, storage, base, &region_storage,

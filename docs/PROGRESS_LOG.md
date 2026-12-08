@@ -4,6 +4,43 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-08
 
+### OT-0398 Board command gate admits the direct-chat command (I-245)
+
+Part of #100 (F9). Portfolio I-245. Found at the V1 bench sitting 1 (2026-12-08, step I3, firmware and
+app from `1ddcb8ca`): both phones connected, reached Ready and about 8 s later dropped with
+`AUTHORIZATION_UNAVAILABLE` / `GATT_AUTHORIZATION_REJECTED`. No board or phone was touched for this fix.
+
+- Cause: `command_access` in `firmware/targets/heltec_v4_bench/main/companion_nimble_gatt.cpp`
+  admitted the selected kinds 1, 2, 4 to 8 (7 only in the confirmation evaluation build), parameters 0x09, location 0x0a and group 0x0b, but not
+  the direct-chat command 0x0c. The dispatcher and the board direct backend (PR #342) serve 0x0c, so
+  host tests passed while the GATT gate answered ATT 0x08 with no log line. Since PR #389 the app
+  sends chat reads on every connection, last in its automatic configuration, hence the 8 s.
+- Fix: the kind decision moved unchanged into the pure `selected_command_kind_admissible` in
+  `companion_configuration_lane.hpp`, which `command_access` calls; 0x0c is admitted under the
+  location rule: profile 5 on the wire, a direct backend wired (Link Test builds), and the phone
+  status Ready for this link. D-232 (no board pair) stays with the board direct runtime when a chat
+  begins. Every other check is unchanged.
+- A refusal after selection now logs `selected command refused kind=0x.. reason=N` (kind byte and
+  reason code only, no payload), at most once a second with a count of suppressed lines.
+- Tests: `selected_command_gate_admits_direct_chats` in the configuration dispatcher tests sends
+  real encoded 0x0c frames (read, read blocked) through the predicate: admitted when Ready, refused
+  when not Ready, with no direct backend, or on another wire minor; location keeps its own backend
+  condition; the admitted frame is accepted by the dispatcher; an unknown kind stays refused. Before
+  the 0x0c case it failed 3 checks. The Heltec V4 bench static target test now requires the gate to
+  use the predicate and the wired direct backend.
+- Run: the dispatcher tests built alone before and after the 0x0c case (3 failures, then PASS);
+  `tests/host/heltec_v4_bench_target_tests.py` (30 groups pass); `Test-Host.ps1 -Shard Native`
+  exit 0 (236 passing native groups); one offline Link Test build of `heltec_v4_bench` (ESP-IDF 6.0.2, ccache off,
+  F7/F6/F12 off), exit 0, 0 compiler warnings, 1,074,752 B.
+- Porting preflight (rule 11): 1 no board, partition or build-input change; 2 skipped, no
+  hash-authoritative input changed and the build is a check, not a bench image; 3 and 5 not
+  applicable (no boot, serial or storage change); 4 the gate stays in the NimBLE GATT callback and
+  adds no blocking work, only a rate-limited log; 6 host test of the predicate the target calls,
+  static target test and a target build; 7 no hardware in this task. The lesson "a feature works
+  only when its whole path is built" applies: the GATT gate was the unbuilt leg.
+- Noticed, not changed: chat text in a 0x0c request is not wiped from the request copy and lane
+  record the way location (0x0a) is.
+
 ### OT-0397 App Diagnostics screen for bench signal readings (test builds)
 
 Part of #399 (Portfolio I-242, step 1). Owner request during the board C bench: show signal strength

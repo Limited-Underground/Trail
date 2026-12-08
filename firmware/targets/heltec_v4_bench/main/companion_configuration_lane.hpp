@@ -1,5 +1,6 @@
 #pragma once
 #include "opentrail/companion_configuration_dispatcher.hpp"
+#include "opentrail/companion_confirmation_codec.hpp"
 #include "opentrail/companion_semantics.hpp"
 #include "opentrail/companion_public_profile_codec.hpp"
 #include "opentrail/companion_gatt_authorization_adapter.hpp"
@@ -71,6 +72,47 @@ private:
     std::uint32_t exchange_{0};
     std::uint64_t admitted_ms_{0};
 };
+
+// The selected Command callback's own observations for one decoded request.
+struct SelectedCommandGate {
+    std::uint8_t selected_minor{0};  // the dispatcher's negotiated minor
+    std::uint8_t wire_minor{0};      // the minor this connection carries
+    bool location_backend{false};
+    bool direct_backend{false};
+    bool phone_ready{false};         // ConfigurationPhoneStatus::ready for this link
+};
+
+// Pure kind admission for the real selected Command lane after the frame
+// decodes. Every kind the dispatcher serves must be listed here, or the phone
+// gets INSUFFICIENT_AUTHOR with no response (I-245).
+[[nodiscard]] inline bool selected_command_kind_admissible(
+    const companion::ConfigurationFrame& request, const SelectedCommandGate& gate,
+    const ConfigurationParametersContinuation& parameters,
+    const companion::DeviceNameAuthority& authority, std::uint64_t now_ms) {
+    switch (request.kind) {
+    case 1: case 2: case 4: case 5: case 6:
+        return true;
+    case 7:
+        return gate.selected_minor == companion::kConfirmationEvaluationMinor;
+    case 8:
+        return gate.selected_minor == companion::kPublicProfileMinor;
+    case companion::kConfigurationParametersRequest:
+        return gate.selected_minor == companion::kPublicProfileMinor && gate.phone_ready &&
+            parameters.permits(request, authority, now_ms);
+    case companion::kConfigurationLocationCommandKind:
+        return gate.wire_minor == companion::kPublicProfileMinor && gate.location_backend &&
+            gate.phone_ready;
+    case companion::kConfigurationGroupCommandKind:
+        return gate.wire_minor == companion::kPublicProfileMinor && gate.phone_ready;
+    case companion::kConfigurationDirectCommandKind:
+        // F9 chats (D-230, D-232): same rule as location. The board direct
+        // runtime enforces D-232 (no board pair) when a chat begins.
+        return gate.wire_minor == companion::kPublicProfileMinor && gate.direct_backend &&
+            gate.phone_ready;
+    default:
+        return false;
+    }
+}
 
 // Pure admission predicate for the real selected Command lane. Callers supply
 // only observations from the protected adapter and confirmed Snapshot owner.
