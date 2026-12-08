@@ -342,6 +342,11 @@ class TrailAppController(
         requireOwnerThread()
         return mode == TrailConnectionMode.BLUETOOTH_DEVICE && canMutate() && bluetoothRuntime.submitDirectAction(action)
     }
+    override fun directLocationAuthority(chat: io.github.nbjelanovic.otprotocol.CompanionDirectBinding): V1GroupLocationAuthority? {
+        requireOwnerThread()
+        if (mode != TrailConnectionMode.BLUETOOTH_DEVICE || !canMutate()) return null
+        return bluetoothRuntime.directLocationAuthority(chat)
+    }
     override fun groupLocationAuthority(group: V1BoardGroupSummary): V1GroupLocationAuthority? {
         requireOwnerThread()
         if (mode != TrailConnectionMode.BLUETOOTH_DEVICE || !canMutate()) return null

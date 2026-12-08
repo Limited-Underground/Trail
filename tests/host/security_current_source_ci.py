@@ -313,9 +313,10 @@ def run(output, cached_component=None, part="all"):
                    f5_components / "companion/src/companion_device_name_codec.cpp",
                    f5_components / "companion/src/direct_text_session.cpp",
                    f5_components / "companion/src/direct_conversation_radio.cpp", f5_target / "pairing_nvs_storage.cpp",
+                   f5_components / "location/src/v1_location_frame.cpp",
                    ROOT / "tests/host/f5_pairing_nvs_tests.cpp", ROOT / "tests/host/direct_protected_text_tests.cpp"],
                   [ROOT / "tests/host/f5_pairing_nvs_stubs", f5_target, *base, *f5_includes,
-                   f5_components / "identity/include"], (), " direct protected text groups",
+                   f5_components / "identity/include", f5_components / "location/include"], (), " direct protected text groups",
                   defines=("-DOPENTRAIL_HOST_F5_NVS_FIXTURE=1",))
             # F8 member messages: pair links over the kept QR pair keys, the
             # messenger, roster delivery and the lanes (real libsodium).

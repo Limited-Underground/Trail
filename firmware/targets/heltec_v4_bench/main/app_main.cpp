@@ -853,6 +853,7 @@ extern "C" void app_main() {
                     !g_group_messages.frame_queued() && g_lora.status().transmit_queue_depth == 0 &&
                     g_lora.status().state != opentrail::radio::RadioState::transmitting;
                 direct.service(chats_allowed, direct_may_send);
+                opentrail::target::heltec_v4_bench::log_direct_location();
             }
             if (pairing_size == 0 && tx_allowed && !g_board_pairing.active() && !g_board_messaging.owns_radio() &&
                 !g_group_join.active() && !g_join_frame_queued && !g_group_messages.frame_queued() &&

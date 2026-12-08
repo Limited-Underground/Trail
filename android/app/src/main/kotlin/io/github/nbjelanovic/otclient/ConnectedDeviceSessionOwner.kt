@@ -96,6 +96,8 @@ class ConnectedDeviceSessionOwner(
         !closed && controller.submitGroupText(groupId, text)
     override fun submitDirectAction(action: V1DirectAction): Boolean =
         !closed && controller.submitDirectAction(action)
+    override fun directLocationAuthority(chat: io.github.nbjelanovic.otprotocol.CompanionDirectBinding): V1GroupLocationAuthority? =
+        if (closed) null else controller.directLocationAuthority(chat)
     override fun groupLocationAuthority(group: V1BoardGroupSummary): V1GroupLocationAuthority? =
         if (closed) null else controller.groupLocationAuthority(group)
     override fun readPublicProfile(): Boolean = !closed && controller.readPublicProfile()
