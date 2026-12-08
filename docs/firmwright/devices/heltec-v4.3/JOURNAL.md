@@ -1411,5 +1411,9 @@ Logs: `D:\LimitedUnderground\Build\trl-v43-boardC\` (`boardC-radio-off.log`,
    is at hand (R-02, R-03).
 4. Watch for a repeat of the USB enumeration failure (I-244). A new go-ahead
    is needed for the next session (this one expired 20:56).
+5. The plan for that session starts this device's `TESTS.md`: the fixed
+   smoke test T-01 to T-06 and steps for the output measurement and c8, so
+   the PINMAP rows board C exercised move to Verified on hardware with real
+   run records (`W-nnn, T-nn`).
 
 ### Later findings
