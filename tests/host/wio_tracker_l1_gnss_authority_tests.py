@@ -871,7 +871,7 @@ def test_module_has_no_live_adapter_or_command_surface() -> None:
         elif isinstance(node, ast.ImportFrom) and node.module:
             imports.add(node.module.split(".", 1)[0])
     expect(
-        imports.isdisjoint({"serial", "win32com", "wmi", "bleak"}),
+        imports.isdisjoint({"serial", "meshcore", "win32com", "wmi", "bleak"}),
         "authority module gained a live adapter dependency",
     )
     functions = {

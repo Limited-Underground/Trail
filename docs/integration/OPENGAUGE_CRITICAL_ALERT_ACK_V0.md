@@ -1,7 +1,7 @@
 # OpenGauge Critical Alert Acknowledgement v0
 
 Status: experimental mirrored interoperability contract with bounded
-host-mediated Heltec/third-party delivery evidence, 2026-08-09. This is not
+host-mediated Heltec/MeshCore delivery evidence, 2026-08-09. This is not
 transport authentication, on-device OpenTrail firmware, a retry policy, or
 field delivery evidence.
 

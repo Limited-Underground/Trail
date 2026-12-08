@@ -109,7 +109,7 @@ The public UI keeps these levels distinct:
 4. `Acknowledgement observed by bridge` means a correlated local bridge
    acknowledgement was observed.
 
-None proves a production OpenTrail packet, third-party application message, radio
+None proves a production OpenTrail packet, MeshCore application message, radio
 transmission, relay, authenticated peer, physical receipt, operator response,
 or field delivery.
 

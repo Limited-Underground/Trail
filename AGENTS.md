@@ -38,7 +38,7 @@ Use `docs/firmware/README.md` for firmware's V1 reading path, `android/README.md
 
 14. For authorized Windows serial operations, use the [documented hardware-access route](docs/HARDWARE_INTEGRATION_RUNBOOK.md#windows-serial-access-from-codex) outside AppContainer through tool approval; retain per-operation physical authorization and never reuse a consumed attempt.
 
-15. For new MeshTrail development, use manufacturer documentation/schematics/reference drivers, published standards/public LoRa specifications and independently developed MeshTrail code; exclude the source, architecture and implementation patterns of other mesh firmware projects (named in the owner's local records), and treat third-party libraries only as actually used dependencies with preserved licenses/attribution, not implementation starting points.
+15. For new MeshTrail development, use manufacturer documentation/schematics/reference drivers, published standards/public LoRa specifications and independently developed MeshTrail code; exclude Meshtastic and MeshCore source, architecture and implementation patterns, and treat third-party libraries only as actually used dependencies with preserved licenses/attribution, not implementation starting points.
 
 ## Validation expectations
 

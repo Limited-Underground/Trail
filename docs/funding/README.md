@@ -43,7 +43,7 @@ written in Markdown so changes remain visible and reviewable on GitHub.
 Every application must distinguish among:
 
 - documented architecture and host-tested components;
-- bounded physical third-party bench evidence;
+- bounded physical MeshCore bench evidence;
 - planned but blocked four-person field testing; and
 - future production firmware, security, hardware support, and server features.
 

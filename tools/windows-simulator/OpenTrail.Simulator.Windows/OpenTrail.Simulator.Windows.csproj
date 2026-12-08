@@ -7,5 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\OpenTrail.Simulator.Core\OpenTrail.Simulator.Core.csproj" />
+    <Content Include="..\meshcore_companion_bridge.py"
+             Link="meshcore_companion_bridge.py"
+             CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

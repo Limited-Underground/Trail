@@ -88,7 +88,7 @@ but the exact repetition count remains a field-test-plan decision.
 ## Limits
 
 The result includes LoRa preamble/header/payload-symbol airtime from the existing
-integer calculator. It excludes third-party or future OpenTrail framing beyond the
+integer calculator. It excludes MeshCore or future OpenTrail framing beyond the
 selected payload bytes, channel access/listen time, cryptographic overhead,
 acknowledgements unless explicitly represented as traffic, interference,
 collisions, capture effect, duty/dwell/channel-hopping rules, receive energy,

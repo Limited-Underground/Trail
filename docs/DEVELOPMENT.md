@@ -17,7 +17,7 @@ the in-tree .NET 8 shell below is historical.
 
 ## Recorded host toolchain
 
-- Python 3.14.6 with `pyserial`
+- Python 3.14.6 with `meshcore` 2.3.8, `meshcore-cli` 1.5.7, and `pyserial`
 - MSYS2 UCRT64 GCC 16.1.0 under `C:\msys64`
 - PowerShell 7
 
@@ -83,7 +83,8 @@ process path, compiles with C++17 and strict warnings-as-errors, and runs:
 - GPS provider, validation, stale-boundary, recovery, and no-UTC behavior tests;
 - position payload validation/round-trip and packet/transport integration tests; and
 - deterministic LoRa airtime formula and invalid-input tests;
-- two-slot persistent-configuration version, CRC, migration, safe-default, secret-separation, wear, and power-loss tests.
+- two-slot persistent-configuration version, CRC, migration, safe-default, secret-separation, wear, and power-loss tests; and
+- non-secret MeshCore temporary-channel lease, uncertain-response recovery, mismatch protection, and journal validation tests.
 
 The security-policy lifecycle suite downloads the exact pinned Espressif
 libsodium 1.0.22 archive and checksum inventory over HTTPS into its fresh
@@ -115,6 +116,18 @@ automatically retry a consumed session or run an old cleanup journal against a
 new session. Inspect the retained evidence and reconcile current ownership first.
 Enumeration-only checks remain distinct from serial access and physical acceptance.
 
+## Inspect connected MeshCore USB companions
+
+Disconnect every MeshCore browser tab from Web Serial first, then run:
+
+```powershell
+.\tools\Test-MeshCoreUsbNodes.ps1
+```
+
+The script discovers compatible Espressif USB ports and prints a redacted health
+snapshot. It does not print identities, coordinates, keys, PINs, or channel
+contents.
+
 ## Preflight an incoming Wio Tracker L1 Pro
 
 Before pairing, entering DFU, or flashing the candidate Wio unit, run:
@@ -136,12 +149,106 @@ Companion state on any future untouched unit before recovery is tested; for the
 current owner-flashed unit, preserve the explicit record that its pre-write
 state was not captured rather than reconstructing it.
 
-## Retired companion bench tools
+## Repeat the bounded packet-v0 hardware proof
 
-The August–September 2026 bench tools that drove third-party companion radios
-over USB (two-node, private-sample, three-node soak, critical-alert ACK and
-packet-v0 runs, GNSS status, channel diagnostics, the USB health snapshot and
-the temporary-channel lease helper) and the Windows simulator's USB-companion
-path were retired on 2026-12-07 (D-262, #392). Boards A and B now run MeshTrail
-firmware, so these tools had no V1 use. Their records under `tests/hardware/`
-stay as history; the code is in Git history and the owner's local archive.
+Confirm both antennas are attached and both nodes use the intended regional
+radio settings. Build host tools, then run with the ports currently assigned by
+Windows:
+
+```powershell
+.\tools\Test-Host.ps1
+python .\tools\Test-OpenTrailTwoNodeV0.py --port-a COM6 --port-b COM11
+```
+
+The hardware script creates a temporary private channel, uses ephemeral test
+identifiers and non-sensitive markers, and sends three frames each direction.
+It now uses the same non-secret lease journal and exact-name cleanup as the soak
+harness, so an interrupted run can be recovered with
+`Test-MeshCorePrivateSample.py --recover-only` and its
+`meshcore-packet-v0-channel.json` journal. Port assignments may change. The
+refactored script must complete one fresh physical packet-v0 run after the
+active soak releases the ports before unattended packet-v0 use is claimed.
+
+## Run the host-mediated critical-alert ACK proof
+
+Build both host matrices, select their newest bridge/verifier CLIs, then supply
+the two current Heltec companion ports and the SenseCAP repeater console port:
+
+```powershell
+$ogRoot = $null # Active OpenGauge destination UNKNOWN; set only after owner confirmation.
+if (-not $ogRoot) { throw 'Active OpenGauge destination UNKNOWN. Confirm its approved C: root before running this procedure.' }
+.\tools\Test-Host.ps1
+Push-Location $ogRoot
+.\tools\Test-Host.ps1
+Pop-Location
+$latest = Get-ChildItem .\build\host-tests -Directory |
+  Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$ogLatest = Get-ChildItem (Join-Path $ogRoot 'build\host-tests') -Directory |
+  Sort-Object LastWriteTime -Descending | Select-Object -First 1
+python .\tools\Test-MeshCoreCriticalAlertAck.py `
+  --port-a COM6 --port-b COM11 --repeater-port COM17 `
+  --codec (Join-Path $latest.FullName 'critical_alert_bridge_cli.exe') `
+  --opengauge-cli (Join-Path $ogLatest.FullName 'critical_alert_round_trip_cli.exe')
+```
+
+The script sends the public normative `OGA0` alert, supplies an explicit bench
+trust context to the real C++ ingress/responder, returns the correlated `OGK0`,
+checks every field, optionally admits the returned ACK through OpenGauge's real
+authorization/session/replay/correlation ingress and reconstructed outbox,
+snapshots the repeater read-only, and performs exact-name channel cleanup.
+Reverse `--port-a` and `--port-b` for the second endpoint-role cycle. This is
+host-mediated transport evidence, not authenticated persistent on-device
+OpenTrail/OpenGauge firmware.
+
+Add `--ack-outcome stale` to exercise a correlated terminal stale rejection.
+That mode succeeds only when OpenGauge processes the rejection without a
+delivery acknowledgement, reports `outbox_completed=false`, and records a
+terminal failure. The default remains `accepted`.
+
+Use `--ack-outcome rate-limited` for the retryable branch. It succeeds only
+when the returned rejection releases exactly one queued OpenGauge retry, leaves
+zero in flight and zero acknowledgements, and does not record terminal failure.
+
+Use `--ack-outcome retry-then-accepted` for the four-leg sequence. It sends the
+same alert again, returns a next-sequence accepted ACK, and invokes OpenGauge's
+exact-backoff/same-frame/final-completion verifier.
+
+If interrupted, recover only the retained lease before another run:
+
+```powershell
+python .\tools\Test-MeshCorePrivateSample.py `
+  --port-a COM6 --port-b COM11 --recover-only `
+  --journal .\build\hardware-test-state\meshcore-critical-alert-ack-channel.json
+```
+
+## Run a recoverable three-node bench soak
+
+`Test-MeshCoreThreeNodeSoak.py` uses a low-duty temporary private channel
+between two USB Companions and reads the repeater console at the beginning,
+every ten probes, and the end. It checkpoints only redacted counters and
+summaries. Its lease journal records the two port labels, ephemeral channel
+name, and slot—but never the channel secret, device identity, key, coordinates,
+or message marker.
+
+First run a short smoke test and inspect its cleanup result:
+
+```powershell
+python .\tools\Test-MeshCoreThreeNodeSoak.py `
+  --port-a COM6 --port-b COM11 --repeater-port COM17 `
+  --duration-minutes 1 --interval-seconds 15
+```
+
+Only after that succeeds, choose a longer duration and conservative interval.
+If the process or laptop stops before verified cleanup, do not start another
+test. Reconnect the same two logical companions and run recovery against the
+retained soak journal:
+
+```powershell
+python .\tools\Test-MeshCorePrivateSample.py `
+  --port-a COM6 --port-b COM11 --recover-only `
+  --journal .\build\hardware-test-state\meshcore-soak-channel.json
+```
+
+Recovery reads the journal, verifies the exact ephemeral channel name in the
+recorded slot, clears only a matching slot, verifies zeroed channel state on
+both nodes, and removes the journal. A different channel name is never erased.

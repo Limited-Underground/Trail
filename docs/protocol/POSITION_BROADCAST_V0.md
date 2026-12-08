@@ -55,7 +55,7 @@ payload CRC, and low-data-rate optimization disabled.
 
 For a 38-byte direct-radio frame, the model yields 68 payload symbols, 80.25
 total symbols, and **164.352 ms** airtime. This is a theoretical direct SX1262
-frame budget. The third-party firmware's text adapter adds its own framing/encoding and its
+frame budget. MeshCore's text adapter adds its own framing/encoding and its
 whole-second counters cannot validate this per-packet figure.
 
 Projected raw channel occupancy if every node sends at the same interval is:

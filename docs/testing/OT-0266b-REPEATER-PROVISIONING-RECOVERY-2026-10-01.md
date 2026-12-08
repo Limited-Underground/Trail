@@ -1981,7 +1981,7 @@ The current integration owner is [OT-0266b-5](https://github.com/orgs/Limited-Un
 
 ### Verified documentary hardware and software
 
-- Seeed specifications (Seeed wiki, SenseCAP Solar Node P1-Pro page):
+- [Seeed specifications](https://wiki.seeedstudio.com/meshtastic_solar_node/):
   XIAO nRF52840 Plus, Cortex-M4F64MHz,256KB RAM,1MB internal flash plus2MB
   onboard flash; Wio-SX1262/Semtech SX1262 (862-930MHz), supplied868-915MHz
   2dBi antenna. Region/frequency plan is still unselected; chip coverage is not
@@ -1989,18 +1989,18 @@ The current integration owner is [OT-0266b-5](https://github.com/orgs/Limited-Un
 - P1-Pro includes L76K GNSS and four3350mAh18650 NMC cells. CN3165 charger
   rated0.99A,5W panel and USB-C5V1A documented. These are specifications, not
   measured Trail loads, usable battery energy or endurance acceptance.
-- Seeed's official recovery guide for the node
+- [Official recovery guide](https://wiki.seeedstudio.com/get_started_with_meshtastic_solar_node/)
   documents USB DFU/UF2 and XIAO bootloader recovery with adafruit-nrfutil.
   It warns against NRF-OTA. No erase, reset, USB enumeration, update or recovery
   was executed. Installed bootloader/version, SoftDevice and unit revision
   remain unknown; do not infer them from public board settings.
-- A third-party firmware's public board environment
-  and board JSON
+- Upstream [board environment](https://raw.githubusercontent.com/meshtastic/firmware/master/variants/nrf52840/seeed_solar_node/platformio.ini)
+  and [board JSON](https://raw.githubusercontent.com/meshtastic/firmware/master/boards/seeed_solar_node.json)
   define seeed_solar_node, Arduino/Adafruit nRF5, S1407.3.0 and
   nrf52840_s140_v7.ld; reference app limits815104 bytes flash/248832 bytes RAM
   differ from physical capacities. These mutable sources are review inputs,
   not a pinned or accepted Trail toolchain or received-device boot identity.
-- Variant:
+- [Variant](https://raw.githubusercontent.com/meshtastic/firmware/master/variants/nrf52840/seeed_solar_node/variant.h):
   SPI D8/D9/D10,CS D4,DIO1 D1,BUSY D3,RESET D2,RXEN D5,TCXO1.8V,DIO2 RF
   switch; QSPI P25Q16H. Freeze an immutable upstream revision and validate pin
   numbering against actual PCB before operation. Debug configuration lists
@@ -2010,7 +2010,7 @@ The current integration owner is [OT-0266b-5](https://github.com/orgs/Limited-Un
 
 Actual P1-P3 control sources are target-neutral C++17. Existing Heltec ESP-IDF,
 ESP32 RadioLib HAL, NimBLE and NVS bindings are not an nRF52840 build. Portable
-logic reuse is plausible, not ARM build/link/RAM/stack acceptance. Third-party
+logic reuse is plausible, not ARM build/link/RAM/stack acceptance. Meshtastic
 firmware/BSP is a hardware reference, not Trail protocol compatibility; do not
 import its mesh/auth/routing behavior. No competing protocol or lifecycle.
 
@@ -2202,12 +2202,12 @@ that validator was corrected, not the firmware. No low-address image write is
 present. The S140/bootloader layout is a build assumption, not installed-unit
 identity. No UF2/DFU install package or matching restore image is accepted.
 
-Official manufacturer-only references revisited: Seeed P1-Pro hardware wiki page,
+Official manufacturer-only references revisited: [Seeed P1-Pro hardware](https://wiki.seeedstudio.com/meshtastic_solar_node/),
 [Wio module datasheet](https://files.seeedstudio.com/products/SenseCAP/Wio_SX1262/Wio-SX1262_Module_Datasheet.pdf),
 [Wio carrier schematic](https://files.seeedstudio.com/products/SenseCAP/Wio_SX1262/Schematic_Diagram_Wio-SX1262_for_XIAO.pdf),
 [Semtech checked IRQ reference](https://github.com/Lora-net/sx126x_driver/blob/master/src/sx126x.c),
 and [Nordic POWER specification](https://docs.nordicsemi.com/r/bundle/ps_nrf52840/page/power.html).
-No other mesh firmware source, architecture or implementation was consulted
+No Meshtastic or MeshCore source, architecture or implementation was consulted
 for this increment. Historical references are retained as provenance only.
 The generic Wio carrier drawing does not establish the exact installed Solar
 carrier routing: preserve existing target pin assumptions without promoting them
@@ -2316,12 +2316,12 @@ Initial task-local validator omitted Intel HEX type02 segment addressing; correc
 not a firmware defect. S140/bootloader layout is not installed-unit acceptance;
 no UF2/DFU install or matching restoration artifact has been accepted.
 
-Official references revisited: Seeed P1-Pro wiki page,
+Official references revisited: [Seeed P1-Pro](https://wiki.seeedstudio.com/meshtastic_solar_node/),
 [Wio datasheet](https://files.seeedstudio.com/products/SenseCAP/Wio_SX1262/Wio-SX1262_Module_Datasheet.pdf),
 [Wio schematic](https://files.seeedstudio.com/products/SenseCAP/Wio_SX1262/Schematic_Diagram_Wio-SX1262_for_XIAO.pdf),
 [Semtech checked IRQ reference](https://github.com/Lora-net/sx126x_driver/blob/master/src/sx126x.c),
 [Nordic POWER](https://docs.nordicsemi.com/r/bundle/ps_nrf52840/page/power.html).
-No other mesh firmware source, architecture or implementation consulted this increment.
+No Meshtastic/MeshCore source, architecture or implementation consulted this increment.
 Historical references retained only as provenance. Generic Wio carrier drawing does
 not establish exact Solar carrier routing; existing pin assignments remain assumptions
 pending received-unit/manufacturer-specific confirmation, including antenna, reset/

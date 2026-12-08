@@ -50,7 +50,7 @@ uncertain attempts in any later accounting. F5 stays direct. Treat
 | Bandwidth, frequency error and emissions | Measure first | Obtain the source trace and verify 6 dB BW ≥500 kHz for DTS, PSD ≤8 dBm/3 kHz, frequency accuracy, band edges and spurious emissions on the intended setup. [§15.247(a)(2), (d)–(e)][r247] |
 | SF, coding, preamble, sync, header, CRC, IQ and LDRO | Verify before use | Capture effective settings on all nodes for each candidate. Recompute airtime and verify the required wire lengths and rearm behavior. |
 | TX power and PA path | Measure first | Review +2 dBm conducted (about 1.6 mW) in a qualified fixture as an initial measurement target. Verify the PA variant, output at the connector, uncertainty and link margin per board. [§15.247(b)][r247] · [Heltec variants][heltec-spec] |
-| Antenna type, gain, polarization and mounting | Verify first | Identify the supplied 868–915 MHz rod and verify its 2 dBi nominal gain, patterns and equivalence to an authorized antenna type. The grant exhibits describe other antenna types. Seeed specs (SenseCAP Solar Node P1-Pro wiki page, [Seeed][seeed]) · [DTS exhibit][dts] · [§15.204(c)][r204] |
+| Antenna type, gain, polarization and mounting | Verify first | Identify the supplied 868–915 MHz rod and verify its 2 dBi nominal gain, patterns and equivalence to an authorized antenna type. The grant exhibits describe other antenna types. [Seeed specs][seeed] · [DTS exhibit][dts] · [§15.204(c)][r204] |
 | Harness and cable loss | Measure first | Measure the original harness loss in dB at the candidate center and across the intended band. From power measured before that harness, estimate EIRP as conducted dBm plus gain in dBi minus loss in dB. |
 | Host integration, separation and other radios | Verify first | Bind the FCC ID and host labels, OEM requirements, 20 cm grant separation, antenna routing and BLE/co-location conditions to the actual unit and custom firmware. The host declaration covers Subpart B. [Module grants][grant] · [Host declaration][sdoc] · [§15.212][r212] · [§2.1043][r1043] |
 | Air occupancy, duty and error cleanup | Measure before choosing limits | Verify airtime per transmitter and channel in the selected mode. Include burst load, refusal, completion and rearm. Keep uncertain attempts from adding traffic. [§15.247(a), (f)–(g)][r247] |
@@ -76,7 +76,7 @@ uncertain attempts in any later accounting. F5 stays direct. Treat
 [grant]: https://files.seeedstudio.com/Seeed_Certificate/documents_certificate/113010003-FCC.pdf
 [dts]: https://device.report/m/8011a204c8c323a9783c49171b438f8e04d723a7ac3b3ab630357121d91e9ff3.pdf
 [sdoc]: https://files.seeedstudio.com/Seeed_Certificate/documents_certificate/114993643-FCC.pdf
-[seeed]: https://www.seeedstudio.com/
+[seeed]: https://wiki.seeedstudio.com/meshtastic_solar_node/#specification
 [r247]: https://www.ecfr.gov/current/title-47/chapter-I/subchapter-A/part-15/subpart-C/subject-group-ECFR2f2e5828339709e/section-15.247
 [r249]: https://www.ecfr.gov/current/title-47/chapter-I/subchapter-A/part-15/subpart-C/section-15.249
 [r204]: https://www.ecfr.gov/current/title-47/chapter-I/subchapter-A/part-15/subpart-C/section-15.204

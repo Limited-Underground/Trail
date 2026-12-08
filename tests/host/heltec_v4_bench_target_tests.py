@@ -515,11 +515,11 @@ def test_contract() -> None:
         "sacrificial_first_unit": "OT-DEV-001",
         "physical_flash_plan": "physical-flash-plan.json",
         "oled_startup_flash_plan": "oled-startup-flash-plan.json",
-        "prior_firmware_state_preservation_required": False,
-        "prior_firmware_restore_route": "owner-operated official web flasher of the prior firmware",
+        "meshcore_state_preservation_required": False,
+        "meshcore_restore_route": "owner-operated official MeshCore web flasher",
         "prior_rom_entry_and_restore_recorded": True,
         "manual_rom_entry_exit_rehearsed": True,
-        "prior_firmware_restore_executed": False,
+        "meshcore_restore_executed": False,
         "physical_write_authorized": False,
         "authorized_physical_write_completed": True,
         "additional_physical_write_authorized": False,
@@ -895,10 +895,10 @@ def test_physical_flash_plan() -> None:
         "require_manual_rom_identity_check": True,
     }, "physical plan must isolate the sacrificial-first candidate")
     require(document["owner_decisions"] == {
-        "recorded_on": "2026-08-16", "preserve_existing_prior_firmware_state": False,
+        "recorded_on": "2026-08-16", "preserve_existing_meshcore_state": False,
         "private_flash_backup": False,
-        "restore_route": "owner-operated official web flasher of the prior firmware",
-    }, "Prior-firmware preservation choice must remain explicit and privacy-safe")
+        "restore_route": "owner-operated official MeshCore web flasher",
+    }, "MeshCore preservation choice must remain explicit and privacy-safe")
     require(document["write_policy"] == {
         "physical_write_authorized": False, "full_chip_erase_authorized": False,
         "authorized_execution_consumed": True, "executed_attempts": 1,
@@ -957,7 +957,7 @@ def test_physical_flash_plan() -> None:
 
     require(document["recovery_reference"] == {
         "execution_authorized": False, "owner_operated": True,
-        "source": "official v1.16.0 companion release of the prior firmware (URL in the owner's local records, D-262)",
+        "source": "https://github.com/meshcore-dev/MeshCore/releases/tag/companion-v1.16.0",
         "asset": "heltec_v4_companion_radio_usb-v1.16.0-07a3ca9-merged.bin",
         "bytes": 724976,
         "sha256": "91A7AE8AABBF6DCDEE41880719FCAD849327C24CEC84CD23AFFAB1EF38CAA334",

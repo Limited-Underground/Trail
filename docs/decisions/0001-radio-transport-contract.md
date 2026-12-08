@@ -5,7 +5,7 @@ Status: accepted for the OT-004 experimental foundation, 2026-08-08
 ## Decision
 
 OpenTrail application and packet logic will depend on a small non-blocking
-`RadioTransport` interface rather than a board, LoRa driver, third-party firmware API, or
+`RadioTransport` interface rather than a board, LoRa driver, MeshCore API, or
 network topology.
 
 The interface:
@@ -27,8 +27,8 @@ offline/fault states, injected send errors, and packet loss.
 
 ## Why
 
-The existing two-node evidence came through third-party USB companion firmware,
-but OpenTrail must not make third-party firmware, USB, or the Heltec V4 its permanent
+The existing two-node evidence came through MeshCore USB Companion firmware,
+but OpenTrail must not make MeshCore, USB, or the Heltec V4 its permanent
 architecture. An opaque contract lets the project use the current companions as
 an experimental adapter while later replacing them with a direct SX1262 board
 binding without changing packet or delivery logic.

@@ -36,11 +36,11 @@ ProtectedPacketBudgetRequest request(
 }
 
 void test_candidate_mtu_budgets_are_explicit() {
-    const auto text_adapter = calculate_protected_packet_budget(request(1, 163));
+    const auto meshcore = calculate_protected_packet_budget(request(1, 163));
     const auto direct = calculate_protected_packet_budget(request(1, 255));
-    EXPECT(text_adapter.calculated() && direct.calculated());
-    EXPECT(text_adapter.overhead_bytes == 60);
-    EXPECT(text_adapter.maximum_plaintext_per_frame == 103);
+    EXPECT(meshcore.calculated() && direct.calculated());
+    EXPECT(meshcore.overhead_bytes == 60);
+    EXPECT(meshcore.maximum_plaintext_per_frame == 103);
     EXPECT(direct.maximum_plaintext_per_frame == 195);
 }
 

@@ -1308,7 +1308,7 @@ try {
         $manifest.executable -ne 'DeviceUtility.exe' -or
         $manifest.capabilities.connected_device_inspection -ne $true -or
         $manifest.capabilities.windows_usb_family_discovery -ne $true -or
-        $manifest.capabilities.companion_runtime_identity_query -ne $true -or
+        $manifest.capabilities.meshcore_runtime_identity_query -ne $true -or
         $manifest.capabilities.hardware_profile_authoritative -ne $false -or
         $manifest.capabilities.firmware_selection -ne $true -or
         $manifest.capabilities.firmware_bundle_structural_inspection -ne $true -or

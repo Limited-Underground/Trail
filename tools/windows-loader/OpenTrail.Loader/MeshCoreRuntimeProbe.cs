@@ -5,26 +5,26 @@ using System.Text.RegularExpressions;
 
 namespace OpenTrail.Loader;
 
-internal sealed record CompanionRuntimeObservation(
+internal sealed record MeshCoreRuntimeObservation(
     bool Succeeded,
     string? DisplayName,
     string? InstalledRuntime,
     string? Firmware,
     string? FailureCategory = null)
 {
-    internal static CompanionRuntimeObservation Unavailable { get; } =
+    internal static MeshCoreRuntimeObservation Unavailable { get; } =
         new(false, null, null, null, "unavailable");
 
-    internal static CompanionRuntimeObservation Failed(string category) =>
+    internal static MeshCoreRuntimeObservation Failed(string category) =>
         new(false, null, null, null, category);
 }
 
 /// <summary>
-/// Performs only the fixed third-party runtime identity queries required by the
+/// Performs only the fixed MeshCore runtime identity queries required by the
 /// inspection view. It exposes no arbitrary command, setting, reset, erase,
 /// bootloader, or firmware-write surface.
 /// </summary>
-internal static partial class CompanionRuntimeProbe
+internal static partial class MeshCoreRuntimeProbe
 {
     private const int MaximumFramePayload = 300;
     private const int MaximumConsoleBytes = 2048;
@@ -44,7 +44,7 @@ internal static partial class CompanionRuntimeProbe
         RegexOptions.CultureInvariant)]
     private static partial Regex RepeaterVersionPattern();
 
-    internal static CompanionRuntimeObservation Inspect(
+    internal static MeshCoreRuntimeObservation Inspect(
         WindowsUsbSerialCandidate candidate,
         CancellationToken cancellationToken)
     {
@@ -54,13 +54,13 @@ internal static partial class CompanionRuntimeProbe
             cancellationToken.ThrowIfCancellationRequested();
             return candidate.RuntimeFamily switch
             {
-                CompanionUsbRuntimeFamily.HeltecV4Companion =>
+                MeshCoreUsbRuntimeFamily.HeltecV4Companion =>
                     QueryCompanion(candidate, cancellationToken),
-                CompanionUsbRuntimeFamily.WioTrackerL1Companion =>
+                MeshCoreUsbRuntimeFamily.WioTrackerL1Companion =>
                     QueryCompanion(candidate, cancellationToken),
-                CompanionUsbRuntimeFamily.SenseCapSolarRepeater =>
+                MeshCoreUsbRuntimeFamily.SenseCapSolarRepeater =>
                     QueryRepeater(candidate.PrivatePortName, cancellationToken),
-                _ => CompanionRuntimeObservation.Unavailable,
+                _ => MeshCoreRuntimeObservation.Unavailable,
             };
         }
         catch (OperationCanceledException)
@@ -69,29 +69,29 @@ internal static partial class CompanionRuntimeProbe
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            return CompanionRuntimeObservation.Failed("windows_serial_error");
+            return MeshCoreRuntimeObservation.Failed("windows_serial_error");
         }
         catch (TimeoutException)
         {
-            return CompanionRuntimeObservation.Failed("runtime_timeout");
+            return MeshCoreRuntimeObservation.Failed("runtime_timeout");
         }
         catch (InvalidDataException)
         {
-            return CompanionRuntimeObservation.Failed("runtime_response_rejected");
+            return MeshCoreRuntimeObservation.Failed("runtime_response_rejected");
         }
         catch (IOException)
         {
-            return CompanionRuntimeObservation.Failed("serial_io_error");
+            return MeshCoreRuntimeObservation.Failed("serial_io_error");
         }
         catch
         {
             // Raw I/O, port names, and device responses never cross this
             // boundary. The card receives one generic unavailable outcome.
-            return CompanionRuntimeObservation.Failed("internal_probe_error");
+            return MeshCoreRuntimeObservation.Failed("internal_probe_error");
         }
     }
 
-    private static CompanionRuntimeObservation QueryCompanion(
+    private static MeshCoreRuntimeObservation QueryCompanion(
         WindowsUsbSerialCandidate candidate,
         CancellationToken cancellationToken)
     {
@@ -102,7 +102,7 @@ internal static partial class CompanionRuntimeProbe
         Thread.Sleep(150);
         connection.DiscardInput();
 
-        var decoder = new CompanionSerialFrameDecoder(MaximumFramePayload);
+        var decoder = new MeshCoreSerialFrameDecoder(MaximumFramePayload);
         SendCompanionCommand(
             connection,
             [0x01, 0x03, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
@@ -123,7 +123,7 @@ internal static partial class CompanionRuntimeProbe
         WindowsNativeSerialConnection connection,
         ReadOnlySpan<byte> command,
         byte expectedResponseType,
-        CompanionSerialFrameDecoder decoder,
+        MeshCoreSerialFrameDecoder decoder,
         CancellationToken cancellationToken)
     {
         var framed = new byte[command.Length + 3];
@@ -171,17 +171,17 @@ internal static partial class CompanionRuntimeProbe
         throw new TimeoutException("The runtime identity query timed out.");
     }
 
-    internal static CompanionRuntimeObservation ParseCompanionDeviceInfo(
+    internal static MeshCoreRuntimeObservation ParseCompanionDeviceInfo(
         ReadOnlySpan<byte> response)
     {
         return ParseCompanionDeviceInfo(
             response,
-            CompanionUsbRuntimeFamily.HeltecV4Companion);
+            MeshCoreUsbRuntimeFamily.HeltecV4Companion);
     }
 
-    internal static CompanionRuntimeObservation ParseCompanionDeviceInfo(
+    internal static MeshCoreRuntimeObservation ParseCompanionDeviceInfo(
         ReadOnlySpan<byte> response,
-        CompanionUsbRuntimeFamily runtimeFamily)
+        MeshCoreUsbRuntimeFamily runtimeFamily)
     {
         // type + protocol + contacts + channels + private BLE PIN + build/model/version
         if (response.Length < 80 || response[0] != 0x0D)
@@ -209,22 +209,22 @@ internal static partial class CompanionRuntimeProbe
 
         var displayName = runtimeFamily switch
         {
-            CompanionUsbRuntimeFamily.HeltecV4Companion
+            MeshCoreUsbRuntimeFamily.HeltecV4Companion
                 when model == "Heltec V4 OLED" => "Heltec V4 OLED",
-            CompanionUsbRuntimeFamily.WioTrackerL1Companion
+            MeshCoreUsbRuntimeFamily.WioTrackerL1Companion
                 when model == "Seeed Wio Tracker L1" => "Wio Tracker L1",
             _ => throw new InvalidDataException(
                 "The companion runtime identity is not allowlisted."),
         };
 
-        return new CompanionRuntimeObservation(
+        return new MeshCoreRuntimeObservation(
             true,
             displayName,
-            "Third-party USB companion",
+            "MeshCore USB companion",
             firmware);
     }
 
-    private static CompanionRuntimeObservation QueryRepeater(
+    private static MeshCoreRuntimeObservation QueryRepeater(
         string privatePortName,
         CancellationToken cancellationToken)
     {
@@ -291,7 +291,7 @@ internal static partial class CompanionRuntimeProbe
         return Encoding.UTF8.GetString(output.ToArray());
     }
 
-    internal static CompanionRuntimeObservation ParseRepeaterResponses(
+    internal static MeshCoreRuntimeObservation ParseRepeaterResponses(
         IReadOnlyDictionary<string, string> responses)
     {
         ArgumentNullException.ThrowIfNull(responses);
@@ -315,10 +315,10 @@ internal static partial class CompanionRuntimeProbe
                 "The repeater runtime identity is not allowlisted.");
         }
 
-        return new CompanionRuntimeObservation(
+        return new MeshCoreRuntimeObservation(
             true,
             "SenseCAP Solar",
-            "Third-party repeater",
+            "MeshCore repeater",
             versionMatch.Groups[1].Value);
     }
 
@@ -372,13 +372,13 @@ internal static partial class CompanionRuntimeProbe
     }
 }
 
-internal sealed class CompanionSerialFrameDecoder
+internal sealed class MeshCoreSerialFrameDecoder
 {
     private readonly int _maximumPayload;
     private readonly List<byte> _buffer = [];
     private readonly Queue<byte[]> _frames = new();
 
-    internal CompanionSerialFrameDecoder(int maximumPayload)
+    internal MeshCoreSerialFrameDecoder(int maximumPayload)
     {
         if (maximumPayload is < 1 or > 4096)
         {

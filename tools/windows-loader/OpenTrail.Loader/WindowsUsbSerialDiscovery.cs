@@ -5,7 +5,7 @@ using System.Text;
 
 namespace OpenTrail.Loader;
 
-internal enum CompanionUsbRuntimeFamily
+internal enum MeshCoreUsbRuntimeFamily
 {
     Unknown = 0,
     HeltecV4Companion = 1,
@@ -15,7 +15,7 @@ internal enum CompanionUsbRuntimeFamily
 
 internal sealed record WindowsUsbSerialCandidate(
     string PrivatePortName,
-    CompanionUsbRuntimeFamily RuntimeFamily);
+    MeshCoreUsbRuntimeFamily RuntimeFamily);
 
 /// <summary>
 /// Enumerates present Windows Ports-class interfaces without CIM/WMI. Hardware
@@ -86,7 +86,7 @@ internal static class WindowsUsbSerialDiscovery
                     ref deviceInfo,
                     SpdrpHardwareId);
                 var family = ClassifyHardwareIds(hardwareIds);
-                if (family == CompanionUsbRuntimeFamily.Unknown)
+                if (family == MeshCoreUsbRuntimeFamily.Unknown)
                 {
                     continue;
                 }
@@ -121,24 +121,24 @@ internal static class WindowsUsbSerialDiscovery
         }
     }
 
-    internal static CompanionUsbRuntimeFamily ClassifyHardwareIds(string value)
+    internal static MeshCoreUsbRuntimeFamily ClassifyHardwareIds(string value)
     {
         if (ContainsExactHardwareIdPair(value, "VID_303A&PID_0002"))
         {
-            return CompanionUsbRuntimeFamily.HeltecV4Companion;
+            return MeshCoreUsbRuntimeFamily.HeltecV4Companion;
         }
 
         if (ContainsExactHardwareIdPair(value, "VID_2886&PID_0059"))
         {
-            return CompanionUsbRuntimeFamily.SenseCapSolarRepeater;
+            return MeshCoreUsbRuntimeFamily.SenseCapSolarRepeater;
         }
 
         if (ContainsExactHardwareIdPair(value, "VID_2886&PID_1667"))
         {
-            return CompanionUsbRuntimeFamily.WioTrackerL1Companion;
+            return MeshCoreUsbRuntimeFamily.WioTrackerL1Companion;
         }
 
-        return CompanionUsbRuntimeFamily.Unknown;
+        return MeshCoreUsbRuntimeFamily.Unknown;
     }
 
     private static bool ContainsExactHardwareIdPair(string value, string pair)

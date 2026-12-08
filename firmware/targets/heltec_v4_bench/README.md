@@ -479,7 +479,7 @@ for flashing. Those informational suggestions are not executed by this helper;
 the helper contains no port, erase, write, or flash action.
 
 OT-061 selected only `OT-DEV-001`, kept `OT-DEV-002` disconnected, and
-rehearsed manual ESP32-S3 ROM entry plus return to the unchanged public third-party firmware
+rehearsed manual ESP32-S3 ROM entry plus return to the unchanged public MeshCore
 runtime. The owner then authorized one full-chip erase and one write of the
 four frozen OpenTrail regions. Every input hash matched, the single write
 completed, a separate public-region verification passed, and the board stayed
@@ -501,8 +501,8 @@ logo followed by `BLE ADVERTISING`; boot self-check PASS, four heartbeats, and
 one exact-service Android candidate were observed without selection, connection,
 pairing, or identifier retention. This proves only the selected unit's
 startup/status OLED path. Both write authorizations are consumed; no additional
-erase, write, recovery, or unit-2 authority remains. Any later third-party recovery
-stays owner-operated through the official web flasher of the third-party firmware. See
+erase, write, recovery, or unit-2 authority remains. Any later MeshCore recovery
+stays owner-operated through the official MeshCore web flasher. See
 [OT-061 evidence](../../../tests/hardware/OT-061-2026-08-16.md) and [OT-064 evidence](../../../tests/hardware/OT-064-2026-08-17.md).
 
 OT-075 adds an offline-only generator for the exact `OTPS0/v0` candidate

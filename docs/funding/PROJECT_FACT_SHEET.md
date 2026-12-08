@@ -47,7 +47,7 @@ pass/fail/ineligible verdicts. It is not hardware-ready yet.
 ## Current evidence
 
 - Two Heltec V4 OLED USB Companion nodes and one Seeed SenseCAP Solar repeater
-  operate on matching USA/Canada third-party settings.
+  operate on matching USA/Canada MeshCore settings.
 - A five-hour close-bench soak delivered 300 of 300 alternating messages with
   no observed loss, duplicates, or new radio errors and verified cleanup.
 - A later bounded burst delivered 30 of 30 messages at two-second intervals,
