@@ -42,7 +42,7 @@ to be fixed; final acceptance must settle this choice rather than silently infer
 ## Security and compatibility boundary
 
 The [accepted inventory](OT-0264a-REPEATER-EVIDENCE-2026-09-23.md) distinguishes
-host forwarding components from historical MeshCore physical results. Neither
+host forwarding components from historical third-party physical results. Neither
 establishes a deployable Trail repeater. The
 [single-repeater policy](../protocol/SINGLE_REPEATER_FORWARDING_V0.md) provides
 exact-byte, bounded forwarding, but its verified-metadata fields rely on a real

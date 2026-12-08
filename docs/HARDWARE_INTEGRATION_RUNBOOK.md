@@ -244,9 +244,9 @@ source presence does not prove the installed APK's behavior.
 Use official chip-manufacturer datasheets, SDK documentation, application notes
 and licensed reference drivers; official board-manufacturer schematics and pin
 definitions; published technical standards and general public LoRa specifications;
-and independently developed MeshTrail implementations. Do not use Meshtastic or
-MeshCore source code, architecture or implementation patterns as references for
-new MeshTrail development.
+and independently developed MeshTrail implementations. Do not use the source code, architecture or implementation patterns of other mesh
+firmware projects (named in the owner's local records) as references for new
+MeshTrail development.
 
 Keep working drivers. RadioLib and other third-party libraries are existing
 dependencies only where actually used; their source is not a recommended starting
@@ -276,7 +276,7 @@ implementation-reference recommendations.
 |---|---|---|
 | All MeshTrail targets | LUProtocol contracts, correlation/recipient identity, bounded ACK/retry/queue rules, fresh authorization, staged diagnostics, first-error retention, exact artifact provenance and recoverable originals | Reuse interfaces and test vectors, not board pin assignments or a diagnostic ACK as a production ACK. See [protocols](protocol/) and [components](../firmware/components/). |
 | ESP32-S3 Heltec | Scoped ROM/esptool sequence, partition/erase math, no-stub read-before-return and native USB observations | Proven only for the recorded hardware/profile; other layouts need their own validation. |
-| SenseCAP P1-Pro, nRF52840/SX1262 | Protocol/transport abstractions and source-bound build methods | Inventory records bounded historical MeshCore behavior, not MeshTrail firmware acceptance. Confirm exact board revision, bootloader/recovery tool, memory map, SPI/IRQ/BUSY/RESET, TCXO and RF-switch wiring. ESP32 ROM/esptool procedures do not apply. MeshTrail build-only evidence does not prove radio or recovery. |
+| SenseCAP P1-Pro, nRF52840/SX1262 | Protocol/transport abstractions and source-bound build methods | Inventory records bounded historical third-party behavior, not MeshTrail firmware acceptance. Confirm exact board revision, bootloader/recovery tool, memory map, SPI/IRQ/BUSY/RESET, TCXO and RF-switch wiring. ESP32 ROM/esptool procedures do not apply. MeshTrail build-only evidence does not prove radio or recovery. |
 | Wio Tracker L1 Pro candidate | Same abstraction, observation and recovery principles | Owner identity and public descriptor do not establish exact Pro SKU/revision or pinout. Confirm received hardware and its own bootloader, GNSS, power and radio configuration. MeshTrail integration and role qualification require physical validation. |
 
 ## Integrate the next device without repeating investigations

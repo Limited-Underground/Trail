@@ -19,7 +19,7 @@ deterministic source is isolated under `test_support`.
 ## Time domains
 
 - Monotonic milliseconds are elapsed boot-local process time. Zero is valid.
-- UTC, GNSS time, MeshCore clock synchronization, and human calendar time are
+- UTC, GNSS time, third-party clock synchronization, and human calendar time are
   separate data with separate validity. None may replace this counter.
 - Equal readings are valid because multiple operations may occur within one
   millisecond.

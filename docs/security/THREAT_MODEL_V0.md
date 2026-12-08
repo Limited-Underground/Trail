@@ -172,7 +172,7 @@ Candidates for evaluation—not selections—include:
 - an appropriate [Noise Protocol Framework](https://noiseprotocol.org/noise.html)
   handshake pattern for interactive joining.
 
-The current MeshCore source uses Ed25519 public identities and an ECDH conversion
+The current third-party source uses Ed25519 public identities and an ECDH conversion
 for shared secrets. That is useful adapter context, not an automatic OpenTrail
 choice; OpenTrail must review its own threat model, wire budget, libraries, and
 compatibility goals.

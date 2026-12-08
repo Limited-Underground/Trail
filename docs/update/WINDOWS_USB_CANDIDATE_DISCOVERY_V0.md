@@ -9,7 +9,7 @@ bench snapshot; no exact board profile or flash permission exists.
 The future Windows loader needs a safe first screen before it can perform any
 low-level probe or firmware write. `tools/Get-OpenTrailUsbCandidates.py`
 enumerates USB serial runtimes and reduces them to non-authoritative candidate
-records. `tools/Get-OpenTrailRuntimeEvidence.py` may then issue only MeshCore
+records. `tools/Get-OpenTrailRuntimeEvidence.py` may then issue only third-party firmware
 version, board, and runtime-role queries and reduce their replies through strict
 allowlists. Neither tool treats transport or installed runtime identity as
 proof of an exact OpenTrail board/target profile.
@@ -43,7 +43,7 @@ and made no state changes. Each candidate has:
   bootloader evidence; and
 - `flashing_allowed: false`.
 
-This is discovery/runtime evidence only. Installed MeshCore companion/repeater
+This is discovery/runtime evidence only. Installed third-party companion/repeater
 role is not the unresolved OpenTrail target role. The snapshot is not the complete
 `FirmwareInstallPreflight` decision and has no bundle, signature, partition,
 erase, write, reset, DFU, recovery, or authorization capability.
@@ -53,8 +53,8 @@ erase, write, reset, DFU, recovery, or authorization capability.
 On 2026-08-14, the default privacy-safe discovery/runtime path returned exactly
 three candidates: one Espressif application USB runtime, one Seeed SenseCAP
 TinyUSB runtime, and one Seeed Wio Tracker L1 TinyUSB runtime. Strict read-only
-follow-up identified one Heltec V4 OLED MeshCore companion, one SenseCAP Solar
-MeshCore repeater, and one Wio Tracker L1 MeshCore companion. All three were
+follow-up identified one Heltec V4 OLED third-party companion, one SenseCAP Solar
+third-party repeater, and one Wio Tracker L1 third-party companion. All three were
 runtime-identified and all three remained blocked from flashing. The Wio
 reported `v1.17.0-727fc05`; the Heltec and SenseCAP retained their independently
 recorded runtime versions. No local port or private identity was emitted.
@@ -70,7 +70,7 @@ not an exact-board or compatibility result.
 The default privacy-safe run on 2026-08-12 returned exactly three candidates:
 one Seeed TinyUSB serial runtime and two Espressif application USB runtimes.
 Strict read-only follow-up identified the former as a Seeed SenseCAP Solar
-MeshCore repeater and the latter two as Heltec V4 OLED MeshCore companions, all
+third-party repeater and the latter two as Heltec V4 OLED third-party companions, all
 on `v1.16.0-07a3ca9` built 06-Jun-2026. All three were inspectable and all three
 remained blocked from flashing. See the
 [dated evidence record](../../tests/hardware/OT-019D-2026-08-12.md).
@@ -85,8 +85,8 @@ Wio companion reduction, repeater grammar/role reduction, and four-candidate
 fixture integration with redacted failures.
 The updated Python checks and publication-safety scan pass.
 
-The runtime command grammar was checked against MeshCore's official
-[`CommonCLI.cpp`](https://github.com/meshcore-dev/MeshCore/blob/main/src/helpers/CommonCLI.cpp).
+The runtime command grammar was checked against the third-party firmware's official
+`CommonCLI.cpp`.
 
 ## What remains
 

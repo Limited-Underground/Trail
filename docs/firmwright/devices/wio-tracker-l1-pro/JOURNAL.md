@@ -162,3 +162,56 @@ behaves like the 0.10.0 package the linker layout was matched to.
 4. Stage 2 (recovery) needs an owner-present session.
 
 ### Later findings
+
+## W-002: Names of other mesh firmware removed from this device's records (D-262)
+
+- date: 2026-12-07
+- stage: 3 (build records)
+- author: Claude (D-262 public-names session), coordinator's task
+- hardware: none (records and comments only)
+- go-ahead: none needed (no hardware, D-234)
+- commits: none (this entry's own commit)
+- issue: #392
+- refs: R-04, R-17
+- decision: D-262
+
+### Goal
+
+Apply the owner's decision D-262: files that are or may become public do not
+name other mesh firmware projects.
+
+### Done
+
+1. PREMORTEM.md (R-04, R-17), PINMAP.md (USB row) and the schematic citation
+   in `wio_l1_board.hpp` (comment only) no longer name other firmware; the
+   schematic link is described instead of quoted.
+2. W-001 still names the firmware the unit ran and runs. Earlier entries are append-only, so they keep their wording
+   unless the owner makes an exception; the list is in #392.
+
+### Commands
+
+    python -B tools/firmwright/fwr.py check --base origin/main --portfolio C:\Projects\LimitedUnderground\Portfolio
+    python -B tools/check_repository_docs.py --base-ref origin/main
+
+### Results
+
+`fwr.py check`: 0 problems. Documentation check passed. No code changed for
+this device, so no rebuild was needed.
+
+### Dead ends
+
+None.
+
+### Decisions
+
+- decision: D-262
+
+### Back-references
+
+None.
+
+### Next
+
+Unchanged from the previous entry.
+
+### Later findings

@@ -21,7 +21,7 @@ third-party compatibility, battery runtime, or server capability is claimed test
    accepted against its canonical gates. A successful build is not that gate.
 5. Post-V1 eligibility is not a promise to precede already accepted enhancements.
    Reconcile the existing future-concepts order when scheduling actual work.
-6. Future MeshCore, Meshtastic, and other integrations are tracking-only. They
+6. Future integrations with other mesh firmware or systems are tracking-only. They
    do not authorize cross-system messaging, control, or shared radio forwarding.
 
 Owner clarification, 2026-09-07: this restriction applies to ALL additional

@@ -1,4 +1,4 @@
-"""Query redacted MeshCore runtime evidence for discovered USB candidates.
+"""Query redacted third-party runtime evidence for discovered USB candidates.
 
 Only read-only version, board, and role requests are used. Runtime evidence is
 explicitly non-authoritative for flashing and never exposes raw replies,
@@ -75,7 +75,7 @@ def parse_companion_version_json(
         "runtime_firmware": _validated_firmware(payload.get("ver")),
         "runtime_build_date": _validated_build_date(payload.get("fw_build")),
         "runtime_protocol_version": protocol,
-        "runtime_role": "meshcore_companion",
+        "runtime_role": "third_party_companion",
         "runtime_identity_authoritative_for_flash": False,
     }
 
@@ -115,7 +115,7 @@ def reduce_repeater_runtime(responses: dict[str, str]) -> dict[str, Any]:
         "runtime_firmware": _validated_firmware(match.group(1)),
         "runtime_build_date": _validated_build_date(match.group(2)),
         "runtime_protocol_version": None,
-        "runtime_role": "meshcore_repeater",
+        "runtime_role": "third_party_repeater",
         "runtime_identity_authoritative_for_flash": False,
     }
 
@@ -224,7 +224,7 @@ def collect_runtime_evidence(
         device["flashing_allowed"] = False
 
     return {
-        "schema": "ot_meshcore_runtime_evidence_v0",
+        "schema": "ot_companion_runtime_evidence_v0",
         "read_only": True,
         "state_changes_made": False,
         "privacy": {

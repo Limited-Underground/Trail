@@ -3,9 +3,10 @@
 // Seeed Wio Tracker L1 Pro board facts for the MeshTrail radio-off build.
 //
 // Source: Seeed's published schematic "Wio_Tracker_L1_Pro_SCH_PDF.pdf"
-// (KiCad title "Meshtastic Repeater_Handle", Rev v1.3, revision history up to
+// (Rev v1.3, revision history up to
 // 2025-05-28), sheet 6 "nRF52840": each nRF52840 pin traced to its net label.
-// https://files.seeedstudio.com/wiki/SenseCAP/Meshtastic/Wio_Tracker_L1_Pro_SCH_PDF.pdf
+// Linked from the Seeed wiki page for the Wio Tracker L1 Pro (exact URL in the
+// owner's local records, D-262).
 //
 // Pin numbers are absolute nRF52840 GPIO numbers (P0.n = n, P1.n = 32 + n),
 // which is also the Arduino pin number in this target's own variant.

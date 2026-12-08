@@ -82,7 +82,7 @@ def test_disposable_bench_and_profile_are_exact() -> None:
     assert contract["commanded_profile"]["tx_power_command_setpoint_dbm"] == 2
     assert contract["commanded_profile"]["applied_profile_proof"]["required"][-1] == "bounded_ota_interoperability_after_restart"
     reject(("bench_boundary", "location"), "exact_coordinates", "coordinate publication")
-    reject(("bench_boundary", "recovery", "preserve_or_restore_meshcore_required"), True, "MeshCore restore duty")
+    reject(("bench_boundary", "recovery", "preserve_or_restore_meshcore_required"), True, "prior firmware restore duty")
     reject(("commanded_profile", "frequency_hz"), 914999999, "frequency drift")
     reject(("commanded_profile", "tx_power_command_setpoint_dbm"), 22, "power drift")
     reject(("commanded_profile", "applied_profile_proof", "required", 0), "register_readback", "readback substitution")

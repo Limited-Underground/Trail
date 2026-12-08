@@ -3,7 +3,7 @@
 Owner-authorized OT-0266b-5 five-file milestone. Never upload this image.
 Uses the physical target's XIAO nRF52840 Plus MCU/BSP; no Solar Node radio,
 GNSS, battery, USB console or BLE application binding is initialized.
-Seeed platform is pinned in platformio.ini. No Meshtastic protocol imported.
+Seeed platform is pinned in platformio.ini. No other mesh firmware protocol imported.
 
 ## Build
 

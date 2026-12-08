@@ -2063,22 +2063,22 @@ internal static class LoaderVisualFixtureRenderer
                 CreateDevice(
                     "usb_candidate_1",
                     "SenseCAP Solar",
-                    "MeshCore repeater",
-                    MeshCoreUsbRuntimeFamily.SenseCapSolarRepeater,
+                    "Third-party repeater",
+                    CompanionUsbRuntimeFamily.SenseCapSolarRepeater,
                     blockers,
                     actions),
                 CreateDevice(
                     "usb_candidate_2",
                     "Heltec V4 OLED",
-                    "MeshCore companion",
-                    MeshCoreUsbRuntimeFamily.HeltecV4Companion,
+                    "Third-party companion",
+                    CompanionUsbRuntimeFamily.HeltecV4Companion,
                     blockers,
                     actions),
                 CreateDevice(
                     "usb_candidate_3",
                     "Wio Tracker L1",
-                    "MeshCore USB companion",
-                    MeshCoreUsbRuntimeFamily.WioTrackerL1Companion,
+                    "Third-party USB companion",
+                    CompanionUsbRuntimeFamily.WioTrackerL1Companion,
                     blockers,
                     actions),
             ],
@@ -2089,7 +2089,7 @@ internal static class LoaderVisualFixtureRenderer
         string candidate,
         string displayName,
         string installedRuntime,
-        MeshCoreUsbRuntimeFamily runtimeFamily,
+        CompanionUsbRuntimeFamily runtimeFamily,
         IReadOnlyList<string> blockers,
         LoaderDeviceActions actions) =>
         new()
@@ -2097,7 +2097,7 @@ internal static class LoaderVisualFixtureRenderer
             Candidate = candidate,
             DisplayName = displayName,
             InstalledRuntime = installedRuntime,
-            Firmware = runtimeFamily == MeshCoreUsbRuntimeFamily.WioTrackerL1Companion
+            Firmware = runtimeFamily == CompanionUsbRuntimeFamily.WioTrackerL1Companion
                 ? "v1.17.0-727fc05"
                 : "v1.16.0-07a3ca9",
             Connection = "USB",
