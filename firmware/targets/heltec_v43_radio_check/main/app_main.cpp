@@ -5,7 +5,7 @@
 // The radio stays held off at boot. Only typed USB serial commands turn it on
 // (receive) or transmit, and every transmit power passes the per-board,
 // per-profile cap in hv43_radio.hpp: -9 dBm first, then up 1 dB at a time
-// after a completed transmit, at most -4 dBm on the D-135 bench profile. The
+// after a completed transmit, at most -3 dBm on the D-135 bench profile. The
 // radio profile is the D-135 bench profile of boards A and B (925.1 MHz,
 // 500 kHz, SF7, CR 4/5, sync word 0x12), and the frames are the V4.2 Link
 // Test beacons, so boards A and B hear board C and board C hears them. No

@@ -130,7 +130,7 @@ def test_board_layer() -> None:
     radio = strip_comments(RADIO.read_text(encoding="utf-8"))
     for forbidden in ("esp_", "driver/", "freertos", "soc/"):
         check(forbidden not in radio, f"hv43_radio.hpp stays host-testable: no {forbidden}")
-    check(re.search(r"inline constexpr int kBenchDtsCapDbm = -4;", radio) is not None, "bench cap -4 dBm")
+    check(re.search(r"inline constexpr int kBenchDtsCapDbm = -3;", radio) is not None, "bench cap -3 dBm")
     check(re.search(r"inline constexpr int kUsHoppingCapDbm = -6;", radio) is not None, "US hopping cap -6 dBm")
     check(re.search(r"inline constexpr int kFirstTransmitDbm = -9;", radio) is not None, "first transmit -9 dBm")
     check(len(re.findall(r"sx::kSetTxParams,", radio)) == 1, "one SetTxParams builder")

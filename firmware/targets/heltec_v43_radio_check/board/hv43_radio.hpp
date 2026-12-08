@@ -42,14 +42,16 @@ inline constexpr int kSx1262MinimumDbm = -9;   // high-power PA floor (datasheet
 inline constexpr int kSx1262MaximumDbm = 22;   // high-power PA ceiling, never reached here
 inline constexpr int kFirstTransmitDbm = -9;   // about 4 dBm out (3.8 to 4.8 measured)
 // US hopping band, 125 kHz: the DSS grant is 0.0063 W (about 8 dBm)
-// conducted. Heltec measured 7.2 to 7.8 dBm at -6 and 8.3 to 9.3 dBm at -5.
+// conducted. Heltec's table (four samples, 868 and 915 MHz) gives 6.77 to
+// 7.82 dBm at -6 and 8.30 to 9.30 dBm at -5, so -6 is the setting that
+// matches the tested power (coordinator correction, W-008).
 inline constexpr int kUsHoppingCapDbm = -6;
 // D-135 bench profile, 925.1 MHz, 500 kHz: the DTS grant is 0.0155 W (about
-// 11.9 dBm). The cap keeps at least 1 dB under it: -4 is about 10.2 dBm by
-// linear interpolation of Heltec's 915 MHz samples (-5: 9.30, -1: 12.71 dBm,
-// worst sample), 10.3 dBm even at a full 1 dB per step, so 1.6 dB under the
-// grant; -3 interpolates to about 11.0 dBm, inside the 1 dB margin.
-inline constexpr int kBenchDtsCapDbm = -4;
+// 11.9 dBm). The cap is the highest setting whose worst sample in Heltec's
+// table stays at least 1 dB under it: -3 measured 9.64 to 10.63 dBm (worst
+// 10.63, 1.27 dB under); -2 measured 10.90 to 11.71 dBm (worst 0.19 dB
+// under), which is also the level Heltec's DTS test ran at (11.66 to 11.89).
+inline constexpr int kBenchDtsCapDbm = -3;
 
 // Grant bands of FCC ID 2A2GJ-HTIT-WBR2H (channel centres).
 inline constexpr std::uint32_t kDssFirstHz = 902'300'000;

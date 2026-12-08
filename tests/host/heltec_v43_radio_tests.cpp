@@ -63,7 +63,7 @@ public:
     bool busy_stuck{false};
     bool tx_never_completes{false};
     bool tx_times_out{false};
-    int cap_limit_dbm{-4};  // every SetTxParams must stay at or under this
+    int cap_limit_dbm{-3};  // every SetTxParams must stay at or under this
 
     // Observed state.
     std::vector<Event> events;
@@ -326,7 +326,7 @@ hv43::ServiceEvent service_until_event(hv43::Hv43Radio& r, FakeChip& chip, std::
 void test_power_cap_table()
 {
     const auto bench = hv43::power_cap(hv43::BoardIdentity::heltec_v43, bench_profile());
-    check(bench.transmit_allowed && bench.maximum_dbm == -4, "bench profile on V4.3: cap -4 dBm (DTS)");
+    check(bench.transmit_allowed && bench.maximum_dbm == -3, "bench profile on V4.3: cap -3 dBm (DTS)");
     const auto hopping = hv43::power_cap(hv43::BoardIdentity::heltec_v43, hopping_profile());
     check(hopping.transmit_allowed && hopping.maximum_dbm == -6, "US hopping profile on V4.3: cap -6 dBm (DSS)");
     check(!hv43::power_cap(hv43::BoardIdentity::heltec_v43, legacy_profile()).transmit_allowed,
@@ -361,7 +361,7 @@ void test_power_cap_table()
     check(!hv43::power_cap(hv43::BoardIdentity::heltec_v43, zero).transmit_allowed, "no channels: refused");
 
     check(hv43::kFirstTransmitDbm == -9 && hv43::kSx1262MinimumDbm == -9, "first transmit at the -9 dBm floor");
-    check(hv43::kBenchDtsCapDbm <= -4 && hv43::kUsHoppingCapDbm <= -6, "caps no higher than the reasoned values");
+    check(hv43::kBenchDtsCapDbm <= -3 && hv43::kUsHoppingCapDbm <= -6, "caps no higher than the reasoned values");
 }
 
 void test_governor_rules()
@@ -379,20 +379,20 @@ void test_governor_rules()
     }
     check(g.request(-8) == hv43::PowerRequest::step_too_large, "-8 needs a completed -9 transmit first");
     check(g.request(-10) == hv43::PowerRequest::below_minimum, "-10 is below the SX1262 floor");
-    check(g.request(-3) == hv43::PowerRequest::above_cap, "-3 is above the bench cap");
+    check(g.request(-2) == hv43::PowerRequest::above_cap, "-2 is above the bench cap");
     check(g.request(22) == hv43::PowerRequest::above_cap, "+22 is above the bench cap");
 
-    for (int level = -9; level < -4; ++level) {
+    for (int level = -9; level < -3; ++level) {
         check(g.request(level) == hv43::PowerRequest::accepted, "step to the next level");
-        check(g.request(level + 2) == hv43::PowerRequest::step_too_large || level + 2 > -4,
+        check(g.request(level + 2) == hv43::PowerRequest::step_too_large || level + 2 > -3,
               "two steps up at once are refused");
         g.completed(static_cast<std::int8_t>(level));
         check(g.request(level + 1) == hv43::PowerRequest::accepted, "one step up after a completed transmit");
     }
-    check(g.launch_setting(setting) && setting == -4, "the governor reaches the bench cap -4");
-    check(g.request(-3) == hv43::PowerRequest::above_cap, "never above -4 on the bench profile");
-    g.completed(-3);  // a completion above the cap is ignored
-    check(g.highest_completed() == -5, "a completion record above the cap is ignored");
+    check(g.launch_setting(setting) && setting == -3, "the governor reaches the bench cap -3");
+    check(g.request(-2) == hv43::PowerRequest::above_cap, "never above -3 on the bench profile");
+    g.completed(-2);  // a completion above the cap is ignored
+    check(g.highest_completed() == -4, "a completion record above the cap is ignored");
     check(g.request(-9) == hv43::PowerRequest::accepted, "stepping down is always allowed");
 
     hv43::TxPowerGovernor hop{hv43::power_cap(hv43::BoardIdentity::heltec_v43, hopping_profile())};
@@ -420,7 +420,7 @@ void test_governor_rules()
                 w.completed(static_cast<std::int8_t>(value));
             }
             std::int8_t s = 0;
-            check(w.launch_setting(s) && s >= -9 && s <= -4, "random walk stays inside -9..-4");
+            check(w.launch_setting(s) && s >= -9 && s <= -3, "random walk stays inside -9..-3");
         }
     }
 }
@@ -597,7 +597,7 @@ void test_transmit_and_step_up()
     check(r.start(hv43::BoardIdentity::heltec_v43, bench_profile(), false), "start");
     const std::vector<std::uint8_t> frame(21, 0xA5);
 
-    for (int level = -9; level <= -4; ++level) {
+    for (int level = -9; level <= -3; ++level) {
         check(g.request(level) == hv43::PowerRequest::accepted, "governor accepts the next step");
         check(r.transmit(frame.data(), frame.size(), g), "transmit at the current step");
         check(r.state() == hv43::RadioState::transmitting, "transmitting");
@@ -606,7 +606,7 @@ void test_transmit_and_step_up()
         g.completed(event.tx_dbm);
         check(r.state() == hv43::RadioState::receiving && r.ctx_level() == 1, "back to bypass receive");
     }
-    check(chip.tx_powers == std::vector<int>({-9, -8, -7, -6, -5, -4}), "SetTx powers -9 up to -4, in order");
+    check(chip.tx_powers == std::vector<int>({-9, -8, -7, -6, -5, -4, -3}), "SetTx powers -9 up to -3, in order");
     check(chip.tx_powers.front() == -9, "the first transmit is at -9 dBm");
     const Event* payload = chip.last_spi(hv43::sx::kWriteBuffer);
     check(payload != nullptr && payload->bytes.size() == 23 && payload->bytes[1] == 0x00 && payload->bytes[2] == 0xA5,
@@ -615,10 +615,10 @@ void test_transmit_and_step_up()
 
     // A governor built with a wider cap cannot push the driver past its own.
     hv43::TxPowerGovernor wide{hv43::PowerCap{true, 22, "test only"}};
-    for (int level = -9; level <= -3; ++level) wide.completed(static_cast<std::int8_t>(level));
-    check(wide.request(-3) == hv43::PowerRequest::accepted, "test governor accepts -3");
+    for (int level = -9; level <= -2; ++level) wide.completed(static_cast<std::int8_t>(level));
+    check(wide.request(-2) == hv43::PowerRequest::accepted, "test governor accepts -2");
     const std::size_t before = chip.count_spi(hv43::sx::kSetTx);
-    check(!r.transmit(frame.data(), frame.size(), wide), "the driver refuses -3 on the bench profile");
+    check(!r.transmit(frame.data(), frame.size(), wide), "the driver refuses -2 on the bench profile");
     check(r.error() == hv43::RadioError::power_refused, "power refused");
     check(chip.count_spi(hv43::sx::kSetTx) == before, "no SetTx for a refused power");
     check(r.state() == hv43::RadioState::receiving, "a refused transmit leaves receive running");
@@ -632,15 +632,15 @@ void test_driver_keeps_first_transmit_and_steps()
     const std::vector<std::uint8_t> frame(21, 0x11);
     // A governor that skipped the first step (as a faulty caller might).
     hv43::TxPowerGovernor skipping{hv43::power_cap(hv43::BoardIdentity::heltec_v43, bench_profile())};
-    for (int level = -9; level <= -5; ++level) skipping.completed(static_cast<std::int8_t>(level));
-    check(skipping.request(-4) == hv43::PowerRequest::accepted, "skipping governor at -4");
+    for (int level = -9; level <= -4; ++level) skipping.completed(static_cast<std::int8_t>(level));
+    check(skipping.request(-3) == hv43::PowerRequest::accepted, "skipping governor at -3");
     check(!r.transmit(frame.data(), frame.size(), skipping), "the driver's first transmit must be -9");
     check(chip.count_spi(hv43::sx::kSetTx) == 0, "no SetTx");
 
     hv43::TxPowerGovernor g{hv43::power_cap(hv43::BoardIdentity::heltec_v43, bench_profile())};
     check(r.transmit(frame.data(), frame.size(), g), "-9 accepted");
     check(service_until_event(r, chip).kind == hv43::ServiceEvent::Kind::tx_done, "TxDone");
-    check(!r.transmit(frame.data(), frame.size(), skipping), "the driver refuses -4 after only -9");
+    check(!r.transmit(frame.data(), frame.size(), skipping), "the driver refuses -3 after only -9");
     check(skipping.request(-8) == hv43::PowerRequest::accepted, "skipping governor down to -8");
     check(r.transmit(frame.data(), frame.size(), skipping), "the driver accepts -8 after -9");
     check(service_until_event(r, chip).kind == hv43::ServiceEvent::Kind::tx_done, "TxDone at -8");
@@ -783,8 +783,8 @@ void test_helpers()
     check(hv43::sx::chip_mode(0x22) == hv43::sx::kModeStandbyRc && !hv43::sx::command_failed(0x22),
           "status decode");
     check(hv43::sx::command_failed(0x2A), "status 0x2A is a failed command");
-    check(hv43::within_cap(hv43::power_cap(hv43::BoardIdentity::heltec_v43, bench_profile()), -4) &&
-              !hv43::within_cap(hv43::power_cap(hv43::BoardIdentity::heltec_v43, bench_profile()), -3),
+    check(hv43::within_cap(hv43::power_cap(hv43::BoardIdentity::heltec_v43, bench_profile()), -3) &&
+              !hv43::within_cap(hv43::power_cap(hv43::BoardIdentity::heltec_v43, bench_profile()), -2),
           "within_cap edge");
 }
 

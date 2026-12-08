@@ -49,8 +49,8 @@ Values are SX1262 `SetTxParams` settings; the KCT8103L adds about +13 dB
 
 | Board, profile | Grant (FCC ID 2A2GJ-HTIT-WBR2H) | Cap | Expected output |
 |---|---|---|---|
-| V4.3, D-135 bench (925.1 MHz, 500 kHz) | DTS 923.3-927.5 MHz, 0.0155 W (11.9 dBm) | **-4** | about 10.2 dBm, at least 1.6 dB under the grant |
-| V4.3, US hopping (902.3-914.9 MHz, 125 kHz) | DSS, 0.0063 W (8 dBm) | **-6** | 7.2 to 7.8 dBm measured by Heltec |
+| V4.3, D-135 bench (925.1 MHz, 500 kHz) | DTS 923.3-927.5 MHz, 0.0155 W (11.9 dBm) | **-3** | 9.64 to 10.63 dBm measured by Heltec; worst sample 1.27 dB under the grant |
+| V4.3, US hopping (902.3-914.9 MHz, 125 kHz) | DSS, 0.0063 W (8 dBm) | **-6** | 6.77 to 7.82 dBm measured by Heltec |
 | Any other board or profile | none | refused | |
 
 The first transmit after every start is -9 dBm (about 4 dBm out). The
