@@ -318,9 +318,14 @@ The Wio port is recorded in [Firmwright records](firmwright/README.md) (#370). E
 
 Claude Code sessions in this repository now capture and enforce the Wio records (Firmwright phase 2, #370): flash and bootloader commands are refused without the owner's recorded go-ahead for the session, every build and flash is logged outside Git, and a session that touched the Wio cannot end without a new journal entry ([Capture and enforcement](firmwright/README.md#capture-and-enforcement), [progress entry](PROGRESS_LOG.md#ot-0373-firmwright-phase-2-claude-code-hooks-that-capture-and-enforce-the-records)).
 
-## Heltec V4.3 radio-off build target
+## Heltec V4.3 build targets (board C)
 
-The Heltec V4.3 (PCB print HTIT-WB32LAF V4.3) has a KCT8103L front end with different control pins from the V4.2 boards, so it gets its own build-only target, `firmware/targets/heltec_v43_radio_off` (D-142, I-085, #385): the shared component sources of the Heltec V4 default build plus a V4.3 board layer that holds the front end unpowered and the SX1262 in reset from the second-stage bootloader on. No Bluetooth, Wi-Fi or radio. Display and USB serial work; upload is refused. Records: [Firmwright V4.3 journal](firmwright/devices/heltec-v4.3/JOURNAL.md). The KCT8103L mode table cites Heltec's LNA Guide (W-004). Next: the owner-present stage-1 session on board C (identify, save flash, one write of this image, check that the radio stays off).
+The Heltec V4.3 (PCB print HTIT-WB32LAF V4.3) has a KCT8103L front end with different control pins from the V4.2 boards, so it gets its own build-only targets (I-085, #385). Board C is the assembled V4.3 (D-268). Records: [Firmwright V4.3 journal](firmwright/devices/heltec-v4.3/JOURNAL.md).
+
+- `firmware/targets/heltec_v43_radio_off` (D-142, on main): the shared component sources of the Heltec V4 default build plus a V4.3 board layer that holds the front end unpowered and the SX1262 in reset from the second-stage bootloader on. No Bluetooth, Wi-Fi or radio. The KCT8103L mode table cites Heltec's LNA Guide (W-004).
+- `firmware/targets/heltec_v43_radio_check` (OT-0396, D-266, D-267; in topic, not on any board): the first image that turns the V4.3 radio on, a bench radio check. Own SX1262 command layer and the front-end sequence from the public research (W-008); radio held off until typed commands; the D-135 bench profile and Link Test beacons of boards A and B. Hard power cap per board and profile (SX1262 setting): −3 dBm on the bench profile (DTS grant 11.9 dBm, worst Heltec sample 10.63 dBm), −6 dBm on the US hopping profile, refused otherwise; first transmit −9 dBm. Host-tested and built (W-009); nothing transmitted yet.
+
+Next: the owner-present session on board C in the W-009 plan: identify it and save its Meshtastic flash, the radio-off image, then the radio check image with a first transmit at −9 dBm to board A and the RSSI checks.
 
 ## MeshTrail Console pre-device work
 
