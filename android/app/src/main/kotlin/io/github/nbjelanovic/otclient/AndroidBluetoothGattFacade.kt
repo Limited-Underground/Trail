@@ -880,6 +880,15 @@ class AndroidBluetoothGattFacade(
                 }
             }
 
+            override fun onReadRemoteRssi(callbackGatt: BluetoothGatt, rssi: Int, status: Int) {
+                postToMain {
+                    // A failed or stale signal read never fails the link; it is simply not shown.
+                    if (!owns(callbackGatt) || status != BluetoothGatt.GATT_SUCCESS ||
+                        !operationAllowed(AndroidBlePlatformOperation.READ_REMOTE_RSSI)) return@postToMain
+                    observer(BleGattEvent.RemoteSignalRead(rssi))
+                }
+            }
+
             override fun onCharacteristicRead(
                 callbackGatt: BluetoothGatt,
                 characteristic: BluetoothGattCharacteristic,
@@ -1262,6 +1271,13 @@ class AndroidBluetoothGattFacade(
 
         override fun writeImmediateCommandWithResponse(value: ByteArray): Boolean =
             immediateCommandAvailable && writeCommandWithResponse(value, allowQueue = false)
+
+        // I-242: a link-layer signal read (HCI), not an ATT request. It is started only while no
+        // ATT operation is outstanding, so it never takes a write's turn.
+        @SuppressLint("MissingPermission")
+        override fun readRemoteSignal(): Boolean =
+            beginGattOperation(AndroidBlePlatformOperation.READ_REMOTE_RSSI,
+                { operations.stage == AndroidGattStage.READY }) { it.readRemoteRssi() }
 
         private fun writeCommandWithResponse(value: ByteArray, allowQueue: Boolean): Boolean {
             if (value.isEmpty() || value.size > COMPANION_FRAGMENT_HEADER_BYTES + COMPANION_MAX_FRAGMENT_PAYLOAD_BYTES) {

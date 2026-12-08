@@ -118,4 +118,6 @@ interface ConnectedDeviceSessionPort {
     fun cancelFactoryResetConfirmation() = Unit
     fun confirmFactoryReset(): Boolean = false
     fun retryFactoryResetVerification(): Boolean = false
+    /** I-242: only while an app screen observes; the owner turns it off when the last one leaves. */
+    fun setDiagnosticsActive(active: Boolean) = Unit
 }

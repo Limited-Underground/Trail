@@ -421,6 +421,10 @@ class TrailConnectedDeviceService : Service() {
             assertMainThread()
             return attached?.synchronizeDisplayTime() == true
         }
+        override fun setDiagnosticsActive(active: Boolean) {
+            assertMainThread()
+            attached?.setDiagnosticsActive(active)
+        }
         override fun requestFactoryResetConfirmation(): Boolean {
             assertMainThread()
             return attached?.requestFactoryResetConfirmation() == true

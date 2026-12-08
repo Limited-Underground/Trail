@@ -65,6 +65,8 @@ interface TrailUiController {
     fun cancelFactoryResetConfirmation() = Unit
     fun confirmFactoryReset(): Boolean = false
     fun retryFactoryResetVerification(): Boolean = false
+    /** I-242: the test-build Diagnostics screen is open; read the board and link signal more often. */
+    fun setDiagnosticsActive(active: Boolean) = Unit
 }
 
 interface TrailLifecycleController : AutoCloseable {

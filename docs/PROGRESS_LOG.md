@@ -4,6 +4,28 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-08
 
+### OT-0397 App Diagnostics screen for bench signal readings (test builds)
+
+Part of #399 (Portfolio I-242, step 1). Owner request during the board C bench: show signal strength
+on a phone next to a board instead of reading serial logs over a long USB cable. App only; no board
+or phone was touched.
+
+- Found: the app read the board's F11 device parameters only every 30 s (after a status snapshot on
+  profile 5, or on each status refresh with packet profile 6), while an app screen observes, and
+  only logged them. The board collects them every second. `readRemoteRssi` was not used.
+- Settings → Diagnostics, in the Debug and V1-Test builds only (`BuildConfig.DEBUG`; Release has no
+  entry). Shows, live: the phone's Bluetooth signal for the link (dBm, age), the board's last
+  received LoRa packet (RSSI, SNR, frequency, age), the eight radio counters and clear-channel
+  waits, battery, power source, GPS, memory, stack headroom, storage, firmware version, last
+  restart, uptime and connection state. Missing values say "Not available".
+- While the screen is shown, board readings are asked for every 3 s and the phone's link signal is
+  read every 2 s; leaving the screen, the app going to the background or the last screen detaching
+  from the service returns to the normal 30 s pace. The reads use the existing status lane, which
+  already waits for texts, configuration and packet work; the signal read is a link-layer read
+  started only while no Bluetooth write is outstanding.
+- Board-to-board readings per sender (step 2) need firmware and protocol changes; not started.
+- Tests: Tests: 11 new (formatting and rows, polling start/stop at 3 s and back to 30 s, the lane waits for a configuration read, link signal reads start and stop with the screen and with the app leaving the foreground, the session owner turns it off when the last screen leaves, the Activity re-sends it after re-attaching to the service, Settings opens the screen). Android protocol 160, Debug 1,074, Release 897, V1-Test 954 tests, 0 failures; Debug and Release lint no findings; V1-Test compiles; Debug APK built.
+
 ### OT-0396 Heltec V4.3 radio check: SPI frames of at most 64 bytes (found on board C)
 
 Part of #385. The first board C session (coordinator session, owner present) stopped at bench step

@@ -81,6 +81,10 @@ private val QUICK_STATUS_AUTHORITY_DOMAIN = byteArrayOf('Q'.code.toByte(), 'Y'.c
 private val TEXT_AUTHORITY_DOMAIN = byteArrayOf('Y'.code.toByte(), '0'.code.toByte())
 internal const val STATUS_REFRESH_INTERVAL_MILLIS = 30_000L
 internal const val PAIRING_STATUS_REFRESH_INTERVAL_MILLIS = 5_000L
+/** I-242: board readings while the Diagnostics screen is open (the board collects them every second). */
+internal const val DIAGNOSTICS_REFRESH_INTERVAL_MILLIS = 3_000L
+/** I-242: the phone's own link signal reading while the Diagnostics screen is open. */
+internal const val DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS = 2_000L
 internal const val PAIRING_RESULT_FEATURE_UUID = "8d53dc1d-1db7-4cd3-868b-8a527460aa84"
 internal const val FACTORY_RESET_RESTART_TIMEOUT_MILLIS = 20_000L
 internal const val AUTHORIZATION_RESULT_TIMEOUT_MILLIS = 30_000L
@@ -213,6 +217,8 @@ sealed interface BleGattEvent {
     data class ProtectedProtocolInfoRead(val value: ByteArray) : BleGattEvent
     data object StreamIndicationsSubscribed : BleGattEvent
     data class StreamIndication(val value: ByteArray) : BleGattEvent
+    /** I-242: the phone's received signal strength for this link, in dBm, as Android reports it. */
+    data class RemoteSignalRead(val rssiDbm: Int) : BleGattEvent
     data class Failed(val failure: BleGattFailure) : BleGattEvent
     data object Disconnected : BleGattEvent
 }
@@ -242,6 +248,11 @@ interface BleGattLease : BleLease {
     /** A position must enter the current ATT write, never wait in a command queue. */
     val immediateCommandAvailable: Boolean get() = false
     fun writeImmediateCommandWithResponse(value: ByteArray): Boolean = false
+    /**
+     * I-242: asks Android for this link's signal strength. The answer arrives as
+     * [BleGattEvent.RemoteSignalRead]; a refused or failed read is simply not reported.
+     */
+    fun readRemoteSignal(): Boolean = false
 }
 
 /**
@@ -391,7 +402,12 @@ data class BlePacketDeliveryObservation(
 data class BleDeviceParameterReading(
     val snapshot: CompanionDeviceParameters,
     val requestedAtMillis: Long,
+    /** I-242: when the last page arrived, on the same clock; ages on the Diagnostics screen count from here. */
+    val receivedAtMillis: Long = requestedAtMillis,
 )
+
+/** I-242: the phone-side Bluetooth signal of the current link, read only while Diagnostics is open. */
+data class BlePhoneSignalReading(val rssiDbm: Int, val readAtMillis: Long)
 
 data class BleActiveSession(
     val companion: BleDiscoveredCompanion,
@@ -404,6 +420,7 @@ data class BleActiveSession(
     val statusReadAtMillis: Long? = null,
     val boardPairing: BoardPairingState? = null,
     val deviceParameters: BleDeviceParameterReading? = null,
+    val phoneSignal: BlePhoneSignalReading? = null,
 )
 
 enum class FactoryResetLocalCleanupResult {
@@ -682,6 +699,9 @@ class BleCompanionRuntime(
     private var pendingSnapshotExchangeId = 0L
     private var statusRefreshForeground = false
     private var statusRefreshTimer: BleReconnectLease? = null
+    // I-242: a test-build Diagnostics screen is open. Faster reads, only while an app screen observes.
+    private var diagnosticsActive = false
+    private var phoneSignalTimer: BleReconnectLease? = null
     // Saved-board automatic retry (see savedBoardAutoRetry). The flags never grant authority: each
     // retry runs the same bonded D0 scan and protected claim as opening the app.
     private var savedBoardSeen = false
@@ -1184,12 +1204,68 @@ class BleCompanionRuntime(
             scheduleStatusRefresh(0)
             // Back on screen: a waiting saved-board retry tries at once with a fresh backoff.
             retrySavedBoardSoon()
+            schedulePhoneSignal()
         } else {
             statusRefreshTimer?.close()
             statusRefreshTimer = null
             // No saved-board retry scans while no app screen observes this runtime.
             closeSavedBoardRetryTimer()
+            closePhoneSignalTimer()
         }
+    }
+
+    /**
+     * I-242: the test-build Diagnostics screen is open (true) or closed (false). While open and an
+     * app screen observes, board readings are asked for every [DIAGNOSTICS_REFRESH_INTERVAL_MILLIS]
+     * instead of every [STATUS_REFRESH_INTERVAL_MILLIS], through the same status lane that already
+     * waits for texts and configuration, and the phone's link signal is read every
+     * [DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS]. Closing it returns to the normal pace.
+     */
+    @Synchronized
+    fun setDiagnosticsActive(active: Boolean) {
+        requireOwnerThread()
+        if (closed || active == diagnosticsActive) return
+        diagnosticsActive = active
+        if (active) {
+            // A refresh in flight schedules the next one at the faster pace when it finishes.
+            if (pendingStatusRefresh == null && canRefreshStatus()) scheduleStatusRefresh(0)
+            schedulePhoneSignal()
+        } else {
+            closePhoneSignalTimer()
+            val ready = state as? BleRuntimeState.Ready
+            if (!deliveringObserver && ready?.session?.phoneSignal != null) {
+                publish(BleRuntimeState.Ready(ready.session.copy(phoneSignal = null)))
+            }
+        }
+    }
+
+    private fun schedulePhoneSignal() {
+        if (closed || !diagnosticsActive || !statusRefreshForeground || phoneSignalTimer != null) return
+        val callbackGeneration = generation
+        phoneSignalTimer = scheduler.schedule(DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS) {
+            requireOwnerThread()
+            phoneSignalTimer = null
+            if (closed || !diagnosticsActive || !statusRefreshForeground) return@schedule
+            // Only the current Ready link; a refused read is retried at the next tick.
+            if (accepts(callbackGeneration) && state is BleRuntimeState.Ready) {
+                runCatching { gattLease?.readRemoteSignal() }
+            }
+            schedulePhoneSignal()
+        }
+    }
+
+    private fun closePhoneSignalTimer() {
+        phoneSignalTimer?.close()
+        phoneSignalTimer = null
+    }
+
+    private fun acceptPhoneSignal(rssiDbm: Int) {
+        val ready = state as? BleRuntimeState.Ready ?: return
+        // Android reports -127..20 dBm; anything else is not a reading.
+        if (!diagnosticsActive || rssiDbm !in -127..20) return
+        val now = confirmationClockMillis()
+        if (now < 0) return
+        publish(BleRuntimeState.Ready(ready.session.copy(phoneSignal = BlePhoneSignalReading(rssiDbm, now))))
     }
 
     private fun savedBoardRetryAllowed(next: BleRuntimeState): Boolean {
@@ -1322,11 +1398,15 @@ class BleCompanionRuntime(
 
     private fun statusRefreshInterval(): Long {
         val pairing = (state as? BleRuntimeState.Ready)?.session?.boardPairing
-        return if ((pairing is BoardPairingState.Ready && confirmationClockMillis() < pairing.deadlineMillis) ||
+        val normal = if ((pairing is BoardPairingState.Ready && confirmationClockMillis() < pairing.deadlineMillis) ||
             (pairing is BoardPairingState.Result && pairing.result.state == CompanionPairingState.PAIRED_LOCAL))
             PAIRING_STATUS_REFRESH_INTERVAL_MILLIS
             else STATUS_REFRESH_INTERVAL_MILLIS
+        return if (diagnosticsActive) minOf(normal, DIAGNOSTICS_REFRESH_INTERVAL_MILLIS) else normal
     }
+
+    private fun parameterRefreshInterval(): Long =
+        if (diagnosticsActive) DIAGNOSTICS_REFRESH_INTERVAL_MILLIS else STATUS_REFRESH_INTERVAL_MILLIS
 
     private fun requestStatusRefresh() {
         val packetParameters = canPollPacketParameters()
@@ -1418,7 +1498,7 @@ class BleCompanionRuntime(
         val previous = ready.session.deviceParameters?.snapshot
         if (record != null && (previous == null || record.sequence > previous.sequence)) {
             publish(BleRuntimeState.Ready(ready.session.copy(
-                deviceParameters = BleDeviceParameterReading(record, pending.startedAtMillis),
+                deviceParameters = BleDeviceParameterReading(record, pending.startedAtMillis, now),
             )))
             runCatching { deviceParameterObserver(record) }
         }
@@ -1892,6 +1972,8 @@ class BleCompanionRuntime(
         releaseBluetoothPowerWatcher()
         savedBoardRetryEligible = false
         closeSavedBoardRetryTimer()
+        closePhoneSignalTimer()
+        diagnosticsActive = false
         selected = null
         factoryResetVerificationTarget = null
         invalidateAndRelease()
@@ -2125,6 +2207,11 @@ class BleCompanionRuntime(
     ) {
         requireOwnerThread()
         if (!accepts(callbackGeneration) || gattLease == null) return
+        if (event is BleGattEvent.RemoteSignalRead) {
+            // I-242: a measurement only. It never fails, advances or interrupts the link.
+            if (!deliveringObserver && !deliveringAuthorizationObserver) acceptPhoneSignal(event.rssiDbm)
+            return
+        }
         if (deliveringAuthorizationObserver) {
             failAndRelease(BleRuntimeFailure.PROTOCOL_VIOLATION)
             return
@@ -2155,6 +2242,7 @@ class BleCompanionRuntime(
             is BleGattEvent.ProtectedProtocolInfoRead -> onProtectedProtocolInfo(companion, purpose, event.value)
             BleGattEvent.StreamIndicationsSubscribed -> onStreamSubscribed(companion)
             is BleGattEvent.StreamIndication -> onStreamValue(companion, event.value)
+            is BleGattEvent.RemoteSignalRead -> Unit
             is BleGattEvent.Failed -> {
                 val claimOwnsFailure = authorizationClaimOwnsFailure()
                 handleConnectionFailure(
@@ -3364,7 +3452,8 @@ class BleCompanionRuntime(
             configurationInfo?.minorVersion == CompanionPublicProfileCodec.PROFILE &&
             gattLease?.pairingResultSupported == true
         if (statusRefreshTimer == null) {
-            scheduleStatusRefresh(if (pairingResultEnabled || canPollPacketParameters()) 0 else STATUS_REFRESH_INTERVAL_MILLIS)
+            scheduleStatusRefresh(if (pairingResultEnabled || canPollPacketParameters() || diagnosticsActive) 0
+                else STATUS_REFRESH_INTERVAL_MILLIS)
         }
     }
 
@@ -3412,7 +3501,7 @@ class BleCompanionRuntime(
         if (pendingStatusRefresh !== pending) return
         val lastAttempt = lastParameterRequestAtMillis
         if (canRefreshStatus() && gattLease?.deviceParametersSupported == true &&
-            (lastAttempt == null || now - lastAttempt >= STATUS_REFRESH_INTERVAL_MILLIS)
+            (lastAttempt == null || now - lastAttempt >= parameterRefreshInterval())
         ) {
             lastParameterRequestAtMillis = now
             requestParameterPage(ParameterRead(), now, now)
