@@ -1243,3 +1243,177 @@ files in place of the `c` builds. Receive of long group frames from board A
 is then part of c4.
 
 ### Later findings
+
+## W-011: Board C bench session: backup, radio-off image, first V4.3 transmit and receive at −9 dBm
+
+- date: 2026-12-08
+- stage: 2 (backup), 5 (first boot), 6 (first radio check)
+- author: Claude (coordinator session ran the bench; written up by the V4.3 radio-on session)
+- hardware: board C (Heltec V4.3, assembled, battery fitted, MAC as recorded in the private Portfolio device record, COM16); board A (Heltec V4.2, COM10) as the receiver and beacon source
+- go-ahead: recorded by the owner with New-GoAhead.ps1 at 2026-12-08 08:56 for session 21ef3f93, owner-words "Board C, the assembled V4.3: erase it, write the radio-off files, then the radio check files, and run the first radio check with board A receiving: transmit from -9 dBm up to the -3 dBm cap only, plus the RSSI checks."
+- commits: none (this entry's own commit)
+- issue: #385
+- refs: I-004, I-243, I-244, R-04, R-05, R-07, R-09, R-15, R-17, R-18, R-19, R-20, R-22, R-23
+- decision: D-266, D-268
+
+### Goal
+
+Run the W-009 bench plan (Next) on board C with the owner present: save
+board C's Meshtastic flash, run the radio-off image, then the radio check
+image with a first transmit at SX1262 −9 dBm to board A, the 1 dB steps up
+to the −3 dBm cap, and the receive checks U-2, U-3, U-4.
+
+### Done
+
+Only board C was on USB for every write, and its MAC was read before each
+one. Steps a, b, c1 to c7, d1 and d4 were run; c8, d2 and d3 were not.
+
+1. **a. Identify and save (read-only).** Download mode, then `read-mac`,
+   `chip-id`, `flash-id`, `get-security-info`. The case was not opened, so
+   the PCB print, the U8 front-end marking, U10 (U-4) and the antenna label
+   (U-11) were not read. Full 16 MiB reads failed (Results); the flash was
+   read in 4 KiB pieces with `read-chunks.py` (a failing piece re-read in
+   1 KiB parts), twice, and the two copies were identical; `verify-flash`
+   of copy a on the chip passed.
+2. **b. Radio-off image.** `erase-flash` (6.5 s), then the radio-off files of
+   W-009 written with hashes checked and `Hash of data verified` for all
+   four. The board did not run the image after esptool's reset or a USB
+   replug: a battery is fitted, so the replug did not power it off, and the
+   chip stayed in the download mode entered with PRG + RST (strap register
+   0x1: GPIO0 low at the last reset). RST alone started it. Five minutes of
+   heartbeats, then RST. After a RST at 09:08:34 USB failed to enumerate for
+   about 6 minutes on two PC ports and in download mode while the firmware
+   kept running (I-244); it cleared after the owner changed the cable or
+   port.
+3. **c1 to c4, first try.** The radio check `c` build (`507c459b`) written
+   and verified. `rx` faulted at 09:18:40 on a 163-byte frame from board A
+   (`spi_master: check_trans_valid(1117): txdata transfer > host maximum`,
+   `RADIO FAULT error=spi-failure`); nothing transmitted. Fixed in W-010.
+4. **c1 to c7 again.** The `e` build from the W-010 merge `6f868752` (app
+   `7066d2cc…aeee`) written and verified, then RST. Boot checks, `rx`,
+   `status`, then `tx 1` at −9 with board A about 2 m away. Board A was
+   then moved about 3 to 4 m away, with a monitor, an air purifier and power
+   cables between the boards, and board C sent `tx 5` twice at −9 (10:31
+   and 10:45, board A moved again between them).
+5. **c8 not run.** Board A's RSSI of board C stayed at −30 to −32 dBm at both
+   positions while board C's RSSI of board A fell from about −74 to about
+   −85 dBm between them. A radio path is the same in both directions, so
+   board A's reading is not following the real level and cannot guard the
+   1 dB steps (I-243). Board C stayed at −9.
+6. **d1 (U-2)** at the final position, board A's frames: 20 in bypass
+   (`lna off`), 20 with the LNA (`lna on`), 20 in bypass again; script
+   `run-d1.py`, results in `d1-results.txt`.
+7. **d4.** `off`, `status`. Board C is left on the radio check `e` image with
+   the radio off.
+
+### Commands
+
+    python -m esptool --chip esp32s3 --port COM16 --before no-reset --after no-reset read-mac   (also chip-id, flash-id, get-security-info)
+    python D:\LimitedUnderground\Build\trl-v43-boardC\read-chunks.py COM16 D:\LimitedUnderground\Backup\TRL-FW\2026-12-08_heltec-v4.3-boardC-meshtastic\heltec-v4.3-boardC-meshtastic-a.bin   (and -b.bin)
+    python -m esptool --chip esp32s3 --port COM16 --before no-reset --after no-reset verify-flash 0x0 D:\LimitedUnderground\Backup\TRL-FW\2026-12-08_heltec-v4.3-boardC-meshtastic\heltec-v4.3-boardC-meshtastic-a.bin
+    python -m esptool --chip esp32s3 --port COM16 --before no-reset --after no-reset erase-flash
+    python -m esptool --chip esp32s3 --port COM16 --before no-reset --after hard-reset write-flash 0x0 <files>\bootloader\bootloader.bin 0x8000 <files>\partition_table\partition-table.bin 0x9000 <files>\ota_data_initial.bin 0x10000 <files>\<app>.bin
+    console (D:\LimitedUnderground\Build\trl-v43-boardC\console.py, port kept open): rx, status, tx 1, tx 5, lna off, lna on, off
+
+`<files>`: the W-009 `heltec_v43_radio_off-c` and `heltec_v43_radio_check-c`
+folders, then the W-010 `heltec_v43_radio_check-e` folder, all under
+`D:\LimitedUnderground\Build\trl-v43-radio-on\out\`.
+
+### Results
+
+Board C identity (step a):
+
+| Item | Value |
+|---|---|
+| MAC | read and recorded in the private Portfolio device record; the same in every boot line and before every write |
+| Chip | ESP32-S3 (QFN56) v0.2, embedded PSRAM 2 MB (AP_3v3), USB-Serial/JTAG |
+| Flash | 16 MB, manufacturer 0x68, device 0x4018 |
+| Security | secure boot and flash encryption off, key blocks empty |
+| Backup | `D:\LimitedUnderground\Backup\TRL-FW\2026-12-08_heltec-v4.3-boardC-meshtastic\heltec-v4.3-boardC-meshtastic-a.bin`, 16,777,216 B, SHA-256 `d4a08c2a1cb9dd344c70b4f4647d452c04b25e324a38eb1201c38cdafb6c9d75`; second read identical; `verify-flash`: "Verification successful (digest matched)" |
+| Full-read failure | whole 16 MiB, 4 MiB parts and 64 KiB pieces failed ("No more data to read from the serial port"); in 4 KiB pieces only 0x0A7000 and 0x136000 fail ("Packet content transfer stopped"), every time; 1 KiB reads of them work; 134 s per copy |
+
+Boot checks:
+
+| Image | Line | Seen |
+|---|---|---|
+| radio-off (`c`) | hold | `PA_CTX(GPIO5)=low PA_CSD(GPIO2)=low VFEM_Ctrl(GPIO7)=low LoRa_RST(GPIO12)=low` |
+| radio-off | self-check | `shared_code=PASS radio_held=PASS chip=PASS flash=16777216 (PASS) psram=2097152 (PASS)`, `display on` |
+| radio-off | 5 minutes | 31 heartbeats `radio_hold=held`, `stack_free_min` 13,912 B, heap 2,449,908 B steady |
+| radio check (`e`) | start | `Heltec V4.3 radio check image. Radio held off until a command.`, `unit mac` line equal to the MAC read in step a, with its beacon tag |
+| radio check | probe | `board probe csd_vfem_off_pull_up=0 csd_vfem_on_pull_down=1 -> heltec-v4.3` |
+| radio check | self-check, profile | `chip=PASS flash=16777216 (PASS) psram=2097152 (PASS) -> PASS`; `bench_us915_v2 frequency_hz=925100000 bandwidth_hz=500000 sf=7 cr=4/5 sync=0x12 first_tx_dbm=-9 cap_dbm=-3`; `spi ready`; `radio allowed on command (rx); held off now` |
+| radio check | `rx` | `rx on fe=bypass ctx=1 chip_status=0xa2`; board A's 163-byte frames received at −61 dBm in bypass at about 2 m (SNR about 13 dB) |
+
+Transmit at SX1262 −9 dBm (board C to board A):
+
+| Time | Position | Board C | Board A RSSI of C | Board C RSSI of A (bypass) |
+|---|---|---|---|---|
+| 10:18:47 | about 2 m | `tx 1`: seq 1, `tx done` after 27.2 ms | −14 dBm (SNR 12.5 dB) | −60 to −61 dBm |
+| 10:31:23 | about 3–4 m, obstacles | `tx 5`: seq 2–6, each `tx done` after 27.3–27.5 ms | −30 to −32 dBm (SNR 12 dB) | −73 to −75 dBm |
+| 10:45:41 | moved again | `tx 5`: seq 7–11, each `tx done` after 27.3–27.5 ms | −31 to −32 dBm (SNR 12.5–13.5 dB) | −85 to −86 dBm |
+
+11 of 11 transmits completed and all 11 were heard by board A; 0 timeouts,
+0 faults.
+
+d1, board A's frames at the final position (`d1-results.txt`; raw
+packet-status bytes logged beside each reading):
+
+| Set | n | RSSI mean | min | max | SNR mean |
+|---|---|---|---|---|---|
+| bypass 1 | 20 | −83.3 dBm | −86 | −80 | 1.4 dB |
+| LNA | 20 | −56.6 dBm | −59 | −54 | 0.4 dB |
+| bypass 2 | 20 | −84.0 dBm | −86 | −83 | −0.1 dB |
+
+- **U-2:** RSSI(LNA) − RSSI(bypass) = 26.6 dB; bypass drift −0.7 dB.
+- **U-3:** open. The 1 dB steps were not run (I-243).
+- **U-4:** not inspected (case shut). **U-11:** antenna label not read.
+- d4 `status`: `radio=off error=none ctx=0 … highest_done_dbm=-9 tx=11/11
+  tx_timeouts=0 rx=249 rx_errors=0 chip_status=0x22 device_errors=0x0000`;
+  `radio off; hold faults=0x0`. Main-task `stack_free_min` 14,056 B
+  through the whole radio session.
+
+Logs: `D:\LimitedUnderground\Build\trl-v43-boardC\` (`boardC-radio-off.log`,
+`boardC-radio-check.log`, `boardC-radio-check2.log`, `boardA.log`,
+`d1-results.txt`, `flash-b.log`, `flash-c.log`, `flash-c2.log`).
+
+### Dead ends
+
+- Full and 4 MiB / 64 KiB flash reads, as in the W-009 plan's L-12 fallback:
+  they failed at the same two 4 KiB pieces every time. Reading in 4 KiB pieces
+  with a 1 KiB fallback worked.
+- Restarting board C by USB replug or esptool's reset after a write: the
+  battery keeps it powered and the chip stays in download mode; only RST
+  starts the image.
+- Using board A's RSSI as the meter for the power steps: it did not follow
+  distance (I-243).
+
+### Decisions
+
+- decision: D-266
+- decision: D-268
+
+### Back-references
+
+- journal-entry: W-009 (the bench plan and the `c` builds run here)
+- journal-entry: W-010 (the SPI fix found at this session's step c4; its `e` build is on board C now)
+- lesson: L-12 (strengthened), L-22, L-29, L-30
+- risk: R-05, R-17, R-19, R-22, R-23
+
+### Next
+
+1. An independent measure of board C's output before any power step: board
+   B (COM3) as the receiver with an RSSI-versus-distance check first (W-009
+   d2), or an instrument (power meter or SDR). Check board A's transmit and
+   RSSI against board B at the same time (I-243).
+2. Then c8 (U-3): 20 beacons at each setting from −9 up to the −3 cap, with
+   the W-009 stop rules.
+3. U-4 and U-11 when the case is opened; Vfem and idle current when a meter
+   is at hand (R-02, R-03).
+4. Watch for a repeat of the USB enumeration failure (I-244). A new go-ahead
+   is needed for the next session (this one expired 20:56).
+5. The plan for that session starts this device's `TESTS.md`: the fixed
+   smoke test T-01 to T-06 and steps for the output measurement and c8, so
+   the PINMAP rows board C exercised move to Verified on hardware with real
+   run records (`W-nnn, T-nn`).
+
+### Later findings
