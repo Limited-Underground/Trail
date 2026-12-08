@@ -17,8 +17,10 @@ V4.2 column: Heltec's `WiFi_LoRa_32_V4.2.pdf`, SHA-256
 and the V4.2 firmware (`heltec_v4_bench/main/heltec_v4_lora.hpp`). Recorded
 here from W-002.
 
-**Nothing is Verified on hardware.** No MeshTrail image has run on a V4.3
-unit, and board C's PCB print and fitted parts are not yet confirmed (stage 1,
+**Nothing is Verified on hardware yet.** Both MeshTrail images ran on board
+C on 2026-12-08 (W-011), and the rows it exercised say so in Notes, but a row
+moves to Verified only with a run record from a `TESTS.md` step, and board
+C's PCB print and fitted parts are still not read (case shut; stage 1,
 I-085). The R2 drawing is the only population covered (D-142); an R8 board
 (octal PSRAM) has other pins (GPIO40 Vext, GPIO42 GNSS enable) and is out of
 scope.
@@ -62,26 +64,26 @@ Vfem), CTX=0 (R40) and CPS=0 (SX1262 idle): receive with the LNA on.
 
 | Net | ESP32-S3 GPIO | Function | Status | Date | Evidence | Notes |
 |---|---|---|---|---|---|---|
-| PA_CTX | 5 | KCT8103L CTX: 0 = receive LNA (CPS any); 1 with CPS=0 = receive bypass; one of the three highs transmit needs (mode table above) | From schematic | 2026-12-04 | Schematic V4.3; Heltec LNA Guide; W-002, W-003, W-004 | **New on V4.3.** Pull-down R40 10 kΩ. Hold step 1, driven low from the bootloader. Radio check image (W-009): 1 for bypass receive (default) and for 2 ms before every transmit; 0 (LNA receive) only after the SX1262 has confirmed standby. |
-| PA_CSD | 2 | KCT8103L CSD, high = front end enabled | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Same GPIO as V4.2, **pull-up to Vfem (R33)** instead of V4.2's pull-down. Hold step 2, driven low. W-009: driven 1 at least 1 ms after Vfem; read as an input by the board identification probe (0 with Vfem off and the pad pull-up, 1 with Vfem on and the pad pull-down). |
-| VFEM_Ctrl | 7 | Enable of U3 TLV75733P, the front-end supply Vfem | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Same as V4.2. Pull-up R41 5.1 MΩ to 3V3: rail on when not driven. Hold step 3, driven low. To measure: Vfem with the image running and in ROM download mode (M- row at stage 1). W-009: on only after the SX1262 is configured (DIO2 as the RF switch), and off last when the front end is switched off. |
+| PA_CTX | 5 | KCT8103L CTX: 0 = receive LNA (CPS any); 1 with CPS=0 = receive bypass; one of the three highs transmit needs (mode table above) | From schematic | 2026-12-04 | Schematic V4.3; Heltec LNA Guide; W-002, W-003, W-004 | **New on V4.3.** Pull-down R40 10 kΩ. Hold step 1, driven low from the bootloader. Radio check image (W-009): 1 for bypass receive (default) and for 2 ms before every transmit; 0 (LNA receive) only after the SX1262 has confirmed standby. Seen working on board C (W-011, 2026-12-08): CTX=0 (`lna on`) read board A 26.6 dB above CTX=1 (`lna off`); 11 transmits completed. |
+| PA_CSD | 2 | KCT8103L CSD, high = front end enabled | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Same GPIO as V4.2, **pull-up to Vfem (R33)** instead of V4.2's pull-down. Hold step 2, driven low. W-009: driven 1 at least 1 ms after Vfem; read as an input by the board identification probe (0 with Vfem off and the pad pull-up, 1 with Vfem on and the pad pull-down). Seen working on board C (W-011, 2026-12-08): the probe read 0 (Vfem off, pad pull-up) and 1 (Vfem on, pad pull-down): the pull-up to Vfem is fitted. |
+| VFEM_Ctrl | 7 | Enable of U3 TLV75733P, the front-end supply Vfem | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Same as V4.2. Pull-up R41 5.1 MΩ to 3V3: rail on when not driven. Hold step 3, driven low. To measure: Vfem with the image running and in ROM download mode (M- row at stage 1). W-009: on only after the SX1262 is configured (DIO2 as the RF switch), and off last when the front end is switched off. Seen working on board C (W-011, 2026-12-08): CSD read 1 only with GPIO7 high (Vfem on); receive and transmit worked. |
 | PA_CPS | none (SX1262 DIO2) | KCT8103L CPS | From schematic | 2026-12-04 | Schematic V4.3; W-002 | **Moved from GPIO46 (V4.2).** Inactive while the SX1262 is held in reset. W-009: `SetDio2AsRfSwitchCtrl(1)` before the front end gets power; high only while the SX1262 transmits. |
 | GPIO46 | 46 | Header JP5 pin only | From schematic | 2026-12-04 | Schematic V4.3; W-002 | **Was PA_CPS on V4.2.** Boot strap pin; never driven by the V4.3 image. |
-| LoRa_RST | 12 | SX1262 reset, active low | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Pull-up R42 10 kΩ. Hold step 4, driven low. |
-| LoRa_NSS | 8 | SX1262 SPI chip select | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Pull-up R39 10 kΩ. Not driven by the radio-off image. W-009: SPI2 hardware chip select, mode 0, 2 MHz. |
-| LoRa_SCK | 9 | SX1262 SPI clock | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Not driven by the radio-off image; SPI2 clock in W-009. |
-| LoRa_MOSI | 10 | SX1262 SPI data in | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Not driven by the radio-off image; SPI2 MOSI in W-009. |
-| LoRa_MISO | 11 | SX1262 SPI data out | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Input; SPI2 MISO in W-009. |
-| LoRa_BUSY | 13 | SX1262 busy | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Input. W-009 waits for it low before every command (20 ms limit). |
-| DIO1 | 14 | SX1262 interrupt | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Input. W-009 polls it for TxDone, RxDone and timeout. |
+| LoRa_RST | 12 | SX1262 reset, active low | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Pull-up R42 10 kΩ. Hold step 4, driven low. Seen working on board C (W-011, 2026-12-08): the SX1262 answered after each reset, `device_errors=0x0000`. |
+| LoRa_NSS | 8 | SX1262 SPI chip select | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Pull-up R39 10 kΩ. Not driven by the radio-off image. W-009: SPI2 hardware chip select, mode 0, 2 MHz. Seen working on board C (W-011, 2026-12-08): SX1262 commands and buffer reads answered. |
+| LoRa_SCK | 9 | SX1262 SPI clock | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Not driven by the radio-off image; SPI2 clock in W-009. Seen working on board C (W-011, 2026-12-08): SX1262 commands answered. |
+| LoRa_MOSI | 10 | SX1262 SPI data in | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Not driven by the radio-off image; SPI2 MOSI in W-009. Seen working on board C (W-011, 2026-12-08): SX1262 commands answered. |
+| LoRa_MISO | 11 | SX1262 SPI data out | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Input; SPI2 MISO in W-009. Seen working on board C (W-011, 2026-12-08): status and 163-byte frames read back. |
+| LoRa_BUSY | 13 | SX1262 busy | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Input. W-009 waits for it low before every command (20 ms limit). Seen working on board C (W-011, 2026-12-08): every command waited for BUSY low; no busy timeout. |
+| DIO1 | 14 | SX1262 interrupt | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Input. W-009 polls it for TxDone, RxDone and timeout. Seen working on board C (W-011, 2026-12-08): TxDone for 11 of 11 transmits, RxDone for 249 frames. |
 | TCXO supply | none (SX1262 DIO3) | 32 MHz TCXO X1 powered from DIO3 through L13 | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Off while the SX1262 is in reset. W-009 sets 1.8 V with a 5 ms start-up (Heltec's value) and refuses to start if device errors remain after calibration; still to confirm on the board (gap U-6). |
-| OLED_SDA | 17 | OLED I2C data | From schematic | 2026-12-04 | Schematic V4.3; W-002 | |
-| OLED_SCL | 18 | OLED I2C clock | From schematic | 2026-12-04 | Schematic V4.3; W-002 | |
-| OLED_RST | 21 | OLED reset, active low | From schematic | 2026-12-04 | Schematic V4.3; W-002 | |
+| OLED_SDA | 17 | OLED I2C data | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Seen working on board C (W-011, 2026-12-08): `display on`, screen shows uptime. |
+| OLED_SCL | 18 | OLED I2C clock | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Seen working on board C (W-011, 2026-12-08): `display on`, screen shows uptime. |
+| OLED_RST | 21 | OLED reset, active low | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Seen working on board C (W-011, 2026-12-08): `display on`, screen shows uptime. |
 | Vext_Ctrl | 36 | Gate of P-FET Q2 (via R10 1 kΩ, R8 100 kΩ pull-up): low = Vext on | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Vext feeds the OLED. Same polarity as Trail's V4.2 code (low = on). Heltec's library once switched V4 Vext to active-high; the stage-1 display check settles it for this unit. |
 | A_DN | 19 | USB D− (native USB) | From schematic | 2026-12-04 | Schematic V4.3; W-002 | |
 | A_DP | 20 | USB D+ (native USB) | From schematic | 2026-12-04 | Schematic V4.3; W-002 | |
-| USER_Key | 0 | PRG/USER button to GND, pull-up R12 10 kΩ; boot strap (held low = ROM download) | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Not used by the radio-off image. |
+| USER_Key | 0 | PRG/USER button to GND, pull-up R12 10 kΩ; boot strap (held low = ROM download) | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Not used by the radio-off image. Seen working on board C (W-011, 2026-12-08): PRG + RST entered download mode; strap register 0x1 (GPIO0 low at the last reset). |
 | CHIP_PU | EN | RST button S1 to GND, pull-up R15 10 kΩ, C5 2.2 µF | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Not a GPIO. |
 | ADC_IN | 1 | Battery divider output (R27 390 kΩ / R28 100 kΩ) | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Not used yet. |
 | ADC_Ctrl | 37 | Battery divider switch (Q6 then Q5), high = connected | From schematic | 2026-12-04 | Schematic V4.3; W-002 | Not used yet. |

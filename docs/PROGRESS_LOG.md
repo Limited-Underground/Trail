@@ -24,7 +24,24 @@ or phone was touched.
   already waits for texts, configuration and packet work; the signal read is a link-layer read
   started only while no Bluetooth write is outstanding.
 - Board-to-board readings per sender (step 2) need firmware and protocol changes; not started.
-- Tests: Tests: 11 new (formatting and rows, polling start/stop at 3 s and back to 30 s, the lane waits for a configuration read, link signal reads start and stop with the screen and with the app leaving the foreground, the session owner turns it off when the last screen leaves, the Activity re-sends it after re-attaching to the service, Settings opens the screen). Android protocol 160, Debug 1,074, Release 897, V1-Test 954 tests, 0 failures; Debug and Release lint no findings; V1-Test compiles; Debug APK built.
+- Tests: 11 new (formatting and rows, polling start/stop at 3 s and back to 30 s, the lane waits for a configuration read, link signal reads start and stop with the screen and with the app leaving the foreground, the session owner turns it off when the last screen leaves, the Activity re-sends it after re-attaching to the service, Settings opens the screen). Android protocol 160, Debug 1,074, Release 897, V1-Test 954 tests, 0 failures; Debug and Release lint no findings; V1-Test compiles; Debug APK built.
+### OT-0396 Heltec V4.3 board C bench session: first transmit and receive at −9 dBm
+
+Part of #385. Owner present, go-ahead recorded by the owner at 08:56 (D-255). Recorded in Firmwright
+W-011; this entry adds no code.
+
+- Board C (battery fitted; MAC in the private Portfolio device record): Meshtastic flash saved twice in 4 KiB pieces
+  (full reads failed at two fixed pieces), identical, `verify-flash` passed. Radio-off image run
+  clean for 5 minutes. Radio check image from `6f868752` (after the W-010 SPI fix): probe identified
+  the V4.3, 11 of 11 transmits at SX1262 −9 dBm completed and were heard by board A, 249 frames
+  received with no error, LNA minus bypass 26.6 dB (U-2). Board C is left on that image, radio off.
+- Not done: the 1 dB power steps (c8, U-3). Board A's RSSI of board C stayed at −30 to −32 dBm at
+  two positions while the path changed by about 10 dB, so it cannot guard the steps (I-243). U-4 and
+  U-11 not read (case shut).
+- Lessons: L-12 strengthened (read native-USB flash in 4 KiB pieces with a 1 KiB fallback, then
+  `verify-flash`), new L-29 (a battery board is not restarted by a USB replug) and L-30 (check RSSI
+  against distance before using it as a meter). Pre-mortem R-22 and R-23 added, statuses updated;
+  PINMAP notes record what board C exercised.
 
 ### OT-0396 Heltec V4.3 radio check: SPI frames of at most 64 bytes (found on board C)
 
