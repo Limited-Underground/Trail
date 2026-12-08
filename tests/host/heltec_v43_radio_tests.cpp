@@ -77,14 +77,23 @@ public:
     std::map<std::uint16_t, std::uint8_t> registers{{0x0736, 0x0D}, {0x0889, 0x04}, {0x08D8, 0xC8}};
     std::uint16_t irq{0};
     std::vector<std::uint8_t> rx_payload;
+    std::uint8_t rx_start{0};  // where the chip put the received frame
+    std::uint8_t buffer[256]{};  // the SX1262 data buffer; offsets wrap at 256
+    std::uint8_t packet_length{0};  // from the last SetPacketParams
+    std::vector<std::vector<std::uint8_t>> tx_frames;  // buffer contents at each SetTx
     std::uint8_t packet_status[3]{};
     std::uint64_t now{0};
+
+    // The ESP32-S3 SPI master without DMA: at most 64 bytes per transaction
+    // (SOC_SPI_MAXIMUM_BUFFER_SIZE). A longer one fails without an NSS frame.
+    static constexpr std::size_t kSpiHostLimit = 64;
 
     bool dio2() const { return dio2_switch && mode == ChipMode::tx; }
 
     void inject_rx(const std::vector<std::uint8_t>& payload, std::uint16_t extra_irq = 0)
     {
         rx_payload = payload;
+        for (std::size_t i = 0; i < payload.size(); ++i) buffer[(rx_start + i) & 0xFF] = payload[i];
         irq |= static_cast<std::uint16_t>(hv43::sx::kIrqRxDone | extra_irq);
         packet_status[0] = 0x50;  // -40 dBm
         packet_status[1] = 0x28;  // +10 dB
@@ -180,9 +189,15 @@ public:
     bool transfer(const std::uint8_t* out, std::uint8_t* in, std::size_t bytes) override
     {
         advance();
+        if (bytes == 0 || bytes > kSpiHostLimit) {
+            violation("SPI transaction over the 64-byte host limit");
+            return false;
+        }
         if (busy_stuck || now < busy_until_) violation("SPI command while BUSY is high");
         if (mode == ChipMode::reset) violation("SPI command while the SX1262 is in reset");
         now += 20;
+        // BUSY rises briefly after every command, so each frame must wait.
+        if (busy_until_ < now + 2) busy_until_ = now + 2;
         std::vector<std::uint8_t> copy(out, out + bytes);
         events.push_back({Event::Kind::spi, 0, 0, copy, now});
         std::memset(in, 0, bytes);
@@ -225,9 +240,13 @@ public:
             for (std::size_t i = 3; i < bytes; ++i) registers[static_cast<std::uint16_t>(address + i - 3)] = out[i];
         } else if (op == sx::kGetRxBufferStatus) {
             in[2] = static_cast<std::uint8_t>(rx_payload.size());
-            in[3] = 0;
+            in[3] = rx_start;
         } else if (op == sx::kReadBuffer) {
-            for (std::size_t i = 0; i + 3 < bytes && i < rx_payload.size(); ++i) in[3 + i] = rx_payload[i];
+            for (std::size_t i = 0; i + 3 < bytes; ++i) in[3 + i] = buffer[(out[1] + i) & 0xFF];
+        } else if (op == sx::kWriteBuffer) {
+            for (std::size_t i = 0; i + 2 < bytes; ++i) buffer[(out[1] + i) & 0xFF] = out[2 + i];
+        } else if (op == sx::kSetPacketParams) {
+            packet_length = out[4];
         } else if (op == sx::kGetPacketStatus) {
             in[2] = packet_status[0];
             in[3] = packet_status[1];
@@ -269,6 +288,7 @@ private:
         if (!dio2_switch) violation("SetTx without DIO2 as the RF switch");
         if ((registers[0x0889] & 0x04) != 0) violation("SetTx at 500 kHz with 0x0889 bit 2 set (15.1)");
         tx_powers.push_back(power_setting);
+        tx_frames.emplace_back(buffer, buffer + packet_length);  // TX base address 0
         mode = ChipMode::tx;
         tx_ends_at_ = now + 10'000;
     }
@@ -696,6 +716,69 @@ void test_receive()
     check(no_violations(chip), "rules kept");
 }
 
+std::vector<std::uint8_t> pattern(std::size_t bytes, std::uint8_t seed)
+{
+    std::vector<std::uint8_t> out(bytes);
+    for (std::size_t i = 0; i < bytes; ++i) out[i] = static_cast<std::uint8_t>(seed + i * 7U);
+    return out;
+}
+
+std::size_t largest_spi_frame(const FakeChip& chip)
+{
+    std::size_t largest = 0;
+    for (const auto& e : chip.events) {
+        if (e.kind == Event::Kind::spi && e.bytes.size() > largest) largest = e.bytes.size();
+    }
+    return largest;
+}
+
+// W-010: on board C a 163-byte frame from board A failed in one 166-byte
+// ReadBuffer transaction ("txdata transfer > host maximum"). Every SPI frame
+// must fit the 64-byte non-DMA host limit, and long frames must arrive intact.
+void test_long_frames()
+{
+    FakeChip chip;
+    hv43::Hv43Radio r{chip};
+    check(r.start(hv43::BoardIdentity::heltec_v43, bench_profile(), false), "start");
+
+    const auto group = pattern(163, 0x31);
+    std::size_t reads_before = chip.count_spi(hv43::sx::kReadBuffer);
+    chip.inject_rx(group);
+    check(r.service().kind == hv43::ServiceEvent::Kind::rx_frame, "163-byte frame received (board C, W-010)");
+    check(r.rx_frame().bytes == 163 && std::memcmp(r.rx_data(), group.data(), group.size()) == 0,
+          "163 bytes intact");
+    check(chip.count_spi(hv43::sx::kReadBuffer) - reads_before == 3, "163 bytes read in 3 frames (61 + 61 + 41)");
+    check(r.state() == hv43::RadioState::receiving, "still receiving after a long frame");
+
+    // The longest frame, placed so that it wraps the 256-byte buffer.
+    const auto full = pattern(255, 0x5A);
+    chip.rx_start = 0xC0;
+    reads_before = chip.count_spi(hv43::sx::kReadBuffer);
+    chip.inject_rx(full);
+    check(r.service().kind == hv43::ServiceEvent::Kind::rx_frame, "255-byte frame received");
+    check(r.rx_frame().bytes == 255 && std::memcmp(r.rx_data(), full.data(), full.size()) == 0,
+          "255 bytes intact across the buffer wrap");
+    check(chip.count_spi(hv43::sx::kReadBuffer) - reads_before == 5, "255 bytes read in 5 frames");
+    const Event* last_read = chip.last_spi(hv43::sx::kReadBuffer);
+    check(last_read != nullptr && last_read->bytes[1] == static_cast<std::uint8_t>(0xC0 + 244) &&
+              last_read->bytes.size() == 3 + 11,
+          "the last ReadBuffer frame starts at the wrapped offset");
+
+    hv43::TxPowerGovernor g{hv43::power_cap(hv43::BoardIdentity::heltec_v43, bench_profile())};
+    for (const std::size_t bytes : {std::size_t{63}, std::size_t{200}, std::size_t{255}}) {
+        const auto payload = pattern(bytes, static_cast<std::uint8_t>(bytes));
+        const std::size_t writes_before = chip.count_spi(hv43::sx::kWriteBuffer);
+        check(r.transmit(payload.data(), payload.size(), g), "long transmit accepted");
+        check(r.state() == hv43::RadioState::transmitting, "long transmit started");
+        check(!chip.tx_frames.empty() && chip.tx_frames.back() == payload, "the chip sends the whole payload intact");
+        check(chip.count_spi(hv43::sx::kWriteBuffer) - writes_before == (bytes + 61) / 62,
+              "WriteBuffer in frames of at most 62 data bytes");
+        check(service_until_event(r, chip).kind == hv43::ServiceEvent::Kind::tx_done, "TxDone after a long frame");
+    }
+    check(largest_spi_frame(chip) == FakeChip::kSpiHostLimit, "the longest SPI frame is exactly 64 bytes");
+    check(no_violations(chip), "no SPI frame over 64 bytes, BUSY waited before every frame");
+}
+
 void test_transmit_failures()
 {
     {
@@ -801,6 +884,7 @@ int main()
     test_driver_keeps_first_transmit_and_steps();
     test_lna_receive_and_transmit();
     test_receive();
+    test_long_frames();
     test_transmit_failures();
     test_stop();
     test_helpers();

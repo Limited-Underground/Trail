@@ -146,6 +146,16 @@ def test_board_layer() -> None:
           "pin writes go through the radio-off register port, which refuses any other pin")
     check("gpio_set_level" not in esp, "the ESP port never drives a pin through the GPIO driver")
     check("SPI_DMA_DISABLED" in esp, "SPI without DMA (short polling transfers)")
+    # W-010: without DMA one SPI transaction is at most 64 bytes.
+    check(re.search(r"inline constexpr std::size_t kMaxTransferBytes = 64;", radio) is not None,
+          "SPI frames are at most 64 bytes")
+    check("bytes > kMaxTransferBytes" in radio, "the driver refuses a longer frame before the port")
+    check("kMaxTransferBytes - 2" in radio and "kMaxTransferBytes - 3" in radio,
+          "WriteBuffer and ReadBuffer are split to fit")
+    check("bytes > kMaxTransferBytes" in esp and "max_transfer_sz = static_cast<int>(kMaxTransferBytes)" in esp,
+          "the ESP port refuses a frame over 64 bytes and sizes the bus to match")
+    check("kMaxTransferBytes <= SOC_SPI_MAXIMUM_BUFFER_SIZE" in esp, "the limit is checked against the SoC at build time")
+    check("kMtu + 3" not in radio and "kMtu + 3" not in esp, "no SPI buffer sized for a whole packet")
 
 
 def main() -> int:

@@ -15,11 +15,15 @@
 #include "driver/spi_master.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
+#include "soc/soc_caps.h"
 
 #include "heltec_v43_radio_hold_esp.h"
 #include "hv43_radio.hpp"
 
 namespace opentrail::target::heltec_v43 {
+
+static_assert(kMaxTransferBytes <= SOC_SPI_MAXIMUM_BUFFER_SIZE,
+              "an SPI frame must fit the non-DMA SPI host buffer");
 
 class EspProbePort final : public ProbePort {
 public:
@@ -62,7 +66,10 @@ public:
         bus.sclk_io_num = HV43_GPIO_LORA_SCK;
         bus.quadwp_io_num = -1;
         bus.quadhd_io_num = -1;
-        bus.max_transfer_sz = static_cast<int>(sizeof(in_));
+        // DMA stays off: without it the host moves at most
+        // SOC_SPI_MAXIMUM_BUFFER_SIZE (64) bytes per transaction whatever
+        // max_transfer_sz says, and the driver splits buffer access to fit.
+        bus.max_transfer_sz = static_cast<int>(kMaxTransferBytes);
         if (spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_DISABLED) != ESP_OK) return false;
         spi_device_interface_config_t device{};
         device.mode = 0;
@@ -87,7 +94,9 @@ public:
 
     bool transfer(const std::uint8_t* out, std::uint8_t* in, std::size_t bytes) override
     {
-        if (device_ == nullptr || bytes == 0 || bytes > sizeof(out_)) return false;
+        // Refused here, before the SPI driver: a frame over 64 bytes would
+        // only fail inside spi_master with a log line (W-010).
+        if (device_ == nullptr || bytes == 0 || bytes > kMaxTransferBytes) return false;
         std::memcpy(out_, out, bytes);
         spi_transaction_t transaction{};
         transaction.length = bytes * 8U;
@@ -103,8 +112,8 @@ public:
 
 private:
     spi_device_handle_t device_{nullptr};
-    std::uint8_t out_[Hv43Radio::kMtu + 3]{};
-    std::uint8_t in_[Hv43Radio::kMtu + 3]{};
+    std::uint8_t out_[kMaxTransferBytes]{};
+    std::uint8_t in_[kMaxTransferBytes]{};
 };
 
 }  // namespace opentrail::target::heltec_v43

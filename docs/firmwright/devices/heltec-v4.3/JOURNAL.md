@@ -1118,3 +1118,128 @@ the c8 and d1 RSSI tables (mean, min, max, raw status bytes), MAC, probe
 values, U-2/U-3/U-4/U-11 answers, Vfem and current as M- rows.
 
 ### Later findings
+
+- 2026-12-08 causes: W-010 (board C, step c4: a 163-byte frame faulted the radio, one SPI transaction over the 64-byte non-DMA limit; the c builds must not be written again)
+
+## W-010: SPI frames over 64 bytes fault the radio check (found on board C at c4)
+
+- date: 2026-12-08
+- stage: 3 (build), 4 (host tests)
+- author: Claude (V4.3 radio-on session, asked by the coordinator session)
+- hardware: none in this entry (the fault was seen by the coordinator session on board C, owner present)
+- go-ahead: none needed (no hardware, D-233)
+- commits: none (this entry's own commit)
+- issue: #385
+- refs: I-085
+- decision: D-266
+
+### Goal
+
+Fix the fault seen on board C at bench step c4 (W-009, Next): receiving a
+long frame stopped the radio. Every SPI transaction of the radio check
+target must fit the ESP32-S3 host limit, and long frames must still be
+received and sent intact.
+
+### Done
+
+1. What happened on board C (coordinator session, owner present,
+   2026-12-08 09:18), image from main `507c459b`, the W-009 `c` builds (app
+   SHA-256 `03d48db5f25a924f5d333a3b35e4eab7f5209fe992d3afb273c48bd4d04f35e0`):
+   the probe gave `heltec-v4.3`, cap −3, `spi ready`; `rx` printed
+   `rx on fe=bypass ctx=1 chip_status=0xa2`. About 7 s later board A sent a
+   163-byte group message (its image sends group traffic and holds back
+   Link Test beacons while a group message is pending). Board C logged:
+
+       E (204870) spi_master: check_trans_valid(1117): txdata transfer > host maximum
+       RADIO FAULT error=spi-failure chip_status=0xd4 device_errors=0x0000; front end off, SX1262 in reset
+
+   Nothing was transmitted (tx=0). The fault path did what it was built
+   for: CSD, reset, CTX, Vfem off.
+2. Cause: `board/hv43_radio_esp.hpp` starts SPI2 with `SPI_DMA_DISABLED`.
+   Without DMA the ESP-IDF SPI master takes at most
+   `SOC_SPI_MAXIMUM_BUFFER_SIZE` = 64 bytes per transaction on the
+   ESP32-S3 (`components/soc/esp32s3/include/soc/soc_caps.h`, ESP-IDF
+   6.0.2); `max_transfer_sz` does not raise it, and `check_trans_valid`
+   in `spi_master.c` refuses anything longer. `read_buffer()` sent
+   `bytes + 3` bytes in one frame and `write_buffer()` `bytes + 2`, so any
+   received frame over 61 bytes or sent frame over 62 failed. The W-009
+   fake SX1262 had no transaction limit, so the host tests passed.
+3. Fix in `board/hv43_radio.hpp`:
+   - `kMaxTransferBytes = 64`: the longest SPI frame the driver ever asks
+     for. `transfer()` refuses a longer one before it reaches the port,
+     with the new error `spi-too-long`.
+   - `write_buffer()` writes in frames of at most 62 data bytes (opcode,
+     offset, data) at offsets 0, 62, 124, …; `read_buffer()` reads in
+     frames of at most 61 data bytes (opcode, offset, NOP status, data) from
+     the frame's start offset upwards, wrapping at 256 as the chip's buffer
+     does. Each frame goes through `transfer()`, which waits for BUSY low
+     first.
+   - The scratch buffers are 64 bytes, so a longer frame cannot be built.
+4. `board/hv43_radio_esp.hpp`: DMA stays off (short polling frames, no
+   DMA-capable buffers or descriptors needed, and the split costs at most
+   five frames for a 255-byte packet). `max_transfer_sz` is 64,
+   `transfer()` refuses more than 64 bytes before calling the SPI driver,
+   the port's buffers are 64 bytes, and
+   `static_assert(kMaxTransferBytes <= SOC_SPI_MAXIMUM_BUFFER_SIZE)` stops
+   the build if the SoC limit is ever lower.
+5. Host tests (`tests/host/heltec_v43_radio_tests.cpp`):
+   - the fake SX1262 refuses any transaction over 64 bytes (as the ESP
+     host does), keeps a 256-byte data buffer with wrapping offsets, raises
+     BUSY briefly after every command, and records the bytes the chip
+     would send at each SetTx;
+   - new `test_long_frames`: receive of 163 bytes (3 ReadBuffer frames)
+     and of 255 bytes placed at offset 0xC0 so it wraps (5 frames, last
+     one at offset 0xB4), transmit of 63, 200 and 255 bytes; every payload
+     arrives intact, the longest frame is exactly 64 bytes, no rule broken.
+   - `tests/host/heltec_v43_radio_check_target_tests.py` checks the limit,
+     the split, the port refusal, the bus size and the build-time check.
+6. Audit of every SPI transaction in the V4.3 targets: the radio-off target
+   and the bootloader hook use no SPI; the radio check app reaches the
+   SX1262 only through `Hv43Radio`; every other command is a fixed array or
+   initializer list of at most 9 bytes (SetDioIrqParams). The OLED is on
+   I2C, a separate bus. No other transaction can exceed 64 bytes, and
+   `transfer()` now refuses one if a later change tried.
+
+### Commands
+
+    g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -O2 -I firmware/components/radio/include tests/host/heltec_v43_radio_tests.cpp
+    .\tools\Test-Host.ps1
+    python -B tests/host/heltec_v43_radio_check_target_tests.py
+    pwsh -File D:\LimitedUnderground\Build\trl-v43-radio-on\Build-V43Target.ps1 -Target heltec_v43_radio_check -Label <label>
+
+### Results
+
+- The new test on the W-009 driver (header from `507c459b`, new test file):
+  25 failures, all in `test_long_frames`, with the violation
+  `SPI transaction over the 64-byte host limit`. On the fixed driver: PASS.
+- Mutations of the fixed driver, each caught: read offset not advanced
+  (3 failures), read frames of 62 data bytes (25), write offset always 0
+  (3), write data not advanced (3), read destination not advanced (2), no
+  BUSY wait before a frame (15).
+- Builds: see the PR and the merge-commit builds `e` and `f` reported to
+  the coordinator session.
+
+### Dead ends
+
+- Turning DMA on instead: it would raise the limit but needs DMA-capable
+  buffers and changes the SPI path that board C has already run; the split
+  keeps the known path and makes the limit explicit.
+
+### Decisions
+
+- decision: D-266
+
+### Back-references
+
+- caused-by: W-009 (the driver and fake chip this fixes; bench step c4)
+- lesson: L-20 (strengthened)
+
+### Next
+
+Rebuild `heltec_v43_radio_check` from the merge commit (labels `e` and `f`,
+two identical builds) and give the coordinator session the four file paths
+and SHA-256 values; the board C session goes on from step c1 with those
+files in place of the `c` builds. Receive of long group frames from board A
+is then part of c4.
+
+### Later findings
