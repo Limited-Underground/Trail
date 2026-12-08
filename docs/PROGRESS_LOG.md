@@ -25,6 +25,7 @@ or phone was touched.
   started only while no Bluetooth write is outstanding.
 - Board-to-board readings per sender (step 2) need firmware and protocol changes; not started.
 - Tests: 11 new (formatting and rows, polling start/stop at 3 s and back to 30 s, the lane waits for a configuration read, link signal reads start and stop with the screen and with the app leaving the foreground, the session owner turns it off when the last screen leaves, the Activity re-sends it after re-attaching to the service, Settings opens the screen). Android protocol 160, Debug 1,074, Release 897, V1-Test 954 tests, 0 failures; Debug and Release lint no findings; V1-Test compiles; Debug APK built.
+
 ### OT-0396 Heltec V4.3 board C bench session: first transmit and receive at −9 dBm
 
 Part of #385. Owner present, go-ahead recorded by the owner at 08:56 (D-255). Recorded in Firmwright
