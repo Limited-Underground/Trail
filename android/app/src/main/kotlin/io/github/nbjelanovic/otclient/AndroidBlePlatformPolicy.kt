@@ -87,6 +87,8 @@ internal enum class AndroidBlePlatformOperation {
     READ_FEATURE_DESCRIPTOR,
     ENABLE_STREAM_INDICATIONS,
     WRITE_COMMAND,
+    /** I-242: link-layer signal read for the test-build Diagnostics screen; no ATT request. */
+    READ_REMOTE_RSSI,
     DISCONNECT,
 }
 
@@ -108,6 +110,7 @@ internal object AndroidBleOperationPermissionPolicy {
         AndroidBlePlatformOperation.READ_FEATURE_DESCRIPTOR,
         AndroidBlePlatformOperation.ENABLE_STREAM_INDICATIONS,
         AndroidBlePlatformOperation.WRITE_COMMAND,
+        AndroidBlePlatformOperation.READ_REMOTE_RSSI,
         AndroidBlePlatformOperation.DISCONNECT,
         -> connectPermissionGranted
     }

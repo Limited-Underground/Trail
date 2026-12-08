@@ -118,6 +118,11 @@ class ConnectedDeviceSessionOwner(
     override fun retryFactoryResetVerification(): Boolean =
         !closed && controller.retryFactoryResetVerification()
 
+    override fun setDiagnosticsActive(active: Boolean) {
+        // Fast reads only while a screen observes; a screen that left cannot keep them on.
+        if (!closed && (!active || observers.isNotEmpty())) controller.setDiagnosticsActive(active)
+    }
+
     override fun close() {
         if (closed) return
         closed = true
@@ -153,6 +158,7 @@ class ConnectedDeviceSessionOwner(
     private fun removeObserver(token: Long) {
         if (observers.remove(token) != null && observers.isEmpty()) {
             controller.setStatusRefreshForeground(false)
+            controller.setDiagnosticsActive(false)
         }
     }
 

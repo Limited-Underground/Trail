@@ -183,6 +183,10 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
     // D-221 Q-11: one Settings page (this device and this app). It stays open when the phone rotates.
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = settingsOpen) { settingsOpen = false }
+    // I-242: Diagnostics opens from Settings in debug and V1-Test builds; Back returns to Settings.
+    var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = diagnosticsOpen) { diagnosticsOpen = false }
+    LaunchedEffect(settingsOpen) { if (!settingsOpen) diagnosticsOpen = false }
     val context = LocalContext.current
     val activity = LocalActivity.current
     val pairingCodes = rememberBoardPairingCodeRetention()
@@ -289,6 +293,13 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
             V1CenteredContent { FactoryResetConfirmationScreen(readySession, controller) }
             return@Surface
         }
+        if (settingsOpen && diagnosticsOpen && V1_DIAGNOSTICS_AVAILABLE) {
+            V1CenteredContent {
+                V1DiagnosticsScreen(state, onActiveChange = controller::setDiagnosticsActive,
+                    onBack = { diagnosticsOpen = false })
+            }
+            return@Surface
+        }
         if (settingsOpen) {
             V1CenteredContent {
                 SettingsScreen(
@@ -296,6 +307,7 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
                     controller = controller,
                     appSettings = appSettings,
                     onBack = { settingsOpen = false },
+                    onOpenDiagnostics = if (V1_DIAGNOSTICS_AVAILABLE) { { diagnosticsOpen = true } } else null,
                 )
             }
             return@Surface
@@ -916,6 +928,7 @@ private fun SettingsScreen(
     controller: TrailUiController,
     appSettings: @Composable () -> Unit,
     onBack: () -> Unit,
+    onOpenDiagnostics: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -950,6 +963,14 @@ private fun SettingsScreen(
         Text("This app", style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.semantics { heading() })
         appSettings()
+        if (onOpenDiagnostics != null) {
+            V1SettingsCard("Diagnostics") {
+                Text("Live signal strength and device readings, for testing.")
+                OutlinedButton(onClick = onOpenDiagnostics, modifier = Modifier.fillMaxWidth()) {
+                    Text("Open diagnostics")
+                }
+            }
+        }
     }
 }
 

@@ -32,6 +32,8 @@ class TrailActivityController(
     private var serviceLaunchSubmitted = false
     private var binding: ConnectedDeviceServiceBinding? = null
     private var port: ConnectedDeviceSessionPort? = null
+    // I-242: the Diagnostics screen is open. Sent again to each newly admitted service observation.
+    private var diagnosticsRequested = false
     private var portObservation: ConnectedDeviceStateObservation? = null
     private var serviceStartupDeadline: BleReconnectLease? = null
     private var portGeneration = 0L
@@ -400,6 +402,15 @@ class TrailActivityController(
     override fun readDeviceName(): Boolean { requireOwnerThread(); return canMutate() && mode==TrailConnectionMode.BLUETOOTH_DEVICE && port?.readDeviceName()==true }
     override fun writeDeviceName(name: String): Boolean { requireOwnerThread(); return canMutate() && mode==TrailConnectionMode.BLUETOOTH_DEVICE && port?.writeDeviceName(name)==true }
     override fun synchronizeDisplayTime(): Boolean { requireOwnerThread(); return canMutate() && mode==TrailConnectionMode.BLUETOOTH_DEVICE && port?.synchronizeDisplayTime()==true }
+    override fun setDiagnosticsActive(active: Boolean) {
+        requireOwnerThread()
+        diagnosticsRequested = active && !closed
+        val current = port ?: return
+        // Turning it off is always safe; turning it on only reaches a Bluetooth device owner.
+        if (!diagnosticsRequested || mode == TrailConnectionMode.BLUETOOTH_DEVICE) {
+            runCatching { current.setDiagnosticsActive(diagnosticsRequested) }
+        }
+    }
     override fun selectBluetoothDevice(endpointToken: String) = bluetoothOnly { it.authorize(endpointToken) }
     override fun disconnectBluetoothDevice() = bluetoothOnly {
         returningOwnerSuppressed = true
@@ -661,6 +672,7 @@ class TrailActivityController(
                 portObservation = observation
                 admitted = true
                 mode = TrailConnectionMode.BLUETOOTH_DEVICE
+                if (diagnosticsRequested) runCatching { nextPort.setDiagnosticsActive(true) }
                 serviceState = if (ownerGeneration == 0L) ConnectedDeviceServiceUiState.STARTING
                     else ConnectedDeviceServiceUiState.RUNNING
                 serviceFailure = null

@@ -233,6 +233,33 @@ class ConnectedDeviceServiceTest {
         assertEquals(1, first.observationCloseCount)
     }
 
+    // I-242: the open Diagnostics screen is sent again to the service after the screen comes back.
+    @Test
+    fun diagnosticsRequestFollowsTheScreenAcrossServiceReattachment() {
+        val fixture = fixture()
+        fixture.controller.onLifecycleStart()
+        fixture.controller.chooseBluetoothDeviceMode()
+        fixture.controller.startBluetoothService()
+        val first = FakePort(11)
+        fixture.connector.emit(0, ConnectedDeviceServiceConnection.Connected(first))
+        fixture.controller.setDiagnosticsActive(true)
+        assertEquals(listOf(true), first.diagnostics)
+
+        fixture.controller.onLifecycleStop()
+        fixture.controller.onLifecycleStart()
+        val second = FakePort(12)
+        fixture.connector.emit(1, ConnectedDeviceServiceConnection.Connected(second))
+        assertEquals(listOf(true), second.diagnostics)
+
+        fixture.controller.setDiagnosticsActive(false)
+        assertEquals(listOf(true, false), second.diagnostics)
+        fixture.controller.onLifecycleStop()
+        fixture.controller.onLifecycleStart()
+        val third = FakePort(13)
+        fixture.connector.emit(2, ConnectedDeviceServiceConnection.Connected(third))
+        assertEquals(emptyList(), third.diagnostics)
+    }
+
     @Test
     fun activityCloseUnbindsOnlyWhileExplicitModeExitStopsService() {
         val closed = fixture()
@@ -786,6 +813,8 @@ class ConnectedDeviceServiceTest {
         var observationCloseCount = 0
         var authorizeCount = 0
         var cancelFactoryResetConfirmationCount = 0
+        val diagnostics = mutableListOf<Boolean>()
+        override fun setDiagnosticsActive(active: Boolean) { diagnostics += active }
         private var observer: ((TrailAppUiState.BluetoothDevice) -> Unit)? = null
 
         override fun observe(

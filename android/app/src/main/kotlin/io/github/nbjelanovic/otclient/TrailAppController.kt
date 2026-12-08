@@ -586,6 +586,11 @@ class TrailAppController(
         bluetoothRuntime.setStatusRefreshForeground(foreground)
     }
 
+    override fun setDiagnosticsActive(active: Boolean) {
+        requireOwnerThread()
+        bluetoothRuntime.setDiagnosticsActive(active)
+    }
+
     override fun onLifecycleStart() {
         requireOwnerThread()
         if (closed) return

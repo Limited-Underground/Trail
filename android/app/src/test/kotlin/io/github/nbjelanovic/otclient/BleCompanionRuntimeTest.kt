@@ -1760,11 +1760,150 @@ class BleCompanionRuntimeTest {
         f.runtime.close()
     }
 
-    private fun parameterRecord(): ByteArray =
+    // I-242: the Diagnostics screen asks for board readings every few seconds only while it is open.
+    @Test fun diagnosticsReadsBoardEveryFewSecondsOnlyWhileOpen() {
+        val f = ConfigurationFixture(profile = 5, parameterSupport = true)
+        f.name(); f.clock()
+        f.runtime.setStatusRefreshForeground(true)
+        f.scheduler.advanceBy(0)
+        f.statusReply(f.readySession().snapshot)
+        f.respond(0x8b, parameterPage(parameterRecord(1), 0))
+        f.respond(0x8b, parameterPage(parameterRecord(1), 1))
+        assertEquals(1L, f.readySession().deviceParameters?.snapshot?.sequence)
+        val idle = f.gatt.commands.size
+        f.scheduler.advanceBy(DIAGNOSTICS_REFRESH_INTERVAL_MILLIS)
+        assertEquals(idle, f.gatt.commands.size)
+
+        f.runtime.setDiagnosticsActive(true)
+        f.scheduler.advanceBy(0)
+        assertEquals(idle + 1, f.gatt.commands.size)
+        assertEquals(1, f.last().kind)
+        f.now += DIAGNOSTICS_REFRESH_INTERVAL_MILLIS
+        f.statusReply(f.readySession().snapshot)
+        assertEquals(0x09, f.last().kind)
+        f.respond(0x8b, parameterPage(parameterRecord(2), 0))
+        f.respond(0x8b, parameterPage(parameterRecord(2), 1))
+        assertEquals(2L, f.readySession().deviceParameters?.snapshot?.sequence)
+        assertEquals(f.now, f.readySession().deviceParameters?.receivedAtMillis)
+        val fast = f.gatt.commands.size
+        f.scheduler.advanceBy(DIAGNOSTICS_REFRESH_INTERVAL_MILLIS - 1)
+        assertEquals(fast, f.gatt.commands.size)
+        f.scheduler.advanceBy(1)
+        assertEquals(fast + 1, f.gatt.commands.size)
+        f.now += DIAGNOSTICS_REFRESH_INTERVAL_MILLIS
+        f.statusReply(f.readySession().snapshot)
+        f.respond(0x8b, parameterPage(parameterRecord(3), 0))
+        f.respond(0x8b, parameterPage(parameterRecord(3), 1))
+        assertEquals(3L, f.readySession().deviceParameters?.snapshot?.sequence)
+
+        // Closing the screen: the refresh already planned runs once, then the normal 30 s pace.
+        f.runtime.setDiagnosticsActive(false)
+        f.scheduler.advanceBy(DIAGNOSTICS_REFRESH_INTERVAL_MILLIS)
+        val closed = f.gatt.commands.size
+        f.now += DIAGNOSTICS_REFRESH_INTERVAL_MILLIS
+        f.statusReply(f.readySession().snapshot)
+        assertEquals(closed, f.gatt.commands.size)
+        f.scheduler.advanceBy(STATUS_REFRESH_INTERVAL_MILLIS - 1)
+        assertEquals(closed, f.gatt.commands.size)
+        f.scheduler.advanceBy(1)
+        assertEquals(closed + 1, f.gatt.commands.size)
+        f.runtime.close()
+    }
+
+    @Test fun diagnosticsWaitsForAScreenAndForTheTextLane() {
+        val f = ConfigurationFixture(profile = 5, parameterSupport = true)
+        f.name(); f.clock()
+        val count = f.gatt.commands.size
+        // Open, but no app screen observes: no polling and no link signal reads.
+        f.runtime.setDiagnosticsActive(true)
+        f.scheduler.advanceBy(3 * DIAGNOSTICS_REFRESH_INTERVAL_MILLIS)
+        assertEquals(count, f.gatt.commands.size)
+        assertEquals(0, f.gatt.remoteSignalReads)
+        f.runtime.setStatusRefreshForeground(true)
+        f.scheduler.advanceBy(0)
+        assertEquals(count + 1, f.gatt.commands.size)
+        // The status request holds the lane; a configuration read waits rather than racing it.
+        assertFalse(f.runtime.readRadioRegion())
+        f.statusReply(f.readySession().snapshot)
+        f.respond(0x8b, parameterPage(parameterRecord(1), 0))
+        f.respond(0x8b, parameterPage(parameterRecord(1), 1))
+        assertTrue(f.runtime.readRadioRegion())
+        // While the region read is outstanding the diagnostics refresh waits, then goes.
+        val withRegion = f.gatt.commands.size
+        f.scheduler.advanceBy(DIAGNOSTICS_REFRESH_INTERVAL_MILLIS)
+        assertEquals(withRegion, f.gatt.commands.size)
+        f.runtime.setStatusRefreshForeground(false)
+        val reads = f.gatt.remoteSignalReads
+        f.scheduler.advanceBy(3 * DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
+        assertEquals(reads, f.gatt.remoteSignalReads)
+        f.runtime.close()
+    }
+
+    @Test fun diagnosticsReadsThePhoneLinkSignalWhileOpenAndForgetsItOnClose() {
+        val f = ConfigurationFixture(profile = 5)
+        f.name(); f.clock()
+        f.runtime.setStatusRefreshForeground(true)
+        f.gatt.emit(BleGattEvent.RemoteSignalRead(-60))
+        assertNull(f.readySession().phoneSignal)
+        f.scheduler.advanceBy(DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
+        assertEquals(0, f.gatt.remoteSignalReads)
+
+        f.runtime.setDiagnosticsActive(true)
+        f.scheduler.advanceBy(DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS - 1)
+        assertEquals(0, f.gatt.remoteSignalReads)
+        f.scheduler.advanceBy(1)
+        assertEquals(1, f.gatt.remoteSignalReads)
+        f.now += 50
+        f.gatt.emit(BleGattEvent.RemoteSignalRead(-71))
+        assertEquals(BlePhoneSignalReading(-71, f.now), f.readySession().phoneSignal)
+        f.gatt.emit(BleGattEvent.RemoteSignalRead(-200))
+        assertEquals(-71, f.readySession().phoneSignal?.rssiDbm)
+        // A refused read is tried again at the next tick and never fails the link.
+        f.gatt.remoteSignalResult = false
+        f.scheduler.advanceBy(DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
+        assertEquals(2, f.gatt.remoteSignalReads)
+        f.gatt.remoteSignalResult = true
+        f.scheduler.advanceBy(DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
+        assertEquals(3, f.gatt.remoteSignalReads)
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+
+        f.runtime.setDiagnosticsActive(false)
+        assertNull(f.readySession().phoneSignal)
+        f.scheduler.advanceBy(5 * DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
+        assertEquals(3, f.gatt.remoteSignalReads)
+        f.gatt.emit(BleGattEvent.RemoteSignalRead(-65))
+        assertNull(f.readySession().phoneSignal)
+        f.runtime.close()
+        f.scheduler.advanceBy(5 * DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
+        assertEquals(3, f.gatt.remoteSignalReads)
+    }
+
+    @Test fun sessionOwnerKeepsDiagnosticsOnOnlyWhileAScreenObserves() {
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true)
+        f.name(); f.clock()
+        val owner = checkNotNull(f.owner)
+        owner.setDiagnosticsActive(true)
+        f.scheduler.advanceBy(3 * DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
+        assertEquals(0, f.gatt.remoteSignalReads)
+
+        val observation = checkNotNull(owner.observe {})
+        owner.setDiagnosticsActive(true)
+        f.scheduler.advanceBy(DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
+        assertEquals(1, f.gatt.remoteSignalReads)
+        // The last screen leaving turns it off; coming back does not turn it on by itself.
+        observation.close()
+        val resumed = checkNotNull(owner.observe {})
+        f.scheduler.advanceBy(3 * DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
+        assertEquals(1, f.gatt.remoteSignalReads)
+        resumed.close()
+        owner.close()
+    }
+
+    private fun parameterRecord(sequence: Int = 1): ByteArray =
         java.nio.ByteBuffer.allocate(212).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
             put(byteArrayOf(0x4f, 0x54, 0x44, 0x50, 1, 0))
             putShort(6, 212)
-            putInt(8, 1)
+            putInt(8, sequence)
             putInt(24, 1)
             putShort(36, 3700)
             put(38, 42)
@@ -4536,6 +4675,8 @@ class BleCompanionRuntimeTest {
         val requestedMtus = mutableListOf<Int>()
         var protocolInfoReads = 0
         var streamSubscriptions = 0
+        var remoteSignalReads = 0
+        var remoteSignalResult = true
         val commands = mutableListOf<ByteArray>()
         var writeResult = true
         var throwOnWrite = false
@@ -4552,6 +4693,7 @@ class BleCompanionRuntimeTest {
         override fun requestMtu(mtu: Int): Boolean = (operationGate?.beginMtuRequest() ?: true).also { if(it) requestedMtus += mtu }
         override fun readProtocolInfo(): Boolean = (operationGate?.beginProtocolInfoRead() ?: true).also { if(it) protocolInfoReads += 1 }
         override fun subscribeStreamIndications(): Boolean = (operationGate?.beginIndicationSubscription() ?: true).also { if(it) streamSubscriptions += 1 }
+        override fun readRemoteSignal(): Boolean { remoteSignalReads += 1; return remoteSignalResult }
         override fun writeCommandWithResponse(value: ByteArray): Boolean {
             if(operationGate?.beginCommandWrite()==false) return false
             commands += value.copyOf()

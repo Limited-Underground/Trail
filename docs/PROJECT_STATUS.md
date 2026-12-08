@@ -304,6 +304,8 @@ headroom is available in evaluation and connection diagnostics.
 Bench verification covers age, update and reconnect on a
 retained bond. See the [component guide](../firmware/components/device_parameters/README.md).
 
+Debug and V1-Test builds have Settings → Diagnostics (OT-0397, I-242 step 1, built in a topic): the phone's Bluetooth signal for the link and these readings, including the board's last received LoRa packet RSSI, SNR, frequency and age, live on screen. While it is shown the app reads the snapshot every 3 s instead of 30 s and the link signal every 2 s. Host-tested; not yet seen on a phone ([progress entry](PROGRESS_LOG.md#ot-0397-app-diagnostics-screen-for-bench-signal-readings-test-builds)). Readings per other board (step 2) need firmware and protocol changes.
+
 ## MeshTrail Repeater pre-device work
 
 The seven RadioLib command-header warning sites on the P1-Pro receive path have a source-bound bounds proof and host checks (I-011 closed for this exact candidate). The branch also documents keyless Repeater admission for current MeshTrail frames, a conditional US915 review profile (transmission still refused, I-012), the battery planning target and a receive-only power session kit. No device was touched; the bench power measurement needs a separate owner-approved session. See the [bounds review entry](PROGRESS_LOG.md#ot-0266b-limited-underground-meshtrail-repeater-radiolib-bounds-review-i-011).
