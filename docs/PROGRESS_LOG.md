@@ -9,7 +9,7 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 Part of #385. Owner present, go-ahead recorded by the owner at 08:56 (D-255). Recorded in Firmwright
 W-011; this entry adds no code.
 
-- Board C (MAC `f8:5b:1b:a2:d0:2c`, battery fitted): Meshtastic flash saved twice in 4 KiB pieces
+- Board C (battery fitted; MAC in the private Portfolio device record): Meshtastic flash saved twice in 4 KiB pieces
   (full reads failed at two fixed pieces), identical, `verify-flash` passed. Radio-off image run
   clean for 5 minutes. Radio check image from `6f868752` (after the W-010 SPI fix): probe identified
   the V4.3, 11 of 11 transmits at SX1262 −9 dBm completed and were heard by board A, 249 frames

@@ -1249,7 +1249,7 @@ is then part of c4.
 - date: 2026-12-08
 - stage: 2 (backup), 5 (first boot), 6 (first radio check)
 - author: Claude (coordinator session ran the bench; written up by the V4.3 radio-on session)
-- hardware: board C (Heltec V4.3, assembled, battery fitted, MAC f8:5b:1b:a2:d0:2c, COM16); board A (Heltec V4.2, COM10) as the receiver and beacon source
+- hardware: board C (Heltec V4.3, assembled, battery fitted, MAC as recorded in the private Portfolio device record, COM16); board A (Heltec V4.2, COM10) as the receiver and beacon source
 - go-ahead: recorded by the owner with New-GoAhead.ps1 at 2026-12-08 08:56 for session 21ef3f93, owner-words "Board C, the assembled V4.3: erase it, write the radio-off files, then the radio check files, and run the first radio check with board A receiving: transmit from -9 dBm up to the -3 dBm cap only, plus the RSSI checks."
 - commits: none (this entry's own commit)
 - issue: #385
@@ -1325,7 +1325,7 @@ Board C identity (step a):
 
 | Item | Value |
 |---|---|
-| MAC | f8:5b:1b:a2:d0:2c (beacon tag `1ba2d02c`) |
+| MAC | read and recorded in the private Portfolio device record; the same in every boot line and before every write |
 | Chip | ESP32-S3 (QFN56) v0.2, embedded PSRAM 2 MB (AP_3v3), USB-Serial/JTAG |
 | Flash | 16 MB, manufacturer 0x68, device 0x4018 |
 | Security | secure boot and flash encryption off, key blocks empty |
@@ -1339,7 +1339,7 @@ Boot checks:
 | radio-off (`c`) | hold | `PA_CTX(GPIO5)=low PA_CSD(GPIO2)=low VFEM_Ctrl(GPIO7)=low LoRa_RST(GPIO12)=low` |
 | radio-off | self-check | `shared_code=PASS radio_held=PASS chip=PASS flash=16777216 (PASS) psram=2097152 (PASS)`, `display on` |
 | radio-off | 5 minutes | 31 heartbeats `radio_hold=held`, `stack_free_min` 13,912 B, heap 2,449,908 B steady |
-| radio check (`e`) | start | `Heltec V4.3 radio check image. Radio held off until a command.`, `unit mac f8:5b:1b:a2:d0:2c beacon_tag=1ba2d02c` |
+| radio check (`e`) | start | `Heltec V4.3 radio check image. Radio held off until a command.`, `unit mac` line equal to the MAC read in step a, with its beacon tag |
 | radio check | probe | `board probe csd_vfem_off_pull_up=0 csd_vfem_on_pull_down=1 -> heltec-v4.3` |
 | radio check | self-check, profile | `chip=PASS flash=16777216 (PASS) psram=2097152 (PASS) -> PASS`; `bench_us915_v2 frequency_hz=925100000 bandwidth_hz=500000 sf=7 cr=4/5 sync=0x12 first_tx_dbm=-9 cap_dbm=-3`; `spi ready`; `radio allowed on command (rx); held off now` |
 | radio check | `rx` | `rx on fe=bypass ctx=1 chip_status=0xa2`; board A's 163-byte frames received at −61 dBm in bypass at about 2 m (SNR about 13 dB) |
