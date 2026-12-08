@@ -317,7 +317,14 @@ inline constexpr std::uint8_t kModeTx = 0x6;
 }
 }  // namespace sx
 
-// What the driver needs from the hardware. One transfer() is one NSS frame.
+// Longest single SPI frame. The ESP32-S3 SPI master without DMA moves at most
+// 64 bytes in one transaction (SOC_SPI_MAXIMUM_BUFFER_SIZE); a longer one
+// failed on board C (W-010). The driver never asks for more: ReadBuffer and
+// WriteBuffer are split into frames of this size at increasing offsets.
+inline constexpr std::size_t kMaxTransferBytes = 64;
+
+// What the driver needs from the hardware. One transfer() is one NSS frame of
+// 1 to kMaxTransferBytes bytes.
 class RadioPort {
 public:
     virtual ~RadioPort() = default;
@@ -338,6 +345,7 @@ enum class RadioError : std::uint8_t {
     profile_not_supported,  // not a fixed-channel profile with a grant on this board
     busy_timeout,
     spi_failure,
+    spi_too_long, // a frame over kMaxTransferBytes (refused before the port)
     chip_error,  // GetDeviceErrors not clean or a failed command status
     not_standby, // the chip did not confirm standby before a CTX change
     not_receiving,
@@ -354,6 +362,7 @@ enum class RadioError : std::uint8_t {
     case RadioError::profile_not_supported: return "profile-not-supported";
     case RadioError::busy_timeout: return "busy-timeout";
     case RadioError::spi_failure: return "spi-failure";
+    case RadioError::spi_too_long: return "spi-too-long";
     case RadioError::chip_error: return "chip-error";
     case RadioError::not_standby: return "not-standby";
     case RadioError::not_receiving: return "not-receiving";
@@ -655,6 +664,10 @@ private:
 
     bool transfer(const std::uint8_t* out, std::uint8_t* in, std::size_t bytes)
     {
+        if (bytes == 0 || bytes > kMaxTransferBytes) {
+            error_ = RadioError::spi_too_long;
+            return false;
+        }
         if (!wait_busy()) return false;
         // Any command can move the chip out of standby; confirm it again.
         if (out[0] != sx::kGetStatus) standby_confirmed_ = false;
@@ -803,21 +816,37 @@ private:
         return write_register(address, static_cast<std::uint8_t>((value & ~mask) | (bits & mask)));
     }
 
+    // WriteBuffer (opcode, offset, data) in frames of at most
+    // kMaxTransferBytes, from TX base address 0 upwards; each frame waits for
+    // BUSY low in transfer().
     bool write_buffer(const std::uint8_t* data, std::size_t bytes)
     {
-        scratch_out_[0] = sx::kWriteBuffer;
-        scratch_out_[1] = 0x00;
-        for (std::size_t i = 0; i < bytes; ++i) scratch_out_[2 + i] = data[i];
-        return transfer(scratch_out_, scratch_in_, bytes + 2);
+        constexpr std::size_t kChunk = kMaxTransferBytes - 2;
+        for (std::size_t done = 0; done < bytes;) {
+            const std::size_t n = bytes - done < kChunk ? bytes - done : kChunk;
+            scratch_out_[0] = sx::kWriteBuffer;
+            scratch_out_[1] = static_cast<std::uint8_t>(done);
+            for (std::size_t i = 0; i < n; ++i) scratch_out_[2 + i] = data[done + i];
+            if (!transfer(scratch_out_, scratch_in_, n + 2)) return false;
+            done += n;
+        }
+        return true;
     }
 
+    // ReadBuffer (opcode, offset, NOP status, data) in frames of at most
+    // kMaxTransferBytes. The offset wraps at 256 like the chip's buffer.
     bool read_buffer(std::uint8_t offset, std::uint8_t* destination, std::size_t bytes)
     {
-        scratch_out_[0] = sx::kReadBuffer;
-        scratch_out_[1] = offset;
-        for (std::size_t i = 2; i < bytes + 3; ++i) scratch_out_[i] = 0;
-        if (!transfer(scratch_out_, scratch_in_, bytes + 3)) return false;
-        for (std::size_t i = 0; i < bytes; ++i) destination[i] = scratch_in_[3 + i];
+        constexpr std::size_t kChunk = kMaxTransferBytes - 3;
+        for (std::size_t done = 0; done < bytes;) {
+            const std::size_t n = bytes - done < kChunk ? bytes - done : kChunk;
+            scratch_out_[0] = sx::kReadBuffer;
+            scratch_out_[1] = static_cast<std::uint8_t>(offset + done);
+            for (std::size_t i = 2; i < n + 3; ++i) scratch_out_[i] = 0;
+            if (!transfer(scratch_out_, scratch_in_, n + 3)) return false;
+            for (std::size_t i = 0; i < n; ++i) destination[done + i] = scratch_in_[3 + i];
+            done += n;
+        }
         return true;
     }
 
@@ -880,8 +909,8 @@ private:
     std::uint16_t device_errors_{0};
     ReceivedFrame frame_{};
     std::uint8_t rx_[kMtu]{};
-    std::uint8_t scratch_out_[kMtu + 3]{};
-    std::uint8_t scratch_in_[kMtu + 3]{};
+    std::uint8_t scratch_out_[kMaxTransferBytes]{};
+    std::uint8_t scratch_in_[kMaxTransferBytes]{};
 };
 
 }  // namespace opentrail::target::heltec_v43

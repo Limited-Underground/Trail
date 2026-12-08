@@ -211,7 +211,7 @@ Each failed pairing attempt used one of only 2 storage generations (I-055); the 
 - source: I-058, I-201
 - playbook: lesson 20
 
-I-058's test used a memory fake that had no key table to overrun. I-201's host button port always accepted a new screen, while the board's input owner waits for a settled button release, so every group join was cancelled at COMPARE CODE on the boards. A fake models the real component's refusals, limits and timing, and one host case runs the real storage or input code.
+I-058's test used a memory fake that had no key table to overrun. I-201's host button port always accepted a new screen, while the board's input owner waits for a settled button release, so every group join was cancelled at COMPARE CODE on the boards. A fake models the real component's refusals, limits and timing, and one host case runs the real storage or input code. *Strengthened 2026-12-08 (Heltec V4.3, heltec-v4.3/W-010):* the V4.3 radio check passed its host tests with a fake SX1262 that took SPI transactions of any length, while the ESP32-S3 SPI master without DMA takes at most 64 bytes per transaction; the first long frame received on board C (163 bytes, bench step c4) faulted the radio. A fake of a bus or peripheral enforces the host side's limits too (transaction length, buffer size, BUSY timing), and the tests send the longest frame the code allows in both directions.
 
 ## L-21: Time storage and long work on the device (Heltec V4, I-066, I-068, I-069)
 

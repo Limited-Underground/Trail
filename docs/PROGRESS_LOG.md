@@ -4,6 +4,23 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-08
 
+### OT-0396 Heltec V4.3 radio check: SPI frames of at most 64 bytes (found on board C)
+
+Part of #385. The first board C session (coordinator session, owner present) stopped at bench step
+c4: receiving a 163-byte group message from board A gave `txdata transfer > host maximum` and
+`RADIO FAULT error=spi-failure`; the fault path turned the front end off and nothing was sent.
+Without DMA the ESP32-S3 SPI master takes at most 64 bytes per transaction, and the driver read and
+wrote the SX1262 buffer in one transaction.
+
+- `hv43_radio.hpp` reads and writes the buffer in frames of at most 64 bytes at increasing offsets,
+  waiting for BUSY before each, and refuses any longer frame (`spi-too-long`). The ESP port refuses
+  more than 64 bytes before the SPI driver and checks the limit against the SoC at build time. DMA
+  stays off.
+- The fake SX1262 now refuses transactions over 64 bytes; new tests receive 163 and 255 bytes and
+  send 63, 200 and 255 bytes intact. The new test fails 25 checks on the previous driver; 6 of 6
+  mutations of the split are caught.
+- Firmwright W-010; lesson L-20 strengthened (fakes must refuse like the real part). Desk work; no board was touched in this change.
+
 ### OT-0396 Heltec V4.3 radio check: radio on for board C with a hard power cap
 
 Part of #385 (D-266, D-267, D-268). Desk work only; no board was touched.
