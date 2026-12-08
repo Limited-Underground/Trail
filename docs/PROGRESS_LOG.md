@@ -2,6 +2,17 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-07
+
+### OT-0392 D-262 cleanup reverted
+
+Part of #392. The owner corrected the scope of D-262 on 2026-12-07: it covers only the Firmware
+Loader's board-identification research, not existing records. This reverts PR #393 in full:
+prose, identifiers, contract keys, the clean-room rule wording, the bench tools and the Windows
+simulator's USB-companion path are back as they were before #393. Firmwright journal entries
+heltec-v4.3 W-005 and wio-tracker-l1-pro W-002 stay (append-only) and are superseded by W-006
+and W-003.
+
 ## 2026-12-05
 
 ### OT-0386 MeshTrail App: chats outside a group (app task 6; A6, F9)
