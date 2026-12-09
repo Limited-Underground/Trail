@@ -4,6 +4,33 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-09
 
+### OT-0400 No button on the board: phones approve (D-271 checkpoint 1)
+
+Part of #100 (F9) and #99 (F8). Owner decisions D-271 (no device-button confirmations; phone and
+device pairing unchanged) and D-272 ("Accept all" on the design's OD-1 to OD-10, then "Start
+checkpoint 1"). Design: `D:\LimitedUnderground\Build\trl-d271-design\DESIGN.md` revision 2 with its
+checkpoint 1 notes. No board or phone was touched for this work.
+
+- Review owners (`EnrollmentFingerprintReview`, `ProductEnrollmentActivation`, `GroupQrJoinReview`)
+  confirm a page when the review port reports it approved; the 1-3 s button hold is gone. The
+  approval comes from an `EnrollmentReviewApprover` bound together with the review context in the
+  Heltec input owner (`ApprovingReviewInput`), so one runtime's approver can never answer another's
+  pages. The physical button now only serves factory reset.
+- Code chats (F9) and the QR group join (F8) approve their own pages: each phone's Accept of the
+  exact authenticated binding, or the scanned signed invitation, is the consent.
+- Debug "Pair two boards" (F5): the PEER ID page opens an approval slot (`PhoneApprovalAuthority`,
+  RAM, at most 4, 5-minute cap) naming the full peer key; only the board's own phone can approve it
+  over OTDC 16 `approval`, 17 `approve` and 18 `reject`, by naming it exactly. A wrong field closes
+  it; a reject or a closed slot ends the review at once; factory reset closes every slot. The
+  COMPARE CODE page is then approved by the board, because the handshake reached the approved key.
+- App: an approval card with both 80-bit Device IDs on each phone; the Device ID
+  (SHA-256("MeshTrail device ID v1" || key), 10 bytes, Crockford base32) replaces the 12-hex check
+  code; no screen asks for a button press; the group invitation QR screen is secure (no screenshots).
+- Limit found: the board's protected-link context uses fixed owner values (1, 1), so the slot's
+  owner binding rests on the protected link and on factory reset closing slots (Portfolio I-258).
+- Validation and the bench step table: see the PR and
+  `D:\LimitedUnderground\Build\trl-d271-cp1-pack\BENCH-CP1.md`.
+
 ### OT-0399 A new chat code replaces a leftover half chat with the same device (I-252)
 
 Part of #100 (F9). Portfolio I-252 (fixed here); I-255 and I-256 investigated, nothing changed. Found
