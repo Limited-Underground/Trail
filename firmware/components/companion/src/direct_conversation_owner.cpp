@@ -279,10 +279,31 @@ DirectResult DirectConversationOwner::accept(const DeviceNameAuthority& current,
     if (local_vote_) {
         return *local_vote_ == *binding ? DirectResult::ok : DirectResult::stale;
     }
-    const auto existing = find(binding->peer);
+    auto existing = find(binding->peer);
+    if (existing && !blocked(binding->peer) && records_[*existing].state == State::local_accepted &&
+        !(records_[*existing].binding == *binding)) {
+        // I-252: a half chat with this peer from an earlier attempt that
+        // never completed (only this board's vote was saved; that request is
+        // gone, so nothing can finish it). This attempt reached the same peer
+        // through a fresh authenticated exchange and both physical reviews,
+        // and this phone accepts it now: it replaces the leftover. Retire the
+        // leftover fully first; the catalog never holds two rows for a peer.
+        const auto leftover = records_[*existing].binding;
+        if (!reserved_ || *existing == *reserved_ || records_[*reserved_].state != State::empty) {
+            cancel();
+            return DirectResult::stale;
+        }
+        if (retire(leftover, State::retiring_end) != DirectResult::ok) {
+            cancel();
+            return DirectResult::unavailable;
+        }
+        existing = find(binding->peer);
+    }
     if (existing) {
         if (blocked(binding->peer)) { cancel(); return DirectResult::blocked; }
         const auto& record = records_[*existing];
+        // A live (accepted) chat with this peer is never replaced here: the
+        // person ends it first. Its keys and history are not dropped silently.
         if (record.state != State::local_accepted || !(record.binding == *binding)) {
             cancel();
             return DirectResult::stale;

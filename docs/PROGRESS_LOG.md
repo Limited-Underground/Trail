@@ -2,6 +2,40 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-09
+
+### OT-0399 A new chat code replaces a leftover half chat with the same device (I-252)
+
+Part of #100 (F9). Portfolio I-252 (fixed here); I-255 and I-256 investigated, nothing changed. Found
+at the V1 bench sitting 2 (2026-12-09, steps 9-10, firmware and app from `6712b1d9`). No board or
+phone was touched for this work.
+
+- Cause: an attempt that dropped after both boards had saved their own vote left a
+  `local_accepted` record for the peer on each board. Nothing can finish such a record once its
+  request is gone, and `DirectConversationOwner::accept()` answered every later attempt with the same
+  peer `stale` (the phones said "The other device changed"), because the new attempt has a new
+  scope. Ending the leftover chat from both phones cleared it.
+- Fix: `accept()` now retires that leftover (catalog row marked ending and saved, its scope cleared,
+  the row emptied and saved) before it records the new attempt, which is authenticated and reached
+  through both boards' physical review and this phone's Accept. The catalog never holds two rows for
+  one peer. Each board replaces its own leftover on its own accept. A live (accepted) chat with the
+  peer is still never replaced (the person ends it first), and a blocked peer stays blocked. If the
+  leftover cannot be cleared, nothing is voted and the next start finishes the retirement.
+- Tests: `leftover_half_chat_is_replaced_by_a_new_attempt` in `direct_conversation_owner_tests`
+  (replacement with persistence across a restart, a leftover from before a restart, live chat not
+  replaced, blocked peer, failed scope clearing, both boards replacing their own leftover); it fails
+  against the previous owner.
+- Lesson L-31: type a code on a bench phone one digit at a time and check it before Connect.
+- I-256 (report only): the 120 s review window is not used by board pairing; the review runs to the
+  request's own deadline (D-110). The board logs of the last attempt show the boards met within
+  seconds of the second board starting and then spent about 210 s on the ID pages. No time limit was
+  changed.
+- I-255 (report only): the 4.5 to 6 s service steps are the durable commit on the app task (peer
+  receipt check, membership, journal and completion writes with read-back, repeated retained
+  checks). Splitting it into resumable steps is a separate task.
+- Results: full host matrix `tools/Test-Host.ps1` passed (60 min, all shards, RESULT passed), including `direct_conversation_owner_tests` 14 groups; Link Test build (ESP-IDF v6.0.2, bench-pack options) 1,074,896 B (main `6712b1d9` 1,074,752 B), 0 warnings.
+- Limits: host and build evidence only; the bench rerun of steps 9-10 is next.
+
 ## 2026-12-08
 
 ### OT-0398 Board command gate admits the direct-chat command (I-245)

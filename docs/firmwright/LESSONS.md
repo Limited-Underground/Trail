@@ -54,6 +54,7 @@ new one.
 | L-28 | - | A bench tool that stops the app also stops its background work; restart it on purpose | 2026-12-03 bench P8-P11, I-223 |
 | L-29 | - | On a battery-fitted board a USB replug is not a restart | heltec-v4.3/W-011 |
 | L-30 | - | Check that a receiver's RSSI follows distance before using it as a meter | heltec-v4.3/W-011, I-243 |
+| L-31 | - | Type a pairing code on a phone one digit at a time, and check it before Connect | 2026-12-09 bench 9-10 |
 
 ## L-01: Freeze the board identity first
 
@@ -294,3 +295,11 @@ Board C has a LiPo battery in its case. After the radio-off image was written it
 - source: heltec-v4.3/W-011 steps c6 to c7, I-243
 
 The board C power-step test (c8) depended on board A's RSSI of board C. Board A read −30 to −32 dBm at two positions while board C's reading of board A fell by about 10 dB between them; a radio path is the same both ways, so board A's reading was not following the real level and the step test could not have caught an overshoot. The prevention: before a reading guards a transmit-power change, move the receiver (or add attenuation) and check that its RSSI moves the way the path does, in both directions between the two boards; if it does not, use another receiver or an instrument. This adds to L-22 (check readings against the raw chip reply).
+
+## L-31: Type a pairing code on a phone one digit at a time, and check it before Connect (Heltec V4, 2026-12-09 bench)
+
+- device: Heltec V4
+- date: 2026-12-09
+- source: 2026-12-09 bench steps 9-10 (direct chat by code, F9)
+
+The bench drove the second phone by `adb shell input text` to type the six-digit chat code. On one test phone the numeric code field garbled it: 416810 arrived as 416416, so the boards never found each other. An earlier attempt typed the same way ran over three minutes without the boards meeting, probably for the same reason (not verified). The prevention: a bench tool never types a code with `input text`; it sends each digit as its own key event (`input keyevent KEYCODE_<digit>`), then takes a screenshot of the field and compares it with the code before it taps Connect. The step's check is that screenshot, not the command's exit status.
