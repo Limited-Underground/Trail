@@ -276,6 +276,24 @@ void peer_page_needs_a_connected_owner() {
 }
 }  // namespace
 
+void a_new_peer_page_forgets_the_earlier_peer_approval() {
+    scenario = "a second PEER page in the same binding needs its own approval before COMPARE";
+    Fixture f;
+    const auto first = f.to_peer_page();  // LOCAL (1), PEER X (2)
+    CHECK(f.phone_approves(first) == ApprovalAnswer::approved);
+    f.owner.value.now_ms += 2;
+    CHECK(f.approver->approved(2, f.now()));
+    // PEER Y shown in the same binding: a new slot, not approved.
+    const ApprovalKey other = key(0x44);
+    CHECK(f.approver->shown(page(3, true, other)));
+    CHECK(!f.approver->approved(3, f.now()));
+    const auto second = f.authority.pending(f.owner.id(), f.now());
+    CHECK(second && second->peer == other);
+    // COMPARE CODE must be refused: X's approval does not carry to it.
+    CHECK(!f.approver->shown(code(4)));
+    CHECK(!f.approver->approved(4, f.now()));
+}
+
 int main() {
     void (*const tests[])() = {
         my_id_page_is_approved_once_visible,
@@ -285,6 +303,7 @@ int main() {
         code_page_follows_the_approved_peer_page,
         ended_and_redraw_close_the_slot,
         peer_page_needs_a_connected_owner,
+        a_new_peer_page_forgets_the_earlier_peer_approval,
     };
     for (const auto test : tests) test();
     std::cout << "PASS " << std::size(tests) << " phone review approver groups\n";
