@@ -37,7 +37,10 @@ public:
         }
         if (frame.purpose == Purpose::transcript_confirmation)
             return peer_approved_ ? automatic(frame.revision) : false;
-        // PEER ID: the phone must approve this exact peer for this owner.
+        // PEER ID: the phone must approve this exact peer for this owner. A new
+        // PEER page forgets any earlier PEER approval, so a COMPARE CODE page
+        // only ever follows the approval of the last PEER page shown.
+        peer_approved_ = false;
         const auto now = owner_.current();
         const ApprovalOwner who{now.context.owner, now.context.owner_generation};
         if (!connected(now) || !who.valid()) return false;
