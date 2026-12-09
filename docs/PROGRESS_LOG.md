@@ -28,6 +28,7 @@ checkpoint 1 notes. No board or phone was touched for this work.
   code; no screen asks for a button press; the group invitation QR screen is secure (no screenshots).
 - Limit found: the board's protected-link context uses fixed owner values (1, 1), so the slot's
   owner binding rests on the protected link and on factory reset closing slots (Portfolio I-258).
+- Pull requests: board side #403, app side #404 (stacked on #403).
 - Validation and the bench step table: see the PR and
   `D:\LimitedUnderground\Build\trl-d271-cp1-pack\BENCH-CP1.md`.
 
