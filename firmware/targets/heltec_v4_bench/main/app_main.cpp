@@ -153,7 +153,7 @@ std::uint64_t g_lora_activity_at_ms{0};
 constexpr std::uint64_t kLoraActivityVisibleMs = 1500;
 // V1 F5 R2a: first board pairing over LoRa (D-085, D-086).
 opentrail::target::heltec_v4_bench::BoardPairingRuntime g_board_pairing{
-    g_factory_reset_input, g_board_pairing_random};
+    g_factory_reset_input, g_board_pairing_random, opentrail::target::heltec_v4_bench::phone_approvals()};
 opentrail::target::heltec_v4_bench::BoardMessagingRuntime g_board_messaging{
     g_lora, g_board_pairing_random};
 // Same app task owns the one-entry queue and this exact pairing-copy tag.

@@ -38,7 +38,8 @@ inline bool enrollment_review_layout(const FingerprintReviewFrame& frame,Enrollm
     staged.text[6][0]='G';staged.text[6][1]=':';
     constexpr char digits[]="0123456789ABCDEF";
     for(unsigned i=0;i<16;++i)staged.text[6][i+2]=digits[(frame.group>>(60-i*4))&15];
-    if(!row(7,identity && !frame.peer_page ? "SHOW PEER TO CONFIRM" : "HOLD 1S THEN RELEASE"))return false;
+    // D-271: no button press; the phone approves (or the route itself does).
+    if(!row(7,identity && !frame.peer_page ? "NOTHING TO PRESS" : "APPROVE ON PHONE"))return false;
     output=staged;return true;
 }
 }

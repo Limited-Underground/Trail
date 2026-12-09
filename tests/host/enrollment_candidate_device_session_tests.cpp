@@ -12,7 +12,18 @@ namespace stub=heltec_oled_stub;
 namespace device_session_test {
 using Event=CompanionFactoryResetGestureEvent;
 using Phase=CompanionFactoryResetGesturePhase;
-using Device=EnrollmentSessionReviewDevicePort<HeltecEnrollmentInputArbiter>;
+// D-271: the product composition binds a page approver with each review
+// context (ApprovingReviewInput). Here the simulated person approves exactly
+// the page on screen; the button is only the factory-reset input.
+using Device=EnrollmentSessionReviewDevicePort<ApprovingReviewInput>;
+struct PageApprover final : EnrollmentReviewApprover {
+    std::uint64_t revision{},approved_revision{};bool refuse{};unsigned shows{},ends{};
+    bool shown(const FingerprintReviewFrame& f) override {++shows;revision=f.revision;return true;}
+    bool approved(std::uint64_t r,std::uint64_t) override {return r!=0 && r==approved_revision;}
+    bool refused(std::uint64_t r,std::uint64_t) override {return refuse && r!=0 && r==revision;}
+    void ended() override {++ends;revision=approved_revision=0;refuse=false;}
+    void approve_current(){approved_revision=revision;}
+};
 
 // The existing SDK fixture is a singleton. Each board has its own SDK state;
 // only the currently serviced board is installed while its app task executes.
@@ -35,7 +46,7 @@ struct Node {
     CallbackStorage identity,journal,binding,boot;
     Backend backend;security::test_support::FakeSecureRandomSource random;
     stub::State sdk;HeltecV4Oled oled;StartupDisplayOwner display{oled};
-    HeltecEnrollmentInputArbiter io{display};Authority authority;
+    HeltecEnrollmentInputArbiter io{display};PageApprover approver;ApprovingReviewInput input{io,approver};Authority authority;
     SelectedEnrollmentRequestOwner request;std::optional<Device> device;
     std::optional<EnrollmentCandidateSession> owner;
     std::uint64_t storage_cost_us{},compute_cost_us{},storage_operations{},compute_operations{};
@@ -81,7 +92,7 @@ struct Node {
         CHECK(random.load_bytes(bytes.data(),bytes.size()));random.set_state(security::EntropyState::ready);
     }
     void admit(){call([&]{CHECK(request.admit(authority.current(),8,9,10)==SelectedEnrollmentRequestResult::admitted);});}
-    void construct(){device.emplace(io);owner.emplace(request,authority,*device,random,identity,journal,binding,backend,4,41,&boot);}
+    void construct(){device.emplace(input);owner.emplace(request,authority,*device,random,identity,journal,binding,backend,4,41,&boot);}
     void start(){call([&]{CHECK(owner->start(role,17));CHECK(owner->export_candidate(candidate));});}
     void restart(unsigned seed) {
         call([&]{CHECK(owner->close());owner.reset();device.reset();});
@@ -92,10 +103,11 @@ struct Node {
     bool at(std::uint64_t delta,bool down,bool confirmation=false) {
         advance(delta,down);return poll(confirmation);
     }
+    // The person looks at the page for about a second, then approves it.
     void gesture(bool confirmation=false) {
-        CHECK(at(20,false,confirmation));CHECK(at(1,true,confirmation));
-        CHECK(at(20,true,confirmation));CHECK(at(1000,false,confirmation));
-        CHECK(at(20,false,confirmation));
+        CHECK(at(20,false,confirmation));CHECK(at(1,false,confirmation));
+        CHECK(at(20,false,confirmation));CHECK(at(1000,false,confirmation));
+        approver.approve_current();CHECK(at(20,false,confirmation));
     }
     void review() {
         call([&]{CHECK(owner->show_peer());});
@@ -200,19 +212,21 @@ int run(){unsigned groups=0;
     for(bool reverse:{false,true}){Pair p;p.controls();auto& committed=reverse?p.b:p.a;
      committed.call([&]{CHECK(committed.owner->commit());});p.recovery();
      p.activate();p.statuses();CHECK(p.epoch==2);++groups;}
-    // Raw bounce and held entry never replace a fresh stable page gesture.
+    // Without an approval, no button activity (bounce, held entry) confirms.
     for(unsigned variant=0;variant<2;++variant){Pair p;
      if(variant==0)p.a.advance(1,true);
      p.a.call([&]{CHECK(p.a.owner->show_peer());});
      if(variant==0){CHECK(p.a.at(1100,true));CHECK(p.a.at(1,false));CHECK(p.a.at(20,false));}
      else {CHECK(p.a.at(20,false));CHECK(p.a.at(1,true));CHECK(p.a.at(9,false));CHECK(p.a.at(10,true));CHECK(p.a.at(10,false));CHECK(p.a.at(1100,false));}
      EvaluationEnrollmentOffer out{};out.group=77;p.a.call([&]{CHECK(!p.a.owner->finish_review(out));});CHECK(out.group==77);p.a.no_traffic();++groups;}
-    // The old page's stable held press does not confirm a new page/revision.
-    {Pair p;p.a.call([&]{CHECK(p.a.owner->show_peer());});CHECK(p.a.at(20,false));CHECK(p.a.at(1,true));CHECK(p.a.at(20,true));
+    // An approval of the old page does not confirm a new page/revision.
+    {Pair p;p.a.call([&]{CHECK(p.a.owner->show_peer());});CHECK(p.a.at(20,false));p.a.approver.approve_current();CHECK(p.a.at(20,false));
      p.a.call([&]{CHECK(p.a.owner->show_local() && p.a.owner->show_peer());});
+     CHECK(p.a.approver.revision==4 && p.a.approver.approved_revision==2);
      CHECK(p.a.at(1100,false));CHECK(p.a.at(20,false));EvaluationEnrollmentOffer out{};
      p.a.call([&]{CHECK(!p.a.owner->finish_review(out));});p.a.no_traffic();++groups;}
-    // Identity review's released gesture cannot be reused as transcript consent.
+    // Identity review's approval cannot be reused as transcript consent: the
+    // review's release ended its approver, and the code page is a new lease.
     {Pair p;p.handshake();CHECK(p.a.poll(true));CHECK(p.a.at(1100,false,true));
      EvaluationRecord out{};out.group=92;p.a.call([&]{CHECK(!p.a.owner->next_control(out));});CHECK(out.group==92);p.a.no_traffic();++groups;}
     // Late rendering is charged to the original selected-request deadline.
@@ -330,6 +344,12 @@ int run(){unsigned groups=0;
      p.a.call([&]{CHECK(!p.a.owner->cancel());CHECK(p.a.owner->close());});p.a.advance(20000,true);CHECK(p.a.io.status().phase==Phase::awaiting_initial_release);
      p.a.advance(1,false);p.a.advance(39,false);CHECK(p.a.io.status().phase==Phase::awaiting_initial_release);
      p.a.advance(1,false);CHECK(p.a.io.status().phase==Phase::idle);p.a.no_traffic();++groups;}
+    // A page the approver can no longer approve ends the review at once and
+    // releases the display; ending the session ends the approver.
+    {Pair p;p.a.call([&]{CHECK(p.a.owner->show_peer());});CHECK(p.a.at(20,false));const auto ends=p.a.approver.ends;
+     p.a.approver.refuse=true;CHECK(!p.a.at(20,false));EvaluationEnrollmentOffer out{};
+     p.a.call([&]{CHECK(!p.a.owner->finish_review(out));});p.a.no_traffic();
+     CHECK(!p.a.display.enrollment_review_status().lease && p.a.approver.ends>ends);++groups;}
     std::cout<<"PASS "<<groups<<" actual candidate device session groups\n";
     for(const auto& row:elapsed)std::cout<<"SIMULATED mode="<<row.mode<<" transfers="<<row.transfers
         <<" elapsed_a_ms="<<row.a<<" elapsed_b_ms="<<row.b<<" storage_a="<<row.storage_a<<" storage_b="<<row.storage_b

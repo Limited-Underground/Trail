@@ -18,6 +18,9 @@ inline constexpr std::size_t kDirectConfigurationIdentityBytes = 32;
 inline constexpr std::size_t kDirectConfigurationConversations = 8;
 inline constexpr std::size_t kDirectConfigurationBlocked = 16;
 inline constexpr std::size_t kDirectConfigurationMaxTextBytes = 90;  // OTXT, one frame (D-060)
+inline constexpr std::size_t kDirectConfigurationAttemptBytes = 16;
+inline constexpr std::uint8_t kDirectConfigurationApprovalKindMax = 8;
+inline constexpr std::uint32_t kDirectConfigurationApprovalWindowMs = 300000;  // D-110
 
 enum class DirectConfigurationOperation : std::uint8_t {
     begin = 1,         // role + code: start an invitation attempt
@@ -53,6 +56,18 @@ enum class DirectConfigurationOperation : std::uint8_t {
     // same id twice is ok and takes one place); busy, no room yet, ask again
     // later; stale or unavailable as the polls; refused for anything else.
     collected = 15,
+    // D-271 (DESIGN.md 3.1): the board's approval slots, which replace every
+    // button press. approval: no body; ok returns the oldest open slot of this
+    // phone owner (attempt 16, kind 1, 3 reserved, u32 remaining ms, local key
+    // 32, peer key 32, value 32), busy means none. approve: attempt 16, kind 1,
+    // 3 reserved, peer 32, value 32; ok approved it, stale means no open slot
+    // with that attempt (ignored), refused means a field differed (the slot is
+    // closed), expired means its time ran out. reject: attempt 16; ok closed
+    // it, stale and expired as approve. The fields come from the card the
+    // person tapped, never from a second read.
+    approval = 16,
+    approve = 17,
+    reject = 18,
 };
 
 // Same order as DirectResult.
@@ -101,6 +116,16 @@ struct DirectConfigurationLocation {
     std::int32_t longitude_e4{0};
 };
 
+// D-271 approval slot fields (kinds as ApprovalKind: 7 is a board pairing).
+struct DirectConfigurationApproval {
+    std::array<std::uint8_t, kDirectConfigurationAttemptBytes> attempt{};
+    std::uint8_t kind{0};
+    std::uint32_t remaining_ms{0};  // approval ok only
+    std::array<std::uint8_t, kDirectConfigurationIdentityBytes> local{};  // approval ok only
+    std::array<std::uint8_t, kDirectConfigurationIdentityBytes> peer{};
+    std::array<std::uint8_t, kDirectConfigurationIdentityBytes> value{};
+};
+
 struct DirectConfigurationCommand {
     DirectConfigurationOperation operation{DirectConfigurationOperation::review};
     std::uint8_t role{0};          // begin: 1 starts, 2 joins
@@ -108,6 +133,7 @@ struct DirectConfigurationCommand {
     std::uint8_t slot{0};          // read, read_blocked
     DirectConfigurationBinding binding{};  // accept, finish, end, block; unblock uses peer only
     DirectConfigurationText text{};        // send; received, delivery, location and collected
+    DirectConfigurationApproval approval{};  // approve (attempt, kind, peer, value); reject (attempt)
 };
 
 struct DirectConfigurationResult {
@@ -122,6 +148,7 @@ struct DirectConfigurationResult {
     DirectConfigurationText text{};  // received; delivery uses slot, generation, message_id
     DirectConfigurationDelivery phase{DirectConfigurationDelivery::queued};
     DirectConfigurationLocation location{};  // location ok
+    DirectConfigurationApproval approval{};  // approval ok
 };
 
 [[nodiscard]] ConfigurationEncodeResult encode_direct_configuration_command(

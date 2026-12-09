@@ -22,7 +22,7 @@ public:
                 o.lease==lease_ && !o.reset_pending && o.display_revision==0 &&
                 valid_context(o.context)) {
                 context_=o.context; last_=o.now_ms; active_=true;
-                restart_button(o); ok=true;
+                ok=true;
             }
         }
         if (!ok) poison();
@@ -33,10 +33,10 @@ public:
         if (busy_) { poison(true); return {}; }
         busy_=true;
         EnrollmentDeviceObservation o{}; FingerprintReviewSample result{};
-        if (read(o)) {
-            debounce(o);
-            result={context_,o.now_ms,revision_,stable_button_};
-        } else poison();
+        // D-271: the approver's answer for the page on screen. A page that is
+        // not yet visible (revision 0) is never approved.
+        if (read(o)) result={context_,o.now_ms,revision_,revision_!=0 && o.approved};
+        else poison();
         finish(); return failed_ ? FingerprintReviewSample{} : result;
     }
 
@@ -52,7 +52,6 @@ public:
             if (ok) {
                 revision_=frame.revision;
                 ok=read(after);
-                if (ok) restart_button(after);
             }
         }
         if (!ok) poison();
@@ -107,14 +106,6 @@ private:
             o.display_revision!=revision_ || o.now_ms<last_) return false;
         last_=o.now_ms; return true;
     }
-    void restart_button(const EnrollmentDeviceObservation& o) {
-        raw_button_=o.button_down; raw_since_=o.now_ms;
-        stable_button_=true; // Require a fresh stable release on every page.
-    }
-    void debounce(const EnrollmentDeviceObservation& o) {
-        if(o.button_down!=raw_button_) {raw_button_=o.button_down;raw_since_=o.now_ms;}
-        if(o.now_ms-raw_since_>=debounce_ms) stable_button_=raw_button_;
-    }
     void finish() {
         if(failed_ && lease_ && !release_attempted_) {
             release_attempted_=true;
@@ -129,8 +120,8 @@ private:
     }
     EnrollmentReviewDeviceIo& io_;
     FingerprintReviewContext context_{};
-    std::uint64_t lease_{},revision_{},last_{},raw_since_{},release_since_{};
-    bool attempted_{},active_{},failed_{},busy_{},raw_button_{},stable_button_{true};
+    std::uint64_t lease_{},revision_{},last_{},release_since_{};
+    bool attempted_{},active_{},failed_{},busy_{};
     bool release_attempted_{},release_verified_{},handoff_failed_{},release_seen_{};
 };
 } // namespace opentrail::security_evaluation

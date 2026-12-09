@@ -25,9 +25,11 @@ struct Device final : EnrollmentSessionDevicePort {
     FingerprintReviewSample sample() override {
         callback();value.now_ms=authority.value.now_ms;return value;
     }
+    // D-271: value.approved is the approver's answer for the visible page; a
+    // new page starts unapproved.
     bool show(const FingerprintReviewFrame& f) override {
         callback();if(!available)return false;
-        frame=f;value.display_revision=f.revision;return true;
+        frame=f;value.display_revision=f.revision;value.approved=false;return true;
     }
 };
 struct FreshNode {
@@ -50,8 +52,8 @@ struct FreshNode {
     void start() {CHECK(owner->start(role,17));CHECK(owner->export_candidate(candidate));}
     void confirm_review() {
         CHECK(owner->show_peer());CHECK(owner->poll_review());
-        ++authority.value.now_ms;device.value.button_down=true;CHECK(owner->poll_review());
-        authority.value.now_ms+=1000;device.value.button_down=false;CHECK(owner->poll_review());
+        ++authority.value.now_ms;CHECK(owner->poll_review());
+        authority.value.now_ms+=1000;device.value.approved=true;CHECK(owner->poll_review());
         CHECK(owner->finish_review(offer));
         CHECK(offer.context.boot==device.value.context.boot);
         CHECK(offer.context.generation==device.value.context.generation);
@@ -121,8 +123,8 @@ struct FreshPair {
         handshake();for(auto* n:{&a,&b}) {
             CHECK(n->owner->poll_confirmation());
             CHECK(n->device.frame.purpose==EnrollmentDisplayPurpose::transcript_confirmation);
-            ++n->authority.value.now_ms;n->device.value.button_down=true;CHECK(n->owner->poll_confirmation());
-            n->authority.value.now_ms+=1000;n->device.value.button_down=false;CHECK(n->owner->poll_confirmation());
+            ++n->authority.value.now_ms;CHECK(n->owner->poll_confirmation());
+            n->authority.value.now_ms+=1000;n->device.value.approved=true;CHECK(n->owner->poll_confirmation());
         }
     }
     static void control(FreshNode& a,FreshNode& b) {
@@ -751,13 +753,15 @@ int main() {
     for(unsigned fault=0;fault<3;++fault){
         FreshPair p;p.handshake();EnrollmentReviewToken token{};token.fill(0x33);EnrollmentReviewState state{};
         CHECK(p.a.owner->review_start(EnrollmentReviewPurpose::code,token,state));CHECK(!state.confirmed);
-        ++p.a.authority.value.now_ms;p.a.device.value.button_down=true;CHECK(p.a.owner->review_poll(token,state));
-        p.a.authority.value.now_ms+=100;p.a.device.value.button_down=false;CHECK(p.a.owner->review_poll(token,state));
+        // D-271: unapproved polls wait (ready); the approval confirms; the
+        // confirmed page stays confirmed when the approval is withdrawn.
+        ++p.a.authority.value.now_ms;CHECK(p.a.owner->review_poll(token,state));
+        p.a.authority.value.now_ms+=100;CHECK(p.a.owner->review_poll(token,state));
         CHECK(!state.confirmed && state.gesture==EnrollmentReviewGesture::ready);
-        ++p.a.authority.value.now_ms;p.a.device.value.button_down=true;CHECK(p.a.owner->review_poll(token,state));
-        p.a.authority.value.now_ms+=2000;p.a.device.value.button_down=false;CHECK(p.a.owner->review_poll(token,state));CHECK(state.confirmed);
+        ++p.a.authority.value.now_ms;p.a.device.value.approved=true;CHECK(p.a.owner->review_poll(token,state));
+        CHECK(state.confirmed && state.gesture==EnrollmentReviewGesture::accepted);
         const auto generation=state.generation,revision=state.revision;
-        p.a.device.value.button_down=true;CHECK(p.a.owner->review_poll(token,state));
+        p.a.authority.value.now_ms+=2000;p.a.device.value.approved=false;CHECK(p.a.owner->review_poll(token,state));
         CHECK(state.confirmed && state.generation==generation && state.revision==revision);
         if(fault==0)++p.a.device.value.context.request;
         if(fault==1)++p.a.device.value.display_revision;
@@ -774,8 +778,8 @@ int main() {
         auto purpose=phase==0?EnrollmentReviewPurpose::local:phase==1?EnrollmentReviewPurpose::peer:EnrollmentReviewPurpose::code;
         if(phase==2)p.handshake();
         if(phase==1){EnrollmentReviewToken local{};local.fill(0x22);CHECK(p.a.owner->review_start(EnrollmentReviewPurpose::local,local,state));
-            ++p.a.authority.value.now_ms;p.a.device.value.button_down=true;CHECK(p.a.owner->review_poll(local,state));
-            p.a.authority.value.now_ms+=2000;p.a.device.value.button_down=false;CHECK(p.a.owner->review_poll(local,state));CHECK(state.confirmed);}
+            ++p.a.authority.value.now_ms;CHECK(p.a.owner->review_poll(local,state));
+            p.a.authority.value.now_ms+=2000;p.a.device.value.approved=true;CHECK(p.a.owner->review_poll(local,state));CHECK(state.confirmed);}
         CHECK(p.a.owner->review_start(purpose,token,state));const auto generation=state.generation,revision=state.revision;bool fired=false;
         p.a.device.callback=[&]{if(!fired){fired=true;EnrollmentReviewState nested{};
             if(action==0)CHECK(!p.a.owner->review_start(purpose,other,nested));
@@ -795,8 +799,8 @@ int main() {
     // even when its physical observer accepted inside the original 120s window.
     {FreshPair p;p.handshake();EnrollmentReviewToken token{};token.fill(0x78);EnrollmentReviewState state{};
      const auto began=p.a.authority.value.now_ms;CHECK(p.a.owner->review_start(EnrollmentReviewPurpose::code,token,state));
-     ++p.a.authority.value.now_ms;p.a.device.value.button_down=true;CHECK(p.a.owner->review_poll(token,state));
-     p.a.authority.value.now_ms+=2000;p.a.device.value.button_down=false;unsigned samples=0;
+     ++p.a.authority.value.now_ms;CHECK(p.a.owner->review_poll(token,state));
+     p.a.authority.value.now_ms+=2000;p.a.device.value.approved=true;unsigned samples=0;
      p.a.device.callback=[&]{if(++samples==4)p.a.authority.value.now_ms=began+EnrollmentCandidateSession::kInvitationWindowMs;};
      CHECK(!p.a.owner->review_poll(token,state));CHECK(!state.confirmed);
      CHECK(p.a.owner->review_refusal()==EnrollmentReviewRefusal::expired);

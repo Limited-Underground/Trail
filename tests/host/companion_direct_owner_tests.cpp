@@ -10,6 +10,9 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <vector>
+
+#include "fake_secure_random.hpp"
 
 namespace {
 using namespace opentrail::companion;
@@ -498,6 +501,174 @@ void catalog_survives_a_restart() {
     CHECK(result.status == Status::ok && result.state == State::accepted && result.binding == wire(b));
 }
 
+// D-271: the approval operations answer the board's approval slots.
+struct ApprovalFixture {
+    opentrail::security::test_support::FakeSecureRandomSource random;
+    PhoneApprovalAuthority approvals{random};
+    Kv storage;
+    Pairing pairing;
+    Packets packets;
+    Authority authority;
+    Link link;
+    DirectConversationOwner owner{storage, pairing, packets};
+    ConfigurationDirectOwner backend{authority, owner, link, nullptr, &approvals};
+    ApprovalKey local{}, peer{}, value{};
+
+    ApprovalFixture() {
+        std::vector<std::uint8_t> bytes(opentrail::security::test_support::FakeSecureRandomSource::kScriptCapacity);
+        for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<std::uint8_t>(0x30 + i);
+        CHECK(random.load_bytes(bytes.data(), bytes.size()));
+        random.set_state(opentrail::security::EntropyState::ready);
+        local.fill(0x11);
+        peer.fill(0x22);
+        value.fill(0x33);
+    }
+    ApprovalOwner who() const {
+        return {authority.value.context.owner, authority.value.context.owner_generation};
+    }
+    ApprovalAttempt open(std::uint64_t window = 60000) {
+        const auto attempt = approvals.open(who(), ApprovalKind::board_pair, local, peer, value,
+                                            authority.value.now_ms, authority.value.now_ms + window);
+        CHECK(attempt);
+        return *attempt;
+    }
+    DirectConfigurationResult run(const DirectConfigurationCommand& command,
+                                  std::optional<std::uint64_t> admitted = std::nullopt) {
+        ++authority.value.now_ms;
+        const auto result = backend.execute(authority.value.context, command,
+                                            admitted ? *admitted : authority.value.now_ms);
+        CHECK(result.operation == command.operation);
+        std::array<std::uint8_t, kConfigurationPayloadBytes> bytes{};
+        CHECK(encode_direct_configuration_result(result, bytes.data(), bytes.size()).encoded());
+        return result;
+    }
+    DirectConfigurationResult approve(const ApprovalAttempt& attempt, std::uint8_t kind = 7,
+                                      std::optional<ApprovalKey> named_peer = std::nullopt) {
+        DirectConfigurationCommand c{Op::approve};
+        c.approval.attempt = attempt;
+        c.approval.kind = kind;
+        c.approval.peer = named_peer ? *named_peer : peer;
+        c.approval.value = value;
+        return run(c);
+    }
+    DirectConfigurationResult reject(const ApprovalAttempt& attempt) {
+        DirectConfigurationCommand c{Op::reject};
+        c.approval.attempt = attempt;
+        return run(c);
+    }
+};
+
+void approval_ops_without_an_authority_are_unavailable() {
+    scenario = "approval ops without an authority are unavailable";
+    Fixture f;
+    DirectConfigurationCommand approve{Op::approve}, reject{Op::reject};
+    approve.approval.attempt.fill(1);
+    approve.approval.kind = 7;
+    approve.approval.peer.fill(2);
+    reject.approval.attempt.fill(1);
+    CHECK(f.run({Op::approval}).status == Status::unavailable);
+    CHECK(f.run(approve).status == Status::unavailable);
+    CHECK(f.run(reject).status == Status::unavailable);
+    CHECK(f.pairing.begins == 0 && f.storage.commits == 0);
+}
+
+void approval_reads_the_oldest_open_slot() {
+    scenario = "approval reads the oldest open slot";
+    ApprovalFixture f;
+    CHECK(f.run({Op::approval}).status == Status::busy);  // no slot open
+    const auto attempt = f.open();
+    const auto shown = f.run({Op::approval});
+    CHECK(shown.status == Status::ok && shown.approval.attempt == attempt && shown.approval.kind == 7 &&
+          shown.approval.local == f.local && shown.approval.peer == f.peer && shown.approval.value == f.value &&
+          shown.approval.remaining_ms == 59999);
+    CHECK(f.approve(attempt).status == Status::ok);
+    CHECK(f.run({Op::approval}).status == Status::busy);  // answered
+    // The chat catalog is not needed for the board's slots.
+    f.storage.fail_read = true;
+    CHECK(f.run({Op::approval}).status == Status::busy);
+}
+
+void approve_answers_exactly() {
+    scenario = "approve answers exactly";
+    ApprovalFixture f;
+    auto unknown = f.open();
+    const auto attempt = unknown;
+    unknown[0] ^= 1;
+    CHECK(f.approve(unknown).status == Status::stale);
+    CHECK(f.run({Op::approval}).status == Status::ok);  // the real slot stays open
+    CHECK(f.approve(attempt, 9).status == Status::refused);  // not a kind: refused before the slots
+    CHECK(f.run({Op::approval}).status == Status::ok);
+    CHECK(f.approve(attempt).status == Status::ok);
+    CHECK(f.approvals.approved(attempt, f.who(), f.authority.value.now_ms));
+    CHECK(f.approve(attempt).status == Status::stale);  // once only
+
+    ApprovalKey other = f.peer;
+    other[31] ^= 1;
+    const auto wrong = f.open();
+    CHECK(f.approve(wrong, 7, other).status == Status::refused);
+    CHECK(f.run({Op::approval}).status == Status::busy && f.approve(wrong).status == Status::stale);
+    const auto kind = f.open();
+    CHECK(f.approve(kind, 1).status == Status::refused);
+    CHECK(!f.approvals.alive(kind, f.who(), f.authority.value.now_ms));
+
+    const auto late = f.open(10);
+    f.authority.value.now_ms += 10;
+    CHECK(f.approve(late).status == Status::expired);
+    CHECK(f.approve(late).status == Status::stale);
+}
+
+void reject_closes_the_slot() {
+    scenario = "reject closes the slot";
+    ApprovalFixture f;
+    const auto attempt = f.open();
+    CHECK(f.reject(attempt).status == Status::ok);
+    CHECK(f.run({Op::approval}).status == Status::busy && f.reject(attempt).status == Status::stale);
+    CHECK(f.approve(attempt).status == Status::stale);
+    const auto late = f.open(10);
+    f.authority.value.now_ms += 10;
+    CHECK(f.reject(late).status == Status::expired);
+}
+
+void approval_ops_only_for_the_current_protected_context() {
+    scenario = "approval ops only for the current protected context";
+    ApprovalFixture f;
+    const auto attempt = f.open();
+    DirectConfigurationCommand approve{Op::approve};
+    approve.approval.attempt = attempt;
+    approve.approval.kind = 7;
+    approve.approval.peer = f.peer;
+    approve.approval.value = f.value;
+    // A stale admission, another context, or a disconnected link: refused,
+    // and the slot is untouched.
+    const auto stale_admission = f.authority.value.now_ms;
+    f.authority.value.now_ms += DeviceNameOwner::admission_lifetime_ms + 10;
+    CHECK(f.run(approve, stale_admission).status == Status::refused);
+    CHECK(f.run({Op::approval}, stale_admission).status == Status::refused);
+    auto other = f.authority.value.context;
+    ++other.session_nonce;
+    CHECK(f.backend.execute(other, approve, f.authority.value.now_ms).status == Status::refused);
+    f.authority.value.phase = DeviceNamePhase::disconnected;
+    CHECK(f.run(approve).status == Status::refused);
+    f.authority.value.phase = DeviceNamePhase::ready;  // Ready is connected too
+    CHECK(f.approvals.alive(attempt, f.who(), f.authority.value.now_ms));
+    CHECK(f.run(approve).status == Status::ok);
+}
+
+void another_owner_generation_cannot_read_or_answer() {
+    scenario = "another owner generation cannot read or answer";
+    ApprovalFixture f;
+    const auto opened_for = f.who();
+    const auto attempt = f.open();
+    ++f.authority.value.context.owner_generation;  // the phone owner changed
+    CHECK(f.run({Op::approval}).status == Status::busy);
+    CHECK(f.approve(attempt).status == Status::stale);
+    CHECK(!f.approvals.alive(attempt, opened_for, f.authority.value.now_ms));  // and the slot is closed
+    // An owner context with no owner answers unavailable.
+    ApprovalFixture g;
+    g.authority.value.context.owner = 0;
+    CHECK(g.run({Op::approval}).status == Status::unavailable);
+}
+
 }  // namespace
 
 int main() {
@@ -512,6 +683,12 @@ int main() {
         send_waits_for_the_radio_route,
         send_and_polls_reach_the_radio_route,
         catalog_survives_a_restart,
+        approval_ops_without_an_authority_are_unavailable,
+        approval_reads_the_oldest_open_slot,
+        approve_answers_exactly,
+        reject_closes_the_slot,
+        approval_ops_only_for_the_current_protected_context,
+        another_owner_generation_cannot_read_or_answer,
     };
     for (const auto test : tests) test();
     std::cout << "PASS " << std::size(tests) << " direct configuration backend groups\n";

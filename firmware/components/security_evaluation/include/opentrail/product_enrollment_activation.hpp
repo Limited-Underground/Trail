@@ -117,9 +117,11 @@ public:
         const bool ok=operation([&]{return begun_ && (result=endpoint_.offer())!=nullptr;});
         return ok ? result : nullptr;
     }
-    // Trusted device-port gesture only: callers cannot pass a confirmation bool
-    // or an offer as authority. A held-at-entry button is never confirmation.
-    bool poll_confirmation(bool short_release_waits=false) {
+    // Trusted device-port approval only: callers cannot pass a confirmation
+    // bool or an offer as authority. D-271: the port's approver approves the
+    // exact visible page (its subject is the complete transcript); no button.
+    // The argument is kept for existing callers and has no effect.
+    bool poll_confirmation(bool /*unused*/=false) {
         return operation([&]{
             if(!begun_ || !binding_ || receipt_) return false;
             const auto* current_offer=endpoint_.offer();
@@ -136,34 +138,25 @@ public:
                 frame.group=independent_invitation_detail::decode(binding_->invitation()).group;
                 constexpr char hex[]="0123456789ABCDEF";
                 for(unsigned i=0;i<4;++i){frame.digits[0][i*2]=hex[current_offer->transcript()[i]>>4];frame.digits[0][i*2+1]=hex[current_offer->transcript()[i]&15];}
+                frame.subject=current_offer->transcript();
                 revision_=frame.revision;
                 if(!port_.show(frame) || reentered_) return false;
                 last_=sample.now_ms;sample=port_.sample();
                 if(reentered_ || !(sample.context==context_) || sample.display_revision!=revision_ || sample.now_ms<last_ || sample.now_ms>=confirmation_->deadline_ms()) return false;
-                displayed_=true;last_=sample.now_ms;released_=!sample.button_down;return true;
+                displayed_=true;last_=sample.now_ms;return true;
             }
             if(sample.display_revision!=revision_ || sample.now_ms<last_ ||
                current_offer->transcript()!=confirmation_->transcript()) return false;
             last_=sample.now_ms;
-            if(!sample.button_down) {
-                if(pressed_) {
-                    const auto elapsed=sample.now_ms-pressed_at_;pressed_=false;
-                    if(short_release_waits && elapsed<1000){released_=true;return true;}
-                    if(elapsed<1000 || elapsed>3000) return false;
-                    // The underlying owner requires its own live object address;
-                    // snapshot above binds the displayed contents, never authority.
-                    if(!endpoint_.confirm(*current_offer) || reentered_) return false;
-                    if(prior_) {
-                        if(!source_->handoff_retained())return false;
-                        return journal_.prepare_rekey(*binding_,generation_,operation_id_,receipt_);
-                    }
-                    return journal_.prepare(*binding_,generation_,operation_id_,receipt_);
-                }
-                released_=true;return true;
+            if(!sample.approved) return true;  // still waiting for the approval
+            // The underlying owner requires its own live object address;
+            // snapshot above binds the displayed contents, never authority.
+            if(!endpoint_.confirm(*current_offer) || reentered_) return false;
+            if(prior_) {
+                if(!source_->handoff_retained())return false;
+                return journal_.prepare_rekey(*binding_,generation_,operation_id_,receipt_);
             }
-            if(!released_) return true;
-            if(!pressed_){pressed_=true;pressed_at_=sample.now_ms;}
-            return sample.now_ms-pressed_at_<=3000;
+            return journal_.prepare(*binding_,generation_,operation_id_,receipt_);
         });
     }
     // Versioned observation: the legacy CONFIRM operation remains one-shot.
@@ -322,8 +315,7 @@ private:
             last_=sample.now_ms;
             const bool accepted=receipt_.has_value();
             staged={revision_,accepted,accepted?EnrollmentReviewGesture::accepted:
-                pressed_?EnrollmentReviewGesture::pressing:released_?EnrollmentReviewGesture::ready:
-                EnrollmentReviewGesture::wait_release};
+                EnrollmentReviewGesture::ready};
             return true;
         });
         if(ok)output=staged;
@@ -369,8 +361,8 @@ private:
     FingerprintReviewPort& port_; FingerprintReviewContext context_{};
     EnrollmentPreparationOwner* source_{nullptr}; // Owner/dependencies must outlive this composition.
     std::optional<IndependentConfirmationOffer> confirmation_;
-    std::uint64_t revision_{},last_{},pressed_at_{};
-    bool displayed_{},released_{},pressed_{};
+    std::uint64_t revision_{},last_{};
+    bool displayed_{};
     InvitationRole role_; InvitationKey signer_;
     bool (*lifecycle_guard_)(void*){nullptr};void* lifecycle_context_{nullptr};
     std::optional<PreparedEnrollmentReceipt> receipt_;

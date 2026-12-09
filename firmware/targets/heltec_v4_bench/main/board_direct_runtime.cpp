@@ -324,6 +324,11 @@ void attach_direct_runtime(BoardPairingRuntime& pairing, BoardMessagingRuntime& 
     ports().attach(pairing, messaging, radio);
 }
 
+companion::PhoneApprovalAuthority& phone_approvals() {
+    static companion::PhoneApprovalAuthority instance{random_proxy()};
+    return instance;
+}
+
 security_evaluation::F5RekeySession* direct_identity_holder() { return direct_radio().identity_holder(); }
 
 bool direct_location_audience(std::uint64_t scope_id, std::uint64_t generation) {
@@ -354,7 +359,7 @@ companion::ConfigurationDirectBackend& companion_direct_backend(
     auto& p = ports();
     auto& radio = direct_radio();
     static companion::DirectConversationOwner owner{p.storage(), p, radio};
-    static companion::ConfigurationDirectOwner backend{authority, owner, p, &radio};
+    static companion::ConfigurationDirectOwner backend{authority, owner, p, &radio, &phone_approvals()};
     static LocationSource location;
     g_owner = &owner;
     radio.bind(owner);

@@ -24,6 +24,11 @@ constexpr std::size_t kDeliveryBytes = kTextHeaderBytes;
 // I-213: received ok adds the sender's message id before the text.
 constexpr std::size_t kReceivedHeaderBytes = kTextHeaderBytes + 4;
 constexpr std::size_t kLocationResultBytes = kHeader + 24;
+constexpr std::size_t kAttempt = kDirectConfigurationAttemptBytes;
+constexpr std::size_t kRejectBytes = kHeader + kAttempt;
+constexpr std::size_t kApproveBytes = kHeader + kAttempt + 4 + 2 * kId;
+constexpr std::size_t kApprovalResultBytes = kHeader + kAttempt + 8 + 3 * kId;
+static_assert(kApprovalResultBytes == kConfigurationPayloadBytes);
 constexpr std::uint32_t kLocationStaleSeconds = 150;
 constexpr std::uint32_t kLocationRemoveSeconds = 240;
 static_assert(kLocationResultBytes == 32);
@@ -44,7 +49,51 @@ bool binding_valid(const DirectConfigurationBinding& b) { return nonzero(b.peer)
 bool zero(const std::uint8_t* in, std::size_t size) {
     return std::all_of(in, in + size, [](std::uint8_t v) { return v == 0; });
 }
-bool known_op(std::uint8_t value) { return value >= 1 && value <= static_cast<std::uint8_t>(Op::collected); }
+bool known_op(std::uint8_t value) { return value >= 1 && value <= static_cast<std::uint8_t>(Op::reject); }
+bool attempt_valid(const DirectConfigurationApproval& a) {
+    return std::any_of(a.attempt.begin(), a.attempt.end(), [](std::uint8_t v) { return v != 0; });
+}
+bool kind_valid(std::uint8_t kind) { return kind >= 1 && kind <= kDirectConfigurationApprovalKindMax; }
+// approve names an open slot exactly: attempt, kind and a peer (value may be zero).
+bool approve_valid(const DirectConfigurationApproval& a) {
+    return attempt_valid(a) && kind_valid(a.kind) && nonzero(a.peer) && a.remaining_ms == 0 && !nonzero(a.local);
+}
+bool reject_valid(const DirectConfigurationApproval& a) {
+    return attempt_valid(a) && a.kind == 0 && a.remaining_ms == 0 && !nonzero(a.local) && !nonzero(a.peer) &&
+           !nonzero(a.value);
+}
+bool view_valid(const DirectConfigurationApproval& a) {
+    return attempt_valid(a) && kind_valid(a.kind) && nonzero(a.local) && nonzero(a.peer) && a.local != a.peer &&
+           a.remaining_ms != 0 && a.remaining_ms <= kDirectConfigurationApprovalWindowMs;
+}
+void write_approval(std::uint8_t* out, const DirectConfigurationApproval& a, bool view) {
+    std::copy(a.attempt.begin(), a.attempt.end(), out);
+    out[kAttempt] = a.kind;
+    auto* keys = out + kAttempt + 4;
+    if (view) {
+        put(keys, a.remaining_ms);
+        keys += 4;
+        std::copy(a.local.begin(), a.local.end(), keys);
+        keys += kId;
+    }
+    std::copy(a.peer.begin(), a.peer.end(), keys);
+    std::copy(a.value.begin(), a.value.end(), keys + kId);
+}
+DirectConfigurationApproval read_approval(const std::uint8_t* in, bool view) {
+    DirectConfigurationApproval a{};
+    std::copy_n(in, kAttempt, a.attempt.begin());
+    a.kind = in[kAttempt];
+    const auto* keys = in + kAttempt + 4;
+    if (view) {
+        a.remaining_ms = get<std::uint32_t>(keys);
+        keys += 4;
+        std::copy_n(keys, kId, a.local.begin());
+        keys += kId;
+    }
+    std::copy_n(keys, kId, a.peer.begin());
+    std::copy_n(keys + kId, kId, a.value.begin());
+    return a;
+}
 bool binding_op(Op op) { return op == Op::accept || op == Op::finish || op == Op::end || op == Op::block; }
 bool event_op(Op op) { return op == Op::received || op == Op::delivery || op == Op::location; }
 // The phone's text message ids (the board's own frames use the top bit).
@@ -127,6 +176,9 @@ std::size_t command_size(const DirectConfigurationCommand& c) {
         return poll_valid(c.text) && c.text.message_id == 0 ? kTextHeaderBytes : 0;
     case Op::collected:
         return poll_valid(c.text) && text_id(c.text.message_id) ? kTextHeaderBytes : 0;
+    case Op::approval: return kHeader;
+    case Op::approve: return approve_valid(c.approval) ? kApproveBytes : 0;
+    case Op::reject: return reject_valid(c.approval) ? kRejectBytes : 0;
     }
     return 0;
 }
@@ -158,6 +210,7 @@ std::size_t result_size(const DirectConfigurationResult& r) {
     case Op::read: return read_result_valid(r) ? kReadResultBytes : 0;
     case Op::read_blocked:
         return r.slot < kDirectConfigurationBlocked && !nonzero(r.binding.scope) ? kBlockedResultBytes : 0;
+    case Op::approval: return view_valid(r.approval) ? kApprovalResultBytes : 0;
     default: return kHeader;
     }
 }
@@ -192,6 +245,8 @@ ConfigurationEncodeResult encode_direct_configuration_command(const DirectConfig
     case Op::received: case Op::delivery: case Op::location: case Op::collected:
         write_text_header(body, c.text);
         break;
+    case Op::approve: write_approval(body, c.approval, false); break;
+    case Op::reject: std::copy(c.approval.attempt.begin(), c.approval.attempt.end(), body); break;
     default:
         if (binding_op(c.operation)) write_binding(body, c.binding);
         break;
@@ -227,6 +282,14 @@ ConfigurationDecodeResult<DirectConfigurationCommand> decode_direct_configuratio
     case Op::received: case Op::delivery: case Op::location: case Op::collected:
         if (size != kTextHeaderBytes || !zero(body + 1, 3)) return {ConfigurationCodecError::malformed, {}};
         c.text = read_text(body, 0);
+        break;
+    case Op::approve:
+        if (size != kApproveBytes || !zero(body + kAttempt + 1, 3)) return {ConfigurationCodecError::malformed, {}};
+        c.approval = read_approval(body, false);
+        break;
+    case Op::reject:
+        if (size != kRejectBytes) return {ConfigurationCodecError::malformed, {}};
+        std::copy_n(body, kAttempt, c.approval.attempt.begin());
         break;
     default:
         if (binding_op(c.operation)) {
@@ -275,6 +338,7 @@ ConfigurationEncodeResult encode_direct_configuration_result(const DirectConfigu
             put(body + 16, static_cast<std::uint32_t>(r.location.latitude_e4));
             put(body + 20, static_cast<std::uint32_t>(r.location.longitude_e4));
             break;
+        case Op::approval: write_approval(body, r.approval, true); break;
         default: break;
         }
     }
@@ -327,6 +391,11 @@ ConfigurationDecodeResult<DirectConfigurationResult> decode_direct_configuration
             r.location.age_seconds = get<std::uint32_t>(body + 12);
             r.location.latitude_e4 = static_cast<std::int32_t>(get<std::uint32_t>(body + 16));
             r.location.longitude_e4 = static_cast<std::int32_t>(get<std::uint32_t>(body + 20));
+            break;
+        case Op::approval:
+            if (size != kApprovalResultBytes || !zero(body + kAttempt + 1, 3))
+                return {ConfigurationCodecError::malformed, {}};
+            r.approval = read_approval(body, true);
             break;
         default: return {ConfigurationCodecError::malformed, {}};
         }

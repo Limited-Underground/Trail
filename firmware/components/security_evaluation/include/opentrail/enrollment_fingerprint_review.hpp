@@ -1,6 +1,8 @@
 #pragma once
-// OT-0238b candidate owner; hardware port/provisioning integration is not yet wired.
-// Serialized owner polls a trusted device port. No command/caller confirm Boolean.
+// OT-0238b candidate owner. Serialized owner polls a trusted device port. No
+// command/caller confirm Boolean. D-271: a page is confirmed when the port's
+// approver approves that exact visible page (the phone, or the route's own
+// consent); no button press is asked for.
 #include "opentrail/enrollment_identity_binding.hpp"
 #include "opentrail/enrollment_review_io.hpp"
 
@@ -110,8 +112,7 @@ public:
         if(local==peer_page_ || !poll_display(local))return false;
         const bool confirmed=peer_page_?confirmed_:local_confirmed_;
         out={revision_,confirmed,confirmed?EnrollmentReviewGesture::accepted:
-            pressed_?EnrollmentReviewGesture::pressing:released_?EnrollmentReviewGesture::ready:
-            EnrollmentReviewGesture::wait_release};
+            EnrollmentReviewGesture::ready};
         return true;
     }
     bool local_confirmed() const {return local_confirmed_ && !spent_ && !cancelled_;}
@@ -125,20 +126,9 @@ private:
         if(!peer_page_ && !local_allowed)return true;
         auto& confirmed=peer_page_?confirmed_:local_confirmed_;
         if(confirmed)return true;
-        if (!sample.button_down) {
-            if (pressed_) {
-                const auto held = sample.now_ms - pressed_at_;
-                pressed_ = false;
-                if (held >= hold_ms && held <= maximum_hold_ms) {
-                    confirmed = true; confirmed_at_ = sample.now_ms;
-                }
-            }
-            released_ = true;
-        } else if (released_ && !pressed_) {
-            pressed_ = true; pressed_at_ = sample.now_ms;
-        } else if (pressed_ && sample.now_ms - pressed_at_ > maximum_hold_ms) {
-            refusal_=EnrollmentReviewRefusal::gesture_invalid;return stop();
-        }
+        // observe() already checked this sample's context, revision and
+        // deadline: the approval is for exactly the page on screen.
+        if (sample.approved) { confirmed = true; confirmed_at_ = sample.now_ms; }
         return true;
     }
 public:
@@ -209,10 +199,11 @@ private:
         // Only the legitimate LOCAL -> PEER transition preserves the distinct
         // own-identity observation. An unrelated page change invalidates it.
         local_confirmed_=peer && !peer_page_ && local_confirmed_;
-        ++revision_; peer_page_=peer; confirmed_=false; released_=false; pressed_=false;
+        ++revision_; peer_page_=peer; confirmed_=false;
         FingerprintReviewFrame frame{}; frame.revision=revision_; frame.peer_page=peer; frame.local_role=role_; frame.group=group_;
         constexpr char hex[]="0123456789ABCDEF";
         const auto& key=peer ? peer_ : local_;
+        frame.subject=key;
         for (std::size_t i=0;i<key.size();++i) {
             frame.digits[i/8][2*(i%8)]=hex[key[i]>>4];
             frame.digits[i/8][2*(i%8)+1]=hex[key[i]&15];
@@ -221,15 +212,15 @@ private:
         FingerprintReviewSample sample{};
         return observe(sample) || stop();
     }
-    static constexpr std::uint64_t review_window_ms=120000, hold_ms=1000, maximum_hold_ms=3000;
+    static constexpr std::uint64_t review_window_ms=120000;
     // D-110: a request's own deadline may give the review up to 5 minutes
     // (board pairing, SelectedEnrollmentRequestOwner::kBoardPairingLimitMs).
     static constexpr std::uint64_t maximum_review_window_ms=300000;
     FingerprintReviewPort& port_;
     const InvitationKey local_; const InvitationRole role_; const std::uint64_t group_;
     InvitationKey peer_{}; FingerprintReviewContext context_{};
-    std::uint64_t deadline_{},last_{},revision_{},pressed_at_{},confirmed_at_{};
-    bool begun_{},spent_{},cancelled_{},busy_{},peer_page_{},released_{},pressed_{},confirmed_{},local_confirmed_{};
+    std::uint64_t deadline_{},last_{},revision_{},confirmed_at_{};
+    bool begun_{},spent_{},cancelled_{},busy_{},peer_page_{},confirmed_{},local_confirmed_{};
     EnrollmentReviewRefusal refusal_{EnrollmentReviewRefusal::device_failure};
 };
 }

@@ -67,8 +67,8 @@ void activate_new_pair(EnrollmentCandidateSession& a,FreshNode& local,FreshNode&
  EvaluationEnrollmentCandidate candidate{};CHECK(a.export_candidate(candidate));
  CHECK(a.receive_candidate(b.candidate));CHECK(b.owner->receive_candidate(candidate));
  auto review=[](EnrollmentCandidateSession& s,FreshNode& n,EvaluationEnrollmentOffer& offer){
-  CHECK(s.show_peer());CHECK(s.poll_review());++n.authority.value.now_ms;n.device.value.button_down=true;CHECK(s.poll_review());
-  n.authority.value.now_ms+=1000;n.device.value.button_down=false;CHECK(s.poll_review());CHECK(s.finish_review(offer));};
+  CHECK(s.show_peer());CHECK(s.poll_review());++n.authority.value.now_ms;CHECK(s.poll_review());
+  n.authority.value.now_ms+=1000;n.device.value.approved=true;CHECK(s.poll_review());CHECK(s.finish_review(offer));};
  EvaluationEnrollmentOffer ao{},bo{};review(a,local,ao);review(*b.owner,b,bo);
  std::array<std::uint8_t,64> as{},bs{};
  CHECK(a.prepare_possession(bo,as));CHECK(b.owner->prepare_possession(ao,bs));
@@ -80,7 +80,7 @@ void activate_new_pair(EnrollmentCandidateSession& a,FreshNode& local,FreshNode&
  CHECK(a.begin_handshake(bs));CHECK(b.owner->begin_handshake(as));
  auto handshake=[](EnrollmentCandidateSession& from,EnrollmentCandidateSession& to){HandshakeFrame frame{};CHECK(from.next_handshake(frame));CHECK(to.receive_handshake(frame));};
  handshake(a,*b.owner);handshake(*b.owner,a);handshake(a,*b.owner);
- auto confirm=[](EnrollmentCandidateSession& s,FreshNode& n){CHECK(s.poll_confirmation());++n.authority.value.now_ms;n.device.value.button_down=true;CHECK(s.poll_confirmation());n.authority.value.now_ms+=1000;n.device.value.button_down=false;CHECK(s.poll_confirmation());};
+ auto confirm=[](EnrollmentCandidateSession& s,FreshNode& n){CHECK(s.poll_confirmation());++n.authority.value.now_ms;CHECK(s.poll_confirmation());n.authority.value.now_ms+=1000;n.device.value.approved=true;CHECK(s.poll_confirmation());};
  confirm(a,local);confirm(*b.owner,b);
  auto control=[](EnrollmentCandidateSession& from,EnrollmentCandidateSession& to){EvaluationRecord frame{};CHECK(from.next_control(frame));CHECK(to.receive_control(frame));};
  control(a,*b.owner);control(*b.owner,a);control(a,*b.owner);control(*b.owner,a);

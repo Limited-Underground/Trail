@@ -1,8 +1,8 @@
 // Real-crypto test of first board pairing over a simulated LoRa link
 // (V1 F5, step R2a): two EnrollmentCandidateSession instances, each driven by
 // a PairingSessionAdapter and a PairingCoordinator, exchange real frames.
-// A simulated person presses each board's button when it shows a key or the
-// transcript. Fixture types follow enrollment_candidate_session_tests.cpp.
+// A simulated person approves each page on the board's phone when the board
+// shows a key or the transcript (D-271: no button press). Fixture types follow enrollment_candidate_session_tests.cpp.
 #include "product_enrollment_fixture.hpp"
 #include "opentrail/enrollment_candidate_session.hpp"
 #include "opentrail/pairing_session_adapter.hpp"
@@ -37,8 +37,10 @@ struct Device final : EnrollmentSessionDevicePort {
         bound = false; return true;
     }
     FingerprintReviewSample sample() override { value.now_ms = authority.value.now_ms; return value; }
+    // D-271: a new page starts unapproved; value.approved is the approver's
+    // answer for the page with display_revision.
     bool show(const FingerprintReviewFrame& f) override {
-        frame = f; value.display_revision = f.revision; return true;
+        frame = f; value.display_revision = f.revision; value.approved = false; return true;
     }
 };
 struct CompletionStorage final : persistence::PersistentStorage {
@@ -90,10 +92,9 @@ struct Board {
     InvitationRole role;
     const SessionStores* stores{};
     std::uint64_t clock_base_ms{}, signed_deadline_ms{};
-    // simulated person
-    bool pressing{};
-    std::uint64_t pressed_at{};
-    unsigned presses{};
+    // simulated person: one approval per prompt
+    bool approving{};
+    unsigned approvals{};
     std::uint64_t confirm_after_ms{};
     PairingSessionAdapter::Prompt last_prompt{PairingSessionAdapter::Prompt::none};
 
@@ -122,8 +123,8 @@ struct Board {
         session.reset();
         ++authority.value.context.runtime;
         refill(seed);
-        pressing = false;
-        device.value.button_down = false;
+        approving = false;
+        device.value.approved = false;
         last_prompt = PairingSessionAdapter::Prompt::none;
         construct();
     }
@@ -168,17 +169,15 @@ struct Board {
         CHECK(session->start_pairing(role, 123456));
         adapter.emplace(*session);
     }
-    // Press for 1.2 s whenever the board asks the person to look and press.
+    // Approve the page whenever the board asks the person to look and approve.
+    // A page drawn again for the same prompt is approved again, counted once.
     void person(std::uint64_t now) {
         const auto p = adapter->prompt();
-        if (p != last_prompt) { last_prompt = p; pressing = false; device.value.button_down = false; return; }
+        if (p != last_prompt) { last_prompt = p; approving = false; device.value.approved = false; return; }
         if (p == PairingSessionAdapter::Prompt::none) return;
         if (p == PairingSessionAdapter::Prompt::transcript && now < confirm_after_ms) return;
-        if (!pressing) {
-            pressing = true; pressed_at = now; device.value.button_down = true;
-        } else if (device.value.button_down && now - pressed_at >= 1200) {
-            device.value.button_down = false; ++presses;
-        }
+        if (!approving) { approving = true; ++approvals; }
+        device.value.approved = true;
     }
 };
 
@@ -192,7 +191,7 @@ struct Result {
     Outcome a{}, b{};
     opentrail::protocol::pairing::FailReason reason_a{}, reason_b{};
     std::size_t step_a{}, step_b{};
-    unsigned frames_a{}, frames_b{}, presses_a{}, presses_b{};
+    unsigned frames_a{}, frames_b{}, approvals_a{}, approvals_b{};
     unsigned prepared_a{}, prepared_b{}, committed_a{}, committed_b{};
     bool ready_a{}, ready_b{}, fault_fired{};
     std::array<std::array<unsigned, 15>, 2> launch_checks{};
@@ -343,7 +342,7 @@ Result drive(Board& a, Board& b, int drop_a = -1, int drop_b = -1,
     r.completion_a = a.session->pairing_completion();
     r.completion_b = b.session->pairing_completion();
     r.frames_a = static_cast<unsigned>(sent_a); r.frames_b = static_cast<unsigned>(sent_b);
-    r.presses_a = a.presses; r.presses_b = b.presses;
+    r.approvals_a = a.approvals; r.approvals_b = b.approvals;
 
     return r;
 }
@@ -503,8 +502,8 @@ unsigned test_recoverable_tail() {
         CHECK(initial.completion_a.phase != PairingCompletionPhase::none);
         CHECK(initial.completion_b.phase != PairingCompletionPhase::none);
         CHECK(initial.completion_a.transaction == initial.completion_b.transaction);
-        const auto presses_a = a.presses;
-        const auto presses_b = b.presses;
+        const auto approvals_a = a.approvals;
+        const auto approvals_b = b.approvals;
         a.backend.at(0, EvaluationNamespace::membership).inner.clear();
         b.backend.at(0, EvaluationNamespace::membership).inner.clear();
         a.recover(171);
@@ -537,7 +536,7 @@ unsigned test_recoverable_tail() {
         CHECK(repaired.completion_b.generation == initial.completion_b.generation);
         CHECK(repaired.completion_a.peer == initial.completion_a.peer);
         CHECK(repaired.completion_b.peer == initial.completion_b.peer);
-        CHECK(a.presses == presses_a && b.presses == presses_b);
+        CHECK(a.approvals == approvals_a && b.approvals == approvals_b);
         // Recovered public commitment cannot restore the previous traffic keys.
         for (auto* board : {&a, &b}) {
             EvaluationRecord output{};
@@ -925,7 +924,7 @@ unsigned test_real_session_queued_launch_gates() {
     Board a(InvitationRole::initiator, 1, 100), b(InvitationRole::responder, 81, 50100);
     const auto r = drive(a, b, -1, -1, 123456, TailFault::none, Limits{}, true);
     CHECK(r.a == Outcome::paired && r.b == Outcome::paired);
-    CHECK(r.ready_a && r.ready_b && r.presses_a == 3 && r.presses_b == 3);
+    CHECK(r.ready_a && r.ready_b && r.approvals_a == 3 && r.approvals_b == 3);
     CHECK(r.completion_a.phase == PairingCompletionPhase::peer_confirmed &&
           r.completion_b.phase == PairingCompletionPhase::peer_confirmed);
     for (unsigned side = 0; side < 2; ++side) {
@@ -1035,7 +1034,7 @@ int main(int argc, char** argv) {
             const auto r = pairing_adapter_test::run(-1, -1, 123456,
                 pairing_adapter_test::TailFault::none, a_late ? deadline : 0, a_late ? 0 : deadline);
             CHECK(!r.ready_a && !r.ready_b);
-            CHECK((a_late ? r.presses_a : r.presses_b) == 2);
+            CHECK((a_late ? r.approvals_a : r.approvals_b) == 3);  // the late approval confirms nothing
             std::cout << "PASS 1 pairing session adapter groups\n";
             return 0;
         }
@@ -1054,11 +1053,11 @@ int main(int argc, char** argv) {
     unsigned groups = 0;
     {
         // Real sessions pair over the simulated link: own key, peer key and
-        // transcript each take one press on each board.
+        // transcript each take one phone approval on each board.
         const auto r = run();
         CHECK(r.a == Outcome::paired && r.b == Outcome::paired);
         CHECK(r.ready_a && r.ready_b);
-        CHECK(r.presses_a == 3 && r.presses_b == 3);
+        CHECK(r.approvals_a == 3 && r.approvals_b == 3);
         CHECK(r.frames_a == 12 && r.frames_b == 9);
         CHECK(r.completion_a.phase == PairingCompletionPhase::peer_confirmed);
         CHECK(r.completion_b.phase == PairingCompletionPhase::peer_confirmed);
@@ -1114,12 +1113,14 @@ int main(int argc, char** argv) {
         ++groups;
     }
     for (const bool a_late : {false, true}) {
-        // The simulated person releases no transcript gesture until the
-        // original request has expired. The peer's confirmation is insufficient.
+        // The simulated person approves the transcript only once the original
+        // request has expired (D-271: that late approval is still given, on
+        // the code page still shown). It confirms nothing, and the peer's
+        // confirmation is insufficient.
         const auto deadline = Limits{}.attempt_limit_ms;
         const auto r = run(-1, -1, 123456, TailFault::none, a_late ? deadline : 0, a_late ? 0 : deadline);
         CHECK(!r.ready_a && !r.ready_b);
-        CHECK((a_late ? r.presses_a : r.presses_b) == 2);
+        CHECK((a_late ? r.approvals_a : r.approvals_b) == 3);
         ++groups;
     }
     for (const auto fault : {TailFault::save_failure, TailFault::withdrawal, TailFault::final_loss}) {

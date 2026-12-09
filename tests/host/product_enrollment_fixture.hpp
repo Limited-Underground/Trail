@@ -11,11 +11,15 @@ struct Backend final : EvaluationGenerationBackend {
     Error write(std::uint64_t g,EvaluationNamespace n,Domain d,std::size_t s,std::size_t o,persistence::StorageByteView v) override{return at(g,n).write_slot(d,s,o,v);}
     Error sync(std::uint64_t g,EvaluationNamespace n,Domain d,std::size_t s) override{return at(g,n).sync_slot(d,s);}
 };
+// D-271: value.approved is the approver's answer for the visible page. A new
+// page starts unapproved unless keep_approval models a port that (wrongly)
+// reports an approval before the page was seen.
 struct Port final : FingerprintReviewPort {
     FingerprintReviewSample value{};
     FingerprintReviewFrame frame{};
+    bool keep_approval{false};
     FingerprintReviewSample sample() override{return value;}
-    bool show(const FingerprintReviewFrame& f) override{frame=f;value.display_revision=f.revision;return true;}
+    bool show(const FingerprintReviewFrame& f) override{frame=f;value.display_revision=f.revision;if(!keep_approval)value.approved=false;return true;}
 };
 void entropy(security::test_support::FakeSecureRandomSource& random,unsigned seed) {
     std::array<unsigned char,128> bytes{};
@@ -45,8 +49,8 @@ struct Node {
         CHECK(endpoint->prepare_identity());
         port.value.context={endpoint->boot_context(),generation,1};port.value.now_ms=100;
         EnrollmentFingerprintReview review(port,key,role,group);CHECK(review.begin(peer));CHECK(review.show_peer());CHECK(review.poll());
-        port.value.now_ms=101;port.value.button_down=true;CHECK(review.poll());
-        port.value.now_ms=1101;port.value.button_down=false;CHECK(review.poll());CHECK(review.take_review(reviewed));
+        port.value.now_ms=101;CHECK(review.poll());
+        port.value.now_ms=1101;port.value.approved=true;CHECK(review.poll());CHECK(review.take_review(reviewed));
         preparation.emplace(random,identity,allocator,port,std::move(*reviewed));
     }
 };
@@ -61,7 +65,7 @@ inline void restart_node(Node& n,const InvitationKey& signer,unsigned seed) {
     n.clock.value.now_ms=1101;
     n.endpoint.emplace(n.random,boot,roles,tx,rx,activation,n.journal,n.membership,n.evidence,n.binding_proof,n.clock,n.port,n.role,signer);
     CHECK(n.endpoint->prepare_identity());n.port.value.context={n.endpoint->boot_context(),n.generation,n.generation};
-    n.port.value.now_ms=1101;n.port.value.button_down=false;n.clock.value.now_ms=1101;
+    n.port.value.now_ms=1101;n.port.value.approved=false;n.clock.value.now_ms=1101;
     CHECK(n.endpoint->prepare_retained_comparison(n.random,n.identity,n.allocator,n.comparison));
 }
 struct ProductPair {
@@ -102,8 +106,8 @@ struct ProductPair {
     void begin(){CHECK(a.endpoint->begin(*a.trusted));CHECK(b.endpoint->begin(*b.trusted));}
     void handshake(){begin();auto transfer=[](Node& from,Node& to){HandshakeFrame frame{};CHECK(from.endpoint->next_handshake(frame));CHECK(to.endpoint->receive_handshake(frame));};transfer(a,b);transfer(b,a);transfer(a,b);}
     void confirm(){handshake();for(auto* n:{&a,&b}){CHECK(n->endpoint->poll_confirmation());
-        n->port.value.now_ms=1102;n->port.value.button_down=true;n->clock.value.now_ms=1102;CHECK(n->endpoint->poll_confirmation());
-        n->port.value.now_ms=2102;n->port.value.button_down=false;n->clock.value.now_ms=2102;CHECK(n->endpoint->poll_confirmation());}}
+        n->port.value.now_ms=1102;n->clock.value.now_ms=1102;CHECK(n->endpoint->poll_confirmation());
+        n->port.value.now_ms=2102;n->port.value.approved=true;n->clock.value.now_ms=2102;CHECK(n->endpoint->poll_confirmation());}}
     static void control(Node& from,Node& to){EvaluationRecord r{};CHECK(from.endpoint->next_control(r));CHECK(to.endpoint->receive_control(r));}
     void controls(){confirm();control(a,b);control(b,a);control(a,b);control(b,a);}
     void activate(){controls();CHECK(a.endpoint->commit_membership());CHECK(b.endpoint->commit_membership());}

@@ -9,7 +9,7 @@ int main(){
   CHECK(enrollment_review_cells_valid(out));
   for(const auto& row:out.text)CHECK(std::strlen(row.data())<=21 && row[21]==0);
   CHECK(std::string_view(out.text[6].data())=="G:0000000000000011");
-  CHECK(std::string_view(out.text[7].data())=="HOLD 1S THEN RELEASE");
+  CHECK(std::string_view(out.text[7].data())=="APPROVE ON PHONE");
  };
  for(auto* n:{&pair.a,&pair.b}){
   check(n->port.frame);EnrollmentReviewLayout out{};CHECK(enrollment_review_layout(n->port.frame,out));
@@ -29,7 +29,7 @@ int main(){
  }
  {auto f=identity;f.peer_page=false;f.group=UINT64_MAX;EnrollmentReviewLayout out{};
   CHECK(enrollment_review_layout(f,out));CHECK(std::string_view(out.text[6].data())=="G:FFFFFFFFFFFFFFFF");
-  CHECK(std::string_view(out.text[7].data())=="SHOW PEER TO CONFIRM");++groups;}
+  CHECK(std::string_view(out.text[7].data())=="NOTHING TO PRESS");++groups;}
  {auto f=code;f.digits[1][0]='1';EnrollmentReviewLayout out{};CHECK(!enrollment_review_layout(f,out));++groups;}
  std::cout<<"PASS "<<groups<<" enrollment review layout groups\n";
 }

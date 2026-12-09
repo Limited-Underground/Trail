@@ -10,8 +10,11 @@
 // cancelled, expires or the connection changes, the attempt ends.
 //
 // Trust is never decided here. The enrollment session authenticates every
-// frame; the person compares fingerprints and the transcript on each board and
-// presses the button (BOOT arbiter, which also preempts for factory reset).
+// frame. D-271: no button press. A board pairing's PEER ID page is approved by
+// this board's own phone (an approval slot naming the full peer key, answered
+// over the protected link); a direct chat's pages are approved by the route
+// itself, because each phone accepts the exact authenticated binding before
+// anything is committed (LocalStep::direct_consent).
 //
 // D-112 finishes only after durable peer proof, then answers repeats for
 // kLingerMs. Interrupted decisions recover in their saved transaction on a
@@ -29,13 +32,14 @@
 #include "opentrail/enrollment_session_review_device_port.hpp"
 #include "opentrail/pairing_coordinator.hpp"
 #include "opentrail/pairing_session_adapter.hpp"
+#include "opentrail/phone_review_approver.hpp"
 
 namespace opentrail::target::heltec_v4_bench {
 
 // F9 (D-230, D-232): the pairing of one conversation outside a group. The
 // direct consent owner admitted the phone's code and reserved the slot; this
-// runtime runs the same radio exchange, board review and button press in that
-// slot's scope, under the direct purpose. App task only.
+// runtime runs the same radio exchange and board review in that slot's scope,
+// under the direct purpose. App task only.
 class DirectPairingSource {
 public:
     virtual ~DirectPairingSource() = default;
@@ -54,15 +58,18 @@ class BoardPairingRuntime final : private companion::DeviceNameAuthoritySource {
 public:
     enum class Phase : std::uint8_t {
         idle,         // no attempt
-        running,      // exchanging frames or waiting for a press
+        running,      // exchanging frames or waiting for the phone's approval
         paired,       // durable local commit and verified peer commit
         failed,       // attempt ended; durable pending/local state may remain
         closed,       // terminal (factory reset)
     };
     static constexpr std::uint64_t kLingerMs = 15000;
 
-    BoardPairingRuntime(HeltecEnrollmentInputArbiter& input, security::SecureRandomSource& random)
-        : input_(input), random_(random) {}
+    BoardPairingRuntime(HeltecEnrollmentInputArbiter& input, security::SecureRandomSource& random,
+                        companion::PhoneApprovalAuthority& approvals)
+        : input_(input), random_(random), approvals_(approvals),
+          phone_approver_(approvals, static_cast<companion::DeviceNameAuthoritySource&>(*this)),
+          pair_input_(input, phone_approver_), direct_input_(input, automatic_approver_) {}
     ~BoardPairingRuntime() override { close(); }
     BoardPairingRuntime(const BoardPairingRuntime&) = delete;
     BoardPairingRuntime& operator=(const BoardPairingRuntime&) = delete;
@@ -111,7 +118,7 @@ public:
 
 private:
     using Session = security_evaluation::EnrollmentCandidateSession;
-    using Device = security_evaluation::EnrollmentSessionReviewDevicePort<HeltecEnrollmentInputArbiter>;
+    using Device = security_evaluation::EnrollmentSessionReviewDevicePort<ApprovingReviewInput>;
     using Coordinator = protocol::pairing::PairingCoordinator<security_evaluation::PairingSessionAdapter>;
     static constexpr std::uint64_t kClockDomain = 0x52324131;  // "R2A1", local constant
     static constexpr std::uint64_t kDirectClockDomain = 0x44495231;  // "DIR1", local constant
@@ -130,6 +137,11 @@ private:
 
     HeltecEnrollmentInputArbiter& input_;
     security::SecureRandomSource& random_;
+    // D-271: who approves the review pages (see the comment at the top).
+    companion::PhoneApprovalAuthority& approvals_;
+    companion::PhoneReviewApprover phone_approver_;
+    security_evaluation::AutomaticReviewApprover automatic_approver_{};
+    ApprovingReviewInput pair_input_, direct_input_;
     companion::SelectedEnrollmentRequestOwner request_{
         companion::SelectedEnrollmentRequestOwner::kBoardPairingLimitMs};  // D-110
     companion::SelectedEnrollmentRequest phone_{};

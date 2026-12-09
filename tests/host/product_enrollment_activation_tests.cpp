@@ -28,9 +28,12 @@ int main(){
      CHECK(!p.a.endpoint->send_status(1,r));CHECK(same_record(r,before));CHECK(p.a.endpoint->secrets_cleared());++groups;}
     {ProductPair p;p.controls();p.a.membership.callback=[&](char){CHECK(!p.a.endpoint->ready());};
      CHECK(!p.a.endpoint->commit_membership());CHECK(p.a.endpoint->secrets_cleared());++groups;}
+    // A stale page, another context, time running back, the deadline or a
+    // cancelled preparation refuses even with the approval reported (D-271).
     for(unsigned variant=0;variant<5;++variant){
         ProductPair p;p.handshake();CHECK(p.a.endpoint->poll_confirmation());
         CHECK(p.a.port.frame.purpose==EnrollmentDisplayPurpose::transcript_confirmation);
+        p.a.port.value.approved=true;
         switch(variant){
         case 0:++p.a.port.value.display_revision;break;
         case 1:++p.a.port.value.context.request;break;
@@ -40,15 +43,20 @@ int main(){
         }
         CHECK(!p.a.endpoint->poll_confirmation());CHECK(p.a.endpoint->secrets_cleared());++groups;
     }
-    {ProductPair p;p.handshake();p.a.port.value.button_down=true;CHECK(p.a.endpoint->poll_confirmation());
-     p.a.port.value.now_ms=2102;p.a.clock.value.now_ms=2102;p.a.port.value.button_down=false;CHECK(p.a.endpoint->poll_confirmation());
+    // An approval already reported when the code page is drawn does not
+    // confirm it: the page must be shown before any approval counts.
+    {ProductPair p;p.handshake();p.a.port.keep_approval=true;p.a.port.value.approved=true;CHECK(p.a.endpoint->poll_confirmation());
+     CHECK(p.a.port.frame.subject==p.a.endpoint->offer()->transcript());
      EvaluationRecord r{};CHECK(!p.a.endpoint->next_control(r));CHECK(p.a.endpoint->secrets_cleared());++groups;}
-    for(unsigned duration:{500U,3001U}){
-        ProductPair p;p.handshake();CHECK(p.a.endpoint->poll_confirmation());
-        p.a.port.value.now_ms=1102;p.a.clock.value.now_ms=1102;p.a.port.value.button_down=true;CHECK(p.a.endpoint->poll_confirmation());
-        p.a.port.value.now_ms+=duration;p.a.clock.value.now_ms+=duration;p.a.port.value.button_down=false;
-        CHECK(!p.a.endpoint->poll_confirmation());CHECK(p.a.endpoint->secrets_cleared());++groups;
-    }
+    // No approval never confirms: the page keeps waiting until its deadline.
+    {ProductPair p;p.handshake();CHECK(p.a.endpoint->poll_confirmation());
+     for(std::uint64_t at=1102;at<61101;at+=10000){p.a.port.value.now_ms=at;p.a.clock.value.now_ms=at;CHECK(p.a.endpoint->poll_confirmation());}
+     EvaluationRecord r{};CHECK(!p.a.endpoint->next_control(r));CHECK(p.a.endpoint->secrets_cleared());++groups;}
+    // The approval arriving later confirms exactly once.
+    {ProductPair p;p.handshake();CHECK(p.a.endpoint->poll_confirmation());
+     p.a.port.value.now_ms=1102;p.a.clock.value.now_ms=1102;CHECK(p.a.endpoint->poll_confirmation());
+     p.a.port.value.now_ms=2102;p.a.clock.value.now_ms=2102;p.a.port.value.approved=true;CHECK(p.a.endpoint->poll_confirmation());
+     CHECK(!p.a.endpoint->poll_confirmation());++groups;}
     {ProductPair p;p.activate();std::uint64_t newer{};CHECK(p.a.allocator.allocate(newer)&&newer==2);
      EvaluationRecord r{},before=r;CHECK(!p.a.endpoint->send_status(1,r));CHECK(same_record(r,before));CHECK(p.a.endpoint->secrets_cleared());++groups;}
     {ProductPair p;p.activate();p.a.preparation->cancel();CHECK(!p.a.endpoint->ready());CHECK(p.a.endpoint->secrets_cleared());++groups;}

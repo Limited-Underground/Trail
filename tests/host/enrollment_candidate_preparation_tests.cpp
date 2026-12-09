@@ -55,8 +55,8 @@ struct CandidateFixture {
     }
     void confirm(const EvaluationEnrollmentCandidate& peer) {
         CHECK(owner->begin(peer)); CHECK(owner->show_peer()); CHECK(owner->poll());
-        node.port.value.now_ms += 1; node.port.value.button_down=true; CHECK(owner->poll());
-        node.port.value.now_ms += 1000; node.port.value.button_down=false; CHECK(owner->poll());
+        node.port.value.now_ms += 1; CHECK(owner->poll());
+        node.port.value.now_ms += 1000; node.port.value.approved=true; CHECK(owner->poll());
     }
     void ready(const EvaluationEnrollmentCandidate& peer) {
         confirm(peer);
