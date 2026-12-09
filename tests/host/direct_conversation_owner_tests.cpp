@@ -670,6 +670,137 @@ void unwanted_invitation_can_be_blocked_before_consent() {
     CHECK(!full.owner->blocked(extra.peer));
 }
 
+// I-252: an attempt that dropped after this board's vote leaves a half chat
+// (local_accepted) that nothing can finish. A new authenticated, reviewed
+// attempt with the same peer replaces it instead of answering stale.
+void leftover_half_chat_is_replaced_by_a_new_attempt() {
+    const auto drop = [](Fixture& f) {
+        ++f.authority.context.transport_generation;
+        f.owner->observe(f.authority, Fixture::handle);
+    };
+    {
+        Fixture f;
+        const auto leftover = contact(1);
+        const auto old = f.review(leftover);
+        CHECK(f.owner->accept(f.authority, old) == DirectResult::ok);
+        drop(f);
+        CHECK(f.owner->finish(f.authority, old) != DirectResult::ok);
+        CHECK(f.owner->entry(0).state == DirectEntryState::waiting_for_peer);
+
+        const auto fresh = contact(1, 2);
+        const auto request = f.review(fresh);
+        CHECK(f.pairing.slot == 1u);
+        const auto votes = f.pairing.votes;
+        CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);
+        CHECK(f.pairing.votes == votes + 1);
+        CHECK(f.pairing.retired_scope && f.pairing.retired_scope->first == 0 &&
+              f.pairing.retired_scope->second == leftover);
+        CHECK(f.owner->entry(0).state == DirectEntryState::empty);
+        CHECK(!f.owner->scope_slot(leftover));
+        CHECK(f.owner->scope_slot(fresh) == 1u);
+        CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);  // a repeat is harmless
+        f.pairing.peer_vote = true;
+        CHECK(f.owner->finish(f.authority, request) == DirectResult::ok);
+        CHECK(f.owner->entry(1).state == DirectEntryState::accepted);
+        f.restart();
+        CHECK(f.owner->entry(0).state == DirectEntryState::empty);
+        CHECK(f.owner->scope_slot(fresh) == 1u && !f.owner->scope_slot(leftover));
+        f.pairing.sessions[fresh.scope] = 1;
+        CHECK(f.owner->activate(fresh) == DirectResult::ok);
+    }
+    {
+        // The leftover survives a restart and is still replaced.
+        Fixture f;
+        const auto leftover = contact(1);
+        CHECK(f.owner->accept(f.authority, f.review(leftover)) == DirectResult::ok);
+        f.restart();
+        CHECK(f.owner->entry(0).state == DirectEntryState::waiting_for_peer);
+        const auto request = f.review(contact(1, 2));
+        CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);
+        f.restart();
+        CHECK(f.owner->scope_slot(contact(1, 2)) == 1u && !f.owner->scope_slot(leftover));
+        CHECK(f.owner->entry(1).state == DirectEntryState::waiting_for_peer);
+    }
+    {
+        // A live chat with the peer is not replaced: the person ends it first.
+        Fixture f;
+        const auto live = contact(1);
+        f.accept(live);
+        const auto request = f.review(contact(1, 2));
+        const auto commits = f.storage.commits;
+        CHECK(f.owner->accept(f.authority, request) == DirectResult::stale);
+        CHECK(f.storage.commits == commits && !f.pairing.retired_scope);
+        CHECK(f.owner->scope_slot(live) == 0u && f.owner->entry(0).state == DirectEntryState::accepted);
+        CHECK(f.owner->finish(f.authority, request) != DirectResult::ok);
+    }
+    {
+        // A blocked peer stays blocked; a leftover with another peer stays.
+        Fixture f;
+        const auto other = contact(2);
+        CHECK(f.owner->accept(f.authority, f.review(other)) == DirectResult::ok);
+        drop(f);
+        const auto blocked = contact(1);
+        f.review(blocked);
+        CHECK(f.owner->block(blocked) == DirectResult::ok);
+        const auto request = f.review(contact(1, 2));
+        CHECK(f.owner->accept(f.authority, request) == DirectResult::blocked);
+        CHECK(f.owner->entry(0).state == DirectEntryState::waiting_for_peer);
+        CHECK(f.owner->scope_slot(other) == 0u);
+    }
+    {
+        // If the leftover cannot be cleared, nothing is voted and the next
+        // start finishes the retirement.
+        Fixture f;
+        const auto leftover = contact(1);
+        CHECK(f.owner->accept(f.authority, f.review(leftover)) == DirectResult::ok);
+        drop(f);
+        const auto request = f.review(contact(1, 2));
+        f.pairing.scope_retirement_available = false;
+        const auto votes = f.pairing.votes;
+        CHECK(f.owner->accept(f.authority, request) == DirectResult::unavailable);
+        CHECK(f.pairing.votes == votes && !f.owner->scope_slot(leftover));
+        CHECK(f.owner->entry(0).state == DirectEntryState::ending);
+        f.pairing.scope_retirement_available = true;
+        f.restart();
+        CHECK(f.owner->entry(0).state == DirectEntryState::empty);
+        const auto again = f.review(contact(1, 3));
+        CHECK(f.owner->accept(f.authority, again) == DirectResult::ok);
+    }
+    {
+        // Both boards kept a half chat; each replaces its own on the retry.
+        Fixture initiator;
+        Fixture responder;
+        responder.authority.context.owner = 12;
+        responder.role = CompanionEnrollmentRole::responder;
+        initiator.pairing.peer = &responder.pairing;
+        responder.pairing.peer = &initiator.pairing;
+        const auto a_peer = contact(2), b_peer = contact(1);
+        initiator.pairing.identity = b_peer.peer;
+        responder.pairing.identity = a_peer.peer;
+        for (const std::uint8_t scope : {1, 2}) {
+            auto a = a_peer, b = b_peer;
+            a.scope[1] = b.scope[1] = scope;
+            b.scope[0] = a.scope[0];
+            initiator.pairing.review = a;
+            responder.pairing.review = b;
+            CHECK(initiator.begin() == DirectResult::ok && responder.begin() == DirectResult::ok);
+            const auto invite = initiator.owner->request(), join = responder.owner->request();
+            CHECK(initiator.owner->accept(initiator.authority, invite) == DirectResult::ok);
+            CHECK(responder.owner->accept(responder.authority, join) == DirectResult::ok);
+            if (scope == 1) {
+                drop(initiator);
+                drop(responder);
+                continue;
+            }
+            CHECK(initiator.owner->finish(initiator.authority, invite) == DirectResult::ok);
+            CHECK(responder.owner->finish(responder.authority, join) == DirectResult::ok);
+            CHECK(initiator.owner->scope_slot(a) == 1u && responder.owner->scope_slot(b) == 1u);
+            CHECK(initiator.owner->entry(0).state == DirectEntryState::empty);
+            CHECK(responder.owner->entry(0).state == DirectEntryState::empty);
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -687,6 +818,7 @@ int main() {
         {"scope cleanup before reuse", &scope_clear_precedes_slot_reuse},
         {"earlier catalog rows", &catalog_migrates_earlier_rows_once},
         {"block an unwanted invitation", &unwanted_invitation_can_be_blocked_before_consent},
+        {"leftover half chat replaced (I-252)", &leftover_half_chat_is_replaced_by_a_new_attempt},
     };
     for (const auto& test : tests) {
         scenario = test.first;
