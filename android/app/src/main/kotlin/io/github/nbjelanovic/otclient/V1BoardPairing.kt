@@ -2,12 +2,14 @@ package io.github.nbjelanovic.otclient
 
 import android.os.SystemClock
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -19,10 +21,13 @@ import io.github.nbjelanovic.otprotocol.COMPANION_PAIRING_CODE_MAX
 import io.github.nbjelanovic.otprotocol.CompanionActionKind
 import io.github.nbjelanovic.otprotocol.CompanionActionRejectReason
 import io.github.nbjelanovic.otprotocol.CompanionActionRequest
+import io.github.nbjelanovic.otprotocol.CompanionApprovalKind
+import io.github.nbjelanovic.otprotocol.CompanionDirectResult
 import io.github.nbjelanovic.otprotocol.CompanionEnrollmentRole
 import io.github.nbjelanovic.otprotocol.CompanionPairingResult
 import io.github.nbjelanovic.otprotocol.CompanionPairingState
 import io.github.nbjelanovic.otprotocol.CompanionPairingReason
+import io.github.nbjelanovic.otprotocol.MeshTrailDeviceId
 import java.security.SecureRandom
 import kotlinx.coroutines.delay
 
@@ -56,6 +61,17 @@ internal fun boardPairingRejection(reason: CompanionActionRejectReason): String 
     else -> "Your device couldn't start pairing. Try again."
 }
 
+/**
+ * D-271: what the approval card shows. Both phones list both devices' IDs, so the two people can compare them
+ * side by side: this phone's "This device" is the other phone's "Other device". Null for a slot of another kind.
+ */
+internal fun boardPairApprovalLines(slot: CompanionDirectResult.ApprovalSlot): Pair<String, String>? {
+    if (slot.kind != CompanionApprovalKind.BOARD_PAIR) return null
+    val local = MeshTrailDeviceId.of(slot.local) ?: return null
+    val peer = MeshTrailDeviceId.of(slot.peer) ?: return null
+    return "This device: $local" to "Other device: $peer"
+}
+
 internal fun boardPairingResultText(result: CompanionPairingResult): Pair<String, String?> {
     val peer = result.peerShortId.toString(16).uppercase().padStart(4, '0')
     return when (result.state) {
@@ -68,7 +84,7 @@ internal fun boardPairingResultText(result: CompanionPairingResult): Pair<String
             "The phone disconnected before pairing finished."
         CompanionPairingState.FAILED -> when (result.reason) {
             CompanionPairingReason.TIMED_OUT -> "Pairing timed out." to
-                "Start again and confirm on both MeshTrail devices."
+                "Start again and approve the other device on both phones."
             CompanionPairingReason.NO_REPLY -> "The other device didn't answer." to
                 "Bring the devices closer and check that both phones used the same pairing code."
             CompanionPairingReason.STORAGE -> "This device couldn't save the pairing." to
@@ -77,7 +93,7 @@ internal fun boardPairingResultText(result: CompanionPairingResult): Pair<String
             else -> "Pairing couldn't finish." to "Check the messages on both devices."
         }
         CompanionPairingState.RUNNING -> "Pairing in progress." to
-            "Compare the codes on both devices before confirming."
+            "Approve the other device on this phone when it asks."
         CompanionPairingState.NONE -> "Pairing result unavailable." to "Check your MeshTrail device screen."
     }
 }
@@ -89,6 +105,9 @@ internal fun V1BoardPairingPanel(
     clockMillis: () -> Long = SystemClock::elapsedRealtime,
     retainedInitiatorCode: String? = null,
     onInitiatorCodeSubmitted: ((String?) -> Unit)? = null,
+    /** D-271: the board's open approval slot and the way to answer it (no button on the device). */
+    approval: CompanionDirectResult.ApprovalSlot? = null,
+    onDirectAction: (V1DirectAction) -> Boolean = { false },
     submit: (CompanionActionRequest) -> Boolean,
 ) {
     // D-219: the step and code survive a rotation in memory only; the one-time code is never put
@@ -115,6 +134,11 @@ internal fun V1BoardPairingPanel(
     LaunchedEffect(attemptActive) {
         if (!attemptActive) submittedInitiatorCode = null
     }
+    // D-271: while an attempt runs, the phone reads the board's approval slot.
+    DisposableEffect(attemptActive) {
+        onDirectAction(V1DirectAction.WatchApprovals(attemptActive))
+        onDispose { onDirectAction(V1DirectAction.WatchApprovals(false)) }
+    }
     // Codes are read between two phones and two device screens (D-221 Q-13).
     V1KeepScreenOnWhile(attemptActive || role != null)
 
@@ -131,7 +155,17 @@ internal fun V1BoardPairingPanel(
         }
         is BoardPairingState.Ready -> {
             if (remaining > 0) {
-                Text("Keep the devices close.\nCompare the long codes on both screens.\nPress each device's button if the codes match.")
+                val lines = approval?.let { boardPairApprovalLines(it) }
+                if (approval != null && lines != null) {
+                    Text("Approve the other device", style = MaterialTheme.typography.titleMedium)
+                    Text(lines.first)
+                    Text(lines.second, style = MaterialTheme.typography.titleLarge)
+                    Text("The other phone shows the same two IDs the other way round. Approve only if they match.")
+                    Button(onClick = { onDirectAction(V1DirectAction.Approve(approval)) }) { Text("Approve") }
+                    OutlinedButton(onClick = { onDirectAction(V1DirectAction.Reject(approval)) }) { Text("Cancel") }
+                } else {
+                    Text("Keep the devices close.\nThis phone asks you to approve the other device when the devices find each other. Nothing to press on the devices.")
+                }
                 val seconds = (remaining + 999) / 1000
                 Text("Pairing window: ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')} left")
                 return

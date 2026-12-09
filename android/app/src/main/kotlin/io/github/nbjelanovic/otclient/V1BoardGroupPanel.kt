@@ -531,16 +531,14 @@ internal fun joinProgressText(progress: V1BoardGroupJoinProgress): String = when
     CompanionGroupJoinStep.WAITING ->
         if (progress.admin) "Waiting for the person joining. Keep the two devices near each other."
         else "Looking for the group administrator's device. Keep the two devices near each other."
-    CompanionGroupJoinStep.REVIEW_IDS ->
-        "Look at your device's screen. It shows MY ID, then PEER ID. Check that the PEER ID on each device " +
-            "matches the MY ID on the other, then hold the device's button for 1 to 3 seconds on each page."
-    CompanionGroupJoinStep.REVIEW_CODE ->
-        "Look at your device's screen. If its 8-character code is the same as on the other device, hold the button " +
-            "for 1 to 3 seconds. If the codes differ, hold it longer than 3 seconds to cancel."
-    CompanionGroupJoinStep.WAITING_PEER -> "Confirmed on this device. Waiting for the other device."
-    CompanionGroupJoinStep.SAVING -> "Saving the group on your device."
+    // D-271: the scanned invitation is the consent; the devices check each other by themselves.
+    CompanionGroupJoinStep.REVIEW_IDS, CompanionGroupJoinStep.REVIEW_CODE ->
+        "The devices are checking each other. Nothing to press. Keep the two devices near each other."
+    CompanionGroupJoinStep.WAITING_PEER -> "Checked on this device. Waiting for the other device."
     CompanionGroupJoinStep.JOINED ->
-        if (progress.admin) "The new member was added to the group." else "Joined. Your device is now in the group."
+        if (progress.admin) "The new member was added to the group. Check who joined in the member list."
+        else "Joined. Your device is now in the group."
+    CompanionGroupJoinStep.SAVING -> "Saving the group on your device."
     CompanionGroupJoinStep.CANCELLED -> "The join was cancelled. Nobody was added."
     CompanionGroupJoinStep.FAILED -> "The join didn't finish. Ask for a new invitation and try again."
 }
@@ -584,8 +582,10 @@ private fun V1BoardGroupInviteCard(invite: V1BoardGroupInvite) {
             Text("Works once, while your device stays on. ${inviteTimeLeft(remaining)}")
             val matrix = qr?.matrix(invite.code)
             if (matrix != null) {
+                // D-271: the QR is the consent to join; it cannot be screenshotted or recorded.
+                V1SecureWhileShown()
                 V1InviteQrImage(matrix)
-                Text("Let the person joining scan this code.")
+                Text("Let the person joining scan this code. One person can join with it. Nothing to press on the devices.")
             } else {
                 Text("Invite code. Send it to the person joining, then they paste it under Join a group.")
                 SelectionContainer { Text(invite.code, style = MaterialTheme.typography.bodySmall) }

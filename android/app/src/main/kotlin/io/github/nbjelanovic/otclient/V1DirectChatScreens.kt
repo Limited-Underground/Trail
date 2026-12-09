@@ -198,9 +198,9 @@ private fun WaitingCard(invite: V1DirectInvite.Waiting, state: V1DirectChatState
     } else {
         DirectCard("Connecting") { Text("Your device is looking for the other device.") }
     }
-    DirectCard("On both devices") {
-        Text("When both device screens show each other's ID, compare them: the other device's ID on your device's screen must match the ID on their device's screen, and the other way round.")
-        Text("When they match, hold the button on each device for one second. If anything differs, tap Cancel.")
+    // D-271: nothing to press on the devices; each phone accepts the other device when they find each other.
+    DirectCard("Keep the devices close") {
+        Text("When the devices find each other, this phone shows the other device's ID and asks you to accept. Nothing to press on the devices.")
     }
     OutlinedButton(onClick = { onAction(V1DirectAction.Decline) }, enabled = !state.busy,
         modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
@@ -210,7 +210,7 @@ private fun WaitingCard(invite: V1DirectInvite.Waiting, state: V1DirectChatState
 private fun ReviewCard(invite: V1DirectInvite.Review, state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
     DirectCard("Your devices found each other") {
         Text("Other device: ${invite.checkCode}", style = MaterialTheme.typography.titleLarge)
-        Text("This chat will be named by this code. Accept to start the chat; the other person accepts on their phone too.")
+        Text("This is the other device's ID. The chat is named by it. Accept to start the chat; the other person accepts on their phone too.")
         ShareChoice("Share my location in this chat", state, onAction)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onAction(V1DirectAction.Accept) }, enabled = !state.busy,

@@ -64,7 +64,7 @@ class V1DirectConversationsTest {
         val model = V1DirectConversations()
         model.start(CompanionDirectRole.JOIN, 42)
         model.onResult(CompanionDirectResult.Reviewed(alice))
-        assertEquals("0102 0304 0506", (model.invite as V1DirectInvite.Review).checkCode)
+        assertEquals("T9ZJ 6GH3 W2SK F2G6", (model.invite as V1DirectInvite.Review).checkCode)
     }
 
     @Test

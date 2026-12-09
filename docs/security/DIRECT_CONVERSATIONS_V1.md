@@ -33,3 +33,21 @@ A received text the phone has not collected lives only in the receiving board's 
 - **On the sending board.** OTDC 13 `delivery` gains phase 5, collected. A receipt marks the matching send collected; without a record (for example after a restart) the board makes one, with the usual rule that the oldest of 8 records gives way. A later ACK of a resend never turns collected back into delivered. A send with an ID that is already collected answers ok and does not go on air again.
 
 Host acceptance exercises both owners and the protected app boundary, including refusal, expiry, stale actions, interrupted saves, restart, group isolation, block persistence and capacity. Owner acceptance uses two boards and two phones for a successful conversation in both directions and for denial and recovery cases.
+
+## No button on the board (D-271, checkpoint 1)
+
+D-271 removes every button press between people. Pairing a phone with its own board (the Bluetooth PIN, the protected link, factory reset) is unchanged. The board review pages stay as the place where the exact peer, attempt and transcript are bound, but nothing on the board waits for the button any more: each review owner gets an approver for its pages (`EnrollmentReviewApprover`), bound together with its review context.
+
+- **Chats by code (F9).** The pages are approved by the route itself. Each phone already accepts the exact authenticated binding (peer key and transcript-derived scope) before anything is committed (OTDC 3 `accept`, the pairing's direct-consent step), so that Accept is the consent. The app shows the other device's Device ID (below).
+- **QR group join (F8).** The pages are approved by the route itself: showing and scanning the invitation is the consent, and the join session's peer is fixed by the signed invitation and the Start. The invitation screen is secure (no screenshots or screen recording).
+- **Pair two boards (F5, Debug builds).** The PEER ID page opens an approval slot on the board naming the full peer key. Only this board's own phone can approve it, over the protected link, by naming the slot exactly. The COMPARE CODE page is then approved by the board, because the handshake reached exactly the key the phone approved. Both phones show both Device IDs so two people standing together can compare them.
+
+**Approval slots.** A slot is made by the board: 16 random bytes (the attempt), a kind (7 is a board pairing), this board's key, the expected peer key, an optional value (zero before a handshake) and a deadline of at most 5 minutes (D-110). It lives in RAM, at most 4 at a time, and survives a reconnect of the phone, so the phone can still answer before the deadline. Factory reset closes every slot. The phone reads the oldest open slot and answers it:
+
+- OTDC 16 `approval`: no body. Ok returns the attempt, the kind, three zero bytes, the u32 time left in ms, this board's key, the peer key and the value (128 bytes in all); busy means none is open.
+- OTDC 17 `approve`: the attempt, the kind, three zero bytes, the peer key and the value, from the card the person tapped (never from a second read). Ok approved it; stale means no open slot has that attempt (ignored); refused means a field differed, and the board closed the slot; expired means its time ran out.
+- OTDC 18 `reject`: the attempt. Ok closed it; stale and expired as for approve.
+
+**Device ID.** The one ID a person sees for a device: the first 10 bytes (80 bits) of SHA-256("MeshTrail device ID v1" || identity key), written as 16 Crockford base32 characters in four groups ("7K2Q M4XB 9RTA 3WEH"). It replaces the 12-hex-digit check code. Vectors: `tests/fixtures/meshtrail_device_id_v1.tsv`; OTDC vectors: `tests/fixtures/companion_direct_configuration_v1.tsv`.
+
+Discovery of people nearby, the request and answer frames, contact memory, QR share for people and the group PIN join are later checkpoints of the same design.

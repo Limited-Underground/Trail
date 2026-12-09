@@ -154,7 +154,7 @@ class CompanionDirectConfigurationTest {
 
     @Test
     fun checkCodeAndLogsStayRedacted() {
-        assertEquals("0102 0304 0506", binding.peerCheckCode())
+        assertEquals("T9ZJ 6GH3 W2SK F2G6", binding.peerCheckCode())
         assertEquals("CompanionDirectBinding(redacted)", binding.toString())
         assertTrue("Meet" !in CompanionDirectText(0, 1uL, 1u, "Meet").toString())
     }
