@@ -4,6 +4,43 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
+### OT-0412 Wio Tracker L1 Pro internal-flash storage layer
+
+Issue #344 step 2, storage part (build only, D-234; not V1, D-123). PR #412. Firmwright journal
+wio-tracker-l1-pro/W-004.
+
+- The nRF52840 has no ESP-IDF NVS. The target gets its own page journal in the 7 internal-flash pages
+  0xED000-0xF4000 (outside the linked image, below Seeed's bootloader), served through the shared
+  `persistence::PersistentKvBackend` the Heltec serves from NVS, with the same names and 15-character limits.
+- Not the core's `InternalFS`: it emulates 128-byte LittleFS blocks on 4 KB pages through one RAM page
+  cache, so each flush erases and rewrites a whole page and a power cut can lose unrelated files. The core's
+  Bluetooth library formats that region from `InternalFS.begin()`, so the Bluetooth step drives the
+  SoftDevice directly.
+- Journal: one sealed page in use; entries with CRC-32 and a commit word; compaction copies the live entries
+  to the next page of the ring, seals it, then erases the old page; every word programmed once between
+  erases; a region holding other data is never formatted automatically. Limits: values up to 512 B, 2,048 B
+  of live entries. The NVMC port refuses while the SoftDevice runs. The image only probes storage read-only
+  and never writes flash.
+- Secrets: the journal buffer, the staged key and value and the temporaries are wiped from RAM on every
+  exit; in the key, secret, owner and pairing namespaces a replaced or erased value is scrubbed from flash
+  (the commit compacts at once); other values stay until compaction, as with NVS.
+- Host: `wio_l1_storage_tests.cpp` against a fake that behaves like the NVMC: a power cut at every flash
+  operation of a plain write (21), a compacting write (111), a compaction wrapping from page 6 to 0 (111),
+  an erase (5), a compacting erase (95), a scrubbed write (60) and a scrubbed erase (23), each followed by a
+  cut at every operation of the repair at the next start; cuts across the first format and its leftover;
+  scrub, RAM-wipe and foreign-guard tests; 4,000 random steps with 93 cuts; 20,000 writes cost 76 to 77
+  erases per page.
+  `wio_tracker_l1_target_tests.py` extended (no core file system, read-only image, region, SoftDevice gate).
+- Build: 57,320 B flash, 10,428 B static RAM (step 1: 48,828 B and 7,604 B); two builds from empty
+  folders gave identical ELF `6411cff7…83f3` and HEX `fb4bb998…1c1e`; only the 7 newlib stub warnings.
+- Independent review found two defects, fixed with tests that fail on the first commit: a power cut during
+  the first format left a header that read as foreign data (region closed until an explicit erase), and a
+  failed flash read during a lookup was taken as a missing key. The coordinator's review added the RAM
+  wipes, the scrub, a tighter foreign-data guard (only page 0 at generation 1 can be an unfinished page of
+  ours) and the wider cut sweeps.
+- Limits: host and build evidence only; nothing flashed. Bluetooth (SoftDevice S140) is the next PR of
+  step 2.
+
 ### OT-0407 App: Group tab shows the joined group; Cancel while pairing two devices (I-264, I-267)
 
 Part of #99 and #100. Portfolio I-264 and I-267, found at the 2026-12-10 D-271 checkpoint 1 bench
