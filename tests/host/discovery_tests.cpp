@@ -397,7 +397,7 @@ void twelve_responders_simulation() {
         worst = std::min<unsigned>(worst, static_cast<unsigned>(prober.heard_count()));
     }
     const double share = static_cast<double>(listed) / (kTrials * kBoards);
-    std::cout << "simulation: " << share * 100.0 << " % listed after 3 probes (worst trial " << worst << " of 12)\n";
+    std::cerr << "simulation: " << share * 100.0 << " % listed after 3 probes (worst trial " << worst << " of 12)\n";
     CHECK(share >= 0.90);
     (void)radio;
     ++groups;
