@@ -423,7 +423,7 @@ advertising until the owner's first-boot session.
 - hardware: none (records only)
 - go-ahead: owner, 2026-12-10, in the session: "Yes, backfill now"
 - commits: none (this entry's own commit)
-- pr: #NNN
+- pr: #418
 - issue: #344
 - refs: I-283, R-22, L-37
 

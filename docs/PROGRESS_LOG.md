@@ -4,9 +4,9 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
-### OT-0NNN Wio capture backfilled for the storage session (I-283)
+### OT-0418 Wio capture backfilled for the storage session (I-283)
 
-Issue #344. PR #NNN. Firmwright journal wio-tracker-l1-pro/W-005. Records only.
+Issue #344. PR #418. Firmwright journal wio-tracker-l1-pro/W-005. Records only.
 
 - The Firmwright phase 2 hooks did not run in the session that wrote the Wio storage layer (PR #412):
   it was started in the workspace folder, and the hooks load only in a session opened in the Trail checkout.
