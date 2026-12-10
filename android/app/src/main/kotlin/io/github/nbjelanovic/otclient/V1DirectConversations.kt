@@ -45,7 +45,8 @@ internal const val DIRECT_COLLECTED_WAITING = 32
 /** A board that is busy (sending a text or receipt) is asked again this soon. */
 internal const val DIRECT_BUSY_RETRY_MILLIS = 5_000L
 
-enum class V1DirectOutcome { CONNECTED, DECLINED, BLOCKED, FULL, EXPIRED, STALE, REFUSED, UNAVAILABLE }
+/** NOT_CONNECTED: the device's attempt to reach the other device ended (a refused review or finish). */
+enum class V1DirectOutcome { CONNECTED, DECLINED, BLOCKED, FULL, EXPIRED, STALE, REFUSED, UNAVAILABLE, NOT_CONNECTED }
 
 data class V1DirectConversation(
     val slot: Int,
@@ -333,7 +334,9 @@ class V1DirectConversations(
         when (result.operation) {
             CompanionDirectOperation.BEGIN, CompanionDirectOperation.REVIEW ->
                 if (invite is V1DirectInvite.Waiting && status != CompanionDirectStatus.OK && status != CompanionDirectStatus.BUSY) {
-                    invite = V1DirectInvite.Ended(outcome(status))
+                    // The device answers a review with "refused" once its attempt ended (D-271 bench).
+                    val failed = result.operation == CompanionDirectOperation.REVIEW && status == CompanionDirectStatus.REFUSED
+                    invite = V1DirectInvite.Ended(if (failed) V1DirectOutcome.NOT_CONNECTED else outcome(status))
                 }
             CompanionDirectOperation.ACCEPT -> (invite as? V1DirectInvite.Review)?.let {
                 invite = if (status == CompanionDirectStatus.OK) V1DirectInvite.Finishing(it.binding) else V1DirectInvite.Ended(outcome(status))
@@ -344,7 +347,13 @@ class V1DirectConversations(
                     invite = V1DirectInvite.Ended(V1DirectOutcome.DECLINED)
                 }
             CompanionDirectOperation.FINISH -> if (invite is V1DirectInvite.Finishing && status != CompanionDirectStatus.BUSY) {
-                invite = V1DirectInvite.Ended(if (status == CompanionDirectStatus.OK) V1DirectOutcome.CONNECTED else outcome(status))
+                invite = V1DirectInvite.Ended(
+                    when (status) {
+                        CompanionDirectStatus.OK -> V1DirectOutcome.CONNECTED
+                        CompanionDirectStatus.REFUSED -> V1DirectOutcome.NOT_CONNECTED
+                        else -> outcome(status)
+                    },
+                )
             }
             CompanionDirectOperation.SEND -> lastSend?.let { (binding, id) -> sendAnswered(binding, id, status) }
             else -> Unit

@@ -55,6 +55,10 @@ public:
     virtual std::optional<DirectBinding> reviewed(const SelectedEnrollmentRequest&) = 0;
     virtual bool commit_local_vote(const SelectedEnrollmentRequest&, const DirectBinding&) = 0;
     virtual bool peer_committed(const SelectedEnrollmentRequest&, const DirectBinding&) = 0;
+    // True once the board's attempt for exactly this request ended without
+    // pairing (a refused start or review, no reply, expiry). A cancel by the
+    // owner itself is not a failure. The phone is then told at once.
+    virtual bool failed(const SelectedEnrollmentRequest&) = 0;
     virtual void cancel(const SelectedEnrollmentRequest&) = 0;
     // Clear the scoped pairing and rekey records after the durable retirement
     // and packet drain. A retry for the same empty slot must succeed.
