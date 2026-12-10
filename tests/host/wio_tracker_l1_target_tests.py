@@ -15,6 +15,17 @@ BOARD_HEADER = TARGET / "src" / "wio_l1_board.hpp"
 VARIANT_H = TARGET / "variants" / "wio_tracker_l1_radio_off" / "variant.h"
 VARIANT_CPP = TARGET / "variants" / "wio_tracker_l1_radio_off" / "variant.cpp"
 BOARD_JSON = TARGET / "boards" / "wio-tracker-l1-nrf52840-radio-off.json"
+JOURNAL_HPP = TARGET / "src" / "wio_l1_flash_journal.hpp"
+NVMC_CPP = TARGET / "src" / "wio_l1_nvmc_flash.cpp"
+TARGET_SOURCES = [
+    "targets/wio_tracker_l1_radio_off/src/main.cpp",
+    "targets/wio_tracker_l1_radio_off/src/wio_l1_flash_journal.cpp",
+    "targets/wio_tracker_l1_radio_off/src/wio_l1_journal_kv.cpp",
+    "targets/wio_tracker_l1_radio_off/src/wio_l1_nvmc_flash.cpp",
+]
+# Shared sources the Wio compiles beyond the Heltec V4 default build: the
+# key/value seam its storage layer serves (the Heltec LoRa builds use it too).
+EXTRA_SHARED_SOURCES = ["components/persistence/src/persistent_storage_kv.cpp"]
 HELTEC_CMAKE = ROOT / "firmware" / "targets" / "heltec_v4_bench" / "main" / "CMakeLists.txt"
 
 FAILURES: list[str] = []
@@ -75,14 +86,42 @@ def test_upload_refused_and_no_radio_library() -> None:
 def test_shared_sources_match_heltec_default_build() -> None:
     sources = [entry[2:-1] for entry in ini_list(INI.read_text(encoding="utf-8"), "build_src_filter")
                if entry.startswith("+<")]
-    check(sources[:1] == ["targets/wio_tracker_l1_radio_off/src/main.cpp"], "main.cpp must be the only target source")
-    shared = sources[1:]
+    check(sources[:len(TARGET_SOURCES)] == TARGET_SOURCES, "target sources must be main.cpp and the storage layer")
+    shared = sources[len(TARGET_SOURCES):]
     expected = heltec_shared_sources()
     check(len(expected) > 30, "could not read the Heltec V4 shared source list")
-    check(shared == expected,
-          "Wio shared sources must equal the Heltec V4 default build's shared component sources, in order")
-    for source in shared:
-        check((ROOT / "firmware" / source).is_file(), f"missing shared source {source}")
+    check(shared == expected + EXTRA_SHARED_SOURCES,
+          "Wio shared sources must equal the Heltec V4 default build's shared component sources, in order, "
+          "plus the listed storage seam")
+    for source in sources:
+        check((ROOT / "firmware" / source).is_file(), f"missing source {source}")
+
+
+def test_storage_is_own_journal_and_read_only_here() -> None:
+    for path in sorted((TARGET / "src").glob("*.[ch]pp")):
+        text = strip_comments(path.read_text(encoding="utf-8"))
+        for forbidden in ("InternalFS", "InternalFileSystem", "Adafruit_LittleFS", "lfs_"):
+            check(forbidden not in text, f"{path.name} must not use the core's file system ({forbidden})")
+    main = strip_comments(MAIN.read_text(encoding="utf-8"))
+    check("journal.open_read_only()" in main, "main.cpp must open storage read-only")
+    for forbidden in ("open_read_write", "erase_region", "journal.write(", "journal.erase(", "write_slot",
+                      "sync_slot", "erase_slot", "write_blob", "erase_key", "commit(", "program_word",
+                      "erase_page"):
+        check(forbidden not in main, f"the radio-off image must not write storage ({forbidden})")
+    header = strip_comments(JOURNAL_HPP.read_text(encoding="utf-8"))
+    start = re.search(r"kRegionStart = 0x([0-9A-F]+);", header)
+    pages = re.search(r"kRegionPages = (\d+);", header)
+    check(start is not None and int(start.group(1), 16) == 0xED000,
+          "storage region must start where the linked image ends (0xED000)")
+    check(pages is not None and int(pages.group(1)) == 7, "storage region must be the 7 pages below the bootloader")
+    nvmc = strip_comments(NVMC_CPP.read_text(encoding="utf-8"))
+    for function in ("erase_page", "program_word"):
+        body = re.search(rf"FlashResult NvmcFlashPort::{function}\(.*?\n\}}", nvmc, flags=re.S)
+        check(body is not None, f"NVMC port lacks {function}")
+        if body:
+            refuse = body.group(0).find("softdevice_enabled()")
+            first_write = body.group(0).find("NRF_NVMC->CONFIG")
+            check(0 <= refuse < first_write, f"{function} must refuse while the SoftDevice runs, before any NVMC write")
 
 
 def test_main_starts_nothing_that_transmits() -> None:
@@ -134,7 +173,7 @@ def test_variant_is_identity_and_holds_radio_first() -> None:
 
 def main() -> int:
     for test in (test_upload_refused_and_no_radio_library, test_shared_sources_match_heltec_default_build,
-                 test_main_starts_nothing_that_transmits, test_variant_matches_board_header,
+                 test_storage_is_own_journal_and_read_only_here, test_main_starts_nothing_that_transmits, test_variant_matches_board_header,
                  test_variant_is_identity_and_holds_radio_first):
         test()
     if FAILURES:

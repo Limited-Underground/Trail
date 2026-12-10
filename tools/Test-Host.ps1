@@ -1280,6 +1280,16 @@ $builds = @(
         )
     },
     @{
+        Name = 'Wio Tracker L1 internal-flash storage'
+        Output = Join-Path $buildDirectory 'wio_l1_storage_tests.exe'
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\targets\wio_tracker_l1_radio_off\src\wio_l1_flash_journal.cpp'),
+            (Join-Path $projectRoot 'firmware\targets\wio_tracker_l1_radio_off\src\wio_l1_journal_kv.cpp'),
+            (Join-Path $projectRoot 'firmware\components\persistence\src\persistent_storage_kv.cpp'),
+            (Join-Path $projectRoot 'tests\host\wio_l1_storage_tests.cpp')
+        )
+    },
+    @{
         Name = 'Heltec V4.3 radio-off board'
         Output = Join-Path $buildDirectory 'heltec_v43_board_tests.exe'
         Sources = @(

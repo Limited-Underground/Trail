@@ -1,0 +1,156 @@
+#include "wio_l1_journal_kv.hpp"
+
+#include <cstring>
+
+namespace opentrail::wio_l1::storage {
+namespace {
+
+using persistence::PersistentKvBackendError;
+
+bool valid_name(const char* name, std::size_t& length)
+{
+    length = 0;
+    if (name == nullptr) {
+        return false;
+    }
+    while (name[length] != '\0') {
+        const char c = name[length];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') || length >= kMaxNameBytes) {
+            return false;
+        }
+        ++length;
+    }
+    return length > 0;
+}
+
+bool copy_name(const char* name, std::array<char, kMaxNameBytes + 1>& out)
+{
+    std::size_t length = 0;
+    if (!valid_name(name, length)) {
+        return false;
+    }
+    out.fill('\0');
+    std::memcpy(out.data(), name, length);
+    return true;
+}
+
+PersistentKvBackendError map_status(JournalStatus status)
+{
+    switch (status) {
+    case JournalStatus::ok:
+        return PersistentKvBackendError::none;
+    case JournalStatus::not_found:
+        return PersistentKvBackendError::not_found;
+    case JournalStatus::invalid_argument:
+        return PersistentKvBackendError::invalid_argument;
+    case JournalStatus::no_space:
+    case JournalStatus::not_ready:
+    case JournalStatus::uncertain:
+        break;
+    }
+    return PersistentKvBackendError::io_failure;
+}
+
+}  // namespace
+
+JournalKvBackend::JournalKvBackend(FlashJournal& journal) : journal_(journal) {}
+
+bool JournalKvBackend::compose_key(const char* partition_label, const char* namespace_name, const char* key,
+                                   std::array<char, kMaxKeyBytes + 1>& out)
+{
+    std::size_t lengths[3]{};
+    const char* parts[3] = {partition_label, namespace_name, key};
+    for (int index = 0; index < 3; ++index) {
+        if (!valid_name(parts[index], lengths[index])) {
+            return false;
+        }
+    }
+    out.fill('\0');
+    std::size_t at = 0;
+    for (int index = 0; index < 3; ++index) {
+        if (index != 0) {
+            out[at++] = '/';
+        }
+        std::memcpy(out.data() + at, parts[index], lengths[index]);
+        at += lengths[index];
+    }
+    return true;
+}
+
+PersistentKvBackendError JournalKvBackend::read_blob(const char* partition_label, const char* namespace_name,
+                                                     const char* key, std::uint8_t* output, std::size_t capacity,
+                                                     std::size_t& actual_size)
+{
+    actual_size = 0;
+    std::array<char, kMaxKeyBytes + 1> full{};
+    if (!compose_key(partition_label, namespace_name, key, full) || (output == nullptr && capacity != 0)) {
+        return PersistentKvBackendError::invalid_argument;
+    }
+    // Reads see durable values only; a staged mutation is not visible.
+    return map_status(journal_.read(full.data(), output, capacity, actual_size));
+}
+
+PersistentKvBackendError JournalKvBackend::write_blob(const char* partition_label, const char* namespace_name,
+                                                      const char* key, const std::uint8_t* data, std::size_t size)
+{
+    std::array<char, kMaxKeyBytes + 1> full{};
+    if (pending_ != Pending::none || !compose_key(partition_label, namespace_name, key, full) ||
+        size > kMaxValueBytes || (data == nullptr && size != 0)) {
+        return PersistentKvBackendError::invalid_argument;
+    }
+    static_cast<void>(copy_name(partition_label, pending_partition_));
+    static_cast<void>(copy_name(namespace_name, pending_namespace_));
+    pending_key_ = full;
+    if (size != 0) {
+        std::memcpy(pending_value_.data(), data, size);
+    }
+    pending_size_ = size;
+    pending_ = Pending::write;
+    return PersistentKvBackendError::none;
+}
+
+PersistentKvBackendError JournalKvBackend::erase_key(const char* partition_label, const char* namespace_name,
+                                                     const char* key)
+{
+    std::array<char, kMaxKeyBytes + 1> full{};
+    if (pending_ != Pending::none || !compose_key(partition_label, namespace_name, key, full)) {
+        return PersistentKvBackendError::invalid_argument;
+    }
+    const auto present = journal_.contains(full.data());
+    if (present != JournalStatus::ok) {
+        return map_status(present);
+    }
+    static_cast<void>(copy_name(partition_label, pending_partition_));
+    static_cast<void>(copy_name(namespace_name, pending_namespace_));
+    pending_key_ = full;
+    pending_size_ = 0;
+    pending_ = Pending::erase;
+    return PersistentKvBackendError::none;
+}
+
+PersistentKvBackendError JournalKvBackend::commit(const char* partition_label, const char* namespace_name)
+{
+    std::array<char, kMaxNameBytes + 1> partition{};
+    std::array<char, kMaxNameBytes + 1> name_space{};
+    if (!copy_name(partition_label, partition) || !copy_name(namespace_name, name_space)) {
+        return PersistentKvBackendError::invalid_argument;
+    }
+    if (pending_ == Pending::none) {
+        return PersistentKvBackendError::none;
+    }
+    const auto kind = pending_;
+    pending_ = Pending::none;
+    if (partition != pending_partition_ || name_space != pending_namespace_) {
+        // A commit for another namespace never applies this one's mutation.
+        return PersistentKvBackendError::invalid_argument;
+    }
+    const auto status = kind == Pending::write
+                            ? journal_.write(pending_key_.data(), pending_value_.data(), pending_size_)
+                            : journal_.erase(pending_key_.data());
+    if (kind == Pending::erase && status == JournalStatus::not_found) {
+        return PersistentKvBackendError::none;  // already absent: the wanted state holds
+    }
+    return map_status(status);
+}
+
+}  // namespace opentrail::wio_l1::storage
