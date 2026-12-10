@@ -670,7 +670,6 @@ class BleCompanionRuntime(
     internal fun attachTextOutbox(storage: V1TextOutboxStorage, onReceived: (V1ReceivedTextEntry) -> Unit = {}) {
         requireOwnerThread()
         check(state == BleRuntimeState.Inactive && textOutbox == null)
-        if (benchQuickStatus) return
         textOutbox = V1TextOutbox(storage, onReceived, nowMillis = confirmationClockMillis)
     }
     private var textOperation = 0uL
@@ -1517,11 +1516,33 @@ class BleCompanionRuntime(
     @Synchronized
     fun submitQuickStatus(recipient: V1QuickStatusRecipient, status: CompanionQuickStatus): Boolean {
         requireOwnerThread()
-        if (benchQuickStatus) return sendTextNow(recipient, status.wireValue.toString())
+        if (benchQuickStatus) return submitBenchQuickStatus(recipient, status)
         if (benchTextPins != null || recipient !== quickStatusRecipient || !currentPacketAuthority()) return false
         // Reentrant provider calls cannot replace the selected recipient between these checks.
         if (recipient !== quickStatusRecipient) return false
         return submitActionInternal(CompanionActionRequest(CompanionActionKind.QUICK_STATUS, status), false)
+    }
+
+    /**
+     * F6 bench (I-257): the status goes to the board at once, as before, and is kept in the conversation
+     * history like a text, so it stays after the board's message window ends and the link drops. The trial
+     * admits one status each way per board arm; a second one is refused and shows as its own entry.
+     */
+    private fun submitBenchQuickStatus(recipient: V1QuickStatusRecipient, status: CompanionQuickStatus): Boolean {
+        val digit = status.wireValue.toString()
+        val outbox = textOutbox
+        if (outbox == null || outbox.unavailable || deliveringObserver || queryingPacketAuthority ||
+            state !is BleRuntimeState.Ready || recipient !== quickStatusRecipient || textLaneBusy()) {
+            return sendTextNow(recipient, digit)
+        }
+        val binding = currentTextBinding() ?: return false
+        // A status that can't be saved is still sent: a safety status must not wait on phone storage.
+        val id = outbox.recordSentStatus(textOutboxRecipient(binding), status) ?: return sendTextNow(recipient, digit)
+        if (sendTextNow(recipient, digit, id)) return true
+        // Never begun: nothing reached the board. A begun attempt is resolved by the conversation.
+        if (outboxAttemptId != id) outbox.discardAttempt(id)
+        publish(state)
+        return false
     }
 
     @Synchronized
@@ -1556,7 +1577,8 @@ class BleCompanionRuntime(
     private fun scheduleTextOutbox(delayMillis: Long? = null) {
         val outbox = textOutbox ?: return
         val wire = packetBinding?.wireBinding
-        if (closed || state !is BleRuntimeState.Ready || outbox.unavailable || wire == null) {
+        // F6 (I-257): the board carries only the four statuses; saved texts wait for a text link.
+        if (benchQuickStatus || closed || state !is BleRuntimeState.Ready || outbox.unavailable || wire == null) {
             outboxTimer?.close()
             outboxTimer = null
             return
@@ -1604,12 +1626,18 @@ class BleCompanionRuntime(
 
     private fun finishTextOutboxAttempt() {
         val id = outboxAttemptId ?: return
+        if (benchQuickStatus && textConversation.phase == BlePacketDeliveryPhase.NOT_SENT) {
+            // I-257: a status is not queued for a retry; one that never reached the board leaves no entry.
+            outboxAttemptId = null
+            textOutbox?.discardAttempt(id)
+            return
+        }
         val result = when (textConversation.phase) {
             BlePacketDeliveryPhase.PROTECTED_PEER_ACK -> V1TextOutboxResult.SENT
             BlePacketDeliveryPhase.OUTCOME_UNKNOWN -> V1TextOutboxResult.UNCONFIRMED
             BlePacketDeliveryPhase.NOT_SENT -> V1TextOutboxResult.RETRYABLE
             BlePacketDeliveryPhase.AUTHORITATIVE_REJECTION -> {
-                if (textConversation.reason == 9) V1TextOutboxResult.RETRYABLE else V1TextOutboxResult.FAILED
+                if (textConversation.reason == 9 && !benchQuickStatus) V1TextOutboxResult.RETRYABLE else V1TextOutboxResult.FAILED
             }
             BlePacketDeliveryPhase.FAILED -> V1TextOutboxResult.FAILED
             else -> return
@@ -1669,7 +1697,8 @@ class BleCompanionRuntime(
     /** Copied UI hints only; each command and incoming record rechecks the actual current provider. */
     fun textState(): V1TextState {
         requireOwnerThread()
-        if (benchQuickStatus) return V1TextState()
+        // F6 (I-257): no typed text, but the saved statuses both ways stay in the history.
+        if (benchQuickStatus && textOutbox == null) return V1TextState()
         val liveRecipient = carrierRecipient()
         val received = textConversation.received.takeIf { liveRecipient != null }
         val outbox = textOutbox
@@ -1695,8 +1724,8 @@ class BleCompanionRuntime(
                     quickStatus = CompanionQuickStatus.fromWire(it.status))
             }).sortedBy { it.first }
             return V1TextState(
-                recipient = outbox.recipient,
-                received = saved.lastOrNull()?.text ?: received,
+                recipient = outbox.recipient.takeUnless { benchQuickStatus },
+                received = saved.lastOrNull()?.text ?: received.takeUnless { benchQuickStatus },
                 queued = queued.map { it.second },
                 queueUnavailable = outbox.unavailable,
                 history = history.map { it.second },
@@ -1784,7 +1813,10 @@ class BleCompanionRuntime(
         if (event) packetEventCursor = record.exchange
         if (receipt > packetReceiptFloor) packetReceiptFloor = receipt
         if (record is CompanionTextReceived) {
-            textOutbox?.receive(textOutboxRecipient(binding), record.messageId, record.counter, record.text)
+            // I-257: on the F6 link the record is a status digit; keep it as that status, not as text.
+            if (quickStatusEvent) decodeBenchStatus(record.text)?.let {
+                textOutbox?.receiveStatus(textOutboxRecipient(binding), it, record.messageId, record.counter)
+            } else textOutbox?.receive(textOutboxRecipient(binding), record.messageId, record.counter, record.text)
         }
         if (!textConversation.busy) {
             textTimeout?.close()

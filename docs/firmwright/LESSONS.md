@@ -55,6 +55,7 @@ new one.
 | L-29 | - | On a battery-fitted board a USB replug is not a restart | heltec-v4.3/W-011 |
 | L-30 | - | Check that a receiver's RSSI follows distance before using it as a meter | heltec-v4.3/W-011, I-243 |
 | L-31 | - | Type a pairing code on a phone one digit at a time, and check it before Connect | 2026-12-09 bench 9-10 |
+| L-32 | - | At a phone step, log the phone too, and log every answer the board gives it | 2026-12-09 bench S2, I-257 |
 
 ## L-01: Freeze the board identity first
 
@@ -303,3 +304,11 @@ The board C power-step test (c8) depended on board A's RSSI of board C. Board A 
 - source: 2026-12-09 bench steps 9-10 (direct chat by code, F9)
 
 The bench drove the second phone by `adb shell input text` to type the six-digit chat code. On one test phone the numeric code field garbled it: 416810 arrived as 416416, so the boards never found each other. An earlier attempt typed the same way ran over three minutes without the boards meeting, probably for the same reason (not verified). The prevention: a bench tool never types a code with `input text`; it sends each digit as its own key event (`input keyevent KEYCODE_<digit>`), then takes a screenshot of the field and compares it with the code before it taps Connect. The step's check is that screenshot, not the command's exit status.
+
+## L-32: At a phone step, log the phone too, and log every answer the board gives it (Heltec V4, I-257)
+
+- device: Heltec V4
+- date: 2026-12-10
+- source: 2026-12-09 bench sitting 1 step S2 (F6 quick statuses), I-257
+
+The boards logged one status queued, sent and acknowledged, but the phone said "Your device refused to send it.". The board logged only accepted sends, and no phone log was taken, so the answer the phone actually got (a refusal of a second tap, the trial allowing one status per arm) could only be inferred from code a day later. The prevention: a bench step that judges what a phone shows runs a logcat on that phone for the whole step, and the board logs every answer it sends the phone, refusals included (`phone send answered … disposition=`), not only the successes.

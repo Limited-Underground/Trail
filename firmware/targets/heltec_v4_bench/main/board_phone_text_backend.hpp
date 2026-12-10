@@ -6,6 +6,8 @@
 
 #include <array>
 
+#include "esp_log.h"
+
 namespace opentrail::target::heltec_v4_bench {
 
 class BoardPhoneTextBackend final : public CompanionPhoneTextBackend,
@@ -21,9 +23,13 @@ public:
             std::array<std::uint8_t, phone_text_gatt::authority_query_bytes> carrier{};
             if (!phone_text_gatt::normalize_quick_status_command(input, {carrier.data(), carrier.size()})) return 0;
             const auto size = trial_.command(link, {carrier.data(), input.size}, {output.data, output.size}, now_ms);
-            return phone_text_gatt::mark_quick_status_output({output.data, size}) ? size : 0;
+            if (!phone_text_gatt::mark_quick_status_output({output.data, size})) return 0;
+            log_outcome({output.data, size});
+            return size;
         }
-        return trial_.command(link, {input.data, input.size}, {output.data, output.size}, now_ms);
+        const auto size = trial_.command(link, {input.data, input.size}, {output.data, output.size}, now_ms);
+        log_outcome({output.data, size});
+        return size;
     }
     std::size_t next_event(const companion::DeviceNameContext& link, radio::MutableByteView output,
                            std::uint64_t now_ms) override {
@@ -36,6 +42,17 @@ public:
     void retire(const companion::DeviceNameContext& link) override { trial_.retire(link); }
 
 private:
+    // I-257: one line per phone send, so a bench log shows whether the phone got "refused"
+    // (disposition 2), which the app shows as "Your device refused to send it.". The trial
+    // admits one send per board arm; a second send in the same arm is refused.
+    static void log_outcome(radio::ByteView output) {
+        const auto outcome = phone_text_gatt::send_outcome(output);
+        if (!outcome.valid) return;
+        ESP_LOGI("phone_text", "phone send answered exchange=%lu disposition=%u reason=%u",
+                 static_cast<unsigned long>(outcome.exchange), static_cast<unsigned>(outcome.disposition),
+                 static_cast<unsigned>(outcome.reason));
+    }
+
     bool owner_current(const companion::DeviceNameContext& link) override {
         return companion_phone_text_link_current(link);
     }
