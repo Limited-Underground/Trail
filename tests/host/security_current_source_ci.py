@@ -397,6 +397,14 @@ def run(output, cached_component=None, part="all"):
                    ROOT / "tests/host/companion_direct_owner_tests.cpp"],
                   [f5_components / "companion/include", f5_components / "time/include", *base], (),
                   " direct configuration backend groups")
+            # D-271 checkpoint 2: discovery frames, reply tokens, heard filter, reply and probe limits.
+            suite("discovery_tests",
+                  [f5_components / "companion/src/discovery_tokens.cpp",
+                   f5_components / "companion/src/discovery_owner.cpp",
+                   ROOT / "tests/host/discovery_tests.cpp"],
+                  [f5_components / "companion/include", f5_components / "protocol/include", *base], (),
+                  " discovery groups",
+                  defines=('-DDISCOVERY_VECTORS="' + (ROOT / "tests/fixtures/discovery_v1.tsv").as_posix() + '"',))
             # D-271: the board's approval slots and the phone-approved review pages.
             suite("phone_approval_authority_tests",
                   [f5_components / "companion/src/phone_approval_authority.cpp",
