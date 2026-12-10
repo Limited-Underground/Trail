@@ -153,7 +153,9 @@ class MeshTrailLookUiTest {
         assertTrue(preferences.setLook(MeshTrailLook.DARK))
         val choice = MeshTrailLookChoice(preferences, freshInstall = false)
         var shownPrimary by mutableStateOf<androidx.compose.ui.graphics.Color?>(null)
-        val scroll = androidx.compose.foundation.ScrollState(0)
+        // The scroll state is remembered inside the composition, as in a screen, so a remount
+        // on switching the look would lose it (and fail this test).
+        var scroll: androidx.compose.foundation.ScrollState? = null
         ui.setContent {
             CompositionLocalProvider(LocalLookChoice provides choice) {
                 TrailTheme(choice.look) {
@@ -162,7 +164,9 @@ class MeshTrailLookUiTest {
                         var text by rememberSaveable { mutableStateOf("") }
                         OutlinedTextField(text, { text = it }, Modifier.testTag("box"))
                         LookSetting(choice)
-                        Column(Modifier.height(200.dp).verticalScroll(scroll)) {
+                        val state = rememberScrollState()
+                        scroll = state
+                        Column(Modifier.height(200.dp).verticalScroll(state)) {
                             repeat(60) { Text("Row $it") }
                         }
                     }
@@ -170,22 +174,25 @@ class MeshTrailLookUiTest {
             }
         }
         ui.onNodeWithTag("box").performTextInput("On my way")
-        runBlocking { scroll.scrollTo(600) }
+        val before = scroll!!
+        runBlocking { before.scrollTo(600) }
         ui.waitForIdle()
-        val place = scroll.value
+        val place = before.value
         assertTrue(place > 0)
         ui.onNodeWithText("Light").performClick()
         ui.waitForIdle()
         assertEquals(MeshTrailLook.LIGHT, choice.look)
         assertEquals(MeshTrailPalette.light.primary, shownPrimary)
         ui.onNodeWithTag("box").assertTextContains("On my way")
-        assertEquals(place, scroll.value)
+        assertTrue(scroll === before)  // the same remembered state: no remount
+        assertEquals(place, scroll!!.value)
         assertEquals(MeshTrailLook.LIGHT, preferences.look())
         ui.onNodeWithText("Dark").performClick()
         ui.waitForIdle()
         assertEquals(MeshTrailPalette.dark.primary, shownPrimary)
         ui.onNodeWithTag("box").assertTextContains("On my way")
-        assertEquals(place, scroll.value)
+        assertTrue(scroll === before)
+        assertEquals(place, scroll!!.value)
     }
 
     @Test fun theNeedAssistanceAlertFollowsTheLook() {

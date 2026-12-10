@@ -71,6 +71,8 @@ internal class MeshTrailLookChoice(private val store: LookStore, freshInstall: B
         private set
 
     init {
+        // Accepted limit: a phone that cannot save this on its first launch is not asked again
+        // (it keeps Dark, with Look in Settings); a store that fails here fails every save.
         if (!chosen && !store.lookAsked()) store.markLookAsked()
     }
 
