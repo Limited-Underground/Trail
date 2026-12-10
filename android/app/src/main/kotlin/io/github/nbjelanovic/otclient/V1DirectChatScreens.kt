@@ -307,6 +307,7 @@ internal fun V1DirectConversationScreen(
     }
     var confirm by rememberSaveable { mutableStateOf<String?>(null) }
     val canSend = connected && chat.conversation.composerEnabled && !state.busy
+    val pause = V1DirectChatPause.of(chat.messages)
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -322,6 +323,7 @@ internal fun V1DirectConversationScreen(
                 else "No messages yet.", style = MaterialTheme.typography.bodyMedium)
             chat.messages.forEach { DirectBubble(it, nowMillis()) }
             state.notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            V1SendPauseNotice(pause, enabled = canSend) { onAction(V1DirectAction.Send(chat.binding, it)) }
             if (chat.conversation.composerEnabled) {
                 V1DirectLocationSection(chat, connected, locationAuthority, onAction, nowMillis)
             }
@@ -334,7 +336,7 @@ internal fun V1DirectConversationScreen(
             .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             choices.forEach { value ->
                 SuggestionChip(onClick = { onAction(V1DirectAction.Send(chat.binding, value)) },
-                    enabled = canSend && V1DirectChatRules.refusal(value) == null,
+                    enabled = canSend && V1DirectChatRules.refusal(value) == null && pause.allows(value),
                     label = { Text(value) }, modifier = Modifier.semantics { contentDescription = "Send: $value" })
             }
         }
@@ -346,7 +348,7 @@ internal fun V1DirectConversationScreen(
                 supportingText = refusal?.let { { Text(it) } })
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Button(onClick = { if (onAction(V1DirectAction.Send(chat.binding, draft))) onDraftChange("") },
-                    enabled = canSend && V1DirectChatRules.refusal(draft) == null,
+                    enabled = canSend && V1DirectChatRules.refusal(draft) == null && pause.allows(draft),
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Send") }
                 Text(V1DirectChatRules.counter(draft), style = MaterialTheme.typography.bodySmall,
                     color = if (refusal != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)

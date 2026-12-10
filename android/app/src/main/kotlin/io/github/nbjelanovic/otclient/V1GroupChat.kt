@@ -27,11 +27,17 @@ class V1GroupChatMessage internal constructor(
     /** Texts from this sender the board reports as skipped before this one. */
     val missingBefore: Int = 0,
     val conflict: Boolean = false,
+    /** D-276: unanswered, but an acknowledgement for this group arrived later, so it no longer counts. */
+    internal val pauseCleared: Boolean = false,
 ) {
     internal val assistance: Boolean get() = incoming && text == V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
 
     internal fun with(delivery: CompanionGroupDelivery, final: Boolean) = V1GroupChatMessage(
-        id, groupId, incoming, senderTag, text, atMillis, number, delivery, final, missingBefore, conflict,
+        id, groupId, incoming, senderTag, text, atMillis, number, delivery, final, missingBefore, conflict, pauseCleared,
+    )
+
+    internal fun pauseCleared() = V1GroupChatMessage(
+        id, groupId, incoming, senderTag, text, atMillis, number, delivery, deliveryFinal, missingBefore, conflict, true,
     )
 
     override fun toString() = "V1GroupChatMessage(id=$id, incoming=$incoming, text=redacted)"
@@ -46,6 +52,8 @@ data class V1GroupChatState(
     val noticeGroup: ULong? = null,
 ) {
     internal fun conversation(groupId: ULong) = messages.filter { it.groupId == groupId }
+    /** D-276: whether sending to this group is paused. */
+    internal fun pause(groupId: ULong) = V1GroupChatRules.pause(conversation(groupId))
     override fun toString() = "V1GroupChatState(available=$available, count=${messages.size}, sending=$sending)"
 }
 
@@ -88,6 +96,34 @@ internal object V1GroupChatRules {
             else -> "Sending to ${d.total}"
         }
         return main + noPair
+    }
+
+    /**
+     * D-276: a group message counts as unanswered only when no member acknowledged it (one member away
+     * must not pause the group); one that reached nobody connected never went on air and doesn't count.
+     * Anything received from anyone in the group lifts the pause. [messages]: one group, oldest first.
+     */
+    fun pause(messages: List<V1GroupChatMessage>): V1SendPauseState {
+        if (!V1SendPause.paused(messages.asReversed().asSequence().map(::outcome))) return V1SendPauseState()
+        val newestSent = messages.lastOrNull { !it.incoming }
+        val trying = newestSent != null && outcome(newestSent) == V1SendPause.Outcome.OPEN &&
+            newestSent.delivery?.total != 0 && !V1SendPause.alwaysSent(newestSent.text)
+        return V1SendPauseState(true, trying,
+            messages.lastOrNull { !it.incoming && outcome(it) == V1SendPause.Outcome.UNANSWERED }?.text)
+    }
+
+    fun unanswered(message: V1GroupChatMessage) = outcome(message) == V1SendPause.Outcome.UNANSWERED
+
+    private fun outcome(message: V1GroupChatMessage): V1SendPause.Outcome {
+        if (message.incoming) return V1SendPause.Outcome.HEARD
+        val d = message.delivery ?: return V1SendPause.Outcome.OPEN
+        return when {
+            d.total == 0 -> V1SendPause.Outcome.OPEN
+            d.delivered > 0 -> V1SendPause.Outcome.ACKNOWLEDGED
+            message.pauseCleared -> V1SendPause.Outcome.OPEN
+            message.deliveryFinal || d.failed >= d.total -> V1SendPause.Outcome.UNANSWERED
+            else -> V1SendPause.Outcome.OPEN
+        }
     }
 
     fun failed(message: V1GroupChatMessage): Boolean {
@@ -160,11 +196,20 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
     }
 
     fun delivery(delivery: CompanionGroupDelivery?, groupId: ULong, number: UInt) {
+        val before = messages
         messages = messages.map { m ->
             if (m.incoming || m.groupId != groupId || m.number != number) m
             else if (delivery == null) m.with(checkNotNull(m.delivery), final = true)
             else m.with(delivery.copy(noPair = m.delivery?.noPair ?: delivery.noPair),
                 final = delivery.delivered + delivery.failed >= delivery.total)
+        }
+        // D-276: a member's first acknowledgement of this text, even a late one for an older text, shows the
+        // group can be reached: the texts already unanswered no longer count toward a send pause.
+        fun acked(list: List<V1GroupChatMessage>) = list.any {
+            !it.incoming && it.groupId == groupId && it.number == number && (it.delivery?.delivered ?: 0) > 0
+        }
+        if (!acked(before) && acked(messages)) messages = messages.map {
+            if (!it.incoming && it.groupId == groupId && V1GroupChatRules.unanswered(it)) it.pauseCleared() else it
         }
     }
 
@@ -215,6 +260,9 @@ internal class BleGroupMessageSession(
 
     fun sendText(groupId: ULong, text: String): Boolean {
         if (busy || !isCurrent() || store.available == false || V1GroupChatRules.refusal(text) != null) return false
+        // D-276: while paused only Need assistance and one Try again (the newest unanswered text) go.
+        val pause = V1GroupChatRules.pause(store.messages.filter { it.groupId == groupId })
+        if (pause.paused && !V1SendPause.alwaysSent(text) && (pause.trying || text != pause.retryText)) return false
         val payload = CompanionGroupConfigurationCodec.sendGroupText(groupId, text) ?: return false
         notice = null
         noticeGroup = null

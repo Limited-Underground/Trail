@@ -58,8 +58,19 @@ class V1TextOutboxSnapshotCodecTest {
             V1ReceivedTextEntry(4, 0u, 0uL, "Need assistance", 1_764_500_300_000L, status = 2),
         ))
         val encoded = checkNotNull(V1TextOutboxSnapshotCodec.encode(snapshot))
-        assertEquals(3, encoded[0].toInt())
+        assertEquals(4, encoded[0].toInt())
         assertEquals(snapshot, V1TextOutboxSnapshotCodec.decode(encoded))
+    }
+
+    /** D-276: the send-pause start is kept; a version 3 file (saved before it) reads with none. */
+    @Test
+    fun keepsTheSendPauseStartAndReadsAVersionThreeFileWithout() {
+        val snapshot = V1TextOutboxSnapshot(recipient, listOf(sample), listOf(heard), pauseFrom = 2L)
+        val encoded = checkNotNull(V1TextOutboxSnapshotCodec.encode(snapshot))
+        assertEquals(snapshot, V1TextOutboxSnapshotCodec.decode(encoded))
+        val versionThree = encoded.copyOf(encoded.size - 8).apply { this[0] = 3 }
+        assertEquals(snapshot.copy(pauseFrom = 0L), V1TextOutboxSnapshotCodec.decode(versionThree))
+        assertNull(V1TextOutboxSnapshotCodec.encode(snapshot.copy(pauseFrom = -1L)))
     }
 
     @Test
@@ -141,7 +152,8 @@ class V1TextOutboxSnapshotCodecTest {
             assertNull(V1TextOutboxSnapshotCodec.decode(bytes.copyOf(size)))
         }
         assertNull(V1TextOutboxSnapshotCodec.decode(bytes + 0.toByte()))
-        assertNull(V1TextOutboxSnapshotCodec.decode(bytes.copyOf().apply { this[0] = 4 }))
-        assertNull(V1TextOutboxSnapshotCodec.decode(bytes.copyOf().apply { this[lastIndex] = 0x80.toByte() }))
+        assertNull(V1TextOutboxSnapshotCodec.decode(bytes.copyOf().apply { this[0] = 5 }))
+        // The last text byte sits before the 8-byte send-pause start (D-276).
+        assertNull(V1TextOutboxSnapshotCodec.decode(bytes.copyOf().apply { this[lastIndex - 8] = 0x80.toByte() }))
     }
 }
