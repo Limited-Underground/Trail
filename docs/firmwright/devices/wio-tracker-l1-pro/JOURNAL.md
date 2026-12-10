@@ -274,7 +274,7 @@ Unchanged from the previous entry.
 - author: Claude (session started by the coordinator for #344 step 2)
 - hardware: none (build only; the unit stays MeshParty's Meshtastic radio)
 - go-ahead: none needed (no hardware, D-234)
-- commits: b3d85da6, 4e306865
+- commits: b3d85da6, 4e306865, merge 8337a95a, 8feef94f
 - pr: #412
 - issue: #344
 - refs: R-08, R-09, R-10, R-20, R-21
@@ -311,6 +311,18 @@ ESP-IDF NVS, build-only, with host tests. Bluetooth is the other half.
    flash read during a key lookup was taken as a missing key. New test groups
    for both fail on `b3d85da6` and pass on `4e306865`. Two more offline
    builds (`s2-c`, `s2-d`) after the fix.
+7. Merged origin/main (`8337a95a`; one conflict in `LESSONS.md`, L-33 to L-35
+   from #409 kept before L-36).
+8. Coordinator review, fixed in `8feef94f`: wipe key and value copies from
+   RAM on every exit (journal buffer, staged copy, temporaries, destructors);
+   scrub replaced or erased values from flash in the key, secret, owner and
+   pairing namespaces (`kScrubbedNamespaces`; the commit compacts at once); a
+   tighter foreign-data guard; wider cut sweeps. The requested "seal word
+   still erased" condition did not hold for real pages: the sweep found a
+   cut seal followed by a cut erase, which leaves the seal word arbitrary. The
+   guard instead allows only page 0 at generation 1 (the only page the first
+   format writes), with every header word between erased and written and an
+   erased or entries-only body. Two more builds (`s2-e`, `s2-f`).
 
 ### Commands
 
@@ -348,6 +360,16 @@ regenerated from the target's `platformio.ini` (the step 1 copy is kept as
   `660511da7e05e846e7a3137b6595dc0eb9b05f3e04a341b20cf3c4767a17557c` in both;
   only the 7 newlib stub link warnings; no `InternalFS` or LittleFS symbol
   in the ELF.
+- After `8feef94f`: all storage tests pass. Sweeps with a cut at every
+  operation and then at every operation of the repair: plain write 21
+  operations (22 trials), compacting write 111 (202), wrap from page 6 to 0
+  111 (202), erase 5 (6), compacting erase 95 (186), scrubbed write 60 (100),
+  scrubbed erase 23 (42); first format 4 operations, 24 cut pairs; foreign
+  pages with the magic bits untouched; scrubbed values absent from flash; no
+  key or value bytes left in RAM. Build `s2-e` and `s2-f`: 57,080 B flash,
+  10,428 B static RAM; ELF
+  `7ab90cba3bdbe14ab6d03e66566e2535c92b6bab9cf2a68f483c24a28b620d45`, HEX
+  `8fdac4b817801624a69941f10feda0e93fbf7f18d9869366a10647ec3466bf64` in both.
 - Native host shard: the first run stopped at the Firmwright records test,
   which read this entry's draft (a PR-number placeholder and a bare W-004 in
   a lesson heading); fixed, rerun recorded in the PR.

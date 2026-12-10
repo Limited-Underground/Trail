@@ -21,15 +21,23 @@ wio-tracker-l1-pro/W-004.
   erases; a region holding other data is never formatted automatically. Limits: values up to 512 B, 2,048 B
   of live entries. The NVMC port refuses while the SoftDevice runs. The image only probes storage read-only
   and never writes flash.
+- Secrets: the journal buffer, the staged key and value and the temporaries are wiped from RAM on every
+  exit; in the key, secret, owner and pairing namespaces a replaced or erased value is scrubbed from flash
+  (the commit compacts at once); other values stay until compaction, as with NVS.
 - Host: `wio_l1_storage_tests.cpp` against a fake that behaves like the NVMC: a power cut at every flash
-  operation of a plain write (21) and a compacting write (111), each also with a second cut during the
-  repair; 4,000 random steps with 93 cuts; 20,000 writes cost 76 to 77 erases per page.
+  operation of a plain write (21), a compacting write (111), a compaction wrapping from page 6 to 0 (111),
+  an erase (5), a compacting erase (95), a scrubbed write (60) and a scrubbed erase (23), each followed by a
+  cut at every operation of the repair at the next start; cuts across the first format and its leftover;
+  scrub, RAM-wipe and foreign-guard tests; 4,000 random steps with 93 cuts; 20,000 writes cost 76 to 77
+  erases per page.
   `wio_tracker_l1_target_tests.py` extended (no core file system, read-only image, region, SoftDevice gate).
-- Build: 55,776 B flash, 10,428 B static RAM (step 1: 48,828 B and 7,604 B); two builds from empty
-  folders gave identical ELF `8de21ea2…dd52` and HEX `660511da…557c`; only the 7 newlib stub warnings.
+- Build: 57,080 B flash, 10,428 B static RAM (step 1: 48,828 B and 7,604 B); two builds from empty
+  folders gave identical ELF `7ab90cba…0d45` and HEX `8fdac4b8…bf64`; only the 7 newlib stub warnings.
 - Independent review found two defects, fixed with tests that fail on the first commit: a power cut during
   the first format left a header that read as foreign data (region closed until an explicit erase), and a
-  failed flash read during a lookup was taken as a missing key.
+  failed flash read during a lookup was taken as a missing key. The coordinator's review added the RAM
+  wipes, the scrub, a tighter foreign-data guard (only page 0 at generation 1 can be an unfinished page of
+  ours) and the wider cut sweeps.
 - Limits: host and build evidence only; nothing flashed. Bluetooth (SoftDevice S140) is the next PR of
   step 2.
 
