@@ -42,6 +42,7 @@ struct FakeSession {
     int produced[15]{};
     int consumed[15]{};
     std::vector<int> log;  // positive: produced type, negative: consumed type
+    int steps{0};          // produce, consume and finished local steps (I-255)
     int review_waited{0}, confirm_waited{0};
     bool committed{false};
     // The session's own deadline (request or signed invitation), on the test clock.
@@ -58,6 +59,7 @@ struct FakeSession {
         const int k = ++produced[static_cast<int>(t)];
         for (std::size_t i = 0; i < payload_bytes(t); ++i) out[i] = fill(role, t, k, i);
         log.push_back(static_cast<int>(t));
+        ++steps;
         return true;
     }
     bool consume(FrameType t, const std::uint8_t* in) {
@@ -67,18 +69,22 @@ struct FakeSession {
             if (in[i] != fill(peer_role, t, k, i)) return false;  // "authentication"
         }
         log.push_back(-static_cast<int>(t));
+        ++steps;
         return true;
     }
     LocalResult local(LocalStep s, std::uint64_t now) {
         if (s == LocalStep::review) {
             const bool ready = review_at_ms ? now >= review_at_ms : ++review_waited >= review_ticks;
+            steps += ready ? 1 : 0;
             return ready ? LocalResult::done : LocalResult::pending;
         }
         if (s == LocalStep::confirm) {
             const bool ready = confirm_at_ms ? now >= confirm_at_ms : ++confirm_waited >= confirm_ticks;
+            steps += ready ? 1 : 0;
             return ready ? LocalResult::done : LocalResult::pending;
         }
         committed = true;
+        ++steps;
         return LocalResult::done;
     }
 };
@@ -434,6 +440,40 @@ void test_lossless_pairing_follows_session_order() {
     EXPECT(r.a.log == a_order);
     const std::vector<int> b_order{1, -1, 2, -2, 3, -3, 4, -4, -5, -6, 7, -7, -8, 8, -8, -9, 9, -9, 9};
     EXPECT(r.b.log == b_order);
+}
+
+// I-255: with one_step_per_service each service() call runs at most one
+// produce, consume or local step (each can be a durable save on the board), in
+// the same order, with the same frames, for both scripts.
+void test_one_step_per_service_call() {
+    for (const bool completion : {false, true}) {
+        for (const bool one_step : {false, true}) {
+            Run r;
+            r.limits.peer_confirmed_completion = completion;
+            r.limits.one_step_per_service = one_step;
+            int last_a = 0, last_b = 0, most_a = 0, most_b = 0;
+            r.inject = [&](int, PairingCoordinator<FakeSession>&, PairingCoordinator<FakeSession>&) {
+                most_a = std::max(most_a, r.a.steps - last_a);
+                most_b = std::max(most_b, r.b.steps - last_b);
+                last_a = r.a.steps;
+                last_b = r.b.steps;
+            };
+            r.go();
+            EXPECT(r.oa == Outcome::paired && r.ob == Outcome::paired);
+            EXPECT(r.a.committed && r.b.committed);
+            if (one_step) {
+                EXPECT(most_a == 1 && most_b == 1);
+            } else {
+                EXPECT(most_a > 1 && most_b > 1);  // the old pacing ran several steps in one call
+            }
+            // Same script order whatever the pacing.
+            Run plain;
+            plain.limits.peer_confirmed_completion = completion;
+            plain.go();
+            EXPECT(r.a.log == plain.a.log && r.b.log == plain.b.log);
+            EXPECT(r.sent_a == plain.sent_a && r.sent_b == plain.sent_b);
+        }
+    }
 }
 
 void test_any_single_lost_frame_is_recovered() {
@@ -1403,6 +1443,7 @@ int main(int argc, char** argv) {
         std::cout << "PASS: 7 queued launch scenario groups\n"; return EXIT_SUCCESS;
     }
     test_lossless_pairing_follows_session_order();
+    test_one_step_per_service_call();
     test_any_single_lost_frame_is_recovered();
     test_early_frames_wait_for_local_review();
     test_other_attempts_and_traffic_are_ignored();
@@ -1432,6 +1473,6 @@ int main(int argc, char** argv) {
         std::cerr << failures << " pairing coordinator check(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "PASS: 32 pairing coordinator scenario groups\n";
+    std::cout << "PASS: 33 pairing coordinator scenario groups\n";
     return EXIT_SUCCESS;
 }

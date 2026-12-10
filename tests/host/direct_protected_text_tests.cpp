@@ -11,12 +11,50 @@
 #include "opentrail/direct_text_session.hpp"
 #include "opentrail/direct_conversation_radio.hpp"
 
+#include <chrono>
+#include <cstdio>
 #include <memory>
 #include <vector>
 
 namespace fake {
 void reset();
 std::size_t changes();
+extern std::size_t gets, stats, scans, sets, erases, commits;  // I-255 per-call work
+std::size_t entries(const std::string& space);
+}
+
+// Before the I-255 read cache, the commit call alone read about 2,100 NVS items.
+constexpr std::size_t kMaxReadsPerCall = 150;
+
+// I-255: count the public-key operations each pairing call makes (linked with --wrap).
+namespace crypto_count {
+std::size_t verifies = 0, signs = 0, dh = 0;
+}
+extern "C" {
+int __real_crypto_sign_verify_detached(const unsigned char*, const unsigned char*, unsigned long long,
+                                       const unsigned char*);
+int __wrap_crypto_sign_verify_detached(const unsigned char* sig, const unsigned char* m, unsigned long long n,
+                                       const unsigned char* pk) {
+    ++crypto_count::verifies;
+    return __real_crypto_sign_verify_detached(sig, m, n, pk);
+}
+int __real_crypto_sign_detached(unsigned char*, unsigned long long*, const unsigned char*, unsigned long long,
+                                const unsigned char*);
+int __wrap_crypto_sign_detached(unsigned char* sig, unsigned long long* siglen, const unsigned char* m,
+                                unsigned long long n, const unsigned char* sk) {
+    ++crypto_count::signs;
+    return __real_crypto_sign_detached(sig, siglen, m, n, sk);
+}
+int __real_crypto_scalarmult_curve25519(unsigned char*, const unsigned char*, const unsigned char*);
+int __wrap_crypto_scalarmult_curve25519(unsigned char* q, const unsigned char* n, const unsigned char* p) {
+    ++crypto_count::dh;
+    return __real_crypto_scalarmult_curve25519(q, n, p);
+}
+int __real_crypto_scalarmult_curve25519_base(unsigned char*, const unsigned char*);
+int __wrap_crypto_scalarmult_curve25519_base(unsigned char* q, const unsigned char* n) {
+    ++crypto_count::dh;
+    return __real_crypto_scalarmult_curve25519_base(q, n);
+}
 }
 
 namespace direct_text_test {
@@ -278,6 +316,215 @@ void native_scope_pairing() {
     CHECK(owner_a.end(*binding_a) == DirectResult::ok && !owner_a.scope_slot(*binding_a));
     PairingCompletionJournal cleared(scope.external(Store::completion));
     CHECK(cleared.initialize() && cleared.snapshot().phase == PairingCompletionPhase::none);
+}
+
+
+// I-255: board A's pairing records live in a native conversation scope, as on
+// the board. Every coordinator service call is measured: NVS reads, durable
+// writes and erases, full scans of the partition and signature checks. At the
+// 2026-12-09 bench the call that took the peer's Prepared receipt, committed
+// and made the Committed receipt blocked the main task for 6 s.
+struct CallCost {
+    std::size_t reads{}, writes{}, scans{}, verifies{};
+};
+struct PairingCost {
+    CallCost largest{}, total{}, accept{};  // accept: the phone's Accept on board A
+    std::size_t calls{};
+    bool paired{};
+    std::optional<std::size_t> tracked, actual;
+};
+
+PairingCost measure_native_scope_pairing(bool one_step) {
+    fake::reset();
+    target::DirectNvsStorage native;
+    CHECK(native.ready());
+    auto& scope = *native.scope(0);
+    const pairing_adapter_test::SessionStores stores{&scope.external(Store::journal),
+        &scope.external(Store::binding), &scope.external(Store::boot), &scope.external(Store::completion),
+        &scope, &scope, scope.archive_capacity()};
+    MemoryCatalog catalog_a, catalog_b;
+    Board board_a(InvitationRole::initiator, 1, 100, true, &stores);
+    Board board_b(InvitationRole::responder, 81, 50100, true);
+    board_a.adapter->stage_saves(one_step);  // as the board runtime sets both
+    board_b.adapter->stage_saves(one_step);
+    Side a(board_a, 31), b(board_b, 131);
+    QueuedRadio radio_a, radio_b;
+    PacketClaims lanes_a(radio_a, nullptr), lanes_b(radio_b, nullptr);
+    AuthenticatedPairing pairing_a(a, &native), pairing_b(b, nullptr);
+    Owner owner_a(catalog_a, pairing_a, lanes_a), owner_b(catalog_b, pairing_b, lanes_b);
+    begin(owner_a, board_a);
+    begin(owner_b, board_b);
+    const auto ticket_a = owner_a.request(), ticket_b = owner_b.request();
+    std::optional<DirectBinding> binding_a;
+    Limits limits{};
+    limits.direct_completion = true;
+    limits.one_step_per_service = one_step;
+    native.reset_stats();
+    PairingCost cost;
+    CallCost at{};
+    std::size_t at_step = 0;
+    const auto now = [] {
+        return CallCost{fake::gets, fake::sets + fake::erases, fake::scans, crypto_count::verifies};
+    };
+
+    const auto result = pairing_adapter_test::drive(board_a, board_b, -1, -1, f5_test::pairing_code,
+        pairing_adapter_test::TailFault::none, limits, false, [&](std::uint64_t) {
+            if (binding_a) return;
+            const auto review_a = pairing_a.reviewed(ticket_a), review_b = pairing_b.reviewed(ticket_b);
+            if (!review_a || !review_b) return;
+            const auto accept_at = now();
+            CHECK(owner_a.accept(board_a.authority.value, ticket_a) == DirectResult::ok);
+            const auto accepted = now();
+            cost.accept = {accepted.reads - accept_at.reads, accepted.writes - accept_at.writes,
+                           accepted.scans - accept_at.scans, accepted.verifies - accept_at.verifies};
+            CHECK(owner_b.accept(board_b.authority.value, ticket_b) == DirectResult::ok);
+            binding_a = review_a;
+        }, [&](bool board, bool after, std::size_t step) {
+            if (!board) return;  // board B keeps its records in host memory
+            if (!after) { at = now(); at_step = step; return; }
+            const auto n = now();
+            const CallCost call{n.reads - at.reads, n.writes - at.writes, n.scans - at.scans,
+                                n.verifies - at.verifies};
+            if (call.writes >= 10) {
+                std::fprintf(stderr, "I-255 %s call at step %zu->%zu: writes=%zu reads=%zu verifies=%zu\n",
+                             one_step ? "paced" : "old", at_step, step, call.writes, call.reads, call.verifies);
+            }
+            ++cost.calls;
+            cost.largest.reads = std::max(cost.largest.reads, call.reads);
+            cost.largest.writes = std::max(cost.largest.writes, call.writes);
+            cost.largest.scans = std::max(cost.largest.scans, call.scans);
+            cost.largest.verifies = std::max(cost.largest.verifies, call.verifies);
+            cost.total.reads += call.reads;
+            cost.total.writes += call.writes;
+            cost.total.scans += call.scans;
+            cost.total.verifies += call.verifies;
+        });
+    cost.paired = result.a == Outcome::paired && result.b == Outcome::paired && binding_a.has_value();
+    cost.tracked = native.tracked_entries();
+    cost.actual = fake::entries(target::DirectNvsStorage::kNamespace);
+    const auto stats = native.stats();
+    CHECK(stats.writes == cost.total.writes + cost.accept.writes && stats.scans <= 1);
+    return cost;
+}
+
+void native_scope_pairing_bounded() {
+    f5_test::active_case = "I-255: one pairing step per call, bounded storage work";
+    const auto before = measure_native_scope_pairing(false);
+    const auto after = measure_native_scope_pairing(true);
+    std::fprintf(stderr, "I-255 largest call: before reads=%zu writes=%zu scans=%zu verifies=%zu; "
+                 "after reads=%zu writes=%zu scans=%zu verifies=%zu (calls %zu, total reads %zu writes %zu scans %zu)\n",
+                 before.largest.reads, before.largest.writes, before.largest.scans, before.largest.verifies,
+                 after.largest.reads, after.largest.writes, after.largest.scans, after.largest.verifies,
+                 after.calls, after.total.reads, after.total.writes, after.total.scans);
+    std::fprintf(stderr, "I-255 accept: reads=%zu writes=%zu scans=%zu verifies=%zu\n", after.accept.reads,
+                 after.accept.writes, after.accept.scans, after.accept.verifies);
+    CHECK(before.paired && after.paired);
+    // The same records are written either way.
+    CHECK(before.total.writes == after.total.writes);
+    // Old pacing: one call took the Prepared receipt, committed and made the
+    // Committed receipt (12 + 38 writes and erases).
+    CHECK(before.largest.writes >= 50);
+    // One step and one durable save per call: no call makes more than one
+    // record save (18 writes: the confirmed code's evidence, binding and
+    // completion records), was 50.
+    CHECK(after.largest.writes <= 18 && after.largest.verifies <= 6);
+    CHECK(after.largest.reads <= kMaxReadsPerCall);
+    // The partition is scanned at most once per attempt, not twice per write.
+    CHECK(after.total.scans <= 1 && after.largest.scans <= 1);
+    // The tracked count is the namespace's real entry count.
+    CHECK(after.tracked && after.tracked == after.actual);
+    CHECK(before.tracked && before.tracked == before.actual);
+}
+
+// I-255 (review of PR #408): with staged saves a chat attempt can stop between
+// commit stages, on the phone's cancel or its deadline. Board A keeps its
+// records in a native conversation scope. Neither board then has a chat (both
+// finishes refused, the phone is told the attempt failed), A's row is the
+// half chat that End chat or a new attempt with the same device (I-252)
+// retires, that clears every record of the scope, and the same scope then
+// pairs a full chat.
+void native_scope_interrupted_commit() {
+    for (const bool deadline : {false, true}) {
+        for (unsigned after_stage = 1; after_stage <= 3; ++after_stage) {
+            f5_test::active_case = deadline ? "I-255: deadline between commit stages (native scope)"
+                                            : "I-255: cancel between commit stages (native scope)";
+            fake::reset();
+            target::DirectNvsStorage native;
+            CHECK(native.ready());
+            auto& scope = *native.scope(0);
+            const pairing_adapter_test::SessionStores stores{&scope.external(Store::journal),
+                &scope.external(Store::binding), &scope.external(Store::boot), &scope.external(Store::completion),
+                &scope, &scope, scope.archive_capacity()};
+            const auto attempt = [&](bool interrupt) {
+                MemoryCatalog catalog_a, catalog_b;
+                Board board_a(InvitationRole::initiator, 1, 100, true, &stores);
+                Board board_b(InvitationRole::responder, 81, 50100, true);
+                board_a.adapter->stage_saves(true);
+                board_b.adapter->stage_saves(true);
+                Side a(board_a, 31), b(board_b, 131);
+                QueuedRadio radio_a, radio_b;
+                PacketClaims lanes_a(radio_a, nullptr), lanes_b(radio_b, nullptr);
+                AuthenticatedPairing pairing_a(a, &native), pairing_b(b, nullptr);
+                Owner owner_a(catalog_a, pairing_a, lanes_a), owner_b(catalog_b, pairing_b, lanes_b);
+                begin(owner_a, board_a);
+                begin(owner_b, board_b);
+                const auto ticket_a = owner_a.request(), ticket_b = owner_b.request();
+                std::optional<DirectBinding> binding_a, binding_b;
+                Limits limits{};
+                limits.direct_completion = true;
+                limits.one_step_per_service = true;
+                unsigned seen = 0;
+                bool stopped = false;
+                const auto result = pairing_adapter_test::drive(board_a, board_b, -1, -1, f5_test::pairing_code,
+                    pairing_adapter_test::TailFault::none, limits, false, [&](std::uint64_t) {
+                        if (!binding_a) {
+                            const auto review_a = pairing_a.reviewed(ticket_a), review_b = pairing_b.reviewed(ticket_b);
+                            if (!review_a || !review_b) return;
+                            CHECK(owner_a.accept(board_a.authority.value, ticket_a) == DirectResult::ok);
+                            CHECK(owner_b.accept(board_b.authority.value, ticket_b) == DirectResult::ok);
+                            binding_a = review_a;
+                            binding_b = review_b;
+                            return;
+                        }
+                        if (!interrupt || stopped ||
+                            board_a.session->pairing_completion().phase != PairingCompletionPhase::completing) return;
+                        if (++seen < after_stage) return;  // one commit stage per tick
+                        if (deadline) board_a.clock_base_ms += 400000;  // past the request deadline
+                        else CHECK(board_a.request.cancel_exact(board_a.request.request()));
+                        stopped = true;
+                    });
+                CHECK(binding_a && binding_b);
+                if (!interrupt) {
+                    CHECK(result.a == Outcome::paired && result.b == Outcome::paired);
+                    CHECK(owner_a.finish(board_a.authority.value, ticket_a) == DirectResult::ok);
+                    CHECK(owner_b.finish(board_b.authority.value, ticket_b) == DirectResult::ok);
+                    return;
+                }
+                CHECK(stopped && result.a == Outcome::failed);
+                // Stopped inside the commit, or (deadline after stage 3) with the commit
+                // done and its Committed receipt never sent: the public journal was
+                // already committed, so the completion record says so.
+                CHECK(result.completion_a.phase == PairingCompletionPhase::completing ||
+                      (deadline && after_stage == 3 && result.completion_a.phase == PairingCompletionPhase::committed));
+                // No chat on either board: A never sends its Committed receipt.
+                CHECK(!board_a.session->direct_peer_committed({binding_a->peer, binding_a->scope}));
+                CHECK(!board_b.session->direct_peer_committed({binding_b->peer, binding_b->scope}));
+                CHECK(owner_a.finish(board_a.authority.value, ticket_a) != DirectResult::ok);
+                CHECK(owner_b.finish(board_b.authority.value, ticket_b) != DirectResult::ok);
+                // End chat on A's half chat clears every record of its scope.
+                board_a.adapter.reset();
+                (void)board_a.session->close();
+                board_a.session.reset();
+                CHECK(owner_a.end(*binding_a) == DirectResult::ok && !owner_a.scope_slot(*binding_a));
+                PairingCompletionJournal cleared(scope.external(Store::completion));
+                CHECK(cleared.initialize() && cleared.snapshot().phase == PairingCompletionPhase::none);
+                CHECK(native.tracked_entries() == fake::entries(target::DirectNvsStorage::kNamespace));
+            };
+            attempt(true);
+            attempt(false);  // the cleared scope pairs a full chat
+            CHECK(native.tracked_entries() == fake::entries(target::DirectNvsStorage::kNamespace));
+        }
+    }
 }
 
 void exercise() {
@@ -1144,9 +1391,11 @@ void radio_conversation() {
 }  // namespace direct_text_test
 
 int main() {
+    direct_text_test::native_scope_pairing_bounded();
+    direct_text_test::native_scope_interrupted_commit();
     direct_text_test::native_scope_pairing();
     direct_text_test::exercise();
     direct_text_test::radio_conversation();
-    std::cout << "PASS 5 direct protected text groups\n";
+    std::cout << "PASS 7 direct protected text groups\n";
     return 0;
 }

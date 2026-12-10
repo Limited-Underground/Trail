@@ -176,6 +176,16 @@ struct DirectAttempt {
 std::array<DirectFixed, DirectNvsStorage::kScopeCount> g_direct_fixed{};
 std::array<DirectAttempt, kDirectAttemptSlots> g_direct_attempts{};
 bool g_direct_catalog = false;
+// I-255: the direct namespace's NVS entries. nvs_get_used_entry_count reads
+// every item header of the 1 MiB partition from flash, and each durable write
+// checked the budget with it twice (76 scans per direct-chat commit, slower as
+// the partition fills; part of the 2026-12-09 main-task stalls).
+// One scan sets this count; each later write under the storage lock adds the
+// exact change of the partition's used entries (RAM counters), which only that
+// write can cause. Cleared on unmount, a fault and each attempt's recount.
+std::optional<std::size_t> g_direct_entries;
+std::uint32_t g_direct_scans = 0;
+std::uint64_t g_direct_scan_us = 0;
 
 // A physical attempt is shared across all scopes, while each D-112 ledger
 // numbers its own generations. The key pins both values on retained media.
@@ -358,8 +368,20 @@ bool partition_stats(nvs_stats_t& stats) {
 
 bool within_budget(std::size_t scope, nvs_handle_t handle, const nvs_stats_t& stats) {
     std::size_t own = 0;
-    return (handle == 0 || nvs_get_used_entry_count(handle, &own) == ESP_OK) &&
-           own <= kScopes[scope].budget && own <= stats.used_entries;
+    if (scope == kDirectScope) {
+        if (g_media_uncertain) g_direct_entries.reset();
+        if (!g_direct_entries) {
+            const auto started_us = esp_timer_get_time();
+            ++g_direct_scans;
+            if (handle != 0 && nvs_get_used_entry_count(handle, &own) != ESP_OK) return false;
+            g_direct_scan_us += static_cast<std::uint64_t>(esp_timer_get_time() - started_us);
+            g_direct_entries = own;
+        }
+        own = *g_direct_entries;
+    } else if (handle != 0 && nvs_get_used_entry_count(handle, &own) != ESP_OK) {
+        return false;
+    }
+    return own <= kScopes[scope].budget && own <= stats.used_entries;
 }
 
 struct ReadOnlyHandles {
@@ -394,6 +416,7 @@ void unmount_partition() {
     g_direct_fixed.fill({});
     g_direct_attempts.fill({});
     g_direct_catalog = false;
+    g_direct_entries.reset();
     g_media_uncertain = false;
     g_sealed = false;
     g_pairing_tuples = 0;
@@ -1236,6 +1259,7 @@ void DirectNvsStorage::retire() {
     retired_ = true;
     good_ = false;
     clear_stage();
+    cache_.clear();
     if (handle_ != 0) { nvs_close(handle_); handle_ = 0; }
     if (mounted_) {
         g_direct_owner = nullptr;
@@ -1253,9 +1277,35 @@ void DirectNvsStorage::clear_stage() {
 
 DirectNvsStorage::KvError DirectNvsStorage::fault() {
     g_media_uncertain = true;
+    g_direct_entries.reset();
     good_ = false;
     clear_stage();
+    cache_.clear();
     return KvError::io_failure;
+}
+
+DirectNvsStorage::Stats DirectNvsStorage::stats() const {
+    return {cache_.hits() - hits_at_reset_, nvs_reads_, static_cast<std::uint32_t>(nvs_read_us_ / 1000),
+            writes_, static_cast<std::uint32_t>(write_us_ / 1000), g_direct_scans - scans_at_reset_,
+            static_cast<std::uint32_t>((g_direct_scan_us - scan_us_at_reset_) / 1000)};
+}
+
+std::optional<std::size_t> DirectNvsStorage::tracked_entries() const {
+    Guard guard;
+    return g_direct_entries;
+}
+
+void DirectNvsStorage::reset_stats() {
+    Guard guard;
+    hits_at_reset_ = cache_.hits();
+    nvs_reads_ = 0;
+    nvs_read_us_ = 0;
+    writes_ = 0;
+    write_us_ = 0;
+    // Each attempt starts from one fresh scan of the namespace.
+    g_direct_entries.reset();
+    scans_at_reset_ = g_direct_scans;
+    scan_us_at_reset_ = g_direct_scan_us;
 }
 
 DirectNvsStorage::KvError DirectNvsStorage::read_record(const char* key, bool known,
@@ -1283,17 +1333,28 @@ bool DirectNvsStorage::commit_record(const char* key, bool known, const std::uin
         writable_ = true;
     }
 
+    // I-255: the used entries just before the write; nothing else can change
+    // them until the check below, so their change is this write's alone.
+    nvs_stats_t before{};
+    if (!partition_stats(before)) { (void)fault(); return false; }
+    const auto started_us = esp_timer_get_time();
     const auto status = erase ? nvs_erase_key(handle_, key) : nvs_set_blob(handle_, key, data, bytes);
     if (status != ESP_OK || nvs_commit(handle_) != ESP_OK) { (void)fault(); return false; }
+    ++writes_;
+    write_us_ += static_cast<std::uint64_t>(esp_timer_get_time() - started_us);
     const auto observed = read_record(key, !erase, verify_.data(), bytes);
     const bool verified = erase ? observed == KvError::not_found
                                 : observed == KvError::none && std::equal(data, data + bytes, verify_.begin());
     wipe_direct_bytes(verify_.data(), bytes);
     nvs_stats_t stats{};
-    if (!verified || !partition_stats(stats) || !within_budget(kDirectScope, handle_, stats)) {
-        (void)fault();
-        return false;
+    if (!verified || !partition_stats(stats)) { (void)fault(); return false; }
+    if (g_direct_entries) {
+        const auto grown = stats.used_entries >= before.used_entries;
+        const auto change = grown ? stats.used_entries - before.used_entries : before.used_entries - stats.used_entries;
+        if (!grown && change > *g_direct_entries) { (void)fault(); return false; }
+        g_direct_entries = grown ? *g_direct_entries + change : *g_direct_entries - change;
     }
+    if (!within_budget(kDirectScope, handle_, stats)) { (void)fault(); return false; }
     return true;
 }
 
@@ -1357,19 +1418,34 @@ persistence::StorageReadResult DirectNvsStorage::read_tuple(Coordinate c,
         std::copy_n(staged_.begin(), out.size, out.data);
         return {Error::none, out.size};
     }
+    // I-255 (as I-066): a verified copy of the slot, kept until this owner
+    // stages, writes or erases it, and dropped on any fault or scope clear.
+    CachedTuple cached{};
+    if (cache_.get(key, cached)) {
+        std::copy_n(cached.begin(), out.size, out.data);
+        wipe_direct_bytes(cached.data(), cached.size());
+        return {Error::none, out.size};
+    }
+    const auto started_us = esp_timer_get_time();
+    ++nvs_reads_;
     const bool mapped = !c.generation || direct_attempt_slot(c.scope, tuple->generation);
     const auto status = read_record(key, mapped && direct_tuple_known(*tuple), verify_.data(), out.size);
     if (status == KvError::none) std::copy_n(verify_.begin(), out.size, out.data);
     if (status == KvError::not_found) std::fill_n(out.data, out.size, 0xff);
     wipe_direct_bytes(verify_.data(), out.size);
-    return status == KvError::io_failure ? persistence::StorageReadResult{Error::io_failure, 0}
-                                        : persistence::StorageReadResult{Error::none, out.size};
+    nvs_read_us_ += static_cast<std::uint64_t>(esp_timer_get_time() - started_us);
+    if (status == KvError::io_failure) return {Error::io_failure, 0};
+    std::copy_n(out.data, out.size, cached.begin());
+    cache_.put(key, cached);
+    wipe_direct_bytes(cached.data(), cached.size());
+    return {Error::none, out.size};
 }
 
 bool DirectNvsStorage::stage_tuple(Coordinate c) {
     const auto tuple = direct_key(c.scope, c.generation, c.store, c.domain, c.slot, true);
     pairing_key::Key key{};
     if (!tuple || !tuple->format(key)) return false;
+    cache_.drop(key);
     if (staged_size_) {
         if (staged_size_ == budget::kTupleBytes && std::strcmp(key, staged_key_.data()) == 0) return true;
         (void)fault();
@@ -1427,8 +1503,16 @@ DirectNvsStorage::Error DirectNvsStorage::sync_tuple(Coordinate c) {
     }
     const bool known = direct_tuple_known(*tuple);
     const bool erase = erase_staged_;
+    cache_.drop(key);
     const bool ok = (known || erase || direct_admits_tuple(*tuple)) &&
         commit_record(key, known, staged_.data(), staged_size_, erase);
+    if (ok) {
+        // commit_record read these bytes back from flash (an erase reads as 0xff).
+        CachedTuple verified{};
+        std::copy_n(staged_.begin(), verified.size(), verified.begin());
+        cache_.put(key, verified);
+        wipe_direct_bytes(verified.data(), verified.size());
+    }
     clear_stage();
     if (ok && known == erase) direct_record_tuple(*tuple, !erase);
     return ok ? Error::none : Error::io_failure;
@@ -1437,6 +1521,7 @@ DirectNvsStorage::Error DirectNvsStorage::sync_tuple(Coordinate c) {
 bool DirectNvsStorage::clear_scope(std::size_t slot) {
     Guard guard;
     if (slot >= scopes_.size() || !ready() || staged_size_) return false;
+    cache_.clear();
     const auto scope = static_cast<unsigned>(slot);
     const auto clear = [this, scope](unsigned physical, unsigned generation, const DirectCoordinates& known) {
         for (unsigned i = 0; i < known.size(); ++i) {

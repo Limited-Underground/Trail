@@ -3555,6 +3555,11 @@ def test_configuration_transport_and_storage_surface() -> None:
             "return gate.selected_minor == companion::kPublicProfileMinor;" in lane and
             "case companion::kConfigurationDirectCommandKind:" in lane,
             "selected Command kind admission must use the shared predicate and the wired direct backend")
+    # I-246: chat requests (0x0c) are wiped from every copy, like location (0x0a).
+    require(gatt.count("configuration_request_wiped(") == 4 and
+            "== kConfigurationLocationCommandKind" not in gatt and
+            "kind == companion::kConfigurationDirectCommandKind" in lane,
+            "the four request wipe sites must use the shared predicate covering chat requests")
     require("kSelectedConfigurationMinor == kPublicProfileMinor ? public_profile : nullptr" in gatt and
             "companion_public_profile_storage()" in runtime and
             "kCompanionPublicProfileNvsNamespace" in reset,

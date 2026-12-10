@@ -60,6 +60,7 @@ std::map<nvs_handle_t,Handle> handles;
 nvs_handle_t next_handle=0;
 std::size_t partition_extra_entries=0, namespace_creations=0;
 std::size_t sets=0, erases=0, commits=0, mounts=0, deinits=0;
+std::size_t gets=0, stats=0, scans=0;  // I-255: per-call storage work
 std::optional<std::size_t> available_entries;
 esp_partition_t partition{0xf00000,0x100000,"ot_state",false,false};
 std::uint64_t time=0;
@@ -169,6 +170,7 @@ void nvs_close(nvs_handle_t handle) {
  fake::mutations.erase(handle);
 }
 esp_err_t nvs_get_blob(nvs_handle_t handle,const char* key,void* data,std::size_t* count) {
+ ++fake::gets;
  const auto& space=fake::handles.at(handle).space;
  const auto found=fake::media.find({space,key}); if(found==fake::media.end()) return ESP_ERR_NVS_NOT_FOUND;
  if(found->second.type!=NVS_TYPE_BLOB) return ESP_FAIL;
@@ -219,10 +221,12 @@ esp_err_t nvs_commit(nvs_handle_t handle) {
  return failed?ESP_FAIL:ESP_OK;
 }
 esp_err_t nvs_get_used_entry_count(nvs_handle_t handle,std::size_t* out) {
+ ++fake::scans;
  *out=fake::entries(fake::handles.at(handle).space);
  return ESP_OK;
 }
 esp_err_t nvs_get_stats(const char* partition,nvs_stats_t* out) {
+ ++fake::stats;
  CHECK(std::strcmp(partition,"ot_state")==0 && fake::mounted);
  const auto used=fake::native_entries();
  constexpr auto total=Storage::kTotalEntries;

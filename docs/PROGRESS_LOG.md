@@ -4,6 +4,61 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
+### OT-0403 Pairing saves no longer block the board for seconds; chat requests wiped (I-255, I-246)
+
+Part of #100 (F9). Portfolio I-255 and I-246. Found at the V1 bench sitting 2 (2026-12-09, steps
+9-10, firmware and app `6712b1d9`). No board or phone was touched for this work.
+
+- What happened (board logs and code): one pairing service call ran on the board's main task for
+  6,074 ms on board A (step 20: take the peer's Prepared receipt, commit, make the Committed
+  receipt) and 4,547 ms on board B (step 21: the commit). The phone's pending chat request (OTDC
+  kind 0x0c, polled about once a second) waits in the board's command lane for at most 5 s; it
+  expired, so the board invalidated the phone's configuration session: it blocked that connection
+  and cancelled the phone's pairing request (`phone request ended`). The phone's next access got
+  "insufficient authorization", which the app reports as `AUTHORIZATION_UNAVAILABLE` and does not
+  retry by itself (Portfolio I-270).
+- Where the time goes (host counts on the real target storage, fitted to that attempt's
+  `service took` lines; `ot_state` had been erased just before): about 50 ms per NVS blob write and
+  more per erase, about 0.13 ms per NVS read, about 25 ms per signature check. The commit is four
+  record saves of about 12 NVS writes each (38 in all), and old pacing ran up to three steps in one
+  call (50 writes). The direct storage also read about 2,100 NVS items per commit (no RAM copy, unlike
+  the board-pair storage since I-066) and scanned the whole partition twice per write for its budget
+  check (`nvs_get_used_entry_count` reads every item header; cheap on an empty partition, slower as
+  it fills).
+- Fix: at most one durable record save per service call. The coordinator runs one script step per
+  call (`Limits::one_step_per_service`), and `PairingSessionAdapter::stage_saves` runs the commit's
+  four stages one per call (pending in between) and the confirmed code's record save on the call
+  after the approval; both set by the board for board and direct pairing. Preconditions, order,
+  frames and results are unchanged, and a stop between stages leaves the records as a power cut there
+  would. `DirectNvsStorage` keeps a verified RAM copy of read tuples (as I-066) and scans the
+  partition once per attempt, then tracks the direct namespace's entries by the exact change of the
+  partition's used entries around each write (RAM counters, under the storage lock). The board logs
+  each direct attempt's storage costs (`direct storage this attempt:`).
+- I-246: chat requests (0x0c) are now wiped from the callback copy, the lane record and the app task's
+  copy like location requests (0x0a), through one predicate `configuration_request_wiped`. Group
+  commands (0x0b) also carry text and are still not wiped (Portfolio I-269).
+- Tests: `native_scope_pairing_bounded` in `direct_protected_text_tests` (board A pairs over a
+  native conversation scope on the real target storage with simulated NVS): the largest call fell
+  from 50 writes and about 2,800 NVS reads to 18 writes and at most 150 reads, at most one partition
+  scan per attempt, and the tracked entry count equals the namespace's real count.
+  `pairing_session_adapter_tests` (81 groups): staged pairing matches one-call pairing, the 12
+  recoverable tail faults with staged saves, a request cancelled or past its deadline after commit
+  stage 1, 2 or 3 on either board fails the attempt and the existing recovery finishes both boards,
+  and the D-271 real-approver test also runs with one step per call. `native_scope_interrupted_commit`
+  (F9, native scope): the same stops leave no chat on either board, End chat clears every record of
+  the scope and the scope then pairs a full chat. A deadline after stage 3 still lets the last stage
+  mark the completion committed (the public journal is already committed); the Committed receipt is
+  then never sent, as after a lost final frame.
+  `test_one_step_per_service_call` in `pairing_coordinator_tests` (33 groups);
+  `chat_and_location_requests_are_wiped` in the configuration dispatcher tests; the target source
+  check covers the four wipe sites.
+- Results (rebased on main `3c18da60`): `security_current_source_ci.py` all parts offline (`--cached-component`, 733 files verified): result passed, 104 suites; `tools/Test-Host.ps1 -Shard Native`: passed (before the rebase); Heltec V4 Link Test (ESP-IDF v6.0.2, bench-pack options, F7/F6/F12 off) built twice from `02cc8641`: 1,080,592 B each, identical (SHA-256 `646DD762...`), 0 warnings; docs checks passed.
+- Limits: board timing is not measured yet. By the fitted costs the largest call (18 writes) should
+  take about 1 s and a 12-write save 0.5-1.3 s, well under the 5 s lane but above a few hundred ms.
+  The bench's `service took` and `direct storage this attempt` lines give the real figures; if a
+  call still exceeds about 1.5 s, the next step is the cost of a single NVS write and erase on this
+  board (FreeRTOS runs at 100 Hz; flash write settings).
+
 ### OT-0402 F6 quick statuses stay in the paired conversation (I-257)
 
 Part of #117 (F6/A3). Portfolio I-257. Found at the V1 bench sitting 1 rerun (2026-12-09, step S2,

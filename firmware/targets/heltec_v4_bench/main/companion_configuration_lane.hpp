@@ -114,6 +114,14 @@ struct SelectedCommandGate {
     }
 }
 
+// I-246: request kinds whose bytes the board wipes from every copy (the
+// callback's copy, the lane record and the app task's work copy) once used:
+// location requests (0x0a) and chat requests (0x0c, which carry chat text).
+[[nodiscard]] constexpr bool configuration_request_wiped(std::uint8_t kind) {
+    return kind == companion::kConfigurationLocationCommandKind ||
+        kind == companion::kConfigurationDirectCommandKind;
+}
+
 // Pure admission predicate for the real selected Command lane. Callers supply
 // only observations from the protected adapter and confirmed Snapshot owner.
 [[nodiscard]] inline bool selected_enrollment_lane_admissible(

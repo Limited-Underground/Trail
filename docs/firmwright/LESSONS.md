@@ -44,7 +44,7 @@ new one.
 | L-18 | 18 | Repeat a handshake offer for its whole window | I-057, I-140 |
 | L-19 | 19 | A failed attempt must not block or use up storage | I-055, I-058, I-067 |
 | L-20 | 20 | Host fakes must refuse like the real part | I-058, I-201 |
-| L-21 | 21 | Time storage and long work on the device | I-066, I-068, I-069 |
+| L-21 | 21 | Time storage and long work on the device | I-066, I-068, I-069, I-255 |
 | L-22 | 22 | Check radio readings against the raw chip reply | Heltec V4 RSSI 0, 2026-11-13 (no I-number) |
 | L-23 | 23 | Show the live radio state, not the saved setting | I-044 |
 | L-24 | 24 | A restore needs storage from the same moment as the image | I-165 |
@@ -220,10 +220,12 @@ I-058's test used a memory fake that had no key table to overrun. I-201's host b
 ## L-21: Time storage and long work on the device (Heltec V4, I-066, I-068, I-069)
 
 - device: Heltec V4
-- source: I-066, I-068, I-069
+- source: I-066, I-068, I-069, I-255
 - playbook: lesson 21
 
 A pairing save made tens of thousands of repeated storage reads and blocked the main task for 15-26 s; the watchdog fired and both phones dropped. Count storage reads and time each step on the board in the first session; nothing on the main task blocks for seconds.
+
+Strengthened 2026-12-10 (I-255): the direct-chat storage, added after the I-066 fix, had no read cache, and one pairing call ran three steps and a four-save commit (50 NVS writes, 4.5-6 s); the phone's request expired in the board's 5 s command lane and the phone dropped. It was missed because the fix lived in one storage class and the timing check was only a log warning, not a host bound. Now: every new storage owner gets the same read cache, a host test bounds the NVS writes, reads and partition scans of each service call on the real target storage (`native_scope_pairing_bounded`), and a call makes at most one record save (on this board each NVS write costs tens of ms).
 
 ## L-22: Check radio readings against the raw chip reply (Heltec V4, RSSI 0, 2026-11-13)
 

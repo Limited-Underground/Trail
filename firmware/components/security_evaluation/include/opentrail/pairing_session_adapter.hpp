@@ -275,8 +275,13 @@ public:
             return session_.direct_vote_committed() ? LocalResult::done : LocalResult::pending;
         }
         if (session_.recoverable_pairing()) {
-            const bool done = step == LocalStep::finish ? session_.finish_pairing() : session_.commit_pairing();
-            return done ? LocalResult::done : LocalResult::failed;
+            if (step == LocalStep::finish || !staged_saves_) {
+                const bool done = step == LocalStep::finish ? session_.finish_pairing() : session_.commit_pairing();
+                return done ? LocalResult::done : LocalResult::failed;
+            }
+            bool finished = false;
+            if (!session_.commit_pairing_step(finished)) return LocalResult::failed;
+            return finished ? LocalResult::done : LocalResult::pending;
         }
         return session_.commit() && session_.ready() ? LocalResult::done : LocalResult::failed;
     }
@@ -285,6 +290,12 @@ public:
     bool remaining_ms(std::uint64_t /*now_ms*/, std::uint64_t& out) {
         return session_.completion_remaining_ms(out, outer_deadline_ms_);
     }
+
+    // I-255: spread the long saves over local() calls (pending in between): the
+    // confirmed code's record save runs on the call after the approval is seen,
+    // and the commit runs one durable stage per call. The board's main task then
+    // answers the phone between saves. Order and results are unchanged.
+    void stage_saves(bool on) { staged_saves_ = on; }
 
     // What the person is asked to look at and press, for the status line.
     Prompt prompt() const { return prompt_; }
@@ -335,12 +346,14 @@ private:
     }
 
     LocalResult confirm() {
-        const auto r = observe(EnrollmentReviewPurpose::code, 3, Prompt::transcript, code_started_, code_confirmed_);
-        if (r == LocalResult::done) {
+        if (!code_confirmed_) {
+            const auto r = observe(EnrollmentReviewPurpose::code, 3, Prompt::transcript, code_started_, code_confirmed_);
+            if (r != LocalResult::done) return r;
             prompt_ = Prompt::none;
-            if (!session_.stage_pairing_record()) return LocalResult::failed;
+            if (staged_saves_) return LocalResult::pending;  // I-255: the record save on the next call
         }
-        return r;
+        if (!session_.stage_pairing_record()) return LocalResult::failed;
+        return LocalResult::done;
     }
 
     EnrollmentCandidateSession& session_;
@@ -351,6 +364,7 @@ private:
     bool own_started_{}, own_confirmed_{}, peer_started_{}, peer_confirmed_{};
     bool code_started_{}, code_confirmed_{};
     Prompt prompt_{Prompt::none};
+    bool staged_saves_{false};
 };
 
 }  // namespace opentrail::security_evaluation
