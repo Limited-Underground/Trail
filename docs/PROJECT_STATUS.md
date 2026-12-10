@@ -113,7 +113,7 @@ Android 15 and 16 behaviour changes were checked one by one; Back already goes t
 dispatcher (predictive back), no screen locks orientation or size (tablets), the bars and device
 strip already use edge-to-edge insets, and the shell now picks the tab bar or side rail from the
 window size. Host-tested, not yet on a phone
-([progress entry](PROGRESS_LOG.md#ot-0406-app-targets-android-16-api-36-with-the-compose-update-i-147)). Part of #77.
+([progress entry](PROGRESS_LOG.md#ot-0416-app-targets-android-16-api-36-with-the-compose-update-i-147)). Part of #77.
 
 ## App languages
 

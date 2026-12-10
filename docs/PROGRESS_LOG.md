@@ -78,7 +78,7 @@ phone was touched.
   again after it is back on); a group of 3 with one device off (no pause); a chat outside a group
   with the other device off (pause, lifted by a message from the other phone).
 
-### OT-0406 App targets Android 16 (API 36) with the Compose update (I-147)
+### OT-0416 App targets Android 16 (API 36) with the Compose update (I-147)
 
 Part of #77 (V1 release). Portfolio I-147, layout research G4 and G12, owner decision D-219 O6;
 started under D-275. Google Play requires target API 36 for any upload. No board or phone was
