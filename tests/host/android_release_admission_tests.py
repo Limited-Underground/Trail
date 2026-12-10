@@ -491,7 +491,7 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     assert re.findall(r'getBoolean\("([^"\n]+)"', display) == ["show-build-label", "look-chosen"]
     assert re.findall(r'putBoolean\("([^"\n]+)"', display) == ["show-build-label", "look-chosen"]
     assert re.findall(r'getString\("([^"\n]+)"', display) == ["look"]
-    assert re.findall(r'putString\("([^"\n]+)"', display) == ["look"]
+    assert re.findall(r'putString\("([^"\n]+)"', display) == ["look", "look"]
     for forbidden in ("getStringSet(", "putStringSet(",
                       "getLong(", "putLong(", "getInt(", "putInt(", "getFloat(", "putFloat("):
         assert forbidden not in display

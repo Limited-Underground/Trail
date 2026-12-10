@@ -84,6 +84,8 @@ internal class MeshTrailOperationLogging private constructor(context: Context) {
     }
 
     companion object {
+        /** D-274: whether an earlier launch of this install already wrote the log. */
+        fun existed(context: Context): Boolean = context.noBackupFilesDir.resolve("meshtrail-operation-log").exists()
         private var instance: MeshTrailOperationLogging? = null
 
         @Synchronized

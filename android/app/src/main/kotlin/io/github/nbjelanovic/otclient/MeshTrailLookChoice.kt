@@ -42,25 +42,50 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
+/** Where the look is kept: [AppDisplayPreferences] on the phone. */
+internal interface LookStore {
+    fun look(): MeshTrailLook
+    fun lookChosen(): Boolean
+    fun lookAsked(): Boolean
+    fun markLookAsked(): Boolean
+    fun setLook(look: MeshTrailLook, chosen: Boolean = true): Boolean
+}
+
 /**
- * D-274: the person's choice of look, kept phone-local in [AppDisplayPreferences]. The activity
- * provides one through [LocalLookChoice]; where none is provided (UI tests of single screens) the
- * app shows no chooser and no Look setting.
+ * D-274: the person's choice of look, kept phone-local in [LookStore]. The activity provides one
+ * through [LocalLookChoice]; where none is provided (UI tests of single screens) the app shows no
+ * chooser and no Look setting.
+ *
+ * The chooser is for a new install only ("the first time they open the app"): [freshInstall] is
+ * false for an app updated over an older install or one that ran before, and then the phone keeps
+ * Dark with Look in Settings. A new install that closed the chooser before Continue sees it again
+ * (showing it marks the phone as asked).
  */
 @Stable
-internal class MeshTrailLookChoice(private val preferences: AppDisplayPreferences) {
-    var look by mutableStateOf(preferences.look())
+internal class MeshTrailLookChoice(private val store: LookStore, freshInstall: Boolean) {
+    var look by mutableStateOf(store.look())
         private set
-    var chosen by mutableStateOf(preferences.lookChosen())
+    var chosen by mutableStateOf(store.lookChosen() || !(store.lookAsked() || freshInstall))
         private set
     var saveFailed by mutableStateOf(false)
         private set
 
-    /** Applies at once; the screen, typed text and scroll position stay (the theme recomposes). */
+    init {
+        if (!chosen && !store.lookAsked()) store.markLookAsked()
+    }
+
+    /**
+     * Applies at once; the screen, typed text and scroll position stay (the theme recomposes). If
+     * the phone cannot save it, the look still applies for this session (so a failed save never
+     * keeps anyone on the chooser) and the chooser comes back next launch.
+     */
+    /** A tapped conversation came first: not asked this session; asked again next launch. */
+    fun skipThisSession() { chosen = true }
+
     fun select(next: MeshTrailLook) {
-        val saved = preferences.setLook(next, chosen = true)
-        saveFailed = !saved
-        if (saved) { look = next; chosen = true }
+        saveFailed = !store.setLook(next, chosen = true)
+        look = next
+        chosen = true
     }
 }
 

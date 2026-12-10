@@ -14,8 +14,11 @@ the checkpoint 2 screens are built on. No phone was touched.
   and `LocalMeshTrailLook` carries the rest (outline width, device strip and logo colours, the mono
   face for codes and IDs). Dark keeps the app's colours, type and shapes exactly as before; Light
   uses the CHOSEN.md colour table, Atkinson Hyperlegible (bundled, SIL OFL) and squarer shapes.
-- First open: "Choose how MeshTrail looks" before anything else, Dark selected, two previews each
-  drawn in its own look, Continue; closing the app before Continue keeps Dark and asks again.
+- First open of a new install: "Choose how MeshTrail looks" before anything else, Dark selected, two
+  previews each drawn in its own look, Continue; closing the app before Continue keeps Dark and asks
+  again. An app updated over an older install (or one that ran before) is not asked and keeps Dark;
+  a tapped conversation notification is never hidden behind the chooser; a failed save still applies
+  the look for the session and asks again next launch.
   Settings › This app › Look: Dark or Light radio rows with a small preview, applied at once.
   Stored phone-local (`v1-app-settings`: `look`, `look-chosen`); never sent to the device. Status and
   navigation bar icons follow the look, also on the Need assistance alert screen.
@@ -23,9 +26,11 @@ the checkpoint 2 screens are built on. No phone was touched.
 - Fonts downloaded under D-235 from the official `google/fonts` repository (pinned commits, Git blob
   IDs checked); recorded in `android/docs/IP_THIRD_PARTY.md` and the Portfolio log.
 - Tests: `MeshTrailLookTest` (every text pair of both looks at 4.5:1 or better; Light body text about
-  16:1; stored values; Dark unchanged), `MeshTrailLookUiTest` (asked once with Dark selected; Light
-  chosen and saved; Continue keeps Dark; not asked again; switching keeps typed text and applies at
-  once). Not yet: the screen-by-screen components of CHOSEN.md (device strip, chat bubbles, edges),
+  16:1; stored values; Dark unchanged), `MeshTrailLookUiTest` (a new install asked with Dark
+  selected; Light chosen and saved; Continue keeps Dark; an upgraded install not asked; asked again
+  after closing; the choice survives recreation and restart; a failed save; a tapped conversation
+  first; switching keeps typed text and scroll place and applies at once; the Need assistance alert
+  follows the look). Not yet: the screen-by-screen components of CHOSEN.md (device strip, chat bubbles, edges),
   built with the checkpoint 2 screens; Light screenshots.
 
 ### OT-0403 Pairing saves no longer block the board for seconds; chat requests wiped (I-255, I-246)

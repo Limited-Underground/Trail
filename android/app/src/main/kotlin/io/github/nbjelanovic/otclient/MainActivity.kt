@@ -107,6 +107,8 @@ open class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureTrailWindow(this, AppDisplayPreferences(applicationContext).look())
+        // D-274: read before this launch writes the operation log.
+        val freshInstall = isFreshInstall()
         val operationLog = MeshTrailOperationLogging.from(applicationContext)
         // I-150: turning the phone rebuilds this Activity. The controller (and with it the binding
         // that keeps the board link) is kept for the rebuilt Activity, so the link stays up.
@@ -133,13 +135,19 @@ open class MainActivity : ComponentActivity() {
         operationLog.appOpened()
         // A tapped message notification opens the conversation (task 3); not again after a rotation.
         if (savedInstanceState == null) V1ConversationOpenRequests.from(intent)
-        val lookChoice = MeshTrailLookChoice(AppDisplayPreferences(applicationContext))
+        val lookChoice = MeshTrailLookChoice(AppDisplayPreferences(applicationContext), freshInstall)
         setContent {
             LaunchedEffect(lookChoice.look) { configureTrailWindow(this@MainActivity, lookChoice.look) }
             CompositionLocalProvider(LocalLookChoice provides lookChoice) {
                 TrailTheme(lookChoice.look) { TrailApp(appController) { AdditionalTools() } }
             }
         }
+    }
+
+    /** A new install: never updated over an older one, and no earlier launch wrote the log. */
+    private fun isFreshInstall(): Boolean {
+        val info = runCatching { packageManager.getPackageInfo(packageName, 0) }.getOrNull() ?: return false
+        return info.firstInstallTime == info.lastUpdateTime && !MeshTrailOperationLogging.existed(applicationContext)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -297,9 +305,13 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
     // the navigation bar, a camera cut-out and the keyboard.
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .windowInsetsPadding(WindowInsets.safeDrawing)) {
-      // D-274: "Choose how MeshTrail looks" once, before anything else.
+      // D-274: "Choose how MeshTrail looks" once, before anything else; never over a tapped
+      // conversation notification.
       val lookChoice = LocalLookChoice.current
-      if (lookChoice != null && !lookChoice.chosen) {
+      androidx.compose.runtime.SideEffect {
+          if (lookChoice != null && !lookChoice.chosen && conversationRequest != null) lookChoice.skipThisSession()
+      }
+      if (lookChoice != null && !lookChoice.chosen && conversationRequest == null) {
           MeshTrailLookChooser(lookChoice)
           return@Column
       }
