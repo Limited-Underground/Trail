@@ -405,6 +405,13 @@ def run(output, cached_component=None, part="all"):
                   [f5_components / "companion/include", f5_components / "protocol/include", *base], (),
                   " discovery groups",
                   defines=('-DDISCOVERY_VECTORS="' + (ROOT / "tests/fixtures/discovery_v1.tsv").as_posix() + '"',))
+            suite("discovery_requests_tests",
+                  [f5_components / "companion/src/discovery_tokens.cpp",
+                   f5_components / "companion/src/discovery_owner.cpp",
+                   f5_components / "companion/src/discovery_requests.cpp",
+                   ROOT / "tests/host/discovery_requests_tests.cpp"],
+                  [f5_components / "companion/include", f5_components / "protocol/include", *base], (),
+                  " discovery request groups")
             # D-271: the board's approval slots and the phone-approved review pages.
             suite("phone_approval_authority_tests",
                   [f5_components / "companion/src/phone_approval_authority.cpp",
