@@ -146,6 +146,11 @@ struct Pairing final : DirectPairingPort {
             (peer ? linked_attempt() && peer->local_vote : peer_vote);
     }
 
+    bool attempt_failed{false};
+    bool failed(const SelectedEnrollmentRequest& request) override {
+        return attempt_failed && matches(request);
+    }
+
     void cancel(const SelectedEnrollmentRequest& request) override {
         if (matches(request)) {
             ++cancellations;
@@ -801,6 +806,43 @@ void leftover_half_chat_is_replaced_by_a_new_attempt() {
     }
 }
 
+// Bench D-271 checkpoint 1 (2026-12-10): the board's attempt failed at its
+// review and the phone kept showing "Keep the devices close". The phone's next
+// poll now learns that the exact attempt ended, instead of waiting it out.
+void failed_attempt_ends_the_request() {
+    {
+        Fixture f;
+        f.pairing.review.reset();
+        CHECK(f.begin() == DirectResult::ok);
+        const auto request = f.owner->request();
+        DirectBinding out{};
+        CHECK(f.owner->review(f.authority, out) == DirectResult::busy);
+        f.pairing.attempt_failed = true;
+        CHECK(f.owner->review(f.authority, out) == DirectResult::refused);
+        CHECK(f.pairing.cancellations == 1);
+        CHECK(f.owner->review(f.authority, out) == DirectResult::stale);
+        CHECK(f.owner->accept(f.authority, request) != DirectResult::ok);
+        CHECK(f.pairing.votes == 0 && f.storage.commits == 0 && f.packets.claims.empty());
+        f.pairing.attempt_failed = false;
+        CHECK(f.begin() == DirectResult::ok);  // a new attempt can start at once
+    }
+    {
+        // After this board's vote, before the other board's commit was proven.
+        Fixture f;
+        const auto binding = contact(1);
+        const auto request = f.review(binding);
+        CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);
+        CHECK(f.owner->finish(f.authority, request) == DirectResult::busy);
+        f.pairing.attempt_failed = true;
+        CHECK(f.owner->finish(f.authority, request) == DirectResult::refused);
+        CHECK(f.pairing.cancellations == 1);
+        CHECK(f.owner->finish(f.authority, request) == DirectResult::stale);
+        // The half chat stays until a later attempt replaces it (I-252).
+        CHECK(f.owner->entry(0).state == DirectEntryState::waiting_for_peer);
+        CHECK(!f.owner->traffic_grant(binding) && f.packets.claims.empty());
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -819,6 +861,7 @@ int main() {
         {"earlier catalog rows", &catalog_migrates_earlier_rows_once},
         {"block an unwanted invitation", &unwanted_invitation_can_be_blocked_before_consent},
         {"leftover half chat replaced (I-252)", &leftover_half_chat_is_replaced_by_a_new_attempt},
+        {"failed attempt ends the request", &failed_attempt_ends_the_request},
     };
     for (const auto& test : tests) {
         scenario = test.first;

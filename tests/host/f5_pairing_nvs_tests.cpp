@@ -390,6 +390,7 @@ public:
         return true;
     }
 
+    bool failed(const Ticket&) override { return false; }
     bool peer_committed(const Ticket& ticket, const Binding& binding) override {
         CHECK(matches(ticket) && voted_ && binding == candidate);
         pending_.reset();

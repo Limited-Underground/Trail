@@ -142,6 +142,7 @@ bool BoardPairingRuntime::start_direct(const companion::SelectedEnrollmentReques
     direct_ = true;
     direct_slot_ = slot;
     direct_done_.reset();
+    direct_failed_.reset();
     successful_start_ = false;
     saw_peer_ = false;
     sent_any_ = false;
@@ -209,8 +210,13 @@ bool BoardPairingRuntime::direct_peer_committed(const companion::SelectedEnrollm
     return same_direct(r) && session_ && !busy_ && session_->direct_peer_committed(evidence);
 }
 
+bool BoardPairingRuntime::direct_failed(const companion::SelectedEnrollmentRequest& r) const {
+    return direct_failed_ && same_request(*direct_failed_, r);
+}
+
 void BoardPairingRuntime::cancel_direct(const companion::SelectedEnrollmentRequest& r) {
     if (direct_done_ && same_request(direct_done_->request, r)) direct_done_.reset();
+    if (direct_failed_ && same_request(*direct_failed_, r)) direct_failed_.reset();
     if (!same_direct(r) || (phase_ != Phase::running && !lingering_)) return;
     // Never re-enter a running service tick; the next tick ends the attempt.
     direct_cancel_requested_ = true;
@@ -263,6 +269,8 @@ void BoardPairingRuntime::end(Phase result) {
     // A direct attempt ends idle: it is not a retained board pair, so the
     // retained-pair messaging owner never starts from it (D-232).
     if (phase_ != Phase::closed) phase_ = direct_ && result == Phase::paired ? Phase::idle : result;
+    // The phone's next poll learns that this exact attempt ended (D-271 bench).
+    if (direct_ && result == Phase::failed && !direct_cancel_requested_) direct_failed_ = phone_;
     direct_ = false;
     direct_cancel_requested_ = false;
 }

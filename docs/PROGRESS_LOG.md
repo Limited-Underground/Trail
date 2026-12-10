@@ -4,6 +4,29 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
+### OT-0400 Bench fix: code chats pass the review, and a failed attempt reaches the phone (D-271 checkpoint 1)
+
+Part of #100. The checkpoint 1 bench (2026-12-10, both Heltec V4 on the checkpoint 1 Link Test
+image) passed the QR group join with no press, then stopped at the chat by code: board A failed at
+its first review step (`FailReason::local_failed`, step 2), board B kept sending its candidate, and
+board A's phone kept showing the code and "Keep the devices close".
+
+- Cause: `EnrollmentCandidateSession::review_start` refused a page already approved at its first
+  observation, a rule from the button era. Under D-271 the automatic approver (code chats) and the
+  phone approver's MY ID page approve a page as soon as it is visible, so every such page was
+  refused: both roles, in code chats and in "Pair two boards". The QR join uses another path. The
+  host tests missed it because their fake device approved a page only a tick after showing it.
+- Fix: `review_start` records that first approval instead of refusing it; the approval is still
+  bound to the exact visible page. The pairing adapter tests now run both real coordinator scripts
+  through the board's real approvers: `AutomaticReviewApprover` for a code chat, and
+  `PhoneReviewApprover` with each phone approving its PEER ID slot for board pairing. Against the
+  previous code the code-chat case fails with reason 2 at step 2 on both boards, as on the bench.
+- The phone: `DirectPairingPort::failed` reports that the board's attempt for exactly this request
+  ended without pairing. OTDC 2 `review` then answers refused (and OTDC 5 `finish` too, after this
+  phone's Accept); the request ends and the app says "The devices couldn't connect. Keep them close
+  and start again with a new code."
+- Not yet run on a board; the bench repeats Part B with images built from this change.
+
 ### OT-0401 App bench fixes: lock-screen text, notification over Settings, problem report
 
 Part of #95 and #103. Portfolio I-248, I-247 and I-250, found at the 2026-12-08 V1 bench sitting on

@@ -36,11 +36,20 @@ struct Device final : EnrollmentSessionDevicePort {
         if (!bound || !(c == value.context)) return false;
         bound = false; return true;
     }
-    FingerprintReviewSample sample() override { value.now_ms = authority.value.now_ms; return value; }
     // D-271: a new page starts unapproved; value.approved is the approver's
-    // answer for the page with display_revision.
+    // answer for the page with display_revision. With a real approver bound
+    // (as the board's input owner binds it), the device tells it each page
+    // once visible, a refused page fails the draw, and every sample carries
+    // its answer for the page on screen; otherwise the simulated person sets it.
+    EnrollmentReviewApprover* approver{};
+    FingerprintReviewSample sample() override {
+        value.now_ms = authority.value.now_ms;
+        if (approver) value.approved = approver->approved(value.display_revision, value.now_ms);
+        return value;
+    }
     bool show(const FingerprintReviewFrame& f) override {
-        frame = f; value.display_revision = f.revision; value.approved = false; return true;
+        frame = f; value.display_revision = f.revision; value.approved = false;
+        return !approver || approver->shown(f);
     }
 };
 struct CompletionStorage final : persistence::PersistentStorage {
@@ -97,6 +106,8 @@ struct Board {
     unsigned approvals{};
     std::uint64_t confirm_after_ms{};
     PairingSessionAdapter::Prompt last_prompt{PairingSessionAdapter::Prompt::none};
+    // With a real approver: what this board's phone does on each tick, if anything.
+    std::function<void(std::uint64_t)> phone_tap;
 
     void refill(unsigned seed) {
         std::array<std::uint8_t, 512> bytes{};
@@ -172,6 +183,10 @@ struct Board {
     // Approve the page whenever the board asks the person to look and approve.
     // A page drawn again for the same prompt is approved again, counted once.
     void person(std::uint64_t now) {
+        if (device.approver) {  // the board's approver answers, not a person
+            if (phone_tap) phone_tap(authority.value.now_ms);
+            return;
+        }
         const auto p = adapter->prompt();
         if (p != last_prompt) { last_prompt = p; approving = false; device.value.approved = false; return; }
         if (p == PairingSessionAdapter::Prompt::none) return;
@@ -981,6 +996,91 @@ unsigned test_failed_recovery_does_not_publish_saved_result() {
 }  // namespace pairing_adapter_test
 
 #ifndef OPENTRAIL_PAIRING_ADAPTER_FIXTURE_ONLY
+#include "opentrail/phone_review_approver.hpp"
+
+namespace pairing_adapter_test {
+// Bench D-271 checkpoint 1 (2026-12-10): the initiator failed at its first
+// review step (FailReason::local_failed, step 2, right after R(candidate)) in
+// code chats and in "Pair two boards", because the review refused a page its
+// approver had approved as soon as it was shown. Both boards here run the real
+// coordinator scripts (initiator: S candidate, R candidate, L review, ...) with
+// the board's real approvers bound, so pages are approved exactly as on the
+// board: F9 with AutomaticReviewApprover, F5 with PhoneReviewApprover and each
+// phone approving its board's PEER ID slot as it reads it.
+unsigned test_real_approvers_through_the_review() {
+    using Evidence = EnrollmentCandidateSession::DirectPairingEvidence;
+    const auto tap = [](PhoneApprovalAuthority& slots, Board& board, std::uint64_t now_ms) {
+        const ApprovalOwner who{board.authority.value.context.owner, board.authority.value.context.owner_generation};
+        const auto view = slots.pending(who, now_ms);
+        if (!view) return;
+        CHECK(view->kind == ApprovalKind::board_pair && view->peer != ApprovalKey{});
+        CHECK(slots.approve(who, {view->attempt, view->kind, view->peer, view->value}, now_ms) ==
+              ApprovalAnswer::approved);
+        ++board.approvals;
+    };
+    unsigned groups = 0;
+    for (const bool direct : {true, false}) {
+        // Approvers outlive the boards that sample them.
+        security::test_support::FakeSecureRandomSource random_a, random_b;
+        for (auto* random : {&random_a, &random_b}) {
+            std::array<std::uint8_t, 256> bytes{};
+            for (unsigned i = 0; i < bytes.size(); ++i)
+                bytes[i] = static_cast<std::uint8_t>(i * 13 + (random == &random_a ? 3 : 5));
+            CHECK(random->load_bytes(bytes.data(), bytes.size()));
+            random->set_state(security::EntropyState::ready);
+        }
+        PhoneApprovalAuthority slots_a(random_a), slots_b(random_b);
+        AutomaticReviewApprover automatic_a, automatic_b;
+        std::optional<PhoneReviewApprover> phone_a, phone_b;
+        Board a(InvitationRole::initiator, 1, 100, direct), b(InvitationRole::responder, 81, 50100, direct);
+        if (direct) {
+            a.device.approver = &automatic_a;
+            b.device.approver = &automatic_b;
+        } else {
+            phone_a.emplace(slots_a, a.authority);
+            phone_b.emplace(slots_b, b.authority);
+            a.device.approver = &*phone_a;
+            b.device.approver = &*phone_b;
+            a.phone_tap = [&](std::uint64_t now) { tap(slots_a, a, now); };
+            b.phone_tap = [&](std::uint64_t now) { tap(slots_b, b, now); };
+        }
+        Limits limits{};
+        limits.direct_completion = direct;
+        std::optional<Evidence> proof_a, proof_b;
+        const auto result = drive(a, b, -1, -1, 123456, TailFault::none, limits, false, [&](auto) {
+            if (!direct || proof_a) return;
+            const auto reviewed_a = a.session->direct_reviewed();
+            const auto reviewed_b = b.session->direct_reviewed();
+            if (!reviewed_a || !reviewed_b) return;
+            CHECK(a.session->commit_direct_vote(*reviewed_a));
+            CHECK(b.session->commit_direct_vote(*reviewed_b));
+            proof_a = reviewed_a;
+            proof_b = reviewed_b;
+        });
+        if (result.reason_a != opentrail::protocol::pairing::FailReason::none ||
+            result.reason_b != opentrail::protocol::pairing::FailReason::none) {
+            std::cerr << (direct ? "direct" : "board pair") << ": reason a=" << static_cast<unsigned>(result.reason_a)
+                      << " step " << result.step_a << ", b=" << static_cast<unsigned>(result.reason_b)
+                      << " step " << result.step_b << '\n';
+        }
+        CHECK(result.reason_a == opentrail::protocol::pairing::FailReason::none &&
+              result.reason_b == opentrail::protocol::pairing::FailReason::none);
+        CHECK(result.a == Outcome::paired && result.b == Outcome::paired);
+        if (direct) {
+            CHECK(proof_a && proof_b);
+            CHECK(a.session->direct_peer_committed(*proof_a));
+            CHECK(b.session->direct_peer_committed(*proof_b));
+            CHECK(result.approvals_a == 0 && result.approvals_b == 0);  // nobody taps anything
+        } else {
+            CHECK(result.ready_a && result.ready_b);
+            CHECK(result.approvals_a == 1 && result.approvals_b == 1);  // one phone tap each: PEER ID
+        }
+        ++groups;
+    }
+    return groups;
+}
+}  // namespace pairing_adapter_test
+
 int main(int argc, char** argv) {
     // Named regressions allow each current one-sided outcome to be observed
     // independently while the completion protocol is under implementation.
@@ -1005,6 +1105,11 @@ int main(int argc, char** argv) {
         if (name == "direct-consent") {
             const auto count = pairing_adapter_test::test_direct_pairing_consent();
             std::cout << "PASS " << count << " direct pairing session adapter groups\n";
+            return 0;
+        }
+        if (name == "real-approvers") {
+            const auto count = pairing_adapter_test::test_real_approvers_through_the_review();
+            std::cout << "PASS " << count << " pairing session adapter groups\n";
             return 0;
         }
         if (name == "launch-gate") {
@@ -1130,6 +1235,7 @@ int main(int argc, char** argv) {
         ++groups;
     }
     groups += test_direct_pairing_consent();
+    groups += test_real_approvers_through_the_review();
     groups += test_recoverable_tail();
     groups += test_recovery_freshness();
     groups += test_abort_recovery_and_new_attempt();
