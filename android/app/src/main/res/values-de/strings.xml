@@ -23,4 +23,12 @@
     <string name="background_connection_on">An: Nachrichten und Warnungen erreichen dich, während dein Telefon gesperrt ist oder du andere Apps nutzt.</string>
     <string name="background_connection_off">Aus: MeshTrail ist nur verbunden, solange die App geöffnet ist. Schalte dies ein, um Nachrichten und Warnungen im Hintergrund zu erhalten.</string>
     <string name="background_connection_failed">Die Hintergrundverbindung konnte nicht eingeschaltet werden. Versuche es erneut.</string>
+    <string name="look_title">Aussehen</string>
+    <string name="look_choose_title">Wähle, wie MeshTrail aussieht</string>
+    <string name="look_dark">Dunkel</string>
+    <string name="look_dark_body">Schont die Augen, gut bei Nacht.</string>
+    <string name="look_light">Hell</string>
+    <string name="look_light_body">Besser lesbar in heller Sonne.</string>
+    <string name="look_continue">Weiter</string>
+    <string name="look_change_later">Du kannst das später in den Einstellungen ändern.</string>
 </resources>

@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -105,7 +106,9 @@ open class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureTrailWindow(this)
+        configureTrailWindow(this, AppDisplayPreferences(applicationContext).look())
+        // D-274: read before this launch writes the operation log.
+        val freshInstall = isFreshInstall()
         val operationLog = MeshTrailOperationLogging.from(applicationContext)
         // I-150: turning the phone rebuilds this Activity. The controller (and with it the binding
         // that keeps the board link) is kept for the rebuilt Activity, so the link stays up.
@@ -132,7 +135,19 @@ open class MainActivity : ComponentActivity() {
         operationLog.appOpened()
         // A tapped message notification opens the conversation (task 3); not again after a rotation.
         if (savedInstanceState == null) V1ConversationOpenRequests.from(intent)
-        setContent { TrailTheme { TrailApp(appController) { AdditionalTools() } } }
+        val lookChoice = MeshTrailLookChoice(AppDisplayPreferences(applicationContext), freshInstall)
+        setContent {
+            LaunchedEffect(lookChoice.look) { configureTrailWindow(this@MainActivity, lookChoice.look) }
+            CompositionLocalProvider(LocalLookChoice provides lookChoice) {
+                TrailTheme(lookChoice.look) { TrailApp(appController) { AdditionalTools() } }
+            }
+        }
+    }
+
+    /** A new install: never updated over an older one, and no earlier launch wrote the log. */
+    private fun isFreshInstall(): Boolean {
+        val info = runCatching { packageManager.getPackageInfo(packageName, 0) }.getOrNull() ?: return false
+        return info.firstInstallTime == info.lastUpdateTime && !MeshTrailOperationLogging.existed(applicationContext)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -290,6 +305,16 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
     // the navigation bar, a camera cut-out and the keyboard.
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .windowInsetsPadding(WindowInsets.safeDrawing)) {
+      // D-274: "Choose how MeshTrail looks" once, before anything else; never over a tapped
+      // conversation notification.
+      val lookChoice = LocalLookChoice.current
+      androidx.compose.runtime.SideEffect {
+          if (lookChoice != null && !lookChoice.chosen && conversationRequest != null) lookChoice.skipThisSession()
+      }
+      if (lookChoice != null && !lookChoice.chosen && conversationRequest == null) {
+          MeshTrailLookChooser(lookChoice)
+          return@Column
+      }
       V1StatusStrip(state, showBuildLabel = showBuildLabel)
       if (bluetoothOff) V1BluetoothOffBanner(onTurnOn = turnOnBluetooth)
       if (!landscape) additionalTools()
@@ -1335,36 +1360,3 @@ internal fun StatusCard(title: String, body: String) {
     }
 }
 
-@Composable
-internal fun TrailTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = androidx.compose.material3.darkColorScheme(
-            primary = Color(0xFF65E3BC),
-            onPrimary = Color(0xFF00261D),
-            primaryContainer = Color(0xFF164A3B),
-            onPrimaryContainer = Color(0xFFC7F9E7),
-            secondary = Color(0xFFA5CEC0),
-            onSecondary = Color(0xFF0A3025),
-            secondaryContainer = Color(0xFF214C3F),
-            onSecondaryContainer = Color(0xFFD2F9E9),
-            background = Color(0xFF05110D),
-            onBackground = Color(0xFFE6F5EE),
-            surface = Color(0xFF071711),
-            onSurface = Color(0xFFE6F5EE),
-            surfaceVariant = Color(0xFF18362B),
-            onSurfaceVariant = Color(0xFFB2CABF),
-            surfaceContainer = Color(0xFF0D251B),
-            surfaceContainerHighest = Color(0xFF143125),
-            surfaceContainerHigh = Color(0xFF112B20),
-            surfaceContainerLow = Color(0xFF0A2017),
-            outline = Color(0xFF587E6B),
-            outlineVariant = Color(0xFF294C3D),
-            // D-221 Q-3: the one warning colour, for "Need assistance" and failed messages.
-            error = Color(0xFFFFB4AB),
-            onError = Color(0xFF690005),
-            errorContainer = Color(0xFF93000A),
-            onErrorContainer = Color(0xFFFFDAD6),
-        ),
-        content = content,
-    )
-}

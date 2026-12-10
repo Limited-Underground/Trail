@@ -23,4 +23,12 @@
     <string name="background_connection_on">Uključeno: poruke i upozorenja stižu vam i kad je telefon zaključan ili koristite druge aplikacije.</string>
     <string name="background_connection_off">Isključeno: MeshTrail je povezan samo dok je otvoren. Uključite ovo da biste primali poruke i upozorenja u pozadini.</string>
     <string name="background_connection_failed">Veza u pozadini nije uključena. Pokušajte ponovno.</string>
+    <string name="look_title">Izgled</string>
+    <string name="look_choose_title">Odaberite kako MeshTrail izgleda</string>
+    <string name="look_dark">Tamno</string>
+    <string name="look_dark_body">Ugodno za oči, dobro noću.</string>
+    <string name="look_light">Svijetlo</string>
+    <string name="look_light_body">Lakše se čita na jakom suncu.</string>
+    <string name="look_continue">Nastavi</string>
+    <string name="look_change_later">To možete promijeniti kasnije u postavkama.</string>
 </resources>
