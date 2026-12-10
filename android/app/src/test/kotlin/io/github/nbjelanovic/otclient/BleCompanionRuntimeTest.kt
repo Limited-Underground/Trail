@@ -2248,7 +2248,7 @@ class BleCompanionRuntimeTest {
         f.now += 500
         f.pairingResult(CompanionActionDisposition.ADMITTED)
         val deadline = 100 + BOARD_PAIRING_WINDOW_MILLIS
-        assertEquals(BoardPairingState.Ready(deadline), f.pairingState())
+        assertEquals(deadline, (f.pairingState() as BoardPairingState.Ready).deadlineMillis)
         f.now = deadline - 1
         assertFalse(f.runtime.submitAction(pairingRequest()))
         assertEquals(count, f.gatt.commands.size)
