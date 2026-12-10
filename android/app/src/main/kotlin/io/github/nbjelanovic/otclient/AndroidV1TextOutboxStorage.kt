@@ -117,11 +117,13 @@ internal object V1TextOutboxSnapshotCodec {
     private const val VERSION_1 = 1
     /** Version 2 has no times or received statuses; it is still read so an update keeps the history. */
     private const val VERSION_2 = 2
-    private const val VERSION = 3
+    /** Version 3 has no send-pause start (D-276); it is still read so an update keeps the history. */
+    private const val VERSION_3 = 3
+    private const val VERSION = 4
     private const val RECIPIENT_BYTES = 64
     private const val ENTRY_BYTES = 8 + 1 + 1 + 8 + 1 + OtxtPayloadCodec.MAX_TEXT_UTF8_BYTES
     private const val RECEIVED_BYTES = 8 + 4 + 8 + 8 + 1 + 1 + OtxtPayloadCodec.MAX_TEXT_UTF8_BYTES
-    const val MAX_BYTES = 4 + RECIPIENT_BYTES + V1_TEXT_OUTBOX_LIMIT * ENTRY_BYTES +
+    const val MAX_BYTES = 4 + 8 + RECIPIENT_BYTES + V1_TEXT_OUTBOX_LIMIT * ENTRY_BYTES +
         V1_TEXT_RECEIVED_LIMIT * RECEIVED_BYTES
     private val digest = Regex("[0-9a-f]{64}")
 
@@ -154,6 +156,7 @@ internal object V1TextOutboxSnapshotCodec {
                 out.writeByte(text.size)
                 out.write(text)
             }
+            out.writeLong(snapshot.pauseFrom)
         }
         return buffer.toByteArray()
     }
@@ -163,8 +166,8 @@ internal object V1TextOutboxSnapshotCodec {
         return try {
             DataInputStream(ByteArrayInputStream(bytes)).use { input ->
                 val version = input.readUnsignedByte()
-                if (version != VERSION && version != VERSION_2 && version != VERSION_1) return null
-                val timed = version == VERSION
+                if (version != VERSION && version != VERSION_3 && version != VERSION_2 && version != VERSION_1) return null
+                val timed = version == VERSION || version == VERSION_3
                 val recipient = when (input.readUnsignedByte()) {
                     0 -> null
                     RECIPIENT_BYTES -> ByteArray(RECIPIENT_BYTES).also(input::readFully).toString(Charsets.US_ASCII)
@@ -191,7 +194,8 @@ internal object V1TextOutboxSnapshotCodec {
                         V1ReceivedTextEntry(id, messageId, counter, readText(input) ?: return null, at, status)
                     }
                 }
-                val snapshot = V1TextOutboxSnapshot(recipient, entries, received)
+                val pauseFrom = if (version == VERSION) input.readLong() else 0L
+                val snapshot = V1TextOutboxSnapshot(recipient, entries, received, pauseFrom)
                 snapshot.takeIf { input.read() == -1 && valid(it) }
             }
         } catch (_: java.io.IOException) {
@@ -208,6 +212,7 @@ internal object V1TextOutboxSnapshotCodec {
 
     private fun valid(snapshot: V1TextOutboxSnapshot): Boolean {
         val recipient = snapshot.recipient
+        if (snapshot.pauseFrom < 0) return false
         if (recipient == null) return snapshot.entries.isEmpty() && snapshot.received.isEmpty()
         if (!digest.matches(recipient) || snapshot.entries.size > V1_TEXT_OUTBOX_LIMIT ||
             snapshot.received.size > V1_TEXT_RECEIVED_LIMIT) return false

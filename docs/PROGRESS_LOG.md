@@ -36,6 +36,47 @@ radio wiring and the phone commands come next. No board or phone was touched.
   reset; the clock stepping back (latest time seen kept, as in OT-0404) and names refused whole; a
   forged answer first; stale starts; dismissed copies; the 6-per-10-minutes accepted limit; time 0;
   request-code vector from Python hashlib.
+### OT-0414 Pause sending after two unanswered messages (D-276)
+
+Part of #118 (A10). Owner decision D-276: a phone whose messages aren't being acknowledged should
+stop adding traffic. Research (pros and cons, FCC 15.247, ETSI EN 300 220-2, LoRaWAN retransmission
+back-off, RFC 7252, RFC 8085, RFC 8724) is in the workspace record
+`Portfolio/requirements/MESHTRAIL-SEND-PAUSE.md`; no official rule covers a phone pausing chat in a
+mesh, so the numbers are judgement. Nothing was taken from other mesh firmware or apps. No board or
+phone was touched.
+
+- Rule (`V1SendPause.kt`): a chat pauses when its last 2 finished sent messages were unanswered and
+  nothing was heard from the other side since; messages still on their way count neither way. Any
+  acknowledgement lifts it, also a late one for an older message (the messages already unanswered
+  then stop counting). The chat says "Messages aren't getting through. Sending is paused." and "Need
+  assistance and the other quick statuses still send.", greys out Send and other quick messages (the
+  draft stays), and offers Try again, which sends the newest unanswered message once ("Trying again…"
+  meanwhile). The four quick statuses are never paused, and their acknowledgement lifts the pause.
+- Paired device (`V1TextOutbox.kt`): only "Delivery unconfirmed" counts (a failed or refused send
+  never went on air); saved texts wait while paused; the pause is read from the saved history after
+  a stored start (file version 4), so it lasts across an app restart. The start moves when a different
+  device is bound (it starts unpaused) and when a quick status, which keeps its own lane, is
+  acknowledged by the other device.
+- Group (`V1GroupChat.kt`): a message counts only when no member acknowledged it (one member away
+  does not pause the group); one that reached nobody connected doesn't count; any message from anyone
+  in the group lifts it, and a member's first acknowledgement of any text clears the texts already
+  unanswered. History lives in memory, so a restart clears it.
+- Chat outside a group (`V1DirectConversations.kt`): a message counts once the device reported a copy
+  failed or unconfirmed (or new keys made it unconfirmed) and nothing since says Delivered or
+  Collected; an acknowledgement of any message clears the unanswered mark on the others. Try again
+  resends that same message with its id (D-264), so the other phone shows it once, also after the
+  24 h resend window, and never while a copy of it waits for the device's answer. The D-264 resends
+  continue and lift the pause on an acknowledgement.
+- Not done: a device-side backstop (D-276, later); the device's own key-renewal traffic in a chat
+  outside a group is not paused by the app (Portfolio I-276).
+- Tests (2026-12-10, Windows, from main `7952cb33`): `:protocol:test` 166 and
+  `:app:testDebugUnitTest` 1,117 tests, 0 failures (new `V1SendPauseTest` 18,
+  `V1SendPauseNoticeTest` 1; codec test for file version 4), after the review fixes; `:app:assembleDebug` built; `:app:lintDebug` reports only
+  `OldTargetApi` on `targetSdk = 35`, which appeared on this PC with the Android 36 platform install
+  and shows on main too (Portfolio I-277).
+- Bench: paired chat with the other device off (2 texts, pause, Need assistance still sends, Try
+  again after it is back on); a group of 3 with one device off (no pause); a chat outside a group
+  with the other device off (pause, lifted by a message from the other phone).
 
 ### OT-0404 People nearby, part 1: discovery frames, reply tokens and reply limits (D-271 checkpoint 2)
 
