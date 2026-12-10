@@ -51,3 +51,13 @@ D-271 removes every button press between people. Pairing a phone with its own bo
 **Device ID.** The one ID a person sees for a device: the first 10 bytes (80 bits) of SHA-256("MeshTrail device ID v1" || identity key), written as 16 Crockford base32 characters in four groups ("7K2Q M4XB 9RTA 3WEH"). It replaces the 12-hex-digit check code. Vectors: `tests/fixtures/meshtrail_device_id_v1.tsv`; OTDC vectors: `tests/fixtures/companion_direct_configuration_v1.tsv`.
 
 Discovery of people nearby, the request and answer frames, contact memory, QR share for people and the group PIN join are later checkpoints of the same design.
+
+## People nearby (D-271, checkpoint 2)
+
+Slice 1 (host only, not on the radio yet): `opentrail/discovery_frame.hpp`, `discovery_tokens`, `discovery_owner`.
+
+- **Frames**, family 'O' 'D' version 1, every one at most 54 bytes: probe (probe ID 4, ask 1, heard filter 16, listening 4), person reply (probe ID, salt 8, token 10, flags, name up to 20 bytes), request (kind, target token or QR proof, own token, own salt, nonce, name up to 13 bytes), answer (both tokens, both nonces, "accepted" only). Decoding is strict.
+- **Names** in these frames are claims, not authenticated. They must be well-formed UTF-8 without controls, format or default-ignorable characters, or a leading or trailing space; a stored name is cut at a character boundary to fit.
+- **Reply token** SHA-256("MeshTrail reply v1" || identity key || probe ID || salt)[0:10], fresh salt per search, so replies cannot be linked except by the name. **Heard filter**: 4 bits per heard reply from SHA-256("MeshTrail heard v1" || probe ID || token).
+- **Limits**: a search is one probe ID, at most 3 probes, at most 6 probes per board per 10 minutes. A discoverable board answers a search once (one of 24 random slots) and again only when the search's filter did not hear it; first replies at least 15 s apart; 40 replies an hour, 10 of them only for answering a search again. Discoverable off answers nothing and forgets the tokens it sent; the last 32 sent tokens are kept 5 minutes so a request can name one.
+- Vectors: `tests/fixtures/discovery_v1.tsv` (Python hashlib).
