@@ -153,12 +153,23 @@ FlashJournal::PageInfo FlashJournal::classify_page(std::uint32_t page)
             return {PageKind::unreadable, 0};
         }
     }
-    if (header[0] != kPageMagic || header[2] != ~header[1]) {
-        return {PageKind::other, 0};
+    if (header[0] == kPageMagic && header[2] == ~header[1]) {
+        // A seal word that is not exactly zero (never written, or cut while
+        // being programmed) leaves the page unsealed: its copy is not trusted.
+        return {header[3] == kSealedWord ? PageKind::sealed : PageKind::unsealed, header[1]};
     }
-    // A seal word that is not exactly zero (never written, or cut while being
-    // programmed) leaves the page unsealed: its copy is not trusted.
-    return {header[3] == kSealedWord ? PageKind::sealed : PageKind::unsealed, header[1]};
+    // A header cut short while being programmed, or a page of ours cut short
+    // while being erased, has bits only between erased and written: the magic
+    // word keeps every magic bit, and generation and its complement together
+    // still cover every bit. Such a page is an unfinished one of ours, never
+    // authoritative; anything else is somebody else's data. A page whose
+    // header reads erased but holds data elsewhere counts as somebody else's
+    // (it could be another file system's free block): staying closed is safer.
+    if (header[0] != kErasedWord && (header[0] & kPageMagic) == kPageMagic &&
+        (header[1] | header[2]) == kErasedWord) {
+        return {PageKind::unsealed, 0};
+    }
+    return {PageKind::other, 0};
 }
 
 bool FlashJournal::parse_entry(std::uint32_t offset, std::uint32_t page_end, Entry& entry, bool& torn_header)
@@ -197,23 +208,24 @@ bool FlashJournal::parse_entry(std::uint32_t offset, std::uint32_t page_end, Ent
     return true;
 }
 
-bool FlashJournal::live_key_equals(const Live& live, const char* key, std::size_t key_length)
+int FlashJournal::live_key_equals(const Live& live, const char* key, std::size_t key_length)
 {
     if (live.key_bytes != key_length) {
-        return false;
+        return 0;
     }
     std::uint8_t stored[kMaxKeyBytes]{};
     if (flash_.read(page_base(page_) + live.offset + 3 * kWordBytes, stored, key_length) != FlashResult::ok) {
-        return false;
+        return -1;
     }
-    return std::memcmp(stored, key, key_length) == 0;
+    return std::memcmp(stored, key, key_length) == 0 ? 1 : 0;
 }
 
 int FlashJournal::find_live(const char* key, std::size_t key_length)
 {
     for (int index = 0; index < live_count_; ++index) {
-        if (live_key_equals(live_[static_cast<std::size_t>(index)], key, key_length)) {
-            return index;
+        const int equal = live_key_equals(live_[static_cast<std::size_t>(index)], key, key_length);
+        if (equal != 0) {
+            return equal > 0 ? index : -1;
         }
     }
     return live_count_;
@@ -276,6 +288,9 @@ bool FlashJournal::build_index(std::uint32_t page, PageScan& scan)
             char key[kMaxKeyBytes]{};
             std::memcpy(key, scratch_.data(), entry.key_bytes);
             const int at = find_live(key, entry.key_bytes);
+            if (at < 0) {
+                return false;
+            }
             if (entry.tombstone) {
                 if (at < live_count_) {
                     index_remove(at);
@@ -555,6 +570,9 @@ JournalStatus FlashJournal::read(const char* key, std::uint8_t* out, std::size_t
         return JournalStatus::not_ready;
     }
     const int at = find_live(key, key_length);
+    if (at < 0) {
+        return JournalStatus::not_ready;
+    }
     if (at == live_count_) {
         return JournalStatus::not_found;
     }
@@ -586,7 +604,11 @@ JournalStatus FlashJournal::contains(const char* key)
     if (!open_ || faulted_) {
         return JournalStatus::not_ready;
     }
-    return find_live(key, key_length) < live_count_ ? JournalStatus::ok : JournalStatus::not_found;
+    const int at = find_live(key, key_length);
+    if (at < 0) {
+        return JournalStatus::not_ready;
+    }
+    return at < live_count_ ? JournalStatus::ok : JournalStatus::not_found;
 }
 
 JournalStatus FlashJournal::compact()
@@ -658,7 +680,10 @@ JournalStatus FlashJournal::mutate(const char* key, const std::uint8_t* value, s
     if (!open_ || !writable_ || faulted_) {
         return JournalStatus::not_ready;
     }
-    int at = find_live(key, key_length);
+    const int at = find_live(key, key_length);
+    if (at < 0) {
+        return JournalStatus::not_ready;
+    }
     if (tombstone && at == live_count_) {
         return JournalStatus::not_found;
     }

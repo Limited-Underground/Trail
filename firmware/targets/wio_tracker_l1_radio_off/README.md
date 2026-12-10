@@ -96,7 +96,10 @@ between erases (the nRF52840 allows two). A cut erase can only turn bits to
 one, so it can never make a stale page look newer.
 
 **Opening.** `open_read_only()` reads only. `open_read_write()` formats an
-erased region and erases pages left over by an interrupted compaction. A
+erased region and erases pages left over by an interrupted compaction or an
+interrupted format. A header cut short while being written or erased keeps
+its bits between erased and written, so it is recognised as an unfinished
+page of ours and the region formats again instead of staying closed. A
 region holding anything else (for example the Meshtastic file system now on
 the unit) is reported as `foreign` and never formatted automatically; only
 `erase_region()` clears it, and only an owner-approved first provision or
@@ -147,7 +150,9 @@ its bond keys and owner record will live in this journal.
   bits only cleared, at most two writes per word, a SoftDevice-owned mode that
   refuses). A power cut at every single flash operation of a plain write and
   of a compacting write, also with a second cut during the repair at the next
-  start; 4,000 random steps with random cuts; wear spread; foreign and blank
+  start; cuts at every step of the first format and of erasing leftover pages;
+  a failing read is never taken as a missing key; 4,000 random steps with
+  random cuts; wear spread; foreign and blank
   regions; the live limit; the shared `PersistentStorageKv` adapter across a
   restart.
 - `tests/host/wio_tracker_l1_target_tests.py`: upload refused, no RadioLib or

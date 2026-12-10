@@ -629,6 +629,99 @@ void test_shared_kv_seam_round_trip()
     flash.refuse_ = false;
 }
 
+
+void test_cut_first_format_never_bricks_the_region()
+{
+    // A power cut at every step of the first format, and again during the
+    // repair that follows: the region must end as a journal, never foreign.
+    FakeFlash measure;
+    storage::FlashJournal measuring(measure);
+    static_cast<void>(measuring.open_read_write());
+    const auto total = measure.operations_;
+    check(total == 4, "a first format is three header words and the seal");
+    int recovered = 0;
+    for (std::uint64_t cut = 0; cut < total; ++cut) {
+        for (std::uint64_t second = 0; second <= total + 1; ++second) {
+            FakeFlash flash(static_cast<std::uint32_t>(cut * 31 + second + 5));
+            {
+                storage::FlashJournal journal(flash);
+                flash.cut_after(cut);
+                static_cast<void>(journal.open_read_write());
+                flash.reboot();
+            }
+            storage::FlashJournal probe(flash);
+            const auto state = probe.open_read_only().state;
+            check(state == RegionState::blank, "a cut first format reads as blank, not foreign");
+            {
+                // The repair erases the unfinished page and formats again; cut it too.
+                storage::FlashJournal journal(flash);
+                flash.cut_after(second);
+                static_cast<void>(journal.open_read_write());
+                flash.reboot();
+            }
+            storage::FlashJournal after(flash);
+            const auto report = after.open_read_write();
+            const auto value = value_of(70, 16);
+            const bool ok = report.state == RegionState::journal &&
+                            after.write("f/a", value.data(), value.size()) == JournalStatus::ok &&
+                            read_equals(after, "f/a", value);
+            check(ok, "after cuts in the first format the region formats and works");
+            recovered += ok ? 1 : 0;
+        }
+    }
+    std::printf("first format: %llu operations, %d cut pairs recovered\n", static_cast<unsigned long long>(total),
+                recovered);
+}
+
+void test_cut_erase_of_leftover_pages_never_bricks_the_region()
+{
+    // Unfinished headers in pages 0, 2 and 5 (cut formats); the format that
+    // follows erases them, and each erase is cut in turn.
+    FakeFlash base;
+    for (std::uint32_t page : {0U, 2U, 5U}) {
+        base.store(page * storage::kPageBytes, storage::kPageMagic);
+        base.store(page * storage::kPageBytes + 4, 1U);
+    }
+    storage::FlashJournal probe(base);
+    check(probe.open_read_only().state == RegionState::blank, "unfinished headers read as blank");
+    FakeFlash measure = base;
+    storage::FlashJournal measuring(measure);
+    static_cast<void>(measuring.open_read_write());
+    const auto total = measure.operations_;
+    for (std::uint64_t cut = 0; cut < total; ++cut) {
+        FakeFlash flash = base;
+        flash.reseed(static_cast<std::uint32_t>(cut + 99));
+        {
+            storage::FlashJournal journal(flash);
+            flash.cut_after(cut);
+            static_cast<void>(journal.open_read_write());
+            flash.reboot();
+        }
+        storage::FlashJournal after(flash);
+        const auto report = after.open_read_write();
+        check(report.state == RegionState::journal && report.stale_pages == 0,
+              "a cut erase of a leftover page leaves a region that formats (cut " + std::to_string(cut + 1) + ")");
+    }
+}
+
+void test_read_failure_is_not_absence()
+{
+    FakeFlash flash;
+    storage::FlashJournal journal(flash);
+    static_cast<void>(journal.open_read_write());
+    const auto one = value_of(80, 40);
+    const auto two = value_of(81, 40);
+    static_cast<void>(journal.write("x/a", one.data(), one.size()));
+    flash.fail_reads_ = true;
+    std::array<std::uint8_t, 64> out{};
+    std::size_t size = 0;
+    check(journal.write("x/a", two.data(), two.size()) == JournalStatus::not_ready, "a failed lookup refuses the write");
+    check(journal.erase("x/a") == JournalStatus::not_ready, "a failed lookup refuses the erase");
+    check(journal.contains("x/a") == JournalStatus::not_ready, "a failed lookup is not 'absent'");
+    check(journal.read("x/a", out.data(), out.size(), size) == JournalStatus::not_ready, "a failed read is not 'absent'");
+    flash.fail_reads_ = false;
+    check(read_equals(journal, "x/a", one) && journal.report().live_keys == 1, "nothing changed and the key is listed once");
+}
 }  // namespace
 
 int main()
@@ -646,6 +739,9 @@ int main()
     test_read_only_open_leaves_stale_pages();
     test_torn_header_tail_forces_compaction();
     test_shared_kv_seam_round_trip();
+    test_cut_first_format_never_bricks_the_region();
+    test_cut_erase_of_leftover_pages_never_bricks_the_region();
+    test_read_failure_is_not_absence();
     if (failures != 0) {
         std::fprintf(stderr, "%d Wio storage check(s) failed\n", failures);
         return 1;

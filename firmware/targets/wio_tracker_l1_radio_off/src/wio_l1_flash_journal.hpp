@@ -152,6 +152,8 @@ private:
         std::uint32_t end{0};         // first free offset, relative to the region start
     };
 
+    // unsealed: our header, complete or cut short while being programmed or
+    // erased (see classify_page); other: data that is not ours.
     enum class PageKind : std::uint8_t { erased, sealed, unsealed, other, unreadable };
     struct PageInfo {
         PageKind kind{PageKind::other};
@@ -166,7 +168,8 @@ private:
     [[nodiscard]] bool parse_entry(std::uint32_t offset, std::uint32_t page_end, Entry& entry, bool& torn_header);
     // One pass over the page: rebuilds the live index and finds the log end.
     [[nodiscard]] bool build_index(std::uint32_t page, PageScan& scan);
-    [[nodiscard]] bool live_key_equals(const Live& live, const char* key, std::size_t key_length);
+    // 1 when the live key equals key, 0 when not, -1 on a read failure.
+    [[nodiscard]] int live_key_equals(const Live& live, const char* key, std::size_t key_length);
     // Index of the live key, live_count_ when absent, or -1 on a read failure.
     [[nodiscard]] int find_live(const char* key, std::size_t key_length);
     [[nodiscard]] std::uint32_t live_bytes_except(int skip) const;
