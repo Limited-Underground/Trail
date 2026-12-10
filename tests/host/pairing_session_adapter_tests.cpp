@@ -508,7 +508,14 @@ unsigned test_direct_pairing_consent() {
     return groups;
 }
 
-unsigned test_recoverable_tail() {
+// I-255: staged saves (one durable stage per call, one step per service call)
+// must give the same outcomes as the one-call saves.
+void stage(Board& a, Board& b, bool staged) {
+    a.adapter->stage_saves(staged);
+    b.adapter->stage_saves(staged);
+}
+
+unsigned test_recoverable_tail(bool staged = false) {
     unsigned groups = 0;
     for (const auto fault : {TailFault::save_failure, TailFault::withdrawal,
                              TailFault::final_loss, TailFault::committed_loss,
@@ -517,7 +524,10 @@ unsigned test_recoverable_tail() {
                              TailFault::partial_save, TailFault::partial_save_a,
                              TailFault::write_after_save, TailFault::write_after_save_a}) {
         Board a(InvitationRole::initiator, 1, 100), b(InvitationRole::responder, 81, 50100);
-        const auto initial = drive(a, b, -1, -1, 123456, fault);
+        stage(a, b, staged);
+        Limits paced{};
+        paced.one_step_per_service = staged;
+        const auto initial = drive(a, b, -1, -1, 123456, fault, paced);
         CHECK(initial.fault_fired);
         if (fault != TailFault::committed_loss && fault != TailFault::committed_loss_a)
             CHECK(!initial.ready_a && !initial.ready_b);
@@ -567,6 +577,49 @@ unsigned test_recoverable_tail() {
             CHECK(output.group == 919 && board->session->secrets_cleared());
         }
         ++groups;
+    }
+    return groups;
+}
+
+// I-255: with staged saves a request can end between two commit stages (the
+// phone withdraws, or the attempt times out). The records are then as after a
+// power cut at that point: the attempt fails and the existing recovery
+// finishes the pairing on both boards.
+unsigned test_staged_commit_interruption() {
+    unsigned groups = 0;
+    for (const bool on_a : {true, false}) {
+        for (unsigned after_stage = 1; after_stage <= 3; ++after_stage) {
+            Board a(InvitationRole::initiator, 1, 100), b(InvitationRole::responder, 81, 50100);
+            stage(a, b, true);
+            Limits paced{};
+            paced.one_step_per_service = true;
+            auto& target = on_a ? a : b;
+            unsigned seen = 0;
+            bool withdrawn = false;
+            const auto initial = drive(a, b, -1, -1, 123456, TailFault::none, paced, false, [&](std::uint64_t) {
+                if (withdrawn || target.session->pairing_completion().phase != PairingCompletionPhase::completing)
+                    return;
+                if (++seen < after_stage) return;  // one stage per tick on the target
+                CHECK(target.request.cancel_exact(target.request.request()));
+                withdrawn = true;
+            });
+            CHECK(withdrawn);
+            CHECK(on_a ? initial.a == Outcome::failed : initial.b == Outcome::failed);
+            CHECK(!(on_a ? initial.ready_a : initial.ready_b));
+            const auto stopped = on_a ? initial.completion_a.phase : initial.completion_b.phase;
+            CHECK(stopped == PairingCompletionPhase::completing);
+            a.recover(171);
+            b.recover(211);
+            Limits limits{};
+            limits.recovery_completion = true;
+            const auto repaired = drive(a, b, -1, -1, 123456, TailFault::none, limits);
+            CHECK(repaired.a == Outcome::paired && repaired.b == Outcome::paired);
+            CHECK(repaired.completion_a.phase == PairingCompletionPhase::peer_confirmed);
+            CHECK(repaired.completion_b.phase == PairingCompletionPhase::peer_confirmed);
+            CHECK(repaired.completion_a.transaction == initial.completion_a.transaction);
+            CHECK(active_membership(a) && active_membership(b));
+            ++groups;
+        }
     }
     return groups;
 }
@@ -1134,6 +1187,12 @@ int main(int argc, char** argv) {
             std::cout << "PASS " << count << " pairing session adapter groups\n";
             return 0;
         }
+        if (name == "staged") {
+            const auto count = pairing_adapter_test::test_recoverable_tail(true) +
+                               pairing_adapter_test::test_staged_commit_interruption();
+            std::cout << "PASS " << count << " pairing session adapter groups\n";
+            return 0;
+        }
         if (name == "recovery" || name == "recovery-freshness") {
             const auto count = name == "recovery" ? pairing_adapter_test::test_recoverable_tail() :
                                                    pairing_adapter_test::test_recovery_freshness();
@@ -1241,9 +1300,25 @@ int main(int argc, char** argv) {
         CHECK(!r.ready_a && !r.ready_b);
         ++groups;
     }
+    {
+        // I-255: staged saves pair exactly as one-call saves do.
+        Board a(InvitationRole::initiator, 1, 100), b(InvitationRole::responder, 81, 50100);
+        stage(a, b, true);
+        Limits paced{};
+        paced.one_step_per_service = true;
+        const auto r = drive(a, b, -1, -1, 123456, TailFault::none, paced);
+        CHECK(r.a == Outcome::paired && r.b == Outcome::paired && r.ready_a && r.ready_b);
+        CHECK(r.approvals_a == 3 && r.approvals_b == 3 && r.frames_a == 12 && r.frames_b == 9);
+        CHECK(r.completion_a.phase == PairingCompletionPhase::peer_confirmed);
+        CHECK(r.completion_b.phase == PairingCompletionPhase::peer_confirmed);
+        CHECK(r.completion_a.transaction == r.completion_b.transaction);
+        ++groups;
+    }
     groups += test_direct_pairing_consent();
     groups += test_real_approvers_through_the_review();
     groups += test_recoverable_tail();
+    groups += test_recoverable_tail(true);
+    groups += test_staged_commit_interruption();
     groups += test_recovery_freshness();
     groups += test_abort_recovery_and_new_attempt();
     groups += test_vote_deadline_reservation();

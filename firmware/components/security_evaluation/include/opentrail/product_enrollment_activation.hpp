@@ -268,23 +268,60 @@ private:
         });
     }
     bool commit_pairing(PairingCompletionJournal& completion) {
-        return operation([&] {
-            PairingCompletionRecord record{};
-            if (!receipt_ || !binding_ || !completion.load(record) ||
-                !completion.locally_prepared() || !completion.has_peer_prepared() ||
-                record.generation != generation_ || record.group != receipt_->context().group ||
-                record.epoch != receipt_->context().epoch ||
-                !endpoint_.pairing_confirmed() || !completion.mark_completing(&pairing_guard, this)) return false;
-            PeerMembership member{};
-            if (membership_.empty()) {
-                if (!membership_.enroll(receipt_->context().evidence_digest)) return false;
-            } else if (!membership_.read(member) || member.state != MembershipState::active ||
-                       member.binding != receipt_->context().evidence_digest) return false;
-            if (!retained_exact() || !journal_.mark_active_committed(*receipt_, &pairing_guard, this) ||
-                !retained_exact() || !completion.mark_committed(&pairing_guard, this)) return false;
-            committed_ = true;
-            return true;
+        bool finished = false;
+        while (!finished) {
+            if (!commit_pairing_stage(completion, finished)) return false;
+        }
+        return true;
+    }
+    // I-255: the commit's four durable stages (completion marked completing,
+    // membership, public journal, completion marked committed), one per call.
+    // Each is a full record save (about 12 NVS writes on the board). The
+    // preconditions are checked before the first stage exactly as before; a
+    // stop between stages leaves the records as a power cut at that point
+    // would, and the existing completion recovery owns that case.
+    bool commit_pairing_stage(PairingCompletionJournal& completion, bool& finished) {
+        finished = false;
+        bool done = false;
+        const bool ok = operation([&] {
+            switch (commit_stage_) {
+            case CommitStage::start: {
+                PairingCompletionRecord record{};
+                if (!receipt_ || !binding_ || !completion.load(record) ||
+                    !completion.locally_prepared() || !completion.has_peer_prepared() ||
+                    record.generation != generation_ || record.group != receipt_->context().group ||
+                    record.epoch != receipt_->context().epoch ||
+                    !endpoint_.pairing_confirmed() || !completion.mark_completing(&pairing_guard, this)) return false;
+                commit_stage_ = CommitStage::completing;
+                return true;
+            }
+            case CommitStage::completing: {
+                PeerMembership member{};
+                if (membership_.empty()) {
+                    if (!membership_.enroll(receipt_->context().evidence_digest)) return false;
+                } else if (!membership_.read(member) || member.state != MembershipState::active ||
+                           member.binding != receipt_->context().evidence_digest) return false;
+                commit_stage_ = CommitStage::enrolled;
+                return true;
+            }
+            case CommitStage::enrolled:
+                if (!retained_exact() || !journal_.mark_active_committed(*receipt_, &pairing_guard, this)) return false;
+                commit_stage_ = CommitStage::journal;
+                return true;
+            case CommitStage::journal:
+                if (!retained_exact() || !completion.mark_committed(&pairing_guard, this)) return false;
+                commit_stage_ = CommitStage::done;
+                committed_ = true;
+                done = true;
+                return true;
+            case CommitStage::done:
+                done = committed_;
+                return committed_;
+            }
+            return false;
         });
+        finished = ok && done;
+        return ok;
     }
     bool finish_pairing(PairingCompletionJournal& completion) {
         return operation([&] {
@@ -372,6 +409,8 @@ private:
     std::uint64_t prior_member_generation_{};
     std::uint64_t generation_{0}; std::array<std::uint8_t,16> operation_id_{};
     bool isolated_{false},prepared_{false},begun_{false},intent_{false},committed_{false};
+    enum class CommitStage : std::uint8_t { start, completing, enrolled, journal, done };
+    CommitStage commit_stage_{CommitStage::start};  // I-255
     bool busy_{false},reentered_{false},closed_{false},cleanup_ok_{false};
 };
 } // namespace opentrail::security_evaluation

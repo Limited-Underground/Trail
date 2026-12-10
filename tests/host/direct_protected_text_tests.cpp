@@ -24,7 +24,7 @@ std::size_t entries(const std::string& space);
 }
 
 // Before the I-255 read cache, the commit call alone read about 2,100 NVS items.
-constexpr std::size_t kMaxReadsPerCall = 300;
+constexpr std::size_t kMaxReadsPerCall = 150;
 
 // I-255: count the public-key operations each pairing call makes (linked with --wrap).
 namespace crypto_count {
@@ -345,6 +345,8 @@ PairingCost measure_native_scope_pairing(bool one_step) {
     MemoryCatalog catalog_a, catalog_b;
     Board board_a(InvitationRole::initiator, 1, 100, true, &stores);
     Board board_b(InvitationRole::responder, 81, 50100, true);
+    board_a.adapter->stage_saves(one_step);  // as the board runtime sets both
+    board_b.adapter->stage_saves(one_step);
     Side a(board_a, 31), b(board_b, 131);
     QueuedRadio radio_a, radio_b;
     PacketClaims lanes_a(radio_a, nullptr), lanes_b(radio_b, nullptr);
@@ -360,6 +362,7 @@ PairingCost measure_native_scope_pairing(bool one_step) {
     native.reset_stats();
     PairingCost cost;
     CallCost at{};
+    std::size_t at_step = 0;
     const auto now = [] {
         return CallCost{fake::gets, fake::sets + fake::erases, fake::scans, crypto_count::verifies};
     };
@@ -376,12 +379,16 @@ PairingCost measure_native_scope_pairing(bool one_step) {
                            accepted.scans - accept_at.scans, accepted.verifies - accept_at.verifies};
             CHECK(owner_b.accept(board_b.authority.value, ticket_b) == DirectResult::ok);
             binding_a = review_a;
-        }, [&](bool board, bool after, std::size_t) {
+        }, [&](bool board, bool after, std::size_t step) {
             if (!board) return;  // board B keeps its records in host memory
-            if (!after) { at = now(); return; }
+            if (!after) { at = now(); at_step = step; return; }
             const auto n = now();
             const CallCost call{n.reads - at.reads, n.writes - at.writes, n.scans - at.scans,
                                 n.verifies - at.verifies};
+            if (call.writes >= 10) {
+                std::fprintf(stderr, "I-255 %s call at step %zu->%zu: writes=%zu reads=%zu verifies=%zu\n",
+                             one_step ? "paced" : "old", at_step, step, call.writes, call.reads, call.verifies);
+            }
             ++cost.calls;
             cost.largest.reads = std::max(cost.largest.reads, call.reads);
             cost.largest.writes = std::max(cost.largest.writes, call.writes);
@@ -417,8 +424,10 @@ void native_scope_pairing_bounded() {
     // Old pacing: one call took the Prepared receipt, committed and made the
     // Committed receipt (12 + 38 writes and erases).
     CHECK(before.largest.writes >= 50);
-    // One step per call: the largest is the commit itself.
-    CHECK(after.largest.writes <= 38 && after.largest.verifies <= 6);
+    // One step and one durable save per call: no call makes more than one
+    // record save (18 writes: the confirmed code's evidence, binding and
+    // completion records), was 50.
+    CHECK(after.largest.writes <= 18 && after.largest.verifies <= 6);
     CHECK(after.largest.reads <= kMaxReadsPerCall);
     // The partition is scanned at most once per attempt, not twice per write.
     CHECK(after.total.scans <= 1 && after.largest.scans <= 1);

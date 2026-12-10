@@ -110,6 +110,7 @@ bool BoardPairingRuntime::start(const companion::SelectedEnrollmentRequest& phon
     // The original phone request governs every tick; its deadline bounds the
     // final exchange too (review of I-057).
     adapter_.emplace(*session_, phone.deadline_ms);
+    adapter_->stage_saves(true);  // I-255: one durable save per service call
     protocol::pairing::Limits limits{};
     limits.peer_confirmed_completion = true;
     limits.recovery_completion = adapter_->recovery_mode();
@@ -186,6 +187,7 @@ bool BoardPairingRuntime::start_direct(const companion::SelectedEnrollmentReques
         return false;
     }
     adapter_.emplace(*session_, phone.deadline_ms);
+    adapter_->stage_saves(true);  // I-255: one durable save per service call
     protocol::pairing::Limits limits{};
     limits.peer_confirmed_completion = true;
     limits.direct_completion = true;

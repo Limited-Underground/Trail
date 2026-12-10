@@ -395,7 +395,18 @@ public:
         });
     }
     bool commit_pairing() {
-        return operation([&] {
+        bool finished = false;
+        while (!finished) {
+            if (!commit_pairing_step(finished)) return false;
+        }
+        return true;
+    }
+    // I-255: one durable stage of the commit per call; `finished` once committed.
+    // A recovery commit stays one step.
+    bool commit_pairing_step(bool& finished) {
+        finished = false;
+        bool done = false;
+        const bool ok = operation([&] {
             if (archive_mode_) return false;
             if (!completion_) return false;
             PairingCompletionRecord record{};
@@ -405,9 +416,11 @@ public:
                 return false;
             }
             if (!completion_->locally_prepared() || !completion_->has_peer_prepared()) return false;
-            if (pairing_recovery_) return recover_pairing_public();
-            return endpoint_ && endpoint_->commit_pairing(*completion_);
+            if (pairing_recovery_) return done = recover_pairing_public();
+            return endpoint_ && endpoint_->commit_pairing_stage(*completion_, done);
         });
+        finished = ok && done;
+        return ok;
     }
     bool finish_pairing() {
         const bool ok = operation([&] {
