@@ -1,0 +1,156 @@
+#pragma once
+// D-271 discovery: chat requests and answers between two boards that found
+// each other (DESIGN.md 4.3, 3.3, 3.5, 8.6; SR-6, SR-7, SR-9). RAM only.
+//
+// Asker: its phone picks a person reply (token t, probe ID P, salt r) and
+// says Ask. The board makes its own one-time token t_s for this request
+// (same probe ID, fresh salt s_s) and a nonce, and sends a request frame
+// naming t. Target: a discoverable board that sent t within the last 5
+// minutes holds the request (at most 3 waiting, a new one replaces the
+// oldest; at most 6 new ones per 10 minutes whatever the sender) and tells
+// its phone "Someone using the name ... wants to chat". Accept sends an
+// answer frame; Not now sends nothing (the asker's phone shows "No answer"
+// when the request expires: no "Declined" from an unauthenticated frame);
+// Mute keeps the same request from showing again for an hour (RAM only; it
+// never touches the durable block list).
+//
+// Once answered, both boards start the direct pairing (asker = initiator)
+// with the code 1 + (H(both tokens, both nonces) mod 999999), within a
+// machine window of 2 minutes, and keep the other side's token, probe ID and
+// salt: the pairing accepts only a candidate whose identity key matches it
+// (candidate_matches, DESIGN.md 3.3), first frame and end.
+//
+// Consent: the phone's own protected commands (Ask, Accept), as for the
+// code route in checkpoint 1; this owner holds the exact binding they name.
+// Names here are claims, never shown with a Known/Verified mark (SR-6).
+//
+// App task only; no radio here: the caller transmits the frames returned.
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+
+#include "opentrail/discovery_owner.hpp"
+
+namespace opentrail::companion::discovery {
+
+inline constexpr std::size_t kWaitingRequests = 3;
+inline constexpr std::size_t kMutedTokens = 16;
+inline constexpr std::size_t kNewRequestTimes = 8;
+inline constexpr char kRequestCodeDomain[] = "MeshTrail request code v1";
+
+struct RequestLimits {
+    std::uint64_t request_ms{300000};   // D-110: the human wait, at most 5 minutes
+    std::uint64_t machine_ms{120000};   // OD-6: the pairing after the answer
+    unsigned new_per_window{6};         // new requests a board takes, whatever the sender
+    std::uint64_t window_ms{600000};
+    std::uint64_t mute_ms{3600000};
+};
+
+enum class PairingRole : std::uint8_t { initiator, responder };
+
+// What the direct pairing needs once a request is answered.
+struct PairingStart {
+    PairingRole role{PairingRole::initiator};
+    std::uint32_t code{0};              // 1..999999; separates attempts, not a secret
+    wire::ProbeId probe{};              // the peer's token commitment ...
+    wire::Token peer_token{};
+    wire::Salt peer_salt{};
+    wire::Name<wire::kReplyNameMaxBytes> peer_name{};  // a claim, for the phone's card
+    std::uint64_t machine_deadline_ms{0};
+};
+
+// The pairing's candidate filter: true only for the identity key behind the
+// token the person picked or accepted.
+[[nodiscard]] bool candidate_matches(const PairingStart& start, const IdentityKey& candidate);
+[[nodiscard]] std::uint32_t request_code(const wire::Token& request_token, const wire::Token& answer_token,
+                                         const wire::Nonce& request_nonce, const wire::Nonce& answer_nonce);
+
+struct IncomingRequest {
+    std::uint32_t id{0};                // local handle for the phone, never 0 when used
+    wire::Request frame{};
+    wire::ProbeId probe{};              // of our reply the request names
+    std::uint64_t received_ms{0}, deadline_ms{0};
+    std::uint32_t order{0};             // arrival order: a new request replaces the oldest waiting
+    bool answered{false};
+    wire::Answer answer{};
+};
+
+struct OutgoingRequest {
+    wire::Request frame{};              // to send (and send again) until answered or expired
+    wire::ProbeId probe{};
+    wire::Salt target_salt{};
+    std::uint64_t deadline_ms{0};
+    bool answered{false};
+};
+
+enum class RequestResult : std::uint8_t {
+    ignored,        // dropped quietly: not for us, not discoverable, muted, over a limit, malformed
+    held,           // a new waiting request for the phone
+    repeat,         // the same request again: nothing new
+    answer_again,   // the same request after Accept: send the stored answer again
+};
+
+enum class OutgoingStatus : std::uint8_t { none, waiting, answered, no_answer };
+
+class PeerRequestOwner {
+public:
+    PeerRequestOwner(security::SecureRandomSource& random, DiscoveryResponder& responder, const IdentityKey& identity,
+                     RequestLimits limits = {})
+        : random_(random), responder_(responder), identity_(identity), limits_(limits) {}
+    PeerRequestOwner(const PeerRequestOwner&) = delete;
+    PeerRequestOwner& operator=(const PeerRequestOwner&) = delete;
+
+    // This board's public name, cut to 13 bytes for request frames.
+    bool set_name(const std::uint8_t* bytes, std::size_t size);
+
+    // Asker. One outgoing request at a time; a new Ask replaces it.
+    [[nodiscard]] std::optional<wire::Request> ask(const wire::PersonReply& picked, std::uint64_t now_ms);
+    [[nodiscard]] OutgoingStatus outgoing_status(std::uint64_t now_ms) const;
+    [[nodiscard]] const OutgoingRequest* outgoing(std::uint64_t now_ms) const;
+    void cancel_outgoing() { outgoing_.reset(); }
+    // An answer frame: true if it answers our outgoing request exactly.
+    bool on_answer(const wire::Answer& answer, std::uint64_t now_ms);
+
+    // Target.
+    [[nodiscard]] RequestResult on_request(const wire::Request& request, std::uint64_t now_ms);
+    [[nodiscard]] std::size_t waiting_count(std::uint64_t now_ms) const;
+    [[nodiscard]] const IncomingRequest* waiting(std::size_t index, std::uint64_t now_ms) const;
+    [[nodiscard]] const IncomingRequest* find(std::uint32_t id, std::uint64_t now_ms) const;
+    // The phone's answers. Accept returns the answer frame to send.
+    [[nodiscard]] std::optional<wire::Answer> accept(std::uint32_t id, std::uint64_t now_ms);
+    bool not_now(std::uint32_t id, std::uint64_t now_ms);
+    bool mute(std::uint32_t id, std::uint64_t now_ms);
+
+    // A pairing to start now (each answered request gives exactly one).
+    [[nodiscard]] std::optional<PairingStart> take_start(std::uint64_t now_ms);
+    // Restart, factory reset or Discoverable off: forget every request.
+    void reset();
+
+private:
+    bool live(const IncomingRequest& r, std::uint64_t now_ms) const {
+        return r.id != 0 && r.deadline_ms > now_ms;
+    }
+    IncomingRequest* find_live(std::uint32_t id, std::uint64_t now_ms);
+    bool muted(const wire::Token& token, std::uint64_t now_ms) const;
+    bool take_new(std::uint64_t now_ms);
+    template <std::size_t N>
+    bool fill(std::array<std::uint8_t, N>& out);
+
+    security::SecureRandomSource& random_;
+    DiscoveryResponder& responder_;
+    const IdentityKey identity_;
+    const RequestLimits limits_;
+    wire::Name<wire::kRequestNameMaxBytes> name_{};
+    std::array<IncomingRequest, kWaitingRequests> incoming_{};
+    std::optional<OutgoingRequest> outgoing_{};
+    wire::Name<wire::kReplyNameMaxBytes> target_name_{};
+    struct Muted { wire::Token token{}; std::uint64_t until_ms{0}; };
+    std::array<Muted, kMutedTokens> muted_{};
+    std::array<std::uint64_t, kNewRequestTimes> new_times_{};
+    std::optional<PairingStart> start_{};
+    std::uint32_t next_id_{1};
+};
+
+}  // namespace opentrail::companion::discovery
