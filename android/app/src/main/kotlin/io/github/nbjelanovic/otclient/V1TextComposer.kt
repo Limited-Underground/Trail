@@ -13,6 +13,8 @@ data class V1TextState(
     val queueUnavailable: Boolean = false,
     /** I-148: sent and received texts in conversation order, kept after the link drops and across restarts. */
     val history: List<V1ConversationText> = emptyList(),
+    /** D-276: sending to the paired device is paused after unanswered messages. */
+    val pause: V1SendPauseState = V1SendPauseState(),
 ) {
     override fun toString() = "V1TextState(outbound=$outbound, reason=$reason, content=redacted)"
 }
