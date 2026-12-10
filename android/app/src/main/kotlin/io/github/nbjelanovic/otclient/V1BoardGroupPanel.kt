@@ -166,13 +166,34 @@ internal fun V1BoardGroupPanel(
     val latestBusy by rememberUpdatedState(state.busy)
     val latestInvite by rememberUpdatedState(state.invite)
     val joined = state.joinProgress?.step == CompanionGroupJoinStep.JOINED
+    val latestJoinedMissing by rememberUpdatedState(joinedGroupMissing(state))
+    // I-264: while the groups are read again after this device joined, the tab never says it is in no group.
+    var readingJoined by remember { mutableStateOf(false) }
     LaunchedEffect(connected, joined) {
         if (!connected) return@LaunchedEffect
         val live = latestInvite?.let { System.currentTimeMillis() < it.expiresAtMs } == true
         if (live && !joined) return@LaunchedEffect
-        repeat(AUTO_REFRESH_TRIES) {
-            if (!latestBusy && latestAction(V1BoardGroupAction.Refresh)) return@LaunchedEffect
-            delay(AUTO_REFRESH_RETRY_MS)
+        if (!joined) {
+            repeat(AUTO_REFRESH_TRIES) {
+                if (!latestBusy && latestAction(V1BoardGroupAction.Refresh)) return@LaunchedEffect
+                delay(AUTO_REFRESH_RETRY_MS)
+            }
+            return@LaunchedEffect
+        }
+        // I-264: a finished join reads the groups again until the new group shows. Another request may
+        // hold the device's lane for a while, and a read may come back before the device lists the group.
+        readingJoined = true
+        try {
+            var read = false
+            repeat(JOINED_REFRESH_TRIES) {
+                if (read && !latestJoinedMissing) return@LaunchedEffect
+                if (!latestBusy && (!read || latestJoinedMissing) && latestAction(V1BoardGroupAction.Refresh)) {
+                    read = true
+                    delay(JOINED_REFRESH_PAUSE_MS)
+                } else delay(AUTO_REFRESH_RETRY_MS)
+            }
+        } finally {
+            readingJoined = false
         }
     }
 
@@ -222,6 +243,7 @@ internal fun V1BoardGroupPanel(
             !connected -> "Connect to your device to see groups."
             state.busy -> "Waiting for your device."
             !currentRoster -> "Reading groups from your device."
+            readingJoined && joinedGroupMissing(state) -> "Reading the new group from your device."
             groups.isEmpty() -> "You're not in a group yet. Create one or join one below."
             else -> null
         }
@@ -524,6 +546,18 @@ private const val JOIN_PROGRESS_POLL_MS = 2_000L
 private const val JOIN_WATCH_MS = 300_000L
 private const val AUTO_REFRESH_TRIES = 5
 private const val AUTO_REFRESH_RETRY_MS = 1_000L
+private const val JOINED_REFRESH_TRIES = 30
+private const val JOINED_REFRESH_PAUSE_MS = 3_000L
+
+/**
+ * I-264: this device has joined a group (it is the one joining, not the administrator's device) and the
+ * groups read from the device don't list that group yet.
+ */
+internal fun joinedGroupMissing(state: V1BoardGroupState): Boolean {
+    val progress = state.joinProgress ?: return false
+    return progress.step == CompanionGroupJoinStep.JOINED && !progress.admin &&
+        state.groups.none { it.groupId == progress.groupId && !it.distrusted }
+}
 
 /** What the person should do now, in plain words. The values to compare stay on the device's screen. */
 internal fun joinProgressText(progress: V1BoardGroupJoinProgress): String = when (progress.step) {

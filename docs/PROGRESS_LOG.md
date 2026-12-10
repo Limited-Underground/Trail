@@ -4,6 +4,38 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
+### OT-0407 App: Group tab shows the joined group; Cancel while pairing two devices (I-264, I-267)
+
+Part of #99 and #100. Portfolio I-264 and I-267, found at the 2026-12-10 D-271 checkpoint 1 bench
+(app `aa5dc85d`). No phone or board was touched.
+
+- I-264: after a QR join the Group tab showed "Joined. Your device is now in the group." under "You're
+  not in a group yet" until Refresh groups was tapped. The tab read the groups once when the join
+  reached Joined, giving up after five tries in about 5 s while another request held the device's
+  lane, and stopping after one read even if that read came back before the device listed the group.
+  Now a finished join reads the groups again until the joined group shows (at most 30 tries, 3 s apart
+  after each read), and while it reads the tab says "Reading the new group from your device." instead
+  of "not in a group yet".
+- I-267: the Pair two devices waiting screen ("Keep the devices close …") now has Cancel on both
+  phones. The device has no command to stop a board pairing attempt before it finds the other device,
+  and it never pairs without this phone's approval; the only phone-to-device cancel is Reject of its
+  approval request (the approval card's Cancel, D-271), which ends the device's review at once. Cancel
+  is kept by the runtime in the process-wide chat store, named by the pairing request (exchange id,
+  session) and its window, so leaving the screen or a new Activity never forgets it. The chat poll
+  then reads the device's approval requests with no screen open, never shows that attempt's request
+  as an Approve card, and answers it with Reject, again after each read that still shows it, until the
+  device takes it or the window ends; a new pairing request clears the cancel. The screen says
+  "Pairing cancelled on this phone. This phone won't approve the other device, so the devices can't
+  pair." Only that attempt's own end, after the device took the Reject, is shown as "Pairing was
+  cancelled."; any other result keeps its reason. The approval card's Cancel uses the same path. If
+  the devices never find each other the device keeps its attempt until the window ends, so Start
+  pairing answers busy until then (new I-272). Coordinator review changes: cancel moved from the
+  screen into the runtime, retries until the deadline, wording, relabel limited to the cancelled
+  attempt.
+- Run: `:protocol:test` 166 tests, `:app:testDebugUnitTest` 1,110 tests, 0 failures (after the review changes); `:app:lintDebug` only `OldTargetApi` on `targetSdk = 35`, which appeared once Android platform 36 was installed in the shared SDK on 2026-12-10 (not from this change; I-147); `:app:assembleDebug` built; repository documentation checks pass. The new I-264 UI test fails with the old refresh logic (it shows "not in a group yet"
+  under "Joined"). Not checked on a phone: next checkpoint 1 bench (QR join; Pair two devices, Cancel
+  on each side).
+
 ### OT-0405 App look: Dark or Light, chosen on first open and in Settings (D-274)
 
 Part of #100. Owner decision D-274 (two looks, Dark the default), spec
@@ -32,6 +64,7 @@ the checkpoint 2 screens are built on. No phone was touched.
   first; switching keeps typed text and scroll place and applies at once; the Need assistance alert
   follows the look). Not yet: the screen-by-screen components of CHOSEN.md (device strip, chat bubbles, edges),
   built with the checkpoint 2 screens; Light screenshots.
+
 ### OT-0406 People nearby, part 2: chat requests and answers between boards (D-271 checkpoint 2)
 
 Part of #100. Design step B5, first part (DESIGN.md 4.3, 3.3, 8.6); stacked on OT-0404. Host only; the

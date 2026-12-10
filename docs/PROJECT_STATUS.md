@@ -107,6 +107,14 @@ reads its region. Host-tested, not yet on the phones
 ([progress entry](PROGRESS_LOG.md#ot-0401-app-bench-fixes-lock-screen-text-notification-over-settings-problem-report)).
 Part of #95 and #103.
 
+The 2026-12-10 D-271 checkpoint 1 bench found the Group tab saying "not in a group yet" under
+"Joined" after a QR join (I-264) and no Cancel on the Pair two devices waiting screen (I-267). A
+finished join now reads the groups again until the joined group shows, and the waiting screen has
+Cancel on both phones: the runtime keeps it and answers the device's approval request with Reject (the
+only phone-to-device cancel for board pairing) until the device takes it or the window ends. Host-tested, not yet on the phones
+([progress entry](PROGRESS_LOG.md#ot-0407-app-group-tab-shows-the-joined-group-cancel-while-pairing-two-devices-i-264-i-267)).
+Part of #99 and #100.
+
 The app now targets Android 16 (API 36), which Google Play requires for any upload (I-147,
 D-219 O6): Android Gradle plugin 8.9.3, Compose 1.9 (BOM 2025.08.01) and Robolectric 4.16. The
 Android 15 and 16 behaviour changes were checked one by one; Back already goes through the back
