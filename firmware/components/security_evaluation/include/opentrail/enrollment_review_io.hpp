@@ -16,7 +16,10 @@ struct FingerprintReviewContext {
 struct FingerprintReviewSample {
     FingerprintReviewContext context{};
     std::uint64_t now_ms{}, display_revision{};
-    bool button_down{};
+    // D-271: the page with display_revision is approved. Set only by the
+    // trusted review owner's approver for that exact visible page, never by
+    // a button and never carried over from an earlier page.
+    bool approved{};
 };
 enum class EnrollmentDisplayPurpose { identity_review, transcript_confirmation };
 struct FingerprintReviewFrame {
@@ -29,11 +32,54 @@ struct FingerprintReviewFrame {
     bool peer_page{};
     std::uint64_t revision{};
     std::uint64_t group{};
+    // D-271: the full value this page is about (an identity key, or the
+    // complete transcript digest); the digits above show only part of a
+    // transcript. An approval names this exact value.
+    std::array<std::uint8_t,32> subject{};
 };
 struct EnrollmentDeviceObservation {
     FingerprintReviewContext context{};
     std::uint64_t now_ms{}, lease{}, display_revision{};
-    bool button_down{}, reset_pending{};
+    // button_down is the physical button, kept only for the factory-reset
+    // handoff. approved is the approver's answer for display_revision (D-271).
+    bool button_down{}, reset_pending{}, approved{};
+};
+
+// D-271: who approves a review page now that no button press is asked for.
+// Implement only in the trusted, serialized application owner (the same one
+// that owns the display lease); never in a packet handler. The device IO calls
+// shown() after a complete frame is visible under its revision, approved()
+// on every observation of that revision, and ended() when the overlay is
+// released or preempted. Revisions restart for every lease.
+class EnrollmentReviewApprover {
+public:
+    virtual ~EnrollmentReviewApprover() = default;
+    // False refuses the page (the review then ends).
+    virtual bool shown(const FingerprintReviewFrame&) = 0;
+    virtual bool approved(std::uint64_t revision, std::uint64_t now_ms) = 0;
+    // True once the page with this revision can never be approved any more
+    // (the phone rejected it, or its slot closed): the review then ends at
+    // once instead of waiting for its deadline.
+    virtual bool refused(std::uint64_t /*revision*/, std::uint64_t /*now_ms*/) { return false; }
+    virtual void ended() = 0;
+};
+
+// Pages whose consent is given elsewhere: the QR group join (showing and
+// scanning the invitation is the consent, the session's peer is fixed by the
+// signed invitation) and the code-started chat (each phone accepts the exact
+// authenticated binding before anything is committed). Approves exactly the
+// page that is visible, only once it is visible.
+class AutomaticReviewApprover final : public EnrollmentReviewApprover {
+public:
+    bool shown(const FingerprintReviewFrame& frame) override {
+        shown_ = frame.revision; return frame.revision != 0;
+    }
+    bool approved(std::uint64_t revision, std::uint64_t) override {
+        return revision != 0 && revision == shown_;
+    }
+    void ended() override { shown_ = 0; }
+private:
+    std::uint64_t shown_{};
 };
 
 // Implement only in the trusted, serialized application owner. One arbiter owns

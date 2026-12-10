@@ -390,9 +390,23 @@ def run(output, cached_component=None, part="all"):
                    f5_components / "companion/src/companion_direct_configuration.cpp",
                    f5_components / "companion/src/companion_device_name_owner.cpp",
                    f5_components / "companion/src/companion_device_name_codec.cpp",
+                   f5_components / "companion/src/phone_approval_authority.cpp",
+                   f5_components / "security/test_support/fake_secure_random.cpp",
                    ROOT / "tests/host/companion_direct_owner_tests.cpp"],
                   [f5_components / "companion/include", f5_components / "time/include", *base], (),
                   " direct configuration backend groups")
+            # D-271: the board's approval slots and the phone-approved review pages.
+            suite("phone_approval_authority_tests",
+                  [f5_components / "companion/src/phone_approval_authority.cpp",
+                   f5_components / "security/test_support/fake_secure_random.cpp",
+                   ROOT / "tests/host/phone_approval_authority_tests.cpp"],
+                  [f5_components / "companion/include", *base], (), " phone approval authority groups")
+            suite("phone_review_approver_tests",
+                  [f5_components / "companion/src/phone_approval_authority.cpp",
+                   f5_components / "security/test_support/fake_secure_random.cpp",
+                   ROOT / "tests/host/phone_review_approver_tests.cpp"],
+                  [f5_components / "companion/include", f5_components / "time/include", *base], (),
+                  " phone review approver groups")
             suite("pairing_completion_journal_tests", [*common, ROOT / "tests/host/pairing_completion_journal_tests.cpp"],
                   base, (), " pairing completion journal groups")
             suite("pairing_completion_archive_tests", [*common, ROOT / "tests/host/pairing_completion_archive_tests.cpp"],

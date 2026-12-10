@@ -10,7 +10,9 @@ struct Port final : FingerprintReviewPort {
     bool display_ok=true, update_revision=true;
     Port(){value.context.boot.fill(7);value.context.generation=1;value.context.request=1;value.now_ms=100;}
     FingerprintReviewSample sample() override { callback(); return value; }
-    bool show(const FingerprintReviewFrame& f) override { frame=f;if(update_revision)value.display_revision=f.revision;return display_ok; }
+    // D-271: like a real port, a new page starts unapproved; the approver
+    // answers only for the page with display_revision.
+    bool show(const FingerprintReviewFrame& f) override { frame=f;value.approved=false;if(update_revision)value.display_revision=f.revision;return display_ok; }
 };
 struct Fixture {
     RetainedEnrollmentIdentities pins{};
@@ -25,7 +27,8 @@ struct Fixture {
     }
     ~Fixture(){sodium_memzero(a.data(),a.size());sodium_memzero(b.data(),b.size());}
     bool begin(){return owner->begin(role==InvitationRole::initiator?pins.responder:pins.initiator);}
-    void ready(){assert(begin());assert(owner->show_peer());assert(owner->poll());port.value.now_ms=101;port.value.button_down=true;assert(owner->poll());port.value.now_ms=1101;port.value.button_down=false;assert(owner->poll());}
+    // The PEER page is shown, polled unapproved, then approved at 1101.
+    void ready(){assert(begin());assert(owner->show_peer());assert(owner->poll());port.value.now_ms=101;assert(owner->poll());port.value.now_ms=1101;port.value.approved=true;assert(owner->poll());}
     EnrollmentIdentityProof proof(std::uint64_t issued=1101){
         IndependentInvitationFields f{};f.group=9;f.epoch=1;f.signer=pins.initiator;
         f.peer_a.fill(11);f.peer_b.fill(12);f.nonce.fill(13);f.boot_a=port.value.context.boot;f.boot_b=f.boot_a;
@@ -87,13 +90,45 @@ int main(){
         if(variant==5)f.port.callback=[&]{f.owner->cancel();};
         assert(!f.begin());++groups;
     }
-    // Held-at-entry, short tap, own page and overlong/reset holds never confirm.
-    for(unsigned variant=0;variant<4;++variant){
-        Fixture f;assert(f.begin());if(variant!=2)assert(f.owner->show_peer());
-        f.port.value.button_down=variant==0;if(variant!=0)assert(f.owner->poll());
-        f.port.value.button_down=true;f.port.value.now_ms=101;assert(f.owner->poll());
-        f.port.value.now_ms=variant==1?500:variant==3?4000:1101;f.port.value.button_down=false;assert(f.owner->poll());
+    // D-271: no approval never confirms; an approval of the LOCAL page does
+    // not carry to the PEER page; the own page alone never confirms.
+    for(unsigned variant=0;variant<3;++variant){
+        Fixture f;assert(f.begin());
+        if(variant==1||variant==2){f.port.value.approved=true;assert(f.owner->poll());
+            EnrollmentGestureObservation local{};assert(f.owner->poll_confirmation(true,local)&&local.confirmed);
+            assert(local.gesture==EnrollmentReviewGesture::accepted && f.owner->local_confirmed());}
+        if(variant!=2)assert(f.owner->show_peer());
+        for(std::uint64_t at=101;at<=1101;at+=100){f.port.value.now_ms=at;assert(f.owner->poll());}
+        if(variant!=2){EnrollmentGestureObservation peer{};assert(f.owner->poll_confirmation(false,peer));
+            assert(!peer.confirmed && peer.gesture==EnrollmentReviewGesture::ready);}
         std::optional<VerifiedIdentityBinding> out;assert(!f.owner->bind(f.proof(),out) && !out);++groups;
+    }
+    // An approval reported for a stale page, another context or after the
+    // deadline never confirms: the review stops instead.
+    for(unsigned variant=0;variant<3;++variant){
+        Fixture f;assert(f.begin());assert(f.owner->show_peer());assert(f.owner->poll());
+        f.port.value.now_ms=1101;f.port.value.approved=true;
+        if(variant==0){--f.port.value.display_revision;assert(!f.owner->poll());
+            assert(f.owner->review_refusal()==EnrollmentReviewRefusal::display_changed);}
+        if(variant==1){++f.port.value.context.request;assert(!f.owner->poll());
+            assert(f.owner->review_refusal()==EnrollmentReviewRefusal::context_changed);}
+        if(variant==2){f.port.value.now_ms=120100;assert(!f.owner->poll());
+            assert(f.owner->review_refusal()==EnrollmentReviewRefusal::expired);}
+        f.port.value.now_ms=1101;
+        std::optional<VerifiedIdentityBinding> out;assert(!f.owner->bind(f.proof(),out) && !out);++groups;
+    }
+    // A confirmed PEER page stays confirmed once the approval is withdrawn,
+    // but a new PEER page needs a new approval.
+    {
+        Fixture f;f.ready();f.port.value.approved=false;assert(f.owner->poll());
+        EnrollmentGestureObservation peer{};assert(f.owner->poll_confirmation(false,peer)&&peer.confirmed);
+        assert(f.owner->show_local());assert(f.owner->show_peer());assert(f.owner->poll());
+        std::optional<VerifiedIdentityBinding> out;assert(!f.owner->bind(f.proof(),out) && !out);++groups;
+    }
+    // The frame names the full key the page is about.
+    {
+        Fixture f;assert(f.begin());assert(!f.port.frame.peer_page && f.port.frame.subject==f.pins.initiator);
+        assert(f.owner->show_peer());assert(f.port.frame.peer_page && f.port.frame.subject==f.pins.responder);++groups;
     }
     // A selected request may already have consumed most of its preparation
     // time. Its deadline survives the review receipt, rather than restarting.
@@ -101,8 +136,8 @@ int main(){
         Fixture f; f.port.value.now_ms=118000;
         assert(f.owner->begin_until(f.pins.responder,120000));
         assert(f.owner->show_peer());assert(f.owner->poll());
-        f.port.value.now_ms=118001;f.port.value.button_down=true;assert(f.owner->poll());
-        f.port.value.now_ms=119001;f.port.value.button_down=false;assert(f.owner->poll());
+        f.port.value.now_ms=118001;assert(f.owner->poll());
+        f.port.value.now_ms=119001;f.port.value.approved=true;assert(f.owner->poll());
         std::optional<ReviewedEnrollmentIdentity> out;assert(f.owner->take_review(out));
         assert(out && out->deadline()==120000);++groups;
     }

@@ -17,6 +17,7 @@
 
 #include "opentrail/companion_configuration_dispatcher.hpp"
 #include "opentrail/direct_conversation_radio.hpp"
+#include "opentrail/phone_approval_authority.hpp"
 
 namespace opentrail::target::heltec_v4_bench {
 
@@ -31,6 +32,11 @@ void attach_direct_runtime(BoardPairingRuntime& pairing, BoardMessagingRuntime& 
 // Constructed with the real GATT authority source. Construction performs no I/O.
 companion::ConfigurationDirectBackend& companion_direct_backend(
     companion::DeviceNameAuthoritySource& authority);
+
+// D-271: the board's approval slots, shared by the review owners that open
+// them and the protected app's OTDC approval commands that answer them. App
+// task. Opens nothing before attach (no secure random source yet).
+companion::PhoneApprovalAuthority& phone_approvals();
 
 // The chats' radio side, for the app task's radio loop. Valid after attach.
 companion::DirectConversationRadio& direct_radio();

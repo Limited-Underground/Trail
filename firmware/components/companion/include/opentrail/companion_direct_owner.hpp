@@ -5,6 +5,7 @@
 #include "opentrail/companion_configuration_dispatcher.hpp"
 #include "opentrail/direct_conversation_owner.hpp"
 #include "opentrail/direct_traffic_port.hpp"
+#include "opentrail/phone_approval_authority.hpp"
 
 namespace opentrail::companion {
 
@@ -20,12 +21,15 @@ public:
 // asks the DirectConversationOwner, which alone decides consent and storage.
 // A binding the app names must be exactly the one the authenticated attempt
 // reviewed. Text goes through the board radio route (DirectTrafficPort); with
-// none, send and the polls answer unavailable.
+// none, send and the polls answer unavailable. D-271: the approval operations
+// read and answer the board's approval slots for this phone owner; with no
+// PhoneApprovalAuthority they answer unavailable.
 class ConfigurationDirectOwner final : public ConfigurationDirectBackend {
 public:
     ConfigurationDirectOwner(DeviceNameAuthoritySource& authority, DirectConversationOwner& owner,
-                             DirectLinkPort& link, DirectTrafficPort* traffic = nullptr)
-        : authority_(authority), owner_(owner), link_(link), traffic_(traffic) {}
+                             DirectLinkPort& link, DirectTrafficPort* traffic = nullptr,
+                             PhoneApprovalAuthority* approvals = nullptr)
+        : authority_(authority), owner_(owner), link_(link), traffic_(traffic), approvals_(approvals) {}
     ConfigurationDirectOwner(const ConfigurationDirectOwner&) = delete;
     ConfigurationDirectOwner& operator=(const ConfigurationDirectOwner&) = delete;
 
@@ -36,11 +40,13 @@ public:
 private:
     [[nodiscard]] DirectConfigurationResult run(const DeviceNameAuthority&, const DirectConfigurationCommand&);
     DirectResult reviewed_exactly(const DeviceNameAuthority&, const DirectConfigurationBinding&);
+    [[nodiscard]] DirectConfigurationResult approval(const DeviceNameAuthority&, const DirectConfigurationCommand&);
 
     DeviceNameAuthoritySource& authority_;
     DirectConversationOwner& owner_;
     DirectLinkPort& link_;
     DirectTrafficPort* traffic_;
+    PhoneApprovalAuthority* approvals_;
     std::uint64_t delivery_{0};
     std::uint32_t exchange_{0};
 };

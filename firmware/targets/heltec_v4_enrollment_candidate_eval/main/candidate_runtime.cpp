@@ -145,7 +145,7 @@ bool CandidateRuntime::begin(unsigned mode,unsigned role,std::uint64_t group) {
     context_.session_nonce=static_cast<std::uint32_t>(authority_detail::get(nonce.data(),4));sodium_memzero(nonce.data(),nonce.size());
     if(!context_.session_nonce || next_request_>std::numeric_limits<std::uint32_t>::max() ||
        request_.admit(current(),1,next_request_,static_cast<std::uint32_t>(next_request_))!=companion::SelectedEnrollmentRequestResult::admitted)return false;
-    device_.emplace(input_);
+    device_.emplace(approving_);  // D-271: pages are approved by the USB operator (APPROVE)
     if(!reset_.emplace_session(session_,request_,*this,*device_,random_,context_.runtime))return false;
     const auto selected=static_cast<InvitationRole>(role);
     return mode==0?session_->start(selected,group):mode==1?session_->start_rekey(selected,group):session_->start_recovery(selected,group);
@@ -190,6 +190,7 @@ bool CandidateRuntime::execute(std::string_view line,Output& out,std::size_t& si
         if(name=="INVITE"){IndependentInvitation v{};return session_->issue_invitation(v)&&usb::format(v,out,size,"INVITATION");}
         if(name=="NEXTFRAME"){HandshakeFrame v{};return session_->next_handshake(v)&&usb::format(v,out,size,"FRAME");}
         if(name=="NEXTCONTROL"){EvaluationRecord v{};return session_->next_control(v)&&usb::format(v,out,size,"CONTROL");}
+        if(name=="APPROVE")return approver_.approve()&&text(out,size,"OTCAND1 APPROVED 1\n");
         const bool ok=name=="SHOWPEER"?session_->show_peer():name=="SHOWLOCAL"?session_->show_local():name=="POLL"?session_->poll_review():name=="CONFIRM"?session_->poll_confirmation():name=="COMMIT"?session_->commit():name=="READY"?session_->ready():false;
         if(ok){const int n=std::snprintf(out.data(),out.size(),"OTCAND1 OK %.*s\n",static_cast<int>(name.size()),name.data());if(n>0 && static_cast<std::size_t>(n)<out.size()){size=static_cast<std::size_t>(n);return true;}}return false;
     }

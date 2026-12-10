@@ -40,6 +40,9 @@ DirectConfigurationResult ConfigurationDirectOwner::execute(
     DirectConfigurationResult result{command.operation, Status::refused};
     auto authority = authority_.current();
     if (!current(authority, context, admitted_ms)) return result;
+    // D-271: approval slots belong to the board, not to the chat catalog.
+    if (command.operation == Op::approval || command.operation == Op::approve ||
+        command.operation == Op::reject) return approval(authority, command);
     if (!owner_.load()) {
         result.status = Status::unavailable;
         return result;
@@ -56,6 +59,44 @@ DirectResult ConfigurationDirectOwner::reviewed_exactly(const DeviceNameAuthorit
     const auto checked = owner_.review(authority, reviewed);
     if (checked != DirectResult::ok) return checked;
     return reviewed == to_owner(named) ? DirectResult::ok : DirectResult::stale;
+}
+
+DirectConfigurationResult ConfigurationDirectOwner::approval(const DeviceNameAuthority& authority,
+                                                             const DirectConfigurationCommand& command) {
+    DirectConfigurationResult result{command.operation, Status::unavailable};
+    if (approvals_ == nullptr) return result;
+    const ApprovalOwner who{authority.context.owner, authority.context.owner_generation};
+    if (!who.valid()) return result;
+    const auto now = authority.now_ms;
+    if (command.operation == Op::approval) {
+        const auto view = approvals_->pending(who, now);
+        if (!view) {
+            result.status = Status::busy;
+            return result;
+        }
+        result.status = Status::ok;
+        result.approval = {view->attempt, static_cast<std::uint8_t>(view->kind), view->remaining_ms,
+                           view->local, view->peer, view->value};
+        return result;
+    }
+    ApprovalAnswer answer{ApprovalAnswer::stale};
+    if (command.operation == Op::approve) {
+        if (!valid_approval_kind(command.approval.kind)) {
+            result.status = Status::refused;
+            return result;
+        }
+        answer = approvals_->approve(who, {command.approval.attempt,
+            static_cast<ApprovalKind>(command.approval.kind), command.approval.peer, command.approval.value}, now);
+    } else {
+        answer = approvals_->reject(who, command.approval.attempt, now);
+    }
+    switch (answer) {
+    case ApprovalAnswer::approved: case ApprovalAnswer::rejected: result.status = Status::ok; break;
+    case ApprovalAnswer::stale: result.status = Status::stale; break;
+    case ApprovalAnswer::refused: result.status = Status::refused; break;
+    case ApprovalAnswer::expired: result.status = Status::expired; break;
+    }
+    return result;
 }
 
 DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthority& authority,
@@ -189,6 +230,8 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
         result.status = status(traffic_->collected(command.text.slot, command.text.generation,
                                                    command.text.message_id));
         return result;
+    case Op::approval: case Op::approve: case Op::reject:
+        return result;  // answered in execute()
     }
     return result;
 }

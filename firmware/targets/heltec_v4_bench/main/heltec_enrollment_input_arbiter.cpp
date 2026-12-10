@@ -29,8 +29,14 @@ bool HeltecEnrollmentInputArbiter::idle_for_review() const {
 bool HeltecEnrollmentInputArbiter::token_current(std::uint64_t token) const {
     return initialized_ && sample_valid_ && token && token==generation_ && token!=consumed_generation_;
 }
+void HeltecEnrollmentInputArbiter::unbind_approver() {
+    auto* approver=approver_;
+    approver_=nullptr;
+    if (approver) approver->ended();
+}
 void HeltecEnrollmentInputArbiter::retire_review() {
     const auto old=lease_;
+    unbind_approver();
     lease_=revision_=0; context_bound_=false; context_={};
     if (old) (void)display_.release_enrollment_review(old);
 }
@@ -47,6 +53,7 @@ void HeltecEnrollmentInputArbiter::handle_event(Event event) {
     if (event==Event::none) return;
     if (event==Event::prompt_requested || event==Event::commit_requested) {
         if (lease_) {preempted_lease_=lease_;preemption_verified_=false;}
+        unbind_approver();
         lease_=revision_=0; context_bound_=false; context_={};
         // Invalidate the real display lease before exposing any cached sample.
         // This is idempotent when the application consumes the same event.
@@ -123,12 +130,17 @@ bool HeltecEnrollmentInputArbiter::rearm_after_noncommit(std::uint64_t token) {
     }
     return finish(ok);
 }
-bool HeltecEnrollmentInputArbiter::bind_admitted_context(const se::FingerprintReviewContext& context) {
+bool HeltecEnrollmentInputArbiter::bind_admitted_context(const se::FingerprintReviewContext& context,
+                                                         se::EnrollmentReviewApprover* approver) {
     if (!enter()) return false;
     bool nonzero=false;for(auto byte:context.boot) nonzero=nonzero || byte!=0;
     const bool ok=idle_for_review() && !lease_ && !context_bound_ &&
         nonzero && context.generation && context.request && !(context==last_context_);
-    if (ok) { context_=last_context_=context;context_bound_=true;preempted_lease_=0; }
+    if (ok) {
+        context_=last_context_=context;context_bound_=true;preempted_lease_=0;
+        approver_=approver;
+        if (approver_) approver_->ended();  // nothing from an earlier review carries over
+    }
     return finish(ok);
 }
 bool HeltecEnrollmentInputArbiter::release_admitted_context(const se::FingerprintReviewContext& context) {
@@ -137,15 +149,24 @@ bool HeltecEnrollmentInputArbiter::release_admitted_context(const se::Fingerprin
     const bool ok=sample_valid_ && context.generation && context.request &&
         context==last_context_ && !lease_ && !revision_ && !shown.lease && !shown.revision &&
         (!context_bound_ || context==context_);
-    if (ok) {context_bound_=false;context_={};}
+    if (ok) {context_bound_=false;context_={};unbind_approver();}
     return finish(ok);
 }
 bool HeltecEnrollmentInputArbiter::observe(se::EnrollmentDeviceObservation& output) {
     if (!enter()) return false;
     const auto shown=display_.enrollment_review_status();
-    const bool ok=initialized_ && sample_valid_ &&
+    bool ok=initialized_ && sample_valid_ &&
         shown.lease==lease_ && shown.revision==revision_;
-    if (ok) output={context_,now_ms_,lease_,revision_,button_down_,reset_pending()};
+    // D-271: the approver bound with this context answers for the exact page
+    // on screen; a reset prompt or a page not yet visible is never approved.
+    // The button is not asked.
+    const bool approved=ok && context_bound_ && lease_ && revision_ && !reset_pending() && approver_ &&
+        approver_->approved(revision_,now_ms_);
+    // A page that can no longer be approved ends the review now (the observation fails).
+    const bool refused=ok && !approved && context_bound_ && lease_ && revision_ && approver_ &&
+        approver_->refused(revision_,now_ms_);
+    ok=ok && !refused;
+    if (ok) output={context_,now_ms_,lease_,revision_,button_down_,reset_pending(),approved};
     return finish(ok);
 }
 bool HeltecEnrollmentInputArbiter::acquire(std::uint64_t& lease) {
@@ -169,6 +190,8 @@ bool HeltecEnrollmentInputArbiter::render(std::uint64_t lease,
         const auto shown=display_.enrollment_review_status();
         ok=ok && shown.lease==lease && shown.revision==frame.revision;
         if (ok) revision_=frame.revision;
+        // D-271: the approver learns the page only once it is visible.
+        ok=ok && approver_ && approver_->shown(frame);
     }
     if (!ok && lease_==lease) {retire_review();fresh_release_sample_=true;}
     return finish(ok);
@@ -182,6 +205,7 @@ bool HeltecEnrollmentInputArbiter::release(std::uint64_t lease) {
         // cancelling reset. No generic stale lease receives this acknowledgement.
         preempted_lease_=0;ok=true;
     } else if (sample_valid_ && lease && lease==lease_) {
+        unbind_approver();
         lease_=revision_=0;context_bound_=false;context_={};
         ok=display_.release_enrollment_review(lease);
         (void)gesture_.cancel(button_down_,now_ms_);

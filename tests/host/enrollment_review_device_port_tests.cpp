@@ -15,6 +15,9 @@ struct Device final : EnrollmentReviewDeviceIo {
     bool acquire(std::uint64_t& lease) override {if(!acquire_ok)return false;lease=19;value.lease=lease;return true;}
     bool render(std::uint64_t lease,const FingerprintReviewFrame& frame,const EnrollmentReviewLayout&) override {
         assert(lease==value.lease);++renders;shown=frame;on_render();
+        // D-271: the approver learns a page only once it is visible, so a
+        // new page starts unapproved.
+        value.approved=false;
         if(update_revision)value.display_revision=frame.revision;
         return render_ok;
     }
@@ -27,37 +30,40 @@ struct Fixture {
     std::optional<EnrollmentFingerprintReview> owner;
     Fixture(){local.fill(1);peer.fill(2);owner.emplace(port,local,InvitationRole::initiator,9);}
     bool start(){return port.acquire() && owner->begin(peer) && owner->show_peer();}
-    bool poll(std::uint64_t at,bool down){device.value.now_ms=at;device.value.button_down=down;return owner->poll();}
-    void gesture(){assert(poll(120,false));assert(poll(121,true));assert(poll(141,true));assert(poll(1141,false));assert(poll(1161,false));}
+    bool poll(std::uint64_t at,bool approved){device.value.now_ms=at;device.value.approved=approved;return owner->poll();}
+    bool press(std::uint64_t at,bool down){device.value.now_ms=at;device.value.button_down=down;return owner->poll();}
+    void approve(){assert(poll(120,false));assert(poll(121,true));}
     bool receipt(){std::optional<ReviewedEnrollmentIdentity> out;return owner->take_review(out) && out.has_value();}
 };
 int main(){
     unsigned groups=0;
     {
-        Fixture f;assert(f.start());f.gesture();assert(f.receipt());
-        assert(f.device.renders==2 && f.device.shown.peer_page);
+        Fixture f;assert(f.start());f.approve();assert(f.receipt());
+        assert(f.device.renders==2 && f.device.shown.peer_page && f.device.shown.subject==f.peer);
         for(const auto& row:f.device.shown.digits)assert(row[16]==0);
         assert(f.device.shown.digits[0][0]=='0' && f.device.shown.digits[0][1]=='2');
         ++groups;
     }
-    // Held before acquisition/page entry cannot produce physical confirmation.
+    // D-271: no approval never confirms, and the physical button is not asked:
+    // a held, tapped or bouncing button neither confirms nor blocks approval.
     {
         Fixture f;f.device.value.button_down=true;assert(f.start());
-        assert(f.poll(120,true));assert(f.poll(1120,true));assert(f.poll(1140,false));assert(f.poll(1160,false));
+        assert(f.press(120,true));assert(f.press(1120,true));assert(f.press(1140,false));assert(f.press(2160,false));
+        assert(f.press(2180,true));assert(f.press(2190,false));assert(f.press(2200,true));assert(f.press(3200,false));
         assert(!f.receipt());++groups;
     }
-    // A release followed by a completely new gesture works after held entry.
     {
         Fixture f;f.device.value.button_down=true;assert(f.start());
-        assert(f.poll(120,true));assert(f.poll(140,false));assert(f.poll(160,false));
-        assert(f.poll(180,true));assert(f.poll(200,true));assert(f.poll(1200,false));assert(f.poll(1220,false));
+        assert(f.press(120,true));f.device.value.approved=true;assert(f.press(140,true));
         assert(f.receipt());++groups;
     }
-    // Raw GPIO bounce never becomes a stable press.
+    // A page that is not visible yet (revision 0) is never reported approved,
+    // whatever the device says; the visible page is reported as the device says.
     {
-        Fixture f;assert(f.start());assert(f.poll(120,false));assert(f.poll(121,true));
-        assert(f.poll(130,false));assert(f.poll(140,true));assert(f.poll(150,false));
-        assert(f.poll(1170,false));assert(!f.receipt());++groups;
+        Fixture f;f.device.value.approved=true;assert(f.port.acquire());
+        assert(!f.port.sample().approved);
+        assert(f.owner->begin(f.peer));f.device.value.approved=true;assert(f.port.sample().approved);
+        f.device.value.approved=false;assert(!f.port.sample().approved);++groups;
     }
     // Device observations, not cached data, govern every actual-owner poll.
     for(unsigned variant=0;variant<8;++variant){
@@ -96,7 +102,8 @@ int main(){
         f.device.on_observe=[&]{if(!entered){entered=true;assert(f.port.sample().context.generation==0);}};
         assert(!f.owner->poll());assert(!f.receipt());assert(f.device.releases==1);++groups;
     }
-    // Cancellation relinquishes pixels; reset needs a new stable released input.
+    // Cancellation relinquishes pixels; reset needs a new stable released input
+    // (the physical button, which stays only for the factory-reset handoff).
     {
         Fixture f;assert(f.start());f.device.value.button_down=true;f.port.cancel();
         assert(f.device.value.lease==0 && f.device.releases==1);
@@ -106,11 +113,19 @@ int main(){
         f.device.value.now_ms=140;assert(f.port.reset_handoff_ready());
         f.device.value.button_down=true;assert(!f.port.reset_handoff_ready());++groups;
     }
-    // Switching pages while pressed cannot reuse the old physical gesture.
+    // Switching pages drops an approval: the new PEER page needs its own.
     {
-        Fixture f;assert(f.start());assert(f.poll(120,false));assert(f.poll(121,true));assert(f.poll(141,true));
+        Fixture f;assert(f.start());f.approve();
         assert(f.owner->show_local());assert(f.owner->show_peer());
+        assert(f.device.value.display_revision==4 && !f.device.value.approved);
         assert(f.poll(1141,false));assert(f.poll(1161,false));assert(!f.receipt());++groups;
+    }
+    // An approval reported with a stale page revision is a display change:
+    // the port fails closed and releases the display once.
+    {
+        Fixture f;assert(f.start());f.device.value.approved=true;--f.device.value.display_revision;
+        assert(!f.owner->poll());assert(!f.receipt());assert(!f.port.sample().approved);
+        assert(f.device.releases==1);++groups;
     }
     {
         Device device;

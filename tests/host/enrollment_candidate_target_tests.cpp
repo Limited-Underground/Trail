@@ -249,9 +249,11 @@ struct Node {
     std::string value(const std::string& action,const std::string& label){auto answer=command(action);const auto prefix="OTCAND1 "+label+" ";CHECK(answer.rfind(prefix,0)==0 && answer.back()=='\n');return answer.substr(prefix.size(),answer.size()-prefix.size()-1);}
     void refuse(const std::string& action){std::string answer;CHECK(!command("OTCAND1 "+action,answer));CHECK(answer=="OTCAND1 REFUSED\n");CHECK(display->enrollment_review_status().lease==0);}
     void service(std::uint64_t ms,bool down){Scope scope(disk,oled_sdk_state);oled_sdk::state.now_us+=static_cast<std::int64_t>(ms*1000);oled_sdk::state.button_level=down?0:1;CHECK(runtime->service());}
+    // D-271: the operator looks at the page, then approves it with APPROVE;
+    // the next sample confirms. No button press.
     void gesture(bool confirmation=false){const auto poll=confirmation?"CONFIRM":"POLL";
-        service(20,false);command(poll);service(1,true);command(poll);service(20,true);command(poll);
-        service(1000,false);command(poll);service(20,false);command(poll);
+        service(20,false);command(poll);service(1000,false);command(poll);
+        CHECK(command("APPROVE")=="OTCAND1 APPROVED 1\n");service(20,false);command(poll);
     }
     void confirm_reset(){service(1,false);service(40,false);service(1,true);service(40,true);service(1,false);service(40,false);}
     void arm_reset(){service(1,false);service(40,false);CHECK(input->status().phase==opentrail::companion::CompanionFactoryResetGesturePhase::idle);service(1,true);service(40,true);CHECK(input->status().phase==opentrail::companion::CompanionFactoryResetGesturePhase::hold_in_progress);}
@@ -315,38 +317,49 @@ constexpr const char* peer_token="22222222222222222222222222222222";
 constexpr const char* code_token="33333333333333333333333333333333";
 std::vector<std::string> review_poll(Node& n,const char* token){return state_fields(n.command(std::string("REVIEWPOLL ")+token));}
 void typed_refuse(Node& n,const std::string& action,const char* reason){std::string answer;CHECK(!n.command("OTCAND1 "+action,answer));if(answer!=std::string("OTCAND1 REVIEWREFUSED 1 ")+reason+"\n")std::fprintf(stderr,"typed failure expected=%s got=%s",reason,answer.c_str());CHECK(answer==std::string("OTCAND1 REVIEWREFUSED 1 ")+reason+"\n");CHECK(n.display->enrollment_review_status().lease==0);}
-void typed_gesture(Node& n,const char* token,unsigned hold=2000){
-    n.service(1,false);review_poll(n,token);n.service(40,false);CHECK(review_poll(n,token)[9]=="READY");
-    n.service(1,true);review_poll(n,token);n.service(40,true);CHECK(review_poll(n,token)[9]=="PRESSING");
-    n.service(hold,false);review_poll(n,token);n.service(40,false);
-    CHECK(review_poll(n,token)[8]=="CONFIRMED");
+// D-271: READY (waiting) until the operator's APPROVE of the page on screen;
+// the next poll reports CONFIRMED.
+void typed_gesture(Node& n,const char* token){
+    n.service(1,false);auto before=review_poll(n,token);CHECK(before[8]=="WAITING" && before[9]=="READY");
+    CHECK(n.command("APPROVE")=="OTCAND1 APPROVED 1\n");n.service(40,false);
+    auto after=review_poll(n,token);CHECK(after[8]=="CONFIRMED" && after[9]=="ACCEPTED");
 }
 unsigned versioned_review_groups(){unsigned groups=0;
-    // Real target framing + board arbiter debounce: entry's synthetic pressed
-    // sample is WAIT_RELEASE, never authorization. The accepted receipt is
-    // stable and exact, not resampled into a new confirmation.
+    // Real target framing: the page waits (READY) until APPROVE; the button
+    // (a press, a hold, a tap) confirms nothing. The accepted receipt is stable
+    // and exact, not resampled into a new confirmation.
     {Pair p;p.begin();auto initial=state_fields(p.a.command(std::string("REVIEWSTART LOCAL ")+local_token));
-     CHECK(initial[3]==local_token && initial[4]=="1" && initial[5]=="LOCAL" && initial[8]=="WAITING" && initial[9]=="WAIT_RELEASE");
+     CHECK(initial[3]==local_token && initial[4]=="1" && initial[5]=="LOCAL" && initial[8]=="WAITING" && initial[9]=="READY");
      p.a.service(1,false);review_poll(p.a,local_token);p.a.service(40,false);CHECK(review_poll(p.a,local_token)[9]=="READY");
-     p.a.service(1,true);review_poll(p.a,local_token);p.a.service(40,true);CHECK(review_poll(p.a,local_token)[9]=="PRESSING");
-     p.a.service(100,false);review_poll(p.a,local_token);p.a.service(1,false);review_poll(p.a,local_token);p.a.service(40,false);CHECK(review_poll(p.a,local_token)[9]=="READY");
+     p.a.service(1,true);review_poll(p.a,local_token);p.a.service(40,true);CHECK(review_poll(p.a,local_token)[9]=="READY");
+     p.a.service(1000,false);review_poll(p.a,local_token);p.a.service(1,false);review_poll(p.a,local_token);p.a.service(40,false);
+     auto waiting=review_poll(p.a,local_token);CHECK(waiting[8]=="WAITING" && waiting[9]=="READY");
      typed_gesture(p.a,local_token);auto accepted=review_poll(p.a,local_token);
      p.a.service(40,true);CHECK(review_poll(p.a,local_token)==accepted);
      // Local confirmation cannot authorize FINISH; that is a peer receipt.
      p.a.refuse("FINISH");p.a.preserved();++groups;}
-    // Held at entry remains waiting until release then a fresh complete hold.
+    // Polls without APPROVE stay WAITING, even with the button held.
     {Pair p;p.begin();p.a.service(40,true);auto initial=state_fields(p.a.command(std::string("REVIEWSTART LOCAL ")+local_token));
-     CHECK(initial[8]=="WAITING");p.a.service(2100,true);CHECK(review_poll(p.a,local_token)[9]=="WAIT_RELEASE");
-     typed_gesture(p.a,local_token);++groups;}
+     CHECK(initial[8]=="WAITING");p.a.service(2100,true);auto held=review_poll(p.a,local_token);CHECK(held[8]=="WAITING" && held[9]=="READY");
+     p.a.service(1,false);p.a.service(40,false);typed_gesture(p.a,local_token);++groups;}
+    // APPROVE with no page on screen refuses (and closes the session). PEER
+    // already draws the LOCAL page, so this is right after BEGIN.
+    {Node n(1,23);n.command("BEGIN 0 1 17");n.refuse("APPROVE");n.preserved();++groups;}
+    // An APPROVE given on the LOCAL page does not carry to the PEER page.
+    {Pair p;p.begin();p.a.command(std::string("REVIEWSTART LOCAL ")+local_token);typed_gesture(p.a,local_token);
+     auto peer=state_fields(p.a.command(std::string("REVIEWSTART PEER ")+peer_token));CHECK(peer[5]=="PEER" && peer[8]=="WAITING");
+     p.a.service(1000,false);auto still=review_poll(p.a,peer_token);CHECK(still[8]=="WAITING" && still[9]=="READY");
+     typed_gesture(p.a,peer_token);p.a.preserved();++groups;}
     for(unsigned fault=0;fault<5;++fault){Pair p;p.begin();p.a.command(std::string("REVIEWSTART LOCAL ")+local_token);
      if(fault==0)typed_refuse(p.a,std::string("REVIEWPOLL ")+peer_token,"TOKEN_MISMATCH");
      if(fault==1)typed_refuse(p.a,std::string("REVIEWSTART LOCAL ")+peer_token,"INACTIVE");
      if(fault==2){p.a.oled_sdk_state.now_us+=120000000;typed_refuse(p.a,std::string("REVIEWPOLL ")+local_token,"DEVICE_FAILURE");}
-     if(fault==3){p.a.service(1,false);review_poll(p.a,local_token);p.a.service(40,false);review_poll(p.a,local_token);p.a.service(1,true);review_poll(p.a,local_token);p.a.service(40,true);review_poll(p.a,local_token);p.a.service(4000,true);typed_refuse(p.a,std::string("REVIEWPOLL ")+local_token,"GESTURE_INVALID");}
+     // D-271: a long button hold is no longer a refusal; the page keeps waiting.
+     if(fault==3){p.a.service(1,false);review_poll(p.a,local_token);p.a.service(40,false);review_poll(p.a,local_token);p.a.service(1,true);review_poll(p.a,local_token);p.a.service(40,true);review_poll(p.a,local_token);p.a.service(4000,true);CHECK(review_poll(p.a,local_token)[8]=="WAITING");}
      if(fault==4)typed_refuse(p.a,"REVIEWSTART LOCAL 00000000000000000000000000000000","BAD_REQUEST");
      p.a.preserved();++groups;}
-    // Full six-gesture path; accept A CODE, leave B waiting, query A without
-    // consuming receipt or GPIO gesture again, then complete B and controls.
+    // Full six-approval path; accept A CODE, leave B waiting, query A without
+    // consuming receipt or approval again, then complete B and controls.
     {Pair p;p.begin();for(auto* n:{&p.a,&p.b}){
        n->command(std::string("REVIEWSTART LOCAL ")+local_token);typed_gesture(*n,local_token);
        auto peer=state_fields(n->command(std::string("REVIEWSTART PEER ")+peer_token));CHECK(peer[5]=="PEER");
@@ -416,6 +429,13 @@ unsigned runtime_groups(){unsigned groups=0;
      CHECK(!node.runtime->command("OTCAND1 EXPORT",out,size));oled_sdk::state.on_clock=[]{};
      CHECK(staged && std::string(out.data(),size)=="OTCAND1 REFUSED\n" && node.display->enrollment_review_status().lease==0);++groups;}
     {Pair p;p.begin();p.a.oled_sdk_state.now_us+=119999000;p.a.refuse("SHOWPEER");p.a.preserved();++groups;}
+    // D-271 untyped flow: an APPROVE of the LOCAL page does not confirm the
+    // PEER page shown after it, and polls without APPROVE keep waiting.
+    {Pair p;p.begin();p.a.command("SHOWLOCAL");CHECK(p.a.command("APPROVE")=="OTCAND1 APPROVED 1\n");
+     p.a.command("SHOWPEER");p.a.service(20,false);p.a.command("POLL");p.a.service(1000,false);p.a.command("POLL");
+     p.a.refuse("FINISH");p.a.preserved();++groups;}
+    {Pair p;p.begin();p.a.command("SHOWPEER");for(unsigned i=0;i<5;++i){p.a.service(500,i%2==0);p.a.command("POLL");}
+     p.a.service(1,false);p.a.refuse("FINISH");p.a.preserved();++groups;}
     {Pair p;p.controls();p.a.command("COMMIT");const auto response=p.recover(false);const auto candidate=p.a.disk.candidate.at(Storage::kNamespace);const auto before=p.a.now_us();
      CHECK(response.size()==1240);p.a.chunk_delay_ms=30000;p.a.refuse("RECOVERFINISH "+response);
      CHECK(p.a.now_us()-before>=120000000 && p.a.disk.candidate.at(Storage::kNamespace)==candidate);p.a.preserved();++groups;}

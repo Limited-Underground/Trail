@@ -530,18 +530,21 @@ private:
     std::vector<std::uint8_t> staged_;
 };
 
-// The trusted display and button owner, with a scripted person: after each
-// new page appears they wait 300 ms, then hold the button for `hold_ms`.
+// The trusted display owner with its page approver (D-271: no button press).
+// The approver answers for the page on screen `approve_after_ms` after it
+// appears (the QR route's approver is automatic; a phone takes a moment).
 class FakeReviewPort final : public se::EnrollmentSessionDevicePort {
 public:
     explicit FakeReviewPort(const std::uint64_t& clock) : clock_(clock) {}
-    std::uint64_t hold_ms{1500};
-    bool person{true};
-    bool held_at_entry{false};
+    std::uint64_t approve_after_ms{300};
+    bool person{true};  // false: nothing is ever approved
+    // An approval reported for the page before the one on screen (a stale
+    // revision), or for another review context.
+    bool stale_revision{false}, other_context{false};
     // I-201: like the board's input owner, a new review binds only after the
     // button has been up and settled for 40 ms since the last review let go.
     bool settle{false};
-    bool refuse_code{false};  // holds the COMPARE CODE page for 4 s (refuses it)
+    bool refuse_code{false};  // the COMPARE CODE page is taken away (preempted): refused
     std::uint64_t button_held_until{0};  // a press held across the page change
     std::vector<se::FingerprintReviewFrame> frames;
     unsigned binds{}, releases{}, not_ready{};
@@ -565,7 +568,14 @@ public:
         return true;
     }
     se::FingerprintReviewSample sample() override {
-        return {bound, clock_, revision_, down()};
+        auto context = bound;
+        if (other_context && approved()) ++context.request;
+        const bool code = !frames.empty() &&
+            frames.back().purpose == se::EnrollmentDisplayPurpose::transcript_confirmation;
+        if (refuse_code && code && bound.generation && clock_ >= shown_at_ + 300)
+            return {bound, clock_, revision_ + 1, false};  // the page is no longer the one on screen
+        if (stale_revision && approved()) return {context, clock_, revision_ - 1, true};
+        return {context, clock_, revision_, approved()};
     }
     bool show(const se::FingerprintReviewFrame& frame) override {
         se::EnrollmentReviewLayout layout{};
@@ -581,14 +591,10 @@ public:
         return std::string(layout.text[r].data());
     }
 private:
-    bool down() const {
+    // The approver answers only for the visible page, once it was shown.
+    bool approved() const {
         if (!bound.generation || revision_ == 0) return false;
-        if (held_at_entry && clock_ < shown_at_ + 1500) return true;  // long enough to count if it did
-        if (clock_ < button_held_until) return true;
-        const bool code = !frames.empty() &&
-            frames.back().purpose == se::EnrollmentDisplayPurpose::transcript_confirmation;
-        const std::uint64_t hold = refuse_code && code ? 4000 : hold_ms;
-        return person && clock_ >= shown_at_ + 300 && clock_ < shown_at_ + 300 + hold;
+        return person && clock_ >= shown_at_ + approve_after_ms;
     }
     const std::uint64_t& clock_;
     std::uint64_t revision_{}, shown_at_{}, released_at_{};
@@ -794,11 +800,11 @@ void review_screens_and_gestures() {
         GroupQrJoinReview review{port, context, fingerprints};
         CHECK(review.begin() && review.state() == GroupQrJoinReview::State::showing);
         CHECK(port.frames.size() == 1 && !port.frames[0].peer_page);
-        CHECK(port.row(0, 0) == "MY ID         INVITER" && port.row(0, 7) == "SHOW PEER TO CONFIRM");
+        CHECK(port.row(0, 0) == "MY ID         INVITER" && port.row(0, 7) == "NOTHING TO PRESS");
         CHECK(std::string(port.frames[0].digits[0].data(), 16) == "0213243546576879");  // this board's key
         for (int i = 0; i < 40 && port.frames.size() < 2; ++i) { clock += 100; review.poll(); }
         CHECK(port.frames.size() == 2 && port.frames[1].peer_page);
-        CHECK(port.row(1, 0) == "PEER ID       INVITER" && port.row(1, 7) == "HOLD 1S THEN RELEASE");
+        CHECK(port.row(1, 0) == "PEER ID       INVITER" && port.row(1, 7) == "APPROVE ON PHONE");
         CHECK(std::string(port.frames[1].digits[0].data(), 16) == "031425364758697A");  // the other board's key
         CHECK(review.state() == GroupQrJoinReview::State::showing);
         for (int i = 0; i < 40 && review.state() == GroupQrJoinReview::State::showing; ++i) { clock += 100; review.poll(); }
@@ -823,29 +829,41 @@ void review_screens_and_gestures() {
         for (int i = 0; i < 40 && review.state() == GroupQrJoinReview::State::showing; ++i) { clock += 100; review.poll(); }
         CHECK(review.approves(transcript));
     }
-    // Too short a hold never approves; too long refuses.
-    for (const std::uint64_t hold : {500u, 4000u}) {
-        port.frames.clear();
-        port.hold_ms = hold;
-        GroupQrJoinReview review{port, {bytes<16>(4), 3 + hold, 2}, transcript};
-        CHECK(review.begin());
-        for (int i = 0; i < 80 && review.state() == GroupQrJoinReview::State::showing; ++i) { clock += 100; review.poll(); }
-        CHECK(!review.approves(transcript));
-        CHECK(review.state() == (hold > 3000 ? GroupQrJoinReview::State::refused : GroupQrJoinReview::State::showing));
-    }
-    port.hold_ms = 1500;
-    // A press held from before the page appeared does not count.
-    port.held_at_entry = true;
+    // D-271: no approval never approves; the page keeps waiting, whatever the
+    // button does (it is not asked).
     port.person = false;
     {
         GroupQrJoinReview review{port, {bytes<16>(4), 9, 2}, transcript};
         CHECK(review.begin());
+        port.button_held_until = clock + 1500;
         for (int i = 0; i < 30; ++i) { clock += 100; review.poll(); }
-        CHECK(review.state() == GroupQrJoinReview::State::showing);
+        CHECK(review.state() == GroupQrJoinReview::State::showing && !review.approves(transcript));
+        port.button_held_until = 0;
     }
-    port.held_at_entry = false;
     port.person = true;
-    // The join's deadline ends the review.
+    // An approval already there when the page is drawn counts only from the
+    // first poll after the page is visible, never at the draw itself.
+    port.approve_after_ms = 0;
+    {
+        GroupQrJoinReview review{port, {bytes<16>(4), 3, 2}, transcript};
+        CHECK(review.begin() && review.state() == GroupQrJoinReview::State::showing && !review.approves(transcript));
+        clock += 100;
+        review.poll();
+        CHECK(review.state() == GroupQrJoinReview::State::approved && review.approves(transcript));
+    }
+    port.approve_after_ms = 300;
+    // An approval reported for a stale page revision or another review
+    // context refuses the review instead of approving it.
+    for (const bool stale : {true, false}) {
+        (stale ? port.stale_revision : port.other_context) = true;
+        GroupQrJoinReview review{port, {bytes<16>(4), stale ? 4u : 5u, 2}, transcript};
+        CHECK(review.begin());
+        for (int i = 0; i < 10 && review.state() == GroupQrJoinReview::State::showing; ++i) { clock += 100; review.poll(); }
+        CHECK(review.state() == GroupQrJoinReview::State::refused && !review.approves(transcript));
+        port.stale_revision = port.other_context = false;
+    }
+    // The join's deadline ends the review, even with the approval arriving then.
+    port.approve_after_ms = 500;
     {
         auto late = transcript;
         late.deadline_ms = clock + 500;
@@ -854,6 +872,7 @@ void review_screens_and_gestures() {
         for (int i = 0; i < 30; ++i) { clock += 100; review.poll(); }
         CHECK(review.state() == GroupQrJoinReview::State::refused && !review.approves(late));
     }
+    port.approve_after_ms = 300;
     // Bad requests never bind the display.
     const auto binds = port.binds;
     auto bad = transcript;
@@ -957,7 +976,8 @@ void board_review_and_storage_failures() {
 // I-201 (bench 2026-12-02): the board's input owner wants a settled button
 // release after the PEER ID review lets go, so the COMPARE CODE review cannot
 // bind in the same poll. That is not a refusal: the desk asks again, and a
-// press held across the page change neither confirms nor cancels.
+// press held across the page change neither confirms nor cancels (D-271: the
+// button only delays the next review; the approver confirms).
 void code_page_waits_for_the_button_owner() {
     std::uint64_t clock = 1000;
     FakeReviewPort port{clock};
@@ -1034,8 +1054,9 @@ void attach_reviews(Boards& b, GroupQrJoinReviewDesk& adesk, GroupQrJoinReviewDe
 
 // I-201 end to end, with input owners that need a settled release between
 // reviews (as on the Heltec board): the join reaches COMPARE CODE and commits.
-// A person who refuses the code cancels the join on both boards (intended),
-// and a new join on the same boards, desks and display owners then commits.
+// A COMPARE CODE page taken away before it is approved (D-271: the review
+// is refused) cancels the join on both boards (intended), and a new join on
+// the same boards, desks and display owners then commits.
 void cancel_at_code_then_join_again() {
     {
         Boards b;

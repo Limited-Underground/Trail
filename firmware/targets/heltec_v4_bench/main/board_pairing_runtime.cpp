@@ -79,7 +79,7 @@ bool BoardPairingRuntime::start(const companion::SelectedEnrollmentRequest& phon
     // The session becomes the only owner of the board identity (ot_identity_v1).
     targets::heltec_v4_bench::hand_off_retained_enrollment_identity();
     identity_.emplace();
-    device_.emplace(input_);
+    device_.emplace(pair_input_);  // D-271: the phone approves the PEER ID page
     companion::DeviceNameAuthoritySource& authority_source = *this;  // private base
     session_.emplace(request_, authority_source, *device_, random_, *identity_,
                      storage_->external(PairingNvsStorage::Store::journal),
@@ -160,7 +160,7 @@ bool BoardPairingRuntime::start_direct(const companion::SelectedEnrollmentReques
     // The session becomes the only owner of the board identity, as for board pairing.
     targets::heltec_v4_bench::hand_off_retained_enrollment_identity();
     identity_.emplace();
-    device_.emplace(input_);
+    device_.emplace(direct_input_);  // D-271: each phone accepts the binding (direct_consent)
     companion::DeviceNameAuthoritySource& authority_source = *this;  // private base
     // The conversation's own scope holds every pairing record of this attempt.
     session_.emplace(request_, authority_source, *device_, random_, *identity_,
@@ -456,6 +456,7 @@ void BoardPairingRuntime::close() {
     if (phase_ == Phase::closed) return;
     end(Phase::closed);
     phase_ = Phase::closed;
+    approvals_.close_all();  // factory reset: no approval survives
     if (storage_) storage_->retire();
     storage_.reset();
 }

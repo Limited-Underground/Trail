@@ -62,9 +62,11 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
     explicit Parts(BoardGroupJoinRuntime& runtime) : owner(runtime) {}
 
     // GroupQrJoinReviewPorts: a fresh one-shot port on the board's single
-    // display and button owner for each review.
-    using Device = security_evaluation::EnrollmentSessionReviewDevicePort<HeltecEnrollmentInputArbiter>;
-    security_evaluation::EnrollmentSessionDevicePort* open() override { return &device.emplace(owner.input_); }
+    // display owner for each review. D-271: the QR route approves its own
+    // pages (showing and scanning the invitation is the consent; the session's
+    // peer is fixed by the signed invitation and the Start). No button.
+    using Device = security_evaluation::EnrollmentSessionReviewDevicePort<ApprovingReviewInput>;
+    security_evaluation::EnrollmentSessionDevicePort* open() override { return &device.emplace(input); }
     void close() override { device.reset(); }
 
     // GroupQrJoinBoardState
@@ -151,6 +153,8 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
     }
 
     BoardGroupJoinRuntime& owner;
+    security_evaluation::AutomaticReviewApprover approver{};
+    ApprovingReviewInput input{owner.input_, approver};
     HeltecGroupRosterCrypto crypto;
     GroupNvsStorage storage{GroupNvsStorage::Store::qr_receipts};
     std::optional<HeltecQrJoinSigner> signer;

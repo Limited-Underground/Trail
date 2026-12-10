@@ -2,19 +2,18 @@
 
 // F8 step 2d (D-170): the board-local review behind a QR group join's approve().
 // Both boards show the same screens first pairing uses, on the trusted review
-// port (one display and button owner):
+// port (one display owner):
 // - fingerprints: this board's ID ("MY ID"), then the other board's ID
-//   ("PEER ID"); hold the button 1 to 3 seconds on each page. The admin board
-//   is the INVITER, the joiner board the MEMBER;
-// - transcript: an 8-character code (0-9, A-F) from the join's transcript ("COMPARE CODE"),
-//   the same on both boards when nobody is in the middle; hold to confirm.
-// A press that starts before the page appears does not count. Holding longer
-// than 3 seconds refuses the review; so do a changed display or context, and
-// the join's own deadline. I-201: a display and button owner that is not ready
-// for a new review yet (it wants a fresh, settled button release after the
-// previous page's review, or the button is still held) is not a refusal: the
-// desk asks again on its next poll, until the join's own deadline ends it. Approval covers only the exact review kind, side,
-// peer and value that were shown.
+//   ("PEER ID"). The admin board is the INVITER, the joiner board the MEMBER;
+// - transcript: an 8-character code (0-9, A-F) from the join's transcript ("COMPARE CODE").
+// D-271: no button press. Each page is confirmed when the port's approver
+// approves that exact visible page; for the QR route the approver is
+// automatic (showing and scanning the invitation is the consent, and the
+// session's peer is fixed by the signed invitation and the Start). A changed
+// display or context, and the join's own deadline, refuse the review. I-201: a
+// display owner that is not ready for a new review yet is not a refusal: the
+// desk asks again on its next poll, until the join's own deadline ends it.
+// Approval covers only the exact review kind, side, peer and value shown.
 // Host model: the port is the trusted application owner; nothing here reads
 // GPIO, time or radio input directly.
 
@@ -30,11 +29,11 @@
 namespace opentrail::security_evaluation {
 
 class GroupQrJoinReview {
+    static_assert(sizeof(identity::roster::Digest) == sizeof(FingerprintReviewFrame::subject));
 public:
     using Review = identity::roster::qr::Review;
     using Side = identity::roster::qr::Side;
     enum class State : std::uint8_t { idle, showing, approved, refused };
-    static constexpr std::uint64_t kHoldMs = 1000, kMaximumHoldMs = 3000;
 
     struct Request {
         Review review{Review::fingerprints};
@@ -76,7 +75,7 @@ public:
         return show_code() || refuse();
     }
 
-    // One step of the physical review. Call on each app-task poll.
+    // One step of the review. Call on each app-task poll.
     void poll() {
         if (state_ != State::showing) return;
         if (request_.review == Review::fingerprints) {
@@ -161,13 +160,13 @@ private:
         frame.group = request_.group;
         const auto digits = code(request_.value);
         std::memcpy(frame.digits[0].data(), digits.data(), digits.size());
+        std::memcpy(frame.subject.data(), request_.value.data(), frame.subject.size());
         revision_ = frame.revision;
         if (!port_.show(frame)) return false;
         sample = port_.sample();
         if (!(sample.context == context_) || sample.display_revision != revision_ ||
             sample.now_ms >= request_.deadline_ms) return false;
         last_ = sample.now_ms;
-        released_ = !sample.button_down;  // a press held from before does not count
         return true;
     }
 
@@ -176,18 +175,7 @@ private:
         if (!(sample.context == context_) || sample.display_revision != revision_ || sample.now_ms < last_ ||
             sample.now_ms >= request_.deadline_ms) { refuse(); return; }
         last_ = sample.now_ms;
-        if (!sample.button_down) {
-            if (pressed_) {
-                const auto held = sample.now_ms - pressed_at_;
-                pressed_ = false;
-                if (held >= kHoldMs && held <= kMaximumHoldMs) { approve(); return; }
-            }
-            released_ = true;
-            return;
-        }
-        if (!released_) return;
-        if (!pressed_) { pressed_ = true; pressed_at_ = sample.now_ms; return; }
-        if (sample.now_ms - pressed_at_ > kMaximumHoldMs) refuse();
+        if (sample.approved) approve();
     }
 
     EnrollmentSessionDevicePort& port_;
@@ -195,8 +183,8 @@ private:
     const Request request_;
     EnrollmentFingerprintReview fingerprints_;
     State state_{State::idle};
-    std::uint64_t revision_{}, last_{}, pressed_at_{};
-    bool bound_{}, not_ready_{}, peer_page_{}, released_{}, pressed_{};
+    std::uint64_t revision_{}, last_{};
+    bool bound_{}, not_ready_{}, peer_page_{};
 };
 
 // Fresh review ports from the trusted display and button owner, one per review

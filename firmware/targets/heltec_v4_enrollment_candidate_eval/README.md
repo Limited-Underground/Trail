@@ -12,7 +12,8 @@ The source-bound USB operator is trusted **local evaluation control**. `BEGIN`
 selects local mode/role/group; received peer values cannot choose them. Runtime
 and request contexts originate locally in guarded entropy and serialized time,
 never in peer packets. Initial identity trust still requires inspecting each
-device's own/peer fingerprint pages and a fresh local BOOT press/release. Device
+device's own/peer fingerprint pages and an operator `APPROVE` of the page on screen
+(D-271: no button press confirms a review page; BOOT serves factory reset only). Device
 signers produce possession and invitation signatures; the host does not sign.
 
 ## USB contract
@@ -37,6 +38,7 @@ Every command below has the `OTCAND1 ` prefix and LF suffix. `OK NAME` means
 | `EXPORT` | `CANDIDATE hex`; actual persistent identity export |
 | `PEER hex` | `OK PEER`; untrusted candidate value |
 | `SHOWPEER`, `SHOWLOCAL`, `POLL` | `OK` followed by that command name |
+| `APPROVE` | `APPROVED 1`; approves only the review page now on screen (D-271), refused with no page shown |
 | `FINISH` | `OFFER hex`; consumes completed physical fingerprint review |
 | `RETAINBEGIN` | `RETAINCHALLENGE hex` |
 | `RETAINSIGN hex` | `RETAINRESPONSE hex` |
@@ -63,9 +65,9 @@ Every command below has the `OTCAND1 ` prefix and LF suffix. `OK NAME` means
 | `RESETSTATUS` | `RESETSTATUS phase intent`; numeric `DeviceFactoryResetPhase`, Boolean 0/1; read-only, including after containment |
 
 `POLL`/`CONFIRM` success means the sample was accepted, including while waiting.
-It does not assert completed physical confirmation. Continue sampling during a
-fresh press/release; invoke `FINISH` or `NEXTCONTROL` only after the instructed
-gesture. Early transition commands refuse. Reset has no USB authorization flag:
+It does not assert completed confirmation. Send `APPROVE` for the page on screen,
+then sample again; invoke `FINISH` or `NEXTCONTROL` only after the page reports
+confirmed. Early transition commands refuse. Reset has no USB authorization flag:
 the actual physical reset gesture alone prepares its intent.
 
 Boot stages: 0 initialized, 1 USB, 2 NVS initialization, 3 reset marker, 4 checked

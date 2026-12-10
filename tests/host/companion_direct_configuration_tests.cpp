@@ -68,6 +68,108 @@ void round_trip(const Row& row, Decode decode, Encode encode) {
     }
 }
 
+// D-271 (ops 16 to 18): the board's approval slots.
+void approval_fields() {
+    std::array<std::uint8_t, kConfigurationPayloadBytes> out{};
+    DirectConfigurationApproval slot{};
+    for (std::size_t i = 0; i < slot.attempt.size(); ++i) slot.attempt[i] = static_cast<std::uint8_t>(0xa1 + i);
+    slot.kind = 7;
+    slot.peer.fill(0x42);
+    slot.value.fill(0x83);
+
+    DirectConfigurationCommand ask{DirectConfigurationOperation::approval};
+    const auto asked = encode_direct_configuration_command(ask, out.data(), out.size());
+    check(asked.encoded() && asked.encoded_bytes == 8 && out[5] == 16, "approval poll is a header");
+
+    DirectConfigurationCommand approve{DirectConfigurationOperation::approve};
+    approve.approval = slot;
+    const auto sent = encode_direct_configuration_command(approve, out.data(), out.size());
+    check(sent.encoded() && sent.encoded_bytes == 92 && out[5] == 17 && out[8] == 0xa1 && out[24] == 7 &&
+          out[25] == 0 && out[26] == 0 && out[27] == 0 && out[28] == 0x42 && out[60] == 0x83, "approve layout");
+    const auto back = decode_direct_configuration_command(out.data(), sent.encoded_bytes);
+    check(back.decoded() && back.value.approval.attempt == slot.attempt && back.value.approval.kind == 7 &&
+          back.value.approval.peer == slot.peer && back.value.approval.value == slot.value &&
+          back.value.approval.remaining_ms == 0 && back.value.approval.local == DirectConfigurationApproval{}.local,
+          "approve fields");
+    approve.approval.value = {};
+    check(encode_direct_configuration_command(approve, out.data(), out.size()).encoded_bytes == 92, "approve value 0");
+    for (unsigned field = 0; field < 6; ++field) {
+        approve.approval = slot;
+        if (field == 0) approve.approval.attempt = {};
+        if (field == 1) approve.approval.kind = 0;
+        if (field == 2) approve.approval.kind = 9;
+        if (field == 3) approve.approval.peer = {};
+        if (field == 4) approve.approval.local[0] = 1;  // the phone never names the board's own key
+        if (field == 5) approve.approval.remaining_ms = 1;
+        check(!encode_direct_configuration_command(approve, out.data(), out.size()).encoded(),
+              "approve field refused " + std::to_string(field));
+    }
+
+    DirectConfigurationCommand reject{DirectConfigurationOperation::reject};
+    reject.approval.attempt = slot.attempt;
+    const auto rejected = encode_direct_configuration_command(reject, out.data(), out.size());
+    check(rejected.encoded() && rejected.encoded_bytes == 24 && out[5] == 18 && out[8] == 0xa1, "reject layout");
+    const auto reject_back = decode_direct_configuration_command(out.data(), rejected.encoded_bytes);
+    check(reject_back.decoded() && reject_back.value.approval.attempt == slot.attempt &&
+          reject_back.value.approval.kind == 0, "reject fields");
+    for (unsigned field = 0; field < 4; ++field) {
+        reject.approval = {};
+        reject.approval.attempt = field == 0 ? decltype(slot.attempt){} : slot.attempt;
+        if (field == 1) reject.approval.kind = 7;
+        if (field == 2) reject.approval.peer = slot.peer;
+        if (field == 3) reject.approval.value = slot.value;
+        check(!encode_direct_configuration_command(reject, out.data(), out.size()).encoded(),
+              "reject names the attempt only " + std::to_string(field));
+    }
+
+    DirectConfigurationResult view{DirectConfigurationOperation::approval, DirectConfigurationStatus::ok};
+    view.approval = slot;
+    view.approval.local.fill(0x01);
+    view.approval.remaining_ms = 120000;
+    const auto shown = encode_direct_configuration_result(view, out.data(), out.size());
+    check(shown.encoded() && shown.encoded_bytes == kConfigurationPayloadBytes && out[24] == 7 && out[28] == 0xc0 &&
+          out[29] == 0xd4 && out[30] == 0x01 && out[31] == 0 && out[32] == 0x01 && out[64] == 0x42 && out[96] == 0x83,
+          "approval result layout");
+    const auto view_back = decode_direct_configuration_result(out.data(), shown.encoded_bytes);
+    check(view_back.decoded() && view_back.value.approval.attempt == slot.attempt &&
+          view_back.value.approval.kind == 7 && view_back.value.approval.remaining_ms == 120000 &&
+          view_back.value.approval.local == view.approval.local && view_back.value.approval.peer == slot.peer &&
+          view_back.value.approval.value == slot.value, "approval result fields");
+    view.approval.value = {};
+    check(encode_direct_configuration_result(view, out.data(), out.size()).encoded(), "approval value 0");
+    for (unsigned field = 0; field < 7; ++field) {
+        view.approval = slot;
+        view.approval.local.fill(0x01);
+        view.approval.remaining_ms = 120000;
+        if (field == 0) view.approval.attempt = {};
+        if (field == 1) view.approval.kind = 0;
+        if (field == 2) view.approval.local = {};
+        if (field == 3) view.approval.peer = {};
+        if (field == 4) view.approval.peer = view.approval.local;
+        if (field == 5) view.approval.remaining_ms = 0;
+        if (field == 6) view.approval.remaining_ms = kDirectConfigurationApprovalWindowMs + 1;
+        check(!encode_direct_configuration_result(view, out.data(), out.size()).encoded(),
+              "approval result refused " + std::to_string(field));
+    }
+    view.approval.remaining_ms = kDirectConfigurationApprovalWindowMs;
+    view.approval.peer = slot.peer;
+    check(encode_direct_configuration_result(view, out.data(), out.size()).encoded(), "approval result 300 s");
+    // Every other answer, and approval busy (no open slot), is a bare header.
+    for (const auto op : {DirectConfigurationOperation::approve, DirectConfigurationOperation::reject}) {
+        for (const auto status : {DirectConfigurationStatus::ok, DirectConfigurationStatus::stale,
+                                  DirectConfigurationStatus::refused, DirectConfigurationStatus::expired,
+                                  DirectConfigurationStatus::unavailable}) {
+            DirectConfigurationResult answer{op, status};
+            answer.approval = view.approval;
+            check(encode_direct_configuration_result(answer, out.data(), out.size()).encoded_bytes == 8,
+                  "approve and reject answers are headers");
+        }
+    }
+    DirectConfigurationResult none{DirectConfigurationOperation::approval, DirectConfigurationStatus::busy};
+    none.approval = view.approval;
+    check(encode_direct_configuration_result(none, out.data(), out.size()).encoded_bytes == 8, "approval busy");
+}
+
 void fields() {
     DirectConfigurationCommand send{DirectConfigurationOperation::send};
     send.text.slot = 3;
@@ -190,6 +292,8 @@ void fields() {
           decode_direct_configuration_result(out.data(), phased.encoded_bytes).value.phase ==
               DirectConfigurationDelivery::collected, "delivery collected");
 
+    approval_fields();
+
     check(!decode_direct_configuration_command(nullptr, 8).decoded(), "null input");
     std::vector<std::uint8_t> long_payload(kConfigurationPayloadBytes + 1, 0);
     check(!decode_direct_configuration_result(long_payload.data(), long_payload.size()).decoded(), "oversize");
@@ -199,7 +303,7 @@ void fields() {
 int main(int argc, char** argv) {
     if (argc != 2) { std::fprintf(stderr, "usage: %s vectors.tsv\n", argv[0]); return 2; }
     const auto rows = load(argv[1]);
-    check(rows.size() >= 115, "vector count");
+    check(rows.size() >= 155, "vector count");
     std::size_t commands = 0, results = 0;
     for (const auto& row : rows) {
         if (row.type == "command") {
