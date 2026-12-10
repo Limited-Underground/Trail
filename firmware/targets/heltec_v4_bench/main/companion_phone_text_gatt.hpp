@@ -133,6 +133,22 @@ struct Header {
     }
 }
 
+// I-257: the board's answer to one phone send, for the bench log only. The
+// send result keeps the shared carrier layout: byte 46 disposition (1 queued,
+// 2 refused, 3 uncertain), byte 47 reason. Nothing here grants or changes it.
+struct SendOutcome {
+    bool valid{};
+    std::uint32_t exchange{};
+    std::uint8_t disposition{};
+    std::uint8_t reason{};
+};
+
+[[nodiscard]] inline SendOutcome send_outcome(radio::ByteView output) {
+    const auto route = decode(output);
+    if (route.kind != Kind::send_result) return {};
+    return {true, route.exchange, output.data[46], output.data[47]};
+}
+
 [[nodiscard]] inline bool matches_response(const Header& request, const Header& result) {
     const bool same_exchange = result.nonce == request.nonce && result.exchange == request.exchange;
     return same_exchange &&

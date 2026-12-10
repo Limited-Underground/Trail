@@ -140,11 +140,33 @@ void refusals() {
     parameters_response[18] = 116;
     expect(decode({parameters_response.data(), 136}).kind == Kind::invalid, "F11 magic cannot match F7 result");
 }
+
+// I-257: the bench log reads the board's answer to a phone send from the send result only.
+void send_outcomes() {
+    auto result = frame(0x8c, 68);
+    result[46] = 2;
+    result[47] = 12;
+    const auto refused = send_outcome({result.data(), 68});
+    expect(refused.valid && refused.exchange == 7 && refused.disposition == 2 && refused.reason == 12,
+           "refused send result read");
+    result[46] = 1;
+    result[47] = 0;
+    const auto queued = send_outcome({result.data(), 68});
+    expect(queued.valid && queued.disposition == 1 && queued.reason == 0, "queued send result read");
+    const auto proof = frame(0x8b, 136);
+    const auto delivery = frame(0x8e, 72);
+    auto received = frame(0x8d, 59);
+    received[58] = '1';
+    expect(!send_outcome({proof.data(), 136}).valid && !send_outcome({delivery.data(), 72}).valid &&
+           !send_outcome({received.data(), 59}).valid && !send_outcome({}).valid &&
+           !send_outcome({result.data(), 67}).valid, "only a whole send result is read");
+}
 }  // namespace
 
 int main() {
     typed_routes();
     quick_status_routes();
     refusals();
-    std::cout << "PASS 3 protected GATT phone-text routing groups (including quick-status mode)\n";
+    send_outcomes();
+    std::cout << "PASS 4 protected GATT phone-text routing groups (including quick-status mode and send outcomes)\n";
 }

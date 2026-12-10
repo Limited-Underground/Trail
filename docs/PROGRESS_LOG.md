@@ -2,6 +2,48 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-10
+
+### OT-0402 F6 quick statuses stay in the paired conversation (I-257)
+
+Part of #117 (F6/A3). Portfolio I-257. Found at the V1 bench sitting 1 rerun (2026-12-09, step S2,
+F6 image and app from `6712b1d9`): board A queued I'm OK once, sent it and got the authenticated ACK, and
+board B received it, yet the Note20 showed "Your device refused to send it.", the S24 listed no Paired
+device, and both phones reconnected again and again. No board or phone was touched for this work.
+
+- Refused: in F6 mode a quick status is a text-carrier send. The trial in
+  `companion_phone_text_trial.hpp` admits one send per board arm ("one status each way per arm",
+  `QUICK_STATUS_PAYLOAD_V0.md`); any later send in that arm is answered disposition 2, reason 12, which
+  the app shows as "Your device refused to send it.". The board log shows one queued status, so the
+  refusal answered a second send from the Note20 in the same arm (inferred: no phone log was taken).
+  F6 mode kept no conversation history, so the refusal replaced "The other device received it.".
+- No Paired device: F6 mode never attached the saved conversation (`attachTextOutbox` returned early),
+  so a received status lived only in memory while the link had authority. When the 60 s arm ended the
+  link dropped and the entry went with it. F7 keeps its history (I-148), which is why it worked there.
+- Reconnects: after `RF arm ended` the proof expires, the app drops the link and retries with backoff;
+  the board refuses a new proof because its arm is over. The same pattern is in the 2026-12-03 F7 log
+  (D-212 bench-image window), so it is expected on these images and not changed here.
+- App fix (`BleCompanionRuntime.kt`, `V1TextOutbox.kt`): F6 mode attaches the saved conversation. A sent
+  status is reserved there before the write and finished with the board's answer (Delivered, Failed or
+  Delivery unconfirmed); one that never reached the board leaves no entry; a refused one is never queued
+  or resent; queued texts are never sent over the F6 link. A received status is kept as that status (its
+  label, its Need assistance alert), once per board message id and counter. Typed text stays unavailable.
+- Board: `board_phone_text_backend.hpp` logs `phone send answered exchange= disposition= reason=` for
+  each phone send result (F6 and F7 trial), read by the pure `phone_text_gatt::send_outcome`.
+- Tests: `f6BenchKeepsStatusesAfterTheLinkDropsAndARefusalDoesNotHideADeliveredOne` (delivered, then
+  refused in the same arm, link drop, app reopened), `f6BenchUnsentStatusLeavesNoEntryAndAFailedWriteIsUnconfirmed`, the
+  updated `f6BenchProjectsAllProtectedStatusesAndCorrelatesBoardAck`, two `V1TextOutboxTest` cases, and
+  `send_outcomes` in `companion_phone_text_gatt_tests.cpp`.
+- Run: `:app:testDebugUnitTest` for `BleCompanionRuntimeTest` (168) and `V1TextOutboxTest` (15), 0 failures;
+  `companion_phone_text_gatt_tests` (g++ 15, `-Wall -Wextra -Werror`, 4 groups pass);
+  `tests/host/heltec_v4_bench_target_tests.py` (30 groups pass); one offline F6 Link Test build of
+  `heltec_v4_bench` (ESP-IDF 6.0.2, ccache off, F6 on, F7/F12 off), exit 0, 0 compiler warnings,
+  1,088,192 B, the new log text present in the image. A compile check, not a bench image.
+- Porting preflight (rule 11): 1 no board, partition or build-input change; 2 skipped, no
+  hash-authoritative input changed and the build is a check; 3 and 5 not applicable (no boot, serial or
+  storage change on the board); 4 one log line in the GATT command path, no new blocking work; 6 host
+  test of the pure reader, static target test and a target build; 7 no hardware in this task.
+
 ## 2026-12-09
 
 ### OT-0400 No button on the board: phones approve (D-271 checkpoint 1)
