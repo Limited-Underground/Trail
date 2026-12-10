@@ -1,28 +1,64 @@
 // MeshTrail Firmware, Seeed Wio Tracker L1 Pro, radio-off build-only target.
 // Build-only: never upload. The LoRa radio is held in reset, Bluetooth is
-// never started (the SoftDevice is not enabled), nothing transmits.
+// never started (the SoftDevice is not enabled), nothing transmits. Storage is
+// only probed read-only: this image never formats, writes or erases flash.
 
 #include <Arduino.h>
 // The core's USB CDC Serial lives in its bundled TinyUSB library; including
 // the header makes the build link it. No other TinyUSB API is used.
 #include <Adafruit_TinyUSB.h>
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 
 #include "nrf_gpio.h"
 #include "opentrail/companion_device_name_codec.hpp"
+#include "opentrail/persistent_storage_kv.hpp"
 #include "wio_l1_board.hpp"
+#include "wio_l1_flash_journal.hpp"
+#include "wio_l1_journal_kv.hpp"
+#include "wio_l1_nvmc_flash.hpp"
 
 namespace {
 
 namespace board = opentrail::wio_l1;
 namespace companion = opentrail::companion;
+namespace persistence = opentrail::persistence;
+namespace storage = opentrail::wio_l1::storage;
 
 constexpr unsigned long kSerialWaitMs = 2000;
 constexpr unsigned long kHeartbeatMs = 5000;
 unsigned long last_heartbeat_ms = 0;
 bool self_check_passed = false;
+
+storage::NvmcFlashPort flash_port;
+storage::FlashJournal journal(flash_port);
+storage::JournalKvBackend kv_backend(journal);
+persistence::PersistentStorageKv kv_storage(kv_backend);
+storage::RegionReport storage_report{};
+const char* configuration_slot = "closed";
+
+// Read-only storage probe: classify the internal-flash region and, when it
+// holds a journal, read one shared configuration slot through the same seam
+// the Heltec target serves from NVS. Nothing is formatted, written or erased.
+void storage_probe()
+{
+    storage_report = journal.open_read_only();
+    if (storage_report.state != storage::RegionState::journal) {
+        return;
+    }
+    std::array<std::uint8_t, persistence::kPersistentSlotBytes> slot{};
+    const auto read = kv_storage.read_slot(persistence::StorageDomain::configuration, 0, {slot.data(), slot.size()});
+    if (!read.read()) {
+        configuration_slot = "error";
+    } else if (std::all_of(slot.begin(), slot.end(), [](std::uint8_t byte) { return byte == 0xFFU; })) {
+        configuration_slot = "empty";
+    } else {
+        configuration_slot = "present";
+    }
+}
 
 // Runs shared MeshTrail code (the companion device-name codec, unchanged)
 // once on the target: encode a snapshot, decode it, compare.
@@ -89,11 +125,24 @@ void setup()
         delay(10);
     }
     self_check_passed = shared_code_self_check();
+    storage_probe();
     Serial.println(board::kBootLine);
     Serial.print("build ");
     Serial.println(board::kBuildIdentity);
     Serial.print("shared code self-check ");
     Serial.println(self_check_passed ? "PASS" : "FAIL");
+    Serial.print("storage region=");
+    Serial.print(storage::region_state_name(storage_report.state));
+    Serial.print(" generation=");
+    Serial.print(storage_report.generation);
+    Serial.print(" live_keys=");
+    Serial.print(storage_report.live_keys);
+    Serial.print(" free=");
+    Serial.print(storage_report.free_bytes);
+    Serial.print(" stale_pages=");
+    Serial.print(storage_report.stale_pages);
+    Serial.print(" config_slot=");
+    Serial.println(configuration_slot);
 }
 
 void loop()
