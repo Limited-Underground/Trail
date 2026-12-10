@@ -124,10 +124,42 @@ internal class V1TextOutbox(
      * Keeps a quick status the board delivered (task 3), so it shows in the history with its time and a
      * "Need assistance" stays visible until seen. The runtime accepts each status event once.
      */
-    fun receiveStatus(digest: String, status: io.github.nbjelanovic.otprotocol.CompanionQuickStatus): Boolean {
+    fun receiveStatus(
+        digest: String, status: io.github.nbjelanovic.otprotocol.CompanionQuickStatus,
+        /** The board's message id and counter, when it gives them (the F6 bench carrier, I-257). */
+        messageId: UInt = 0u, counter: ULong = 0uL,
+    ): Boolean {
         if (unavailable || !bindRecipient(digest)) return false
-        return keep(V1ReceivedTextEntry(nextId() ?: return false, 0u, 0uL, V1QuickStatusComposer.label(status),
+        if (counter != 0uL && received.any { it.messageId == messageId && it.counter == counter }) return true
+        return keep(V1ReceivedTextEntry(nextId() ?: return false, messageId, counter, V1QuickStatusComposer.label(status),
             wallClockMillis(), status.wireValue))
+    }
+
+    /**
+     * I-257: on the F6 bench link a quick status goes to the board at once, not through this queue. It is
+     * still kept in the history, reserved before the write like a queued text, so a later refusal can't
+     * hide an earlier status the other device received. Returns the entry id for [finishAttempt].
+     */
+    fun recordSentStatus(digest: String, status: io.github.nbjelanovic.otprotocol.CompanionQuickStatus): Long? {
+        if (unavailable || !bindRecipient(digest)) return null
+        val id = nextId() ?: return null
+        val retained = entries.toMutableList()
+        if (retained.size >= V1_TEXT_OUTBOX_LIMIT) {
+            val oldestFinished = retained.indexOfFirst {
+                it.state != V1TextOutboxPhase.WAITING && it.state != V1TextOutboxPhase.IN_FLIGHT
+            }
+            if (oldestFinished < 0) return null
+            retained.removeAt(oldestFinished)
+        }
+        retained.add(V1TextOutboxEntry(id, V1QuickStatusComposer.label(status), V1TextOutboxPhase.IN_FLIGHT,
+            attempts = 1, atMillis = wallClockMillis()))
+        return id.takeIf { commit(snapshot.copy(entries = retained.toList())) }
+    }
+
+    /** Drops a reserved entry that never reached the board (nothing was written). */
+    fun discardAttempt(id: Long) {
+        if (entries.none { it.id == id && it.state == V1TextOutboxPhase.IN_FLIGHT }) return
+        commit(snapshot.copy(entries = entries.filterNot { it.id == id }))
     }
 
     private fun keep(entry: V1ReceivedTextEntry): Boolean {

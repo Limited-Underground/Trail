@@ -536,7 +536,10 @@ and the receiving phone's status display are separate observations.
 
 See the [F6/A3 progress entry](PROGRESS_LOG.md#ot-0313-send-quick-statuses-between-phones-through-paired-boards)
 and maintainer-local REPORT-4.md for the exact tests and artifacts.
-The two-board, two-phone check still needs the owner.
+The 2026-12-09 bench (S2) failed on the phones: F6 mode kept no conversation history, so a refused
+second status hid the delivered one and a received status vanished when the arm ended (I-257).
+[OT-0402](PROGRESS_LOG.md#ot-0402-f6-quick-statuses-stay-in-the-paired-conversation-i-257) keeps them in
+the saved paired conversation. The two-board, two-phone check still needs the owner.
 
 ## Current recovery handoff
 

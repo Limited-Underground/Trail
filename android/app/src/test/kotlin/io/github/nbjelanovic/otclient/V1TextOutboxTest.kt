@@ -288,6 +288,46 @@ class V1TextOutboxTest {
         assertEquals(listOf("First", "Second"), storage.snapshot?.received?.map { it.text })
     }
 
+    /** I-257: an F6 bench status is kept in the history without entering the send queue. */
+    @Test
+    fun sentStatusIsKeptOutsideTheQueueAndAnUnsentOneLeavesNoEntry() {
+        val storage = MemoryStorage()
+        val outbox = V1TextOutbox(storage) { 0L }
+        val ok = io.github.nbjelanovic.otprotocol.CompanionQuickStatus.OK
+        val first = assertNotNull(outbox.recordSentStatus(RECIPIENT, ok))
+        assertEquals("I'm OK", outbox.entries.single().text)
+        assertEquals(V1TextOutboxPhase.IN_FLIGHT, storage.snapshot?.entries?.single()?.state)
+        assertNull(outbox.beginAttempt())
+        outbox.finishAttempt(first, V1TextOutboxResult.SENT)
+        val second = assertNotNull(outbox.recordSentStatus(RECIPIENT, ok))
+        outbox.finishAttempt(second, V1TextOutboxResult.FAILED)
+        assertEquals(listOf(V1TextOutboxPhase.SENT, V1TextOutboxPhase.FAILED), outbox.entries.map { it.state })
+        // Only a reserved entry that never reached the board can be dropped.
+        outbox.discardAttempt(first)
+        assertEquals(2, outbox.entries.size)
+        val unsent = assertNotNull(outbox.recordSentStatus(RECIPIENT, ok))
+        outbox.discardAttempt(unsent)
+        assertEquals(listOf(first, second), outbox.entries.map { it.id })
+        assertEquals(outbox.entries, V1TextOutbox(storage) { 0L }.entries)
+        assertNull(outbox.nextDelayMillis())
+        storage.accepting = false
+        assertNull(outbox.recordSentStatus(RECIPIENT, ok))
+    }
+
+    /** I-257: an F6 status carries the board's message id and counter; a re-delivery is kept once. */
+    @Test
+    fun receivedStatusWithBoardIdentityIsKeptOnce() {
+        val heard = mutableListOf<V1ReceivedTextEntry>()
+        val outbox = V1TextOutbox(MemoryStorage(), heard::add) { 0L }
+        val help = io.github.nbjelanovic.otprotocol.CompanionQuickStatus.NEED_ASSISTANCE
+        assertTrue(outbox.receiveStatus(RECIPIENT, help, 4097u, 1uL))
+        assertTrue(outbox.receiveStatus(RECIPIENT, help, 4097u, 1uL))
+        assertTrue(outbox.receiveStatus(RECIPIENT, help, 4097u, 2uL))
+        assertEquals(listOf(1uL, 2uL), outbox.received.map { it.counter })
+        assertEquals(listOf("Need assistance", "Need assistance"), heard.map { it.text })
+        assertEquals(listOf(2, 2), outbox.received.map { it.status })
+    }
+
     private class MemoryStorage : V1TextOutboxStorage {
         var snapshot: V1TextOutboxSnapshot? = V1TextOutboxSnapshot()
             private set

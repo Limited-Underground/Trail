@@ -3409,17 +3409,116 @@ class BleCompanionRuntimeTest {
             val other = CompanionQuickStatus.entries.first { it != status }
             textEmit(fixture, received.copy(text = other.wireValue.toString()), quickStatus = true)
             assertEquals(status, runtime.quickStatusState().received)
-            assertNull(runtime.textState().received)
+            // I-257: the received status is saved as that status (its label), never as the wire digit.
+            val incoming = runtime.textState().history.single { it.incoming }
+            assertEquals(V1QuickStatusComposer.label(status), incoming.text)
+            assertEquals(status, incoming.quickStatus)
+            assertNull(runtime.textState().recipient)
             textDelivery(fixture, 2u, 2)
             assertEquals(BlePacketDeliveryPhase.TRANSMISSION_COMPLETED, runtime.quickStatusState().outbound)
             textDelivery(fixture, 3u, 3)
             assertEquals(BlePacketDeliveryPhase.PROTECTED_PEER_ACK, runtime.quickStatusState().outbound)
             fixture.scheduler.advanceBy(0)
-            assertTrue(runtime.textState().queued.isEmpty())
+            // I-257: the sent status stays in the history with the board's answer. Nothing is queued or resent.
+            assertEquals(listOf(V1QueuedText(V1QuickStatusComposer.label(status), "Delivered to the device")),
+                runtime.textState().queued)
+            val sends = textSends(fixture)
+            fixture.scheduler.advanceBy(60_000)
+            assertEquals(sends, textSends(fixture))
             owner.close()
-            assertEquals(0, storage.loads)
-            assertEquals(0, storage.saves)
+            assertEquals(1, storage.loads)
         }
+    }
+
+    /**
+     * I-257 (bench 2026-12-09, F6 S2): the trial admits one status each way per board arm, so a second
+     * status in the same arm is refused (disposition 2, reason 12). That refusal must not hide the first
+     * status the other device received, and both phones keep the conversation after the arm ends and the
+     * link drops, so the Paired device entry and a received Need assistance stay.
+     */
+    @Test fun f6BenchKeepsStatusesAfterTheLinkDropsAndARefusalDoesNotHideADeliveredOne() {
+        val storage = MemoryTextOutboxStorage()
+        val heard = mutableListOf<V1ReceivedTextEntry>()
+        val fixture = ConfigurationFixture(profile = 6, benchTextRecord = f6BenchPinRecord(), withSessionOwner = true,
+            outboxStorage = storage, onReceived = { heard += it })
+        val runtime = fixture.runtime
+        val owner = checkNotNull(fixture.owner)
+        fixture.completeBenchAuthority(quickStatus = true)
+        fixture.name()
+        fixture.clock()
+        val recipient = assertNotNull(runtime.quickStatusState().recipient)
+
+        assertTrue(owner.submitQuickStatus(recipient, CompanionQuickStatus.OK))
+        val first = textWire(fixture)
+        assertEquals(listOf(V1QueuedText("I'm OK", "Waiting")), runtime.textState().queued)
+        textResult(fixture)
+        textDelivery(fixture, 1u, 2)
+        assertEquals(listOf(V1QueuedText("I'm OK", "Sent")), runtime.textState().queued)
+        textDelivery(fixture, 2u, 3)
+        assertEquals(BlePacketDeliveryPhase.PROTECTED_PEER_ACK, runtime.quickStatusState().outbound)
+        textEmit(fixture, CompanionTextReceived(first.reference, 3u, 4098u, 1uL, "2"), quickStatus = true)
+        assertEquals(listOf("Need assistance"), heard.map { it.text })
+
+        // The second status in the same arm: the board answers "rejected" without sending it.
+        assertTrue(owner.submitQuickStatus(recipient, CompanionQuickStatus.ANYONE_ONLINE))
+        textResult(fixture, disposition = 2, reason = 12, known = false)
+        assertEquals(BlePacketDeliveryPhase.AUTHORITATIVE_REJECTION, runtime.quickStatusState().outbound)
+        val expected = listOf(
+            V1QueuedText("I'm OK", "Delivered to the device"),
+            V1QueuedText("Anyone online?", "Failed"),
+        )
+        assertEquals(expected, runtime.textState().queued)
+
+        // The arm ends and the link drops: both directions stay in the conversation.
+        runtime.disconnect()
+        assertEquals(V1QuickStatusState(), runtime.quickStatusState())
+        val after = runtime.textState()
+        assertNull(after.recipient)
+        assertEquals(expected, after.queued)
+        assertEquals(listOf("I'm OK", "Need assistance", "Anyone online?"), after.history.map { it.text })
+        assertEquals(CompanionQuickStatus.NEED_ASSISTANCE, after.history.single { it.incoming }.quickStatus)
+        assertTrue(V1ConversationRules.pendingAssistance(after.history, 0L) != null)
+        owner.close()
+
+        // A new owner (app reopened) still lists them; a refused status is not queued for a resend.
+        val reopened = ConfigurationFixture(profile = 6, benchTextRecord = f6BenchPinRecord(), withSessionOwner = true,
+            outboxStorage = storage)
+        assertEquals(listOf("I'm OK", "Need assistance", "Anyone online?"),
+            reopened.runtime.textState().history.map { it.text })
+        reopened.completeBenchAuthority(quickStatus = true)
+        reopened.scheduler.advanceBy(60_000)
+        assertEquals(0, textSends(reopened))
+        checkNotNull(reopened.owner).close()
+    }
+
+    /** Phone-trial send records (kind 0x0a, OTQS or OTXC) the phone wrote to the board. */
+    private fun textSends(f: ConfigurationFixture) = f.gatt.commands.count {
+        it.size > 23 && it[6] == 0x0a.toByte() && it[20] == 'O'.code.toByte() && it[21] == 'T'.code.toByte() &&
+            (it.copyOfRange(22, 24).decodeToString() in setOf("QS", "XC"))
+    }
+
+    /**
+     * I-257: a status the phone could not send leaves no entry; one whose write may have reached the board
+     * is kept as "Delivery unconfirmed", never queued or sent again by itself.
+     */
+    @Test fun f6BenchUnsentStatusLeavesNoEntryAndAFailedWriteIsUnconfirmed() {
+        val storage = MemoryTextOutboxStorage()
+        val fixture = ConfigurationFixture(profile = 6, benchTextRecord = f6BenchPinRecord(), withSessionOwner = true,
+            outboxStorage = storage)
+        fixture.completeBenchAuthority(quickStatus = true)
+        fixture.name()
+        fixture.clock()
+        val owner = checkNotNull(fixture.owner)
+        val recipient = assertNotNull(fixture.runtime.quickStatusState().recipient)
+        assertFalse(owner.submitQuickStatus(V1QuickStatusRecipient(), CompanionQuickStatus.OK))
+        assertTrue(fixture.runtime.textState().queued.isEmpty())
+        fixture.gatt.writeResult = false
+        assertFalse(owner.submitQuickStatus(recipient, CompanionQuickStatus.OK))
+        assertEquals(listOf(V1QueuedText("I'm OK", "Delivery unconfirmed")), fixture.runtime.textState().queued)
+        val sent = textSends(fixture)
+        fixture.scheduler.advanceBy(60_000)
+        assertEquals(sent, textSends(fixture))
+        owner.close()
     }
 
     @Test fun f6AndF7ProofModesCannotSubstituteForOneAnother() {
