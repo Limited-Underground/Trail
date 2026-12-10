@@ -60,6 +60,32 @@ class V1DirectConversationsTest {
     }
 
     @Test
+    fun aFailedAttemptEndsTheInviteAtOnce() {
+        // D-271 bench: the device's attempt ended; its review answer is "refused".
+        val waiting = V1DirectConversations()
+        assertNotNull(waiting.start(CompanionDirectRole.START, 123456))
+        waiting.onResult(plain(CompanionDirectOperation.BEGIN))
+        waiting.onResult(plain(CompanionDirectOperation.REVIEW, CompanionDirectStatus.BUSY))
+        assertTrue(waiting.invite is V1DirectInvite.Waiting)
+        waiting.onResult(plain(CompanionDirectOperation.REVIEW, CompanionDirectStatus.REFUSED))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.NOT_CONNECTED), waiting.invite)
+        assertNull(waiting.pollReview())
+
+        // After this phone accepted, before the other device's commit was proven.
+        val finishing = V1DirectConversations()
+        connect(finishing)
+        finishing.onResult(plain(CompanionDirectOperation.FINISH, CompanionDirectStatus.REFUSED))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.NOT_CONNECTED), finishing.invite)
+
+        // A refused start keeps its own meaning.
+        val begin = V1DirectConversations()
+        assertNotNull(begin.start(CompanionDirectRole.START, 123456))
+        begin.onResult(plain(CompanionDirectOperation.BEGIN, CompanionDirectStatus.REFUSED))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.REFUSED), begin.invite)
+        assertTrue(V1DirectChatRules.outcomeText(V1DirectOutcome.NOT_CONNECTED).startsWith("The devices couldn't connect."))
+    }
+
+    @Test
     fun checkCodeIsShownForReview() {
         val model = V1DirectConversations()
         model.start(CompanionDirectRole.JOIN, 42)

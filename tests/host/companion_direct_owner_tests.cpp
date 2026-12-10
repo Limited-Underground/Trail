@@ -97,6 +97,7 @@ struct Pairing final : DirectPairingPort {
     bool peer_committed(const SelectedEnrollmentRequest& r, const DirectBinding& b) override {
         return matches(r) && review && *review == b && peer_vote;
     }
+    bool failed(const SelectedEnrollmentRequest&) override { return false; }
     void cancel(const SelectedEnrollmentRequest& r) override {
         if (!matches(r)) return;
         ++cancellations;

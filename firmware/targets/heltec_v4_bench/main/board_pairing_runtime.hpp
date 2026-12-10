@@ -114,6 +114,8 @@ public:
     std::optional<DirectEvidence> direct_reviewed(const companion::SelectedEnrollmentRequest&) const;
     bool commit_direct_vote(const companion::SelectedEnrollmentRequest&, const DirectEvidence&);
     bool direct_peer_committed(const companion::SelectedEnrollmentRequest&, const DirectEvidence&) const;
+    // The direct attempt for exactly this request ended without pairing.
+    bool direct_failed(const companion::SelectedEnrollmentRequest&) const;
     void cancel_direct(const companion::SelectedEnrollmentRequest&);
 
 private:
@@ -167,6 +169,9 @@ private:
         DirectEvidence evidence{};
     };
     std::optional<DirectDone> direct_done_;
+    // The last direct attempt that ended without pairing, until the phone's
+    // request is cancelled or another direct attempt starts.
+    std::optional<companion::SelectedEnrollmentRequest> direct_failed_;
 };
 
 }  // namespace opentrail::target::heltec_v4_bench

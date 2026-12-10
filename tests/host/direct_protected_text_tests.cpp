@@ -161,6 +161,7 @@ public:
     bool peer_committed(const Ticket& ticket, const DirectBinding& binding) override {
         return exact(ticket) && side_.board.session->direct_peer_committed({binding.peer, binding.scope});
     }
+    bool failed(const Ticket&) override { return false; }
     void cancel(const Ticket&) override { (void)side_.board.session->cancel(); }
     bool retire_scope(std::size_t slot, const DirectBinding&) override {
         if (side_.rekey) side_.rekey->retire_traffic();
@@ -670,6 +671,7 @@ public:
     std::optional<DirectBinding> reviewed(const Ticket& t) override { return pairing_.reviewed(t); }
     bool commit_local_vote(const Ticket& t, const DirectBinding& b) override { return pairing_.commit_local_vote(t, b); }
     bool peer_committed(const Ticket& t, const DirectBinding& b) override { return pairing_.peer_committed(t, b); }
+    bool failed(const Ticket& t) override { return pairing_.failed(t); }
     void cancel(const Ticket& t) override { pairing_.cancel(t); }
     bool retire_scope(std::size_t slot, const DirectBinding&) override {
         if (radio_) radio_->release_slot(slot);
