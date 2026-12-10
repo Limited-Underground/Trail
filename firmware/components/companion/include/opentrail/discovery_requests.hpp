@@ -121,11 +121,17 @@ public:
     void cancel_outgoing();
     // An answer frame naming our request exactly. Its fields are public on
     // the air, so anyone can forge one: each distinct answer gives its own
-    // start (up to 4), the request stays open, and only the pairing that
-    // reaches the picked key settles it (confirm_paired). A forged answer
-    // costs a failed attempt, never the real exchange.
+    // start (4 places; when full, a new answer replaces the oldest not yet
+    // taken, so forged answers cannot keep the real one out), the request
+    // stays open, and only the pairing that reaches the picked key settles it
+    // (confirm_paired). A forged answer costs a failed attempt, never the
+    // real exchange. Answers never take the place of an accepted request's
+    // start: each role has its own.
     bool on_answer(const wire::Answer& answer, std::uint64_t now_ms);
     // The pairing from this start reached the matching key and committed.
+    // Trusts the caller: the pairing runtime must have checked
+    // candidate_matches(start, peer key) on the key the handshake reached,
+    // first frame and end, before calling this (slice 3b, Portfolio I-280).
     bool confirm_paired(const PairingStart& start, std::uint64_t now_ms);
 
     // Target.
@@ -182,7 +188,8 @@ private:
     struct Muted { wire::Token token{}; std::uint64_t until_ms{0}; };
     std::array<Muted, kMutedTokens> muted_{};
     std::array<std::uint64_t, kNewRequestTimes> new_times_{};
-    std::array<std::optional<PairingStart>, kPendingStarts> starts_{};
+    std::array<std::optional<PairingStart>, kPendingStarts> starts_{};  // the asker's (initiator)
+    std::optional<PairingStart> target_start_{};                        // the target's (responder)
     std::uint32_t next_id_{1};
     std::uint64_t latest_ms_{0};
 };

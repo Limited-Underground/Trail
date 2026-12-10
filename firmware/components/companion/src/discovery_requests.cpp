@@ -118,18 +118,30 @@ bool PeerRequestOwner::confirm_paired(const PairingStart& start, std::uint64_t n
 }
 
 bool PeerRequestOwner::add_start(const PairingStart& start, std::uint64_t now_ms) {
-    for (auto& s : starts_) {
-        if (!s || s->machine_deadline_ms <= now_ms) { s = start; return true; }
+    if (start.role == PairingRole::responder) {  // its own place: the asker's answers never block it
+        target_start_ = start;
+        return true;
     }
-    return false;  // full: further answers wait for the attempts already queued
+    // A free place, or else the oldest answer not taken yet: forged answers
+    // cannot keep the real one out, and the real one comes again with each
+    // repeat of our request (the target sends its stored answer again).
+    auto* place = &starts_[0];
+    for (auto& s : starts_) {
+        if (!s || s->machine_deadline_ms <= now_ms) { place = &s; break; }
+        if (s->machine_deadline_ms < (*place)->machine_deadline_ms) place = &s;
+    }
+    *place = start;
+    return true;
 }
 
 void PeerRequestOwner::drop_starts(PairingRole role) {
-    for (auto& s : starts_) if (s && s->role == role) s.reset();
+    if (role == PairingRole::responder) { target_start_.reset(); return; }
+    for (auto& s : starts_) s.reset();
 }
 
 bool PeerRequestOwner::pending_start(PairingRole role, std::uint64_t now_ms) const {
-    for (const auto& s : starts_) if (s && s->role == role && s->machine_deadline_ms > now_ms) return true;
+    if (role == PairingRole::responder) return target_start_ && target_start_->machine_deadline_ms > now_ms;
+    for (const auto& s : starts_) if (s && s->machine_deadline_ms > now_ms) return true;
     return false;
 }
 
@@ -287,10 +299,12 @@ bool PeerRequestOwner::mute(std::uint32_t id, std::uint64_t now_ms) {
 std::optional<PairingStart> PeerRequestOwner::take_start(std::uint64_t now_ms) {
     now_ms = observe(now_ms);
     std::optional<PairingStart>* oldest = nullptr;
-    for (auto& s : starts_) {
+    const auto consider = [&](std::optional<PairingStart>& s) {
         if (s && s->machine_deadline_ms <= now_ms) s.reset();
         if (s && (oldest == nullptr || s->machine_deadline_ms < (*oldest)->machine_deadline_ms)) oldest = &s;
-    }
+    };
+    consider(target_start_);
+    for (auto& s : starts_) consider(s);
     if (oldest == nullptr) return std::nullopt;
     auto start = *oldest;
     oldest->reset();
@@ -304,6 +318,7 @@ void PeerRequestOwner::reset() {
     muted_ = {};
     new_times_ = {};
     starts_ = {};
+    target_start_.reset();
     // latest_ms_ stays: a reset does not move the clock back.
 }
 

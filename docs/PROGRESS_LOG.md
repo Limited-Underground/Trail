@@ -28,7 +28,10 @@ radio wiring and the phone commands come next. No board or phone was touched.
   starts not yet taken, and Accept waits while an accepted start is not taken; answered and dismissed
   requests are remembered to their own deadline, so copies get the stored answer or stay quiet
   without a new prompt or credit; time 0 uses the latest time seen.
-- `discovery_requests_tests` (14 groups, real encoded frames between real owners): ask, accept and both
+- Recheck fix: each role has its own starts (the asker's 4 never block an Accept), and when the
+  asker's 4 are full a new answer replaces the oldest not taken, so forged answers cannot keep the
+  real one out; `confirm_paired` trusts its caller to have checked the key (slice 3b, I-280).
+- `discovery_requests_tests` (15 groups, real encoded frames between real owners): ask, accept and both
   starts; not now; forged answers; mute; who takes requests; a flood of fresh requests; no entropy and
   reset; the clock stepping back (latest time seen kept, as in OT-0404) and names refused whole; a
   forged answer first; stale starts; dismissed copies; the 6-per-10-minutes accepted limit; time 0;

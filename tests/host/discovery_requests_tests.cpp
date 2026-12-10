@@ -210,6 +210,48 @@ void a_forged_answer_does_not_end_the_real_exchange() {
     ++groups;
 }
 
+// Coordinator recheck: four or more forged answers cannot keep the real one
+// out (a full list gives way to its oldest entry), and the asker's answers
+// never block the same board from accepting someone else's request.
+void a_flood_of_forged_answers_cannot_keep_the_real_one_out() {
+    scenario = "forged answer flood";
+    Board ana(29, "Ana"), bob(30, "Bob"), cy(31, "Cy");
+    std::uint64_t t = 36000;
+    const auto request = ana.requests.ask(find(ana, bob, t), t);
+    CHECK(request && bob.requests.on_request(*request, t + 10) == RequestResult::held);
+    w::Answer forged{};
+    forged.request_token = request->own;
+    forged.answer_token = request->target;
+    forged.request_nonce = request->nonce;
+    for (std::uint8_t i = 0; i < 6; ++i) {
+        forged.answer_nonce.fill(static_cast<std::uint8_t>(0x60 + i));
+        CHECK(ana.requests.on_answer(forged, t + 20 + i));
+    }
+    // Ana is also a target: Cy asks her and she accepts, although 4 answer
+    // starts are waiting.
+    const auto from_cy = cy.requests.ask(find(cy, ana, t + 30), t + 30);
+    CHECK(from_cy && ana.requests.on_request(*from_cy, t + 40) == RequestResult::held);
+    CHECK(ana.requests.accept(ana.requests.waiting(0, t + 40)->id, t + 50));
+    const auto real = bob.requests.accept(bob.requests.waiting(0, t + 60)->id, t + 60);
+    CHECK(real && ana.requests.on_answer(*real, t + 70));
+    std::vector<PairingStart> starts;
+    while (auto s = ana.requests.take_start(t + 80)) starts.push_back(*s);
+    CHECK(starts.size() == 5);  // Cy's accepted start and 4 answers: the 2 oldest forged gave way
+    unsigned responders = 0, reals = 0;
+    for (const auto& s : starts) {
+        if (s.role == PairingRole::responder) ++responders;
+        if (s.role == PairingRole::initiator && s.answer_nonce == real->answer_nonce) ++reals;
+    }
+    CHECK(responders == 1 && reals == 1);
+    // Even if more forged answers push the real one out, it comes back with
+    // the target's stored answer to our next repeat.
+    CHECK(bob.requests.on_request(*request, t + 5000) == RequestResult::answer_again);
+    CHECK(ana.requests.on_answer(*bob.requests.stored_answer(*request, t + 5000), t + 5010));
+    const auto again = ana.requests.take_start(t + 5020);
+    CHECK(again && again->answer_nonce == real->answer_nonce);
+    ++groups;
+}
+
 // A start not yet taken never outlives a new Ask or a cancel, and a second
 // Accept waits until the first accepted pairing has started.
 void stale_starts_are_dropped() {
@@ -426,6 +468,7 @@ int main() {
     ask_accept_and_both_pairings_start();
     not_now_sends_nothing_and_the_asker_sees_no_answer();
     a_forged_answer_does_not_end_the_real_exchange();
+    a_flood_of_forged_answers_cannot_keep_the_real_one_out();
     stale_starts_are_dropped();
     dismissed_requests_stay_dismissed();
     seventh_request_waits_whoever_sends_it();
