@@ -37,7 +37,7 @@ bool PeerRequestOwner::fill(std::array<std::uint8_t, N>& out) {
 
 bool PeerRequestOwner::set_name(const std::uint8_t* bytes, std::size_t size) {
     name_ = {};
-    if (bytes == nullptr) return false;
+    if (bytes == nullptr || !wire::valid_name(bytes, size, size)) return false;
     const auto fit = wire::fitted_name_size(bytes, size, wire::kRequestNameMaxBytes);
     if (!wire::valid_name(bytes, fit, wire::kRequestNameMaxBytes)) return false;
     name_.size = static_cast<std::uint8_t>(fit);
@@ -46,6 +46,7 @@ bool PeerRequestOwner::set_name(const std::uint8_t* bytes, std::size_t size) {
 }
 
 std::optional<wire::Request> PeerRequestOwner::ask(const wire::PersonReply& picked, std::uint64_t now_ms) {
+    if (now_ms != 0) now_ms = observe(now_ms);
     if (name_.size == 0 || now_ms == 0) return std::nullopt;
     OutgoingRequest out{};
     out.frame.kind = wire::RequestKind::chat;
@@ -64,16 +65,19 @@ std::optional<wire::Request> PeerRequestOwner::ask(const wire::PersonReply& pick
 }
 
 OutgoingStatus PeerRequestOwner::outgoing_status(std::uint64_t now_ms) const {
+    now_ms = seen(now_ms);
     if (!outgoing_) return OutgoingStatus::none;
     if (outgoing_->answered) return OutgoingStatus::answered;
     return now_ms >= outgoing_->deadline_ms ? OutgoingStatus::no_answer : OutgoingStatus::waiting;
 }
 
 const OutgoingRequest* PeerRequestOwner::outgoing(std::uint64_t now_ms) const {
+    now_ms = seen(now_ms);
     return outgoing_status(now_ms) == OutgoingStatus::waiting ? &*outgoing_ : nullptr;
 }
 
 bool PeerRequestOwner::on_answer(const wire::Answer& answer, std::uint64_t now_ms) {
+    if (now_ms != 0) now_ms = observe(now_ms);
     if (outgoing_status(now_ms) != OutgoingStatus::waiting) return false;
     const auto& frame = outgoing_->frame;
     if (answer.answer != wire::AnswerKind::accepted || answer.request_token != frame.own ||
@@ -92,6 +96,7 @@ bool PeerRequestOwner::on_answer(const wire::Answer& answer, std::uint64_t now_m
 }
 
 bool PeerRequestOwner::muted(const wire::Token& token, std::uint64_t now_ms) const {
+    now_ms = seen(now_ms);
     for (const auto& m : muted_) if (m.until_ms > now_ms && m.token == token) return true;
     return false;
 }
@@ -102,7 +107,7 @@ bool PeerRequestOwner::take_new(std::uint64_t now_ms) {
     std::size_t oldest = 0;
     for (std::size_t i = 0; i < new_times_.size(); ++i) {
         const auto t = new_times_[i];
-        if (t != 0 && t <= now_ms && now_ms - t < limits_.window_ms) ++recent;
+        if (t != 0 && now_ms - t < limits_.window_ms) ++recent;  // now_ms is the latest time seen
         if (new_times_[i] < new_times_[oldest]) oldest = i;
     }
     if (recent >= cap) return false;
@@ -111,6 +116,7 @@ bool PeerRequestOwner::take_new(std::uint64_t now_ms) {
 }
 
 RequestResult PeerRequestOwner::on_request(const wire::Request& request, std::uint64_t now_ms) {
+    if (now_ms != 0) now_ms = observe(now_ms);
     // QR proofs (slice 6) and group joins (checkpoint 3) are not handled yet.
     if (request.kind != wire::RequestKind::chat || now_ms == 0 || !responder_.discoverable()) return RequestResult::ignored;
     const auto* ours = responder_.recent(request.target, now_ms);
@@ -141,12 +147,14 @@ RequestResult PeerRequestOwner::on_request(const wire::Request& request, std::ui
 }
 
 std::size_t PeerRequestOwner::waiting_count(std::uint64_t now_ms) const {
+    now_ms = seen(now_ms);
     std::size_t n = 0;
     for (const auto& r : incoming_) if (live(r, now_ms) && !r.answered) ++n;
     return n;
 }
 
 const IncomingRequest* PeerRequestOwner::waiting(std::size_t index, std::uint64_t now_ms) const {
+    now_ms = seen(now_ms);
     for (const auto& r : incoming_) {
         if (!live(r, now_ms) || r.answered) continue;
         if (index-- == 0) return &r;
@@ -155,6 +163,7 @@ const IncomingRequest* PeerRequestOwner::waiting(std::size_t index, std::uint64_
 }
 
 const IncomingRequest* PeerRequestOwner::find(std::uint32_t id, std::uint64_t now_ms) const {
+    now_ms = seen(now_ms);
     for (const auto& r : incoming_) if (id != 0 && r.id == id && live(r, now_ms)) return &r;
     return nullptr;
 }
@@ -165,6 +174,7 @@ IncomingRequest* PeerRequestOwner::find_live(std::uint32_t id, std::uint64_t now
 }
 
 std::optional<wire::Answer> PeerRequestOwner::accept(std::uint32_t id, std::uint64_t now_ms) {
+    if (now_ms != 0) now_ms = observe(now_ms);
     auto* r = find_live(id, now_ms);
     if (r == nullptr || r->answered || !responder_.discoverable()) return std::nullopt;
     wire::Answer answer{};
@@ -190,6 +200,7 @@ std::optional<wire::Answer> PeerRequestOwner::accept(std::uint32_t id, std::uint
 }
 
 bool PeerRequestOwner::not_now(std::uint32_t id, std::uint64_t now_ms) {
+    if (now_ms != 0) now_ms = observe(now_ms);
     auto* r = find_live(id, now_ms);
     if (r == nullptr || r->answered) return false;
     *r = {};  // nothing is sent (SR-6)
@@ -197,6 +208,7 @@ bool PeerRequestOwner::not_now(std::uint32_t id, std::uint64_t now_ms) {
 }
 
 bool PeerRequestOwner::mute(std::uint32_t id, std::uint64_t now_ms) {
+    if (now_ms != 0) now_ms = observe(now_ms);
     auto* r = find_live(id, now_ms);
     if (r == nullptr || r->answered) return false;
     auto* place = &muted_[0];
@@ -210,6 +222,7 @@ bool PeerRequestOwner::mute(std::uint32_t id, std::uint64_t now_ms) {
 }
 
 std::optional<PairingStart> PeerRequestOwner::take_start(std::uint64_t now_ms) {
+    if (now_ms != 0) now_ms = observe(now_ms);
     auto start = start_;
     start_.reset();
     if (!start || start->machine_deadline_ms <= now_ms) return std::nullopt;
@@ -222,6 +235,7 @@ void PeerRequestOwner::reset() {
     muted_ = {};
     new_times_ = {};
     start_.reset();
+    // latest_ms_ stays: a reset does not move the clock back.
 }
 
 }  // namespace opentrail::companion::discovery

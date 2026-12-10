@@ -22,9 +22,10 @@ radio wiring and the phone commands come next. No board or phone was touched.
   accepted token.
 - Consent is the phone's own protected command (Ask, Accept), as for the code route of checkpoint 1;
   the request owner holds the exact binding they name, so no approval slot is opened for it.
-- `discovery_requests_tests` (8 groups, real encoded frames between real owners): ask, accept and both
+- `discovery_requests_tests` (9 groups, real encoded frames between real owners): ask, accept and both
   starts; not now; forged answers; mute; who takes requests; a flood of fresh requests; no entropy and
-  reset; request-code vector from Python hashlib.
+  reset; the clock stepping back (latest time seen kept, as in OT-0404) and names refused whole;
+  request-code vector from Python hashlib.
 
 ### OT-0404 People nearby, part 1: discovery frames, reply tokens and reply limits (D-271 checkpoint 2)
 

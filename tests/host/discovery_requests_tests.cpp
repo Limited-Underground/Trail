@@ -256,6 +256,29 @@ void no_entropy_no_request_and_reset_forgets() {
     ++groups;
 }
 
+void clock_stepping_back_and_bad_names() {
+    scenario = "clock steps back, bad names";
+    Board ana(16, "Ana"), bob(17, "Bob");
+    const std::uint64_t t = 50'000'000;
+    const auto request = ana.requests.ask(find(ana, bob, t), t);
+    CHECK(request && bob.requests.on_request(*request, t) == RequestResult::held);
+    const auto id = bob.requests.waiting(0, t)->id;
+    CHECK(bob.requests.mute(id, t + 10));
+    // Two hours back: the mute, the waiting request's deadline and Ana's
+    // outgoing deadline are all measured from the latest time seen.
+    const std::uint64_t back = t - 7'200'000;
+    CHECK(bob.requests.on_request(*request, back) == RequestResult::ignored);
+    CHECK(ana.requests.outgoing_status(back) == OutgoingStatus::waiting);
+    CHECK(ana.requests.outgoing_status(t + 300000) == OutgoingStatus::no_answer);
+    CHECK(ana.requests.outgoing_status(back) == OutgoingStatus::waiting);  // const reads do not move time
+    // A name with a malformed byte is refused whole, not cut.
+    const std::uint8_t bad[] = {'B', 'o', 'b', 0xff};
+    PeerRequestOwner unnamed(bob.random, bob.responder, bob.key);
+    CHECK(!unnamed.set_name(bad, sizeof bad));
+    CHECK(!unnamed.ask(w::PersonReply{}, t));
+    ++groups;
+}
+
 void request_code_vector() {
     scenario = "request code";
     w::Token t1{}, t2{};
@@ -278,6 +301,7 @@ int main() {
     only_discoverable_boards_and_their_own_tokens_take_requests();
     a_flood_of_fresh_requests_is_bounded();
     no_entropy_no_request_and_reset_forgets();
+    clock_stepping_back_and_bad_names();
     request_code_vector();
     std::cout << "PASS " << groups << " discovery request groups\n";
     return 0;

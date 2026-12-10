@@ -24,6 +24,10 @@
 // code route in checkpoint 1; this owner holds the exact binding they name.
 // Names here are claims, never shown with a Known/Verified mark (SR-6).
 //
+// Time: a monotonic millisecond clock; if it steps back, the owner keeps the
+// latest time it saw, so no deadline, mute or limit restarts (as the
+// discovery owners).
+//
 // App task only; no radio here: the caller transmits the frames returned.
 
 #include <array>
@@ -102,7 +106,8 @@ public:
     PeerRequestOwner(const PeerRequestOwner&) = delete;
     PeerRequestOwner& operator=(const PeerRequestOwner&) = delete;
 
-    // This board's public name, cut to 13 bytes for request frames.
+    // This board's public name, cut to 13 bytes for request frames; refused
+    // unless the whole input is a valid name.
     bool set_name(const std::uint8_t* bytes, std::size_t size);
 
     // Asker. One outgoing request at a time; a new Ask replaces it.
@@ -133,6 +138,8 @@ private:
         return r.id != 0 && r.deadline_ms > now_ms;
     }
     IncomingRequest* find_live(std::uint32_t id, std::uint64_t now_ms);
+    std::uint64_t seen(std::uint64_t now_ms) const { return now_ms > latest_ms_ ? now_ms : latest_ms_; }
+    std::uint64_t observe(std::uint64_t now_ms) { return latest_ms_ = seen(now_ms); }
     bool muted(const wire::Token& token, std::uint64_t now_ms) const;
     bool take_new(std::uint64_t now_ms);
     template <std::size_t N>
@@ -151,6 +158,7 @@ private:
     std::array<std::uint64_t, kNewRequestTimes> new_times_{};
     std::optional<PairingStart> start_{};
     std::uint32_t next_id_{1};
+    std::uint64_t latest_ms_{0};
 };
 
 }  // namespace opentrail::companion::discovery
