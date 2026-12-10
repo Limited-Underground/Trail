@@ -75,6 +75,8 @@ data class V1DirectMessage(
     val nextAttemptMillis: Long = 0L,
     /** Sent: the resend window ended without the other phone collecting it. */
     val gaveUp: Boolean = false,
+    /** Sent (D-276): the device reported a copy failed or unconfirmed; an acknowledgement later still counts. */
+    val missedAck: Boolean = false,
 ) {
     /** Sent and not yet collected by the other phone: it goes again later. */
     val retrying: Boolean get() = outgoing && !gaveUp && delivery != CompanionDirectDelivery.COLLECTED
@@ -109,6 +111,9 @@ class V1DirectConversations(
     private val collectedPause = HashMap<CompanionDirectBinding, Long>()
 
     val conversations: List<V1DirectConversation> get() = slots.filterNotNull()
+
+    /** D-276: whether sending in this chat is paused. */
+    fun pause(binding: CompanionDirectBinding) = V1DirectChatPause.of(messages[binding].orEmpty())
 
     fun conversation(binding: CompanionDirectBinding) = slots.firstOrNull { it?.binding == binding }
     fun messages(binding: CompanionDirectBinding): List<V1DirectMessage> = messages[binding].orEmpty().toList()
@@ -158,6 +163,15 @@ class V1DirectConversations(
     /** Null unless the composer is enabled; the board checks the generation again. */
     fun send(binding: CompanionDirectBinding, text: String): CompanionDirectCommand? {
         val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
+        // D-276: while paused only Need assistance and one Try again (the newest unanswered text) go.
+        val pause = pause(binding)
+        if (pause.paused && !V1SendPause.alwaysSent(text)) {
+            if (pause.trying || text != pause.retryText) return null
+            // Try again sends that same message again with its id (D-264), so the other phone shows it once.
+            val list = messages[binding] ?: return null
+            val index = list.indexOfLast { it.outgoing && V1DirectChatPause.unanswered(it) }
+            if (index >= 0 && !list[index].gaveUp) return resend(conversation, binding, list, index, nowMillis())
+        }
         val id = nextMessageId
         val command = CompanionDirectCommand.Send(CompanionDirectText(conversation.slot, conversation.generation, id, text))
         if (CompanionDirectConfigurationCodec.encode(command) == null) return null
@@ -187,14 +201,20 @@ class V1DirectConversations(
                 continue
             }
             if (now < m.nextAttemptMillis) continue
-            val command = CompanionDirectCommand.Send(CompanionDirectText(conversation.slot, conversation.generation, m.messageId, m.text))
-            if (CompanionDirectConfigurationCodec.encode(command) == null) continue
-            val wait = (DIRECT_RESEND_FIRST_MILLIS shl m.attempts.coerceAtMost(16)).coerceAtMost(DIRECT_RESEND_MAX_MILLIS)
-            list[i] = m.copy(generation = conversation.generation, attempts = m.attempts + 1, nextAttemptMillis = now + wait)
-            lastSend = binding to m.messageId
-            return command
+            return resend(conversation, binding, list, i, now) ?: continue
         }
         return null
+    }
+
+    private fun resend(conversation: V1DirectConversation, binding: CompanionDirectBinding,
+        list: MutableList<V1DirectMessage>, i: Int, now: Long): CompanionDirectCommand? {
+        val m = list[i]
+        val command = CompanionDirectCommand.Send(CompanionDirectText(conversation.slot, conversation.generation, m.messageId, m.text))
+        if (CompanionDirectConfigurationCodec.encode(command) == null) return null
+        val wait = (DIRECT_RESEND_FIRST_MILLIS shl m.attempts.coerceAtMost(16)).coerceAtMost(DIRECT_RESEND_MAX_MILLIS)
+        list[i] = m.copy(generation = conversation.generation, attempts = m.attempts + 1, nextAttemptMillis = now + wait)
+        lastSend = binding to m.messageId
+        return command
     }
 
     /** D-264: tell the board this phone has the other phone's text, so its receipt can go. */
@@ -266,7 +286,7 @@ class V1DirectConversations(
         messages[binding]?.let { list ->
             val index = list.indexOfFirst { it.outgoing && it.messageId == messageId }
             if (index >= 0 && list[index].delivery.let { it == null || it == CompanionDirectDelivery.QUEUED }) {
-                list[index] = list[index].copy(delivery = CompanionDirectDelivery.UNCONFIRMED)
+                list[index] = list[index].copy(delivery = CompanionDirectDelivery.UNCONFIRMED, missedAck = true)
             }
         }
     }
@@ -316,7 +336,9 @@ class V1DirectConversations(
             if (conversation != null && conversation.generation == result.generation) {
                 messages[conversation.binding]?.let { list ->
                     val index = list.indexOfFirst { it.outgoing && it.messageId == result.messageId }
-                    if (index >= 0) list[index] = list[index].copy(delivery = laterPhase(list[index].delivery, result.phase))
+                    if (index >= 0) list[index] = list[index].copy(delivery = laterPhase(list[index].delivery, result.phase),
+                        missedAck = list[index].missedAck || result.phase == CompanionDirectDelivery.FAILED ||
+                            result.phase == CompanionDirectDelivery.UNCONFIRMED)
                 }
             }
             null
@@ -400,7 +422,7 @@ class V1DirectConversations(
                 val m = list[i]
                 if (m.outgoing && m.generation != result.generation &&
                     (m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED)
-                ) list[i] = m.copy(delivery = CompanionDirectDelivery.UNCONFIRMED)
+                ) list[i] = m.copy(delivery = CompanionDirectDelivery.UNCONFIRMED, missedAck = true)
                 // Reached the other device: the board still answers for its id, so keep asking for the receipt (D-264).
                 else if (m.outgoing && m.generation != result.generation && m.delivery == CompanionDirectDelivery.DELIVERED)
                     list[i] = m.copy(generation = result.generation)
@@ -434,5 +456,33 @@ class V1DirectConversations(
         CompanionDirectStatus.STALE -> V1DirectOutcome.STALE
         CompanionDirectStatus.UNAVAILABLE -> V1DirectOutcome.UNAVAILABLE
         else -> V1DirectOutcome.REFUSED
+    }
+}
+
+/**
+ * D-276 in chats outside a group: a sent message is unanswered once the device reported it failed or
+ * unconfirmed (or its resend window ended) and nothing since says Delivered or Collected. A refusal by
+ * this phone's own device never went on air and doesn't count. While a copy of an unanswered message
+ * is on its way again (Try again or a D-264 resend), the chat shows "Trying again".
+ */
+internal object V1DirectChatPause {
+    private fun acknowledged(m: V1DirectMessage) =
+        m.delivery == CompanionDirectDelivery.DELIVERED || m.delivery == CompanionDirectDelivery.COLLECTED
+
+    fun unanswered(m: V1DirectMessage) = m.outgoing && !acknowledged(m) && (m.missedAck || m.gaveUp)
+
+    /** [messages]: one chat, oldest first. */
+    fun of(messages: List<V1DirectMessage>): V1SendPauseState {
+        val paused = V1SendPause.paused(messages.asReversed().asSequence().map {
+            when {
+                !it.outgoing -> V1SendPause.Outcome.HEARD
+                acknowledged(it) -> V1SendPause.Outcome.ACKNOWLEDGED
+                unanswered(it) -> V1SendPause.Outcome.UNANSWERED
+                else -> V1SendPause.Outcome.OPEN
+            }
+        })
+        if (!paused) return V1SendPauseState()
+        val trying = messages.any { unanswered(it) && !it.gaveUp && it.delivery == CompanionDirectDelivery.QUEUED }
+        return V1SendPauseState(true, trying, messages.lastOrNull(::unanswered)?.text)
     }
 }

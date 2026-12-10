@@ -68,6 +68,28 @@ internal class V1TextOutbox(
     val entries: List<V1TextOutboxEntry> get() = snapshot.entries
     val received: List<V1ReceivedTextEntry> get() = snapshot.received
     private var retryReadyAt = 0L
+    /** D-276: the one Try again message allowed to go while sending is paused. */
+    private var probeId: Long? = null
+
+    /**
+     * D-276: read from the saved history, so it lasts across an app restart as the history does. Only
+     * "Delivery unconfirmed" counts as unanswered: a failed or refused send never went on air.
+     */
+    val pause: V1SendPauseState get() {
+        val paused = !unavailable && V1SendPause.paused((entries.map { it.id to outcome(it) } +
+            received.map { it.id to V1SendPause.Outcome.HEARD }).sortedByDescending { it.first }.asSequence().map { it.second })
+        if (!paused) return V1SendPauseState()
+        val trying = entries.any {
+            it.id == probeId && (it.state == V1TextOutboxPhase.WAITING || it.state == V1TextOutboxPhase.IN_FLIGHT)
+        }
+        return V1SendPauseState(true, trying, entries.lastOrNull { it.state == V1TextOutboxPhase.UNCONFIRMED }?.text)
+    }
+
+    private fun outcome(entry: V1TextOutboxEntry) = when (entry.state) {
+        V1TextOutboxPhase.SENT -> V1SendPause.Outcome.ACKNOWLEDGED
+        V1TextOutboxPhase.UNCONFIRMED -> V1SendPause.Outcome.UNANSWERED
+        else -> V1SendPause.Outcome.OPEN
+    }
 
     init {
         // A process interruption can occur between a write and the terminal board event.
@@ -97,6 +119,15 @@ internal class V1TextOutbox(
 
     fun enqueue(recipient: V1QuickStatusRecipient, text: String): Boolean {
         if (recipient !== this.recipient || V1TextComposer.refusal(text) != null) return false
+        // D-276: while paused only Try again (the newest unanswered text, once at a time) is taken.
+        val pause = pause
+        val probe = pause.paused
+        if (probe && (pause.trying || text != pause.retryText)) return false
+        // A Try again copy left waiting by an app restart is used rather than saved twice.
+        if (probe) entries.lastOrNull { it.state == V1TextOutboxPhase.WAITING && it.text == text }?.let {
+            probeId = it.id
+            return true
+        }
         val id = nextId() ?: return false
         val retained = entries.toMutableList()
         if (retained.size >= V1_TEXT_OUTBOX_LIMIT) {
@@ -107,7 +138,9 @@ internal class V1TextOutbox(
             retained.removeAt(oldestFinished)
         }
         retained.add(V1TextOutboxEntry(id, text, V1TextOutboxPhase.WAITING, attempts = 0, atMillis = wallClockMillis()))
-        return commit(snapshot.copy(entries = retained.toList()))
+        if (!commit(snapshot.copy(entries = retained.toList()))) return false
+        if (probe) probeId = id
+        return true
     }
 
     /**
@@ -209,7 +242,9 @@ internal class V1TextOutbox(
         }
     }
 
-    private fun waiting() = entries.firstOrNull { it.state == V1TextOutboxPhase.WAITING }
+    /** D-276: while paused, saved texts wait; only the Try again text goes. */
+    private fun waiting() = if (pause.paused) entries.firstOrNull { it.id == probeId && it.state == V1TextOutboxPhase.WAITING }
+        else entries.firstOrNull { it.state == V1TextOutboxPhase.WAITING }
 
     private fun replace(entry: V1TextOutboxEntry) =
         commit(snapshot.copy(entries = entries.map { if (it.id == entry.id) entry else it }))

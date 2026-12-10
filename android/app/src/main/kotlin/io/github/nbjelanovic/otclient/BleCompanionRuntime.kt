@@ -1729,6 +1729,7 @@ class BleCompanionRuntime(
                 queued = queued.map { it.second },
                 queueUnavailable = outbox.unavailable,
                 history = history.map { it.second },
+                pause = outbox.pause.takeUnless { benchQuickStatus } ?: V1SendPauseState(),
             )
         }
         return V1TextState(liveRecipient, received, textConversation.phase,

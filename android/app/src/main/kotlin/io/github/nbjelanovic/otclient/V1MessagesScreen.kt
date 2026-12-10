@@ -283,6 +283,7 @@ internal fun V1MessagesScreen(
                 if (chooseText(value)) drafts.updateDraft(V1MessageDraftRoute.PairedDevice, "")?.let { drafts = it }
             },
             notice = submissionNotice,
+            onTryAgain = { value -> chooseText(value) },
         )
         V1MessagesPage.LIST -> V1ConversationList(
             connectionStatus = connectionStatus,
@@ -391,6 +392,7 @@ private fun V1ConversationScreen(
     onDraftChange: (String) -> Unit,
     onSend: (String) -> Unit,
     notice: String?,
+    onTryAgain: (String) -> Unit = {},
 ) {
     // No notification for messages the person is reading; mark them seen while the screen is in front.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -476,6 +478,7 @@ private fun V1ConversationScreen(
                         }
                     }
                     notice?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    V1SendPauseNotice(textMessages.pause, enabled = textMessages.recipient != null, onTryAgain = onTryAgain)
                     if (textMessages.queueUnavailable) Text("Saved messages couldn't be opened or updated.",
                         style = MaterialTheme.typography.bodySmall)
                     else if (textMessages.recipient == null) Text(V1TextComposer.AUTHORITY_UNAVAILABLE,
@@ -493,7 +496,8 @@ private fun V1ConversationScreen(
             choices.forEach { value ->
                 val mapped = V1QuickStatusComposer.fromTemplate(value) != null
                 val enabled = if (mapped) quickStatus.recipient != null
-                    else textMessages.recipient != null && V1TextComposer.refusal(value) == null
+                    else textMessages.recipient != null && V1TextComposer.refusal(value) == null &&
+                        textMessages.pause.allows(value)
                 SuggestionChip(onClick = { onChoose(value) }, enabled = enabled, label = { Text(value) },
                     modifier = Modifier.semantics { contentDescription = "Send: $value" })
             }
@@ -509,7 +513,8 @@ private fun V1ConversationScreen(
             // The counter sits under Send so the box stays short and the history keeps its room.
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Button(onClick = { onSend(draft) },
-                    enabled = textMessages.recipient != null && V1TextComposer.refusal(draft) == null,
+                    enabled = textMessages.recipient != null && V1TextComposer.refusal(draft) == null &&
+                        textMessages.pause.allows(draft),
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Send") }
                 Text(V1ConversationRules.counter(draft), style = MaterialTheme.typography.bodySmall,
                     color = if (refusal != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
