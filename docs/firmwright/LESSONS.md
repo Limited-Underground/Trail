@@ -56,6 +56,7 @@ new one.
 | L-30 | - | Check that a receiver's RSSI follows distance before using it as a meter | heltec-v4.3/W-011, I-243 |
 | L-31 | - | Type a pairing code on a phone one digit at a time, and check it before Connect | 2026-12-09 bench 9-10 |
 | L-32 | - | At a phone step, log the phone too, and log every answer the board gives it | 2026-12-09 bench S2, I-257 |
+| L-36 | - | Read the flash layer under a file system before trusting its power-loss guarantee | wio-tracker-l1-pro/W-004, I-274 |
 
 ## L-01: Freeze the board identity first
 
@@ -314,3 +315,11 @@ The bench drove the second phone by `adb shell input text` to type the six-digit
 - source: 2026-12-09 bench sitting 1 step S2 (F6 quick statuses), I-257
 
 The boards logged one status queued, sent and acknowledged, but the phone said "Your device refused to send it.". The board logged only accepted sends, and no phone log was taken, so the answer the phone actually got (a refusal of a second tap, the trial allowing one status per arm) could only be inferred from code a day later. The prevention: a bench step that judges what a phone shows runs a logcat on that phone for the whole step, and the board logs every answer it sends the phone, refusals included (`phone send answered … disposition=`), not only the successes.
+
+## L-36: Read the flash layer under a file system before trusting its power-loss guarantee (Wio Tracker L1 Pro)
+
+- device: Wio Tracker L1 Pro
+- date: 2026-12-10
+- source: wio-tracker-l1-pro/W-004, I-274
+
+The nRF52 core offers `InternalFS`, LittleFS on the 7 internal-flash pages at 0xED000, and its Bluetooth library keeps bonds there. LittleFS survives a power cut only if each block erase touches that block alone. The core gives LittleFS 128-byte blocks and maps them onto 4 KB pages through one RAM page cache: every flush erases and rewrites the whole page, so a cut between the erase and the rewrite loses up to 32 blocks of unrelated files and directories. Found by reading `flash_cache.c` before using it (Trail PR #412), not on a board. The prevention: before a port stores keys or an owner record, read the storage code down to the erase and program calls and check that one erase never covers data the layer above did not ask to rewrite; then host-test a power cut at every flash operation against a fake that behaves like the real flash (word programming, bits only cleared, cut words half programmed, cut erases moving bits towards one).

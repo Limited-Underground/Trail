@@ -266,3 +266,120 @@ None.
 Unchanged from the previous entry.
 
 ### Later findings
+
+## W-004: Storage layer on internal flash (issue #344 step 2, storage part)
+
+- date: 2026-12-10
+- stage: 3 and 4 (build and host tests)
+- author: Claude (session started by the coordinator for #344 step 2)
+- hardware: none (build only; the unit stays MeshParty's Meshtastic radio)
+- go-ahead: none needed (no hardware, D-234)
+- commits: b3d85da6, 4e306865
+- pr: #412
+- issue: #344
+- refs: R-08, R-09, R-10, R-20, R-21
+
+### Goal
+
+Give the Wio target the storage half of step 2: a store in the nRF52840's
+internal flash behind the shared key/value interface the Heltec serves from
+ESP-IDF NVS, build-only, with host tests. Bluetooth is the other half.
+
+### Done
+
+1. Read the core's storage code before choosing it. Its `InternalFS`
+   (LittleFS 1.6, the 7 pages at 0xED000) emulates 128-byte blocks on 4 KB
+   pages through one RAM page cache (`flash_cache.c`): each flush erases and
+   rewrites a whole page, so a power cut there can lose unrelated files.
+   Its Bluetooth library calls `InternalFS.begin()` from `bond_init()`, which
+   erases and formats a region it cannot mount.
+2. Wrote an own page journal for the same 7 pages
+   (`src/wio_l1_flash_journal.*`), the shared `PersistentKvBackend` on top of
+   it (`src/wio_l1_journal_kv.*`) and an NVMC port that refuses while the
+   SoftDevice runs (`src/wio_l1_nvmc_flash.*`).
+3. `main.cpp` probes storage read-only at boot and prints a storage line; the
+   image never formats, writes or erases.
+4. Host tests `tests/host/wio_l1_storage_tests.cpp` with a fake that behaves
+   like the NVMC (R-08), registered in `tools/Test-Host.ps1`; target tests
+   extended.
+5. Two offline builds from empty folders; target README storage section with
+   the Heltec and Wio side by side.
+6. An independent review (separate agent, code only) found two defects,
+   fixed in `4e306865`: a power cut while the first format programs a page
+   header, or while a leftover header is erased, left a page that read as
+   foreign, so the region stayed closed until an explicit erase; and a failed
+   flash read during a key lookup was taken as a missing key. New test groups
+   for both fail on `b3d85da6` and pass on `4e306865`. Two more offline
+   builds (`s2-c`, `s2-d`) after the fix.
+
+### Commands
+
+    D:\LimitedUnderground\Build\worktrees\trl-wio> g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -O1 -I firmware/components/persistence/include tests/host/wio_l1_storage_tests.cpp firmware/targets/wio_tracker_l1_radio_off/src/wio_l1_flash_journal.cpp firmware/targets/wio_tracker_l1_radio_off/src/wio_l1_journal_kv.cpp firmware/components/persistence/src/persistent_storage_kv.cpp -o D:/LimitedUnderground/Build/trl-wio-build/out/host/wio_l1_storage_tests.exe
+    python -B tests/host/wio_tracker_l1_target_tests.py
+    D:\LimitedUnderground\Build\trl-wio-build\Build-WioL1.ps1 -Name s2-a
+    D:\LimitedUnderground\Build\trl-wio-build\Build-WioL1.ps1 -Name s2-b
+    D:\LimitedUnderground\Build\trl-wio-build\Build-WioL1.ps1 -Name s2-c
+    D:\LimitedUnderground\Build\trl-wio-build\Build-WioL1.ps1 -Name s2-d
+    tools\Test-Host.ps1 -Shard Native
+
+The offline build uses `D:\LimitedUnderground\Build\trl-wio-build\out\platformio.local.ini`,
+regenerated from the target's `platformio.ini` (the step 1 copy is kept as
+`platformio.local.step1.ini`).
+
+### Results
+
+- `wio_l1_storage_tests`: pass, 0.8 s. Power cut at every flash operation
+  of a plain write (21 operations) and a compacting write (111), each also
+  with a second cut during the repair at the next start: the key is always
+  the old or the new value, other keys survive, the next write works.
+  4,000 random steps with 93 cuts: consistent. 20,000 writes of 32-64 B:
+  76 to 77 erases per page. No word written twice, no bit set by a program.
+  After the review fixes: cuts at every one of the 4 operations of the first
+  format, each followed by a cut at every point of the repair: all 24 pairs
+  end in a working journal; cuts while erasing leftover pages: all recover;
+  failing reads return not_ready and change nothing.
+- `wio_tracker_l1_target_tests.py`: PASS.
+- Build `s2-a` and `s2-b` (`b3d85da6`): 56,064 B flash, 10,428 B static RAM;
+  ELF `edb72819e4869d43c2e3727cbe2d04a911991eea448bd21e38a7a96dcc24c312`, HEX
+  `0baf65eb82e56b175aeb4a918bce73a85d812075ac6cf66a98282470c3443352` in both.
+- Build `s2-c` and `s2-d` (`4e306865`, the PR head's code): 55,776 B flash,
+  10,428 B static RAM; ELF
+  `8de21ea287ad67ac4be15ce2c3a3a3593cfc6f667dfd106e74175379a380dd52`, HEX
+  `660511da7e05e846e7a3137b6595dc0eb9b05f3e04a341b20cf3c4767a17557c` in both;
+  only the 7 newlib stub link warnings; no `InternalFS` or LittleFS symbol
+  in the ELF.
+- Native host shard: the first run stopped at the Firmwright records test,
+  which read this entry's draft (a PR-number placeholder and a bare W-004 in
+  a lesson heading); fixed, rerun recorded in the PR.
+
+### Dead ends
+
+- The first test run took minutes: every lookup re-read and re-checked every
+  entry (quadratic, and slow on the board too, R-09). Replaced by a RAM index
+  of live keys built once when the journal opens.
+- Two test mistakes, not journal faults: a page filler loop that never ended
+  (a filler write compacted the page and freed it again) and a check that
+  expected a cut write to keep the new value.
+
+### Decisions
+
+- No owner decision needed. Own journal instead of `InternalFS` (reason
+  above); the Bluetooth step drives the SoftDevice directly instead of the
+  core's Bluetooth library, so `InternalFS` is never started.
+
+### Back-references
+
+- risk: R-08
+- risk: R-09
+- risk: R-10
+- lesson: L-24
+- lesson: L-36
+
+### Next
+
+Step 2, Bluetooth part (build only, next PR): SoftDevice S140 driven
+directly, a SoftDevice flash path for the journal, the Heltec GATT layout with
+Service Changed, LE Secure Connections bonding with keys in the journal, no
+advertising until the owner's first-boot session.
+
+### Later findings

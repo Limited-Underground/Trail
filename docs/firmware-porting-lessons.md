@@ -120,6 +120,11 @@ map/bond erasure, and automatic 60-second unowned-boot pairing.
 - Define generation exhaustion, corrupt/extra inventory, cleanup failure,
   power loss, and callback reentry. Fail closed into an explicit reconciliation
   state when exact authority cannot be reconstructed.
+- Before trusting a framework's storage, read the layer under it: a file
+  system's power-loss guarantee holds only if its block device erases and
+  programs exactly the blocks it is told to. Host-test a power cut at every
+  flash operation against a fake that behaves like the real flash
+  ([L-36](firmwright/LESSONS.md#l-36-read-the-flash-layer-under-a-file-system-before-trusting-its-power-loss-guarantee-wio-tracker-l1-pro)).
 
 ### 6. Validate the composed target before hardware
 
