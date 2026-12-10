@@ -14,25 +14,32 @@ mesh, so the numbers are judgement. Nothing was taken from other mesh firmware o
 phone was touched.
 
 - Rule (`V1SendPause.kt`): a chat pauses when its last 2 finished sent messages were unanswered and
-  nothing was heard from the other side since; messages still on their way count neither way. The
-  chat says "Messages aren't getting through. Sending is paused." and "Need assistance still sends.",
-  greys out Send and text quick messages (the draft stays), and offers Try again, which sends the
-  newest unanswered message once ("Trying again…" meanwhile). Need assistance is never paused.
+  nothing was heard from the other side since; messages still on their way count neither way. Any
+  acknowledgement lifts it, also a late one for an older message (the messages already unanswered
+  then stop counting). The chat says "Messages aren't getting through. Sending is paused." and "Need
+  assistance and the other quick statuses still send.", greys out Send and other quick messages (the
+  draft stays), and offers Try again, which sends the newest unanswered message once ("Trying again…"
+  meanwhile). The four quick statuses are never paused, and their acknowledgement lifts the pause.
 - Paired device (`V1TextOutbox.kt`): only "Delivery unconfirmed" counts (a failed or refused send
-  never went on air); saved texts wait while paused; the pause is read from the saved history, so it
-  lasts across an app restart. Quick statuses keep their own lane.
+  never went on air); saved texts wait while paused; the pause is read from the saved history after
+  a stored start (file version 4), so it lasts across an app restart. The start moves when a different
+  device is bound (it starts unpaused) and when a quick status, which keeps its own lane, is
+  acknowledged by the other device.
 - Group (`V1GroupChat.kt`): a message counts only when no member acknowledged it (one member away
   does not pause the group); one that reached nobody connected doesn't count; any message from anyone
-  in the group lifts it. History lives in memory, so a restart clears it.
+  in the group lifts it, and a member's first acknowledgement of any text clears the texts already
+  unanswered. History lives in memory, so a restart clears it.
 - Chat outside a group (`V1DirectConversations.kt`): a message counts once the device reported a copy
   failed or unconfirmed (or new keys made it unconfirmed) and nothing since says Delivered or
-  Collected. Try again resends that same message with its id (D-264), so the other phone shows it
-  once. The D-264 resends continue and lift the pause on an acknowledgement.
+  Collected; an acknowledgement of any message clears the unanswered mark on the others. Try again
+  resends that same message with its id (D-264), so the other phone shows it once, also after the
+  24 h resend window, and never while a copy of it waits for the device's answer. The D-264 resends
+  continue and lift the pause on an acknowledgement.
 - Not done: a device-side backstop (D-276, later); the device's own key-renewal traffic in a chat
   outside a group is not paused by the app (Portfolio I-276).
 - Tests (2026-12-10, Windows, from main `7952cb33`): `:protocol:test` 166 and
-  `:app:testDebugUnitTest` 1,110 tests, 0 failures (new `V1SendPauseTest` 12,
-  `V1SendPauseNoticeTest` 1); `:app:assembleDebug` built; `:app:lintDebug` reports only
+  `:app:testDebugUnitTest` 1,117 tests, 0 failures (new `V1SendPauseTest` 18,
+  `V1SendPauseNoticeTest` 1; codec test for file version 4), after the review fixes; `:app:assembleDebug` built; `:app:lintDebug` reports only
   `OldTargetApi` on `targetSdk = 35`, which appeared on this PC with the Android 36 platform install
   and shows on main too (Portfolio I-277).
 - Bench: paired chat with the other device off (2 texts, pause, Need assistance still sends, Try
