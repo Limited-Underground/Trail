@@ -582,11 +582,13 @@ unsigned test_recoverable_tail(bool staged = false) {
 }
 
 // I-255: with staged saves a request can end between two commit stages (the
-// phone withdraws, or the attempt times out). The records are then as after a
-// power cut at that point: the attempt fails and the existing recovery
-// finishes the pairing on both boards.
+// phone withdraws, or its deadline passes). The records are then as after a
+// power cut at that point: the attempt fails and the existing recovery (the
+// board's next "Pair two boards" start routes into it, in the same boot or
+// after a restart) finishes the pairing on both boards.
 unsigned test_staged_commit_interruption() {
     unsigned groups = 0;
+    for (const bool deadline : {false, true})
     for (const bool on_a : {true, false}) {
         for (unsigned after_stage = 1; after_stage <= 3; ++after_stage) {
             Board a(InvitationRole::initiator, 1, 100), b(InvitationRole::responder, 81, 50100);
@@ -600,14 +602,21 @@ unsigned test_staged_commit_interruption() {
                 if (withdrawn || target.session->pairing_completion().phase != PairingCompletionPhase::completing)
                     return;
                 if (++seen < after_stage) return;  // one stage per tick on the target
-                CHECK(target.request.cancel_exact(target.request.request()));
+                if (deadline) {
+                    target.clock_base_ms += 400000;  // past the 300 s request deadline
+                } else {
+                    CHECK(target.request.cancel_exact(target.request.request()));
+                }
                 withdrawn = true;
             });
             CHECK(withdrawn);
             CHECK(on_a ? initial.a == Outcome::failed : initial.b == Outcome::failed);
             CHECK(!(on_a ? initial.ready_a : initial.ready_b));
             const auto stopped = on_a ? initial.completion_a.phase : initial.completion_b.phase;
-            CHECK(stopped == PairingCompletionPhase::completing);
+            // Inside the commit, or (deadline after stage 3) committed with its
+            // Committed receipt never sent, as after a lost final frame.
+            CHECK(stopped == PairingCompletionPhase::completing ||
+                  (deadline && after_stage == 3 && stopped == PairingCompletionPhase::committed));
             a.recover(171);
             b.recover(211);
             Limits limits{};
@@ -1067,7 +1076,7 @@ namespace pairing_adapter_test {
 // the board's real approvers bound, so pages are approved exactly as on the
 // board: F9 with AutomaticReviewApprover, F5 with PhoneReviewApprover and each
 // phone approving its board's PEER ID slot as it reads it.
-unsigned test_real_approvers_through_the_review() {
+unsigned test_real_approvers_through_the_review(bool paced = false) {
     using Evidence = EnrollmentCandidateSession::DirectPairingEvidence;
     const auto tap = [](PhoneApprovalAuthority& slots, Board& board, std::uint64_t now_ms) {
         const ApprovalOwner who{board.authority.value.context.owner, board.authority.value.context.owner_generation};
@@ -1106,6 +1115,9 @@ unsigned test_real_approvers_through_the_review() {
         }
         Limits limits{};
         limits.direct_completion = direct;
+        // I-255: as on the board, one step and one durable save per call.
+        stage(a, b, paced);
+        limits.one_step_per_service = paced;
         std::optional<Evidence> proof_a, proof_b;
         const auto result = drive(a, b, -1, -1, 123456, TailFault::none, limits, false, [&](auto) {
             if (!direct || proof_a) return;
@@ -1168,7 +1180,8 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (name == "real-approvers") {
-            const auto count = pairing_adapter_test::test_real_approvers_through_the_review();
+            const auto count = pairing_adapter_test::test_real_approvers_through_the_review() +
+                pairing_adapter_test::test_real_approvers_through_the_review(true);
             std::cout << "PASS " << count << " pairing session adapter groups\n";
             return 0;
         }
@@ -1316,6 +1329,7 @@ int main(int argc, char** argv) {
     }
     groups += test_direct_pairing_consent();
     groups += test_real_approvers_through_the_review();
+    groups += test_real_approvers_through_the_review(true);
     groups += test_recoverable_tail();
     groups += test_recoverable_tail(true);
     groups += test_staged_commit_interruption();

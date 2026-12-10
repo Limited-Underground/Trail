@@ -436,6 +436,97 @@ void native_scope_pairing_bounded() {
     CHECK(before.tracked && before.tracked == before.actual);
 }
 
+// I-255 (review of PR #408): with staged saves a chat attempt can stop between
+// commit stages, on the phone's cancel or its deadline. Board A keeps its
+// records in a native conversation scope. Neither board then has a chat (both
+// finishes refused, the phone is told the attempt failed), A's row is the
+// half chat that End chat or a new attempt with the same device (I-252)
+// retires, that clears every record of the scope, and the same scope then
+// pairs a full chat.
+void native_scope_interrupted_commit() {
+    for (const bool deadline : {false, true}) {
+        for (unsigned after_stage = 1; after_stage <= 3; ++after_stage) {
+            f5_test::active_case = deadline ? "I-255: deadline between commit stages (native scope)"
+                                            : "I-255: cancel between commit stages (native scope)";
+            fake::reset();
+            target::DirectNvsStorage native;
+            CHECK(native.ready());
+            auto& scope = *native.scope(0);
+            const pairing_adapter_test::SessionStores stores{&scope.external(Store::journal),
+                &scope.external(Store::binding), &scope.external(Store::boot), &scope.external(Store::completion),
+                &scope, &scope, scope.archive_capacity()};
+            const auto attempt = [&](bool interrupt) {
+                MemoryCatalog catalog_a, catalog_b;
+                Board board_a(InvitationRole::initiator, 1, 100, true, &stores);
+                Board board_b(InvitationRole::responder, 81, 50100, true);
+                board_a.adapter->stage_saves(true);
+                board_b.adapter->stage_saves(true);
+                Side a(board_a, 31), b(board_b, 131);
+                QueuedRadio radio_a, radio_b;
+                PacketClaims lanes_a(radio_a, nullptr), lanes_b(radio_b, nullptr);
+                AuthenticatedPairing pairing_a(a, &native), pairing_b(b, nullptr);
+                Owner owner_a(catalog_a, pairing_a, lanes_a), owner_b(catalog_b, pairing_b, lanes_b);
+                begin(owner_a, board_a);
+                begin(owner_b, board_b);
+                const auto ticket_a = owner_a.request(), ticket_b = owner_b.request();
+                std::optional<DirectBinding> binding_a, binding_b;
+                Limits limits{};
+                limits.direct_completion = true;
+                limits.one_step_per_service = true;
+                unsigned seen = 0;
+                bool stopped = false;
+                const auto result = pairing_adapter_test::drive(board_a, board_b, -1, -1, f5_test::pairing_code,
+                    pairing_adapter_test::TailFault::none, limits, false, [&](std::uint64_t) {
+                        if (!binding_a) {
+                            const auto review_a = pairing_a.reviewed(ticket_a), review_b = pairing_b.reviewed(ticket_b);
+                            if (!review_a || !review_b) return;
+                            CHECK(owner_a.accept(board_a.authority.value, ticket_a) == DirectResult::ok);
+                            CHECK(owner_b.accept(board_b.authority.value, ticket_b) == DirectResult::ok);
+                            binding_a = review_a;
+                            binding_b = review_b;
+                            return;
+                        }
+                        if (!interrupt || stopped ||
+                            board_a.session->pairing_completion().phase != PairingCompletionPhase::completing) return;
+                        if (++seen < after_stage) return;  // one commit stage per tick
+                        if (deadline) board_a.clock_base_ms += 400000;  // past the request deadline
+                        else CHECK(board_a.request.cancel_exact(board_a.request.request()));
+                        stopped = true;
+                    });
+                CHECK(binding_a && binding_b);
+                if (!interrupt) {
+                    CHECK(result.a == Outcome::paired && result.b == Outcome::paired);
+                    CHECK(owner_a.finish(board_a.authority.value, ticket_a) == DirectResult::ok);
+                    CHECK(owner_b.finish(board_b.authority.value, ticket_b) == DirectResult::ok);
+                    return;
+                }
+                CHECK(stopped && result.a == Outcome::failed);
+                // Stopped inside the commit, or (deadline after stage 3) with the commit
+                // done and its Committed receipt never sent: the public journal was
+                // already committed, so the completion record says so.
+                CHECK(result.completion_a.phase == PairingCompletionPhase::completing ||
+                      (deadline && after_stage == 3 && result.completion_a.phase == PairingCompletionPhase::committed));
+                // No chat on either board: A never sends its Committed receipt.
+                CHECK(!board_a.session->direct_peer_committed({binding_a->peer, binding_a->scope}));
+                CHECK(!board_b.session->direct_peer_committed({binding_b->peer, binding_b->scope}));
+                CHECK(owner_a.finish(board_a.authority.value, ticket_a) != DirectResult::ok);
+                CHECK(owner_b.finish(board_b.authority.value, ticket_b) != DirectResult::ok);
+                // End chat on A's half chat clears every record of its scope.
+                board_a.adapter.reset();
+                (void)board_a.session->close();
+                board_a.session.reset();
+                CHECK(owner_a.end(*binding_a) == DirectResult::ok && !owner_a.scope_slot(*binding_a));
+                PairingCompletionJournal cleared(scope.external(Store::completion));
+                CHECK(cleared.initialize() && cleared.snapshot().phase == PairingCompletionPhase::none);
+                CHECK(native.tracked_entries() == fake::entries(target::DirectNvsStorage::kNamespace));
+            };
+            attempt(true);
+            attempt(false);  // the cleared scope pairs a full chat
+            CHECK(native.tracked_entries() == fake::entries(target::DirectNvsStorage::kNamespace));
+        }
+    }
+}
+
 void exercise() {
     fake::reset();
     Native native_packets;
@@ -1301,9 +1392,10 @@ void radio_conversation() {
 
 int main() {
     direct_text_test::native_scope_pairing_bounded();
+    direct_text_test::native_scope_interrupted_commit();
     direct_text_test::native_scope_pairing();
     direct_text_test::exercise();
     direct_text_test::radio_conversation();
-    std::cout << "PASS 6 direct protected text groups\n";
+    std::cout << "PASS 7 direct protected text groups\n";
     return 0;
 }

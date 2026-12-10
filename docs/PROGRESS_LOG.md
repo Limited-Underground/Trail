@@ -41,9 +41,14 @@ Part of #100 (F9). Portfolio I-255 and I-246. Found at the V1 bench sitting 2 (2
   native conversation scope on the real target storage with simulated NVS): the largest call fell
   from 50 writes and about 2,800 NVS reads to 18 writes and at most 150 reads, at most one partition
   scan per attempt, and the tracked entry count equals the namespace's real count.
-  `pairing_session_adapter_tests` (73 groups): staged pairing matches one-call pairing, the 12
-  recoverable tail faults with staged saves, and a request stopped after commit stage 1, 2 or 3 on
-  either board fails the attempt and the existing recovery finishes both boards.
+  `pairing_session_adapter_tests` (81 groups): staged pairing matches one-call pairing, the 12
+  recoverable tail faults with staged saves, a request cancelled or past its deadline after commit
+  stage 1, 2 or 3 on either board fails the attempt and the existing recovery finishes both boards,
+  and the D-271 real-approver test also runs with one step per call. `native_scope_interrupted_commit`
+  (F9, native scope): the same stops leave no chat on either board, End chat clears every record of
+  the scope and the scope then pairs a full chat. A deadline after stage 3 still lets the last stage
+  mark the completion committed (the public journal is already committed); the Committed receipt is
+  then never sent, as after a lost final frame.
   `test_one_step_per_service_call` in `pairing_coordinator_tests` (33 groups);
   `chat_and_location_requests_are_wiped` in the configuration dispatcher tests; the target source
   check covers the four wipe sites.
