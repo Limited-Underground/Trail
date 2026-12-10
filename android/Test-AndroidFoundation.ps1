@@ -14,8 +14,8 @@ $wrapper = Join-Path $PSScriptRoot 'gradlew.bat'
 if (-not (Test-Path -LiteralPath $java)) {
     throw "JDK java.exe was not found below the supplied JdkRoot."
 }
-if (-not (Test-Path -LiteralPath (Join-Path $AndroidSdkRoot 'platforms\android-35\android.jar'))) {
-    throw "Android SDK platform 35 was not found below the supplied AndroidSdkRoot."
+if (-not (Test-Path -LiteralPath (Join-Path $AndroidSdkRoot 'platforms\android-36\android.jar'))) {
+    throw "Android SDK platform 36 was not found below the supplied AndroidSdkRoot."
 }
 if (-not (Test-Path -LiteralPath $wrapper)) {
     throw 'The checked-in Gradle wrapper is missing.'

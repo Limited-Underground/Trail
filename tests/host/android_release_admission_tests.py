@@ -95,7 +95,7 @@ def test_exact_shape_rejects_missing_and_extra_fields() -> None:
 
 def test_release_baseline_and_version_coherence_fail_closed() -> None:
     value = plan()
-    value["application"]["target_sdk"] = 36
+    value["application"]["target_sdk"] = 37
     expect_error(value, "accepted baseline")
     value = plan()
     value["application"]["candidate_version_code"] = 2
