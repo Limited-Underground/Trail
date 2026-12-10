@@ -107,6 +107,14 @@ reads its region. Host-tested, not yet on the phones
 ([progress entry](PROGRESS_LOG.md#ot-0401-app-bench-fixes-lock-screen-text-notification-over-settings-problem-report)).
 Part of #95 and #103.
 
+The 2026-12-10 D-271 checkpoint 1 bench found the Group tab saying "not in a group yet" under
+"Joined" after a QR join (I-264) and no Cancel on the Pair two devices waiting screen (I-267). A
+finished join now reads the groups again until the joined group shows, and the waiting screen has
+Cancel on both phones (it answers the device's approval request with Reject, the only phone-to-device
+cancel for board pairing). Host-tested, not yet on the phones
+([progress entry](PROGRESS_LOG.md#ot-0404-app-group-tab-shows-the-joined-group-cancel-while-pairing-two-devices-i-264-i-267)).
+Part of #99 and #100.
+
 ## App languages
 
 The app has a language framework (D-192): ten languages, a Language choice

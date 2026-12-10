@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.KeyboardType
 import io.github.nbjelanovic.otprotocol.COMPANION_PAIRING_CODE_MAX
@@ -33,6 +34,8 @@ import kotlinx.coroutines.delay
 
 // D-110: 5 minutes (was 2, D-087), the same as the board's request window.
 internal const val BOARD_PAIRING_WINDOW_MILLIS = 300_000L
+private const val CANCEL_REJECT_TRIES = 10
+private const val CANCEL_REJECT_RETRY_MILLIS = 1_000L
 
 sealed interface BoardPairingState {
     data object Available : BoardPairingState
@@ -117,6 +120,8 @@ internal fun V1BoardPairingPanel(
     var submittedInitiatorCode by remember { mutableStateOf<String?>(null) }
     var sendFailed by remember { mutableStateOf(false) }
     var resumeRequested by remember(state) { mutableStateOf(false) }
+    // I-267: the attempt (named by its pairing window) the person cancelled on this phone.
+    var cancelledDeadline by rememberAcrossRotation<Long?> { null }
     val deadline = (state as? BoardPairingState.Ready)?.deadlineMillis
     var remaining by remember(deadline) { mutableLongStateOf(deadline?.let { (it - clockMillis()).coerceAtLeast(0) } ?: 0) }
     LaunchedEffect(deadline) {
@@ -139,12 +144,30 @@ internal fun V1BoardPairingPanel(
         onDirectAction(V1DirectAction.WatchApprovals(attemptActive))
         onDispose { onDirectAction(V1DirectAction.WatchApprovals(false)) }
     }
+    // I-267: the device has no way to stop a pairing attempt before it finds the other device. Once it
+    // does, it asks this phone to approve that device: a cancelled attempt answers Cancel (the approval
+    // card's Reject), which ends the attempt on the device.
+    val cancelled = deadline != null && cancelledDeadline == deadline && attemptActive
+    val cancelSlot = approval?.takeIf { cancelled && boardPairApprovalLines(it) != null }
+    val latestDirectAction by rememberUpdatedState(onDirectAction)
+    fun cancelAttempt(attempt: Long) {
+        cancelledDeadline = attempt
+        submittedInitiatorCode = null
+        onInitiatorCodeSubmitted?.invoke(null)
+    }
+    LaunchedEffect(cancelSlot) {
+        val slot = cancelSlot ?: return@LaunchedEffect
+        repeat(CANCEL_REJECT_TRIES) {
+            if (latestDirectAction(V1DirectAction.Reject(slot))) return@LaunchedEffect
+            delay(CANCEL_REJECT_RETRY_MILLIS)
+        }
+    }
     // Codes are read between two phones and two device screens (D-221 Q-13).
     V1KeepScreenOnWhile(attemptActive || role != null)
 
     Text("Pair two devices", style = MaterialTheme.typography.titleMedium)
     val visibleInitiatorCode = if (onInitiatorCodeSubmitted != null) retainedInitiatorCode else submittedInitiatorCode
-    if (attemptActive) visibleInitiatorCode?.let { code ->
+    if (attemptActive && !cancelled) visibleInitiatorCode?.let { code ->
         Text(code, style = MaterialTheme.typography.displaySmall)
     }
     when (state) {
@@ -156,22 +179,31 @@ internal fun V1BoardPairingPanel(
         is BoardPairingState.Ready -> {
             if (remaining > 0) {
                 val lines = approval?.let { boardPairApprovalLines(it) }
-                if (approval != null && lines != null) {
+                if (cancelled) {
+                    Text("Pairing cancelled on this phone.")
+                    Text("Your device stops trying when it finds the other device or when the pairing window ends. It doesn't pair.")
+                } else if (approval != null && lines != null) {
                     Text("Approve the other device", style = MaterialTheme.typography.titleMedium)
                     Text(lines.first)
                     Text(lines.second, style = MaterialTheme.typography.titleLarge)
                     Text("The other phone shows the same two IDs the other way round. Approve only if they match.")
                     Button(onClick = { onDirectAction(V1DirectAction.Approve(approval)) }) { Text("Approve") }
-                    OutlinedButton(onClick = { onDirectAction(V1DirectAction.Reject(approval)) }) { Text("Cancel") }
+                    // Cancel answers this slot with Reject (sent once, by the effect above).
+                    OutlinedButton(onClick = { cancelAttempt(state.deadlineMillis) }) { Text("Cancel") }
                 } else {
                     Text("Keep the devices close.\nThis phone asks you to approve the other device when the devices find each other. Nothing to press on the devices.")
+                    // I-267: a way out before the window ends, on both phones.
+                    OutlinedButton(onClick = { cancelAttempt(state.deadlineMillis) }) { Text("Cancel") }
                 }
                 val seconds = (remaining + 999) / 1000
                 Text("Pairing window: ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')} left")
                 return
             }
-            Text("Pairing result unavailable.")
-            Text("Check your MeshTrail device screen.")
+            if (cancelledDeadline == state.deadlineMillis) Text("Pairing was cancelled.")
+            else {
+                Text("Pairing result unavailable.")
+                Text("Check your MeshTrail device screen.")
+            }
         }
         is BoardPairingState.Rejected -> if (role == null) Text(boardPairingRejection(state.reason))
         BoardPairingState.Unknown -> {
@@ -180,7 +212,10 @@ internal fun V1BoardPairingPanel(
         }
         is BoardPairingState.Result -> {
             if (state.historical) Text("Last pairing attempt")
-            val (title, detail) = boardPairingResultText(state.result)
+            // I-267: the attempt cancelled on this phone ends refused on the device; say what the person did.
+            val (title, detail) = if (cancelledDeadline != null && !state.historical &&
+                (state.result.state == CompanionPairingState.FAILED || state.result.state == CompanionPairingState.CANCELLED)
+            ) "Pairing was cancelled." to null else boardPairingResultText(state.result)
             Text(title)
             detail?.let { Text(it) }
             if (state.result.state == CompanionPairingState.INCOMPLETE && !resumeRequested) {
@@ -221,6 +256,7 @@ internal fun V1BoardPairingPanel(
                 val submittedCode = codeText
                 codeText = ""
                 role = null
+                cancelledDeadline = null
                 val starterCode = submittedCode.takeIf { selectedRole == CompanionEnrollmentRole.INITIATOR }
                 onInitiatorCodeSubmitted?.invoke(starterCode)
                 sendFailed = !submit(CompanionActionRequest(

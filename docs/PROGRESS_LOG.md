@@ -4,6 +4,31 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
+### OT-0404 App: Group tab shows the joined group; Cancel while pairing two devices (I-264, I-267)
+
+Part of #99 and #100. Portfolio I-264 and I-267, found at the 2026-12-10 D-271 checkpoint 1 bench
+(app `aa5dc85d`). No phone or board was touched.
+
+- I-264: after a QR join the Group tab showed "Joined. Your device is now in the group." under "You're
+  not in a group yet" until Refresh groups was tapped. The tab read the groups once when the join
+  reached Joined, giving up after five tries in about 5 s while another request held the device's
+  lane, and stopping after one read even if that read came back before the device listed the group.
+  Now a finished join reads the groups again until the joined group shows (at most 30 tries, 3 s apart
+  after each read), and while it reads the tab says "Reading the new group from your device." instead
+  of "not in a group yet".
+- I-267: the Pair two devices waiting screen ("Keep the devices close …") now has Cancel on both
+  phones. The device has no command to stop a board pairing attempt before it finds the other device;
+  the only phone-to-device cancel is Reject of the device's approval request (the approval card's
+  Cancel, D-271), which ends the device's review at once. So Cancel marks the attempt cancelled on
+  this phone, hides the code, and answers the device's approval request with Reject as soon as it
+  comes; the screen says "Pairing cancelled on this phone." and, once the attempt ends, "Pairing was
+  cancelled." The approval card's Cancel uses the same path. If the devices never find each other the
+  device keeps its attempt until the pairing window ends, so Start pairing answers busy until then
+  (new I-272).
+- Run: `:protocol:test` 166 tests, `:app:testDebugUnitTest` 1,103 tests, 0 failures; `:app:lintDebug` no issues; `:app:assembleDebug` built; repository documentation checks pass. The new I-264 UI test fails with the old refresh logic (it shows "not in a group yet"
+  under "Joined"). Not checked on a phone: next checkpoint 1 bench (QR join; Pair two devices, Cancel
+  on each side).
+
 ### OT-0403 Pairing saves no longer block the board for seconds; chat requests wiped (I-255, I-246)
 
 Part of #100 (F9). Portfolio I-255 and I-246. Found at the V1 bench sitting 2 (2026-12-09, steps
