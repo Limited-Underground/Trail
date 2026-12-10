@@ -236,6 +236,6 @@ class I086QueuedGattShadow : ShadowBluetoothGatt() {
     }
 
     @Implementation
-    fun writeDescriptor(descriptor: BluetoothGattDescriptor, value: ByteArray): Int =
+    override fun writeDescriptor(descriptor: BluetoothGattDescriptor, value: ByteArray): Int =
         BluetoothStatusCodes.SUCCESS
 }
