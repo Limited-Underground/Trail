@@ -1,0 +1,264 @@
+#include "opentrail/discovery_board.hpp"
+
+#include <algorithm>
+
+namespace opentrail::companion::discovery {
+namespace {
+
+using Op = DirectConfigurationOperation;
+using Status = DirectConfigurationStatus;
+
+template <std::size_t Max>
+void put_name(DirectConfigurationDiscovery& d, const wire::Name<Max>& name) {
+    d.name = {};
+    d.name_size = name.size;
+    std::copy(name.bytes.begin(), name.bytes.begin() + name.size, d.name.begin());
+}
+
+std::uint32_t remaining(std::uint64_t deadline_ms, std::uint64_t now_ms) {
+    return deadline_ms > now_ms ? static_cast<std::uint32_t>(deadline_ms - now_ms) : 0;
+}
+
+}  // namespace
+
+void BoardDiscovery::set_profile(const std::uint8_t* name, std::size_t size, bool visible) {
+    const bool named = responder_.set_name(name, size);
+    (void)requests_.set_name(name, size);
+    // Off (hidden, or no valid name): no reply, no request held, tokens forgotten.
+    responder_.set_discoverable(visible && named);
+}
+
+template <class Frame>
+bool BoardDiscovery::queue(const Frame& frame, std::uint64_t not_before_ms) {
+    // A free place, or the one due last gives way (the newest frames matter most).
+    auto* place = &outbox_[0];
+    for (auto& o : outbox_) {
+        if (o.size == 0) { place = &o; break; }
+        if (o.not_before_ms > place->not_before_ms) place = &o;
+    }
+    Out out{};
+    out.size = wire::encode(frame, out.bytes.data(), out.bytes.size());
+    if (out.size == 0) return false;
+    out.not_before_ms = not_before_ms;
+    *place = out;
+    return true;
+}
+
+void BoardDiscovery::pull_starts(std::uint64_t now_ms) {
+    while (auto start = requests_.take_start(now_ms)) {
+        auto* place = &starts_[0];
+        for (auto& s : starts_) {
+            if (!s || s->machine_deadline_ms <= now_ms) { place = &s; break; }
+            if (s->machine_deadline_ms < (*place)->machine_deadline_ms) place = &s;
+        }
+        *place = *start;
+    }
+}
+
+bool BoardDiscovery::on_frame(const std::uint8_t* data, std::size_t size, std::uint64_t now_ms) {
+    now_ms = seen(now_ms);
+    latest_ms_ = now_ms;
+    wire::Frame frame{};
+    const auto decoded = wire::decode(data, size, frame);
+    if (decoded == wire::DecodeResult::not_discovery) return false;
+    if (decoded != wire::DecodeResult::ok) return true;  // ours, malformed: dropped quietly
+    switch (frame.type) {
+        case wire::FrameType::probe:
+            if (const auto reply = responder_.on_probe(frame.probe, now_ms)) {
+                (void)queue(reply->frame, now_ms + reply->slot * timing_.slot_ms);
+            }
+            break;
+        case wire::FrameType::person_reply:
+            (void)prober_.on_reply(frame.reply);
+            break;
+        case wire::FrameType::request: {
+            const auto result = requests_.on_request(frame.request, now_ms);
+            // A copy of an accepted request gets the same answer again, at most
+            // once a second: replaying a heard request cannot make this board
+            // transmit more than that.
+            if (result == RequestResult::answer_again && now_ms >= next_answer_ms_) {
+                if (const auto answer = requests_.stored_answer(frame.request, now_ms)) {
+                    (void)queue(*answer, now_ms);
+                    next_answer_ms_ = now_ms + timing_.answer_again_ms;
+                }
+            }
+            break;
+        }
+        case wire::FrameType::answer:
+            if (requests_.on_answer(frame.answer, now_ms)) {
+                pull_starts(now_ms);
+                // Answered: give the pairing room before repeating the request
+                // (a repeat brings the real answer back if this one was forged).
+                next_request_ms_ = now_ms + timing_.answered_quiet_ms;
+            }
+            break;
+    }
+    return true;
+}
+
+bool BoardDiscovery::next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size) {
+    size = 0;
+    now_ms = seen(now_ms);
+    latest_ms_ = now_ms;
+    if (prober_.searching() && now_ms < search_until_ms_ && now_ms >= next_probe_ms_) {
+        next_probe_ms_ = now_ms + timing_.probe_every_ms;
+        if (const auto probe = prober_.next_probe(now_ms)) (void)queue(*probe, now_ms);
+    }
+    if (const auto* outgoing = requests_.outgoing(now_ms)) {
+        if (now_ms >= next_request_ms_) {
+            next_request_ms_ = now_ms + timing_.request_every_ms;
+            (void)queue(outgoing->frame, now_ms);
+        }
+    }
+    Out* due = nullptr;
+    for (auto& o : outbox_) {
+        if (o.size != 0 && o.not_before_ms <= now_ms && (due == nullptr || o.not_before_ms < due->not_before_ms)) due = &o;
+    }
+    if (due == nullptr || out == nullptr) return false;
+    std::copy_n(due->bytes.begin(), due->size, out);
+    size = due->size;
+    *due = {};
+    return true;
+}
+
+bool BoardDiscovery::has_work(std::uint64_t now_ms) const {
+    now_ms = seen(now_ms);
+    for (const auto& o : outbox_) if (o.size != 0) return true;
+    return (prober_.searching() && now_ms < search_until_ms_) ||
+           requests_.outgoing(now_ms) != nullptr;
+}
+
+DirectConfigurationResult BoardDiscovery::discovery(const DirectConfigurationCommand& command, std::uint64_t now_ms) {
+    now_ms = seen(now_ms);
+    latest_ms_ = now_ms;
+    DirectConfigurationResult result{command.operation, Status::refused};
+    const auto& d = command.discovery;
+    switch (command.operation) {
+        case Op::search: {
+            if (d.action == 2) {
+                prober_.stop();
+                search_until_ms_ = 0;
+                result.status = Status::ok;
+                break;
+            }
+            if (!prober_.start(wire::kAskPeople)) { result.status = Status::busy; break; }
+            const auto probe = prober_.next_probe(now_ms);
+            if (!probe) {  // 6 probes per 10 minutes: the board holds this search
+                prober_.stop();
+                result.status = Status::busy;
+                break;
+            }
+            (void)queue(*probe, now_ms);
+            search_until_ms_ = now_ms + timing_.search_ms;
+            next_probe_ms_ = now_ms + timing_.probe_every_ms;
+            result.status = Status::ok;
+            break;
+        }
+        case Op::heard: {
+            if (d.index >= prober_.heard_count()) { result.status = Status::busy; break; }
+            const auto& reply = prober_.heard(d.index);
+            result.status = Status::ok;
+            result.discovery.index = d.index;
+            result.discovery.flags = reply.flags;
+            result.discovery.probe = reply.probe;
+            result.discovery.salt = reply.salt;
+            result.discovery.token = reply.token;
+            put_name(result.discovery, reply.name);
+            break;
+        }
+        case Op::ask: {
+            // Only a person this search heard, named exactly as the card showed it.
+            std::optional<wire::PersonReply> picked;
+            for (std::size_t i = 0; i < prober_.heard_count(); ++i) {
+                const auto& reply = prober_.heard(i);
+                if (reply.probe == d.probe && reply.salt == d.salt && reply.token == d.token) picked = reply;
+            }
+            if (!picked) { result.status = Status::stale; break; }
+            const auto request = requests_.ask(*picked, now_ms);
+            if (!request) { result.status = responder_.has_name() ? Status::busy : Status::refused; break; }
+            // Starts from an earlier request no longer apply.
+            for (auto& s : starts_) if (s && s->role == PairingRole::initiator) s.reset();
+            (void)queue(*request, now_ms);
+            next_request_ms_ = now_ms + timing_.request_every_ms;
+            result.status = Status::ok;
+            break;
+        }
+        case Op::outgoing: {
+            pull_starts(now_ms);
+            const auto state = requests_.outgoing_status(now_ms);
+            if (state == OutgoingStatus::none) { result.status = Status::busy; break; }
+            result.status = Status::ok;
+            result.discovery.state = state == OutgoingStatus::waiting ? 1 : state == OutgoingStatus::answered ? 2 : 3;
+            break;
+        }
+        case Op::requests: {
+            const auto* r = requests_.waiting(d.index, now_ms);
+            if (r == nullptr) { result.status = Status::busy; break; }
+            result.status = Status::ok;
+            result.discovery.index = d.index;
+            result.discovery.id = r->id;
+            result.discovery.remaining_ms = remaining(r->deadline_ms, now_ms);
+            put_name(result.discovery, r->frame.name);
+            break;
+        }
+        case Op::answer: {
+            if (requests_.find(d.id, now_ms) == nullptr) { result.status = Status::stale; break; }
+            if (d.action == 1) {
+                const auto answer = requests_.accept(d.id, now_ms);
+                if (!answer) { result.status = Status::busy; break; }
+                (void)queue(*answer, now_ms);
+                pull_starts(now_ms);
+            } else if (d.action == 2) {
+                (void)requests_.not_now(d.id, now_ms);
+            } else {
+                (void)requests_.mute(d.id, now_ms);
+            }
+            result.status = Status::ok;
+            break;
+        }
+        case Op::start: {
+            pull_starts(now_ms);
+            const std::optional<PairingStart>* oldest = nullptr;
+            for (const auto& s : starts_) {
+                if (s && s->machine_deadline_ms > now_ms &&
+                    (oldest == nullptr || s->machine_deadline_ms < (*oldest)->machine_deadline_ms)) oldest = &s;
+            }
+            if (oldest == nullptr) { result.status = Status::busy; break; }
+            const auto& s = **oldest;
+            result.status = Status::ok;
+            result.discovery.role = s.role == PairingRole::initiator ? 1 : 2;
+            result.discovery.code = s.code;
+            result.discovery.remaining_ms = remaining(s.machine_deadline_ms, now_ms);
+            put_name(result.discovery, s.peer_name);
+            break;
+        }
+        default:
+            break;
+    }
+    return result;
+}
+
+std::optional<PairingStart> BoardDiscovery::claim_start(PairingRole role, std::uint32_t code, std::uint64_t now_ms) {
+    now_ms = seen(now_ms);
+    latest_ms_ = now_ms;
+    pull_starts(now_ms);
+    for (auto& s : starts_) {
+        if (s && s->machine_deadline_ms > now_ms && s->role == role && s->code == code) {
+            auto claimed = s;
+            s.reset();
+            return claimed;
+        }
+    }
+    return std::nullopt;
+}
+
+void BoardDiscovery::reset() {
+    responder_.reset();
+    prober_.stop();
+    requests_.reset();
+    outbox_ = {};
+    starts_ = {};
+    search_until_ms_ = next_probe_ms_ = next_request_ms_ = next_answer_ms_ = 0;
+}
+
+}  // namespace opentrail::companion::discovery

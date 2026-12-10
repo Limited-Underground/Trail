@@ -672,6 +672,41 @@ void another_owner_generation_cannot_read_or_answer() {
 
 }  // namespace
 
+// D-271 checkpoint 2: OTDC 19-25 go to the board's discovery port, only for
+// the current protected context, and answer unavailable without one.
+struct RecordingDiscovery final : DirectDiscoveryPort {
+    unsigned calls{0};
+    DirectConfigurationOperation last{Op::review};
+    DirectConfigurationResult discovery(const DirectConfigurationCommand& c, std::uint64_t) override {
+        ++calls;
+        last = c.operation;
+        return {c.operation, Status::busy};
+    }
+};
+
+void discovery_ops_reach_the_discovery_port() {
+    scenario = "discovery ops reach the discovery port";
+    Fixture f;
+    for (std::uint8_t op = 19; op <= 25; ++op) {
+        DirectConfigurationCommand c{static_cast<Op>(op)};
+        CHECK(f.run(c).status == Status::unavailable);  // no port
+    }
+    RecordingDiscovery port;
+    ConfigurationDirectOwner backend{f.authority, f.owner, f.link, nullptr, nullptr, &port};
+    for (std::uint8_t op = 19; op <= 25; ++op) {
+        DirectConfigurationCommand c{static_cast<Op>(op)};
+        ++f.authority.value.now_ms;
+        const auto r = backend.execute(f.authority.value.context, c, f.authority.value.now_ms);
+        CHECK(r.status == Status::busy && port.last == c.operation);
+    }
+    CHECK(port.calls == 7);
+    // A command admitted under another context never reaches it.
+    auto other = f.authority.value.context;
+    ++other.session_nonce;
+    CHECK(backend.execute(other, {Op::search}, f.authority.value.now_ms).status == Status::refused);
+    CHECK(port.calls == 7 && f.pairing.begins == 0 && f.storage.commits == 0);
+}
+
 int main() {
     void (*const tests[])() = {
         attachment_and_storage_gate_every_command,
@@ -690,6 +725,7 @@ int main() {
         reject_closes_the_slot,
         approval_ops_only_for_the_current_protected_context,
         another_owner_generation_cannot_read_or_answer,
+        discovery_ops_reach_the_discovery_port,
     };
     for (const auto test : tests) test();
     std::cout << "PASS " << std::size(tests) << " direct configuration backend groups\n";

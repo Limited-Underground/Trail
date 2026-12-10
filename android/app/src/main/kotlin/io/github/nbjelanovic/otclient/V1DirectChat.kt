@@ -613,6 +613,13 @@ internal class BleDirectSession(
         CompanionDirectCommand.ReadApproval -> CompanionDirectOperation.APPROVAL
         is CompanionDirectCommand.Approve -> CompanionDirectOperation.APPROVE
         is CompanionDirectCommand.Reject -> CompanionDirectOperation.REJECT
+        is CompanionDirectCommand.Search -> CompanionDirectOperation.SEARCH
+        is CompanionDirectCommand.ReadHeard -> CompanionDirectOperation.HEARD
+        is CompanionDirectCommand.Ask -> CompanionDirectOperation.ASK
+        CompanionDirectCommand.ReadOutgoing -> CompanionDirectOperation.OUTGOING
+        is CompanionDirectCommand.ReadRequest -> CompanionDirectOperation.REQUESTS
+        is CompanionDirectCommand.Answer -> CompanionDirectOperation.ANSWER
+        CompanionDirectCommand.ReadStart -> CompanionDirectOperation.START
     }
 
     private fun operation(result: CompanionDirectResult): CompanionDirectOperation = when (result) {
@@ -624,5 +631,9 @@ internal class BleDirectSession(
         is CompanionDirectResult.Delivery -> CompanionDirectOperation.DELIVERY
         is CompanionDirectResult.Location -> CompanionDirectOperation.LOCATION
         is CompanionDirectResult.ApprovalSlot -> CompanionDirectOperation.APPROVAL
+        is CompanionDirectResult.Heard -> CompanionDirectOperation.HEARD
+        is CompanionDirectResult.Outgoing -> CompanionDirectOperation.OUTGOING
+        is CompanionDirectResult.Request -> CompanionDirectOperation.REQUESTS
+        is CompanionDirectResult.PairingStart -> CompanionDirectOperation.START
     }
 }

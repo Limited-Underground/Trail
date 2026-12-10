@@ -8,7 +8,8 @@ namespace OpenTrail.Simulator.Core;
 // owners decide authority. The Console carries a deliberate subset:
 //   OTGC operations 10 to 12 (group texts, read received texts, delivery);
 //   OTDC v1, all operations (direct conversations), including the D-271
-//   approval operations 16 to 18 (wire only: the Console opens no approval slots).
+//   approval operations 16 to 18 (wire only: the Console opens no approval slots)
+//   and the people nearby operations 19 to 25 (wire only: the Console runs no search).
 // Group setup, invite and join stay on the phone app for now.
 internal sealed record ConsoleRecord(byte Kind, uint Session, uint Exchange, byte[] Payload);
 
@@ -233,7 +234,7 @@ internal static class GroupMessageCodec
 internal enum DirectOp : byte
 {
     Begin = 1, Review, Accept, Decline, Finish, Read, End, Block, Unblock, ReadBlocked, Send, Received, Delivery, Location,
-    Collected, Approval, Approve, Reject,
+    Collected, Approval, Approve, Reject, Search, Heard, Ask, Outgoing, Requests, Answer, Start,
 }
 internal enum DirectStatus : byte { Ok, Busy, Refused, Blocked, Full, Expired, Stale, Unavailable }
 internal enum DirectState : byte { Empty, WaitingForPeer, Accepted, Ready, Ending }
@@ -241,14 +242,23 @@ internal enum DirectPhase : byte { Queued = 1, Delivered, Failed, Unconfirmed, C
 
 // Binding ops (Accept, Finish, End, Block) use Peer and Scope; Unblock uses Peer only.
 // D-271: Approve uses Attempt, Kind, Peer and Value; Reject uses Attempt only.
+// D-271 people nearby: Search uses Action (1 start, 2 stop); Heard and Requests use Index; Ask uses
+// Probe, Salt and Token (the commitment from a heard card); Answer uses RequestId and Action
+// (1 accept, 2 not now, 3 mute). Results: Heard ok carries Index, Flags, the commitment and Name;
+// Outgoing ok carries OutgoingState (1 waiting, 2 answered, 3 no answer); Requests ok carries Index,
+// RequestId, RemainingMs and Name; Start ok carries Role, Code, RemainingMs and Name. Name is the
+// claimed name itself (its wire size byte is Name.Length; the field is zero padded).
 internal sealed record DirectCommand(DirectOp Op, byte Role = 0, uint Code = 0, byte Slot = 0,
     byte[]? Peer = null, byte[]? Scope = null, ulong Generation = 0, uint MessageId = 0, byte[]? Text = null,
-    byte[]? Attempt = null, byte Kind = 0, byte[]? Value = null);
+    byte[]? Attempt = null, byte Kind = 0, byte[]? Value = null, byte Action = 0, byte Index = 0,
+    byte[]? Probe = null, byte[]? Salt = null, byte[]? Token = null, uint RequestId = 0);
 internal sealed record DirectResult(DirectOp Op, DirectStatus Status, byte Slot = 0, DirectState State = DirectState.Empty,
     ulong Generation = 0, byte[]? Peer = null, byte[]? Scope = null, uint MessageId = 0, byte[]? Text = null,
     DirectPhase Phase = DirectPhase.Queued, byte PinState = 0, uint AgeSeconds = 0, int LatitudeE4 = 0,
     int LongitudeE4 = 0, uint SenderId = 0, byte[]? Attempt = null, byte Kind = 0, uint RemainingMs = 0,
-    byte[]? Local = null, byte[]? Value = null);
+    byte[]? Local = null, byte[]? Value = null, byte Index = 0, byte Flags = 0, byte[]? Probe = null,
+    byte[]? Salt = null, byte[]? Token = null, byte[]? Name = null, uint RequestId = 0, byte OutgoingState = 0,
+    byte Role = 0, uint Code = 0);
 
 internal static class DirectRecordCodec
 {
@@ -274,6 +284,24 @@ internal static class DirectRecordCodec
     private const int ApproveBytes = Header + AttemptBytes + 4 + 2 * Id;
     private const int ApprovalResultBytes = Header + AttemptBytes + 8 + 3 * Id;
     private const uint ApprovalWindowMs = 300000;
+    // D-271 people nearby: commitment = probe ID 4, salt 8, token 10 (2 reserved after it).
+    private const int ProbeBytes = 4;
+    private const int SaltBytes = 8;
+    private const int TokenBytes = 10;
+    private const int CommitmentBytes = ProbeBytes + SaltBytes + TokenBytes;
+    private const int HeardEntries = 16;
+    private const int RequestEntries = 3;
+    private const int DiscoveryNameBytes = 20;
+    private const int RequestNameBytes = 13;
+    private const int SearchBytes = Header + 4;
+    private const int AskBytes = Header + 24;
+    private const int AnswerBytes = Header + 8;
+    private const int HeardResultBytes = Header + 48;
+    private const int OutgoingResultBytes = Header + 4;
+    private const int RequestResultBytes = Header + 28;
+    private const int StartResultBytes = Header + 32;
+    private const uint RequestWindowMs = 300000;
+    private const uint PairingWindowMs = 120000;
 
     internal static bool IsConsent(DirectOp op) => op is DirectOp.Begin or DirectOp.Accept or DirectOp.Decline or
         DirectOp.Finish or DirectOp.End or DirectOp.Block or DirectOp.Unblock;
@@ -315,6 +343,19 @@ internal static class DirectRecordCodec
                 break;
             case DirectOp.Reject:
                 c.Attempt!.CopyTo(body);
+                break;
+            case DirectOp.Search:
+                body[0] = c.Action;
+                break;
+            case DirectOp.Heard or DirectOp.Requests:
+                body[0] = c.Index;
+                break;
+            case DirectOp.Ask:
+                WriteCommitment(body, c.Probe, c.Salt, c.Token);
+                break;
+            case DirectOp.Answer:
+                BinaryPrimitives.WriteUInt32LittleEndian(body, c.RequestId);
+                body[4] = c.Action;
                 break;
         }
         return bytes;
@@ -363,6 +404,23 @@ internal static class DirectRecordCodec
             case DirectOp.Reject:
                 if (b.Length != RejectBytes) return null;
                 c = new(op, Attempt: body[..AttemptBytes].ToArray());
+                break;
+            case DirectOp.Search:
+                if (b.Length != SearchBytes || !Zero(body.Slice(1, 3))) return null;
+                c = new(op, Action: body[0]);
+                break;
+            case DirectOp.Heard or DirectOp.Requests:
+                if (b.Length != SlotBytes) return null;
+                c = new(op, Index: body[0]);
+                break;
+            case DirectOp.Ask:
+                if (b.Length != AskBytes || !Zero(body.Slice(CommitmentBytes, 2))) return null;
+                c = new(op, Probe: body[..ProbeBytes].ToArray(), Salt: body.Slice(ProbeBytes, SaltBytes).ToArray(),
+                    Token: body.Slice(ProbeBytes + SaltBytes, TokenBytes).ToArray());
+                break;
+            case DirectOp.Answer:
+                if (b.Length != AnswerBytes || !Zero(body.Slice(5, 3))) return null;
+                c = new(op, RequestId: BinaryPrimitives.ReadUInt32LittleEndian(body), Action: body[4]);
                 break;
             default:
                 c = new(op);
@@ -419,6 +477,30 @@ internal static class DirectRecordCodec
                 r.Local!.CopyTo(body[(AttemptBytes + 8)..]);
                 r.Peer!.CopyTo(body[(AttemptBytes + 8 + Id)..]);
                 (r.Value ?? new byte[Id]).CopyTo(body[(AttemptBytes + 8 + 2 * Id)..]);
+                break;
+            case DirectOp.Heard:
+                body[0] = r.Index;
+                body[1] = r.Flags;
+                body[2] = (byte)r.Name!.Length;
+                WriteCommitment(body[4..], r.Probe, r.Salt, r.Token);
+                r.Name.CopyTo(body[28..]);
+                break;
+            case DirectOp.Outgoing:
+                body[0] = r.OutgoingState;
+                break;
+            case DirectOp.Requests:
+                body[0] = r.Index;
+                body[1] = (byte)r.Name!.Length;
+                BinaryPrimitives.WriteUInt32LittleEndian(body[4..], r.RequestId);
+                BinaryPrimitives.WriteUInt32LittleEndian(body[8..], r.RemainingMs);
+                r.Name.CopyTo(body[12..]);
+                break;
+            case DirectOp.Start:
+                body[0] = r.Role;
+                body[1] = (byte)r.Name!.Length;
+                BinaryPrimitives.WriteUInt32LittleEndian(body[4..], r.Code);
+                BinaryPrimitives.WriteUInt32LittleEndian(body[8..], r.RemainingMs);
+                r.Name.CopyTo(body[12..]);
                 break;
         }
         return bytes;
@@ -492,6 +574,48 @@ internal static class DirectRecordCodec
                         Value = body.Slice(AttemptBytes + 8 + 2 * Id, Id).ToArray(),
                     };
                     break;
+                case DirectOp.Heard:
+                {
+                    if (b.Length != HeardResultBytes || body[3] != 0 || !Zero(body.Slice(4 + CommitmentBytes, 2))) return null;
+                    var name = ReadName(body.Slice(28, DiscoveryNameBytes), body[2]);
+                    if (name is null) return null;
+                    r = r with
+                    {
+                        Index = body[0], Flags = body[1], Probe = body.Slice(4, ProbeBytes).ToArray(),
+                        Salt = body.Slice(4 + ProbeBytes, SaltBytes).ToArray(),
+                        Token = body.Slice(4 + ProbeBytes + SaltBytes, TokenBytes).ToArray(), Name = name,
+                    };
+                    break;
+                }
+                case DirectOp.Outgoing:
+                    if (b.Length != OutgoingResultBytes || !Zero(body.Slice(1, 3))) return null;
+                    r = r with { OutgoingState = body[0] };
+                    break;
+                case DirectOp.Requests:
+                {
+                    if (b.Length != RequestResultBytes || !Zero(body.Slice(2, 2)) ||
+                        !Zero(body.Slice(12 + RequestNameBytes, 3))) return null;
+                    var name = ReadName(body.Slice(12, RequestNameBytes), body[1]);
+                    if (name is null) return null;
+                    r = r with
+                    {
+                        Index = body[0], RequestId = BinaryPrimitives.ReadUInt32LittleEndian(body[4..]),
+                        RemainingMs = BinaryPrimitives.ReadUInt32LittleEndian(body[8..]), Name = name,
+                    };
+                    break;
+                }
+                case DirectOp.Start:
+                {
+                    if (b.Length != StartResultBytes || !Zero(body.Slice(2, 2))) return null;
+                    var name = ReadName(body.Slice(12, DiscoveryNameBytes), body[1]);
+                    if (name is null) return null;
+                    r = r with
+                    {
+                        Role = body[0], Code = BinaryPrimitives.ReadUInt32LittleEndian(body[4..]),
+                        RemainingMs = BinaryPrimitives.ReadUInt32LittleEndian(body[8..]), Name = name,
+                    };
+                    break;
+                }
                 default:
                     return null;
             }
@@ -516,6 +640,12 @@ internal static class DirectRecordCodec
         DirectOp.Approve => AttemptValid(c.Attempt) && c.Kind is >= 1 and <= 8 && c.Peer?.Length == Id && NonZero(c.Peer) &&
             c.Value?.Length == Id ? ApproveBytes : 0,
         DirectOp.Reject => AttemptValid(c.Attempt) && c.Kind == 0 && c.Peer is null && c.Value is null ? RejectBytes : 0,
+        DirectOp.Search => c.Action is 1 or 2 ? SearchBytes : 0,
+        DirectOp.Heard => c.Index < HeardEntries ? SlotBytes : 0,
+        DirectOp.Requests => c.Index < RequestEntries ? SlotBytes : 0,
+        DirectOp.Ask => CommitmentValid(c.Probe, c.Salt, c.Token) ? AskBytes : 0,
+        DirectOp.Answer => c.RequestId != 0 && c.Action is >= 1 and <= 3 ? AnswerBytes : 0,
+        DirectOp.Outgoing or DirectOp.Start => Header,
         _ => 0,
     };
 
@@ -544,6 +674,13 @@ internal static class DirectRecordCodec
             DirectOp.Read => ReadValid(r) ? ReadResultBytes : 0,
             DirectOp.ReadBlocked => r.Slot < BlockedSlots && !NonZero(r.Scope) ? BlockedResultBytes : 0,
             DirectOp.Approval => ApprovalViewValid(r) ? ApprovalResultBytes : 0,
+            DirectOp.Heard => r.Index < HeardEntries && CommitmentValid(r.Probe, r.Salt, r.Token) &&
+                NameValid(r.Name, DiscoveryNameBytes) ? HeardResultBytes : 0,
+            DirectOp.Outgoing => r.OutgoingState is >= 1 and <= 3 ? OutgoingResultBytes : 0,
+            DirectOp.Requests => r.Index < RequestEntries && r.RequestId != 0 && r.RemainingMs <= RequestWindowMs &&
+                NameValid(r.Name, RequestNameBytes) ? RequestResultBytes : 0,
+            DirectOp.Start => r.Role is 1 or 2 && r.Code is >= 1 and <= 999999 && r.RemainingMs <= PairingWindowMs &&
+                NameValid(r.Name, DiscoveryNameBytes) ? StartResultBytes : 0,
             _ => Header,
         };
     }
@@ -568,6 +705,50 @@ internal static class DirectRecordCodec
         NonZero(r.Local) && NonZero(r.Peer) && !r.Local!.SequenceEqual(r.Peer!) &&
         r.RemainingMs is >= 1 and <= ApprovalWindowMs && (r.Value is null || r.Value.Length == Id);
 
+    // A commitment needs a token; probe ID and salt may be anything (absent means zero).
+    private static bool CommitmentValid(byte[]? probe, byte[]? salt, byte[]? token) =>
+        (probe is null || probe.Length == ProbeBytes) && (salt is null || salt.Length == SaltBytes) &&
+        token?.Length == TokenBytes && NonZero(token);
+
+    private static void WriteCommitment(Span<byte> body, byte[]? probe, byte[]? salt, byte[]? token)
+    {
+        (probe ?? new byte[ProbeBytes]).CopyTo(body);
+        (salt ?? new byte[SaltBytes]).CopyTo(body[ProbeBytes..]);
+        token!.CopyTo(body[(ProbeBytes + SaltBytes)..]);
+    }
+
+    // The wire name field holds the size byte's worth of name, then zero padding.
+    private static byte[]? ReadName(ReadOnlySpan<byte> field, byte size) =>
+        size <= field.Length && Zero(field[size..]) ? field[..size].ToArray() : null;
+
+    // A claimed name: 1..max bytes of well-formed UTF-8 without controls (firmware name_valid).
+    private static bool NameValid(byte[]? name, int max)
+    {
+        if (name is null || name.Length == 0 || name.Length > max) return false;
+        var i = 0;
+        while (i < name.Length)
+        {
+            var first = name[i++];
+            int more;
+            uint c, minimum;
+            if (first < 0x80) (c, more, minimum) = (first, 0, 0);
+            else if (first is >= 0xc2 and <= 0xdf) (c, more, minimum) = (first & 0x1fu, 1, 0x80);
+            else if (first is >= 0xe0 and <= 0xef) (c, more, minimum) = (first & 0x0fu, 2, 0x800);
+            else if (first is >= 0xf0 and <= 0xf4) (c, more, minimum) = (first & 0x07u, 3, 0x10000);
+            else return false;
+            if (more > name.Length - i) return false;
+            for (var k = 0; k < more; k++)
+            {
+                var next = name[i++];
+                if ((next & 0xc0) != 0x80) return false;
+                c = (c << 6) | (next & 0x3fu);
+            }
+            if (c < minimum || c > 0x10ffff || c is >= 0xd800 and <= 0xdfff || c < 0x20 || c is >= 0x7f and <= 0x9f)
+                return false;
+        }
+        return true;
+    }
+
     private static bool PollValid(DirectCommand c) =>
         c.Slot < Conversations && c.Generation != 0 && (c.Text?.Length ?? 0) == 0;
 
@@ -587,7 +768,7 @@ internal static class DirectRecordCodec
 
     private static bool HeaderValid(ReadOnlySpan<byte> b) =>
         b.Length is >= Header and <= ConsoleRecordCodec.MaxPayload && b[..4].SequenceEqual("OTDC"u8) &&
-        b[4] == 1 && b[5] is >= 1 and <= (byte)DirectOp.Reject && b[7] == 0;
+        b[4] == 1 && b[5] is >= 1 and <= (byte)DirectOp.Start && b[7] == 0;
 
     private static void WriteTextHeader(Span<byte> body, byte slot, ulong generation, uint messageId)
     {
