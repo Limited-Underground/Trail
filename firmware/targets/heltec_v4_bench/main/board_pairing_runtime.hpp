@@ -160,6 +160,7 @@ private:
     bool saw_peer_{false}, sent_any_{false};
     bool successful_start_{false};
     DirectPairingSource* direct_source_{nullptr};
+    DirectNvsStorage* direct_storage_{nullptr};  // the attempt's scope owner (I-255 diagnostics)
     bool direct_{false};
     std::size_t direct_slot_{0};
     // A finished direct attempt's verified result, kept for the phone's later

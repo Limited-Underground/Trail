@@ -113,6 +113,7 @@ bool BoardPairingRuntime::start(const companion::SelectedEnrollmentRequest& phon
     protocol::pairing::Limits limits{};
     limits.peer_confirmed_completion = true;
     limits.recovery_completion = adapter_->recovery_mode();
+    limits.one_step_per_service = true;  // I-255: the main task answers the phone between saves
     coordinator_.emplace(*adapter_, initiator, phone.pairing_code, limits);
     successful_start_ = coordinator_->begin(now_ms);
     return successful_start_;
@@ -158,6 +159,8 @@ bool BoardPairingRuntime::start_direct(const companion::SelectedEnrollmentReques
         ESP_LOGW(kTag, "direct start refused: request not admitted");
         return false;
     }
+    direct_storage_ = &scope->storage();
+    direct_storage_->reset_stats();  // I-255: this attempt's storage costs, logged at its end
     // The session becomes the only owner of the board identity, as for board pairing.
     targets::heltec_v4_bench::hand_off_retained_enrollment_identity();
     identity_.emplace();
@@ -186,6 +189,7 @@ bool BoardPairingRuntime::start_direct(const companion::SelectedEnrollmentReques
     protocol::pairing::Limits limits{};
     limits.peer_confirmed_completion = true;
     limits.direct_completion = true;
+    limits.one_step_per_service = true;  // I-255: the main task answers the phone between saves
     coordinator_.emplace(*adapter_, initiator, phone.pairing_code, limits);
     successful_start_ = coordinator_->begin(now_ms);
     return successful_start_;
@@ -252,6 +256,17 @@ void BoardPairingRuntime::end(Phase result) {
                  static_cast<unsigned long>(s.nvs_read_ms), static_cast<unsigned long>(s.budget_checks),
                  static_cast<unsigned long>(s.budget_ms));
     }
+    if (direct_ && direct_storage_ != nullptr) {
+        // I-255: what this direct attempt's saves cost on the main task.
+        const auto s = direct_storage_->stats();
+        ESP_LOGI(kTag, "direct storage this attempt: reads cache=%lu nvs=%lu nvs_ms=%lu writes=%lu write_ms=%lu "
+                 "scans=%lu scan_ms=%lu",
+                 static_cast<unsigned long>(s.cache_hits), static_cast<unsigned long>(s.nvs_reads),
+                 static_cast<unsigned long>(s.nvs_read_ms), static_cast<unsigned long>(s.writes),
+                 static_cast<unsigned long>(s.write_ms), static_cast<unsigned long>(s.scans),
+                 static_cast<unsigned long>(s.scan_ms));
+    }
+    direct_storage_ = nullptr;
     lingering_ = false;
     coordinator_.reset();
     adapter_.reset();

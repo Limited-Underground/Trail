@@ -482,7 +482,7 @@ void clear_configuration_lane() {
         cancel_enrollment_for_lane(g_configuration_lane);
         g_indication_port.cancel_reservation(g_configuration_lane.token);
         g_indication_port.abandon_indication(g_configuration_lane.token);
-        if (g_phone_text_backend != nullptr || g_configuration_lane.request_kind == kConfigurationLocationCommandKind) {
+        if (g_phone_text_backend != nullptr || configuration_request_wiped(g_configuration_lane.request_kind)) {
             sodium_memzero(g_configuration_lane.record.data(), g_configuration_lane.record.size());
         }
     }
@@ -810,7 +810,7 @@ int command_access(std::uint16_t connection_handle,
     struct RequestWiper {
         std::array<std::uint8_t, kConfigurationRecordBytes>& record;
         ~RequestWiper() {
-            if (g_phone_text_backend != nullptr || record[6] == kConfigurationLocationCommandKind) {
+            if (g_phone_text_backend != nullptr || configuration_request_wiped(record[6])) {
                 sodium_memzero(record.data(), record.size());
             }
         }
@@ -1581,7 +1581,7 @@ void service_companion_configuration() {
                 } else {
                     g_configuration_lane.executing = true;
                     work = g_configuration_lane;
-                    if (work.request_kind == kConfigurationLocationCommandKind) {
+                    if (configuration_request_wiped(work.request_kind)) {
                         sodium_memzero(g_configuration_lane.record.data(), g_configuration_lane.record.size());
                     }
                 }
@@ -1608,7 +1608,7 @@ void service_companion_configuration() {
             work.record.data(), work.bytes, kConfigurationRecordBytes, work.admitted_ms);
         if (result.code == ConfigurationDispatchCode::accepted)
             result = g_configuration_dispatcher->execute();
-        if (work.request_kind == kConfigurationLocationCommandKind) {
+        if (configuration_request_wiped(work.request_kind)) {
             sodium_memzero(work.record.data(), work.record.size());
         }
     } else if (phone_backend != nullptr) {

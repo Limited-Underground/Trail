@@ -25,6 +25,7 @@ public:
                         public security_evaluation::PairingCompletionArchive {
     public:
         persistence::PersistentStorage& external(Store);
+        DirectNvsStorage& storage() { return owner_; }
         persistence::PersistentStorage* archive_storage(std::uint64_t) override;
         std::uint64_t archive_capacity() const override { return PairingNvsStorage::kCapacity; }
 
@@ -68,6 +69,18 @@ public:
     [[nodiscard]] bool ready();
     Scope* scope(std::size_t slot) { return slot < scopes_.size() ? &scopes_[slot] : nullptr; }
 
+    // I-255 diagnostics, counted since reset_stats() (each pairing attempt):
+    // slot reads served from RAM, slot reads that reached NVS and their time,
+    // durable writes or erases and their time, and full scans of the partition
+    // (nvs_get_used_entry_count) and their time.
+    struct Stats {
+        std::uint32_t cache_hits, nvs_reads, nvs_read_ms, writes, write_ms, scans, scan_ms;
+    };
+    Stats stats() const;
+    void reset_stats();
+    // The tracked entry count of the direct namespace, once a scan has set it.
+    std::optional<std::size_t> tracked_entries() const;
+
     // Runs after durable denial and borrower drain. Repeating after a crash or
     // an already-complete deletion is safe. Consent/catalog is owned separately.
     [[nodiscard]] bool clear_scope(std::size_t slot);
@@ -105,6 +118,12 @@ private:
     std::array<std::uint8_t, kCatalogBytes> staged_{};
     std::array<std::uint8_t, kCatalogBytes> verify_{};
     std::array<Scope, kScopeCount> scopes_;
+    // I-255: verified copies of recently read tuples (as PairingNvsStorage, I-066).
+    static constexpr std::size_t kCachedTuples = 48;
+    using CachedTuple = std::array<std::uint8_t, board_storage_budget::kTupleBytes>;
+    PairingSlotCache<kCachedTuples, sizeof(pairing_key::Key), board_storage_budget::kTupleBytes> cache_{};
+    std::uint32_t hits_at_reset_{}, nvs_reads_{}, writes_{}, scans_at_reset_{};
+    std::uint64_t nvs_read_us_{}, write_us_{}, scan_us_at_reset_{};
 };
 
 }  // namespace opentrail::target::heltec_v4_bench

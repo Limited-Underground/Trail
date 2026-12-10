@@ -199,6 +199,11 @@ struct Limits {
     // stand-in for listen-before-talk; review of I-057). 0 disables.
     std::uint64_t quiet_after_rx_ms{500};
     bool direct_completion{false};
+    // I-255: at most one script step per service() call. Each produce, consume
+    // or local step can be a durable save (the commit is about 38 NVS writes),
+    // and the board's main task also answers the phone. Splitting the steps over
+    // calls lets it answer between them. The script and frames are unchanged.
+    bool one_step_per_service{false};
 };
 
 enum class Outcome : std::uint8_t { running, paired, failed };
@@ -521,6 +526,7 @@ private:
                 }
                 ++sent_count_;
                 ++step_;
+                if (limits_.one_step_per_service) return true;
                 continue;
             }
             if (st.kind == StepKind::receive) {
@@ -545,6 +551,7 @@ private:
                 consumed_[consumed_count_++] = got;
                 mark_received(got.type, got.instance);
                 ++step_;
+                if (limits_.one_step_per_service) return true;
                 continue;
             }
             // Every produced frame is accepted by the radio at least once before
@@ -554,6 +561,7 @@ private:
             if (r == LocalResult::pending) return true;
             if (r == LocalResult::failed) return fail(FailReason::local_failed);
             ++step_;
+            if (limits_.one_step_per_service && step_ < script_steps_) return true;
         }
         outcome_ = Outcome::paired;
         return true;

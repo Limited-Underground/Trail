@@ -316,7 +316,9 @@ def run(output, cached_component=None, part="all"):
                    f5_components / "location/src/v1_location_frame.cpp",
                    ROOT / "tests/host/f5_pairing_nvs_tests.cpp", ROOT / "tests/host/direct_protected_text_tests.cpp"],
                   [ROOT / "tests/host/f5_pairing_nvs_stubs", f5_target, *base, *f5_includes,
-                   f5_components / "identity/include", f5_components / "location/include"], (), " direct protected text groups",
+                   f5_components / "identity/include", f5_components / "location/include"],
+                  ("crypto_sign_verify_detached", "crypto_sign_detached", "crypto_scalarmult_curve25519",
+                   "crypto_scalarmult_curve25519_base"), " direct protected text groups",
                   defines=("-DOPENTRAIL_HOST_F5_NVS_FIXTURE=1",))
             # F8 member messages: pair links over the kept QR pair keys, the
             # messenger, roster delivery and the lanes (real libsodium).

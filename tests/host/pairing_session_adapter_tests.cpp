@@ -236,7 +236,8 @@ auto persistent_bytes(const StoragePort& storage) {
 Result drive(Board& a, Board& b, int drop_a = -1, int drop_b = -1,
              std::uint32_t code_b = 123456, TailFault fault = TailFault::none,
              Limits limits = {}, bool check_launch = false,
-             const std::function<void(std::uint64_t)>& observe = {}) {
+             const std::function<void(std::uint64_t)>& observe = {},
+             const std::function<void(bool board_a, bool after, std::size_t step)>& around = {}) {
     if (!limits.recovery_completion) limits.peer_confirmed_completion = true;
     PairingCoordinator<PairingSessionAdapter> ca(*a.adapter, true, 123456, limits);
     PairingCoordinator<PairingSessionAdapter> cb(*b.adapter, false, code_b, limits);
@@ -314,7 +315,10 @@ Result drive(Board& a, Board& b, int drop_a = -1, int drop_b = -1,
         }
         FrameBuffer buf{};
         std::size_t n = 0;
-        if (ca.service(t, buf, n) && n) {
+        if (around) around(true, false, ca.step());
+        const bool sent_by_a = ca.service(t, buf, n) && n;
+        if (around) around(true, true, ca.step());
+        if (sent_by_a) {
             const bool accepted = queued[0].size == 0;
             ca.sent(accepted, t);
             if (accepted && check_launch) {
@@ -325,7 +329,10 @@ Result drive(Board& a, Board& b, int drop_a = -1, int drop_b = -1,
             }
             if (accepted) accept(true, buf, n, t);
         }
-        if (cb.service(t, buf, n) && n) {
+        if (around) around(false, false, cb.step());
+        const bool sent_by_b = cb.service(t, buf, n) && n;
+        if (around) around(false, true, cb.step());
+        if (sent_by_b) {
             const bool accepted = queued[1].size == 0;
             cb.sent(accepted, t);
             if (accepted && check_launch) {
