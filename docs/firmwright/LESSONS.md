@@ -56,6 +56,9 @@ new one.
 | L-30 | - | Check that a receiver's RSSI follows distance before using it as a meter | heltec-v4.3/W-011, I-243 |
 | L-31 | - | Type a pairing code on a phone one digit at a time, and check it before Connect | 2026-12-09 bench 9-10 |
 | L-32 | - | At a phone step, log the phone too, and log every answer the board gives it | 2026-12-09 bench S2, I-257 |
+| L-33 | - | Save board storage right before the write, with no restart between | 2026-12-10 D-271 bench |
+| L-34 | - | Check an installed image with verify-flash, not by reading it back | 2026-12-10 D-271 bench |
+| L-35 | - | Bench every pairing route with each board starting it | 2026-12-10 D-271 bench, I-265 |
 
 ## L-01: Freeze the board identity first
 
@@ -314,3 +317,27 @@ The bench drove the second phone by `adb shell input text` to type the six-digit
 - source: 2026-12-09 bench sitting 1 step S2 (F6 quick statuses), I-257
 
 The boards logged one status queued, sent and acknowledged, but the phone said "Your device refused to send it.". The board logged only accepted sends, and no phone log was taken, so the answer the phone actually got (a refusal of a second tap, the trial allowing one status per arm) could only be inferred from code a day later. The prevention: a bench step that judges what a phone shows runs a logcat on that phone for the whole step, and the board logs every answer it sends the phone, refusals included (`phone send answered … disposition=`), not only the successes.
+
+## L-33: Save board storage right before the write, with no restart between (Heltec V4, 2026-12-10 bench)
+
+- device: Heltec V4
+- date: 2026-12-10
+- source: 2026-12-10 D-271 checkpoint 1 bench, step 1 (save `ot_state`)
+
+Two reads of board A's `ot_state` taken a few seconds apart differed in 8 sectors (11,496 bytes), because esptool restarted the board between them and the firmware writes to `ot_state` at every boot. A backup taken before such a restart is not the board's last state, and two reads across a restart can never be compared to check a backup. The prevention: read `ot_state` with `--after no-reset` as the last step before the flash and erase, keep the board in the bootloader (`--after no-reset` on each write) until the last command, and compare backup reads only when no boot happened between them.
+
+## L-34: Check an installed image with verify-flash, not by reading it back (Heltec V4, 2026-12-10 bench)
+
+- device: Heltec V4
+- date: 2026-12-10
+- source: 2026-12-10 D-271 checkpoint 1 bench, step 0
+
+Reading board A's 1 MB app region back over USB failed twice with "Packet content transfer stopped" at about 0x3D000, while 1 MB reads of `ot_state` worked. `esptool verify-flash 0x10000 <image>` compares a digest computed on the board and moves almost nothing over USB; it confirmed the installed image at once. The prevention: confirm what a board runs, before and after a write, with `verify-flash` against the expected image file; keep full read-backs for storage backups only.
+
+## L-35: Bench every pairing route with each board starting it (Heltec V4, I-265)
+
+- device: Heltec V4
+- date: 2026-12-10
+- source: 2026-12-10 D-271 checkpoint 1 bench, Parts B and C; I-265, #406
+
+Chats by code and "Pair two boards" failed on whichever board started the attempt (`failed reason=2 step=2`, the starting board's review step), while the group join passed. Board A started every attempt until a swap test showed the fault followed the starting role, not the board. Host tests had passed because none drove the starting script through the real approvers. The prevention: a bench step that tests a two-board route runs it once with each board starting (swap the phones' roles), and the host tests for a pairing route run both scripts, initiator and responder, through the board's real approvers.
