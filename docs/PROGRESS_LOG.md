@@ -2,6 +2,28 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-10
+
+### OT-0401 App bench fixes: lock-screen text, notification over Settings, problem report
+
+Part of #95 and #103. Portfolio I-248, I-247 and I-250, found at the 2026-12-08 V1 bench sitting on
+app `6712b1d9` (steps N10, N7, A8). No phone or board was touched.
+
+- I-248 (D-221 Q-8): an ordinary message's text is only ever in a `VISIBILITY_SECRET` notification.
+  Received while the lock screen shows, the notification says the conversation name and "New
+  message"; after unlock it is posted again with the text (no second sound) and at screen-off it
+  goes back to "New message". Need assistance is unchanged (I-222, D-256).
+- I-247: a conversation-open request from a notification closes Settings and Diagnostics, so the
+  conversation opens.
+- I-250: the problem report takes the firmware version token and release generation from the
+  device's parameter readings, adds those readings to [Current health], fills Power from the power
+  reading when the status says UNKNOWN, and Help & support reads the device name and radio region
+  once per connection so [Configuration] names the region. The board reports no model, so Device
+  says "Not reported by the device"; Radio keeps the device's status value (compare I-044).
+- Run: `:protocol:test` 166 tests, `:app:testDebugUnitTest` 1,092 tests, 0 failures; `:app:assembleDebug`
+  built; `:app:lintDebug` no issues; repository documentation checks pass. The new I-247 UI test fails
+  with the fix taken out. Not checked on a phone: bench steps N10, N7 and A8.
+
 ## 2026-12-09
 
 ### OT-0400 No button on the board: phones approve (D-271 checkpoint 1)

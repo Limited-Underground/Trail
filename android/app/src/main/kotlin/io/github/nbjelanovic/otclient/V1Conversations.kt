@@ -1,14 +1,18 @@
 package io.github.nbjelanovic.otclient
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.content.ContextCompat
 import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
 import io.github.nbjelanovic.otprotocol.OtxtPayloadCodec
 import java.time.Instant
@@ -200,6 +204,8 @@ internal class AndroidV1MessageNotifications(
     context: Context,
     /** Whether Android allows a full-screen alert now; a seam so tests can answer "no" on Android 14+. */
     private val fullScreenAllowed: (Context, NotificationManager) -> Boolean = V1NeedAssistanceAlert::fullScreenAllowed,
+    /** Whether the lock screen is showing now (I-248); a seam so tests can post while "locked". */
+    private val phoneLocked: (Context) -> Boolean = V1LockScreenText::phoneLocked,
 ) {
     private val app = context.applicationContext
 
@@ -233,43 +239,87 @@ internal class AndroidV1MessageNotifications(
             if (Build.VERSION.SDK_INT >= 33 &&
                 app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
             createChannels(manager)
-            val channel = if (content.urgent) ASSISTANCE_CHANNEL_ID else MESSAGES_CHANNEL_ID
-            val lockScreen = Notification.Builder(app, channel)
+            val notificationId = (id and Int.MAX_VALUE.toLong()).toInt()
+            if (!content.urgent) {
+                // I-248 (D-221 Q-8): message text never goes in a notification the lock screen can show,
+                // whatever the phone's "show sensitive content" setting. While locked: "New message" only;
+                // the text follows once the phone is unlocked, and leaves again when the screen goes off.
+                val held = V1LockScreenText.Held(content, conversation, tag, notificationId, atMillis)
+                V1LockScreenText.watch(app)
+                val locked = phoneLocked(app)
+                manager.notify(tag, notificationId, ordinary(held, locked))
+                V1LockScreenText.remember(held, locked)
+                return
+            }
+            val lockScreen = Notification.Builder(app, ASSISTANCE_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(content.title)
                 .setContentText(content.lockScreenText)
                 .build()
-            val open = openConversation(conversation)
-            val builder = Notification.Builder(app, channel)
+            // I-222: an alarm-class alert, whole on the lock screen (its text is the fixed status, never
+            // text the sender typed), and a full-screen alert that lights a locked phone where Android allows it.
+            val builder = Notification.Builder(app, ASSISTANCE_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(content.title)
                 .setContentText(content.text)
                 .setStyle(Notification.BigTextStyle().bigText(content.text))
                 .setPublicVersion(lockScreen)
-                .setContentIntent(open)
+                .setContentIntent(openConversation(conversation))
                 .setAutoCancel(true)
                 .setWhen(atMillis.takeIf { it > 0L } ?: System.currentTimeMillis())
                 .setShowWhen(true)
-            val notificationId = (id and Int.MAX_VALUE.toLong()).toInt()
-            if (content.urgent) {
-                // I-222: an alarm-class alert, whole on the lock screen (its text is the fixed status), and
-                // a full-screen alert that lights a locked phone where Android allows it.
-                builder.setCategory(Notification.CATEGORY_ALARM)
-                    .setVisibility(Notification.VISIBILITY_PUBLIC)
-                if (fullScreenAllowed(app, manager)) {
-                    builder.setFullScreenIntent(V1NeedAssistanceAlert.pendingIntent(app,
-                        V1NeedAssistanceAlert.Content(content.title, content.sender, conversation.key,
-                            atMillis, tag, notificationId)), true)
-                }
-            } else {
-                builder.setCategory(Notification.CATEGORY_MESSAGE)
-                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setCategory(Notification.CATEGORY_ALARM)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+            if (fullScreenAllowed(app, manager)) {
+                builder.setFullScreenIntent(V1NeedAssistanceAlert.pendingIntent(app,
+                    V1NeedAssistanceAlert.Content(content.title, content.sender, conversation.key,
+                        atMillis, tag, notificationId)), true)
             }
             val notification = builder.build()
             V1NotificationConversation.mark(notification, conversation) // I-221: found again by [clear].
             manager.notify(tag, notificationId, notification)
         } catch (_: RuntimeException) {
             // A notification is a convenience; the message is already saved in the history.
+        }
+    }
+
+    /**
+     * I-248: an ordinary message notification. [hidden]: the title and "New message", shown on the lock
+     * screen. Otherwise the text, with [Notification.VISIBILITY_SECRET] so the lock screen never shows it.
+     */
+    private fun ordinary(held: V1LockScreenText.Held, hidden: Boolean): Notification {
+        val content = held.content
+        val builder = Notification.Builder(app, MESSAGES_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(content.title)
+            .setContentIntent(openConversation(held.conversation))
+            .setAutoCancel(true)
+            .setWhen(held.atMillis.takeIf { it > 0L } ?: System.currentTimeMillis())
+            .setShowWhen(true)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            // Swapping the text in or out on unlock or screen-off makes no second sound.
+            .setOnlyAlertOnce(true)
+        if (hidden) {
+            builder.setContentText(content.lockScreenText).setVisibility(Notification.VISIBILITY_PUBLIC)
+        } else {
+            builder.setContentText(content.text)
+                .setStyle(Notification.BigTextStyle().bigText(content.text))
+                .setVisibility(Notification.VISIBILITY_SECRET)
+        }
+        return builder.build().also { V1NotificationConversation.mark(it, held.conversation) }
+    }
+
+    /**
+     * I-248: the phone was locked ([locked]) or unlocked: each message notification still listed is posted
+     * again without or with its text. A notification the person dismissed is not brought back.
+     */
+    fun refresh(locked: Boolean) {
+        try {
+            val manager = app.getSystemService(NotificationManager::class.java) ?: return
+            val listed = manager.activeNotifications.map { it.tag to it.id }.toSet()
+            V1LockScreenText.update(listed, locked) { held -> manager.notify(held.tag, held.id, ordinary(held, locked)) }
+        } catch (_: RuntimeException) {
+            // The lock screen still shows no text: a notification with text is always VISIBILITY_SECRET.
         }
     }
 
@@ -331,5 +381,73 @@ internal class AndroidV1MessageNotifications(
         const val GROUP_NOTIFICATION_TAG = "meshtrail-group-message"
         const val DIRECT_NOTIFICATION_TAG = "meshtrail-direct-message"
         private const val OPEN_CONVERSATION_REQUEST = 1
+    }
+}
+
+/**
+ * I-248 (D-221 Q-8): which message notifications are showing, so their text can follow the lock state.
+ * Message text is only ever in a [Notification.VISIBILITY_SECRET] notification, which Android never shows on
+ * the lock screen; while the phone is locked the notification says "New message" instead. Kept in memory
+ * only: if the app is closed, a hidden notification keeps saying "New message" and still opens the chat.
+ */
+internal object V1LockScreenText {
+    /** One message notification: what it says and where it opens. */
+    class Held(
+        val content: V1MessageNotificationContent,
+        val conversation: V1ConversationKey,
+        val tag: String,
+        val id: Int,
+        val atMillis: Long,
+    ) {
+        override fun toString() = "V1LockScreenText.Held(tag=$tag, id=$id, text=redacted)"
+    }
+
+    private const val LIMIT = 64
+    private val shown = LinkedHashMap<Pair<String, Int>, Pair<Held, Boolean>>()
+    /** The application context listened on; weak, so no context is held in a static field. */
+    private var watching: java.lang.ref.WeakReference<Context>? = null
+
+    /** The lock screen is showing (a locked phone, or the swipe screen before Home). */
+    fun phoneLocked(context: Context): Boolean =
+        context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked ?: true
+
+    @Synchronized fun remember(held: Held, hidden: Boolean) {
+        val key = held.tag to held.id
+        shown.remove(key)
+        shown[key] = held to hidden
+        while (shown.size > LIMIT) shown.remove(shown.keys.first())
+    }
+
+    /** Posts again every notification still [listed] whose text does not match [locked]; forgets the rest. */
+    @Synchronized fun update(listed: Set<Pair<String?, Int>>, locked: Boolean, post: (Held) -> Unit) {
+        shown.keys.filter { it !in listed }.forEach(shown::remove)
+        shown.entries.filter { it.value.second != locked }.forEach { entry ->
+            post(entry.value.first)
+            entry.setValue(entry.value.first to locked)
+        }
+    }
+
+    /** Starts listening for lock and unlock, once per process. */
+    @Synchronized fun watch(app: Context) {
+        if (watching?.get() === app) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        ContextCompat.registerReceiver(app, LockReceiver(), filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        watching = java.lang.ref.WeakReference(app)
+    }
+
+    private class LockReceiver : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val locked = when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> true
+                Intent.ACTION_USER_PRESENT -> false
+                Intent.ACTION_SCREEN_ON -> phoneLocked(context)
+                else -> return
+            }
+            AndroidV1MessageNotifications(context).refresh(locked)
+        }
     }
 }

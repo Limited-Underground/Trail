@@ -35,6 +35,8 @@ internal fun V1HomeScreen(
     onDirectAction: (V1DirectAction) -> Boolean = { false },
     boardGroupLocationAuthority: ((V1BoardGroupSummary) -> V1GroupLocationAuthority?)? = null,
     directLocationAuthority: ((io.github.nbjelanovic.otprotocol.CompanionDirectBinding) -> V1GroupLocationAuthority?)? = null,
+    /** I-250: reads the device name or radio region for the problem report ([V1OnboardingCommand.ReadName], ReadRegion). */
+    onReadDeviceSetting: (V1OnboardingCommand) -> Boolean = { false },
     deviceContent: @Composable (onSetupComplete: (V1OnboardingScope) -> Unit, onSetUpLater: () -> Unit) -> Unit,
 ) {
     val launchSaver=remember { Saver<V1HomeLaunchState,Any>(
@@ -153,6 +155,18 @@ internal fun V1HomeScreen(
             // Keep the report draft while Support is temporarily replaced by Device.
             val retainedDevicePages = rememberSaveableStateHolder()
             androidx.activity.compose.BackHandler(enabled = support) { support = false }
+            // I-250: the problem report names the radio region; ask the device once per connection.
+            val configuration = readySession?.configuration
+            var askedName by remember(readySession?.sessionNonce) { mutableStateOf(false) }
+            var askedRegion by remember(readySession?.sessionNonce) { mutableStateOf(false) }
+            LaunchedEffect(support, configuration) {
+                if (!support) return@LaunchedEffect
+                when (val read = V1SupportDeviceProjector.nextRead(configuration, askedName, askedRegion)) {
+                    V1OnboardingCommand.ReadName -> { askedName = true; onReadDeviceSetting(read) }
+                    V1OnboardingCommand.ReadRegion -> { askedRegion = true; onReadDeviceSetting(read) }
+                    else -> Unit
+                }
+            }
             if (support) {
                 Column(Modifier.fillMaxSize()) {
                     TextButton(onClick = { support = false }) { Text("Back to device") }
@@ -205,9 +219,11 @@ private fun v1SupportSnapshot(state: TrailAppUiState): V1SafeDiagnosticSnapshot 
     fun label(value: String) = V1PublicDiagnosticLabel.create(value) ?: V1PublicDiagnosticLabel.create("Not available")!!
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "Not available" }
     val health = V1SupportHealthProjector.from(state)
-    return V1SafeDiagnosticSnapshot(label(version), label("Not available"), label(Build.MODEL),
-        label(Build.VERSION.RELEASE), label("Not available"), V1SupportRegionProjector.from(state), health.connection,
-        health.radio, health.gps, health.power, null, health.lastCode)
+    // I-250: firmware version and the device's readings come from the connected device itself.
+    return V1SafeDiagnosticSnapshot(label(version), V1SupportDeviceProjector.firmware(state), label(Build.MODEL),
+        label(Build.VERSION.RELEASE), V1SupportDeviceProjector.device(state), V1SupportRegionProjector.from(state),
+        health.connection, health.radio, health.gps, health.power, null, health.lastCode,
+        V1SupportDeviceProjector.readings(state))
 }
 
 /** The last connection problem as a fixed support code, shown only in Help & support (D-221 Q-9). */

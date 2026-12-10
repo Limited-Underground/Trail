@@ -238,6 +238,35 @@ class V1MessagesUiTest {
         org.junit.Assert.assertNull(V1ConversationOpenRequests.pending.value)
     }
 
+    /** I-247: a notification tapped while Settings or Diagnostics is open still opens its conversation. */
+    @Test fun aTappedNotificationClosesSettingsAndDiagnosticsAndOpensTheConversation() {
+        ui.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(LocalV1DiagnosticsTicking provides false) {
+                MaterialTheme { TrailApp(pairedApp(history.take(2))) }
+            }
+        }
+        ui.mainClock.advanceTimeBy(2_000)
+        ui.waitForIdle()
+        for (diagnostics in listOf(false, true)) {
+            ui.onNodeWithText("Device").performClick()
+            ui.onNodeWithText("Settings").performScrollTo().performClick()
+            if (diagnostics) {
+                ui.onNodeWithText("Open diagnostics").performScrollTo().performClick()
+                ui.onNodeWithText("Diagnostics").assertIsDisplayed()
+            } else {
+                ui.onNodeWithText("Open diagnostics").performScrollTo().assertIsDisplayed()
+            }
+            V1ConversationOpenRequests.from(Intent(V1ConversationOpenRequests.ACTION_OPEN_CONVERSATION)
+                .putExtra(V1ConversationOpenRequests.EXTRA_CONVERSATION, V1ConversationKey.Paired.key))
+            ui.waitForIdle()
+            ui.onNodeWithText("Late 8").assertIsDisplayed()
+            ui.onAllNodesWithText("Open diagnostics").assertCountEquals(0)
+            org.junit.Assert.assertNull(V1ConversationOpenRequests.pending.value)
+            ui.onNodeWithText("Back").performClick()
+            ui.waitForIdle()
+        }
+    }
+
     @Test fun eachNewMessagePostsOneNotificationWithTheTextOffTheLockScreen() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val notifications = AndroidV1MessageNotifications(app)
@@ -249,8 +278,7 @@ class V1MessagesUiTest {
         val text = posted.single { it.channelId == AndroidV1MessageNotifications.MESSAGES_CHANNEL_ID }
         assertEquals(V1_PAIRED_CONVERSATION_NAME, text.extras.getString(Notification.EXTRA_TITLE))
         assertEquals("Late 8", text.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-        assertEquals(Notification.VISIBILITY_PRIVATE, text.visibility)
-        assertEquals("New message", text.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(Notification.VISIBILITY_SECRET, text.visibility) // I-248: never on the lock screen
         assertEquals(V1ConversationOpenRequests.ACTION_OPEN_CONVERSATION,
             shadowOf(text.contentIntent).savedIntent.action)
         val urgent = posted.single { it.channelId == AndroidV1MessageNotifications.ASSISTANCE_CHANNEL_ID }

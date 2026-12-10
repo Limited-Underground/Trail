@@ -82,8 +82,8 @@ class V1NeedAssistanceAlertTest {
         val text = shadowOf(manager).allNotifications.single()
         assertEquals(AndroidV1MessageNotifications.MESSAGES_CHANNEL_ID, text.channelId)
         assertEquals(Notification.CATEGORY_MESSAGE, text.category)
-        assertEquals(Notification.VISIBILITY_PRIVATE, text.visibility)
-        assertEquals("New message", text.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        // I-248: the text is only in a notification the lock screen never shows.
+        assertEquals(Notification.VISIBILITY_SECRET, text.visibility)
         assertNull(text.fullScreenIntent)
     }
 
@@ -107,7 +107,7 @@ class V1NeedAssistanceAlertTest {
     /** Android 14+ said no to full-screen alerts: the plain high-priority alarm notification still posts. */
     @Config(sdk = [35])
     @Test fun whenAndroid14PlusRefusesFullScreenTheHighPriorityNotificationStillPosts() {
-        val notifications = AndroidV1MessageNotifications(app) { _, _ -> false }
+        val notifications = AndroidV1MessageNotifications(app, fullScreenAllowed = { _, _ -> false })
         val content = V1MessageNotificationContent.of(groupMessage("Need assistance"), "Bench Required", "Member 2")
         notifications.post(content, V1ConversationKey.Group(0x2AuL), AndroidV1MessageNotifications.GROUP_NOTIFICATION_TAG, 7L, at)
         val urgent = shadowOf(manager).allNotifications.single()
