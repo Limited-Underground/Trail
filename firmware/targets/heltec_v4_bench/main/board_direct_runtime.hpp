@@ -43,6 +43,9 @@ companion::DirectConversationRadio& direct_radio();
 
 // D-271 checkpoint 2 (people nearby): a received radio frame (true if it was
 // a discovery frame, consumed), and the next discovery frame to send now.
+// direct_discovery_tick runs once per main-loop tick: it makes the owner when
+// it can, reloads a changed profile and checks the phone.
+void direct_discovery_tick(std::uint64_t now_ms);
 bool direct_discovery_on_frame(const std::uint8_t* data, std::size_t size, std::uint64_t now_ms);
 bool direct_discovery_next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size);
 

@@ -102,9 +102,10 @@ std::optional<DiscoveryResponder::Reply> DiscoveryResponder::on_probe(const wire
     Reply reply{};
     if (auto* earlier = find_probe(probe.id, now_ms)) {
         // The same search again: quiet if it heard this board, otherwise the
-        // same reply once more (no new salt, nothing new to link).
-        if (heard(probe.heard, earlier->probe, earlier->token) || earlier->repeats >= limits_.repeats_per_probe ||
-            total >= cap || !draw_slot(reply.slot)) return std::nullopt;
+        // same reply once more (no new salt, nothing new to link). The limits
+        // come first: the heard-filter hash runs only for a repeat still allowed.
+        if (earlier->repeats >= limits_.repeats_per_probe || total >= cap ||
+            heard(probe.heard, earlier->probe, earlier->token) || !draw_slot(reply.slot)) return std::nullopt;
         ++earlier->repeats;
         record(now_ms, false);
         reply.frame = {earlier->probe, earlier->salt, earlier->token, 0, name_};

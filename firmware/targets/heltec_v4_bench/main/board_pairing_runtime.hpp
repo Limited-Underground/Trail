@@ -179,9 +179,7 @@ private:
     };
     std::optional<DirectDone> direct_done_;
     // D-271 checkpoint 2: the people-nearby start of the running direct attempt.
-    std::optional<companion::discovery::PairingStart> discovery_start_;
-    bool discovery_paired_reported_{false};
-    bool discovery_key_ok(const companion::discovery::IdentityKey& key) const;
+    companion::discovery::DiscoveryPairingGuard discovery_;
     // The last direct attempt that ended without pairing, until the phone's
     // request is cancelled or another direct attempt starts.
     std::optional<companion::SelectedEnrollmentRequest> direct_failed_;

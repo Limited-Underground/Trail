@@ -706,6 +706,10 @@ extern "C" void app_main() {
         }
 #endif
 #if OPENTRAIL_LORA_LINK_TEST
+        // D-271 checkpoint 2: people nearby checks its phone once per tick,
+        // whatever the radio is doing, so a disconnect or another phone session
+        // is seen at once (and on every other use too).
+        opentrail::target::heltec_v4_bench::direct_discovery_tick(elapsed_ms);
         if (g_lora.running()) {
             const auto before = g_lora.counters();
             g_lora.service(elapsed_ms);
@@ -861,11 +865,13 @@ extern "C" void app_main() {
             }
             // D-271 checkpoint 2: people nearby. One frame at a time into an
             // empty queue, never during a pairing, a QR join or a board pair,
-            // and never ahead of another owner's waiting frame.
+            // and never ahead of another owner's waiting frame or work (a chat
+            // or group message between its retries).
             bool discovery_sent = false;
             if (pairing_size == 0 && tx_allowed && !g_board_pairing.active() && !g_board_messaging.owns_radio() &&
                 !g_pairing_frame_queued && !g_group_join.active() && !g_join_frame_queued &&
-                !g_group_messages.frame_queued() && !direct.frame_queued() &&
+                !g_group_messages.frame_queued() && !g_group_messages.has_work() &&
+                !direct.frame_queued() && !direct.has_work() &&
                 g_lora.status().transmit_queue_depth == 0 &&
                 g_lora.status().state != opentrail::radio::RadioState::transmitting) {
                 std::array<std::uint8_t, opentrail::protocol::discovery::kMaxFrameBytes> discovery_out{};

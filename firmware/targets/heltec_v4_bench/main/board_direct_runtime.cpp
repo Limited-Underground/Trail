@@ -93,17 +93,20 @@ RandomProxy& random_proxy();
 // D-271 checkpoint 2: the board's people-nearby owner. Made once the board's
 // identity key can be read (it does not change until a factory reset, which
 // restarts the board); until then OTDC 19-25 answer unavailable and nothing is
-// sent. The public profile (name, visible) is read again every 5 seconds.
-// When the phone disconnects, or another owner or connection takes its place,
-// everything that phone saw or set up is forgotten (BoardDiscovery::phone_gone).
+// sent. The public profile (name, visible) is read at start and again after
+// each profile write (companion_public_profile_generation). Every use goes
+// through PhoneBoundDiscovery, which checks the phone first: when the phone
+// disconnects, or another owner or connection takes its place, everything that
+// phone saw or set up is forgotten (BoardDiscovery::phone_gone).
 class DiscoveryHolder final : public companion::DirectDiscoveryPort {
 public:
-    void bind(companion::DeviceNameAuthoritySource& authority) { authority_ = &authority; }
-    companion::discovery::BoardDiscovery* ready(std::uint64_t now_ms) {
-        if (discovery_ && now_ms >= next_phone_check_ms_) {
-            next_phone_check_ms_ = now_ms + 500;
-            watch_phone();
-        }
+    void bind(companion::DeviceNameAuthoritySource& authority) {
+        bound_.bind(authority);
+        bound_.on_change(&report);
+    }
+    // Makes the owner when it can and reloads the profile when it changed.
+    // Then the phone check, once per main-loop tick (tick) and on every use.
+    void prepare(std::uint64_t now_ms) {
         if (!discovery_ && now_ms >= next_key_try_ms_) {
             next_key_try_ms_ = now_ms + 5000;
             identity::roster::PublicKey key{};
@@ -111,11 +114,14 @@ public:
                 companion::discovery::IdentityKey identity{};
                 std::copy(key.begin(), key.end(), identity.begin());
                 discovery_.emplace(random_proxy(), identity);
+                bound_.attach(*discovery_);
                 ESP_LOGI(kTag, "people nearby ready");
             }
         }
-        if (discovery_ && now_ms >= next_profile_ms_) {
-            next_profile_ms_ = now_ms + 5000;
+        const auto generation = targets::heltec_v4_bench::companion_public_profile_generation();
+        if (discovery_ && (!profile_loaded_ || generation != profile_generation_)) {
+            profile_loaded_ = true;
+            profile_generation_ = generation;
             const auto loaded = targets::heltec_v4_bench::companion_public_profile_storage().load();
             const bool present = loaded.status == companion::PublicProfileLoadStatus::present;
             // An absent profile is visible with no name: not discoverable until a name is set.
@@ -128,35 +134,39 @@ public:
                 discoverable_logged_ = on;
             }
         }
-        return discovery_ ? &*discovery_ : nullptr;
     }
-    companion::discovery::BoardDiscovery* if_ready() { return discovery_ ? &*discovery_ : nullptr; }
-    void watch_phone() {
-        if (authority_ == nullptr || !discovery_) return;
-        using Change = companion::discovery::DiscoveryPhoneWatch::Change;
-        const auto change = watch_.observe(authority_->current(), *discovery_);
-        if (change == Change::gone) ESP_LOGI(kTag, "people nearby: phone gone; its state forgotten");
-        if (change == Change::replaced) ESP_LOGI(kTag, "people nearby: another phone session; earlier state forgotten");
+    void tick(std::uint64_t now_ms) {
+        prepare(now_ms);
+        (void)bound_.watch();
+    }
+    companion::discovery::PhoneBoundDiscovery& bound(std::uint64_t now_ms) {
+        prepare(now_ms);
+        return bound_;
     }
     companion::DirectConfigurationResult discovery(const companion::DirectConfigurationCommand& command,
                                                    std::uint64_t now) override {
-        auto* d = ready(now);
-        if (d == nullptr) return {command.operation, companion::DirectConfigurationStatus::unavailable};
-        return d->discovery(command, now);
+        return bound(now).discovery(command, now);
+    }
+    bool start_waiting(bool initiator, std::uint32_t code, std::uint64_t now) override {
+        return bound(now).start_waiting(initiator, code, now);
     }
 private:
+    static void report(companion::discovery::PhoneBoundDiscovery::Change change) {
+        using Change = companion::discovery::PhoneBoundDiscovery::Change;
+        if (change == Change::gone) ESP_LOGI(kTag, "people nearby: phone gone; its state forgotten");
+        if (change == Change::replaced) ESP_LOGI(kTag, "people nearby: another phone session; earlier state forgotten");
+    }
     std::optional<companion::discovery::BoardDiscovery> discovery_;
-    companion::DeviceNameAuthoritySource* authority_{nullptr};
-    companion::discovery::DiscoveryPhoneWatch watch_;
-    std::uint64_t next_key_try_ms_{0}, next_profile_ms_{0}, next_phone_check_ms_{0};
-    bool discoverable_logged_{false};
+    companion::discovery::PhoneBoundDiscovery bound_;
+    std::uint64_t next_key_try_ms_{0};
+    std::uint32_t profile_generation_{0};
+    bool profile_loaded_{false}, discoverable_logged_{false};
 };
 
 DiscoveryHolder& discovery_holder() {
     static DiscoveryHolder instance;
     return instance;
 }
-companion::discovery::BoardDiscovery* board_discovery_if_ready() { return discovery_holder().if_ready(); }
 
 // The board side of the consent owner's pairing and link ports, the pairing
 // runtime's direct source and the chats' radio port. App task only.
@@ -197,13 +207,22 @@ public:
         // earlier attempt left in its scope before this attempt writes there.
         if (radio_) radio_->release_slot(slot);
         if (!storage_.ready() || storage_.scope(slot) == nullptr || !storage_.clear_scope(slot)) return false;
-        // D-271 checkpoint 2: a begin with the role and code of a people-nearby
-        // start claims it; the pairing then keeps to its key commitment.
+        // D-271 checkpoint 2: a begin for a people-nearby start (OTDC role 3
+        // or 4) claims it, and the pairing then keeps to its key commitment.
+        // Without that start (expired, the phone changed, wrong role or code)
+        // the begin is refused: it never runs as a plain code pairing. A plain
+        // begin never claims a start.
         std::optional<companion::discovery::PairingStart> found;
-        if (auto* d = board_discovery_if_ready()) {
+        if (request.people_nearby) {
             const auto role = request.role == companion::CompanionEnrollmentRole::initiator
                 ? companion::discovery::PairingRole::initiator : companion::discovery::PairingRole::responder;
-            found = d->claim_start(role, request.pairing_code, now_ms());
+            const auto now = now_ms();
+            found = discovery_holder().bound(now).claim(role, request.pairing_code, now);
+            if (!found) {
+                ESP_LOGW(kTag, "people nearby: begin refused, no waiting start for this role and code");
+                return false;
+            }
+            ESP_LOGI(kTag, "people nearby: begin claimed its start");
         }
         pending_ = Start{request, slot, found};
         return true;
@@ -256,10 +275,8 @@ public:
         return active_ && same_request(*active_, request) ? active_start_ : std::nullopt;
     }
     void discovery_paired(const companion::discovery::PairingStart& start, std::uint64_t now) override {
-        if (auto* d = board_discovery_if_ready()) {
-            const bool settled = d->confirm(start, now);
-            ESP_LOGI(kTag, "people nearby: pairing reached the picked key, request settled=%u", static_cast<unsigned>(settled));
-        }
+        const bool settled = discovery_holder().bound(now).confirm(start, now);
+        ESP_LOGI(kTag, "people nearby: pairing reached the picked key, request settled=%u", static_cast<unsigned>(settled));
     }
     // The attempt stays live on its own link and deadline until the consent
     // owner cancels it (decline, block, expiry, disconnect). A Finish ends the
@@ -427,15 +444,14 @@ companion::PhoneApprovalAuthority& phone_approvals() {
 
 security_evaluation::F5RekeySession* direct_identity_holder() { return direct_radio().identity_holder(); }
 
+void direct_discovery_tick(std::uint64_t now_ms) { discovery_holder().tick(now_ms); }
+
 bool direct_discovery_on_frame(const std::uint8_t* data, std::size_t size, std::uint64_t now_ms) {
-    auto* d = discovery_holder().ready(now_ms);
-    return d != nullptr && d->on_frame(data, size, now_ms);
+    return discovery_holder().bound(now_ms).on_frame(data, size, now_ms);
 }
 
 bool direct_discovery_next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size) {
-    size = 0;
-    auto* d = discovery_holder().ready(now_ms);
-    return d != nullptr && d->next_frame(now_ms, out, size);
+    return discovery_holder().bound(now_ms).next_frame(now_ms, out, size);
 }
 
 bool direct_location_audience(std::uint64_t scope_id, std::uint64_t generation) {

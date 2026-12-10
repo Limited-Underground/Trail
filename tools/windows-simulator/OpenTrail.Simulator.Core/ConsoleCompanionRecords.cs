@@ -625,7 +625,7 @@ internal static class DirectRecordCodec
 
     private static int CommandSize(DirectCommand c) => c.Op switch
     {
-        DirectOp.Begin => c.Role is 1 or 2 && c.Code is >= 1 and <= 999999 ? BeginBytes : 0,
+        DirectOp.Begin => c.Role is >= 1 and <= 4 && c.Code is >= 1 and <= 999999 ? BeginBytes : 0,
         DirectOp.Review or DirectOp.Decline => Header,
         DirectOp.Accept or DirectOp.Finish or DirectOp.End or DirectOp.Block => BindingValid(c.Peer, c.Scope) ? BindingBytes : 0,
         DirectOp.Unblock => NonZero(c.Peer) && !NonZero(c.Scope) ? PeerBytes : 0,

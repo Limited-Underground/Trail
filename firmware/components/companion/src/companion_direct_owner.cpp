@@ -113,20 +113,25 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
     DirectConfigurationResult result{command.operation, Status::refused};
     switch (command.operation) {
     case Op::begin: {
-        const auto role = command.role == 1 ? CompanionEnrollmentRole::initiator
-                        : command.role == 2 ? CompanionEnrollmentRole::responder
-                                            : CompanionEnrollmentRole::none;
+        // Roles 1 start, 2 join; 3 and 4 the same for a people-nearby start
+        // (D-271), refused unless that start is waiting now.
+        const bool people = command.role == 3 || command.role == 4;
+        const auto wire = people ? command.role - 2 : command.role;
+        const auto role = wire == 1 ? CompanionEnrollmentRole::initiator
+                        : wire == 2 ? CompanionEnrollmentRole::responder
+                                    : CompanionEnrollmentRole::none;
         if (role == CompanionEnrollmentRole::none) return result;
         const auto handle = link_.connection_handle();
-        if (handle == 0xffff) {
+        if (handle == 0xffff || (people && discovery_ == nullptr)) {
             result.status = Status::unavailable;
             return result;
         }
+        if (people && !discovery_->start_waiting(wire == 1, command.code, authority.now_ms)) return result;
         // Each admitted begin gets a fresh, increasing delivery token and a
         // nonzero exchange identifier, as the Bluetooth pairing request does.
         ++delivery_;
         if (++exchange_ == 0) exchange_ = 1;
-        result.status = status(owner_.begin(authority, handle, delivery_, exchange_, role, command.code));
+        result.status = status(owner_.begin(authority, handle, delivery_, exchange_, role, command.code, people));
         return result;
     }
     case Op::review: {

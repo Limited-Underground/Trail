@@ -10,6 +10,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "fake_secure_random.hpp"
@@ -682,7 +683,67 @@ struct RecordingDiscovery final : DirectDiscoveryPort {
         last = c.operation;
         return {c.operation, Status::busy};
     }
+    // A waiting start: role (initiator) and code.
+    std::optional<std::pair<bool, std::uint32_t>> waiting;
+    unsigned asked{0};
+    bool start_waiting(bool initiator, std::uint32_t code, std::uint64_t) override {
+        ++asked;
+        return waiting && waiting->first == initiator && waiting->second == code;
+    }
 };
+
+// D-271 review of #419: a begin for a people-nearby start (role 3 or 4) never
+// falls back to a plain code pairing. Without a discovery port, or without
+// that start waiting now, it is refused before the pairing hears of it; with
+// one it reaches the pairing marked as people nearby, with the plain role.
+void a_people_nearby_begin_needs_its_start() {
+    scenario = "a people-nearby begin needs its start";
+    Fixture f;
+    DirectConfigurationCommand c{Op::begin};
+    c.role = 3;
+    c.code = 481207;
+    CHECK(f.run(c).status == Status::unavailable);  // no discovery port
+    RecordingDiscovery port;
+    ConfigurationDirectOwner backend{f.authority, f.owner, f.link, nullptr, nullptr, &port};
+    const auto run = [&](const DirectConfigurationCommand& command) {
+        ++f.authority.value.now_ms;
+        return backend.execute(f.authority.value.context, command, f.authority.value.now_ms);
+    };
+    CHECK(run(c).status == Status::refused);  // nothing waiting
+    port.waiting = std::pair<bool, std::uint32_t>{false, 481207};
+    CHECK(run(c).status == Status::refused);  // the other role
+    port.waiting = std::pair<bool, std::uint32_t>{true, 481208};
+    CHECK(run(c).status == Status::refused);  // another code
+    CHECK(f.pairing.begins == 0 && port.asked == 3);
+    port.waiting = std::pair<bool, std::uint32_t>{true, 481207};
+    CHECK(run(c).status == Status::ok);
+    CHECK(f.pairing.begins == 1 && f.pairing.pending.people_nearby &&
+          f.pairing.pending.role == CompanionEnrollmentRole::initiator && f.pairing.pending.pairing_code == 481207);
+    // A plain begin never asks for a start and is never marked.
+    Fixture plain;
+    RecordingDiscovery other;
+    ConfigurationDirectOwner plain_backend{plain.authority, plain.owner, plain.link, nullptr, nullptr, &other};
+    DirectConfigurationCommand join{Op::begin};
+    join.role = 2;
+    join.code = 654321;
+    ++plain.authority.value.now_ms;
+    CHECK(plain_backend.execute(plain.authority.value.context, join, plain.authority.value.now_ms).status == Status::ok);
+    CHECK(other.asked == 0 && plain.pairing.begins == 1 && !plain.pairing.pending.people_nearby);
+    // Role 4 is the join side; role 5 is not a role.
+    Fixture joiner;
+    RecordingDiscovery waiting_join;
+    waiting_join.waiting = std::pair<bool, std::uint32_t>{false, 999999};
+    ConfigurationDirectOwner join_backend{joiner.authority, joiner.owner, joiner.link, nullptr, nullptr, &waiting_join};
+    DirectConfigurationCommand four{Op::begin};
+    four.role = 5;
+    four.code = 999999;
+    ++joiner.authority.value.now_ms;
+    CHECK(join_backend.execute(joiner.authority.value.context, four, joiner.authority.value.now_ms).status == Status::refused);
+    four.role = 4;
+    ++joiner.authority.value.now_ms;
+    CHECK(join_backend.execute(joiner.authority.value.context, four, joiner.authority.value.now_ms).status == Status::ok);
+    CHECK(joiner.pairing.pending.people_nearby && joiner.pairing.pending.role == CompanionEnrollmentRole::responder);
+}
 
 void discovery_ops_reach_the_discovery_port() {
     scenario = "discovery ops reach the discovery port";
@@ -726,6 +787,7 @@ int main() {
         approval_ops_only_for_the_current_protected_context,
         another_owner_generation_cannot_read_or_answer,
         discovery_ops_reach_the_discovery_port,
+        a_people_nearby_begin_needs_its_start,
     };
     for (const auto test : tests) test();
     std::cout << "PASS " << std::size(tests) << " direct configuration backend groups\n";

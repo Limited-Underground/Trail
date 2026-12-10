@@ -31,4 +31,39 @@ inline bool pairing_frame_allowed(const std::optional<PairingStart>& start, cons
     return candidate_matches(*start, key);
 }
 
+// The board pairing runtime's whole people-nearby check, one attempt at a
+// time: the first-frame filter, the review and vote check, ending an attempt
+// that reached another key, and settling the request once, only for the
+// picked key and never after the attempt ended.
+class DiscoveryPairingGuard {
+public:
+    void begin(const std::optional<PairingStart>& start) {
+        start_ = start;
+        settled_ = false;
+    }
+    void end() {
+        start_.reset();
+        settled_ = false;
+    }
+    [[nodiscard]] bool active() const { return start_.has_value(); }
+    [[nodiscard]] bool frame_allowed(const protocol::pairing::Frame& frame) const {
+        return pairing_frame_allowed(start_, frame);
+    }
+    [[nodiscard]] bool key_allowed(const IdentityKey& key) const { return pairing_key_allowed(start_, key); }
+    // A people-nearby attempt whose handshake reached another key ends now.
+    [[nodiscard]] bool reached_other_key(const IdentityKey& reached) const {
+        return start_ && !candidate_matches(*start_, reached);
+    }
+    // Both boards committed with `reached`: the start to settle, once.
+    [[nodiscard]] std::optional<PairingStart> settle(const IdentityKey& reached) {
+        if (!start_ || settled_ || !candidate_matches(*start_, reached)) return std::nullopt;
+        settled_ = true;
+        return start_;
+    }
+
+private:
+    std::optional<PairingStart> start_;
+    bool settled_{false};
+};
+
 }  // namespace opentrail::companion::discovery

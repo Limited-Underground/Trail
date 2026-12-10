@@ -145,9 +145,8 @@ bool BoardPairingRuntime::start_direct(const companion::SelectedEnrollmentReques
     direct_slot_ = slot;
     direct_done_.reset();
     direct_failed_.reset();
-    discovery_start_ = direct_source_ != nullptr ? direct_source_->discovery_start(phone) : std::nullopt;
-    discovery_paired_reported_ = false;
-    if (discovery_start_) ESP_LOGI(kTag, "direct start from people nearby: candidates checked against the picked key");
+    discovery_.begin(direct_source_ != nullptr ? direct_source_->discovery_start(phone) : std::nullopt);
+    if (discovery_.active()) ESP_LOGI(kTag, "direct start from people nearby: candidates checked against the picked key");
     successful_start_ = false;
     saw_peer_ = false;
     sent_any_ = false;
@@ -206,12 +205,8 @@ std::optional<BoardPairingRuntime::DirectEvidence> BoardPairingRuntime::direct_r
     if (!same_direct(r) || !session_ || busy_) return std::nullopt;
     const auto reviewed = session_->direct_reviewed();
     // A people-nearby attempt never shows the phone a peer it did not pick.
-    if (reviewed && discovery_start_ && !discovery_key_ok(reviewed->peer)) return std::nullopt;
+    if (reviewed && !discovery_.key_allowed(reviewed->peer)) return std::nullopt;
     return reviewed;
-}
-
-bool BoardPairingRuntime::discovery_key_ok(const companion::discovery::IdentityKey& key) const {
-    return companion::discovery::pairing_key_allowed(discovery_start_, key);
 }
 
 bool BoardPairingRuntime::commit_direct_vote(const companion::SelectedEnrollmentRequest& r,
@@ -219,7 +214,7 @@ bool BoardPairingRuntime::commit_direct_vote(const companion::SelectedEnrollment
     if (direct_done_ && same_request(direct_done_->request, r)) return direct_done_->evidence == evidence;
     // DESIGN.md 3.3 "at the end": nothing is committed unless the key the
     // handshake reached is the one picked.
-    if (!discovery_key_ok(evidence.peer)) return false;
+    if (!discovery_.key_allowed(evidence.peer)) return false;
     return same_direct(r) && session_ && !busy_ && session_->commit_direct_vote(evidence);
 }
 
@@ -303,7 +298,7 @@ void BoardPairingRuntime::end(Phase result) {
     if (direct_ && result == Phase::failed && !direct_cancel_requested_) direct_failed_ = phone_;
     direct_ = false;
     direct_cancel_requested_ = false;
-    discovery_start_.reset();
+    discovery_.end();
 }
 
 void BoardPairingRuntime::service(std::uint64_t now_ms, bool radio_ready,
@@ -395,9 +390,9 @@ void BoardPairingRuntime::service(std::uint64_t now_ms, bool radio_ready,
             }
         }
         // A people-nearby attempt that reached another key ends at once.
-        if (direct_ && discovery_start_ && session_) {
+        if (direct_ && discovery_.active() && session_) {
             const auto reviewed = session_->direct_reviewed();
-            if (reviewed && !discovery_key_ok(reviewed->peer)) {
+            if (reviewed && discovery_.reached_other_key(reviewed->peer)) {
                 ESP_LOGW(kTag, "people nearby: the handshake reached another key; attempt ended");
                 out_size = 0;
                 end(Phase::failed);
@@ -412,10 +407,9 @@ void BoardPairingRuntime::service(std::uint64_t now_ms, bool radio_ready,
             if (evidence && session_->direct_peer_committed(*evidence)) {
                 direct_done_ = DirectDone{phone_, *evidence};
                 // The request is settled only now, by the key the pairing reached.
-                if (discovery_start_ && !discovery_paired_reported_ && discovery_key_ok(evidence->peer) &&
-                    direct_source_ != nullptr) {
-                    direct_source_->discovery_paired(*discovery_start_, now_ms);
-                    discovery_paired_reported_ = true;
+                if (direct_source_ != nullptr) {
+                    if (const auto settled = discovery_.settle(evidence->peer))
+                        direct_source_->discovery_paired(*settled, now_ms);
                 }
             }
         }
@@ -474,7 +468,7 @@ void BoardPairingRuntime::on_receive(const std::uint8_t* data, std::size_t size)
         // D-271 (DESIGN.md 3.3, I-280): an attempt started from people nearby
         // takes only a candidate whose key matches the picked commitment. Any
         // other candidate is dropped quietly; the attempt goes on.
-        if (direct_ && !companion::discovery::pairing_frame_allowed(discovery_start_, frame)) {
+        if (direct_ && !discovery_.frame_allowed(frame)) {
             ESP_LOGW(kTag, "people nearby: a candidate with another key was dropped");
             busy_ = false;
             return;

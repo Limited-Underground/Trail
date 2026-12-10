@@ -6,25 +6,34 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ### OT-0418 People nearby, part 4: on the board's radio, and the pairing keeps to the picked key (D-271 checkpoint 2)
 
-Part of #100. Stacked on OT-0417. Closes Portfolio I-280. No board or phone was touched.
+Part of #100. Closes Portfolio I-280. No board or phone was touched.
 
 - Link Test boards now carry people nearby: the board's owner is made once its identity key can be
-  read, reads the public profile (name, visible) every 5 s, takes 'O' 'D' frames before every other
-  radio owner, and sends one discovery frame at a time into an empty queue, never during a pairing, a
-  QR join or a board pair and never ahead of another owner's waiting frame. OTDC 19-25 reach it. When
-  the phone disconnects or another phone connection takes its place, the owner forgets what that phone
-  saw or set up (`phone_gone`); waiting requests go too for now (Portfolio I-282).
-- The phone's begin with a start's role and code claims it; the direct pairing then keeps to the
-  start's key commitment (`discovery_pairing_filter`): a candidate with any other key is dropped at the
-  first frame and the attempt goes on; a reviewed peer with another key is never shown to the phone,
-  never committed, and ends the attempt; the request is settled (`confirm_paired`) only when both
-  boards committed with the picked key.
-- `test_people_nearby_starts_keep_to_the_picked_key` (pairing adapter, real sessions): the right key
-  pairs; any other key drops the real candidates and nothing is reached, shown or committed. The target
-  source list and its admission test name the four discovery sources.
-- Not yet (Portfolio I-281): a copied candidate frame with the matching key still locks the attempt
-  until its possession proof fails (design 3.3 asks to hold the lock until the proof verifies); a
-  nuisance, never access.
+  read, reads the public profile (name, visible) at start and after each profile write, takes 'O' 'D'
+  frames before every other radio owner, and sends one discovery frame at a time into an empty queue,
+  never during a pairing, a QR join or a board pair and never ahead of another owner's waiting frame
+  or work. OTDC 19-25 reach it.
+- Every way in goes through `PhoneBoundDiscovery`, which checks the phone first (and once per main-loop
+  tick): when the phone disconnects, or another owner, owner generation, connection or session takes
+  its place, the owner forgets what that phone saw or set up (`phone_gone`), so a new phone never reads
+  or uses it, even inside one tick; waiting requests go too for now (Portfolio I-282).
+- OTDC begin roles 3 and 4 (start, join) are a begin for a people-nearby start. The board refuses one
+  unless that start is waiting and claimed; it never falls back to a plain code pairing. A plain begin
+  (roles 1, 2) never claims a start. Vectors `begin-people-start`, `begin-people-join`, `begin-role-5`;
+  the Android and simulator codecs read them.
+- The direct pairing keeps to the start's key commitment (`DiscoveryPairingGuard`): a candidate with
+  any other key is dropped at the first frame and the attempt goes on; a reviewed peer with another key
+  is never shown to the phone, never committed, and ends the attempt; the request is settled
+  (`confirm_paired`) once, only when both boards committed with the picked key, never after the
+  attempt ended.
+- Tests: `test_people_nearby_starts_keep_to_the_picked_key` (pairing adapter, real sessions, through
+  the guard): the right key pairs and settles once; five other keys (not one flipped bit) drop the real
+  candidates; a forger's copy carrying the picked key (I-281) passes the first frame but its possession
+  proof fails, so nothing pairs or settles. `the_gate_checks_the_phone_on_every_use` (board discovery):
+  reconnect, new owner, disconnect and a changed connection inside one tick, and a start claimed before
+  the change. `a_people_nearby_begin_needs_its_start` (direct owner).
+- Not yet (Portfolio I-281): the copied candidate still holds the attempt until its proof fails (design
+  3.3 asks to hold the lock until the proof verifies); a nuisance, never access.
 
 ### OT-0417 People nearby, part 3: phone commands and the board's discovery owner (D-271 checkpoint 2)
 
