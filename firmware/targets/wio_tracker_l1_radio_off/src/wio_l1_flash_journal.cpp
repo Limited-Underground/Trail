@@ -166,6 +166,7 @@ bool FlashJournal::read_word(std::uint32_t offset, std::uint32_t& word)
 bool FlashJournal::page_erased(std::uint32_t page, bool& erased)
 {
     std::uint8_t chunk[64]{};
+    const ScopedWipe wipe_chunk(chunk, sizeof(chunk));
     erased = true;
     for (std::uint32_t at = 0; at < kPageBytes; at += sizeof(chunk)) {
         if (flash_.read(page_base(page) + at, chunk, sizeof(chunk)) != FlashResult::ok) {
@@ -202,6 +203,7 @@ bool FlashJournal::page_body_is_entries(std::uint32_t page)
         offset += entry_footprint(entry.key_bytes, entry.value_bytes);
     }
     std::uint8_t chunk[16]{};
+    const ScopedWipe wipe_chunk(chunk, sizeof(chunk));
     while (offset < page_end) {
         const std::uint32_t take = page_end - offset < sizeof(chunk) ? page_end - offset : sizeof(chunk);
         if (flash_.read(offset, chunk, take) != FlashResult::ok) {

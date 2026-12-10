@@ -114,11 +114,16 @@ until its page is erased. For the namespaces that hold keys, secrets, owner and
 pairing records (`kScrubbedNamespaces` in `wio_l1_journal_kv.hpp`: `ot_secret`,
 `ot_owner`, `ot_v1_owner`, `ot_identity_v1`, `ot_pair`, `ot_direct`,
 `ot_group_ipr`, `ot_group_ipl`) a commit compacts at once, so the page holding
-the old value is erased before the commit reports success (two page erases per
-such commit). If the power is cut during that compaction, the commit reports
+the old value is erased before the commit reports success. That costs a
+compaction per commit: normally one page erase (two if a cut left the ring's
+next page dirty) and the copy of up to 2 KB, about 0.1 to 0.2 s by the
+datasheet figures. If `ot_pair` or `ot_direct` records ever live on this
+journal, a pairing service call that makes 18 such writes would block for
+about 3.6 s and must be split into steps first (Portfolio I-255). If the power is cut during that compaction, the commit reports
 uncertain and the old value can stay in flash until the next compaction. In
-RAM, the journal's buffer, the adapter's staged copy and the temporaries are
-wiped on every way out of a read, write, erase, compaction and commit, and in
+RAM, the journal's buffer, the adapter's staged copy and composed keys, and
+the temporaries (including the buffers that check pages) are wiped on every
+way out of a read, write, erase, compaction and commit, and in
 the destructors. The shared `PersistentStorageKv` adapter keeps its own
 64-byte working copies of the slots it serves; that is shared code, unchanged
 here.
@@ -135,8 +140,8 @@ test, 20,000 writes of 32 to 64 bytes cost 76 to 77 erases per page. Nordic
 rates the nRF52840's flash for 10,000 erase cycles per page, a word write at
 up to 41 µs and a page erase at up to 85 ms (nRF52840 Product Specification;
 these figures were not re-read or measured in this task). By those figures a
-64-byte slot write (27 words) takes about 1 ms and a compaction (two erases
-and up to 2 KB of copying) about 0.2 s; the first boot with storage measures
+64-byte slot write (27 words) takes about 1 ms and a compaction (normally
+one erase and up to 2 KB of copying) about 0.1 to 0.2 s; the first boot with storage measures
 them (pre-mortem R-09).
 
 ### Heltec V4 and Wio, side by side

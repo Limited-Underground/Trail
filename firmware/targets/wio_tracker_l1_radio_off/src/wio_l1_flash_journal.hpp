@@ -114,6 +114,19 @@ enum class Retention : std::uint8_t {
 // Overwrites memory in a way the compiler may not drop.
 void secure_wipe(void* data, std::size_t size);
 
+// Wipes a buffer when the enclosing scope ends, on every return path.
+class ScopedWipe {
+public:
+    ScopedWipe(void* data, std::size_t size) : data_(data), size_(size) {}
+    ~ScopedWipe() { secure_wipe(data_, size_); }
+    ScopedWipe(const ScopedWipe&) = delete;
+    ScopedWipe& operator=(const ScopedWipe&) = delete;
+
+private:
+    void* data_;
+    std::size_t size_;
+};
+
 [[nodiscard]] const char* region_state_name(RegionState state);
 [[nodiscard]] const char* journal_status_name(JournalStatus status);
 [[nodiscard]] std::uint32_t crc32(const std::uint8_t* data, std::size_t size, std::uint32_t crc = 0);

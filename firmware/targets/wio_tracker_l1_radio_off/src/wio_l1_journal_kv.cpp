@@ -129,6 +129,7 @@ PersistentKvBackendError JournalKvBackend::read_blob(const char* partition_label
 {
     actual_size = 0;
     std::array<char, kMaxKeyBytes + 1> full{};
+    const ScopedWipe wipe_full(full.data(), full.size());
     if (!compose_key(partition_label, namespace_name, key, full) || (output == nullptr && capacity != 0)) {
         return PersistentKvBackendError::invalid_argument;
     }
@@ -140,6 +141,7 @@ PersistentKvBackendError JournalKvBackend::write_blob(const char* partition_labe
                                                       const char* key, const std::uint8_t* data, std::size_t size)
 {
     std::array<char, kMaxKeyBytes + 1> full{};
+    const ScopedWipe wipe_full(full.data(), full.size());
     if (pending_ != Pending::none || !compose_key(partition_label, namespace_name, key, full) ||
         size > kMaxValueBytes || (data == nullptr && size != 0)) {
         return PersistentKvBackendError::invalid_argument;
@@ -159,6 +161,7 @@ PersistentKvBackendError JournalKvBackend::erase_key(const char* partition_label
                                                      const char* key)
 {
     std::array<char, kMaxKeyBytes + 1> full{};
+    const ScopedWipe wipe_full(full.data(), full.size());
     if (pending_ != Pending::none || !compose_key(partition_label, namespace_name, key, full)) {
         return PersistentKvBackendError::invalid_argument;
     }
@@ -178,6 +181,8 @@ PersistentKvBackendError JournalKvBackend::commit(const char* partition_label, c
 {
     std::array<char, kMaxNameBytes + 1> partition{};
     std::array<char, kMaxNameBytes + 1> name_space{};
+    const ScopedWipe wipe_partition(partition.data(), partition.size());
+    const ScopedWipe wipe_namespace(name_space.data(), name_space.size());
     if (!copy_name(partition_label, partition) || !copy_name(namespace_name, name_space)) {
         return PersistentKvBackendError::invalid_argument;
     }

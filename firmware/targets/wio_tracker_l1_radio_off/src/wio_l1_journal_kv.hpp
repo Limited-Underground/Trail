@@ -20,7 +20,8 @@ inline constexpr std::size_t kMaxNameBytes = 15;
 
 // Namespaces holding keys, secrets, owner and pairing records (the Heltec
 // target's names). A replaced or erased value there is scrubbed from flash
-// before commit() succeeds (Retention::scrub): two page erases per commit.
+// before commit() succeeds (Retention::scrub): a compaction per commit, which
+// erases the old page (and the ring's next page first if a cut left it dirty).
 // Other namespaces keep older values until the page next compacts, as NVS
 // keeps them until its page is erased.
 inline constexpr const char* kScrubbedNamespaces[] = {
