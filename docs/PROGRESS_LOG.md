@@ -27,9 +27,14 @@ image does not change. No board or phone was touched.
 - Interpretation recorded in the header: probes 2 and 3 of a search share its probe ID (that is what
   lets a board find itself in the filter), and the 10 reserved replies are for answering a search
   again, the only kind of probe a board can tell has not heard it.
-- `discovery_tests` (7 groups): shared vectors `tests/fixtures/discovery_v1.tsv` generated with Python
+- Review fixes: a clock stepping back keeps every window and limit (the owners use the latest time
+  seen); a stored name is refused unless all of it is valid. Recorded as accepted limits (design 8.4,
+  slower to find, never access): copied probe IDs spend a board's repeats for that search, an all-ones
+  filter quiets boards that answered it, and junk replies can fill a search's list of 16.
+- `discovery_tests` (11 groups): shared vectors `tests/fixtures/discovery_v1.tsv` generated with Python
   hashlib (21 tokens, filter bits, 5 frames, 23 names); strict decoding; name fitting; responder rules;
-  budget and reserve; prober limits; 12-responder simulation (24 slots, collisions lost, 300 trials):
+  budget and reserve; prober limits; whole-name validation; clock stepping back; spoofed probes;
+  ring wrap, token eviction at 32 and the list cap of 16; 12-responder simulation (24 slots, collisions lost, 300 trials):
   99.5 % listed after 3 probes (design target 90 %).
 
 ### OT-0403 Pairing saves no longer block the board for seconds; chat requests wiped (I-255, I-246)

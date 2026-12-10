@@ -25,7 +25,8 @@ void DiscoveryResponder::set_discoverable(bool on) {
 
 bool DiscoveryResponder::set_name(const std::uint8_t* bytes, std::size_t size) {
     name_ = {};
-    if (bytes == nullptr) return false;
+    // The whole input must be valid, not only the part that fits.
+    if (bytes == nullptr || !wire::valid_name(bytes, size, size)) return false;
     const auto fit = wire::fitted_name_size(bytes, size, wire::kReplyNameMaxBytes);
     if (!wire::valid_name(bytes, fit, wire::kReplyNameMaxBytes)) return false;
     name_.size = static_cast<std::uint8_t>(fit);
@@ -34,7 +35,12 @@ bool DiscoveryResponder::set_name(const std::uint8_t* bytes, std::size_t size) {
 }
 
 bool DiscoveryResponder::live(const RecentReply& r, std::uint64_t now_ms) const {
-    return r.sent_ms != 0 && within(r.sent_ms, now_ms, limits_.recent_ms);
+    return r.sent_ms != 0 && within(r.sent_ms, seen(now_ms), limits_.recent_ms);
+}
+
+std::uint64_t DiscoveryResponder::observe(std::uint64_t now_ms) {
+    latest_ms_ = seen(now_ms);
+    return latest_ms_;
 }
 
 RecentReply* DiscoveryResponder::find_probe(const wire::ProbeId& probe, std::uint64_t now_ms) {
@@ -65,6 +71,7 @@ void DiscoveryResponder::record(std::uint64_t now_ms, bool first) {
 }
 
 unsigned DiscoveryResponder::count(std::uint64_t now_ms, bool firsts_only) const {
+    now_ms = seen(now_ms);
     unsigned n = 0;
     for (const auto& s : sent_) {
         if (s.used && within(s.at, now_ms, limits_.window_ms) && (!firsts_only || s.first)) ++n;
@@ -87,6 +94,8 @@ bool DiscoveryResponder::draw_slot(std::uint8_t& slot) {
 
 std::optional<DiscoveryResponder::Reply> DiscoveryResponder::on_probe(const wire::Probe& probe,
                                                                        std::uint64_t now_ms) {
+    if (now_ms == 0) return std::nullopt;
+    now_ms = observe(now_ms);
     if (!discoverable_ || name_.size == 0 || (probe.ask & wire::kAskPeople) == 0 || now_ms == 0) return std::nullopt;
     const unsigned cap = std::min<unsigned>(limits_.per_window, kMaxRepliesPerWindow);
     const unsigned total = count(now_ms, false);
@@ -104,7 +113,7 @@ std::optional<DiscoveryResponder::Reply> DiscoveryResponder::on_probe(const wire
     }
     const unsigned general = cap > limits_.reserve ? cap - limits_.reserve : 0;
     if (count(now_ms, true) >= general || total >= cap) return std::nullopt;
-    if (last_first_ms_ && *last_first_ms_ <= now_ms && now_ms - *last_first_ms_ < limits_.gap_ms) return std::nullopt;
+    if (last_first_ms_ && now_ms - *last_first_ms_ < limits_.gap_ms) return std::nullopt;
     wire::Salt salt{};
     if (!fill(random_, salt) || !draw_slot(reply.slot)) return std::nullopt;
     auto& entry = remember(now_ms);
@@ -123,6 +132,7 @@ void DiscoveryResponder::reset() {
     sent_ = {};
     next_sent_ = 0;
     last_first_ms_.reset();
+    // latest_ms_ stays: a reset does not move the clock back.
 }
 
 bool DiscoveryProber::start(std::uint8_t ask) {
@@ -140,6 +150,8 @@ bool DiscoveryProber::start(std::uint8_t ask) {
 }
 
 std::optional<wire::Probe> DiscoveryProber::next_probe(std::uint64_t now_ms) {
+    if (now_ms > latest_ms_) latest_ms_ = now_ms;
+    now_ms = latest_ms_;
     if (!searching_ || sent_in_search_ >= limits_.probes_per_search) return std::nullopt;
     const auto cap = std::min<std::size_t>(limits_.per_window, probe_times_.size());
     std::size_t recent = 0;

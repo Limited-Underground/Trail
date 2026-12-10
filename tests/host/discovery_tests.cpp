@@ -359,6 +359,128 @@ void prober_limits() {
     ++groups;
 }
 
+void invalid_names_are_refused_whole() {
+    scenario = "whole-name validation";
+    Random random(5);
+    DiscoveryResponder r(random, key(2));
+    // A malformed byte after a valid prefix: refused, not cut to "Ana".
+    const std::uint8_t bad[] = {'A', 'n', 'a', 0xff};
+    CHECK(!r.set_name(bad, sizeof bad) && !r.has_name());
+    // A forbidden character beyond the 20 bytes that fit: still refused.
+    const char* late = "Abcdefghijklmnopqrstuvw\xe2\x80\x8bxyz";
+    CHECK(!r.set_name(reinterpret_cast<const std::uint8_t*>(late), std::char_traits<char>::length(late)));
+    CHECK(!r.set_name(nullptr, 3) && !r.set_name(bad, 0));
+    named(r, "Ana");
+    CHECK(r.has_name());
+    ++groups;
+}
+
+void clock_stepping_back_keeps_every_limit() {
+    scenario = "clock steps back";
+    Random random(6);
+    DiscoveryResponder r(random, key(3));
+    named(r);
+    const std::uint64_t t = 10'000'000;
+    const auto first = r.on_probe(make_probe(1), t);
+    CHECK(first);
+    // The clock jumps back 2 hours: the 15 s gap, the hourly count and the
+    // recent tokens still hold, measured from the latest time seen.
+    const std::uint64_t back = t - 7'200'000;
+    CHECK(!r.on_probe(make_probe(2), back));
+    CHECK(r.replies_in_window(back) == 1);
+    CHECK(r.recent(first->frame.token, back) != nullptr);
+    CHECK(r.on_probe(make_probe(1), back));  // a repeat of the same search, as at t
+    // Fill the general budget at the real time, then step back: still full.
+    std::uint64_t now = t + 15000;
+    unsigned firsts = 1;
+    for (std::uint8_t i = 3; firsts < 30; ++i, now += 15000) if (r.on_probe(make_probe(i), now)) ++firsts;
+    CHECK(!r.on_probe(make_probe(250), now + 15000));
+    CHECK(!r.on_probe(make_probe(251), 1000));
+    CHECK(r.replies_in_window(1000) == 31);
+
+    Random prober_random(7);
+    DiscoveryProber p(prober_random);
+    CHECK(p.start(w::kAskPeople));
+    std::uint64_t pt = 5'000'000;
+    for (int i = 0; i < 3; ++i) CHECK(p.next_probe(pt + i));
+    CHECK(p.start(w::kAskPeople));
+    for (int i = 0; i < 3; ++i) CHECK(p.next_probe(pt + 10 + i));
+    CHECK(p.start(w::kAskPeople));
+    CHECK(!p.next_probe(pt + 20));   // 6 per 10 minutes
+    CHECK(!p.next_probe(1000));      // the clock stepping back does not empty the window
+    CHECK(!p.next_probe(pt + 599'999));
+    CHECK(p.next_probe(pt + 600'000));
+    ++groups;
+}
+
+void spoofed_probes_only_slow_a_search() {
+    scenario = "spoofed probes (accepted limit)";
+    Random random(8);
+    DiscoveryResponder r(random, key(4));
+    named(r);
+    const std::uint64_t t = 100000;
+    CHECK(r.on_probe(make_probe(9), t));
+    // A bystander copies the probe ID twice: the board answers both (it cannot
+    // tell them from the real probes 2 and 3) and then stays quiet for this
+    // search. The real search may miss this board; nothing else is affected.
+    CHECK(r.on_probe(make_probe(9), t + 100) && r.on_probe(make_probe(9), t + 200));
+    CHECK(!r.on_probe(make_probe(9), t + 300));
+    // An all-ones filter claims every board was heard: a board that answered
+    // this search stays quiet. A board that has not answered still answers.
+    auto ones = make_probe(10);
+    ones.heard.fill(0xff);
+    CHECK(r.on_probe(make_probe(10), t + 15000));
+    CHECK(!r.on_probe(ones, t + 16000));
+    Random other_random(9);
+    DiscoveryResponder fresh(other_random, key(5));
+    named(fresh, "Bob");
+    CHECK(fresh.on_probe(ones, t + 16000));
+    ++groups;
+}
+
+void bounded_stores_wrap_and_evict() {
+    scenario = "ring wrap and eviction";
+    Random random(10);
+    // No gap and no reserve, to reach the stores' edges quickly.
+    ResponderLimits limits{};
+    limits.gap_ms = 0;
+    limits.reserve = 0;
+    DiscoveryResponder r(random, key(6), limits);
+    named(r);
+    std::uint64_t t = 1'000'000;
+    std::vector<w::Token> tokens;
+    for (int i = 0; i < 40; ++i) {
+        const auto reply = r.on_probe(make_probe(static_cast<std::uint8_t>(i), w::kAskPeople), t + i);
+        CHECK(reply);
+        tokens.push_back(reply->frame.token);
+    }
+    CHECK(!r.on_probe(make_probe(200), t + 41));  // 40 an hour
+    // Only the last 32 tokens are kept; the oldest went first.
+    for (int i = 0; i < 8; ++i) CHECK(r.recent(tokens[i], t + 50) == nullptr);
+    for (int i = 8; i < 40; ++i) CHECK(r.recent(tokens[i], t + 50) != nullptr);
+    // An hour later the ring of sent replies wraps and counts right again.
+    const std::uint64_t later = t + 3'600'000 + 100;
+    CHECK(r.replies_in_window(later) == 0);
+    for (int i = 0; i < 45; ++i) {
+        const auto ok = r.on_probe(make_probe(static_cast<std::uint8_t>(100 + i)), later + i).has_value();
+        CHECK(ok == (i < 40));
+    }
+    CHECK(r.replies_in_window(later + 50) == 40);
+
+    Random prober_random(11);
+    DiscoveryProber p(prober_random);
+    CHECK(p.start(w::kAskPeople));
+    w::PersonReply reply{};
+    reply.probe = p.probe_id();
+    reply.name = name<20>("Eve");
+    for (std::uint8_t i = 0; i < 17; ++i) {
+        reply.token.fill(i);
+        CHECK(p.on_reply(reply) == (i < 16));  // the list keeps 16 (accepted limit: junk can fill it)
+    }
+    CHECK(p.heard_count() == 16);
+    ++groups;
+}
+
 // DESIGN.md 8.2: 12 discoverable boards in range, replies in one of 24 random
 // slots, two replies in one slot are both lost. After 3 probes at least 90 %
 // of boards are listed on average. Every board stays inside its limits.
@@ -412,6 +534,10 @@ int main() {
     responder_answers_once_and_quietly();
     responder_budget_keeps_a_reserve();
     prober_limits();
+    invalid_names_are_refused_whole();
+    clock_stepping_back_keeps_every_limit();
+    spoofed_probes_only_slow_a_search();
+    bounded_stores_wrap_and_evict();
     twelve_responders_simulation();
     std::cout << "PASS " << groups << " discovery groups\n";
     return 0;

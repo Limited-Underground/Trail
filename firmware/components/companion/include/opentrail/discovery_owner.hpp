@@ -20,6 +20,18 @@
 // and the 10 reserved replies serve repeats, the only probes a board can tell
 // have not heard it.
 //
+// Accepted limits (DESIGN.md 8.4, "slower to find", never access): probes are
+// not authenticated, so anyone who heard a probe can send more with the same
+// ID (spending this board's 2 repeats for that search and part of the
+// reserve) or with an all-ones filter (keeping boards that answered it
+// quiet), and anyone can send replies to a search (filling the prober's list
+// of 16). Nothing checks the probe's other fields because a listener copies
+// them too.
+//
+// Time: callers pass a monotonic millisecond clock. If it ever steps back,
+// the owners keep using the latest time they saw, so no window or limit
+// restarts.
+//
 // The board keeps the last 32 replies it sent (probe ID, salt, token) for 5
 // minutes, so a later request naming one of its tokens can be recognised
 // (DESIGN.md 4.3 step 1). Turning Discoverable off forgets them.
@@ -77,7 +89,7 @@ public:
     void set_discoverable(bool on);
     [[nodiscard]] bool discoverable() const { return discoverable_; }
     // The stored public name, fitted to 20 bytes at a character boundary.
-    // False, and no name (so no reply), if the result is not a valid
+    // False, and no name (so no reply), unless the whole input is a valid
     // discovery name (DESIGN.md 5.1: nothing invisible, no controls).
     bool set_name(const std::uint8_t* bytes, std::size_t size);
     void clear_name() { name_ = {}; }
@@ -102,6 +114,8 @@ private:
     RecentReply* find_probe(const wire::ProbeId& probe, std::uint64_t now_ms);
     RecentReply& remember(std::uint64_t now_ms);
     bool live(const RecentReply& r, std::uint64_t now_ms) const;
+    std::uint64_t observe(std::uint64_t now_ms);
+    std::uint64_t seen(std::uint64_t now_ms) const { return now_ms > latest_ms_ ? now_ms : latest_ms_; }
 
     security::SecureRandomSource& random_;
     const IdentityKey identity_;
@@ -112,6 +126,7 @@ private:
     std::array<Sent, kMaxRepliesPerWindow> sent_{};
     std::size_t next_sent_{0};
     std::optional<std::uint64_t> last_first_ms_{};
+    std::uint64_t latest_ms_{0};
 };
 
 struct ProberLimits {
@@ -152,6 +167,7 @@ private:
     std::size_t heard_count_{0};
     std::array<std::uint64_t, 16> probe_times_{};
     std::size_t probe_times_count_{0};
+    std::uint64_t latest_ms_{0};
 };
 
 }  // namespace opentrail::companion::discovery
