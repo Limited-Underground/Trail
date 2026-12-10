@@ -4,6 +4,41 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
+### OT-0414 Pause sending after two unanswered messages (D-276)
+
+Part of #118 (A10). Owner decision D-276: a phone whose messages aren't being acknowledged should
+stop adding traffic. Research (pros and cons, FCC 15.247, ETSI EN 300 220-2, LoRaWAN retransmission
+back-off, RFC 7252, RFC 8085, RFC 8724) is in the workspace record
+`Portfolio/requirements/MESHTRAIL-SEND-PAUSE.md`; no official rule covers a phone pausing chat in a
+mesh, so the numbers are judgement. Nothing was taken from other mesh firmware or apps. No board or
+phone was touched.
+
+- Rule (`V1SendPause.kt`): a chat pauses when its last 2 finished sent messages were unanswered and
+  nothing was heard from the other side since; messages still on their way count neither way. The
+  chat says "Messages aren't getting through. Sending is paused." and "Need assistance still sends.",
+  greys out Send and text quick messages (the draft stays), and offers Try again, which sends the
+  newest unanswered message once ("Trying again…" meanwhile). Need assistance is never paused.
+- Paired device (`V1TextOutbox.kt`): only "Delivery unconfirmed" counts (a failed or refused send
+  never went on air); saved texts wait while paused; the pause is read from the saved history, so it
+  lasts across an app restart. Quick statuses keep their own lane.
+- Group (`V1GroupChat.kt`): a message counts only when no member acknowledged it (one member away
+  does not pause the group); one that reached nobody connected doesn't count; any message from anyone
+  in the group lifts it. History lives in memory, so a restart clears it.
+- Chat outside a group (`V1DirectConversations.kt`): a message counts once the device reported a copy
+  failed or unconfirmed (or new keys made it unconfirmed) and nothing since says Delivered or
+  Collected. Try again resends that same message with its id (D-264), so the other phone shows it
+  once. The D-264 resends continue and lift the pause on an acknowledgement.
+- Not done: a device-side backstop (D-276, later); the device's own key-renewal traffic in a chat
+  outside a group is not paused by the app (Portfolio I-276).
+- Tests (2026-12-10, Windows, from main `7952cb33`): `:protocol:test` 166 and
+  `:app:testDebugUnitTest` 1,110 tests, 0 failures (new `V1SendPauseTest` 12,
+  `V1SendPauseNoticeTest` 1); `:app:assembleDebug` built; `:app:lintDebug` reports only
+  `OldTargetApi` on `targetSdk = 35`, which appeared on this PC with the Android 36 platform install
+  and shows on main too (Portfolio I-277).
+- Bench: paired chat with the other device off (2 texts, pause, Need assistance still sends, Try
+  again after it is back on); a group of 3 with one device off (no pause); a chat outside a group
+  with the other device off (pause, lifted by a message from the other phone).
+
 ### OT-0403 Pairing saves no longer block the board for seconds; chat requests wiped (I-255, I-246)
 
 Part of #100 (F9). Portfolio I-255 and I-246. Found at the V1 bench sitting 2 (2026-12-09, steps
