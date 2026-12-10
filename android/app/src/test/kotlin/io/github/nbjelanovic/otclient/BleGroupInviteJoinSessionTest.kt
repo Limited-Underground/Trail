@@ -148,7 +148,8 @@ class BleGroupInviteJoinSessionTest {
         assertFalse(progress.admin)
         assertEquals(0x1122334455667788uL, progress.groupId)
         assertTrue(progress.active)
-        assertTrue(joinProgressText(progress).contains("8-character code"))
+        // D-271: nothing to press on the devices.
+        assertTrue(joinProgressText(progress).contains("Nothing to press"))
         assertEquals(listOf(group), h.session.state.groups)
         assertEquals(notice, h.session.state.notice)
         assertFalse(h.session.busy)
@@ -158,7 +159,7 @@ class BleGroupInviteJoinSessionTest {
         h.deliver(wire.message(JOIN_PROGRESS) + byteArrayOf(6, 2, 0, 0) + le64(0x1122334455667788))
         val done = assertNotNull(h.session.state.joinProgress)
         assertTrue(done.admin && done.finished && !done.active)
-        assertEquals("The new member was added to the group.", joinProgressText(done))
+        assertEquals("The new member was added to the group. Check who joined in the member list.", joinProgressText(done))
         assertTrue(h.session.submit(V1BoardGroupAction.JoinProgress))
         h.deliver(wire.message(JOIN_PROGRESS) + ByteArray(12))
         assertNull(h.session.state.joinProgress)
@@ -191,6 +192,8 @@ class BleGroupInviteJoinSessionTest {
             val text = joinProgressText(V1BoardGroupJoinProgress(step, admin, 7uL))
             assertEquals(step == CompanionGroupJoinStep.NONE, text.isEmpty(), "$step")
             assertFalse(text.contains("Noise") || text.contains("receipt") || text.contains("transcript"), text)
+            // D-271: no step asks for a button press on the device.
+            assertFalse(text.contains("button") || text.contains("hold"), text)
         }
     }
 

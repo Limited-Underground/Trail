@@ -6,6 +6,13 @@ import java.nio.ByteOrder
 enum class CompanionDirectOperation(val wire: Int) {
     BEGIN(1), REVIEW(2), ACCEPT(3), DECLINE(4), FINISH(5), READ(6), END(7), BLOCK(8), UNBLOCK(9),
     READ_BLOCKED(10), SEND(11), RECEIVED(12), DELIVERY(13), LOCATION(14), COLLECTED(15),
+    /** D-271: the board's approval slots, which replace every button press on the board. */
+    APPROVAL(16), APPROVE(17), REJECT(18),
+}
+
+/** What a D-271 approval slot asks for (the board's ApprovalKind). Only BOARD_PAIR is opened today. */
+enum class CompanionApprovalKind(val wire: Int) {
+    CHAT_OUT(1), CHAT_IN(2), QR_SHARE(3), GROUP_QR(4), GROUP_PIN(5), GROUP_APPROVAL(6), BOARD_PAIR(7), POST_CHECK(8),
 }
 
 /** Same order as the board's DirectResult. */
@@ -34,9 +41,11 @@ class CompanionDirectBinding(peer: ByteArray, scope: ByteArray) {
     internal fun valid() = peerKey.size == ID_BYTES && scopeKey.size == ID_BYTES &&
         peerKey.any { it != 0.toByte() } && scopeKey.any { it != 0.toByte() }
 
-    /** Short grouped hex of the peer key, for comparing out loud with the other person. */
-    fun peerCheckCode(): String = peerKey.copyOfRange(0, 6).joinToString("") { "%02X".format(it) }
-        .chunked(4).joinToString(" ")
+    /**
+     * D-271: the peer's Device ID (80 bits, "7K2Q M4XB 9RTA 3WEH"), the one ID a person sees for a device. It
+     * replaced the 12-hex-digit check code.
+     */
+    fun peerCheckCode(): String = MeshTrailDeviceId.of(peerKey) ?: ""
 
     override fun equals(other: Any?) = other is CompanionDirectBinding &&
         peerKey.contentEquals(other.peerKey) && scopeKey.contentEquals(other.scopeKey)
@@ -80,6 +89,33 @@ sealed interface CompanionDirectCommand {
      * BUSY: no room yet, ask again later.
      */
     data class Collected(val slot: Int, val generation: ULong, val messageId: UInt) : CompanionDirectCommand
+    /** D-271: read the oldest open approval slot. OK: [CompanionDirectResult.ApprovalSlot]; BUSY: none. */
+    data object ReadApproval : CompanionDirectCommand
+    /**
+     * D-271: approve exactly the slot the person tapped (built from that card, never from a second read).
+     * OK: approved; STALE: no such open slot; REFUSED: a field differed and the board closed it; EXPIRED.
+     */
+    class Approve(attempt: ByteArray, val kind: CompanionApprovalKind, peer: ByteArray, value: ByteArray) :
+        CompanionDirectCommand {
+        private val a = attempt.copyOf()
+        private val p = peer.copyOf()
+        private val v = value.copyOf()
+        val attempt: ByteArray get() = a.copyOf()
+        val peer: ByteArray get() = p.copyOf()
+        val value: ByteArray get() = v.copyOf()
+        override fun equals(other: Any?) = other is Approve && kind == other.kind && a.contentEquals(other.a) &&
+            p.contentEquals(other.p) && v.contentEquals(other.v)
+        override fun hashCode() = listOf(kind, a.contentHashCode(), p.contentHashCode(), v.contentHashCode()).hashCode()
+        override fun toString() = "Approve(kind=$kind, redacted)"
+    }
+    /** D-271: close the slot without approving it (Cancel). */
+    class Reject(attempt: ByteArray) : CompanionDirectCommand {
+        private val a = attempt.copyOf()
+        val attempt: ByteArray get() = a.copyOf()
+        override fun equals(other: Any?) = other is Reject && a.contentEquals(other.a)
+        override fun hashCode() = a.contentHashCode()
+        override fun toString() = "Reject(redacted)"
+    }
 }
 
 sealed interface CompanionDirectResult {
@@ -138,6 +174,36 @@ sealed interface CompanionDirectResult {
         override fun hashCode() = listOf(slot, generation, current, ageSeconds, latitudeE4, longitudeE4).hashCode()
         override fun toString() = "Location(slot=$slot, current=$current, fields=redacted)"
     }
+    /**
+     * D-271: an open approval slot on the board: this board's key [local], the other board's key [peer], an
+     * optional [value] (zero before a handshake) and the time left. Answer with [approve] or [reject].
+     */
+    class ApprovalSlot(
+        attempt: ByteArray,
+        val kind: CompanionApprovalKind,
+        val remainingMs: UInt,
+        local: ByteArray,
+        peer: ByteArray,
+        value: ByteArray,
+    ) : CompanionDirectResult {
+        private val a = attempt.copyOf()
+        private val l = local.copyOf()
+        private val p = peer.copyOf()
+        private val v = value.copyOf()
+        val attempt: ByteArray get() = a.copyOf()
+        val local: ByteArray get() = l.copyOf()
+        val peer: ByteArray get() = p.copyOf()
+        val value: ByteArray get() = v.copyOf()
+        override val status get() = CompanionDirectStatus.OK
+        fun approve() = CompanionDirectCommand.Approve(a, kind, p, v)
+        fun reject() = CompanionDirectCommand.Reject(a)
+        /** The same slot (the remaining time may differ between reads). */
+        fun sameSlot(other: ApprovalSlot) = kind == other.kind && a.contentEquals(other.a) &&
+            l.contentEquals(other.l) && p.contentEquals(other.p) && v.contentEquals(other.v)
+        override fun equals(other: Any?) = other is ApprovalSlot && sameSlot(other) && remainingMs == other.remainingMs
+        override fun hashCode() = listOf(kind, remainingMs, a.contentHashCode(), p.contentHashCode()).hashCode()
+        override fun toString() = "ApprovalSlot(kind=$kind, remainingMs=$remainingMs, redacted)"
+    }
 }
 
 /**
@@ -166,6 +232,12 @@ object CompanionDirectConfigurationCodec {
     private const val LOCATION_RESULT = HEADER + 24
     private const val STALE_SECONDS = 150u
     private const val REMOVE_SECONDS = 240u
+    /** D-271 approval slots. */
+    const val ATTEMPT_BYTES = 16
+    const val APPROVAL_WINDOW_MS = 300_000u
+    private const val REJECT_BYTES = HEADER + ATTEMPT_BYTES
+    private const val APPROVE_BYTES = HEADER + ATTEMPT_BYTES + 4 + 2 * ID
+    private const val APPROVAL_RESULT = HEADER + ATTEMPT_BYTES + 8 + 3 * ID
     private val magic = "OTDC".encodeToByteArray()
 
     fun encode(command: CompanionDirectCommand): ByteArray? = when (command) {
@@ -197,6 +269,23 @@ object CompanionDirectConfigurationCodec {
         is CompanionDirectCommand.Collected ->
             if (command.messageId == 0u || command.messageId >= TEXT_ID_LIMIT) null
             else poll(CompanionDirectOperation.COLLECTED, command.slot, command.generation, command.messageId)
+        CompanionDirectCommand.ReadApproval -> header(HEADER, CompanionDirectOperation.APPROVAL)
+        is CompanionDirectCommand.Approve -> {
+            val attempt = command.attempt
+            val peer = command.peer
+            val value = command.value
+            if (attempt.size != ATTEMPT_BYTES || !attempt.nonzero() || peer.size != ID || !peer.nonzero() ||
+                value.size != ID
+            ) null
+            else header(APPROVE_BYTES, CompanionDirectOperation.APPROVE).also {
+                attempt.copyInto(it, HEADER)
+                it[HEADER + ATTEMPT_BYTES] = command.kind.wire.toByte()
+                peer.copyInto(it, HEADER + ATTEMPT_BYTES + 4)
+                value.copyInto(it, HEADER + ATTEMPT_BYTES + 4 + ID)
+            }
+        }
+        is CompanionDirectCommand.Reject -> command.attempt.takeIf { it.size == ATTEMPT_BYTES && it.nonzero() }
+            ?.let { attempt -> header(REJECT_BYTES, CompanionDirectOperation.REJECT).also { attempt.copyInto(it, HEADER) } }
     }
 
     fun decodeCommand(bytes: ByteArray): CompanionDirectCommand? {
@@ -235,6 +324,18 @@ object CompanionDirectConfigurationCodec {
                     else -> if (id != 0u) null else CompanionDirectCommand.PollLocation(slot, generation)
                 }
             }
+            CompanionDirectOperation.APPROVAL -> CompanionDirectCommand.ReadApproval.takeIf { bytes.size == HEADER }
+            CompanionDirectOperation.APPROVE -> {
+                if (bytes.size != APPROVE_BYTES) return null
+                val kind = CompanionApprovalKind.entries.firstOrNull { it.wire == u8(bytes[HEADER + ATTEMPT_BYTES]) }
+                    ?: return null
+                val keys = HEADER + ATTEMPT_BYTES + 4
+                CompanionDirectCommand.Approve(bytes.copyOfRange(HEADER, HEADER + ATTEMPT_BYTES), kind,
+                    bytes.copyOfRange(keys, keys + ID), bytes.copyOfRange(keys + ID, keys + 2 * ID))
+            }
+            CompanionDirectOperation.REJECT ->
+                if (bytes.size != REJECT_BYTES) null
+                else CompanionDirectCommand.Reject(bytes.copyOfRange(HEADER, HEADER + ATTEMPT_BYTES))
         } ?: return null
         // Canonical form only: the same bytes must come back.
         return command.takeIf { encode(it)?.contentEquals(bytes) == true }
@@ -248,7 +349,7 @@ object CompanionDirectConfigurationCodec {
         if (status != CompanionDirectStatus.OK || bytes.size == HEADER) {
             if (bytes.size != HEADER) return null
             val needsBody = op == CompanionDirectOperation.REVIEW || op == CompanionDirectOperation.READ ||
-                op == CompanionDirectOperation.READ_BLOCKED || event
+                op == CompanionDirectOperation.READ_BLOCKED || op == CompanionDirectOperation.APPROVAL || event
             if (status == CompanionDirectStatus.OK && needsBody) return null
             return CompanionDirectResult.Plain(op, status)
         }
@@ -272,9 +373,28 @@ object CompanionDirectConfigurationCodec {
                 CompanionDirectResult.Delivery(slot, generation, le(bytes).getInt(HEADER + 12).toUInt(), phase)
             }
             CompanionDirectOperation.LOCATION -> readLocation(bytes)
+            CompanionDirectOperation.APPROVAL -> readApproval(bytes)
             else -> null
         }
     }
+
+    // D-271: attempt, kind, 3 reserved, remaining ms, local key, peer key, value.
+    private fun readApproval(bytes: ByteArray): CompanionDirectResult.ApprovalSlot? {
+        if (bytes.size != APPROVAL_RESULT || !zero(bytes, HEADER + ATTEMPT_BYTES + 1, 3)) return null
+        val kind = CompanionApprovalKind.entries.firstOrNull { it.wire == u8(bytes[HEADER + ATTEMPT_BYTES]) } ?: return null
+        val remaining = le(bytes).getInt(HEADER + ATTEMPT_BYTES + 4).toUInt()
+        val keys = HEADER + ATTEMPT_BYTES + 8
+        val attempt = bytes.copyOfRange(HEADER, HEADER + ATTEMPT_BYTES)
+        val local = bytes.copyOfRange(keys, keys + ID)
+        val peer = bytes.copyOfRange(keys + ID, keys + 2 * ID)
+        val value = bytes.copyOfRange(keys + 2 * ID, keys + 3 * ID)
+        if (!attempt.nonzero() || !local.nonzero() || !peer.nonzero() || local.contentEquals(peer) ||
+            remaining == 0u || remaining > APPROVAL_WINDOW_MS
+        ) return null
+        return CompanionDirectResult.ApprovalSlot(attempt, kind, remaining, local, peer, value)
+    }
+
+    private fun ByteArray.nonzero() = any { it != 0.toByte() }
 
     // I-213: slot, 3 reserved, generation, receive serial, sender id, then the text.
     private fun readReceived(bytes: ByteArray): CompanionDirectResult.Received? {

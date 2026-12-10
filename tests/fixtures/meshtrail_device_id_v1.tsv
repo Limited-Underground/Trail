@@ -1,0 +1,8 @@
+# MeshTrail Device ID v1 (D-271): SHA-256("MeshTrail device ID v1" || key)[0:10], Crockford base32, groups of 4.
+# Generated independently of the app and board code (Python hashlib).
+# key_hex	device_id
+0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20	T9ZJ 6GH3 W2SK F2G6
+4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60	59AJ 4K1T YZVQ XEJD
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff	ES8P VH99 4C22 V583
+0000000000000000000000000000000000000000000000000000000000000001	KFQ0 YV4P Z0YX BAT9
+d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a	7VTQ 01F4 GXHB Q505

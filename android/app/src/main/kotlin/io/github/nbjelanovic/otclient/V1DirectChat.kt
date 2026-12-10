@@ -139,6 +139,11 @@ data class V1DirectChatState(
     val notice: String? = null,
     /** Requirement 7: the person ticked "Share my location" for the invitation under way. */
     val shareChoice: Boolean = false,
+    /**
+     * D-271: the board's open approval slot ("Pair two boards": approve the other device), read only while a
+     * screen asked for it with [V1DirectAction.WatchApprovals]. Null: none open.
+     */
+    val approval: CompanionDirectResult.ApprovalSlot? = null,
 ) {
     fun chat(key: String): V1DirectChatEntry? = chats.firstOrNull { it.key.key == key }
     override fun toString() = "V1DirectChatState(available=$available, chats=${chats.size}, blocked=${blocked.size}, busy=$busy)"
@@ -170,6 +175,12 @@ sealed interface V1DirectAction {
     data class ShareWhenStarted(val share: Boolean) : V1DirectAction
     /** The chosen sharing started (or the person turned it off): the choice is used up. */
     data class ShareChoiceUsed(val binding: CompanionDirectBinding) : V1DirectAction
+    /** D-271: a screen that may need the person's approval is open (true) or closed (false). */
+    data class WatchApprovals(val on: Boolean) : V1DirectAction
+    /** D-271: approve exactly the slot shown on the card the person tapped. */
+    data class Approve(val slot: CompanionDirectResult.ApprovalSlot) : V1DirectAction
+    /** D-271: close the slot without approving it (Cancel). */
+    data class Reject(val slot: CompanionDirectResult.ApprovalSlot) : V1DirectAction
 }
 
 /** Process memory, like the group chat: chats survive reconnects and a new service owner, not an app restart. */
@@ -183,6 +194,9 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
         internal set
     internal val blocked = arrayOfNulls<ByteArray>(CompanionDirectConfigurationCodec.BLOCKED)
     internal var notice: String? = null
+    /** D-271: a screen wants the board's approval slots read; the open slot, if any. */
+    internal var approvalWatch = false
+    internal var approval: CompanionDirectResult.ApprovalSlot? = null
 
     fun state(busy: Boolean = false) = V1DirectChatState(
         available = available,
@@ -198,6 +212,7 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
         blocked = blocked.withIndex().mapNotNull { (slot, peer) -> peer?.let { V1DirectBlockedPeer(slot, it) } },
         busy = busy,
         notice = notice,
+        approval = approval.takeIf { approvalWatch },
     )
 
     companion object {
@@ -238,6 +253,7 @@ internal class BleDirectSession(
     private var locationFailures = 0
     private val locationSupported get() = locationFailures < DIRECT_LOCATION_FAILURES_BEFORE_OFF
     private var closed = false
+    private var approvalTick = 0
 
     val busy get() = pending != null
     val pendingExchange get() = pending?.exchange
@@ -248,7 +264,9 @@ internal class BleDirectSession(
 
     /** How soon to ask the board again, or null when there is nothing to ask about. */
     fun pollDelayMillis(): Long? {
-        if (closed || store.available == false) return null
+        if (closed) return null
+        if (store.approvalWatch) return DIRECT_POLL_FAST_MILLIS
+        if (store.available == false) return null
         val invite = store.model.invite
         if (invite is V1DirectInvite.Waiting || invite is V1DirectInvite.Finishing) return DIRECT_POLL_FAST_MILLIS
         return if (store.model.conversations.isNotEmpty()) DIRECT_POLL_MILLIS else null
@@ -301,6 +319,14 @@ internal class BleDirectSession(
                 changed(); return true
             }
             is V1DirectAction.ShareChoiceUsed -> { store.shareWhenReady.remove(action.binding); changed(); return true }
+            is V1DirectAction.WatchApprovals -> {
+                store.approvalWatch = action.on
+                if (!action.on) store.approval = null
+                changed(); return true
+            }
+            // The answer names the slot on the card the person tapped, never a later read (DESIGN.md 3.1).
+            is V1DirectAction.Approve -> action.slot.takeIf { shown -> store.approval?.sameSlot(shown) == true }?.approve()
+            is V1DirectAction.Reject -> action.slot.takeIf { shown -> store.approval?.sameSlot(shown) == true }?.reject()
         }
         if (command == null) { changed(); return false }
         if (busy || !laneFree) {
@@ -313,9 +339,12 @@ internal class BleDirectSession(
 
     /** One automatic question: queued reads first, then the invitation, then the chats' texts and delivery. */
     fun poll(): Boolean {
-        if (closed || busy || !isCurrent() || store.available == false) return false
+        if (closed || busy || !isCurrent() || (store.available == false && !store.approvalWatch)) return false
         userNext?.let { userNext = null; return request(it, user = true) }
         queue.removeFirstOrNull()?.let { return request(it, user = false) }
+        // D-271: while a screen waits for an approval, ask for the board's open slot every other poll.
+        if (store.approvalWatch && approvalTick++ % 2 == 0) return request(CompanionDirectCommand.ReadApproval, user = false)
+        if (store.available == false) return false
         val model = store.model
         model.pollReview()?.let { return request(it, user = false) }
         model.pollFinish()?.let { return request(it, user = false) }
@@ -362,10 +391,31 @@ internal class BleDirectSession(
             changed()
             return true
         }
-        store.available = true
         val command = request.command
+        // D-271: an approval answer says nothing about chats (an older board may refuse the operation).
+        val approvalCommand = command is CompanionDirectCommand.ReadApproval ||
+            command is CompanionDirectCommand.Approve || command is CompanionDirectCommand.Reject
+        if (!approvalCommand) store.available = true
         val invitedPeer = (model.invite as? V1DirectInvite.Finishing)?.binding
         when {
+            result is CompanionDirectResult.ApprovalSlot -> {
+                // Keep the slot already on screen while it is the same one (only the time left changes).
+                val shown = store.approval
+                store.approval = if (shown != null && shown.sameSlot(result)) shown else result
+            }
+            result is CompanionDirectResult.Plain && command is CompanionDirectCommand.ReadApproval ->
+                store.approval = null
+            result is CompanionDirectResult.Plain &&
+                (command is CompanionDirectCommand.Approve || command is CompanionDirectCommand.Reject) -> {
+                store.approval = null
+                if (command is CompanionDirectCommand.Approve && result.status != CompanionDirectStatus.OK) {
+                    store.notice = when (result.status) {
+                        CompanionDirectStatus.EXPIRED -> "The request ran out of time. Start again on both phones."
+                        CompanionDirectStatus.STALE -> "That request has already ended."
+                        else -> "Your device didn't take the approval. Start again on both phones."
+                    }
+                }
+            }
             result is CompanionDirectResult.BlockedPeer -> store.blocked[result.slot] = result.peer
             result is CompanionDirectResult.Location -> {
                 val chat = model.conversations.firstOrNull { it.slot == result.slot && it.generation == result.generation }
@@ -559,6 +609,9 @@ internal class BleDirectSession(
         is CompanionDirectCommand.PollDelivery -> CompanionDirectOperation.DELIVERY
         is CompanionDirectCommand.PollLocation -> CompanionDirectOperation.LOCATION
         is CompanionDirectCommand.Collected -> CompanionDirectOperation.COLLECTED
+        CompanionDirectCommand.ReadApproval -> CompanionDirectOperation.APPROVAL
+        is CompanionDirectCommand.Approve -> CompanionDirectOperation.APPROVE
+        is CompanionDirectCommand.Reject -> CompanionDirectOperation.REJECT
     }
 
     private fun operation(result: CompanionDirectResult): CompanionDirectOperation = when (result) {
@@ -569,5 +622,6 @@ internal class BleDirectSession(
         is CompanionDirectResult.Received -> CompanionDirectOperation.RECEIVED
         is CompanionDirectResult.Delivery -> CompanionDirectOperation.DELIVERY
         is CompanionDirectResult.Location -> CompanionDirectOperation.LOCATION
+        is CompanionDirectResult.ApprovalSlot -> CompanionDirectOperation.APPROVAL
     }
 }

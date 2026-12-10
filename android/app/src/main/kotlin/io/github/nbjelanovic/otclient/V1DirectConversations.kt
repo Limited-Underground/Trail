@@ -324,6 +324,8 @@ class V1DirectConversations(
         // Requirement 7: the location view reads its own polls (app work, not here yet).
         // Requirement 7: positions are kept by the direct session, not the conversation model.
         is CompanionDirectResult.Location -> null
+        // D-271: approval slots are kept by the direct session, not the conversation model.
+        is CompanionDirectResult.ApprovalSlot -> null
     }
 
     private fun onPlain(result: CompanionDirectResult.Plain): CompanionDirectCommand? {

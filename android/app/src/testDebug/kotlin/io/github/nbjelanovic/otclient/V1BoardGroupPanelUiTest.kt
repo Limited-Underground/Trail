@@ -300,7 +300,7 @@ class V1BoardGroupPanelUiTest {
             )
         }
         ui.onNodeWithText("Adding a member").assertExists()
-        ui.onNodeWithText("The new member was added to the group.").assertExists()
+        ui.onNodeWithText("The new member was added to the group. Check who joined in the member list.").assertExists()
         ui.runOnIdle { assertTrue(actions.contains(V1BoardGroupAction.Refresh)) }
     }
 

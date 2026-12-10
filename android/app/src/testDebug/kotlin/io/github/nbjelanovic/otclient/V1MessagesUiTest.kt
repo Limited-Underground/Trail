@@ -196,7 +196,7 @@ class V1MessagesUiTest {
         ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {}, nowMillis = { 2_000L },
             directChat = V1DirectChatState(available = true, chats = listOf(chat)),
             onDirectAction = { actions += it; true }, connected = true) } }
-        ui.onNodeWithText("Chat with 0102 0304 0506").performClick()
+        ui.onNodeWithText("Chat with T9ZJ 6GH3 W2SK F2G6").performClick()
         ui.onNodeWithText("hello A").assertExists()
         ui.onNodeWithText("Message").performTextInput("hi B")
         ui.onNodeWithText("Send").performClick()

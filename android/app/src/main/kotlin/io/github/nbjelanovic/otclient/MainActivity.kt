@@ -901,6 +901,9 @@ private fun BluetoothReadyPanel(
                     if (code == null) pairingCodes.clear()
                     else pairingCodes.retain(scope, code, SystemClock.elapsedRealtime())
                 },
+                // D-271: the phone approves the other device; nothing is pressed on the boards.
+                approval = (controller.state as? TrailAppUiState.BluetoothDevice)?.directChat?.approval,
+                onDirectAction = controller::submitDirectAction,
             ) { request ->
                 val current = ((controller.state as? TrailAppUiState.BluetoothDevice)
                     ?.runtimeState as? BleRuntimeState.Ready)?.session

@@ -1,6 +1,10 @@
 package io.github.nbjelanovic.otclient
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.view.View
+import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +20,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -47,6 +52,45 @@ internal fun V1KeepScreenOnWhile(active: Boolean) {
     DisposableEffect(view) {
         V1ScreenOnRequests.acquire(view)
         onDispose { V1ScreenOnRequests.release(view) }
+    }
+}
+
+/**
+ * D-271 (DESIGN.md 6, 7.1): while a one-time secret is on screen (a group invitation QR), the window is secure:
+ * no screenshots, no screen recording, hidden in the recent-apps preview.
+ */
+@Composable
+internal fun V1SecureWhileShown() {
+    val activity = LocalContext.current.findActivity() ?: return
+    DisposableEffect(activity) {
+        V1SecureRequests.acquire(activity)
+        onDispose { V1SecureRequests.release(activity) }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/** Counts overlapping secure screens per activity so one ending does not drop another's. Main thread only. */
+internal object V1SecureRequests {
+    private val counts = java.util.WeakHashMap<Activity, Int>()
+
+    fun acquire(activity: Activity) {
+        counts[activity] = (counts[activity] ?: 0) + 1
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    fun release(activity: Activity) {
+        val count = ((counts[activity] ?: 1) - 1).coerceAtLeast(0)
+        if (count == 0) {
+            counts.remove(activity)
+            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            counts[activity] = count
+        }
     }
 }
 
