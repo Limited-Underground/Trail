@@ -33,7 +33,7 @@ class V1SendPauseNoticeTest {
 
         pause = V1SendPauseState(paused = true, retryText = "At the trailhead")
         compose.onNodeWithText("Messages aren't getting through. Sending is paused.").assertIsDisplayed()
-        compose.onNodeWithText("Need assistance still sends.").assertIsDisplayed()
+        compose.onNodeWithText("Need assistance and the other quick statuses still send.").assertIsDisplayed()
         compose.onNodeWithText("Try again").performClick()
         assertEquals(listOf("At the trailhead"), tried)
 

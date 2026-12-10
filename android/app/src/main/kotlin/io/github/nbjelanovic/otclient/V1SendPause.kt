@@ -17,15 +17,16 @@ internal const val V1_SEND_PAUSE_TAG = "v1-send-pause"
 /**
  * D-276: the sender-side pause. After the last [THRESHOLD] finished messages to one person or group went
  * unanswered, with nothing heard from them since, the app stops adding messages to that chat. Any
- * acknowledgement or any message heard from them lifts it; Try again sends the newest unanswered message
- * once; Need assistance is never paused. The pause is never stored by itself: it is read from the
- * chat's own history, so it lasts exactly as long as that history does.
+ * acknowledgement or any message heard from them lifts it, also a late one for an older message (each
+ * model then clears the unanswered mark on the messages sent before it); Try again sends the newest
+ * unanswered message once; quick statuses (Need assistance and the other three) are never paused. The
+ * pause is read from the chat's own history, so it lasts exactly as long as that history does.
  * Research and reasons: Portfolio/requirements/MESHTRAIL-SEND-PAUSE.md.
  */
 internal object V1SendPause {
     const val THRESHOLD = 2
     const val NOTICE = "Messages aren't getting through. Sending is paused."
-    const val NOTICE_DETAIL = "Need assistance still sends."
+    const val NOTICE_DETAIL = "Need assistance and the other quick statuses still send."
     const val TRYING = "Trying again…"
     const val TRY_AGAIN = "Try again"
 
@@ -52,8 +53,11 @@ internal object V1SendPause {
         return false
     }
 
-    /** Need assistance goes as text in groups and chats outside a group; it is never held back. */
-    fun alwaysSent(text: String) = text == V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
+    /**
+     * Quick statuses (Need assistance and the other three) are tiny safety signals and never held back.
+     * In groups and chats outside a group they go as text with their label.
+     */
+    fun alwaysSent(text: String) = CompanionQuickStatus.entries.any { text == V1QuickStatusComposer.label(it) }
 }
 
 /** What a chat shows about the pause. [retryText] is what Try again sends. */

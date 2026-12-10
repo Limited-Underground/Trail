@@ -41,6 +41,12 @@ internal data class V1TextOutboxSnapshot(
     val recipient: String? = null,
     val entries: List<V1TextOutboxEntry> = emptyList(),
     val received: List<V1ReceivedTextEntry> = emptyList(),
+    /**
+     * D-276: the send pause reads only entries with a higher id: set when a different device is bound
+     * (its history says nothing about this one) and when a quick status is acknowledged (statuses take
+     * their own lane and are not kept here).
+     */
+    val pauseFrom: Long = 0L,
 ) {
     override fun toString() = "V1TextOutboxSnapshot(count=${entries.size}, received=${received.size})"
 }
@@ -72,17 +78,28 @@ internal class V1TextOutbox(
     private var probeId: Long? = null
 
     /**
-     * D-276: read from the saved history, so it lasts across an app restart as the history does. Only
-     * "Delivery unconfirmed" counts as unanswered: a failed or refused send never went on air.
+     * D-276: read from the saved history since [V1TextOutboxSnapshot.pauseFrom], so it lasts across an
+     * app restart as the history does. Only "Delivery unconfirmed" counts as unanswered: a failed or
+     * refused send never went on air.
      */
     val pause: V1SendPauseState get() {
-        val paused = !unavailable && V1SendPause.paused((entries.map { it.id to outcome(it) } +
-            received.map { it.id to V1SendPause.Outcome.HEARD }).sortedByDescending { it.first }.asSequence().map { it.second })
+        val from = snapshot.pauseFrom
+        val paused = !unavailable && V1SendPause.paused((entries.filter { it.id > from }.map { it.id to outcome(it) } +
+            received.filter { it.id > from }.map { it.id to V1SendPause.Outcome.HEARD })
+            .sortedByDescending { it.first }.asSequence().map { it.second })
         if (!paused) return V1SendPauseState()
         val trying = entries.any {
             it.id == probeId && (it.state == V1TextOutboxPhase.WAITING || it.state == V1TextOutboxPhase.IN_FLIGHT)
         }
         return V1SendPauseState(true, trying, entries.lastOrNull { it.state == V1TextOutboxPhase.UNCONFIRMED }?.text)
+    }
+
+    /**
+     * D-276: a quick status this device sent was acknowledged by the other device. Statuses take their
+     * own lane and are never paused; their acknowledgement shows the path works, so it lifts the pause.
+     */
+    fun statusAcknowledged() {
+        if (pause.paused) nextId()?.let { commit(snapshot.copy(pauseFrom = it - 1)) }
     }
 
     private fun outcome(entry: V1TextOutboxEntry) = when (entry.state) {
@@ -111,9 +128,12 @@ internal class V1TextOutbox(
                 else -> it
             }
         }
-        if (!commit(snapshot.copy(recipient = digest, entries = rebound))) return false
+        // D-276: a different device starts unpaused; the earlier history says nothing about it.
+        if (!commit(snapshot.copy(recipient = digest, entries = rebound,
+                pauseFrom = (nextId() ?: Long.MAX_VALUE) - 1))) return false
         recipientToken = V1QuickStatusRecipient()
         retryReadyAt = 0
+        probeId = null
         return true
     }
 

@@ -20,6 +20,7 @@ import kotlin.test.assertTrue
 /** D-276: the sender-side pause in the paired-device queue, group chats and chats outside a group. */
 class V1SendPauseTest {
     private val help = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
+    private val ok = V1QuickStatusComposer.label(CompanionQuickStatus.OK)
 
     @Test
     fun pausesOnlyAfterTwoUnansweredWithNothingHeardSince() {
@@ -33,6 +34,8 @@ class V1SendPauseTest {
         assertFalse(paused(missed, ack, missed), "an acknowledgement in between")
         assertFalse(paused(heard, missed, missed), "heard from them since")
         assertTrue(V1SendPauseState(paused = true).allows(help))
+        assertTrue(CompanionQuickStatus.entries.all { V1SendPauseState(paused = true).allows(V1QuickStatusComposer.label(it)) },
+            "every quick status is exempt")
         assertFalse(V1SendPauseState(paused = true).allows("On my way"))
         assertTrue(V1SendPauseState().allows("On my way"))
     }
@@ -126,6 +129,42 @@ class V1SendPauseTest {
         assertEquals("Two", assertNotNull(restarted.beginAttempt()).text)
     }
 
+    @Test
+    fun pairingAnotherDeviceStartsUnpausedAlsoAfterARestart() {
+        val storage = MemoryStorage()
+        val outbox = pairedOutbox(storage)
+        sendPaired(outbox, "One", V1TextOutboxResult.UNCONFIRMED)
+        sendPaired(outbox, "Two", V1TextOutboxResult.UNCONFIRMED)
+        assertTrue(outbox.enqueue(assertNotNull(outbox.recipient), "Two"))
+        assertTrue(outbox.pause.trying)
+
+        assertTrue(outbox.bindRecipient(OTHER_RECIPIENT))
+        assertEquals(V1SendPauseState(), outbox.pause, "the earlier device's history says nothing about this one")
+        assertTrue(outbox.enqueue(assertNotNull(outbox.recipient), "Hello"))
+        assertEquals("Hello", assertNotNull(outbox.beginAttempt()).text)
+        val restarted = V1TextOutbox(storage) { 0L }
+        assertTrue(restarted.bindRecipient(OTHER_RECIPIENT))
+        assertFalse(restarted.pause.paused)
+        assertEquals(listOf("One", "Two", "Two", "Hello"), restarted.entries.map { it.text }, "the earlier history stays shown")
+    }
+
+    @Test
+    fun anAcknowledgedQuickStatusLiftsThePairedPause() {
+        val storage = MemoryStorage()
+        val outbox = pairedOutbox(storage)
+        outbox.statusAcknowledged()
+        assertFalse(outbox.pause.paused)
+        sendPaired(outbox, "One", V1TextOutboxResult.UNCONFIRMED)
+        sendPaired(outbox, "Two", V1TextOutboxResult.UNCONFIRMED)
+        assertTrue(outbox.pause.paused)
+        outbox.statusAcknowledged()
+        assertFalse(outbox.pause.paused)
+        assertFalse(V1TextOutbox(storage) { 0L }.pause.paused, "kept across a restart")
+        sendPaired(outbox, "Three", V1TextOutboxResult.UNCONFIRMED)
+        sendPaired(outbox, "Four", V1TextOutboxResult.UNCONFIRMED)
+        assertEquals("Four", outbox.pause.retryText, "later silence pauses again")
+    }
+
     // ---- Group chat ----
 
     @Test
@@ -155,6 +194,8 @@ class V1SendPauseTest {
         h.session.lost(h.exchange)
         assertTrue(h.session.sendText(GROUP, help), "Need assistance is never paused")
         h.session.lost(h.exchange)
+        assertTrue(h.session.sendText(GROUP, ok), "nor any other quick status")
+        h.session.lost(h.exchange)
         assertTrue(h.session.sendText(GROUP, "Two"), "Try again")
         h.session.lost(h.exchange)
 
@@ -166,6 +207,22 @@ class V1SendPauseTest {
 
         h.store.delivery(CompanionGroupDelivery(GROUP, h.number, 2, 0, delivered = 1), GROUP, h.number)
         assertFalse(h.pause().paused, "one member's acknowledgement lifts it")
+    }
+
+    @Test
+    fun groupLateAcknowledgementOfAnOlderMessageLiftsThePause() {
+        val h = GroupHarness()
+        h.sent("One", total = 2)
+        val one = h.number
+        h.sent("Two", total = 2, delivered = 0, final = true)
+        h.sent("Three", total = 2, delivered = 0, final = true)
+        assertTrue(h.pause().paused)
+        h.store.delivery(CompanionGroupDelivery(GROUP, one, 2, 0, delivered = 1), GROUP, one)
+        assertFalse(h.pause().paused)
+        h.sent("Four", total = 2, failed = 2)
+        assertFalse(h.pause().paused, "the earlier silence no longer counts")
+        h.sent("Five", total = 2, failed = 2)
+        assertTrue(h.pause().paused, "new silence does")
     }
 
     @Test
@@ -227,6 +284,69 @@ class V1SendPauseTest {
     }
 
     @Test
+    fun directChatLateAcknowledgementOfAnOlderMessageLiftsThePause() {
+        val d = DirectHarness()
+        // No one-at-a-time rule here: all three go before any answer, then all three are unanswered.
+        val one = d.send("One")
+        val two = d.send("Two")
+        val three = d.send("Three")
+        d.delivery(one, CompanionDirectDelivery.UNCONFIRMED)
+        d.delivery(two, CompanionDirectDelivery.UNCONFIRMED)
+        d.delivery(three, CompanionDirectDelivery.FAILED)
+        assertTrue(d.model.pause(alice).paused)
+        // The D-264 resend of the first one is collected: the other device can be reached.
+        d.delivery(one, CompanionDirectDelivery.COLLECTED)
+        assertFalse(d.model.pause(alice).paused)
+        assertTrue(d.model.send(alice, "Four") != null)
+    }
+
+    @Test
+    fun directChatTryAgainAfterTheResendWindowKeepsTheIdAndGoesOnce() {
+        val d = DirectHarness()
+        d.delivery(d.send("One"), CompanionDirectDelivery.UNCONFIRMED)
+        val two = d.send("Two")
+        d.delivery(two, CompanionDirectDelivery.UNCONFIRMED)
+        d.now += DIRECT_RESEND_WINDOW_MILLIS
+        assertNull(d.model.resendDue(alice))
+        assertTrue(d.model.messages(alice).all { !it.outgoing || it.gaveUp })
+        assertEquals("Two", d.model.pause(alice).retryText)
+
+        val retry = assertNotNull(d.model.send(alice, "Two") as? CompanionDirectCommand.Send)
+        assertEquals(two, retry.text.messageId)
+        assertNull(d.model.send(alice, "Two"), "not again while the first copy waits for the device")
+        assertEquals(2, d.model.messages(alice).count { it.outgoing }, "never a new message")
+        d.model.onResult(CompanionDirectResult.Plain(CompanionDirectOperation.SEND, CompanionDirectStatus.OK))
+        assertTrue(d.model.pause(alice).trying)
+        assertNull(d.model.send(alice, "Two"))
+        assertNull(d.model.resendDue(alice), "the resend timer adds no copy")
+        d.delivery(two, CompanionDirectDelivery.UNCONFIRMED)
+        assertFalse(d.model.pause(alice).trying)
+        assertEquals(two, (d.model.send(alice, "Two") as CompanionDirectCommand.Send).text.messageId)
+    }
+
+    @Test
+    fun directChatTimerResendAndTryAgainNeverPutTwoCopiesInFlight() {
+        val d = DirectHarness()
+        val one = d.send("One")
+        d.delivery(one, CompanionDirectDelivery.UNCONFIRMED)
+        d.now += 30_000L
+        val two = d.send("Two")
+        d.delivery(two, CompanionDirectDelivery.FAILED)
+        // The first one's timer copy goes and is unanswered again; its next copy is two minutes away.
+        d.now += 30_000L
+        assertEquals(one, (d.model.resendDue(alice) as CompanionDirectCommand.Send).text.messageId)
+        d.model.onResult(CompanionDirectResult.Plain(CompanionDirectOperation.SEND, CompanionDirectStatus.OK))
+        assertTrue(d.model.pause(alice).trying)
+        d.delivery(one, CompanionDirectDelivery.UNCONFIRMED)
+        // Now the second one's timer copy goes; before the device answers, Try again adds no copy.
+        d.now += 30_000L
+        assertEquals(two, (d.model.resendDue(alice) as CompanionDirectCommand.Send).text.messageId)
+        assertFalse(d.model.pause(alice).trying)
+        assertNull(d.model.send(alice, "Two"), "the timer's copy waits for the device")
+        assertTrue(d.model.send(alice, ok) != null, "a quick status still goes")
+    }
+
+    @Test
     fun directChatRefusalsByThisDeviceAndNewKeysAreHandled() {
         val d = DirectHarness()
         // Busy: the device didn't take it, nothing went on air.
@@ -280,7 +400,8 @@ class V1SendPauseTest {
     private val alice = CompanionDirectBinding(ByteArray(32) { (1 + it).toByte() }, ByteArray(32) { (0x41 + it).toByte() })
 
     private inner class DirectHarness {
-        val model = V1DirectConversations(nowMillis = { 1_000L }, firstMessageId = 100u)
+        var now = 1_000L
+        val model = V1DirectConversations(nowMillis = { now }, firstMessageId = 100u)
 
         init {
             model.onResult(CompanionDirectResult.Conversation(0, CompanionDirectState.READY, GENERATION, alice))
@@ -308,6 +429,7 @@ class V1SendPauseTest {
 
     private companion object {
         val RECIPIENT = "01".repeat(32)
+        val OTHER_RECIPIENT = "23".repeat(32)
         const val GROUP = 5uL
         const val OTHER_GROUP = 6uL
         const val GENERATION = 9uL

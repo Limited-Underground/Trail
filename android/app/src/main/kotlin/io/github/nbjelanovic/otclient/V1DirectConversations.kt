@@ -75,7 +75,10 @@ data class V1DirectMessage(
     val nextAttemptMillis: Long = 0L,
     /** Sent: the resend window ended without the other phone collecting it. */
     val gaveUp: Boolean = false,
-    /** Sent (D-276): the device reported a copy failed or unconfirmed; an acknowledgement later still counts. */
+    /**
+     * Sent (D-276): the device reported a copy failed or unconfirmed, or the resend window ended. Cleared
+     * when any later acknowledgement in this chat shows the other device can be reached.
+     */
     val missedAck: Boolean = false,
 ) {
     /** Sent and not yet collected by the other phone: it goes again later. */
@@ -167,10 +170,12 @@ class V1DirectConversations(
         val pause = pause(binding)
         if (pause.paused && !V1SendPause.alwaysSent(text)) {
             if (pause.trying || text != pause.retryText) return null
-            // Try again sends that same message again with its id (D-264), so the other phone shows it once.
+            // Try again sends that same message again with its id (D-264), so the other phone shows it once,
+            // also after its resend window ended. Never while a copy of it waits for the device's answer.
             val list = messages[binding] ?: return null
-            val index = list.indexOfLast { it.outgoing && V1DirectChatPause.unanswered(it) }
-            if (index >= 0 && !list[index].gaveUp) return resend(conversation, binding, list, index, nowMillis())
+            val index = list.indexOfLast { V1DirectChatPause.unanswered(it) }
+            if (index < 0 || lastSend == binding to list[index].messageId) return null
+            return resend(conversation, binding, list, index, nowMillis())
         }
         val id = nextMessageId
         val command = CompanionDirectCommand.Send(CompanionDirectText(conversation.slot, conversation.generation, id, text))
@@ -197,7 +202,7 @@ class V1DirectConversations(
             val m = list[i]
             if (!m.retrying || m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED) continue
             if (now - m.atMillis >= DIRECT_RESEND_WINDOW_MILLIS) {
-                list[i] = m.copy(gaveUp = true)
+                list[i] = m.copy(gaveUp = true, missedAck = true)
                 continue
             }
             if (now < m.nextAttemptMillis) continue
@@ -336,9 +341,17 @@ class V1DirectConversations(
             if (conversation != null && conversation.generation == result.generation) {
                 messages[conversation.binding]?.let { list ->
                     val index = list.indexOfFirst { it.outgoing && it.messageId == result.messageId }
-                    if (index >= 0) list[index] = list[index].copy(delivery = laterPhase(list[index].delivery, result.phase),
-                        missedAck = list[index].missedAck || result.phase == CompanionDirectDelivery.FAILED ||
-                            result.phase == CompanionDirectDelivery.UNCONFIRMED)
+                    if (index >= 0) {
+                        val before = list[index]
+                        list[index] = before.copy(delivery = laterPhase(before.delivery, result.phase),
+                            missedAck = before.missedAck || result.phase == CompanionDirectDelivery.FAILED ||
+                                result.phase == CompanionDirectDelivery.UNCONFIRMED)
+                        // D-276: an acknowledgement, even a late one for an older message, shows the other device
+                        // can be reached: messages already unanswered no longer count toward a send pause.
+                        if (!V1DirectChatPause.acknowledged(before) && V1DirectChatPause.acknowledged(list[index])) {
+                            for (i in list.indices) if (list[i].missedAck) list[i] = list[i].copy(missedAck = false)
+                        }
+                    }
                 }
             }
             null
@@ -461,15 +474,15 @@ class V1DirectConversations(
 
 /**
  * D-276 in chats outside a group: a sent message is unanswered once the device reported it failed or
- * unconfirmed (or its resend window ended) and nothing since says Delivered or Collected. A refusal by
+ * unconfirmed (or its resend window ended) and no acknowledgement in this chat came after that. A refusal by
  * this phone's own device never went on air and doesn't count. While a copy of an unanswered message
  * is on its way again (Try again or a D-264 resend), the chat shows "Trying again".
  */
 internal object V1DirectChatPause {
-    private fun acknowledged(m: V1DirectMessage) =
+    fun acknowledged(m: V1DirectMessage) =
         m.delivery == CompanionDirectDelivery.DELIVERED || m.delivery == CompanionDirectDelivery.COLLECTED
 
-    fun unanswered(m: V1DirectMessage) = m.outgoing && !acknowledged(m) && (m.missedAck || m.gaveUp)
+    fun unanswered(m: V1DirectMessage) = m.outgoing && !acknowledged(m) && m.missedAck
 
     /** [messages]: one chat, oldest first. */
     fun of(messages: List<V1DirectMessage>): V1SendPauseState {
@@ -482,7 +495,7 @@ internal object V1DirectChatPause {
             }
         })
         if (!paused) return V1SendPauseState()
-        val trying = messages.any { unanswered(it) && !it.gaveUp && it.delivery == CompanionDirectDelivery.QUEUED }
+        val trying = messages.any { unanswered(it) && it.delivery == CompanionDirectDelivery.QUEUED }
         return V1SendPauseState(true, trying, messages.lastOrNull(::unanswered)?.text)
     }
 }
