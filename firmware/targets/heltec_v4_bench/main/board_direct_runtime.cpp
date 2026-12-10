@@ -93,9 +93,16 @@ RandomProxy& random_proxy();
 // identity key can be read (it does not change until a factory reset, which
 // restarts the board); until then OTDC 19-25 answer unavailable and nothing is
 // sent. The public profile (name, visible) is read again every 5 seconds.
+// When the phone disconnects, or another owner or connection takes its place,
+// everything that phone saw or set up is forgotten (BoardDiscovery::phone_gone).
 class DiscoveryHolder final : public companion::DirectDiscoveryPort {
 public:
+    void bind(companion::DeviceNameAuthoritySource& authority) { authority_ = &authority; }
     companion::discovery::BoardDiscovery* ready(std::uint64_t now_ms) {
+        if (discovery_ && now_ms >= next_phone_check_ms_) {
+            next_phone_check_ms_ = now_ms + 500;
+            watch_phone();
+        }
         if (!discovery_ && now_ms >= next_key_try_ms_) {
             next_key_try_ms_ = now_ms + 5000;
             identity::roster::PublicKey key{};
@@ -123,6 +130,23 @@ public:
         return discovery_ ? &*discovery_ : nullptr;
     }
     companion::discovery::BoardDiscovery* if_ready() { return discovery_ ? &*discovery_ : nullptr; }
+    void watch_phone() {
+        if (authority_ == nullptr || !discovery_) return;
+        const auto now = authority_->current();
+        const bool linked = now.phase == DeviceNamePhase::connected || now.phase == DeviceNamePhase::ready;
+        if (linked) {
+            if (had_phone_ && !(now.context == phone_)) {
+                discovery_->phone_gone();
+                ESP_LOGI(kTag, "people nearby: another phone connection; earlier state forgotten");
+            }
+            phone_ = now.context;
+            had_phone_ = true;
+        } else if (had_phone_) {
+            discovery_->phone_gone();
+            had_phone_ = false;
+            ESP_LOGI(kTag, "people nearby: phone gone; its state forgotten");
+        }
+    }
     companion::DirectConfigurationResult discovery(const companion::DirectConfigurationCommand& command,
                                                    std::uint64_t now) override {
         auto* d = ready(now);
@@ -131,8 +155,10 @@ public:
     }
 private:
     std::optional<companion::discovery::BoardDiscovery> discovery_;
-    std::uint64_t next_key_try_ms_{0}, next_profile_ms_{0};
-    bool discoverable_logged_{false};
+    companion::DeviceNameAuthoritySource* authority_{nullptr};
+    companion::DeviceNameContext phone_{};
+    std::uint64_t next_key_try_ms_{0}, next_profile_ms_{0}, next_phone_check_ms_{0};
+    bool discoverable_logged_{false}, had_phone_{false};
 };
 
 DiscoveryHolder& discovery_holder() {
@@ -453,6 +479,7 @@ companion::ConfigurationDirectBackend& companion_direct_backend(
                                                       &discovery_holder()};
     static LocationSource location;
     g_owner = &owner;
+    discovery_holder().bind(authority);
     radio.bind(owner);
     radio.bind_location(&location);
     p.bind(authority, owner, radio);

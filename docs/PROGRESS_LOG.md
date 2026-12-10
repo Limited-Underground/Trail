@@ -11,7 +11,9 @@ Part of #100. Stacked on OT-0417. Closes Portfolio I-280. No board or phone was 
 - Link Test boards now carry people nearby: the board's owner is made once its identity key can be
   read, reads the public profile (name, visible) every 5 s, takes 'O' 'D' frames before every other
   radio owner, and sends one discovery frame at a time into an empty queue, never during a pairing, a
-  QR join or a board pair and never ahead of another owner's waiting frame. OTDC 19-25 reach it.
+  QR join or a board pair and never ahead of another owner's waiting frame. OTDC 19-25 reach it. When
+  the phone disconnects or another phone connection takes its place, the owner forgets what that phone
+  saw or set up (`phone_gone`); waiting requests go too for now (Portfolio I-282).
 - The phone's begin with a start's role and code claims it; the direct pairing then keeps to the
   start's key commitment (`discovery_pairing_filter`): a candidate with any other key is dropped at the
   first frame and the attempt goes on; a reviewed peer with another key is never shown to the phone,
