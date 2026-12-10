@@ -17,8 +17,10 @@ board A's phone kept showing the code and "Keep the devices close".
   refused: both roles, in code chats and in "Pair two boards". The QR join uses another path. The
   host tests missed it because their fake device approved a page only a tick after showing it.
 - Fix: `review_start` records that first approval instead of refusing it; the approval is still
-  bound to the exact visible page. The pairing adapter tests pair two real sessions with an
-  approver that approves on show, in the direct route and in board pairing.
+  bound to the exact visible page. The pairing adapter tests now run both real coordinator scripts
+  through the board's real approvers: `AutomaticReviewApprover` for a code chat, and
+  `PhoneReviewApprover` with each phone approving its PEER ID slot for board pairing. Against the
+  previous code the code-chat case fails with reason 2 at step 2 on both boards, as on the bench.
 - The phone: `DirectPairingPort::failed` reports that the board's attempt for exactly this request
   ended without pairing. OTDC 2 `review` then answers refused (and OTDC 5 `finish` too, after this
   phone's Accept); the request ends and the app says "The devices couldn't connect. Keep them close
