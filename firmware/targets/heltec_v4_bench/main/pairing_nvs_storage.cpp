@@ -178,8 +178,8 @@ std::array<DirectAttempt, kDirectAttemptSlots> g_direct_attempts{};
 bool g_direct_catalog = false;
 // I-255: the direct namespace's NVS entries. nvs_get_used_entry_count reads
 // every item header of the 1 MiB partition from flash, and each durable write
-// checked the budget with it twice, so one direct-chat commit scanned the
-// partition about 76 times on the main task (4.5-6 s at the 2026-12-09 bench).
+// checked the budget with it twice (76 scans per direct-chat commit, slower as
+// the partition fills; part of the 2026-12-09 main-task stalls).
 // One scan sets this count; each later write under the storage lock adds the
 // exact change of the partition's used entries (RAM counters), which only that
 // write can cause. Cleared on unmount, a fault and each attempt's recount.
