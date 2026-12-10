@@ -106,6 +106,39 @@ phone was touched.
   again after it is back on); a group of 3 with one device off (no pause); a chat outside a group
   with the other device off (pause, lifted by a message from the other phone).
 
+### OT-0416 App targets Android 16 (API 36) with the Compose update (I-147)
+
+Part of #77 (V1 release). Portfolio I-147, layout research G4 and G12, owner decision D-219 O6;
+started under D-275. Google Play requires target API 36 for any upload. No board or phone was
+touched.
+
+- Build: compileSdk and targetSdk 36; Android Gradle plugin 8.7.3 to 8.9.3 (the lowest line with
+  API 36); Compose BOM 2024.12.01 to 2025.08.01 (Compose 1.9.0, Material 3 1.3.2); activity-compose
+  1.10.1; lifecycle-runtime-compose 2.9.2; Robolectric 4.14.1 to 4.16. Gradle 8.11.1, Kotlin 2.0.21,
+  build tools 35.0.0, JVM 17 and minSdk 26 are unchanged. SDK platform 36 (`platform-36_r02`) came
+  from Google with its command-line tools; libraries from Google Maven and Maven Central (D-235).
+- Behaviour changes: every Android 15 and 16 change on Google's four behaviour-change pages is
+  listed in the PR as "affects us" or not. Code changes: the shell picks the tab bar or side rail
+  from the window size (`LocalWindowInfo`) instead of `Configuration.screenWidthDp`, whose meaning
+  changes with the target SDK (new lint check); `currentCompositeKeyHash` replaced by
+  `currentCompositeKeyHashCode`; one lint false positive suppressed at `stopService`; the new lint
+  style rule `UseKtx` disabled. Back already uses Compose `BackHandler` (predictive back), no screen
+  locks orientation or size, and every screen already pads for the system bars (D-219 O5).
+- Release admission, `Test-AndroidFoundation.ps1` and `Test-AndroidUnsignedReleaseArtifact.ps1`
+  now expect target SDK 36; build-pin docs updated. The one native library (Compose's
+  `libandroidx.graphics.path.so`) is 16 KB aligned in all four ABIs.
+- Tests: new `Api36BehaviourTest` (Back from Settings through the back dispatcher, no orientation,
+  size or aspect-ratio limits, no `enableOnBackInvokedCallback`, no edge-to-edge opt-out, tablet
+  upright 800x1280 dp and sideways 1280x800 dp). It runs on the Android 15 runtime: Robolectric's
+  Android 16 runtime needs Java 21. A test shadow needed `override` for Robolectric 4.16.
+- Results (offline on the PC, JDK 17.0.20.1): protocol 166 tests, Debug 1,102, Release 913, V1-Test
+  970, all passing; Debug and Release lint "No issues found"; `assembleDebug` and
+  `compileV1TestKotlin` pass; release admission 23 groups pass.
+- Open: phone check of the bars, Back (gesture and 3-button), the Need assistance alert and
+  background connection after a restart, ideally on an Android 16 phone. Follow-up: Android 16
+  keeps the phone's bond when a board is erased and asks the user to re-pair; the app could listen
+  for `ACTION_KEY_MISSING` to say so itself.
+
 ### OT-0404 People nearby, part 1: discovery frames, reply tokens and reply limits (D-271 checkpoint 2)
 
 Part of #100. Owner go-ahead D-275 (start checkpoint 2) on the accepted design (D-272, design revision 2,

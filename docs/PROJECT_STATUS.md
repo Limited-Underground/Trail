@@ -107,6 +107,14 @@ reads its region. Host-tested, not yet on the phones
 ([progress entry](PROGRESS_LOG.md#ot-0401-app-bench-fixes-lock-screen-text-notification-over-settings-problem-report)).
 Part of #95 and #103.
 
+The app now targets Android 16 (API 36), which Google Play requires for any upload (I-147,
+D-219 O6): Android Gradle plugin 8.9.3, Compose 1.9 (BOM 2025.08.01) and Robolectric 4.16. The
+Android 15 and 16 behaviour changes were checked one by one; Back already goes through the back
+dispatcher (predictive back), no screen locks orientation or size (tablets), the bars and device
+strip already use edge-to-edge insets, and the shell now picks the tab bar or side rail from the
+window size. Host-tested, not yet on a phone
+([progress entry](PROGRESS_LOG.md#ot-0416-app-targets-android-16-api-36-with-the-compose-update-i-147)). Part of #77.
+
 ## App languages
 
 The app has a language framework (D-192): ten languages, a Language choice

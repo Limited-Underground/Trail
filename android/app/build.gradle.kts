@@ -21,13 +21,13 @@ val gitChanges = if (gitCommit != null) gitOutput("status", "--porcelain", "--un
 
 android {
     namespace = "io.github.nbjelanovic.otclient"
-    compileSdk = 35
+    compileSdk = 36
     buildToolsVersion = "35.0.0"
 
     defaultConfig {
         applicationId = "io.github.nbjelanovic.otclient"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
 
@@ -113,19 +113,21 @@ android {
 
     lint {
         warningsAsErrors = true
-        // OT-036 deliberately pins the accepted SDK-35/AGP-8.7 toolchain.
+        // I-147 (D-219 O6) pins the accepted SDK-36/AGP-8.9 toolchain; upgrades are deliberate.
         disable += "GradleDependency"
+        // Style suggestion added by the AGP 8.9 lint (prefer the KTX SharedPreferences.edit {}); not a defect.
+        disable += "UseKtx"
     }
 }
 
 dependencies {
     implementation(project(":protocol"))
-    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
-    implementation("androidx.activity:activity-compose:1.10.0")
+    implementation(platform("androidx.compose:compose-bom:2025.08.01"))
+    implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.2")
     // D-170 (c): group invite QR, open-source ZXing only (no Google Play services).
     // Exact pins; the scanner's own core 3.4.1 dependency is replaced by 3.5.3.
     implementation("com.google.zxing:core:3.5.3")
@@ -136,5 +138,5 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("org.robolectric:robolectric:4.16")
 }

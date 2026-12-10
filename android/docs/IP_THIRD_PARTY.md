@@ -18,11 +18,11 @@ no registered-mark or new product-name claim is introduced.
 | --- | --- | --- |
 | Gradle wrapper/tool | 8.11.1 build orchestration | [Wrapper checksum](../gradle/wrapper/gradle-wrapper.properties), [Gradle source/license](https://github.com/gradle/gradle/blob/master/LICENSE) |
 | Kotlin/Compose compiler plugins | 2.0.21 | [Root plugin declarations](../build.gradle.kts), [Kotlin license](https://github.com/JetBrains/kotlin/blob/master/license/LICENSE.txt) |
-| AGP | 8.7.3 | [Root plugin declarations](../build.gradle.kts), [Android tools source](https://android.googlesource.com/platform/tools/base/) |
-| AndroidX Compose/activity/lifecycle | BOM 2024.12.01; activity 1.10.0; lifecycle 2.8.7 | [App declarations](../app/build.gradle.kts), [AndroidX source/licenses](https://android.googlesource.com/platform/frameworks/support/) |
-| Android SDK/build tools | Platform 35/build tools 35.0.0 | SDK package licenses and [SDK terms](https://developer.android.com/studio/terms) |
+| AGP | 8.9.3 | [Root plugin declarations](../build.gradle.kts), [Android tools source](https://android.googlesource.com/platform/tools/base/) |
+| AndroidX Compose/activity/lifecycle | BOM 2025.08.01; activity 1.10.1; lifecycle 2.9.2 | [App declarations](../app/build.gradle.kts), [AndroidX source/licenses](https://android.googlesource.com/platform/frameworks/support/) |
+| Android SDK/build tools | Platform 36/build tools 35.0.0 | SDK package licenses and [SDK terms](https://developer.android.com/studio/terms) |
 | JDK | JVM 17; qualified Microsoft 17.0.20.101 | Selected distribution's license/notice files and [OpenJDK license](https://openjdk.org/legal/gplv2+ce.html) |
-| Qualified test tooling | Robolectric 4.14.1 and preserved instrumented Android JARs | Private qualified dependency manifest; [Robolectric source/license](https://github.com/robolectric/robolectric) |
+| Qualified test tooling | Robolectric 4.16 and preserved instrumented Android JARs | Private qualified dependency manifest; [Robolectric source/license](https://github.com/robolectric/robolectric) |
 | Bundled fonts (D-274 Light look) | Atkinson Hyperlegible Regular and Bold (Braille Institute) and Atkinson Hyperlegible Mono (variable weight), from the official `google/fonts` repository at commits `5e5a3e04` and `3a0be2fd`; Git blob IDs checked against the repository listing | SIL Open Font License 1.1, shipped with the app in `app/src/main/assets/licenses/` |
 
 These are declared direct families, not a complete bundled/transitive inventory.

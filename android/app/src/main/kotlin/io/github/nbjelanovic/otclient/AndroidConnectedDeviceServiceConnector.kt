@@ -61,6 +61,8 @@ class AndroidConnectedDeviceServiceConnector(private val context: Context) : Con
         return binding
     }
 
+    // Android stops the service by its component, not by the Intent instance (lint false positive).
+    @android.annotation.SuppressLint("ImplicitSamInstance")
     override fun stopService() {
         activeBinding?.close()
         try {
