@@ -1,0 +1,73 @@
+#include "opentrail/discovery_tokens.hpp"
+
+#include <cstring>
+
+#include <sodium/crypto_hash_sha256.h>
+#include <sodium/utils.h>
+
+namespace opentrail::companion::discovery {
+namespace {
+
+using Digest = std::array<std::uint8_t, crypto_hash_sha256_BYTES>;
+
+template <std::size_t N>
+void absorb(crypto_hash_sha256_state& state, const std::array<std::uint8_t, N>& bytes) {
+    crypto_hash_sha256_update(&state, bytes.data(), bytes.size());
+}
+void absorb(crypto_hash_sha256_state& state, const char* domain) {
+    crypto_hash_sha256_update(&state, reinterpret_cast<const unsigned char*>(domain), std::strlen(domain));
+}
+
+Digest heard_digest(const wire::ProbeId& probe, const wire::Token& token) {
+    crypto_hash_sha256_state state{};
+    crypto_hash_sha256_init(&state);
+    absorb(state, kHeardDomain);
+    absorb(state, probe);
+    absorb(state, token);
+    Digest digest{};
+    crypto_hash_sha256_final(&state, digest.data());
+    return digest;
+}
+
+}  // namespace
+
+wire::Token reply_token(const IdentityKey& key, const wire::ProbeId& probe, const wire::Salt& salt) {
+    crypto_hash_sha256_state state{};
+    crypto_hash_sha256_init(&state);
+    absorb(state, kReplyDomain);
+    absorb(state, key);
+    absorb(state, probe);
+    absorb(state, salt);
+    Digest digest{};
+    crypto_hash_sha256_final(&state, digest.data());
+    wire::Token token{};
+    std::memcpy(token.data(), digest.data(), token.size());
+    sodium_memzero(digest.data(), digest.size());
+    return token;
+}
+
+bool token_matches(const IdentityKey& key, const wire::ProbeId& probe, const wire::Salt& salt,
+                   const wire::Token& token) {
+    const auto expected = reply_token(key, probe, salt);
+    return sodium_memcmp(expected.data(), token.data(), token.size()) == 0;
+}
+
+std::array<std::uint8_t, kHeardBitsPerEntry> heard_bits(const wire::ProbeId& probe, const wire::Token& token) {
+    const auto digest = heard_digest(probe, token);
+    std::array<std::uint8_t, kHeardBitsPerEntry> bits{};
+    for (unsigned i = 0; i < kHeardBitsPerEntry; ++i) bits[i] = digest[i] & 0x7fU;
+    return bits;
+}
+
+void mark_heard(wire::Filter& filter, const wire::ProbeId& probe, const wire::Token& token) {
+    for (const auto bit : heard_bits(probe, token)) filter[bit / 8U] |= static_cast<std::uint8_t>(1U << (bit % 8U));
+}
+
+bool heard(const wire::Filter& filter, const wire::ProbeId& probe, const wire::Token& token) {
+    for (const auto bit : heard_bits(probe, token)) {
+        if ((filter[bit / 8U] & (1U << (bit % 8U))) == 0) return false;
+    }
+    return true;
+}
+
+}  // namespace opentrail::companion::discovery

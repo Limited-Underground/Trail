@@ -46,6 +46,39 @@ phone was touched.
   again after it is back on); a group of 3 with one device off (no pause); a chat outside a group
   with the other device off (pause, lifted by a message from the other phone).
 
+### OT-0404 People nearby, part 1: discovery frames, reply tokens and reply limits (D-271 checkpoint 2)
+
+Part of #100. Owner go-ahead D-275 (start checkpoint 2) on the accepted design (D-272, design revision 2,
+sections 4.2, 8.1, 8.2). Step B4, first of six slices; nothing is wired to the radio yet, so the board
+image does not change. No board or phone was touched.
+
+- `discovery_frame.hpp` (protocol): the 'O' 'D' family, version 1: probe (28 B), person reply
+  (up to 47 B), request (up to 54 B) and answer (40 B); strict decoding (exact sizes, known values);
+  group reply and the PIN frames stay unknown until checkpoint 3. Names: well-formed UTF-8, no
+  controls, no format or default-ignorable characters, no leading or trailing space; a stored name is
+  cut at a character boundary to fit.
+- `discovery_tokens` (companion): reply token SHA-256("MeshTrail reply v1" || key || probe ID ||
+  salt)[0:10] with a constant-time match, and the 128-bit heard filter (4 bits per reply from
+  SHA-256("MeshTrail heard v1" || probe ID || token)).
+- `discovery_owner` (companion, RAM only): the responder answers a probe once, after one of 24 random
+  slots, with a fresh salt; probes 2 and 3 of the same search get the same reply again only if their
+  filter did not hear it; first replies at least 15 s apart; 40 replies an hour, of which 10 only for
+  answering a search again; Discoverable off answers nothing and forgets sent tokens; the last 32 sent
+  tokens are kept 5 minutes for requests. The prober uses one probe ID per search, 3 probes per
+  search and 6 per board per 10 minutes.
+- Interpretation recorded in the header: probes 2 and 3 of a search share its probe ID (that is what
+  lets a board find itself in the filter), and the 10 reserved replies are for answering a search
+  again, the only kind of probe a board can tell has not heard it.
+- Review fixes: a clock stepping back keeps every window and limit (the owners use the latest time
+  seen); a stored name is refused unless all of it is valid. Recorded as accepted limits (design 8.4,
+  slower to find, never access): copied probe IDs spend a board's repeats for that search, an all-ones
+  filter quiets boards that answered it, and junk replies can fill a search's list of 16.
+- `discovery_tests` (11 groups): shared vectors `tests/fixtures/discovery_v1.tsv` generated with Python
+  hashlib (21 tokens, filter bits, 5 frames, 23 names); strict decoding; name fitting; responder rules;
+  budget and reserve; prober limits; whole-name validation; clock stepping back; spoofed probes;
+  ring wrap, token eviction at 32 and the list cap of 16; 12-responder simulation (24 slots, collisions lost, 300 trials):
+  99.5 % listed after 3 probes (design target 90 %).
+
 ### OT-0403 Pairing saves no longer block the board for seconds; chat requests wiped (I-255, I-246)
 
 Part of #100 (F9). Portfolio I-255 and I-246. Found at the V1 bench sitting 2 (2026-12-09, steps
