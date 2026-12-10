@@ -108,7 +108,7 @@ Assert-Condition ($package.Groups[1].Value -eq 'io.github.nbjelanovic.otclient')
 Assert-Condition ($package.Groups[2].Value -eq '1') 'Packaged version code differs from the accepted value.'
 Assert-Condition ($package.Groups[3].Value -eq '1.0.0') 'Packaged version name differs from the accepted value.'
 Assert-Condition ($badging -match "(?m)^sdkVersion:'26'$" ) 'Packaged minimum SDK differs from the accepted value.'
-Assert-Condition ($badging -match "(?m)^targetSdkVersion:'35'$" ) 'Packaged target SDK differs from the accepted value.'
+Assert-Condition ($badging -match "(?m)^targetSdkVersion:'36'$" ) 'Packaged target SDK differs from the accepted value.'
 Assert-Condition ($badging -notmatch '(?m)^application-debuggable') 'Release artifact must not be debuggable.'
 
 $permissionsText = Invoke-CheckedText $aapt @('dump', 'permissions', $artifact) 'Packaged permission inspection failed.'
@@ -289,7 +289,7 @@ Write-Output 'OT087_APPLICATION_ID=io.github.nbjelanovic.otclient'
 Write-Output 'OT087_VERSION_CODE=1'
 Write-Output 'OT087_VERSION_NAME=1.0.0'
 Write-Output 'OT087_MIN_SDK=26'
-Write-Output 'OT087_TARGET_SDK=35'
+Write-Output 'OT087_TARGET_SDK=36'
 Write-Output ('OT087_PERMISSION_COUNT=' + $permissions.Count)
 Write-Output ('OT087_DEX_COUNT=' + $dexCount)
 Write-Output ('OT177_TEST_ONLY_DIAGNOSTICS_EXCLUDED=' + $forbiddenDiagnostics.Count)

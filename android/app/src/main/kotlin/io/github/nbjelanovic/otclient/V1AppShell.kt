@@ -22,7 +22,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -54,7 +55,9 @@ internal fun V1AppShell(
     /** D-219 rule 8 (G7): the tab bar steps aside while the keyboard is open. */
     imeVisible: Boolean = WindowInsets.isImeVisible,
 ) {
-    val layout = v1NavigationForWidth(LocalConfiguration.current.screenWidthDp)
+    // I-147: the window width itself; Configuration.screenWidthDp changes meaning with the target SDK.
+    val windowWidthDp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value.toInt() }
+    val layout = v1NavigationForWidth(windowWidthDp)
     Box(modifier = Modifier.fillMaxSize()) {
         val content: @Composable () -> Unit = when (state.selectedDestination) {
             V1AppDestination.MESSAGES -> messages

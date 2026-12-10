@@ -4,7 +4,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.currentCompositeKeyHash
+import androidx.compose.runtime.currentCompositeKeyHashCode
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.lifecycle.ViewModel
@@ -50,7 +50,7 @@ internal fun <T> rememberAcrossRotation(initial: () -> T): MutableState<T> {
         (activity as? ViewModelStoreOwner)?.let { ViewModelProvider(it)[RotationOnlyValues::class.java] }
     }
     // The same position in the screen gives the same key after the Activity is rebuilt.
-    val key = "rotation-only:" + currentCompositeKeyHash.toString(36)
+    val key = "rotation-only:" + currentCompositeKeyHashCode.toString(36)
     val state = remember {
         var restored: MutableState<T>? = null
         @Suppress("UNCHECKED_CAST")
