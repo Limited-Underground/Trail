@@ -98,6 +98,15 @@ A Need assistance first read after a reconnect now raises the banner and the urg
 (I-209: one group conversation store for the app process, not one per connection owner;
 [progress entry](PROGRESS_LOG.md#ot-0356-need-assistance-after-a-reconnect-raises-the-banner-i-209), #359).
 
+The 2026-12-08 V1 bench sitting found message text on a locked phone (I-248), a
+notification tapped over Settings leaving the app on Settings (I-247) and a problem
+report without the board's firmware version, region or readings (I-250). Message text
+is now only in a notification the lock screen never shows, the tap closes Settings and
+Diagnostics, and the report takes the firmware version and readings from the board and
+reads its region. Host-tested, not yet on the phones
+([progress entry](PROGRESS_LOG.md#ot-0401-app-bench-fixes-lock-screen-text-notification-over-settings-problem-report)).
+Part of #95 and #103.
+
 ## App languages
 
 The app has a language framework (D-192): ten languages, a Language choice

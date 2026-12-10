@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -187,6 +188,11 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
     var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = diagnosticsOpen) { diagnosticsOpen = false }
     LaunchedEffect(settingsOpen) { if (!settingsOpen) diagnosticsOpen = false }
+    // I-247: a tapped notification opens its conversation, also from Settings or Diagnostics.
+    val conversationRequest by V1ConversationOpenRequests.pending.collectAsState()
+    LaunchedEffect(conversationRequest) {
+        if (conversationRequest != null) { diagnosticsOpen = false; settingsOpen = false }
+    }
     val context = LocalContext.current
     val activity = LocalActivity.current
     val pairingCodes = rememberBoardPairingCodeRetention()
@@ -331,6 +337,11 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
             onRefreshGroupConfirmation = controller::refreshGroupConfirmation,
             onConfirmGroupConfirmation = controller::confirmGroupConfirmation,
             onCancelGroupConfirmation = controller::cancelGroupConfirmation,
+            onReadDeviceSetting = { read -> when (read) {
+                V1OnboardingCommand.ReadName -> controller.readDeviceName()
+                V1OnboardingCommand.ReadRegion -> controller.readRadioRegion()
+                else -> false
+            } },
             additionalDeviceTools = { if (landscape) additionalTools() },
         ) { onSetupComplete, onSetUpLater ->
           if (bluetoothOff) {

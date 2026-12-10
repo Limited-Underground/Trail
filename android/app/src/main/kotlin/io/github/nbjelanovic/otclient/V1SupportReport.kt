@@ -1,5 +1,8 @@
 package io.github.nbjelanovic.otclient
 
+import io.github.nbjelanovic.otprotocol.CompanionDeviceParameters
+import io.github.nbjelanovic.otprotocol.DeviceParameterPowerSource
+
 internal const val V1_SUPPORT_NOTE_MAX_CHARS = 2_000
 internal const val V1_SUPPORT_REPORT_SCHEMA = "OT-SUPPORT/1"
 internal const val V1_SUPPORT_REPORT_MIME_TYPE = "text/plain"
@@ -55,6 +58,11 @@ data class V1SafeDiagnosticSnapshot(
     val powerState: V1SupportPowerHealth,
     val reconnectCount: Int?,
     val lastSupportCode: V1SupportCode?,
+    /**
+     * I-250: the connected device's own readings (numbers and fixed states only), or null when there are none.
+     * The firmware version is taken into [firmwareVersion] separately, through [V1PublicDiagnosticLabel].
+     */
+    val deviceReadings: CompanionDeviceParameters? = null,
 ) {
     init { require(reconnectCount == null || reconnectCount >= 0) }
 
@@ -88,15 +96,59 @@ object V1SupportReportGenerator {
             appendLine("Phone connection: ${snapshot.phoneConnectionState}")
             appendLine("Radio: ${snapshot.radioState}")
             appendLine("GPS: ${snapshot.gpsState}")
-            appendLine("Power: ${snapshot.powerState}")
+            appendLine("Power: ${power(snapshot)}")
             appendLine("Reconnect count: ${snapshot.reconnectCount ?: "Not available"}")
             appendLine("Last support code: ${snapshot.lastSupportCode ?: "Not available"}")
+            snapshot.deviceReadings?.let { appendDeviceReadings(it) }
             appendLine()
             appendLine("[Excluded from automatic diagnostics]")
             appendLine("PINs, keys, pairing IDs, hardware addresses, invitation secrets,")
             appendLine("message bodies, group secrets, and coordinates.")
         }
         return V1SupportReport("trail-support-report.txt", V1_SUPPORT_REPORT_MIME_TYPE, text)
+    }
+
+    /**
+     * I-250: the device's status names its power state; when it says UNKNOWN, its power reading can still
+     * say external power, charging, a fault, or battery (with or without a battery estimate).
+     */
+    private fun power(snapshot: V1SafeDiagnosticSnapshot): String {
+        if (snapshot.powerState != V1SupportPowerHealth.UNKNOWN) return snapshot.powerState.name
+        val readings = snapshot.deviceReadings ?: return snapshot.powerState.name
+        val fromReading = when (readings.power?.value) {
+            DeviceParameterPowerSource.EXTERNAL -> V1SupportPowerHealth.EXTERNAL
+            DeviceParameterPowerSource.CHARGING -> V1SupportPowerHealth.CHARGING
+            DeviceParameterPowerSource.FAULT -> V1SupportPowerHealth.FAULT
+            DeviceParameterPowerSource.BATTERY_ONLY -> if (readings.battery != null)
+                V1SupportPowerHealth.BATTERY_ESTIMATE_AVAILABLE else V1SupportPowerHealth.BATTERY_ESTIMATE_UNAVAILABLE
+            DeviceParameterPowerSource.UNKNOWN, null -> return snapshot.powerState.name
+        }
+        return "${fromReading.name} (from the device's power reading; its status says UNKNOWN)"
+    }
+
+    /** I-250: the device's latest readings, as numbers and fixed states only. */
+    private fun StringBuilder.appendDeviceReadings(readings: CompanionDeviceParameters) {
+        val notReported = "Not reported"
+        val age = readings.snapshotAgeMillis
+        fun seconds(millis: Long) = "${millis / 1_000} s"
+        appendLine("Device readings, as the device last reported them:")
+        appendLine("- Age when the device sent them: ${seconds(age)}")
+        appendLine("- Power source: ${readings.power?.value?.name ?: notReported}")
+        appendLine("- Battery: ${readings.battery?.value?.let { "${it.millivolts} mV, ${it.percent} %" } ?: notReported}")
+        appendLine("- Radio: ${readings.radioCounters?.value?.let {
+            "${it.txCompleted} sent of ${it.txAttempts} attempts, ${it.rxFrames} received, " +
+                "${it.rxErrors} receive errors, ${it.txRefused} send refused"
+        } ?: notReported}")
+        appendLine("- Last packet received: ${readings.lastPacket?.let { sample ->
+            val packet = sample.value
+            "${packet.rssiDbm} dBm, SNR ${packet.snrQuarterDb / 4.0} dB, ${packet.frequencyHz} Hz, " +
+                "${seconds(sample.ageMillis(age))} old"
+        } ?: notReported}")
+        appendLine("- GPS: ${readings.gnss?.value?.let { gnss ->
+            gnss.state.name + (gnss.satellites?.let { ", $it satellites" } ?: "")
+        } ?: notReported}")
+        appendLine("- Last restart: ${readings.reset?.value?.name ?: notReported}")
+        appendLine("- Running for: ${seconds(readings.collectionUptimeMillis.toLong().coerceAtLeast(0) + age)}")
     }
 
     private fun normalizeNote(value: String): String? {
