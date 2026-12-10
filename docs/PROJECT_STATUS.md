@@ -188,6 +188,13 @@ protected provider in the opt-in Debug bench path. See
 the [OT-0314 progress entry](PROGRESS_LOG.md#ot-0314-queue-meshtrail-text-while-the-board-is-away).
 Phone and board acceptance remain open.
 
+The app now stops adding traffic to a person or group whose messages aren't
+acknowledged (D-276): after 2 unanswered messages in a row (in a group, none
+acknowledged by any member) the chat pauses sending, says why and offers Try again;
+any acknowledgement (also a late one) or any message heard lifts it, and quick
+statuses, Need assistance included, are never paused. Host-tested in a topic, bench pending
+([progress entry](PROGRESS_LOG.md#ot-0414-pause-sending-after-two-unanswered-messages-d-276)). Part of #118.
+
 ## Heltec V4 factory reset fixes
 
 On 2026-11-11 the button factory reset on the Heltec V4 bench target was fixed
