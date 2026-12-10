@@ -487,9 +487,12 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     display = production_by_path[display_path]
     assert display.count("getSharedPreferences(") == 1
     assert 'getSharedPreferences("v1-app-settings", Context.MODE_PRIVATE)' in display
-    assert re.findall(r'getBoolean\("([^"\n]+)"', display) == ["show-build-label"]
-    assert re.findall(r'putBoolean\("([^"\n]+)"', display) == ["show-build-label"]
-    for forbidden in ("getString(", "putString(", "getStringSet(", "putStringSet(",
+    # D-274: the look (dark or light) and whether it was chosen are the only other keys.
+    assert re.findall(r'getBoolean\("([^"\n]+)"', display) == ["show-build-label", "look-chosen"]
+    assert re.findall(r'putBoolean\("([^"\n]+)"', display) == ["show-build-label", "look-chosen"]
+    assert re.findall(r'getString\("([^"\n]+)"', display) == ["look"]
+    assert re.findall(r'putString\("([^"\n]+)"', display) == ["look"]
+    for forbidden in ("getStringSet(", "putStringSet(",
                       "getLong(", "putLong(", "getInt(", "putInt(", "getFloat(", "putFloat("):
         assert forbidden not in display
 
