@@ -1729,6 +1729,7 @@ class BleCompanionRuntime(
                 queued = queued.map { it.second },
                 queueUnavailable = outbox.unavailable,
                 history = history.map { it.second },
+                pause = outbox.pause.takeUnless { benchQuickStatus } ?: V1SendPauseState(),
             )
         }
         return V1TextState(liveRecipient, received, textConversation.phase,
@@ -3125,6 +3126,9 @@ class BleCompanionRuntime(
             5 -> BlePacketDeliveryPhase.FAILED
             else -> BlePacketDeliveryPhase.OUTCOME_UNKNOWN
         })
+        // D-276: only quick statuses use this lane; the other device's acknowledgement lifts a send pause.
+        if(event.kind==1 && event.state==3 && packetOrigin!=null &&
+            packetDelivery.currentRequest?.phase==BlePacketDeliveryPhase.PROTECTED_PEER_ACK) textOutbox?.statusAcknowledged()
         if(event.kind==2) {
             packetDelivery=packetDelivery.copy(receivedStatus=BlePacketReceivedObservation(event.detail))
             // Task 3: keep it in the conversation history (with its time), like a received text.

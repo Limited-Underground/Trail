@@ -158,6 +158,7 @@ internal fun V1GroupConversationScreen(
         if (followNewest && max < Int.MAX_VALUE && historyScroll.value != max) historyScroll.scrollTo(max)
     }
     val canSend = chat.available != false && entry.group != null && !entry.group.distrusted
+    val pause = chat.pause(entry.groupId)
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -174,6 +175,7 @@ internal fun V1GroupConversationScreen(
             chat.notice?.takeIf { chat.noticeGroup == entry.groupId }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
+            V1SendPauseNotice(pause, enabled = canSend && !chat.sending) { onSend(it) }
             when {
                 chat.available == false -> Text("This device's software can't send group messages.",
                     style = MaterialTheme.typography.bodySmall)
@@ -188,7 +190,7 @@ internal fun V1GroupConversationScreen(
             .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             choices.forEach { value ->
                 SuggestionChip(onClick = { onSend(value) },
-                    enabled = canSend && !chat.sending && V1GroupChatRules.refusal(value) == null,
+                    enabled = canSend && !chat.sending && V1GroupChatRules.refusal(value) == null && pause.allows(value),
                     label = { Text(value) }, modifier = Modifier.semantics { contentDescription = "Send: $value" })
             }
             AssistChip(onClick = onCustomize, enabled = templatesReadable, label = { Text("Customize") })
@@ -201,7 +203,7 @@ internal fun V1GroupConversationScreen(
                 supportingText = refusal?.let { { Text(it) } })
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Button(onClick = { if (onSend(draft)) onDraftChange("") },
-                    enabled = canSend && !chat.sending && V1GroupChatRules.refusal(draft) == null,
+                    enabled = canSend && !chat.sending && V1GroupChatRules.refusal(draft) == null && pause.allows(draft),
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Send") }
                 Text(V1GroupChatRules.counter(draft), style = MaterialTheme.typography.bodySmall,
                     color = if (refusal != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
