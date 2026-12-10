@@ -108,6 +108,8 @@ struct Board {
     PairingSessionAdapter::Prompt last_prompt{PairingSessionAdapter::Prompt::none};
     // With a real approver: what this board's phone does on each tick, if anything.
     std::function<void(std::uint64_t)> phone_tap;
+    // A board-side filter on received frames (D-271 people-nearby starts): false drops it.
+    std::function<bool(const std::uint8_t*, std::size_t)> frame_filter;
 
     void refill(unsigned seed) {
         std::array<std::uint8_t, 512> bytes{};
@@ -293,7 +295,9 @@ Result drive(Board& a, Board& b, int drop_a = -1, int drop_b = -1,
             }
         }
         if (fault == TailFault::none) {
-            if (!dropped) (from_a ? cb : ca).on_receive(frame.data(), size);
+            auto& target = from_a ? b : a;
+            if (!dropped && (!target.frame_filter || target.frame_filter(frame.data(), size)))
+                (from_a ? cb : ca).on_receive(frame.data(), size);
             return;
         }
         // Queue acceptance and delivery are distinct. The board may try its
@@ -1066,6 +1070,7 @@ unsigned test_failed_recovery_does_not_publish_saved_result() {
 
 #ifndef OPENTRAIL_PAIRING_ADAPTER_FIXTURE_ONLY
 #include "opentrail/phone_review_approver.hpp"
+#include "opentrail/discovery_pairing_filter.hpp"
 
 namespace pairing_adapter_test {
 // Bench D-271 checkpoint 1 (2026-12-10): the initiator failed at its first
@@ -1146,6 +1151,88 @@ unsigned test_real_approvers_through_the_review(bool paced = false) {
         } else {
             CHECK(result.ready_a && result.ready_b);
             CHECK(result.approvals_a == 1 && result.approvals_b == 1);  // one phone tap each: PEER ID
+        }
+        ++groups;
+    }
+    return groups;
+}
+}  // namespace pairing_adapter_test
+
+namespace pairing_adapter_test {
+// D-271 checkpoint 2 (DESIGN.md 3.3, Portfolio I-280): a direct pairing
+// started from people nearby keeps to the picked key. With the start naming
+// the real peer the boards pair; with a start naming any other key the real
+// peer's candidates are dropped at the first frame and nothing is reached,
+// shown or committed (so a forged answer's attempt never settles a request).
+unsigned test_people_nearby_starts_keep_to_the_picked_key() {
+    namespace d = opentrail::companion::discovery;
+    namespace pairing = opentrail::protocol::pairing;
+    unsigned groups = 0;
+    // A plain run tells the boards' keys (the same seeds give the same keys).
+    d::IdentityKey key_a{}, key_b{};
+    {
+        Board a(InvitationRole::initiator, 1, 100, true), b(InvitationRole::responder, 81, 50100, true);
+        Limits limits{};
+        limits.direct_completion = true;
+        bool voted = false;
+        (void)drive(a, b, -1, -1, 123456, TailFault::none, limits, false, [&](auto) {
+            if (voted) return;
+            const auto ra = a.session->direct_reviewed();
+            const auto rb = b.session->direct_reviewed();
+            if (!ra || !rb) return;
+            key_b = ra->peer;
+            key_a = rb->peer;
+            CHECK(a.session->commit_direct_vote(*ra) && b.session->commit_direct_vote(*rb));
+            voted = true;
+        });
+        CHECK(voted && key_a != d::IdentityKey{} && key_b != d::IdentityKey{});
+    }
+    const auto start_for = [](const d::IdentityKey& key, std::uint8_t salt_byte) {
+        d::PairingStart s{};
+        s.probe = {1, 2, 3, 4};
+        s.peer_salt.fill(salt_byte);
+        s.peer_token = d::reply_token(key, s.probe, s.peer_salt);
+        return s;
+    };
+    for (const bool right : {true, false}) {
+        Board a(InvitationRole::initiator, 1, 100, true), b(InvitationRole::responder, 81, 50100, true);
+        Limits limits{};
+        limits.direct_completion = true;
+        auto other = key_b;
+        other[5] ^= 0x40;
+        const std::optional<d::PairingStart> a_start = start_for(right ? key_b : other, 0x31);
+        const std::optional<d::PairingStart> b_start = start_for(key_a, 0x32);
+        unsigned dropped = 0;
+        const auto filter = [&dropped](const std::optional<d::PairingStart>& start) {
+            return [&dropped, start](const std::uint8_t* bytes, std::size_t size) {
+                pairing::Frame frame{};
+                if (pairing::decode(bytes, size, 123456, frame, pairing::kDirectCompletionVersion) !=
+                    pairing::DecodeResult::ok) return true;
+                const bool allowed = d::pairing_frame_allowed(start, frame);
+                if (!allowed) ++dropped;
+                return allowed;
+            };
+        };
+        a.frame_filter = filter(a_start);
+        b.frame_filter = filter(b_start);
+        bool voted = false;
+        const auto result = drive(a, b, -1, -1, 123456, TailFault::none, limits, false, [&](auto) {
+            if (voted) return;
+            const auto ra = a.session->direct_reviewed();
+            const auto rb = b.session->direct_reviewed();
+            if (!ra || !rb) return;
+            // The end check: each side only shows and commits the picked key.
+            CHECK(d::pairing_key_allowed(a_start, ra->peer) && d::pairing_key_allowed(b_start, rb->peer));
+            CHECK(a.session->commit_direct_vote(*ra) && b.session->commit_direct_vote(*rb));
+            voted = true;
+        });
+        if (right) {
+            CHECK(voted && dropped == 0);
+            CHECK(result.a == Outcome::paired && result.b == Outcome::paired);
+        } else {
+            CHECK(!voted && dropped > 0);
+            CHECK(result.a != Outcome::paired);
+            CHECK(!a.session->direct_reviewed());
         }
         ++groups;
     }
@@ -1328,6 +1415,7 @@ int main(int argc, char** argv) {
         ++groups;
     }
     groups += test_direct_pairing_consent();
+    groups += test_people_nearby_starts_keep_to_the_picked_key();
     groups += test_real_approvers_through_the_review();
     groups += test_real_approvers_through_the_review(true);
     groups += test_recoverable_tail();

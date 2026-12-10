@@ -250,6 +250,11 @@ def admitted_target_sources(cmake: str) -> list[str]:
                                  "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_direct_owner.cpp",
                                  # D-271 approval slots (the phone approves; no button).
                                  "${OPENTRAIL_COMPONENT_ROOT}/companion/src/phone_approval_authority.cpp",
+                                 # D-271 checkpoint 2: people nearby (discovery, requests, the board's owner).
+                                 "${OPENTRAIL_COMPONENT_ROOT}/companion/src/discovery_tokens.cpp",
+                                 "${OPENTRAIL_COMPONENT_ROOT}/companion/src/discovery_owner.cpp",
+                                 "${OPENTRAIL_COMPONENT_ROOT}/companion/src/discovery_requests.cpp",
+                                 "${OPENTRAIL_COMPONENT_ROOT}/companion/src/discovery_board.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/companion/src/direct_conversation_radio.cpp",
                                  "board_direct_runtime.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/delivery_controller.cpp",
@@ -261,7 +266,7 @@ def admitted_target_sources(cmake: str) -> list[str]:
                                  "${OPENTRAIL_COMPONENT_ROOT}/security/src/aead_nonce.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/persistent_storage_kv.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/outbound_counter_lease_store.cpp"} and
-            len(lora_tokens) == 33 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
+            len(lora_tokens) == 37 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
             "LoRa link test sources must remain exact and opt-in")
     ordinary = ordinary[:lora_start] + ordinary[lora_end:]
     # F12 B12: the power-cut hold adds exactly two sources, only to a Link Test image.

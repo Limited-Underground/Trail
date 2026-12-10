@@ -41,6 +41,11 @@ companion::PhoneApprovalAuthority& phone_approvals();
 // The chats' radio side, for the app task's radio loop. Valid after attach.
 companion::DirectConversationRadio& direct_radio();
 
+// D-271 checkpoint 2 (people nearby): a received radio frame (true if it was
+// a discovery frame, consumed), and the next discovery frame to send now.
+bool direct_discovery_on_frame(const std::uint8_t* data, std::size_t size, std::uint64_t now_ms);
+bool direct_discovery_next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size);
+
 // The live chat's rekey while it holds the board identity, or null. The group
 // signers go through it, as they go through the retained-pair messaging owner.
 security_evaluation::F5RekeySession* direct_identity_holder();
