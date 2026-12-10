@@ -23,4 +23,12 @@
     <string name="background_connection_on">Вкл.: сообщения и оповещения приходят, когда телефон заблокирован или вы пользуетесь другими приложениями.</string>
     <string name="background_connection_off">Выкл.: MeshTrail подключён, только пока он открыт. Включите, чтобы получать сообщения и оповещения в фоне.</string>
     <string name="background_connection_failed">Не удалось включить фоновое подключение. Попробуйте ещё раз.</string>
+    <string name="look_title">Оформление</string>
+    <string name="look_choose_title">Выберите оформление MeshTrail</string>
+    <string name="look_dark">Тёмное</string>
+    <string name="look_dark_body">Бережёт глаза, удобно ночью.</string>
+    <string name="look_light">Светлое</string>
+    <string name="look_light_body">Легче читать на ярком солнце.</string>
+    <string name="look_continue">Продолжить</string>
+    <string name="look_change_later">Это можно изменить позже в настройках.</string>
 </resources>

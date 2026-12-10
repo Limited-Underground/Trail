@@ -1,5 +1,6 @@
 package io.github.nbjelanovic.otclient
 
+import io.github.nbjelanovic.otprotocol.CompanionApprovalKind
 import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.CompanionDirectCommand
 import io.github.nbjelanovic.otprotocol.CompanionDirectConfigurationCodec
@@ -145,9 +146,26 @@ data class V1DirectChatState(
      * screen asked for it with [V1DirectAction.WatchApprovals]. Null: none open.
      */
     val approval: CompanionDirectResult.ApprovalSlot? = null,
+    /** I-267: the "Pair two devices" attempt the person cancelled on this phone, if any. */
+    val boardPairCancel: V1BoardPairCancel? = null,
 ) {
     fun chat(key: String): V1DirectChatEntry? = chats.firstOrNull { it.key.key == key }
     override fun toString() = "V1DirectChatState(available=$available, chats=${chats.size}, blocked=${blocked.size}, busy=$busy)"
+}
+
+/**
+ * I-267: a "Pair two devices" attempt cancelled on this phone, named by the pairing request that started it
+ * ([exchangeId], [sessionNonce]) and its window ([deadlineMillis], on the runtime's monotonic clock).
+ * [rejected]: the device took this phone's Reject of its approval request, so the attempt ended there.
+ */
+data class V1BoardPairCancel(
+    val exchangeId: Long,
+    val sessionNonce: Long,
+    val deadlineMillis: Long,
+    val rejected: Boolean = false,
+) {
+    fun names(state: BoardPairingState.Ready) = exchangeId == state.exchangeId && sessionNonce == state.sessionNonce &&
+        deadlineMillis == state.deadlineMillis
 }
 
 sealed interface V1DirectAction {
@@ -182,10 +200,17 @@ sealed interface V1DirectAction {
     data class Approve(val slot: CompanionDirectResult.ApprovalSlot) : V1DirectAction
     /** D-271: close the slot without approving it (Cancel). */
     data class Reject(val slot: CompanionDirectResult.ApprovalSlot) : V1DirectAction
+    /**
+     * I-267: Cancel on the "Pair two devices" screen. The device has no command to end the attempt early;
+     * this phone never approves it and answers its approval request with Reject until the window ends.
+     */
+    data class CancelBoardPair(val attempt: V1BoardPairCancel) : V1DirectAction
 }
 
 /** Process memory, like the group chat: chats survive reconnects and a new service owner, not an app restart. */
 class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long = System::currentTimeMillis) {
+    /** I-267: the clock of the pairing window (the runtime's monotonic clock); tests set their own. */
+    internal var elapsedMillis: () -> Long = { System.nanoTime() / 1_000_000L }
     internal val model = V1DirectConversations(nowMillis)
     internal val peerLocations = HashMap<CompanionDirectBinding, V1DirectPeerLocation>()
     /** Chosen during the current invitation (requirement 7); moves to [shareWhenReady] when it connects. */
@@ -198,6 +223,25 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     /** D-271: a screen wants the board's approval slots read; the open slot, if any. */
     internal var approvalWatch = false
     internal var approval: CompanionDirectResult.ApprovalSlot? = null
+    /** I-267: kept in process memory, so leaving the screen or a new Activity never forgets it. */
+    internal var boardPairCancel: V1BoardPairCancel? = null
+
+    /** Until its window ends, or until the device took the Reject, every board-pairing request is answered Reject. */
+    internal fun boardPairCancelActive(): Boolean {
+        val cancel = boardPairCancel ?: return false
+        return !cancel.rejected && elapsedMillis() < cancel.deadlineMillis
+    }
+
+    internal fun cancelBoardPair(attempt: V1BoardPairCancel) {
+        if (boardPairCancel?.let { it.exchangeId == attempt.exchangeId && it.sessionNonce == attempt.sessionNonce } == true) return
+        boardPairCancel = attempt.copy(rejected = false)
+    }
+
+    /** A new pairing request: an earlier cancel never answers its approval. */
+    internal fun boardPairStarted() { boardPairCancel = null }
+
+    private fun cancelledSlot(slot: CompanionDirectResult.ApprovalSlot?) =
+        slot != null && slot.kind == CompanionApprovalKind.BOARD_PAIR && boardPairCancelActive()
 
     fun state(busy: Boolean = false) = V1DirectChatState(
         available = available,
@@ -213,7 +257,9 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
         blocked = blocked.withIndex().mapNotNull { (slot, peer) -> peer?.let { V1DirectBlockedPeer(slot, it) } },
         busy = busy,
         notice = notice,
-        approval = approval.takeIf { approvalWatch },
+        // I-267: a cancelled attempt's request never makes an Approve card.
+        approval = approval.takeIf { approvalWatch && !cancelledSlot(it) },
+        boardPairCancel = boardPairCancel,
     )
 
     companion object {
@@ -266,7 +312,7 @@ internal class BleDirectSession(
     /** How soon to ask the board again, or null when there is nothing to ask about. */
     fun pollDelayMillis(): Long? {
         if (closed) return null
-        if (store.approvalWatch) return DIRECT_POLL_FAST_MILLIS
+        if (store.approvalWatch || store.boardPairCancelActive()) return DIRECT_POLL_FAST_MILLIS
         if (store.available == false) return null
         val invite = store.model.invite
         if (invite is V1DirectInvite.Waiting || invite is V1DirectInvite.Finishing) return DIRECT_POLL_FAST_MILLIS
@@ -290,6 +336,12 @@ internal class BleDirectSession(
      */
     fun submit(action: V1DirectAction, laneFree: Boolean = true): Boolean {
         if (closed || !isCurrent()) return false
+        if (action is V1DirectAction.CancelBoardPair) {
+            // Never refused for a busy lane: the poll answers the device's request with Reject.
+            store.cancelBoardPair(action.attempt)
+            changed()
+            return true
+        }
         if (userNext != null || (pending?.user == true)) {
             store.notice = "Your device is still answering. Try again in a moment."
             changed()
@@ -328,6 +380,7 @@ internal class BleDirectSession(
             // The answer names the slot on the card the person tapped, never a later read (DESIGN.md 3.1).
             is V1DirectAction.Approve -> action.slot.takeIf { shown -> store.approval?.sameSlot(shown) == true }?.approve()
             is V1DirectAction.Reject -> action.slot.takeIf { shown -> store.approval?.sameSlot(shown) == true }?.reject()
+            is V1DirectAction.CancelBoardPair -> null
         }
         if (command == null) { changed(); return false }
         if (busy || !laneFree) {
@@ -340,11 +393,16 @@ internal class BleDirectSession(
 
     /** One automatic question: queued reads first, then the invitation, then the chats' texts and delivery. */
     fun poll(): Boolean {
-        if (closed || busy || !isCurrent() || (store.available == false && !store.approvalWatch)) return false
+        val cancelWatch = store.boardPairCancelActive()
+        if (closed || busy || !isCurrent() || (store.available == false && !store.approvalWatch && !cancelWatch)) return false
         userNext?.let { userNext = null; return request(it, user = true) }
         queue.removeFirstOrNull()?.let { return request(it, user = false) }
+        // I-267: a cancelled attempt's open request is answered Reject, again after each read that still shows it.
+        if (cancelWatch) store.approval?.takeIf { it.kind == CompanionApprovalKind.BOARD_PAIR }
+            ?.let { return request(it.reject(), user = false) }
         // D-271: while a screen waits for an approval, ask for the board's open slot every other poll.
-        if (store.approvalWatch && approvalTick++ % 2 == 0) return request(CompanionDirectCommand.ReadApproval, user = false)
+        if ((store.approvalWatch || cancelWatch) && approvalTick++ % 2 == 0)
+            return request(CompanionDirectCommand.ReadApproval, user = false)
         if (store.available == false) return false
         val model = store.model
         model.pollReview()?.let { return request(it, user = false) }
@@ -409,6 +467,9 @@ internal class BleDirectSession(
             result is CompanionDirectResult.Plain &&
                 (command is CompanionDirectCommand.Approve || command is CompanionDirectCommand.Reject) -> {
                 store.approval = null
+                // I-267: the device took the Reject of a cancelled attempt: its review, and the attempt, ended.
+                if (command is CompanionDirectCommand.Reject && result.status == CompanionDirectStatus.OK &&
+                    store.boardPairCancelActive()) store.boardPairCancel = store.boardPairCancel?.copy(rejected = true)
                 if (command is CompanionDirectCommand.Approve && result.status != CompanionDirectStatus.OK) {
                     store.notice = when (result.status) {
                         CompanionDirectStatus.EXPIRED -> "The request ran out of time. Start again on both phones."
