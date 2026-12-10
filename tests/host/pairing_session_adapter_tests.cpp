@@ -38,9 +38,13 @@ struct Device final : EnrollmentSessionDevicePort {
     }
     FingerprintReviewSample sample() override { value.now_ms = authority.value.now_ms; return value; }
     // D-271: a new page starts unapproved; value.approved is the approver's
-    // answer for the page with display_revision.
+    // answer for the page with display_revision. approve_on_show models an
+    // approver that approves a page as soon as it is visible (the board's
+    // AutomaticReviewApprover, and MY ID under PhoneReviewApprover).
+    bool approve_on_show{};
     bool show(const FingerprintReviewFrame& f) override {
-        frame = f; value.display_revision = f.revision; value.approved = false; return true;
+        frame = f; value.display_revision = f.revision; value.approved = approve_on_show && f.revision != 0;
+        return true;
     }
 };
 struct CompletionStorage final : persistence::PersistentStorage {
@@ -172,6 +176,7 @@ struct Board {
     // Approve the page whenever the board asks the person to look and approve.
     // A page drawn again for the same prompt is approved again, counted once.
     void person(std::uint64_t now) {
+        if (device.approve_on_show) return;  // the approver answers, not a person
         const auto p = adapter->prompt();
         if (p != last_prompt) { last_prompt = p; approving = false; device.value.approved = false; return; }
         if (p == PairingSessionAdapter::Prompt::none) return;
@@ -355,6 +360,45 @@ Result run(int drop_a = -1, int drop_b = -1, std::uint32_t code_b = 123456,
     return drive(a, b, drop_a, drop_b, code_b, fault);
 }
 bool active_membership(Board& board);
+
+// Bench D-271 checkpoint 1 (2026-12-10): a code-started chat failed at the
+// first review step (FailReason::local_failed) because its approver approves
+// a page as soon as it is visible, and the review refused a page already
+// approved at its first observation. Both roles must pair with such an
+// approver, in the direct route and in board pairing.
+unsigned test_pages_approved_when_shown() {
+    using Evidence = EnrollmentCandidateSession::DirectPairingEvidence;
+    unsigned groups = 0;
+    for (const bool direct : {true, false}) {
+        Board a(InvitationRole::initiator, 1, 100, direct), b(InvitationRole::responder, 81, 50100, direct);
+        a.device.approve_on_show = b.device.approve_on_show = true;
+        Limits limits{};
+        limits.direct_completion = direct;
+        std::optional<Evidence> proof_a, proof_b;
+        const auto result = drive(a, b, -1, -1, 123456, TailFault::none, limits, false, [&](auto) {
+            if (!direct || proof_a) return;
+            const auto reviewed_a = a.session->direct_reviewed();
+            const auto reviewed_b = b.session->direct_reviewed();
+            if (!reviewed_a || !reviewed_b) return;
+            CHECK(a.session->commit_direct_vote(*reviewed_a));
+            CHECK(b.session->commit_direct_vote(*reviewed_b));
+            proof_a = reviewed_a;
+            proof_b = reviewed_b;
+        });
+        CHECK(result.a == Outcome::paired && result.b == Outcome::paired);
+        CHECK(result.reason_a == opentrail::protocol::pairing::FailReason::none &&
+              result.reason_b == opentrail::protocol::pairing::FailReason::none);
+        if (direct) {
+            CHECK(proof_a && proof_b);
+            CHECK(a.session->direct_peer_committed(*proof_a));
+            CHECK(b.session->direct_peer_committed(*proof_b));
+        } else {
+            CHECK(result.ready_a && result.ready_b);
+        }
+        ++groups;
+    }
+    return groups;
+}
 
 unsigned test_direct_pairing_consent() {
     using Evidence = EnrollmentCandidateSession::DirectPairingEvidence;
@@ -1007,6 +1051,11 @@ int main(int argc, char** argv) {
             std::cout << "PASS " << count << " direct pairing session adapter groups\n";
             return 0;
         }
+        if (name == "approved-when-shown") {
+            const auto count = pairing_adapter_test::test_pages_approved_when_shown();
+            std::cout << "PASS " << count << " pairing session adapter groups\n";
+            return 0;
+        }
         if (name == "launch-gate") {
             const auto count = pairing_adapter_test::test_real_session_queued_launch_gates();
             std::cout << "PASS " << count << " pairing session adapter groups\n";
@@ -1130,6 +1179,7 @@ int main(int argc, char** argv) {
         ++groups;
     }
     groups += test_direct_pairing_consent();
+    groups += test_pages_approved_when_shown();
     groups += test_recoverable_tail();
     groups += test_recovery_freshness();
     groups += test_abort_recovery_and_new_attempt();
