@@ -6,6 +6,7 @@
 // limits, stale and unknown commands, foreign and malformed frames, the clock
 // stepping back.
 #include "opentrail/discovery_board.hpp"
+#include "opentrail/discovery_phone_watch.hpp"
 
 #include <cstdlib>
 #include <iostream>
@@ -513,6 +514,42 @@ void a_full_outbox_keeps_the_newest_frames() {
     ++groups;
 }
 
+// Part 2 wiring: the board's phone watch calls phone_gone() when the phone
+// disconnects and when another owner or connection takes its place, through
+// the same BoardDiscovery the board composes; the same session keeps its state.
+void the_phone_watch_forgets_on_disconnect_and_on_a_new_session() {
+    scenario = "phone watch";
+    using Change = DiscoveryPhoneWatch::Change;
+    DeviceNameAuthority phone{DeviceNamePhase::connected, {1, 2, 3, 4, 5, 6, 7}, 1000};
+    for (int variant = 0; variant < 3; ++variant) {
+        Board ana(30 + variant, "Ana"), bob(40 + variant, "Bob");
+        DiscoveryPhoneWatch watch;
+        std::uint64_t t = 200000;
+        CHECK(watch.observe(phone, ana.discovery) == Change::none);
+        const auto request = asked(ana, bob, t);
+        (void)request;
+        CHECK(ana.simple(Op::heard, t, 0, 0).status == Status::ok);
+        CHECK(ana.simple(Op::outgoing, t).status == Status::ok);
+        // The same session: nothing is forgotten.
+        auto same = phone;
+        same.now_ms += 500;
+        CHECK(watch.observe(same, ana.discovery) == Change::none);
+        CHECK(ana.simple(Op::heard, t, 0, 0).status == Status::ok);
+        auto next = phone;
+        if (variant == 0) next.phase = DeviceNamePhase::disconnected;      // the phone goes away
+        if (variant == 1) ++next.context.session_nonce;                     // a new connection
+        if (variant == 2) ++next.context.owner_generation;                  // another owner
+        const auto change = watch.observe(next, ana.discovery);
+        CHECK(change == (variant == 0 ? Change::gone : Change::replaced));
+        CHECK(ana.simple(Op::heard, t, 0, 0).status == Status::busy);
+        CHECK(ana.simple(Op::outgoing, t).status == Status::busy);
+        CHECK(ana.discovery.queued_frames() == 0);
+        // Seeing the same state again changes nothing more.
+        CHECK(watch.observe(next, ana.discovery) == Change::none);
+    }
+    ++groups;
+}
+
 void three_people_listed() {
     scenario = "three people";
     Board ana(10, "Ana"), bob(11, "Bob"), cy(12, "Cy"), dee(13, "Dee");
@@ -541,6 +578,7 @@ int main() {
     claims_take_exactly_the_named_live_start();
     deadlines_hold_when_the_clock_steps_back();
     a_full_outbox_keeps_the_newest_frames();
+    the_phone_watch_forgets_on_disconnect_and_on_a_new_session();
     three_people_listed();
     std::cout << "PASS " << groups << " board discovery groups\n";
     return 0;

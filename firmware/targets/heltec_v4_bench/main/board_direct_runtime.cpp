@@ -15,6 +15,7 @@
 #include "opentrail/companion_direct_owner.hpp"
 #include "opentrail/companion_location_owner.hpp"
 #include "opentrail/discovery_board.hpp"
+#include "opentrail/discovery_phone_watch.hpp"
 #include "companion_public_profile_storage.hpp"
 #include "opentrail/direct_conversation_owner.hpp"
 
@@ -132,20 +133,10 @@ public:
     companion::discovery::BoardDiscovery* if_ready() { return discovery_ ? &*discovery_ : nullptr; }
     void watch_phone() {
         if (authority_ == nullptr || !discovery_) return;
-        const auto now = authority_->current();
-        const bool linked = now.phase == DeviceNamePhase::connected || now.phase == DeviceNamePhase::ready;
-        if (linked) {
-            if (had_phone_ && !(now.context == phone_)) {
-                discovery_->phone_gone();
-                ESP_LOGI(kTag, "people nearby: another phone connection; earlier state forgotten");
-            }
-            phone_ = now.context;
-            had_phone_ = true;
-        } else if (had_phone_) {
-            discovery_->phone_gone();
-            had_phone_ = false;
-            ESP_LOGI(kTag, "people nearby: phone gone; its state forgotten");
-        }
+        using Change = companion::discovery::DiscoveryPhoneWatch::Change;
+        const auto change = watch_.observe(authority_->current(), *discovery_);
+        if (change == Change::gone) ESP_LOGI(kTag, "people nearby: phone gone; its state forgotten");
+        if (change == Change::replaced) ESP_LOGI(kTag, "people nearby: another phone session; earlier state forgotten");
     }
     companion::DirectConfigurationResult discovery(const companion::DirectConfigurationCommand& command,
                                                    std::uint64_t now) override {
@@ -156,9 +147,9 @@ public:
 private:
     std::optional<companion::discovery::BoardDiscovery> discovery_;
     companion::DeviceNameAuthoritySource* authority_{nullptr};
-    companion::DeviceNameContext phone_{};
+    companion::discovery::DiscoveryPhoneWatch watch_;
     std::uint64_t next_key_try_ms_{0}, next_profile_ms_{0}, next_phone_check_ms_{0};
-    bool discoverable_logged_{false}, had_phone_{false};
+    bool discoverable_logged_{false};
 };
 
 DiscoveryHolder& discovery_holder() {
