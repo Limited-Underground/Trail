@@ -106,9 +106,11 @@ void ask_accept_and_both_pairings_start() {
     const auto answer = bob.requests.accept(waiting->id, t + 5000);
     CHECK(answer && bob.requests.waiting_count(t + 5000) == 0);
     CHECK(bob.requests.on_request(air(*request).request, t + 5100) == RequestResult::answer_again);
+    CHECK(bob.requests.stored_answer(*request, t + 5100)->answer_nonce == answer->answer_nonce);
     CHECK(ana.requests.on_answer(air(*answer).answer, t + 5200));
-    CHECK(!ana.requests.on_answer(air(*answer).answer, t + 5300));  // once
-    CHECK(ana.requests.outgoing_status(t + 5300) == OutgoingStatus::answered);
+    CHECK(!ana.requests.on_answer(air(*answer).answer, t + 5300));  // a copy gives no second start
+    // Open until the pairing from this answer reaches Bob's key.
+    CHECK(ana.requests.outgoing_status(t + 5300) == OutgoingStatus::waiting);
     // Both start once, with the same code and opposite roles.
     const auto sa = ana.requests.take_start(t + 5300);
     const auto sb = bob.requests.take_start(t + 5300);
@@ -122,6 +124,12 @@ void ask_accept_and_both_pairings_start() {
     auto stranger = bob.key; stranger[0] ^= 1;
     CHECK(!candidate_matches(*sa, stranger));
     CHECK(sa->peer_name == picked.name && sb->peer_name.size == 3);
+    CHECK(ana.requests.confirm_paired(*sa, t + 60000));
+    CHECK(ana.requests.outgoing_status(t + 60000) == OutgoingStatus::answered);
+    // After the 2-minute window, a replayed request still gets the stored
+    // answer (its token is recent for 5 minutes), never a new prompt.
+    CHECK(bob.requests.on_request(air(*request).request, t + 200000) == RequestResult::answer_again);
+    CHECK(bob.requests.waiting_count(t + 200000) == 0);
     ++groups;
 }
 
@@ -165,6 +173,127 @@ void forged_answers_are_ignored() {
     // The exact one does (a stranger who heard the request could also send
     // it; that only starts a pairing the candidate filter then holds to Bob's key).
     CHECK(ana.requests.on_answer(a, t + 20));
+    ++groups;
+}
+
+// Answer fields are public on the air. A third party's answer reaching Ana
+// first must not end the real exchange: each distinct answer gives its own
+// start, the request stays open, and only the pairing that reaches Bob's key
+// settles it.
+void a_forged_answer_does_not_end_the_real_exchange() {
+    scenario = "forged answer first";
+    Board ana(18, "Ana"), bob(19, "Bob");
+    std::uint64_t t = 35000;
+    const auto request = ana.requests.ask(find(ana, bob, t), t);
+    CHECK(request && bob.requests.on_request(air(*request).request, t + 10) == RequestResult::held);
+    w::Answer forged{};
+    forged.request_token = request->own;
+    forged.answer_token = request->target;
+    forged.request_nonce = request->nonce;
+    forged.answer_nonce.fill(0x5e);
+    CHECK(ana.requests.on_answer(air(forged).answer, t + 20));
+    CHECK(ana.requests.outgoing_status(t + 20) == OutgoingStatus::waiting);
+    const auto real = bob.requests.accept(bob.requests.waiting(0, t + 30)->id, t + 30);
+    CHECK(real && ana.requests.on_answer(air(*real).answer, t + 40));
+    const auto first = ana.requests.take_start(t + 50);
+    const auto second = ana.requests.take_start(t + 50);
+    const auto bobs = bob.requests.take_start(t + 50);
+    CHECK(first && second && bobs && !ana.requests.take_start(t + 50));
+    CHECK(first->answer_nonce == forged.answer_nonce && second->code == bobs->code && first->code != bobs->code);
+    // Both name Bob's token: the forged attempt can only fail (a different
+    // code, and no other key passes the filter). Only the real one settles it.
+    CHECK(!ana.requests.confirm_paired(PairingStart{}, t + 60));
+    CHECK(ana.requests.outgoing_status(t + 60) == OutgoingStatus::waiting);
+    CHECK(ana.requests.confirm_paired(*second, t + 70));
+    CHECK(ana.requests.outgoing_status(t + 70) == OutgoingStatus::answered);
+    CHECK(!ana.requests.on_answer(air(forged).answer, t + 80));
+    ++groups;
+}
+
+// A start not yet taken never outlives a new Ask or a cancel, and a second
+// Accept waits until the first accepted pairing has started.
+void stale_starts_are_dropped() {
+    scenario = "stale starts";
+    Board ana(20, "Ana"), bob(21, "Bob"), cy(22, "Cy");
+    std::uint64_t t = 37000;
+    const auto picked = find(ana, bob, t);
+    const auto first = ana.requests.ask(picked, t);
+    CHECK(bob.requests.on_request(*first, t + 10) == RequestResult::held);
+    const auto answer = bob.requests.accept(bob.requests.waiting(0, t + 10)->id, t + 20);
+    CHECK(answer && ana.requests.on_answer(*answer, t + 30));
+    CHECK(ana.requests.ask(picked, t + 40));            // a new Ask: the old start goes
+    CHECK(!ana.requests.take_start(t + 50));
+    CHECK(!ana.requests.on_answer(*answer, t + 60));     // and the old answer no longer fits
+    const auto again = ana.requests.ask(picked, t + 70);
+    w::Answer a{};
+    a.request_token = again->own; a.answer_token = again->target; a.request_nonce = again->nonce;
+    CHECK(ana.requests.on_answer(a, t + 80));
+    ana.requests.cancel_outgoing();                      // a cancel drops it too
+    CHECK(!ana.requests.take_start(t + 90) && ana.requests.outgoing_status(t + 90) == OutgoingStatus::none);
+    // Bob: a second Accept is refused while the first start is not taken.
+    const auto from_cy = cy.requests.ask(find(cy, bob, t + 15000), t + 15000);
+    CHECK(from_cy && bob.requests.on_request(*from_cy, t + 15010) == RequestResult::held);
+    const auto cy_id = bob.requests.waiting(0, t + 15010)->id;
+    CHECK(!bob.requests.accept(cy_id, t + 15020));
+    CHECK(bob.requests.take_start(t + 15030));
+    CHECK(bob.requests.accept(cy_id, t + 15040));
+    ++groups;
+}
+
+// Not now and Mute keep copies of the same request quiet until its own
+// deadline: no new prompt and no new-request credit spent.
+void dismissed_requests_stay_dismissed() {
+    scenario = "dismissed copies";
+    Board ana(23, "Ana"), bob(24, "Bob");
+    std::uint64_t t = 39000;
+    const auto request = ana.requests.ask(find(ana, bob, t), t);
+    CHECK(bob.requests.on_request(*request, t + 10) == RequestResult::held);
+    CHECK(bob.requests.not_now(bob.requests.waiting(0, t + 10)->id, t + 20));
+    for (int i = 0; i < 10; ++i) CHECK(bob.requests.on_request(*request, t + 30 + i * 1000) == RequestResult::repeat);
+    CHECK(bob.requests.waiting_count(t + 20000) == 0 && !bob.requests.stored_answer(*request, t + 20000));
+    // The copies spent no credit: 5 of 6 new strangers are still taken in this
+    // window (the dismissed request itself used the sixth).
+    std::vector<std::unique_ptr<Board>> others;
+    unsigned held = 0;
+    for (int i = 0; i < 6; ++i) {
+        others.push_back(std::make_unique<Board>(300 + i, "Eve"));
+        const auto now = t + 15000 * (i + 1);
+        const auto r = others.back()->requests.ask(find(*others.back(), bob, now), now);
+        if (bob.requests.on_request(*r, now + 1) == RequestResult::held) ++held;
+    }
+    CHECK(held == 5);
+    ++groups;
+}
+
+// Accepted limit (DESIGN.md 4.3, SR-6): 6 new requests per 10 minutes per
+// board whatever the sender, so a flood of fresh tokens can keep a real
+// friend's request out for up to 10 minutes. A nuisance, not access.
+void seventh_request_waits_whoever_sends_it() {
+    scenario = "6 per 10 minutes (accepted limit)";
+    Board bob(25, "Bob"), friend_board(26, "Ana");
+    std::uint64_t t = 41000;
+    std::vector<std::unique_ptr<Board>> strangers;
+    for (int i = 0; i < 6; ++i, t += 15000) {
+        strangers.push_back(std::make_unique<Board>(400 + i, "Eve"));
+        const auto r = strangers.back()->requests.ask(find(*strangers.back(), bob, t), t);
+        CHECK(bob.requests.on_request(*r, t + 1) == RequestResult::held);
+    }
+    const auto real = friend_board.requests.ask(find(friend_board, bob, t), t);
+    CHECK(bob.requests.on_request(*real, t + 1) == RequestResult::ignored);
+    ++groups;
+}
+
+// Time 0 never makes an expired request live again.
+void time_zero_uses_the_latest_time() {
+    scenario = "time zero";
+    Board ana(27, "Ana"), bob(28, "Bob");
+    std::uint64_t t = 43000;
+    const auto request = ana.requests.ask(find(ana, bob, t), t);
+    CHECK(bob.requests.on_request(*request, t + 10) == RequestResult::held);
+    const auto id = bob.requests.waiting(0, t + 10)->id;
+    CHECK(!bob.requests.take_start(t + 400000));  // the board's clock moves on past the deadline
+    CHECK(!bob.requests.accept(id, 0) && !bob.requests.not_now(id, 0) && !bob.requests.mute(id, 0));
+    CHECK(!bob.requests.take_start(0));
     ++groups;
 }
 
@@ -296,6 +425,11 @@ void request_code_vector() {
 int main() {
     ask_accept_and_both_pairings_start();
     not_now_sends_nothing_and_the_asker_sees_no_answer();
+    a_forged_answer_does_not_end_the_real_exchange();
+    stale_starts_are_dropped();
+    dismissed_requests_stay_dismissed();
+    seventh_request_waits_whoever_sends_it();
+    time_zero_uses_the_latest_time();
     forged_answers_are_ignored();
     mute_hides_the_same_request_for_an_hour();
     only_discoverable_boards_and_their_own_tokens_take_requests();

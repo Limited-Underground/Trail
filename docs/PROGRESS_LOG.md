@@ -22,9 +22,16 @@ radio wiring and the phone commands come next. No board or phone was touched.
   accepted token.
 - Consent is the phone's own protected command (Ask, Accept), as for the code route of checkpoint 1;
   the request owner holds the exact binding they name, so no approval slot is opened for it.
-- `discovery_requests_tests` (9 groups, real encoded frames between real owners): ask, accept and both
+- Review fixes: an answer only opens a pairing start (up to 4 distinct answers, oldest first) and the
+  request stays open until the pairing from one of them reaches the picked key (`confirm_paired`), so
+  a forged answer costs one failed attempt, never the real exchange; a new Ask or a cancel drops
+  starts not yet taken, and Accept waits while an accepted start is not taken; answered and dismissed
+  requests are remembered to their own deadline, so copies get the stored answer or stay quiet
+  without a new prompt or credit; time 0 uses the latest time seen.
+- `discovery_requests_tests` (14 groups, real encoded frames between real owners): ask, accept and both
   starts; not now; forged answers; mute; who takes requests; a flood of fresh requests; no entropy and
-  reset; the clock stepping back (latest time seen kept, as in OT-0404) and names refused whole;
+  reset; the clock stepping back (latest time seen kept, as in OT-0404) and names refused whole; a
+  forged answer first; stale starts; dismissed copies; the 6-per-10-minutes accepted limit; time 0;
   request-code vector from Python hashlib.
 
 ### OT-0404 People nearby, part 1: discovery frames, reply tokens and reply limits (D-271 checkpoint 2)

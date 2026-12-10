@@ -42,12 +42,14 @@ namespace opentrail::companion::discovery {
 inline constexpr std::size_t kWaitingRequests = 3;
 inline constexpr std::size_t kMutedTokens = 16;
 inline constexpr std::size_t kNewRequestTimes = 8;
+inline constexpr std::size_t kTombstones = 8;
+inline constexpr std::size_t kPendingStarts = 4;
 inline constexpr char kRequestCodeDomain[] = "MeshTrail request code v1";
 
 struct RequestLimits {
     std::uint64_t request_ms{300000};   // D-110: the human wait, at most 5 minutes
     std::uint64_t machine_ms{120000};   // OD-6: the pairing after the answer
-    unsigned new_per_window{6};         // new requests a board takes, whatever the sender
+    unsigned new_per_window{6};         // new requests a board takes, whatever the sender (accepted limit)
     std::uint64_t window_ms{600000};
     std::uint64_t mute_ms{3600000};
 };
@@ -61,6 +63,7 @@ struct PairingStart {
     wire::ProbeId probe{};              // the peer's token commitment ...
     wire::Token peer_token{};
     wire::Salt peer_salt{};
+    wire::Nonce answer_nonce{};         // which answer this start comes from
     wire::Name<wire::kReplyNameMaxBytes> peer_name{};  // a claim, for the phone's card
     std::uint64_t machine_deadline_ms{0};
 };
@@ -77,25 +80,25 @@ struct IncomingRequest {
     wire::ProbeId probe{};              // of our reply the request names
     std::uint64_t received_ms{0}, deadline_ms{0};
     std::uint32_t order{0};             // arrival order: a new request replaces the oldest waiting
-    bool answered{false};
-    wire::Answer answer{};
 };
 
 struct OutgoingRequest {
-    wire::Request frame{};              // to send (and send again) until answered or expired
+    wire::Request frame{};              // to send (and send again) until paired or expired
     wire::ProbeId probe{};
     wire::Salt target_salt{};
+    wire::Name<wire::kReplyNameMaxBytes> target_name{};
     std::uint64_t deadline_ms{0};
-    bool answered{false};
+    bool paired{false};
 };
 
 enum class RequestResult : std::uint8_t {
     ignored,        // dropped quietly: not for us, not discoverable, muted, over a limit, malformed
     held,           // a new waiting request for the phone
-    repeat,         // the same request again: nothing new
-    answer_again,   // the same request after Accept: send the stored answer again
+    repeat,         // a request already held, dismissed (Not now, Mute) or answered: nothing new
+    answer_again,   // a request already accepted: send stored_answer() again
 };
 
+// answered: the pairing reached the answering board's key (confirm_paired).
 enum class OutgoingStatus : std::uint8_t { none, waiting, answered, no_answer };
 
 class PeerRequestOwner {
@@ -110,34 +113,57 @@ public:
     // unless the whole input is a valid name.
     bool set_name(const std::uint8_t* bytes, std::size_t size);
 
-    // Asker. One outgoing request at a time; a new Ask replaces it.
+    // Asker. One outgoing request at a time; a new Ask (or a cancel) replaces
+    // it and drops every start it gave that was not taken yet.
     [[nodiscard]] std::optional<wire::Request> ask(const wire::PersonReply& picked, std::uint64_t now_ms);
     [[nodiscard]] OutgoingStatus outgoing_status(std::uint64_t now_ms) const;
     [[nodiscard]] const OutgoingRequest* outgoing(std::uint64_t now_ms) const;
-    void cancel_outgoing() { outgoing_.reset(); }
-    // An answer frame: true if it answers our outgoing request exactly.
+    void cancel_outgoing();
+    // An answer frame naming our request exactly. Its fields are public on
+    // the air, so anyone can forge one: each distinct answer gives its own
+    // start (up to 4), the request stays open, and only the pairing that
+    // reaches the picked key settles it (confirm_paired). A forged answer
+    // costs a failed attempt, never the real exchange.
     bool on_answer(const wire::Answer& answer, std::uint64_t now_ms);
+    // The pairing from this start reached the matching key and committed.
+    bool confirm_paired(const PairingStart& start, std::uint64_t now_ms);
 
     // Target.
     [[nodiscard]] RequestResult on_request(const wire::Request& request, std::uint64_t now_ms);
+    [[nodiscard]] std::optional<wire::Answer> stored_answer(const wire::Request& request, std::uint64_t now_ms) const;
     [[nodiscard]] std::size_t waiting_count(std::uint64_t now_ms) const;
     [[nodiscard]] const IncomingRequest* waiting(std::size_t index, std::uint64_t now_ms) const;
     [[nodiscard]] const IncomingRequest* find(std::uint32_t id, std::uint64_t now_ms) const;
-    // The phone's answers. Accept returns the answer frame to send.
+    // The phone's answers. Accept returns the answer frame to send; refused
+    // while an accepted request's pairing has not started yet.
     [[nodiscard]] std::optional<wire::Answer> accept(std::uint32_t id, std::uint64_t now_ms);
     bool not_now(std::uint32_t id, std::uint64_t now_ms);
     bool mute(std::uint32_t id, std::uint64_t now_ms);
 
-    // A pairing to start now (each answered request gives exactly one).
+    // The next pairing to start now, oldest first; each is given once.
     [[nodiscard]] std::optional<PairingStart> take_start(std::uint64_t now_ms);
     // Restart, factory reset or Discoverable off: forget every request.
     void reset();
 
 private:
+    // A request answered or dismissed is remembered until its own deadline,
+    // so copies of it (retransmissions, replays) never show again.
+    struct Tombstone {
+        wire::Token own{};
+        wire::Nonce nonce{};
+        std::uint64_t until_ms{0};
+        bool answered{false};
+        wire::Answer answer{};
+    };
     bool live(const IncomingRequest& r, std::uint64_t now_ms) const {
         return r.id != 0 && r.deadline_ms > now_ms;
     }
     IncomingRequest* find_live(std::uint32_t id, std::uint64_t now_ms);
+    const Tombstone* tombstone(const wire::Request& request, std::uint64_t now_ms) const;
+    void bury(const IncomingRequest& r, const wire::Answer* answer, std::uint64_t now_ms);
+    bool add_start(const PairingStart& start, std::uint64_t now_ms);
+    void drop_starts(PairingRole role);
+    bool pending_start(PairingRole role, std::uint64_t now_ms) const;
     std::uint64_t seen(std::uint64_t now_ms) const { return now_ms > latest_ms_ ? now_ms : latest_ms_; }
     std::uint64_t observe(std::uint64_t now_ms) { return latest_ms_ = seen(now_ms); }
     bool muted(const wire::Token& token, std::uint64_t now_ms) const;
@@ -151,12 +177,12 @@ private:
     const RequestLimits limits_;
     wire::Name<wire::kRequestNameMaxBytes> name_{};
     std::array<IncomingRequest, kWaitingRequests> incoming_{};
+    std::array<Tombstone, kTombstones> tombstones_{};
     std::optional<OutgoingRequest> outgoing_{};
-    wire::Name<wire::kReplyNameMaxBytes> target_name_{};
     struct Muted { wire::Token token{}; std::uint64_t until_ms{0}; };
     std::array<Muted, kMutedTokens> muted_{};
     std::array<std::uint64_t, kNewRequestTimes> new_times_{};
-    std::optional<PairingStart> start_{};
+    std::array<std::optional<PairingStart>, kPendingStarts> starts_{};
     std::uint32_t next_id_{1};
     std::uint64_t latest_ms_{0};
 };
