@@ -66,7 +66,7 @@ The [Android architecture](../../android/docs/ARCHITECTURE.md) and versioned [An
 
 The intended product deploys the same Android application and embedded firmware types in two phone/device pairs. The mapped canonical target is ESP32-S3 Heltec V4 bench firmware using ESP-IDF 6.0.2; its [dependency lock](../../firmware/targets/heltec_v4_bench/dependencies.lock) and [target guide](../../firmware/targets/heltec_v4_bench/README.md) retain build constraints. This is not universal supported-hardware qualification.
 
-Canonical Android configuration pins compile/target SDK 35, build tools 35.0.0, minimum SDK 26, JVM 17, AGP 8.7.3, Kotlin 2.0.21 and Gradle 8.11.1 with a distribution checksum. `v1Test` has a separate application suffix and diagnostic surface. Exact accepted APK identity and signer/source overlays come from maintained evidence, not `versionName` alone.
+Canonical Android configuration pins compile/target SDK 36 (I-147), build tools 35.0.0, minimum SDK 26, JVM 17, AGP 8.9.3, Kotlin 2.0.21 and Gradle 8.11.1 with a distribution checksum. `v1Test` has a separate application suffix and diagnostic surface. Exact accepted APK identity and signer/source overlays come from maintained evidence, not `versionName` alone.
 
 No product build was run for this documentation. The separate independent frozen-evidence review now qualifies declared-host firmware reconstruction and unsigned Android source-build/focused-test evidence. Firmware raw equality failed; Android non-signing entries match but signed-container equality/signer execution is unproved. [Build/recovery](../firmware/BUILD_AND_RECOVERY.md) records the exact result. This is not new-OS/hermetic reconstruction or device/runtime restoration; emulators do not establish Samsung BLE/radio acceptance.
 

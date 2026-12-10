@@ -25,10 +25,10 @@ If those inputs are inaccessible, report the access limit; public main is not a 
 | --- | --- |
 | Gradle | 8.11.1; [wrapper checksum](../gradle/wrapper/gradle-wrapper.properties) `f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6` |
 | JVM/JDK | JVM 17; qualified reconstruction used Microsoft JDK 17.0.20.101 |
-| Android | compile/target SDK 35, build tools 35.0.0; source minSdk 26 |
-| Plugins | AGP 8.7.3; Kotlin/Compose plugin 2.0.21 in [root build](../build.gradle.kts) |
-| Application libraries | Compose BOM 2024.12.01, activity-compose 1.10.0, lifecycle-runtime-compose 2.8.7; [app declaration](../app/build.gradle.kts) |
-| Qualified focused tests | Robolectric 4.14.1 and exact preserved Android SDK JARs; these belong to the private qualified recipe, not this public app build's complete dependency declaration |
+| Android | compile/target SDK 36 (I-147), build tools 35.0.0; source minSdk 26 |
+| Plugins | AGP 8.9.3; Kotlin/Compose plugin 2.0.21 in [root build](../build.gradle.kts) |
+| Application libraries | Compose BOM 2025.08.01, activity-compose 1.10.1, lifecycle-runtime-compose 2.9.2; [app declaration](../app/build.gradle.kts) |
+| Qualified focused tests | Robolectric 4.16 and exact preserved Android SDK JARs; these belong to the private qualified recipe, not this public app build's complete dependency declaration |
 
 Dependency caches were explicit captured inputs, not hidden original-user-cache
 fallback. Offline Gradle and the pinned Robolectric local-directory resolver were
@@ -37,7 +37,7 @@ qualified. A version label or wrapper checksum alone is not a complete offline a
 ## Checked-in foundation recipe
 
 The existing helper expects **`android/` as the working directory**, a supplied
-JDK 17 root and an SDK containing platform 35/build tools 35.0.0. Its implementation
+JDK 17 root and an SDK containing platform 36/build tools 35.0.0. Its implementation
 is [Test-AndroidFoundation.ps1](../Test-AndroidFoundation.ps1). An example for a
 separately authorized broader development scope, not the narrow OT-0305-1 gate
 (which uses only the [focused JVM recipe](OT-0305-1-DURABLE-GROUP-SNAPSHOT.md#focused-validation)):

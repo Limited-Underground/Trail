@@ -17,7 +17,7 @@ the accepted requirements. The direct V1 path has exactly two phone/device pairs
 
 Android renders device authority; bond state, a UI Boolean, a name or region
 cannot create radio membership or delivery authority. The code compiles for
-SDK 35/JVM 17 with minSdk 26; the operational pilot's API31 boundary and exact
+SDK 36/JVM 17 with minSdk 26; the operational pilot's API31 boundary and exact
 supported-phone qualification are separate. Current work cannot change behavior,
 security selections or hardware. See [security](SECURITY.md) and [build pins](SOURCE_BUILD.md).
 
