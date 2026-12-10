@@ -81,6 +81,7 @@ internal object V1DirectChatRules {
         V1DirectOutcome.REFUSED ->
             "Your device couldn't start a chat. A device paired with another device by \"Pair two boards\" can't start chats."
         V1DirectOutcome.UNAVAILABLE -> "Your device isn't ready for chats. Check it is connected and try again."
+        V1DirectOutcome.NOT_CONNECTED -> "The devices couldn't connect. Keep them close and start again with a new code."
     }
 
     internal val assistanceLabel = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)

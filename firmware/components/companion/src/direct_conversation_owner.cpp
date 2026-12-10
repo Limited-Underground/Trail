@@ -241,6 +241,12 @@ DirectResult DirectConversationOwner::review(const DeviceNameAuthority& current,
     if (!request_.pending()) return DirectResult::stale;
     const auto checked = check(current, request_.request());
     if (checked != DirectResult::ok) return checked;
+    // The board's attempt ended without a review: the request ends now
+    // instead of waiting out its deadline (bench D-271 checkpoint 1).
+    if (pairing_.failed(request_.request())) {
+        cancel();
+        return DirectResult::refused;
+    }
     const auto binding = pairing_.reviewed(request_.request());
     if (!binding || !valid(*binding)) return DirectResult::busy;
     if (blocked(binding->peer)) {
@@ -343,7 +349,13 @@ DirectResult DirectConversationOwner::finish(const DeviceNameAuthority& current,
     if (!index || records_[*index].state != State::local_accepted ||
         !(records_[*index].binding == *local_vote_)) return DirectResult::stale;
     const auto pending = request_.request();
-    if (!pairing_.peer_committed(pending, *local_vote_)) return DirectResult::busy;
+    if (!pairing_.peer_committed(pending, *local_vote_)) {
+        if (!pairing_.failed(pending)) return DirectResult::busy;
+        // The attempt ended before the other board's commit was proven. This
+        // board's vote stays as a half chat; a later attempt replaces it (I-252).
+        cancel();
+        return DirectResult::refused;
+    }
     records_[*index].state = State::accepted;
     if (!save()) { cancel(); return DirectResult::unavailable; }
     request_.cancel_exact(pending);

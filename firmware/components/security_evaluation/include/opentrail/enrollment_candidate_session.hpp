@@ -703,7 +703,10 @@ public:
     bool show_local() {return operation([&]{return handoff_ && handoff_->show_local();});}
     bool poll_review() {return operation([&]{return handoff_ && handoff_->poll();});}
     // REVIEW1 is a scoped observer, never caller approval. Its epoch is local
-    // to this exact session; every page arms a fresh physical hold/release.
+    // to this exact session. D-271: the page's approver answers only for the
+    // exact page now visible, and some approve it as soon as it is visible
+    // (MY ID in every route; both ID pages of a code-started chat), so an ID
+    // page may already be approved at its first observation. That is this page's own approval, never one carried over.
     bool review_start(EnrollmentReviewPurpose purpose,const EnrollmentReviewToken& token,EnrollmentReviewState& output) {
         review_refusal_=EnrollmentReviewRefusal::device_failure;
         const auto bit=static_cast<unsigned>(purpose);
@@ -724,8 +727,8 @@ public:
             } else {
                 if(!trusted_ || !endpoint_ || !endpoint_->start_review_confirmation(observed))return false;
             }
-            if(observed.confirmed || !observed.revision)return false;
-            review_active_=true;review_confirmed_=false;review_purpose_=purpose;review_token_=token;
+            if(!observed.revision)return false;
+            review_active_=true;review_confirmed_=observed.confirmed;review_purpose_=purpose;review_token_=token;
             review_revision_=observed.revision;++review_epoch_;review_seen_|=1U<<bit;review_tokens_[bit]=token;
             return true;
         });

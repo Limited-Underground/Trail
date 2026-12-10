@@ -138,6 +138,9 @@ public:
     bool peer_committed(const SelectedEnrollmentRequest& request, const DirectBinding& binding) override {
         return pairing_ && pairing_->direct_peer_committed(request, {binding.peer, binding.scope});
     }
+    bool failed(const SelectedEnrollmentRequest& request) override {
+        return pairing_ && pairing_->direct_failed(request);
+    }
     void cancel(const SelectedEnrollmentRequest& request) override {
         if (pending_ && same_request(pending_->request, request)) pending_.reset();
         if (active_ && same_request(*active_, request)) active_.reset();
