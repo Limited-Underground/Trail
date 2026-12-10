@@ -274,7 +274,7 @@ Unchanged from the previous entry.
 - author: Claude (session started by the coordinator for #344 step 2)
 - hardware: none (build only; the unit stays MeshParty's Meshtastic radio)
 - go-ahead: none needed (no hardware, D-234)
-- commits: b3d85da6, 4e306865, merge 8337a95a, 8feef94f
+- commits: b3d85da6, 4e306865, merge 8337a95a, 8feef94f, merges 5f8e977d and a4f115bc, 0739a6f1
 - pr: #412
 - issue: #344
 - refs: R-08, R-09, R-10, R-20, R-21
@@ -323,6 +323,13 @@ ESP-IDF NVS, build-only, with host tests. Bluetooth is the other half.
    guard instead allows only page 0 at generation 1 (the only page the first
    format writes), with every header word between erased and written and an
    erased or entries-only body. Two more builds (`s2-e`, `s2-f`).
+9. Coordinator recheck: the page-check chunks and the adapter's composed
+   keys were still left on the stack; now wiped on every exit. The scrub
+   cost note said two erases per commit; it is one compaction, normally one
+   erase. Two more builds (`s2-g`, `s2-h`): 57,320 B flash, 10,428 B RAM,
+   ELF `6411cff71d9dc622f7833ad69bdaec5be5598e72fd1b34eb30b52ed47aac83f3`,
+   HEX `fb4bb998c7350b4d962bf6ac97d1380d47bae7b8acb217a8458f9a5647103c1e` in
+   both.
 
 ### Commands
 

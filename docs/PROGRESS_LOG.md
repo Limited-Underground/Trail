@@ -31,8 +31,8 @@ wio-tracker-l1-pro/W-004.
   scrub, RAM-wipe and foreign-guard tests; 4,000 random steps with 93 cuts; 20,000 writes cost 76 to 77
   erases per page.
   `wio_tracker_l1_target_tests.py` extended (no core file system, read-only image, region, SoftDevice gate).
-- Build: 57,080 B flash, 10,428 B static RAM (step 1: 48,828 B and 7,604 B); two builds from empty
-  folders gave identical ELF `7ab90cba…0d45` and HEX `8fdac4b8…bf64`; only the 7 newlib stub warnings.
+- Build: 57,320 B flash, 10,428 B static RAM (step 1: 48,828 B and 7,604 B); two builds from empty
+  folders gave identical ELF `6411cff7…83f3` and HEX `fb4bb998…1c1e`; only the 7 newlib stub warnings.
 - Independent review found two defects, fixed with tests that fail on the first commit: a power cut during
   the first format left a header that read as foreign data (region closed until an explicit erase), and a
   failed flash read during a lookup was taken as a missing key. The coordinator's review added the RAM
