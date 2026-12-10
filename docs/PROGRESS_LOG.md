@@ -17,15 +17,22 @@ Part of #99 and #100. Portfolio I-264 and I-267, found at the 2026-12-10 D-271 c
   after each read), and while it reads the tab says "Reading the new group from your device." instead
   of "not in a group yet".
 - I-267: the Pair two devices waiting screen ("Keep the devices close …") now has Cancel on both
-  phones. The device has no command to stop a board pairing attempt before it finds the other device;
-  the only phone-to-device cancel is Reject of the device's approval request (the approval card's
-  Cancel, D-271), which ends the device's review at once. So Cancel marks the attempt cancelled on
-  this phone, hides the code, and answers the device's approval request with Reject as soon as it
-  comes; the screen says "Pairing cancelled on this phone." and, once the attempt ends, "Pairing was
-  cancelled." The approval card's Cancel uses the same path. If the devices never find each other the
-  device keeps its attempt until the pairing window ends, so Start pairing answers busy until then
-  (new I-272).
-- Run: `:protocol:test` 166 tests, `:app:testDebugUnitTest` 1,103 tests, 0 failures; `:app:lintDebug` no issues; `:app:assembleDebug` built; repository documentation checks pass. The new I-264 UI test fails with the old refresh logic (it shows "not in a group yet"
+  phones. The device has no command to stop a board pairing attempt before it finds the other device,
+  and it never pairs without this phone's approval; the only phone-to-device cancel is Reject of its
+  approval request (the approval card's Cancel, D-271), which ends the device's review at once. Cancel
+  is kept by the runtime in the process-wide chat store, named by the pairing request (exchange id,
+  session) and its window, so leaving the screen or a new Activity never forgets it. The chat poll
+  then reads the device's approval requests with no screen open, never shows that attempt's request
+  as an Approve card, and answers it with Reject, again after each read that still shows it, until the
+  device takes it or the window ends; a new pairing request clears the cancel. The screen says
+  "Pairing cancelled on this phone. This phone won't approve the other device, so the devices can't
+  pair." Only that attempt's own end, after the device took the Reject, is shown as "Pairing was
+  cancelled."; any other result keeps its reason. The approval card's Cancel uses the same path. If
+  the devices never find each other the device keeps its attempt until the window ends, so Start
+  pairing answers busy until then (new I-272). Coordinator review changes: cancel moved from the
+  screen into the runtime, retries until the deadline, wording, relabel limited to the cancelled
+  attempt.
+- Run: `:protocol:test` 166 tests, `:app:testDebugUnitTest` 1,110 tests, 0 failures (after the review changes); `:app:lintDebug` only `OldTargetApi` on `targetSdk = 35`, which appeared once Android platform 36 was installed in the shared SDK on 2026-12-10 (not from this change; I-147); `:app:assembleDebug` built; repository documentation checks pass. The new I-264 UI test fails with the old refresh logic (it shows "not in a group yet"
   under "Joined"). Not checked on a phone: next checkpoint 1 bench (QR join; Pair two devices, Cancel
   on each side).
 

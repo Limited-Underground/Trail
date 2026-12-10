@@ -17,7 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 
-/** I-267: Cancel on the Pair two devices waiting screen. Host Compose only; no phone or device. */
+/** I-267: Cancel on the Pair two devices screen. Host Compose only; no phone or device. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-mdpi")
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -27,94 +27,150 @@ class V1BoardPairingCancelTest {
 
     private val now = 1_000_000L
     private val deadline = now + BOARD_PAIRING_WINDOW_MILLIS - 6_000L
+    private val ready = BoardPairingState.Ready(deadline, exchangeId = 41, sessionNonce = 77)
     private val slot = CompanionDirectResult.ApprovalSlot(
         ByteArray(16) { (0xa1 + it).toByte() }, CompanionApprovalKind.BOARD_PAIR, 200_000u,
         ByteArray(32) { (0x01 + it).toByte() }, ByteArray(32) { (0x41 + it).toByte() }, ByteArray(32),
     )
-    private var state by mutableStateOf<BoardPairingState>(BoardPairingState.Ready(deadline))
+    private var state by mutableStateOf<BoardPairingState>(ready)
     private var approval by mutableStateOf<CompanionDirectResult.ApprovalSlot?>(null)
+    /** What the runtime keeps (process memory), as `V1DirectChatState.boardPairCancel`. */
+    private var runtimeCancel by mutableStateOf<V1BoardPairCancel?>(null)
+    private var shown by mutableStateOf(true)
+    private var runtimeTakesCancel = true
     private val directActions = mutableListOf<V1DirectAction>()
-    private val submitted = mutableListOf<CompanionActionRequest>()
+
+    private fun onDirect(action: V1DirectAction): Boolean {
+        directActions += action
+        if (action is V1DirectAction.CancelBoardPair) {
+            if (!runtimeTakesCancel) return false
+            runtimeCancel = action.attempt
+        }
+        return true
+    }
 
     private fun render() {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             MaterialTheme {
                 Column {
-                    V1BoardPairingPanel(
+                    if (shown) V1BoardPairingPanel(
                         state,
                         clockMillis = { now },
                         approval = approval,
-                        onDirectAction = { directActions += it; true },
-                    ) { submitted += it; true }
+                        onDirectAction = ::onDirect,
+                        boardPairCancel = runtimeCancel,
+                    ) { true }
                 }
             }
         }
+        frame()
+    }
+
+    private fun frame() {
+        Snapshot.sendApplyNotifications()
         compose.mainClock.advanceTimeBy(100)
     }
 
-    private fun rejects() = directActions.filterIsInstance<V1DirectAction.Reject>()
+    private fun result(state: CompanionPairingState, reason: CompanionPairingReason, exchange: Long = 41) =
+        BoardPairingState.Result(CompanionPairingResult(state, reason = reason,
+            originExchangeId = exchange, originSessionNonce = 77, revision = 3))
 
-    @Test fun waitingScreenOffersCancelAndRejectsTheDeviceRequestWhenItComes() {
+    @Test fun waitingScreenCancelIsHandedToTheRuntimeForThisAttempt() {
         render()
         compose.onNodeWithText("Keep the devices close.", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Pairing window:", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()
-        compose.mainClock.advanceTimeBy(100)
+        frame()
 
+        assertEquals(listOf(V1BoardPairCancel(41, 77, deadline)),
+            directActions.filterIsInstance<V1DirectAction.CancelBoardPair>().map { it.attempt })
         compose.onNodeWithText("Pairing cancelled on this phone.").assertIsDisplayed()
+        compose.onNodeWithText("This phone won't approve the other device", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Cancel").assertDoesNotExist()
         compose.onNodeWithText("Start pairing").assertDoesNotExist()
-        assertTrue("nothing to answer before the devices find each other", rejects().isEmpty())
-
-        // The device finds the other device and asks for approval: this phone answers Cancel at once.
-        approval = slot
-        Snapshot.sendApplyNotifications()
-        compose.mainClock.advanceTimeBy(100)
-        compose.onNodeWithText("Approve").assertDoesNotExist()
-        assertEquals(1, rejects().size)
-        assertSame(slot, rejects().single().slot)
-        assertTrue(directActions.none { it is V1DirectAction.Approve })
-
-        // The device's attempt ends refused: the phone says it was cancelled and offers a new start.
-        approval = null
-        state = BoardPairingState.Result(CompanionPairingResult(
-            CompanionPairingState.FAILED, reason = CompanionPairingReason.TIMED_OUT,
-            originExchangeId = 1, originSessionNonce = 2, revision = 3,
-        ))
-        Snapshot.sendApplyNotifications()
-        compose.mainClock.advanceTimeBy(100)
-        compose.onNodeWithText("Pairing was cancelled.").assertIsDisplayed()
-        compose.onNodeWithText("Pairing timed out.").assertDoesNotExist()
-        compose.onNodeWithText("Start pairing").assertIsDisplayed()
-        assertEquals(1, rejects().size)
-        assertTrue(submitted.isEmpty())
+        // The panel never answers the device itself: the runtime does, on screen or not.
+        assertTrue(directActions.none { it is V1DirectAction.Reject || it is V1DirectAction.Approve })
     }
 
-    @Test fun approvalCardCancelSendsOneReject() {
+    @Test fun leavingAndComingBackKeepsTheCancelAndNoApproveCardAppears() {
+        render()
+        compose.onNodeWithText("Cancel").performClick()
+        frame()
+        // The person leaves the screen (a new composition later: another tab, or the Activity was recreated).
+        shown = false
+        frame()
+        compose.onNodeWithText("Pair two devices").assertDoesNotExist()
+        shown = true
+        frame()
+        compose.onNodeWithText("Pairing cancelled on this phone.").assertIsDisplayed()
+        compose.onNodeWithText("Keep the devices close.", substring = true).assertDoesNotExist()
+
+        // The devices meet later: still no Approve card for the cancelled attempt.
+        approval = slot
+        frame()
+        compose.onNodeWithText("Approve").assertDoesNotExist()
+        compose.onNodeWithText("Approve the other device").assertDoesNotExist()
+        compose.onNodeWithText("Pairing cancelled on this phone.").assertIsDisplayed()
+        assertTrue(directActions.none { it is V1DirectAction.Approve })
+    }
+
+    @Test fun approvalCardCancelUsesTheSameRuntimePath() {
         approval = slot
         render()
         compose.onNodeWithText("Approve the other device").assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()
-        compose.mainClock.advanceTimeBy(100)
-        assertEquals(1, rejects().size)
+        frame()
+        assertEquals(1, directActions.count { it is V1DirectAction.CancelBoardPair })
         compose.onNodeWithText("Pairing cancelled on this phone.").assertIsDisplayed()
-        compose.mainClock.advanceTimeBy(5_000)
-        assertEquals(1, rejects().size)
+        compose.onNodeWithText("Approve").assertDoesNotExist()
     }
 
-    @Test fun anAttemptThatEndsAfterCancelSaysCancelledNotUnavailable() {
+    @Test fun aRefusedCancelSaysSoPlainly() {
+        runtimeTakesCancel = false
+        render()
+        compose.onNodeWithText("Cancel").performClick()
+        frame()
+        compose.onNodeWithText("Couldn't cancel on this phone.", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Pairing cancelled on this phone.").assertDoesNotExist()
+    }
+
+    @Test fun onlyTheCancelledAttemptsOwnEndIsCalledCancelled() {
+        render()
+        compose.onNodeWithText("Cancel").performClick()
+        frame()
+
+        // The attempt failed for its own reason before the device took the Reject: the real reason shows.
+        state = result(CompanionPairingState.FAILED, CompanionPairingReason.NO_REPLY)
+        frame()
+        compose.onNodeWithText("The other device didn't answer.").assertIsDisplayed()
+        compose.onNodeWithText("Pairing was cancelled.").assertDoesNotExist()
+
+        // Another attempt's failure keeps its reason even after the Reject was taken.
+        runtimeCancel = runtimeCancel?.copy(rejected = true)
+        state = result(CompanionPairingState.FAILED, CompanionPairingReason.TIMED_OUT, exchange = 40)
+        frame()
+        compose.onNodeWithText("Pairing timed out.").assertIsDisplayed()
+
+        // This attempt's end after the device took the Reject.
+        state = result(CompanionPairingState.FAILED, CompanionPairingReason.TIMED_OUT)
+        frame()
+        compose.onNodeWithText("Pairing was cancelled.").assertIsDisplayed()
+        compose.onNodeWithText("Pairing timed out.").assertDoesNotExist()
+        compose.onNodeWithText("Start pairing").assertIsDisplayed()
+    }
+
+    @Test fun aCancelledAttemptThatRunsOutSaysCancelled() {
         var clock = now
         compose.mainClock.autoAdvance = false
         compose.setContent {
             MaterialTheme {
                 Column {
                     V1BoardPairingPanel(state, clockMillis = { clock }, approval = null,
-                        onDirectAction = { directActions += it; true }) { true }
+                        onDirectAction = ::onDirect, boardPairCancel = runtimeCancel) { true }
                 }
             }
         }
-        compose.mainClock.advanceTimeBy(100)
+        frame()
         compose.onNodeWithText("Cancel").performClick()
         clock = deadline
         compose.mainClock.advanceTimeBy(2_000)

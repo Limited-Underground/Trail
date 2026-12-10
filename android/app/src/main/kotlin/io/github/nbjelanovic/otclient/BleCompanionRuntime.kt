@@ -621,6 +621,15 @@ class BleCompanionRuntime(
 
     fun submitDirectAction(action: V1DirectAction): Boolean {
         requireOwnerThread()
+        if (directChatEnabled && action is V1DirectAction.CancelBoardPair) {
+            // I-267: the cancel is kept even while the lane is busy; the chat poll answers the device's request.
+            val current = ((state as? BleRuntimeState.Ready)?.session?.boardPairing as? BoardPairingState.Ready)
+                ?.takeIf { action.attempt.names(it) } ?: return false
+            directChatStore.cancelBoardPair(action.attempt)
+            (state as? BleRuntimeState.Ready)?.let { publish(BleRuntimeState.Ready(it.session.copy(boardPairing = current))) }
+            scheduleDirectChat()
+            return true
+        }
         return directChatEnabled && configurationOperation { it.submitDirect(action) }
     }
 
@@ -1943,6 +1952,7 @@ class BleCompanionRuntime(
             // Every handed-off attempt owns its result fence, including refusal or uncertain write.
             pairingOrigin = PairingOrigin(pending.exchangeId, ready.session.sessionNonce)
             lastPairingResult = null
+            directChatStore.boardPairStarted()
         }
         val written = if (isPacket || isPairing) {
             try { lease.writeCommandWithResponse(encoded) } catch (_: Exception) { false }
@@ -3648,7 +3658,7 @@ class BleCompanionRuntime(
         if (pending.pairingDeadlineMillis != null) {
             val admitted = result.disposition == CompanionActionDisposition.ADMITTED
             val pairing = if (admitted) {
-                BoardPairingState.Ready(pending.pairingDeadlineMillis)
+                BoardPairingState.Ready(pending.pairingDeadlineMillis, pending.exchangeId, session.sessionNonce)
             } else BoardPairingState.Rejected(result.rejectReason)
             publish(BleRuntimeState.Ready(session.copy(boardPairing = pairing)))
             if (admitted && pairingResultEnabled) {
