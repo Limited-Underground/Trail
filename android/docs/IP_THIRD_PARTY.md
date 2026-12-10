@@ -23,6 +23,7 @@ no registered-mark or new product-name claim is introduced.
 | Android SDK/build tools | Platform 35/build tools 35.0.0 | SDK package licenses and [SDK terms](https://developer.android.com/studio/terms) |
 | JDK | JVM 17; qualified Microsoft 17.0.20.101 | Selected distribution's license/notice files and [OpenJDK license](https://openjdk.org/legal/gplv2+ce.html) |
 | Qualified test tooling | Robolectric 4.14.1 and preserved instrumented Android JARs | Private qualified dependency manifest; [Robolectric source/license](https://github.com/robolectric/robolectric) |
+| Bundled fonts (D-274 Light look) | Atkinson Hyperlegible Regular and Bold (Braille Institute) and Atkinson Hyperlegible Mono (variable weight), from the official `google/fonts` repository at commits `5e5a3e04` and `3a0be2fd`; Git blob IDs checked against the repository listing | SIL Open Font License 1.1, shipped with the app in `app/src/main/assets/licenses/` |
 
 These are declared direct families, not a complete bundled/transitive inventory.
 The source packaging exclusion for `META-INF/AL2.0`/`LGPL2.1` is a build setting,

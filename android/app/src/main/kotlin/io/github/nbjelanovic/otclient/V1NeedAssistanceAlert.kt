@@ -135,10 +135,11 @@ class V1NeedAssistanceAlertActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         showOverLockScreen()
-        configureTrailWindow(this)
+        val look = AppDisplayPreferences(applicationContext).look()  // D-274
+        configureTrailWindow(this, look)
         content = V1NeedAssistanceAlert.from(intent) ?: run { finish(); return }
         setContent {
-            TrailTheme {
+            TrailTheme(look) {
                 content?.let { V1NeedAssistanceAlertScreen(it, onOpen = ::openChat, onDismiss = ::finish) }
             }
         }

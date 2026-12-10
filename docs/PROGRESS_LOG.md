@@ -4,6 +4,30 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
+### OT-0405 App look: Dark or Light, chosen on first open and in Settings (D-274)
+
+Part of #100. Owner decision D-274 (two looks, Dark the default), spec
+`D:\LimitedUnderground\Build\trail-app-design\CHOSEN.md`; D-271 checkpoint 2 slice 2, the theme layer
+the checkpoint 2 screens are built on. No phone was touched.
+
+- `MeshTrailLook.kt`: `TrailTheme(look)` sets the colour scheme, type and shapes of the chosen look,
+  and `LocalMeshTrailLook` carries the rest (outline width, device strip and logo colours, the mono
+  face for codes and IDs). Dark keeps the app's colours, type and shapes exactly as before; Light
+  uses the CHOSEN.md colour table, Atkinson Hyperlegible (bundled, SIL OFL) and squarer shapes.
+- First open: "Choose how MeshTrail looks" before anything else, Dark selected, two previews each
+  drawn in its own look, Continue; closing the app before Continue keeps Dark and asks again.
+  Settings › This app › Look: Dark or Light radio rows with a small preview, applied at once.
+  Stored phone-local (`v1-app-settings`: `look`, `look-chosen`); never sent to the device. Status and
+  navigation bar icons follow the look, also on the Need assistance alert screen.
+- Strings in all ten language files (first-pass drafts, like the rest of each file's status).
+- Fonts downloaded under D-235 from the official `google/fonts` repository (pinned commits, Git blob
+  IDs checked); recorded in `android/docs/IP_THIRD_PARTY.md` and the Portfolio log.
+- Tests: `MeshTrailLookTest` (every text pair of both looks at 4.5:1 or better; Light body text about
+  16:1; stored values; Dark unchanged), `MeshTrailLookUiTest` (asked once with Dark selected; Light
+  chosen and saved; Continue keeps Dark; not asked again; switching keeps typed text and applies at
+  once). Not yet: the screen-by-screen components of CHOSEN.md (device strip, chat bubbles, edges),
+  built with the checkpoint 2 screens; Light screenshots.
+
 ### OT-0403 Pairing saves no longer block the board for seconds; chat requests wiped (I-255, I-246)
 
 Part of #100 (F9). Portfolio I-255 and I-246. Found at the V1 bench sitting 2 (2026-12-09, steps

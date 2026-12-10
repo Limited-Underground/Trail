@@ -33,6 +33,12 @@ internal fun AppDisplaySettings(showBuildLabel: Boolean, onShowBuildLabelChanged
             Switch(checked = showBuildLabel, onCheckedChange = onShowBuildLabelChanged,
                 modifier = Modifier.semantics { contentDescription = buildLabel })
         }
+        // D-274: Dark or Light, applied at once.
+        LocalLookChoice.current?.let { choice ->
+            LookSetting(choice)
+            if (choice.saveFailed) Text(stringResource(R.string.settings_save_failed),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
         // Android 13+ only: the system keeps the choice; older phones follow the phone's language.
         if (languageChoiceAvailable) Row(
             Modifier.fillMaxWidth().clickable(role = Role.Button) { choosingLanguage = true }

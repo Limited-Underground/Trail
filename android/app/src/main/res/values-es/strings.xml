@@ -23,4 +23,12 @@
     <string name="background_connection_on">Activada: los mensajes y las alertas te llegan con el teléfono bloqueado o mientras usas otras apps.</string>
     <string name="background_connection_off">Desactivada: MeshTrail solo está conectado mientras está abierto. Actívala para recibir mensajes y alertas en segundo plano.</string>
     <string name="background_connection_failed">No se pudo activar la conexión en segundo plano. Inténtalo de nuevo.</string>
+    <string name="look_title">Aspecto</string>
+    <string name="look_choose_title">Elige cómo se ve MeshTrail</string>
+    <string name="look_dark">Oscuro</string>
+    <string name="look_dark_body">Descansa la vista, ideal de noche.</string>
+    <string name="look_light">Claro</string>
+    <string name="look_light_body">Se lee mejor a pleno sol.</string>
+    <string name="look_continue">Continuar</string>
+    <string name="look_change_later">Puedes cambiarlo más tarde en Ajustes.</string>
 </resources>
