@@ -41,6 +41,38 @@ wio-tracker-l1-pro/W-004.
 - Limits: host and build evidence only; nothing flashed. Bluetooth (SoftDevice S140) is the next PR of
   step 2.
 
+### OT-0406 People nearby, part 2: chat requests and answers between boards (D-271 checkpoint 2)
+
+Part of #100. Design step B5, first part (DESIGN.md 4.3, 3.3, 8.6); stacked on OT-0404. Host only; the
+radio wiring and the phone commands come next. No board or phone was touched.
+
+- `discovery_requests` (companion, RAM only): the asker's board makes its own one-time token for the
+  request (same probe ID, fresh salt) and a nonce and names the picked token; the target board holds a
+  request only while discoverable and only for a token it sent in the last 5 minutes, at most 3
+  waiting (a new one replaces the oldest), at most 6 new ones per 10 minutes whatever the sender.
+  Accept sends an answer; Not now sends nothing (the asker sees "No answer" after 5 minutes); Mute
+  hides the same request for an hour in RAM, never the durable block list; repeats get the same
+  answer again.
+- Once answered, both boards get one pairing start: the same code 1 + (H(both tokens, both nonces)
+  mod 999999), asker as initiator, a 2-minute machine window, and the other side's token, probe ID
+  and salt for the candidate filter: `candidate_matches` accepts only the key behind the picked or
+  accepted token.
+- Consent is the phone's own protected command (Ask, Accept), as for the code route of checkpoint 1;
+  the request owner holds the exact binding they name, so no approval slot is opened for it.
+- Review fixes: an answer only opens a pairing start (up to 4 distinct answers, oldest first) and the
+  request stays open until the pairing from one of them reaches the picked key (`confirm_paired`), so
+  a forged answer costs one failed attempt, never the real exchange; a new Ask or a cancel drops
+  starts not yet taken, and Accept waits while an accepted start is not taken; answered and dismissed
+  requests are remembered to their own deadline, so copies get the stored answer or stay quiet
+  without a new prompt or credit; time 0 uses the latest time seen.
+- Recheck fix: each role has its own starts (the asker's 4 never block an Accept), and when the
+  asker's 4 are full a new answer replaces the oldest not taken, so forged answers cannot keep the
+  real one out; `confirm_paired` trusts its caller to have checked the key (slice 3b, I-280).
+- `discovery_requests_tests` (15 groups, real encoded frames between real owners): ask, accept and both
+  starts; not now; forged answers; mute; who takes requests; a flood of fresh requests; no entropy and
+  reset; the clock stepping back (latest time seen kept, as in OT-0404) and names refused whole; a
+  forged answer first; stale starts; dismissed copies; the 6-per-10-minutes accepted limit; time 0;
+  request-code vector from Python hashlib.
 ### OT-0414 Pause sending after two unanswered messages (D-276)
 
 Part of #118 (A10). Owner decision D-276: a phone whose messages aren't being acknowledged should
