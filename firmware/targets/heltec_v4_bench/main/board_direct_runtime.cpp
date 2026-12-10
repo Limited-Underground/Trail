@@ -99,7 +99,7 @@ public:
         if (!discovery_ && now_ms >= next_key_try_ms_) {
             next_key_try_ms_ = now_ms + 5000;
             identity::roster::PublicKey key{};
-            if (read_retained_group_roster_key(key)) {
+            if (targets::heltec_v4_bench::read_retained_group_roster_key(key)) {
                 companion::discovery::IdentityKey identity{};
                 std::copy(key.begin(), key.end(), identity.begin());
                 discovery_.emplace(random_proxy(), identity);
