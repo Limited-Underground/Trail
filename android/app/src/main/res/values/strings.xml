@@ -25,4 +25,12 @@
     <string name="background_connection_on">On: messages and alerts reach you while your phone is locked or you use other apps.</string>
     <string name="background_connection_off">Off: MeshTrail is connected only while it is open. Turn this on to get messages and alerts in the background.</string>
     <string name="background_connection_failed">Couldn\'t turn on background connection. Try again.</string>
+    <string name="look_title">Look</string>
+    <string name="look_choose_title">Choose how MeshTrail looks</string>
+    <string name="look_dark">Dark</string>
+    <string name="look_dark_body">Easy on the eyes, good at night.</string>
+    <string name="look_light">Light</string>
+    <string name="look_light_body">Easier to read in bright sun.</string>
+    <string name="look_continue">Continue</string>
+    <string name="look_change_later">You can change this later in Settings.</string>
 </resources>

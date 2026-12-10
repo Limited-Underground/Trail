@@ -23,4 +23,12 @@
     <string name="background_connection_on">Activée : les messages et les alertes vous parviennent quand le téléphone est verrouillé ou que vous utilisez d\'autres applis.</string>
     <string name="background_connection_off">Désactivée : MeshTrail n\'est connecté que lorsqu\'il est ouvert. Activez-la pour recevoir les messages et les alertes en arrière-plan.</string>
     <string name="background_connection_failed">Impossible d\'activer la connexion en arrière-plan. Réessayez.</string>
+    <string name="look_title">Apparence</string>
+    <string name="look_choose_title">Choisissez l\'apparence de MeshTrail</string>
+    <string name="look_dark">Sombre</string>
+    <string name="look_dark_body">Repose les yeux, idéal la nuit.</string>
+    <string name="look_light">Clair</string>
+    <string name="look_light_body">Plus lisible en plein soleil.</string>
+    <string name="look_continue">Continuer</string>
+    <string name="look_change_later">Vous pourrez le changer plus tard dans les paramètres.</string>
 </resources>

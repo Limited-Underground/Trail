@@ -27,11 +27,12 @@ import kotlinx.coroutines.delay
  * D-219 O5: Android's status and navigation bars stay visible. The app draws edge to edge and
  * [TrailApp] keeps every screen clear of the bars, the camera cut-out and the keyboard.
  */
-internal fun configureTrailWindow(activity: ComponentActivity) {
-    activity.enableEdgeToEdge(
-        statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-        navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-    )
+internal fun configureTrailWindow(activity: ComponentActivity, look: MeshTrailLook = MeshTrailLook.DARK) {
+    // D-274: light bar icons on Dark, dark bar icons on Light.
+    val transparent = android.graphics.Color.TRANSPARENT
+    val style = if (look == MeshTrailLook.LIGHT) SystemBarStyle.light(transparent, transparent)
+        else SystemBarStyle.dark(transparent)
+    activity.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
 }
 
 /** Icons that are off use this strength of the muted colour: about 6:1 against the app background. */

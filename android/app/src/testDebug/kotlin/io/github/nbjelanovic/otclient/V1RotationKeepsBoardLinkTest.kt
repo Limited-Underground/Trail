@@ -41,6 +41,8 @@ class V1RotationKeepsBoardLinkTest {
         RotationLink.reset()
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app).grantPermissions(*AndroidBlePermissionContract.runtimePermissions.toTypedArray())
+        // D-274: a phone that has already chosen its look (the first-open chooser has its own test).
+        AppDisplayPreferences(app).setLook(MeshTrailLook.DARK)
         screen = Robolectric.buildActivity(RotationLinkActivity::class.java).setup()
         settle()
         assertEquals("the app attaches to the running board link once", 1, RotationLink.binds)

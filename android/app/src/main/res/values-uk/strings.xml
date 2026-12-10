@@ -23,4 +23,12 @@
     <string name="background_connection_on">Увімк.: повідомлення й сповіщення надходять, коли телефон заблоковано або ви користуєтеся іншими застосунками.</string>
     <string name="background_connection_off">Вимк.: MeshTrail підключений, лише поки він відкритий. Увімкніть, щоб отримувати повідомлення й сповіщення у фоні.</string>
     <string name="background_connection_failed">Не вдалося ввімкнути фонове підключення. Спробуйте ще раз.</string>
+    <string name="look_title">Вигляд</string>
+    <string name="look_choose_title">Оберіть вигляд MeshTrail</string>
+    <string name="look_dark">Темний</string>
+    <string name="look_dark_body">Береже очі, зручно вночі.</string>
+    <string name="look_light">Світлий</string>
+    <string name="look_light_body">Легше читати на яскравому сонці.</string>
+    <string name="look_continue">Продовжити</string>
+    <string name="look_change_later">Це можна змінити пізніше в налаштуваннях.</string>
 </resources>
