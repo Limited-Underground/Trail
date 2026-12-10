@@ -4,6 +4,32 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
+### OT-0417 People nearby, part 3: phone commands and the board's discovery owner (D-271 checkpoint 2)
+
+Part of #100. Design steps B5 and B6 meet here (DESIGN.md 4.1-4.3). Host only: the board's main loop is
+wired in the next slice, so the board image does not change yet. No board or phone was touched.
+
+- OTDC 19-25 for people nearby: `search` (start or stop), `heard` (index: name, flags and the reply's
+  probe ID, salt and token, so the phone can recognise contacts), `ask` (the commitment from the card
+  tapped), `outgoing` (waiting, answered, no answer), `requests` (index: id, remaining time, claimed
+  name), `answer` (accept, not now, mute) and `start` (role, code, remaining time, claimed name).
+  Board codec, Android codec and Windows simulator codec, with 73 new shared vectors (generated with
+  Python; the unknown-operation vector moved to 26).
+- `discovery_board` (companion): the board's people-nearby owner joins the responder, prober and request
+  owner to the radio and the phone. Discoverable is the stored public profile's visible flag with a
+  valid name (on by default, no new storage). A search probes 2 s apart within the prober's limits;
+  replies go out in their slot (40 ms); a waiting request is repeated every 3 s (30 s apart once an
+  answer arrived); a stored answer goes out again at most once a second, so replaying a request cannot
+  make the board transmit more. A start is claimed once by the phone's begin with its role and code.
+- `ConfigurationDirectOwner` routes OTDC 19-25 to a `DirectDiscoveryPort` (unavailable without one).
+- Review fixes: turning Discoverable off drops every queued frame, the waiting and outgoing requests
+  and every start; `phone_gone()` (called by the board when its phone disconnects or the owner
+  changes, next slice) stops the search and forgets the list, requests and starts; a new or stopped
+  search drops its queued probes; a full outbox lets its oldest frame go.
+- `discovery_board_tests` (12 groups): two and four simulated boards on one channel driven by OTDC
+  commands through the codec: ask, accept, start, claim and confirm; hidden and nameless boards; the
+  probe limit; not now and mute reaching the asker only as no answer; foreign, malformed and future
+  frames; the clock stepping back; replayed requests; three people listed.
 ### OT-0412 Wio Tracker L1 Pro internal-flash storage layer
 
 Issue #344 step 2, storage part (build only, D-234; not V1, D-123). PR #412. Firmwright journal

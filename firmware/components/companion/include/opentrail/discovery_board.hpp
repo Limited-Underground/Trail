@@ -1,0 +1,113 @@
+#pragma once
+// D-271 checkpoint 2: the board's people-nearby owner (DESIGN.md 4.1-4.3).
+// It joins the discovery responder and prober and the request owner to the
+// radio (frames in, frames out at their time) and to the phone (OTDC search,
+// heard, ask, outgoing, requests, answer, start). RAM only; app task only.
+//
+// Discoverable is the stored public profile's "visible" with a valid public
+// name: on by default (an absent profile is visible), off answers no probe and
+// holds no request (DESIGN.md 4.1, 8.4).
+//
+// Radio: nothing is sent until the person searches or someone probes. A
+// search sends its probes 2 s apart (the prober's limits apply); a reply goes
+// out in its random slot (40 ms each on the bench profile); an outgoing
+// request is repeated every 3 s while it waits (30 s apart once an answer has
+// arrived); an answer is sent at once and again for each repeat of the request.
+//
+// Pairing: an answered request gives a start (role, code, the peer's token
+// commitment). The phone reads it (start) and sends begin with that role and
+// code; the board's direct pairing then claims it (claim_start) and must keep
+// to it: candidate_matches on every candidate before locking onto it and on
+// the key the handshake reached, before committing and before confirm()
+// (Portfolio I-280).
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+
+#include "opentrail/direct_discovery_port.hpp"
+#include "opentrail/discovery_requests.hpp"
+
+namespace opentrail::companion::discovery {
+
+struct BoardDiscoveryTiming {
+    std::uint64_t slot_ms{40};          // reply slot width (bench profile v2, DESIGN.md 8.2)
+    std::uint64_t probe_every_ms{2000}; // between the probes of one search
+    std::uint64_t search_ms{10000};     // a search listens this long after its first probe
+    std::uint64_t request_every_ms{3000};
+    std::uint64_t answered_quiet_ms{30000};  // no repeat this long after an answer arrived
+    std::uint64_t answer_again_ms{1000};     // a stored answer goes out again at most this often
+};
+
+inline constexpr std::size_t kDiscoveryOutbox = 6;
+
+class BoardDiscovery final : public DirectDiscoveryPort {
+public:
+    BoardDiscovery(security::SecureRandomSource& random, const IdentityKey& identity, BoardDiscoveryTiming timing = {},
+                   ResponderLimits responder_limits = {}, ProberLimits prober_limits = {},
+                   RequestLimits request_limits = {})
+        : timing_(timing), responder_(random, identity, responder_limits), prober_(random, prober_limits),
+          requests_(random, responder_, identity, request_limits) {}
+    BoardDiscovery(const BoardDiscovery&) = delete;
+    BoardDiscovery& operator=(const BoardDiscovery&) = delete;
+
+    // The stored public profile (name and visible). Call at start and after
+    // every change. Hidden or nameless: no reply and no request; turning off
+    // also drops every frame not yet sent, the waiting and outgoing requests
+    // and every start (DESIGN.md 4.1: off answers no probe, holds no request).
+    void set_profile(const std::uint8_t* name, std::size_t size, bool visible);
+    // The phone that used these commands is gone (disconnected, or another
+    // owner or connection now): stop the search and forget everything it
+    // saw or set up: the list (names, tokens, salts), the requests (names),
+    // the starts, and every frame not yet sent. Replies to others' probes
+    // keep working.
+    [[nodiscard]] bool discoverable() const { return responder_.discoverable() && responder_.has_name(); }
+
+    // A received radio frame. True if it was a discovery frame (consumed,
+    // whatever its content); false leaves it to the other owners.
+    bool on_frame(const std::uint8_t* data, std::size_t size, std::uint64_t now_ms);
+    // The next frame due now, if any (out holds at least wire::kMaxFrameBytes).
+    [[nodiscard]] bool next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size);
+    [[nodiscard]] bool has_work(std::uint64_t now_ms) const;
+
+    // DirectDiscoveryPort: the phone's people-nearby commands.
+    [[nodiscard]] DirectConfigurationResult discovery(const DirectConfigurationCommand&, std::uint64_t now_ms) override;
+
+    // The phone's begin with this role and code: the start it names, once.
+    [[nodiscard]] std::optional<PairingStart> claim_start(PairingRole role, std::uint32_t code, std::uint64_t now_ms);
+    // The pairing from a claimed start reached its key and committed.
+    bool confirm(const PairingStart& start, std::uint64_t now_ms) { return requests_.confirm_paired(start, now_ms); }
+    // Restart, factory reset: forget everything.
+    void reset();
+    void phone_gone();
+
+    // For tests and logs.
+    [[nodiscard]] std::size_t queued_frames() const;
+    [[nodiscard]] const DiscoveryResponder& responder() const { return responder_; }
+    [[nodiscard]] PeerRequestOwner& requests() { return requests_; }
+
+private:
+    struct Out {
+        wire::FrameBuffer bytes{};
+        std::size_t size{0};
+        std::uint64_t not_before_ms{0};
+    };
+    template <class Frame>
+    bool queue(const Frame& frame, std::uint64_t not_before_ms);
+    void pull_starts(std::uint64_t now_ms);
+    void drop_queued(bool probes_only);
+    void forget_exchanges();
+    std::uint64_t seen(std::uint64_t now_ms) const { return now_ms > latest_ms_ ? now_ms : latest_ms_; }
+
+    const BoardDiscoveryTiming timing_;
+    DiscoveryResponder responder_;
+    DiscoveryProber prober_;
+    PeerRequestOwner requests_;
+    std::array<Out, kDiscoveryOutbox> outbox_{};
+    std::uint64_t search_until_ms_{0}, next_probe_ms_{0}, next_request_ms_{0}, next_answer_ms_{0}, latest_ms_{0};
+    // Starts taken from the request owner, waiting for the phone's begin.
+    std::array<std::optional<PairingStart>, kPendingStarts + 1> starts_{};
+};
+
+}  // namespace opentrail::companion::discovery
