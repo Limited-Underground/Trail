@@ -53,7 +53,53 @@ PersistentKvBackendError map_status(JournalStatus status)
 
 }  // namespace
 
+bool scrubbed_namespace(const char* namespace_name)
+{
+    if (namespace_name == nullptr) {
+        return false;
+    }
+    for (const char* name : kScrubbedNamespaces) {
+        if (std::strcmp(name, namespace_name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 JournalKvBackend::JournalKvBackend(FlashJournal& journal) : journal_(journal) {}
+
+JournalKvBackend::~JournalKvBackend()
+{
+    clear_pending();
+}
+
+void JournalKvBackend::clear_pending()
+{
+    pending_ = Pending::none;
+    secure_wipe(pending_key_.data(), pending_key_.size());
+    secure_wipe(pending_partition_.data(), pending_partition_.size());
+    secure_wipe(pending_namespace_.data(), pending_namespace_.size());
+    secure_wipe(pending_value_.data(), pending_value_.size());
+    secure_wipe(&pending_size_, sizeof(pending_size_));
+}
+
+bool JournalKvBackend::pending_clear() const
+{
+    if (pending_ != Pending::none || pending_size_ != 0) {
+        return false;
+    }
+    for (const auto byte : pending_value_) {
+        if (byte != 0) {
+            return false;
+        }
+    }
+    for (const auto c : pending_key_) {
+        if (c != '\0') {
+            return false;
+        }
+    }
+    return true;
+}
 
 bool JournalKvBackend::compose_key(const char* partition_label, const char* namespace_name, const char* key,
                                    std::array<char, kMaxKeyBytes + 1>& out)
@@ -139,14 +185,19 @@ PersistentKvBackendError JournalKvBackend::commit(const char* partition_label, c
         return PersistentKvBackendError::none;
     }
     const auto kind = pending_;
-    pending_ = Pending::none;
+    // The staged copy is wiped on every way out of this commit.
+    struct Wipe {
+        JournalKvBackend& backend;
+        ~Wipe() { backend.clear_pending(); }
+    } const wipe{*this};
     if (partition != pending_partition_ || name_space != pending_namespace_) {
         // A commit for another namespace never applies this one's mutation.
         return PersistentKvBackendError::invalid_argument;
     }
+    const auto retention = scrubbed_namespace(pending_namespace_.data()) ? Retention::scrub : Retention::keep;
     const auto status = kind == Pending::write
-                            ? journal_.write(pending_key_.data(), pending_value_.data(), pending_size_)
-                            : journal_.erase(pending_key_.data());
+                            ? journal_.write(pending_key_.data(), pending_value_.data(), pending_size_, retention)
+                            : journal_.erase(pending_key_.data(), retention);
     if (kind == Pending::erase && status == JournalStatus::not_found) {
         return PersistentKvBackendError::none;  // already absent: the wanted state holds
     }

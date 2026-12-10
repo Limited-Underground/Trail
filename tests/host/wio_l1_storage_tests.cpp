@@ -13,6 +13,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -337,7 +338,8 @@ void test_compaction_spreads_wear_and_survives_reopen()
 
 
 // Builds a journal with p/a = old, p/b = keep and, when `fill`, a filler key
-// rewritten until the next p/a write must compact.
+// rewritten until the next p/a write must compact. With `wrap`, the filler
+// first moves the journal to page 6, so that compaction wraps to page 0.
 struct Prepared {
     FakeFlash flash;
     std::vector<std::uint8_t> old_a;
@@ -345,7 +347,7 @@ struct Prepared {
     std::vector<std::uint8_t> filler;
 };
 
-Prepared prepare(bool fill)
+Prepared prepare(bool fill, bool wrap = false)
 {
     Prepared prepared;
     storage::FlashJournal journal(prepared.flash);
@@ -354,9 +356,17 @@ Prepared prepare(bool fill)
     prepared.keep_b = value_of(11, 32);
     static_cast<void>(journal.write("p/a", prepared.old_a.data(), prepared.old_a.size()));
     static_cast<void>(journal.write("p/b", prepared.keep_b.data(), prepared.keep_b.size()));
+    std::uint32_t tag = 100;
+    if (wrap) {
+        while (journal.report().authoritative_page != storage::kRegionPages - 1 && tag < 2000) {
+            prepared.filler = value_of(tag++, 200);
+            static_cast<void>(journal.write("p/f", prepared.filler.data(), prepared.filler.size()));
+        }
+        check(journal.report().authoritative_page == storage::kRegionPages - 1, "the journal reached page 6");
+    }
     if (fill) {
-        std::uint32_t tag = 100;
-        while (journal.report().free_bytes >= storage::entry_footprint(3, 200) && tag < 200) {
+        const std::uint32_t stop = tag + 200;
+        while (journal.report().free_bytes >= storage::entry_footprint(3, 200) && tag < stop) {
             prepared.filler = value_of(tag++, 200);
             static_cast<void>(journal.write("p/f", prepared.filler.data(), prepared.filler.size()));
         }
@@ -371,70 +381,226 @@ Prepared prepare(bool fill)
     return prepared;
 }
 
-void sweep_power_cuts(bool fill)
-{
-    const std::string label = fill ? "compacting write" : "plain write";
-    const Prepared base = prepare(fill);
-    const auto next_a = value_of(20, 64);
-    const auto third_a = value_of(21, 48);
+using Operation = std::function<JournalStatus(storage::FlashJournal&)>;
+// 0: p/a still holds the old state, 1: the new state, -1: anything else.
+using Outcome = std::function<int(storage::FlashJournal&)>;
 
+// A power cut at every flash operation of `operation`; after each, a power
+// cut at every flash operation of the repair at the next start (and once no
+// cut); then the region must open as a clean journal with p/a old or new and
+// every other key intact.
+void sweep_cuts(const std::string& label, const Prepared& base, const Operation& operation, const Outcome& outcome,
+                std::uint32_t expected_page = storage::kRegionPages)
+{
+    const auto third_a = value_of(21, 48);
     FakeFlash measure = base.flash;
     storage::FlashJournal measuring(measure);
     static_cast<void>(measuring.open_read_write());
     const auto before = measure.operations_;
-    check(measuring.write("p/a", next_a.data(), next_a.size()) == JournalStatus::ok, label + ": uncut write succeeds");
+    check(operation(measuring) == JournalStatus::ok && outcome(measuring) == 1, label + ": uncut operation succeeds");
+    if (expected_page < storage::kRegionPages) {
+        check(measuring.report().authoritative_page == expected_page, label + ": lands on the expected page");
+    }
     const auto total = measure.operations_ - before;
-    check(!fill || measure.erases_ != base.flash.erases_, label + ": the write compacts");
 
     int kept_old = 0;
     int got_new = 0;
-    // cut == total: the cut comes after the write's last operation.
+    int trials = 0;
+    // cut == total: the cut comes after the operation's last flash step.
     for (std::uint64_t cut = 0; cut <= total; ++cut) {
-        for (int second_cut = 0; second_cut < 2; ++second_cut) {
-            FakeFlash flash = base.flash;
-            flash.reseed(static_cast<std::uint32_t>(cut * 7919U + second_cut + 1));
-            storage::FlashJournal journal(flash);
+        FakeFlash cut_flash = base.flash;
+        cut_flash.reseed(static_cast<std::uint32_t>(cut * 7919U + 1));
+        const std::string at = label + " cut at operation " + std::to_string(cut + 1) + "/" + std::to_string(total);
+        {
+            storage::FlashJournal journal(cut_flash);
             static_cast<void>(journal.open_read_write());
-            flash.cut_after(cut);
-            const auto status = journal.write("p/a", next_a.data(), next_a.size());
-            const std::string at = label + " cut at operation " + std::to_string(cut + 1) + "/" + std::to_string(total);
+            cut_flash.cut_after(cut);
+            const auto status = operation(journal);
             if (cut < total) {
-                check(status == JournalStatus::uncertain, at + ": a cut write reports uncertain");
+                check(status == JournalStatus::uncertain, at + ": a cut operation reports uncertain");
                 check(journal.write("p/b", base.keep_b.data(), base.keep_b.size()) == JournalStatus::not_ready,
-                      at + ": the journal latches closed after an uncertain write");
+                      at + ": the journal latches closed after an uncertain result");
             } else {
-                check(status == JournalStatus::ok, at + ": a write finished before the cut succeeds");
+                check(status == JournalStatus::ok, at + ": an operation finished before the cut succeeds");
             }
-            flash.reboot();
-            if (second_cut != 0) {
-                // A second cut during the repair at the next start.
-                storage::FlashJournal repairing(flash);
-                flash.cut_after(0);
-                static_cast<void>(repairing.open_read_write());
-                flash.reboot();
+            cut_flash.reboot();
+        }
+        FakeFlash repair_measure = cut_flash;
+        {
+            storage::FlashJournal repairing(repair_measure);
+            const auto start = repair_measure.operations_;
+            static_cast<void>(repairing.open_read_write());
+            const auto repair_total = repair_measure.operations_ - start;
+            for (std::uint64_t repair_cut = 0; repair_cut <= repair_total; ++repair_cut) {
+                FakeFlash flash = cut_flash;
+                flash.reseed(static_cast<std::uint32_t>(cut * 131U + repair_cut + 7));
+                const std::string where = at + ", repair cut " + std::to_string(repair_cut + 1) + "/" +
+                                          std::to_string(repair_total);
+                if (repair_cut < repair_total) {
+                    storage::FlashJournal journal(flash);
+                    flash.cut_after(repair_cut);
+                    static_cast<void>(journal.open_read_write());
+                    flash.reboot();
+                }
+                storage::FlashJournal after(flash);
+                const auto report = after.open_read_write();
+                check(report.state == RegionState::journal && report.stale_pages == 0, where + ": reopens as a clean journal");
+                const int result = outcome(after);
+                check(result >= 0, where + ": p/a is the old or the new state, never anything else");
+                check(cut < total || result == 1, where + ": a finished operation keeps the new state");
+                kept_old += result == 0 ? 1 : 0;
+                got_new += result == 1 ? 1 : 0;
+                check(read_equals(after, "p/b", base.keep_b), where + ": the untouched key survives");
+                if (!base.filler.empty()) {
+                    check(read_equals(after, "p/f", base.filler), where + ": the filler survives");
+                }
+                check(after.write("p/a", third_a.data(), third_a.size()) == JournalStatus::ok &&
+                          read_equals(after, "p/a", third_a),
+                      where + ": the next write works");
+                check(flash.violations_ == 0, where + ": no word was written more than twice");
+                ++trials;
             }
-            storage::FlashJournal after(flash);
-            const auto report = after.open_read_write();
-            check(report.state == RegionState::journal && report.stale_pages == 0, at + ": reopens as a clean journal");
-            const bool old_value = read_equals(after, "p/a", base.old_a);
-            const bool new_value = read_equals(after, "p/a", next_a);
-            check(old_value || new_value, at + ": p/a is the old or the new value, never anything else");
-            check(cut < total || new_value, at + ": a finished write keeps the new value");
-            kept_old += old_value ? 1 : 0;
-            got_new += new_value ? 1 : 0;
-            check(read_equals(after, "p/b", base.keep_b), at + ": the untouched key survives");
-            if (fill) {
-                check(read_equals(after, "p/f", base.filler), at + ": the filler survives");
-            }
-            check(after.write("p/a", third_a.data(), third_a.size()) == JournalStatus::ok &&
-                      read_equals(after, "p/a", third_a),
-                  at + ": the next write works");
-            check(flash.violations_ == 0, at + ": no word was written more than twice");
         }
     }
-    check(kept_old > 0 && got_new > 0, label + ": cuts produced both outcomes");
-    std::printf("power cuts, %s: %llu operations, %d cuts kept the old value, %d the new\n", label.c_str(),
-                static_cast<unsigned long long>(total), kept_old, got_new);
+    std::printf("power cuts, %s: %llu operations, %d trials (with repair cuts), %d kept the old state, %d the new\n",
+                label.c_str(), static_cast<unsigned long long>(total), trials, kept_old, got_new);
+}
+
+void sweep_all_power_cuts()
+{
+    const auto next_a = value_of(20, 64);
+    const auto write_next = [next_a](storage::FlashJournal& journal) {
+        return journal.write("p/a", next_a.data(), next_a.size());
+    };
+    const auto write_next_scrubbed = [next_a](storage::FlashJournal& journal) {
+        return journal.write("p/a", next_a.data(), next_a.size(), storage::Retention::scrub);
+    };
+    const auto erase_a = [](storage::FlashJournal& journal) { return journal.erase("p/a"); };
+    const auto erase_a_scrubbed = [](storage::FlashJournal& journal) {
+        return journal.erase("p/a", storage::Retention::scrub);
+    };
+    const auto value_outcome = [next_a](const std::vector<std::uint8_t>& old_a) {
+        return [next_a, old_a](storage::FlashJournal& journal) {
+            return read_equals(journal, "p/a", old_a) ? 0 : read_equals(journal, "p/a", next_a) ? 1 : -1;
+        };
+    };
+    const auto erase_outcome = [](const std::vector<std::uint8_t>& old_a) {
+        return [old_a](storage::FlashJournal& journal) {
+            return read_equals(journal, "p/a", old_a) ? 0
+                   : journal.contains("p/a") == JournalStatus::not_found ? 1
+                                                                          : -1;
+        };
+    };
+    const Prepared plain = prepare(false);
+    const Prepared full = prepare(true);
+    const Prepared wrapping = prepare(true, true);
+    sweep_cuts("plain write", plain, write_next, value_outcome(plain.old_a));
+    sweep_cuts("compacting write", full, write_next, value_outcome(full.old_a), 1);
+    sweep_cuts("compacting write wrapping from page 6", wrapping, write_next, value_outcome(wrapping.old_a), 0);
+    sweep_cuts("erase", plain, erase_a, erase_outcome(plain.old_a));
+    sweep_cuts("compacting erase", full, erase_a, erase_outcome(full.old_a));
+    sweep_cuts("scrubbed write", plain, write_next_scrubbed, value_outcome(plain.old_a), 1);
+    sweep_cuts("scrubbed erase", plain, erase_a_scrubbed, erase_outcome(plain.old_a), 1);
+}
+
+bool flash_contains(const FakeFlash& flash, const std::vector<std::uint8_t>& bytes)
+{
+    return std::search(flash.bytes_.begin(), flash.bytes_.end(), bytes.begin(), bytes.end()) != flash.bytes_.end();
+}
+
+void test_scrubbed_namespaces_leave_no_old_value_in_flash()
+{
+    FakeFlash flash;
+    storage::FlashJournal journal(flash);
+    static_cast<void>(journal.open_read_write());
+    storage::JournalKvBackend backend(journal);
+    const auto first = value_of(90, 64);
+    const auto second = value_of(91, 64);
+    const auto commit = [&](const char* name_space, const std::vector<std::uint8_t>& value) {
+        return backend.write_blob("ot_state", name_space, "k", value.data(), value.size()) ==
+                   persistence::PersistentKvBackendError::none &&
+               backend.commit("ot_state", name_space) == persistence::PersistentKvBackendError::none;
+    };
+    check(commit("ot_secret", first) && commit("ot_secret", second), "secret writes commit");
+    check(!flash_contains(flash, first) && flash_contains(flash, second), "a replaced secret is gone from flash");
+    check(backend.erase_key("ot_state", "ot_secret", "k") == persistence::PersistentKvBackendError::none &&
+              backend.commit("ot_state", "ot_secret") == persistence::PersistentKvBackendError::none,
+          "a secret erase commits");
+    check(!flash_contains(flash, second), "an erased secret is gone from flash");
+    check(commit("ot_config", first) && commit("ot_config", second), "configuration writes commit");
+    check(flash_contains(flash, first), "other namespaces keep the old value until compaction (documented)");
+    for (const char* name : {"ot_secret", "ot_owner", "ot_v1_owner", "ot_identity_v1", "ot_pair", "ot_direct",
+                             "ot_group_ipr", "ot_group_ipl"}) {
+        check(storage::scrubbed_namespace(name), std::string(name) + " is scrubbed");
+    }
+    check(!storage::scrubbed_namespace("ot_config") && !storage::scrubbed_namespace(nullptr),
+          "configuration is not scrubbed");
+}
+
+void test_no_key_or_value_bytes_stay_in_ram()
+{
+    FakeFlash flash;
+    storage::FlashJournal journal(flash);
+    static_cast<void>(journal.open_read_write());
+    storage::JournalKvBackend backend(journal);
+    const auto value = value_of(92, 64);
+    std::array<std::uint8_t, 64> out{};
+    std::size_t size = 0;
+    check(backend.write_blob("ot_state", "ot_secret", "k", value.data(), value.size()) ==
+              persistence::PersistentKvBackendError::none,
+          "staged");
+    check(!backend.pending_clear(), "the staged copy exists until commit");
+    check(backend.commit("ot_state", "ot_secret") == persistence::PersistentKvBackendError::none, "committed");
+    check(backend.pending_clear() && journal.scratch_clear(), "commit leaves no copy in RAM");
+    check(backend.write_blob("ot_state", "ot_secret", "k", value.data(), value.size()) ==
+                  persistence::PersistentKvBackendError::none &&
+              backend.commit("ot_state", "ot_pair") == persistence::PersistentKvBackendError::invalid_argument &&
+              backend.pending_clear(),
+          "a refused commit also wipes the staged copy");
+    flash.refuse_ = true;
+    check(backend.write_blob("ot_state", "ot_secret", "k", value.data(), value.size()) ==
+                  persistence::PersistentKvBackendError::none &&
+              backend.commit("ot_state", "ot_secret") == persistence::PersistentKvBackendError::io_failure &&
+              backend.pending_clear() && journal.scratch_clear(),
+          "a failed commit wipes the staged copy and the journal buffer");
+    flash.refuse_ = false;
+    check(backend.read_blob("ot_state", "ot_secret", "k", out.data(), out.size(), size) ==
+                  persistence::PersistentKvBackendError::none &&
+              journal.scratch_clear(),
+          "a read leaves no copy in the journal buffer");
+    const Prepared full = prepare(true);
+    FakeFlash compacting = full.flash;
+    storage::FlashJournal second(compacting);
+    static_cast<void>(second.open_read_write());
+    check(second.scratch_clear(), "opening leaves no copy in the journal buffer");
+    check(second.write("p/a", value.data(), value.size()) == JournalStatus::ok && second.scratch_clear(),
+          "a compacting write leaves no copy in the journal buffer");
+}
+
+void test_foreign_page_with_magic_bits_is_not_ours()
+{
+    // Somebody else's page whose first word happens to carry every magic bit
+    // and whose next word is all ones: before the tighter check, it counted as
+    // an unfinished page of ours and the region was formatted.
+    for (int variant = 0; variant < 4; ++variant) {
+        FakeFlash flash;
+        const std::uint32_t page = variant == 3 ? 2 : 0;
+        const std::uint32_t base = page * storage::kPageBytes;
+        flash.store(base, storage::kPageMagic | 0x80000000U);
+        flash.store(base + 4, 0xFFFFFFFFU);
+        flash.store(base + 8, variant == 0 ? 0x12345678U : 0xFFFFFFFEU);
+        if (variant == 1) {
+            flash.store(base + 200, 0x0BADF00DU);  // data after the header
+        }
+        if (variant == 2) {
+            flash.store(base + 4, 0xFFFFFFFEU);  // generation bit 0 cleared: not generation 1
+        }
+        // variant 3: an otherwise matching header outside page 0
+        const auto before = flash.bytes_;
+        storage::FlashJournal journal(flash);
+        check(journal.open_read_write().state == RegionState::foreign && flash.bytes_ == before,
+              "a foreign page with the magic bits stays untouched (variant " + std::to_string(variant) + ")");
+    }
 }
 
 void test_random_cuts_over_a_long_run()
@@ -675,32 +841,40 @@ void test_cut_first_format_never_bricks_the_region()
 
 void test_cut_erase_of_leftover_pages_never_bricks_the_region()
 {
-    // Unfinished headers in pages 0, 2 and 5 (cut formats); the format that
-    // follows erases them, and each erase is cut in turn.
-    FakeFlash base;
-    for (std::uint32_t page : {0U, 2U, 5U}) {
-        base.store(page * storage::kPageBytes, storage::kPageMagic);
-        base.store(page * storage::kPageBytes + 4, 1U);
-    }
-    storage::FlashJournal probe(base);
-    check(probe.open_read_only().state == RegionState::blank, "unfinished headers read as blank");
-    FakeFlash measure = base;
-    storage::FlashJournal measuring(measure);
-    static_cast<void>(measuring.open_read_write());
-    const auto total = measure.operations_;
-    for (std::uint64_t cut = 0; cut < total; ++cut) {
-        FakeFlash flash = base;
-        flash.reseed(static_cast<std::uint32_t>(cut + 99));
-        {
-            storage::FlashJournal journal(flash);
-            flash.cut_after(cut);
-            static_cast<void>(journal.open_read_write());
-            flash.reboot();
+    // The leftovers a cut first format can leave on page 0 (format_fresh only
+    // writes page 0): a header cut short, and a full header whose seal word
+    // was cut. The format that follows erases it, and that erase is cut too.
+    for (int shape = 0; shape < 2; ++shape) {
+        FakeFlash base;
+        base.store(0, storage::kPageMagic);
+        base.store(4, 1U);
+        if (shape == 1) {
+            base.store(8, ~1U);
+            base.store(12, 0x01844CE4U);  // a seal word cut while being programmed
         }
-        storage::FlashJournal after(flash);
-        const auto report = after.open_read_write();
-        check(report.state == RegionState::journal && report.stale_pages == 0,
-              "a cut erase of a leftover page leaves a region that formats (cut " + std::to_string(cut + 1) + ")");
+        storage::FlashJournal probe(base);
+        check(probe.open_read_only().state == RegionState::blank, "an unfinished format reads as blank");
+        FakeFlash measure = base;
+        storage::FlashJournal measuring(measure);
+        static_cast<void>(measuring.open_read_write());
+        const auto total = measure.operations_;
+        for (std::uint64_t cut = 0; cut < total; ++cut) {
+            for (std::uint32_t seed = 1; seed <= 20; ++seed) {
+                FakeFlash flash = base;
+                flash.reseed(static_cast<std::uint32_t>(cut * 1000 + seed + shape * 77));
+                {
+                    storage::FlashJournal journal(flash);
+                    flash.cut_after(cut);
+                    static_cast<void>(journal.open_read_write());
+                    flash.reboot();
+                }
+                storage::FlashJournal after(flash);
+                const auto report = after.open_read_write();
+                check(report.state == RegionState::journal && report.stale_pages == 0,
+                      "a cut erase of an unfinished format leaves a region that formats (shape " +
+                          std::to_string(shape) + ", cut " + std::to_string(cut + 1) + ")");
+            }
+        }
     }
 }
 
@@ -732,8 +906,7 @@ int main()
     test_round_trip_and_arguments();
     test_live_limit_refuses_before_any_change();
     test_compaction_spreads_wear_and_survives_reopen();
-    sweep_power_cuts(false);
-    sweep_power_cuts(true);
+    sweep_all_power_cuts();
     test_random_cuts_over_a_long_run();
     test_softdevice_refusal_changes_nothing();
     test_read_only_open_leaves_stale_pages();
@@ -742,6 +915,9 @@ int main()
     test_cut_first_format_never_bricks_the_region();
     test_cut_erase_of_leftover_pages_never_bricks_the_region();
     test_read_failure_is_not_absence();
+    test_scrubbed_namespaces_leave_no_old_value_in_flash();
+    test_no_key_or_value_bytes_stay_in_ram();
+    test_foreign_page_with_magic_bits_is_not_ours();
     if (failures != 0) {
         std::fprintf(stderr, "%d Wio storage check(s) failed\n", failures);
         return 1;

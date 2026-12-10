@@ -103,6 +103,17 @@ struct RegionReport {
     bool torn_tail{false};          // an interrupted entry header ends the log
 };
 
+// Whether an older value of a key may stay in flash after it is replaced or
+// erased. keep: until the page next compacts (like NVS). scrub: the write
+// compacts at once, so the page that held the old value is erased before ok.
+enum class Retention : std::uint8_t {
+    keep = 0,
+    scrub,
+};
+
+// Overwrites memory in a way the compiler may not drop.
+void secure_wipe(void* data, std::size_t size);
+
 [[nodiscard]] const char* region_state_name(RegionState state);
 [[nodiscard]] const char* journal_status_name(JournalStatus status);
 [[nodiscard]] std::uint32_t crc32(const std::uint8_t* data, std::size_t size, std::uint32_t crc = 0);
@@ -110,6 +121,9 @@ struct RegionReport {
 class FlashJournal {
 public:
     explicit FlashJournal(FlashPort& flash);
+    ~FlashJournal();
+    FlashJournal(const FlashJournal&) = delete;
+    FlashJournal& operator=(const FlashJournal&) = delete;
 
     // Reads only: classifies the region and, for a journal, opens it for reads.
     [[nodiscard]] RegionReport open_read_only();
@@ -124,12 +138,15 @@ public:
                                      std::size_t& actual_size);
     [[nodiscard]] JournalStatus contains(const char* key);
     // Durable on ok: programmed and read back. Replaces the key's value.
-    [[nodiscard]] JournalStatus write(const char* key, const std::uint8_t* data, std::size_t size);
+    [[nodiscard]] JournalStatus write(const char* key, const std::uint8_t* data, std::size_t size,
+                                      Retention retention = Retention::keep);
     // Durable on ok. not_found when the key holds no value (nothing written).
-    [[nodiscard]] JournalStatus erase(const char* key);
+    [[nodiscard]] JournalStatus erase(const char* key, Retention retention = Retention::keep);
 
     [[nodiscard]] RegionReport report() const { return report_; }
     [[nodiscard]] bool writable() const { return open_ && writable_ && !faulted_; }
+    // Test hook: no key or value bytes are left in the journal's buffer.
+    [[nodiscard]] bool scratch_clear() const;
 
     [[nodiscard]] static bool valid_key(const char* key, std::size_t& length);
 
@@ -164,6 +181,9 @@ private:
     [[nodiscard]] RegionReport classify();
     [[nodiscard]] bool read_word(std::uint32_t offset, std::uint32_t& word);
     [[nodiscard]] bool page_erased(std::uint32_t page, bool& erased);
+    // True when everything after the page header is valid entries followed
+    // only by erased bytes: the body an unfinished page of ours can have.
+    [[nodiscard]] bool page_body_is_entries(std::uint32_t page);
     // Reads the entry at offset; on a valid entry scratch_ holds key and value.
     [[nodiscard]] bool parse_entry(std::uint32_t offset, std::uint32_t page_end, Entry& entry, bool& torn_header);
     // One pass over the page: rebuilds the live index and finds the log end.
@@ -178,7 +198,9 @@ private:
     // Appends one entry whose key and value bytes are in scratch_.
     [[nodiscard]] JournalStatus append(std::uint32_t at, std::size_t key_bytes, std::size_t value_bytes,
                                        bool tombstone, std::uint32_t& next);
-    [[nodiscard]] JournalStatus mutate(const char* key, const std::uint8_t* value, std::size_t size, bool tombstone);
+    [[nodiscard]] JournalStatus mutate(const char* key, const std::uint8_t* value, std::size_t size, bool tombstone,
+                                       Retention retention);
+    void wipe_scratch();
     [[nodiscard]] JournalStatus compact();
     [[nodiscard]] JournalStatus format_fresh();
     [[nodiscard]] JournalStatus erase_stale_pages();

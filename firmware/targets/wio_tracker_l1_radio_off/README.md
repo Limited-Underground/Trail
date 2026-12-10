@@ -97,13 +97,31 @@ one, so it can never make a stale page look newer.
 
 **Opening.** `open_read_only()` reads only. `open_read_write()` formats an
 erased region and erases pages left over by an interrupted compaction or an
-interrupted format. A header cut short while being written or erased keeps
-its bits between erased and written, so it is recognised as an unfinished
-page of ours and the region formats again instead of staying closed. A
+interrupted format. The first format only ever writes page 0 with
+generation 1; a cut while it is written, or while it is erased again, leaves
+every header word between erased and written and the rest of the page erased,
+so that page is recognised as an unfinished format of ours and the region
+formats again instead of staying closed. Any other unknown page counts as
+somebody else's data. A
 region holding anything else (for example the Meshtastic file system now on
 the unit) is reported as `foreign` and never formatted automatically; only
 `erase_region()` clears it, and only an owner-approved first provision or
 factory reset may call it. The radio-off image calls neither.
+
+**Old values and secrets.** Replacing or erasing a value appends a new
+entry; the older entry stays in flash until its page compacts, as NVS keeps it
+until its page is erased. For the namespaces that hold keys, secrets, owner and
+pairing records (`kScrubbedNamespaces` in `wio_l1_journal_kv.hpp`: `ot_secret`,
+`ot_owner`, `ot_v1_owner`, `ot_identity_v1`, `ot_pair`, `ot_direct`,
+`ot_group_ipr`, `ot_group_ipl`) a commit compacts at once, so the page holding
+the old value is erased before the commit reports success (two page erases per
+such commit). If the power is cut during that compaction, the commit reports
+uncertain and the old value can stay in flash until the next compaction. In
+RAM, the journal's buffer, the adapter's staged copy and the temporaries are
+wiped on every way out of a read, write, erase, compaction and commit, and in
+the destructors. The shared `PersistentStorageKv` adapter keeps its own
+64-byte working copies of the slots it serves; that is shared code, unchanged
+here.
 
 **Limits.** Values up to 512 bytes, keys up to 47 characters, at most
 2,048 bytes of live entries (102 keys) per journal. That holds the V1 owner
@@ -133,6 +151,7 @@ them (pre-mortem R-09).
 | Encryption at rest | None in the V1 bench build: neither flash nor NVS encryption is set in `sdkconfig.defaults`; the encrypted `OAP0` store is design only (Decision 0028) | None. The nRF52840 has no counterpart of the HMAC eFuse key that protects encrypted NVS; `OAP0` is not provided here either |
 | Physical readout | Plain NVS is readable over USB with the ROM download mode | Readable over SWD unless APPROTECT is set, and possibly through the UF2 bootloader's `CURRENT.UF2` (unverified, stage 2) |
 | Corruption | NVS entry CRC | Entry CRC-32 and commit word; a page that is not ours is never formatted automatically |
+| Replaced secrets | Stay in flash until NVS erases the page | Scrubbed at commit for the key, secret, owner and pairing namespaces; other values stay until compaction |
 
 The security model is therefore the same as the Heltec V1 build: stored
 records are protected against corruption and torn writes, not against someone
@@ -149,10 +168,13 @@ its bond keys and owner record will live in this journal.
   against a fake flash that behaves like the nRF52840 NVMC (word aligned,
   bits only cleared, at most two writes per word, a SoftDevice-owned mode that
   refuses). A power cut at every single flash operation of a plain write and
-  of a compacting write, also with a second cut during the repair at the next
-  start; cuts at every step of the first format and of erasing leftover pages;
-  a failing read is never taken as a missing key; 4,000 random steps with
-  random cuts; wear spread; foreign and blank
+  of a compacting write, an erase, a compacting erase, a compaction that wraps from page 6
+  to page 0, a scrubbed write and a scrubbed erase, each followed by a cut at
+  every flash operation of the repair at the next start; cuts at every step
+  of the first format and of erasing its leftover page; scrubbed namespaces
+  leave no old value in flash; no key or value bytes left in RAM; foreign
+  pages that carry the magic bits stay untouched; a failing read is never
+  taken as a missing key; 4,000 random steps with random cuts; wear spread; foreign and blank
   regions; the live limit; the shared `PersistentStorageKv` adapter across a
   restart.
 - `tests/host/wio_tracker_l1_target_tests.py`: upload refused, no RadioLib or

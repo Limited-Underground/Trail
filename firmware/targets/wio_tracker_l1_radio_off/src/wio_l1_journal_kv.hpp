@@ -18,9 +18,23 @@ namespace opentrail::wio_l1::storage {
 // NVS name limits, kept so the same names fit both targets.
 inline constexpr std::size_t kMaxNameBytes = 15;
 
+// Namespaces holding keys, secrets, owner and pairing records (the Heltec
+// target's names). A replaced or erased value there is scrubbed from flash
+// before commit() succeeds (Retention::scrub): two page erases per commit.
+// Other namespaces keep older values until the page next compacts, as NVS
+// keeps them until its page is erased.
+inline constexpr const char* kScrubbedNamespaces[] = {
+    "ot_secret", "ot_owner", "ot_v1_owner", "ot_identity_v1", "ot_pair", "ot_direct", "ot_group_ipr", "ot_group_ipl",
+};
+
+[[nodiscard]] bool scrubbed_namespace(const char* namespace_name);
+
 class JournalKvBackend final : public persistence::PersistentKvBackend {
 public:
     explicit JournalKvBackend(FlashJournal& journal);
+    ~JournalKvBackend() override;
+    JournalKvBackend(const JournalKvBackend&) = delete;
+    JournalKvBackend& operator=(const JournalKvBackend&) = delete;
 
     [[nodiscard]] persistence::PersistentKvBackendError read_blob(const char* partition_label,
                                                                   const char* namespace_name, const char* key,
@@ -37,6 +51,8 @@ public:
                                                                const char* namespace_name) override;
 
     [[nodiscard]] bool pending() const { return pending_ != Pending::none; }
+    // Test hook: no staged key or value bytes are left in memory.
+    [[nodiscard]] bool pending_clear() const;
     // Builds "partition/namespace/key"; false when a name is empty, too long or
     // uses a character other than a-z, 0-9 and '_'.
     [[nodiscard]] static bool compose_key(const char* partition_label, const char* namespace_name, const char* key,
@@ -44,6 +60,8 @@ public:
 
 private:
     enum class Pending : std::uint8_t { none, write, erase };
+
+    void clear_pending();
 
     FlashJournal& journal_;
     Pending pending_{Pending::none};

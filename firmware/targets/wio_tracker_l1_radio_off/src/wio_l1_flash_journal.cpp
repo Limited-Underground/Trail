@@ -37,7 +37,30 @@ std::uint32_t entry_crc(std::uint32_t header, const std::uint8_t* data, std::siz
     return crc32(data, size, crc32(header_bytes, sizeof(header_bytes)));
 }
 
+// Runs a cleanup when the enclosing scope ends, on every return path.
+template <typename Cleanup>
+class OnExit {
+public:
+    explicit OnExit(Cleanup cleanup) : cleanup_(cleanup) {}
+    ~OnExit() { cleanup_(); }
+    OnExit(const OnExit&) = delete;
+    OnExit& operator=(const OnExit&) = delete;
+
+private:
+    Cleanup cleanup_;
+};
+
 }  // namespace
+
+void secure_wipe(void* data, std::size_t size)
+{
+    auto* bytes = static_cast<volatile std::uint8_t*>(data);
+    while (size > 0) {
+        *bytes = 0;
+        ++bytes;
+        --size;
+    }
+}
 
 const char* region_state_name(RegionState state)
 {
@@ -92,6 +115,26 @@ std::uint32_t crc32(const std::uint8_t* data, std::size_t size, std::uint32_t cr
 
 FlashJournal::FlashJournal(FlashPort& flash) : flash_(flash) {}
 
+FlashJournal::~FlashJournal()
+{
+    wipe_scratch();
+}
+
+void FlashJournal::wipe_scratch()
+{
+    secure_wipe(scratch_.data(), scratch_.size());
+}
+
+bool FlashJournal::scratch_clear() const
+{
+    for (const auto byte : scratch_) {
+        if (byte != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool FlashJournal::valid_key(const char* key, std::size_t& length)
 {
     length = 0;
@@ -138,6 +181,42 @@ bool FlashJournal::page_erased(std::uint32_t page, bool& erased)
     return true;
 }
 
+bool FlashJournal::page_body_is_entries(std::uint32_t page)
+{
+    const OnExit wipe([this] { wipe_scratch(); });
+    const std::uint32_t page_end = page_base(page) + kPageBytes;
+    std::uint32_t offset = page_base(page) + kPageHeaderBytes;
+    while (offset + kEntryOverheadBytes <= page_end) {
+        std::uint32_t w0 = 0;
+        if (!read_word(offset, w0)) {
+            return false;
+        }
+        if (w0 == kErasedWord) {
+            break;
+        }
+        Entry entry{};
+        bool torn_header = false;
+        if (!parse_entry(offset, page_end, entry, torn_header) || torn_header || !entry.valid) {
+            return false;
+        }
+        offset += entry_footprint(entry.key_bytes, entry.value_bytes);
+    }
+    std::uint8_t chunk[16]{};
+    while (offset < page_end) {
+        const std::uint32_t take = page_end - offset < sizeof(chunk) ? page_end - offset : sizeof(chunk);
+        if (flash_.read(offset, chunk, take) != FlashResult::ok) {
+            return false;
+        }
+        for (std::uint32_t index = 0; index < take; ++index) {
+            if (chunk[index] != 0xFFU) {
+                return false;
+            }
+        }
+        offset += take;
+    }
+    return true;
+}
+
 FlashJournal::PageInfo FlashJournal::classify_page(std::uint32_t page)
 {
     bool erased = false;
@@ -158,15 +237,17 @@ FlashJournal::PageInfo FlashJournal::classify_page(std::uint32_t page)
         // being programmed) leaves the page unsealed: its copy is not trusted.
         return {header[3] == kSealedWord ? PageKind::sealed : PageKind::unsealed, header[1]};
     }
-    // A header cut short while being programmed, or a page of ours cut short
-    // while being erased, has bits only between erased and written: the magic
-    // word keeps every magic bit, and generation and its complement together
-    // still cover every bit. Such a page is an unfinished one of ours, never
-    // authoritative; anything else is somebody else's data. A page whose
-    // header reads erased but holds data elsewhere counts as somebody else's
-    // (it could be another file system's free block): staying closed is safer.
-    if (header[0] != kErasedWord && (header[0] & kPageMagic) == kPageMagic &&
-        (header[1] | header[2]) == kErasedWord) {
+    // With no sealed page anywhere, the only unfinished page of ours is the
+    // first format: page 0, generation 1 (format_fresh). A cut while it was
+    // programmed, or a cut while it was erased again, leaves every word
+    // between erased and written: the magic word keeps every magic bit,
+    // generation keeps bit 0, its complement keeps all bits but bit 0, and
+    // the body stays erased. The seal word can hold anything (a cut seal,
+    // then a cut erase). Pages of later generations are only ever unfinished
+    // beside a sealed page, where any other page is stale anyway. Anything
+    // else is somebody else's data and stays untouched.
+    if (page == 0 && (header[0] & kPageMagic) == kPageMagic && (header[1] & 1U) != 0 &&
+        (header[2] | 1U) == kErasedWord && page_body_is_entries(page)) {
         return {PageKind::unsealed, 0};
     }
     return {PageKind::other, 0};
@@ -214,6 +295,7 @@ int FlashJournal::live_key_equals(const Live& live, const char* key, std::size_t
         return 0;
     }
     std::uint8_t stored[kMaxKeyBytes]{};
+    const OnExit wipe([&stored] { secure_wipe(stored, sizeof(stored)); });
     if (flash_.read(page_base(page_) + live.offset + 3 * kWordBytes, stored, key_length) != FlashResult::ok) {
         return -1;
     }
@@ -288,6 +370,7 @@ bool FlashJournal::build_index(std::uint32_t page, PageScan& scan)
             char key[kMaxKeyBytes]{};
             std::memcpy(key, scratch_.data(), entry.key_bytes);
             const int at = find_live(key, entry.key_bytes);
+            secure_wipe(key, sizeof(key));
             if (at < 0) {
                 return false;
             }
@@ -345,6 +428,7 @@ JournalStatus FlashJournal::append(std::uint32_t at, std::size_t key_bytes, std:
         return status == JournalStatus::not_ready ? JournalStatus::not_ready : JournalStatus::uncertain;
     }
     std::uint32_t words[3] = {~header, entry_crc(header, scratch_.data(), data_bytes), 0};
+    const OnExit wipe_words([&words] { secure_wipe(words, sizeof(words)); });
     for (std::uint32_t index = 0; index < 2; ++index) {
         if (program(at + (index + 1) * kWordBytes, words[index]) != JournalStatus::ok) {
             return JournalStatus::uncertain;
@@ -357,7 +441,9 @@ JournalStatus FlashJournal::append(std::uint32_t at, std::size_t key_bytes, std:
         const std::uint32_t word = static_cast<std::uint32_t>(chunk[0]) | (static_cast<std::uint32_t>(chunk[1]) << 8) |
                                    (static_cast<std::uint32_t>(chunk[2]) << 16) |
                                    (static_cast<std::uint32_t>(chunk[3]) << 24);
-        if (program(at + 3 * kWordBytes + static_cast<std::uint32_t>(done), word) != JournalStatus::ok) {
+        const auto programmed = program(at + 3 * kWordBytes + static_cast<std::uint32_t>(done), word);
+        secure_wipe(chunk, sizeof(chunk));
+        if (programmed != JournalStatus::ok) {
             return JournalStatus::uncertain;
         }
     }
@@ -493,6 +579,7 @@ void FlashJournal::refresh_report()
 
 RegionReport FlashJournal::open_read_only()
 {
+    const OnExit wipe([this] { wipe_scratch(); });
     open_ = false;
     writable_ = false;
     faulted_ = false;
@@ -548,6 +635,7 @@ RegionReport FlashJournal::open_read_write()
 
 JournalStatus FlashJournal::erase_region()
 {
+    const OnExit wipe([this] { wipe_scratch(); });
     open_ = false;
     writable_ = false;
     faulted_ = false;
@@ -561,6 +649,7 @@ JournalStatus FlashJournal::erase_region()
 
 JournalStatus FlashJournal::read(const char* key, std::uint8_t* out, std::size_t capacity, std::size_t& actual_size)
 {
+    const OnExit wipe([this] { wipe_scratch(); });
     actual_size = 0;
     std::size_t key_length = 0;
     if (!valid_key(key, key_length) || (out == nullptr && capacity != 0)) {
@@ -637,7 +726,9 @@ JournalStatus FlashJournal::compact()
     }
     // Copy each live key's newest entry; the old page stays authoritative
     // until the seal word below is programmed.
+    const OnExit wipe([this] { wipe_scratch(); });
     std::array<std::uint16_t, kMaxLiveKeys> moved{};
+    const OnExit wipe_moved([&moved] { secure_wipe(moved.data(), sizeof(moved)); });
     std::uint32_t at = page_base(target) + kPageHeaderBytes;
     for (int index = 0; index < live_count_; ++index) {
         const auto& live = live_[static_cast<std::size_t>(index)];
@@ -671,8 +762,10 @@ JournalStatus FlashJournal::compact()
     return JournalStatus::ok;
 }
 
-JournalStatus FlashJournal::mutate(const char* key, const std::uint8_t* value, std::size_t size, bool tombstone)
+JournalStatus FlashJournal::mutate(const char* key, const std::uint8_t* value, std::size_t size, bool tombstone,
+                                   Retention retention)
 {
+    const OnExit wipe([this] { wipe_scratch(); });
     std::size_t key_length = 0;
     if (!valid_key(key, key_length) || size > kMaxValueBytes || (value == nullptr && size != 0)) {
         return JournalStatus::invalid_argument;
@@ -730,18 +823,26 @@ JournalStatus FlashJournal::mutate(const char* key, const std::uint8_t* value, s
         index_set(at, {static_cast<std::uint16_t>(written_at - page_base(page_)), static_cast<std::uint8_t>(key_length),
                        static_cast<std::uint16_t>(size)});
     }
+    if (retention == Retention::scrub) {
+        // The new value (or tombstone) is durable; compacting now copies only
+        // live entries and erases the page that held the older value. The
+        // ring target was erased first, so no other page keeps it either.
+        if (compact() != JournalStatus::ok) {
+            return fail_uncertain();
+        }
+    }
     refresh_report();
     return JournalStatus::ok;
 }
 
-JournalStatus FlashJournal::write(const char* key, const std::uint8_t* data, std::size_t size)
+JournalStatus FlashJournal::write(const char* key, const std::uint8_t* data, std::size_t size, Retention retention)
 {
-    return mutate(key, data, size, false);
+    return mutate(key, data, size, false, retention);
 }
 
-JournalStatus FlashJournal::erase(const char* key)
+JournalStatus FlashJournal::erase(const char* key, Retention retention)
 {
-    return mutate(key, nullptr, 0, true);
+    return mutate(key, nullptr, 0, true, retention);
 }
 
 }  // namespace opentrail::wio_l1::storage
