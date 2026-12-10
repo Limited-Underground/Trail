@@ -22,7 +22,11 @@ wired in the next slice, so the board image does not change yet. No board or pho
   answer arrived); a stored answer goes out again at most once a second, so replaying a request cannot
   make the board transmit more. A start is claimed once by the phone's begin with its role and code.
 - `ConfigurationDirectOwner` routes OTDC 19-25 to a `DirectDiscoveryPort` (unavailable without one).
-- `discovery_board_tests` (6 groups): two and four simulated boards on one channel driven by OTDC
+- Review fixes: turning Discoverable off drops every queued frame, the waiting and outgoing requests
+  and every start; `phone_gone()` (called by the board when its phone disconnects or the owner
+  changes, next slice) stops the search and forgets the list, requests and starts; a new or stopped
+  search drops its queued probes; a full outbox lets its oldest frame go.
+- `discovery_board_tests` (12 groups): two and four simulated boards on one channel driven by OTDC
   commands through the codec: ask, accept, start, claim and confirm; hidden and nameless boards; the
   probe limit; not now and mute reaching the asker only as no answer; foreign, malformed and future
   frames; the clock stepping back; replayed requests; three people listed.

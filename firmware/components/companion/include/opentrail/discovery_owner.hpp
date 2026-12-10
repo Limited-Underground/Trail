@@ -146,6 +146,14 @@ public:
     // False without secure random bytes or for an ask v1 does not know.
     bool start(std::uint8_t ask);
     void stop() { searching_ = false; }
+    // The phone is gone: stop, and forget the list (names, tokens, salts).
+    void forget() {
+        searching_ = false;
+        heard_ = {};
+        heard_count_ = 0;
+        probe_ = {};
+        sent_in_search_ = 0;
+    }
     [[nodiscard]] bool searching() const { return searching_; }
     [[nodiscard]] const wire::ProbeId& probe_id() const { return probe_.id; }
     // The next probe to transmit now (with the filter of what was heard), or

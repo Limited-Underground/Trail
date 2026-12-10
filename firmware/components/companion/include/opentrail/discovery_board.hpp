@@ -53,8 +53,15 @@ public:
     BoardDiscovery& operator=(const BoardDiscovery&) = delete;
 
     // The stored public profile (name and visible). Call at start and after
-    // every change. Hidden or nameless: no reply, no request, tokens forgotten.
+    // every change. Hidden or nameless: no reply and no request; turning off
+    // also drops every frame not yet sent, the waiting and outgoing requests
+    // and every start (DESIGN.md 4.1: off answers no probe, holds no request).
     void set_profile(const std::uint8_t* name, std::size_t size, bool visible);
+    // The phone that used these commands is gone (disconnected, or another
+    // owner or connection now): stop the search and forget everything it
+    // saw or set up: the list (names, tokens, salts), the requests (names),
+    // the starts, and every frame not yet sent. Replies to others' probes
+    // keep working.
     [[nodiscard]] bool discoverable() const { return responder_.discoverable() && responder_.has_name(); }
 
     // A received radio frame. True if it was a discovery frame (consumed,
@@ -73,8 +80,10 @@ public:
     bool confirm(const PairingStart& start, std::uint64_t now_ms) { return requests_.confirm_paired(start, now_ms); }
     // Restart, factory reset: forget everything.
     void reset();
+    void phone_gone();
 
     // For tests and logs.
+    [[nodiscard]] std::size_t queued_frames() const;
     [[nodiscard]] const DiscoveryResponder& responder() const { return responder_; }
     [[nodiscard]] PeerRequestOwner& requests() { return requests_; }
 
@@ -87,6 +96,8 @@ private:
     template <class Frame>
     bool queue(const Frame& frame, std::uint64_t not_before_ms);
     void pull_starts(std::uint64_t now_ms);
+    void drop_queued(bool probes_only);
+    void forget_exchanges();
     std::uint64_t seen(std::uint64_t now_ms) const { return now_ms > latest_ms_ ? now_ms : latest_ms_; }
 
     const BoardDiscoveryTiming timing_;

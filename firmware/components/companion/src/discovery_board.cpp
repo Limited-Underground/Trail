@@ -22,19 +22,51 @@ std::uint32_t remaining(std::uint64_t deadline_ms, std::uint64_t now_ms) {
 }  // namespace
 
 void BoardDiscovery::set_profile(const std::uint8_t* name, std::size_t size, bool visible) {
+    const bool was = discoverable();
     const bool named = responder_.set_name(name, size);
     (void)requests_.set_name(name, size);
     // Off (hidden, or no valid name): no reply, no request held, tokens forgotten.
     responder_.set_discoverable(visible && named);
+    // Turning off sends nothing more: queued replies, requests, answers and
+    // starts go too (the search, if any, is the person's own and may go on).
+    if (was && !discoverable()) forget_exchanges();
+}
+
+void BoardDiscovery::drop_queued(bool probes_only) {
+    for (auto& o : outbox_) {
+        if (o.size == 0) continue;
+        const bool probe = (o.bytes[2] & 0x0fU) == static_cast<std::uint8_t>(wire::FrameType::probe);
+        if (!probes_only || probe) o = {};
+    }
+}
+
+void BoardDiscovery::forget_exchanges() {
+    drop_queued(false);
+    requests_.reset();
+    starts_ = {};
+    next_request_ms_ = next_answer_ms_ = 0;
+}
+
+void BoardDiscovery::phone_gone() {
+    prober_.forget();
+    search_until_ms_ = next_probe_ms_ = 0;
+    forget_exchanges();
+}
+
+std::size_t BoardDiscovery::queued_frames() const {
+    std::size_t n = 0;
+    for (const auto& o : outbox_) if (o.size != 0) ++n;
+    return n;
 }
 
 template <class Frame>
 bool BoardDiscovery::queue(const Frame& frame, std::uint64_t not_before_ms) {
-    // A free place, or the one due last gives way (the newest frames matter most).
+    // A free place, or the oldest waiting frame gives way: the newest frames
+    // answer the newest probes and requests.
     auto* place = &outbox_[0];
     for (auto& o : outbox_) {
         if (o.size == 0) { place = &o; break; }
-        if (o.not_before_ms > place->not_before_ms) place = &o;
+        if (o.not_before_ms < place->not_before_ms) place = &o;
     }
     Out out{};
     out.size = wire::encode(frame, out.bytes.data(), out.bytes.size());
@@ -135,16 +167,19 @@ DirectConfigurationResult BoardDiscovery::discovery(const DirectConfigurationCom
     const auto& d = command.discovery;
     switch (command.operation) {
         case Op::search: {
+            // A new or stopped search drops the probes of the last one not yet sent.
+            drop_queued(true);
             if (d.action == 2) {
                 prober_.stop();
                 search_until_ms_ = 0;
                 result.status = Status::ok;
                 break;
             }
-            if (!prober_.start(wire::kAskPeople)) { result.status = Status::busy; break; }
+            if (!prober_.start(wire::kAskPeople)) { search_until_ms_ = 0; result.status = Status::busy; break; }
             const auto probe = prober_.next_probe(now_ms);
             if (!probe) {  // 6 probes per 10 minutes: the board holds this search
                 prober_.stop();
+                search_until_ms_ = 0;
                 result.status = Status::busy;
                 break;
             }

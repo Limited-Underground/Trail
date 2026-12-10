@@ -295,6 +295,224 @@ void replayed_requests_are_rate_limited() {
     ++groups;
 }
 
+// Helpers for the review groups: Ana finds Bob and asks him.
+DirectConfigurationCommand ask_for(const DirectConfigurationResult& heard) {
+    DirectConfigurationCommand ask{Op::ask};
+    ask.discovery.probe = heard.discovery.probe;
+    ask.discovery.salt = heard.discovery.salt;
+    ask.discovery.token = heard.discovery.token;
+    return ask;
+}
+w::Request asked(Board& ana, Board& bob, std::uint64_t& t) {
+    Air air({&ana, &bob});
+    CHECK(ana.simple(Op::search, t, 1).status == Status::ok);
+    air.run(t, t + 3000);
+    t += 3000;
+    const auto heard = ana.simple(Op::heard, t, 0, 0);
+    CHECK(heard.status == Status::ok && ana.phone(ask_for(heard), t).status == Status::ok);
+    std::array<std::uint8_t, w::kMaxFrameBytes> out{};
+    std::size_t size = 0;
+    CHECK(ana.discovery.next_frame(t, out.data(), size));
+    w::Frame f{};
+    CHECK(w::decode(out.data(), size, f) == w::DecodeResult::ok && f.type == w::FrameType::request);
+    return f.request;
+}
+std::vector<std::uint8_t> encoded(const w::Answer& a) {
+    std::array<std::uint8_t, w::kMaxFrameBytes> out{};
+    const auto n = w::encode(a, out.data(), out.size());
+    CHECK(n != 0);
+    return {out.begin(), out.begin() + n};
+}
+
+// Coordinator review of #417: turning Discoverable off sends nothing more.
+void hiding_drops_everything_not_yet_sent() {
+    scenario = "hiding drops queued frames";
+    Board ana(16, "Ana"), bob(17, "Bob");
+    // A probe reaches Bob; his reply waits in its slot; Bob hides at once.
+    w::Probe probe{};
+    probe.id = {7, 7, 7, 7};
+    std::array<std::uint8_t, w::kMaxFrameBytes> bytes{};
+    const auto n = w::encode(probe, bytes.data(), bytes.size());
+    CHECK(bob.discovery.on_frame(bytes.data(), n, 80000));
+    CHECK(bob.discovery.queued_frames() == 1);
+    bob.discovery.set_profile(reinterpret_cast<const std::uint8_t*>("Bob"), 3, false);
+    CHECK(bob.discovery.queued_frames() == 0);
+    std::array<std::uint8_t, w::kMaxFrameBytes> out{};
+    std::size_t size = 0;
+    for (std::uint64_t t = 80000; t < 82000; t += 10) CHECK(!bob.discovery.next_frame(t, out.data(), size));
+    // A held request and an outgoing request go too.
+    Board cy(18, "Cy"), dee(19, "Dee");
+    std::uint64_t t = 90000;
+    const auto request = asked(cy, dee, t);
+    std::array<std::uint8_t, w::kMaxFrameBytes> rq{};
+    const auto rn = w::encode(request, rq.data(), rq.size());
+    CHECK(dee.discovery.on_frame(rq.data(), rn, t));
+    CHECK(dee.simple(Op::requests, t, 0, 0).status == Status::ok);
+    dee.discovery.set_profile(reinterpret_cast<const std::uint8_t*>("Dee"), 3, false);
+    CHECK(dee.simple(Op::requests, t, 0, 0).status == Status::busy);
+    cy.discovery.set_profile(reinterpret_cast<const std::uint8_t*>("Cy"), 2, false);
+    CHECK(cy.simple(Op::outgoing, t).status == Status::busy);  // none
+    // Cy's own search may go on (hiding is about being found), but no request leaves.
+    for (std::uint64_t u = t; u < t + 10000; u += 10) {
+        while (cy.discovery.next_frame(u, out.data(), size)) {
+            w::Frame f{};
+            CHECK(w::decode(out.data(), size, f) == w::DecodeResult::ok && f.type == w::FrameType::probe);
+        }
+    }
+    // Calling it again while off changes nothing; turning on again starts clean.
+    dee.discovery.set_profile(reinterpret_cast<const std::uint8_t*>("Dee"), 3, false);
+    dee.discovery.set_profile(reinterpret_cast<const std::uint8_t*>("Dee"), 3, true);
+    CHECK(dee.discovery.discoverable() && dee.simple(Op::requests, t, 0, 0).status == Status::busy);
+    ++groups;
+}
+
+// The phone that set it all up is gone: nothing it saw or set up stays.
+void a_gone_phone_leaves_nothing_behind() {
+    scenario = "phone gone";
+    Board ana(20, "Ana"), bob(21, "Bob");
+    std::uint64_t t = 100000;
+    const auto request = asked(ana, bob, t);
+    std::array<std::uint8_t, w::kMaxFrameBytes> rq{};
+    const auto rn = w::encode(request, rq.data(), rq.size());
+    CHECK(bob.discovery.on_frame(rq.data(), rn, t));
+    const auto id = bob.simple(Op::requests, t, 0, 0).discovery.id;
+    CHECK(bob.simple(Op::answer, t, 1, 0, id).status == Status::ok);  // Bob's start waits
+    CHECK(bob.simple(Op::start, t).status == Status::ok);
+    ana.discovery.phone_gone();
+    bob.discovery.phone_gone();
+    CHECK(ana.simple(Op::heard, t, 0, 0).status == Status::busy);
+    CHECK(ana.simple(Op::outgoing, t).status == Status::busy);
+    CHECK(bob.simple(Op::requests, t, 0, 0).status == Status::busy);
+    CHECK(bob.simple(Op::start, t).status == Status::busy);
+    CHECK(!bob.discovery.claim_start(PairingRole::responder, 1, t));
+    CHECK(ana.discovery.queued_frames() == 0 && bob.discovery.queued_frames() == 0);
+    // Bob still answers someone else's search.
+    Board cy(22, "Cy");
+    Air air({&cy, &bob});
+    t += 20000;
+    CHECK(cy.simple(Op::search, t, 1).status == Status::ok);
+    air.run(t, t + 3000);
+    CHECK(cy.simple(Op::heard, t + 3000, 0, 0).status == Status::ok);
+    ++groups;
+}
+
+void stopping_a_search_drops_its_queued_probe() {
+    scenario = "search stop";
+    Board ana(23, "Ana");
+    const std::uint64_t t = 110000;
+    CHECK(ana.simple(Op::search, t, 1).status == Status::ok);
+    CHECK(ana.discovery.queued_frames() == 1);
+    CHECK(ana.simple(Op::search, t, 2).status == Status::ok);
+    CHECK(ana.discovery.queued_frames() == 0);
+    std::array<std::uint8_t, w::kMaxFrameBytes> out{};
+    std::size_t size = 0;
+    for (std::uint64_t u = t; u < t + 12000; u += 10) CHECK(!ana.discovery.next_frame(u, out.data(), size));
+    ++groups;
+}
+
+// Several answers give several starts; a claim takes exactly the one named
+// by role and code, never an expired one; the board keeps the newest five.
+void claims_take_exactly_the_named_live_start() {
+    scenario = "claims";
+    Board ana(24, "Ana"), bob(25, "Bob");
+    std::uint64_t t = 120000;
+    const auto request = asked(ana, bob, t);
+    std::vector<std::uint32_t> codes;
+    for (std::uint8_t i = 0; i < 7; ++i) {
+        w::Answer a{};
+        a.request_token = request.own;
+        a.answer_token = request.target;
+        a.request_nonce = request.nonce;
+        a.answer_nonce.fill(static_cast<std::uint8_t>(0x70 + i));
+        const auto bytes = encoded(a);
+        CHECK(ana.discovery.on_frame(bytes.data(), bytes.size(), t + i));
+        codes.push_back(request_code(a.request_token, a.answer_token, a.request_nonce, a.answer_nonce));
+    }
+    t += 10;
+    CHECK(!ana.discovery.claim_start(PairingRole::responder, codes[6], t));  // wrong role
+    CHECK(!ana.discovery.claim_start(PairingRole::initiator, codes[6] % 999999 + 1, t));  // wrong code
+    CHECK(!ana.discovery.claim_start(PairingRole::initiator, codes[0], t));  // the oldest gave way
+    CHECK(ana.discovery.claim_start(PairingRole::initiator, codes[4], t));
+    CHECK(!ana.discovery.claim_start(PairingRole::initiator, codes[4], t));  // once
+    CHECK(ana.simple(Op::start, t).status == Status::ok);                    // others still listed
+    // After the 2-minute window no start can be claimed.
+    CHECK(!ana.discovery.claim_start(PairingRole::initiator, codes[6], t + 130000));
+    CHECK(ana.simple(Op::start, t + 130000).status == Status::busy);
+    ++groups;
+}
+
+// Deadlines and limits are measured from the latest time seen.
+void deadlines_hold_when_the_clock_steps_back() {
+    scenario = "deadlines and clock";
+    Board ana(26, "Ana"), bob(27, "Bob");
+    std::uint64_t t = 1'000'000;
+    const auto request = asked(ana, bob, t);
+    std::array<std::uint8_t, w::kMaxFrameBytes> rq{};
+    const auto rn = w::encode(request, rq.data(), rq.size());
+    CHECK(bob.discovery.on_frame(rq.data(), rn, t));
+    const auto id = bob.simple(Op::requests, t, 0, 0).discovery.id;
+    const auto back = t - 500000;
+    // The request's remaining time does not grow when the clock steps back.
+    const auto left = bob.simple(Op::requests, back, 0, 0).discovery.remaining_ms;
+    CHECK(left <= 300000 && left > 290000);
+    CHECK(bob.simple(Op::answer, t, 1, 0, id).status == Status::ok);
+    std::array<std::uint8_t, w::kMaxFrameBytes> out{};
+    std::size_t size = 0;
+    CHECK(bob.discovery.next_frame(t, out.data(), size));  // the answer
+    // A copy of the request a moment later, then with the clock stepped back:
+    // at most one more answer within the second.
+    CHECK(bob.discovery.on_frame(rq.data(), rn, t + 100));
+    unsigned answers = 0;
+    while (bob.discovery.next_frame(t + 100, out.data(), size)) ++answers;
+    CHECK(bob.discovery.on_frame(rq.data(), rn, back));
+    while (bob.discovery.next_frame(back, out.data(), size)) ++answers;
+    CHECK(answers <= 1);
+    // The start's remaining time is measured from the latest time, too.
+    const auto start = bob.simple(Op::start, back);
+    CHECK(start.status == Status::ok && start.discovery.remaining_ms <= 120000 && start.discovery.remaining_ms > 110000);
+    // A search: no extra probe when the clock steps back, and it ends on time.
+    Board cy(28, "Cy");
+    CHECK(cy.simple(Op::search, t, 1).status == Status::ok);
+    CHECK(cy.discovery.next_frame(t, out.data(), size));       // probe 1
+    CHECK(!cy.discovery.next_frame(back, out.data(), size));   // not due yet
+    CHECK(cy.discovery.next_frame(t + 2000, out.data(), size)); // probe 2
+    CHECK(cy.discovery.next_frame(t + 4000, out.data(), size)); // probe 3
+    CHECK(!cy.discovery.next_frame(t + 6000, out.data(), size)); // 3 per search
+    ++groups;
+}
+
+// The outbox keeps the newest frames when full.
+void a_full_outbox_keeps_the_newest_frames() {
+    scenario = "outbox full";
+    ResponderLimits fast{};
+    fast.gap_ms = 0;
+    Random random(29);
+    BoardDiscovery bob(random, key(29), BoardDiscoveryTiming{}, fast);
+    bob.set_profile(reinterpret_cast<const std::uint8_t*>("Bob"), 3, true);
+    std::array<std::uint8_t, w::kMaxFrameBytes> bytes{};
+    for (std::uint8_t i = 0; i < 9; ++i) {
+        w::Probe probe{};
+        probe.id = {i, 1, 1, 1};
+        const auto n = w::encode(probe, bytes.data(), bytes.size());
+        CHECK(bob.on_frame(bytes.data(), n, 130000 + i * 100));
+    }
+    CHECK(bob.queued_frames() == kDiscoveryOutbox);
+    std::array<std::uint8_t, w::kMaxFrameBytes> out{};
+    std::size_t size = 0;
+    unsigned sent = 0;
+    bool oldest_sent = false;
+    for (std::uint64_t t = 131000; t < 133000; t += 10) {
+        while (bob.next_frame(t, out.data(), size)) {
+            ++sent;
+            w::Frame f{};
+            CHECK(w::decode(out.data(), size, f) == w::DecodeResult::ok);
+            if (f.reply.probe[0] == 0) oldest_sent = true;
+        }
+    }
+    CHECK(sent == kDiscoveryOutbox && !oldest_sent);
+    ++groups;
+}
+
 void three_people_listed() {
     scenario = "three people";
     Board ana(10, "Ana"), bob(11, "Bob"), cy(12, "Cy"), dee(13, "Dee");
@@ -317,6 +535,12 @@ int main() {
     not_now_and_mute_reach_the_asker_only_as_no_answer();
     foreign_malformed_frames_and_clock();
     replayed_requests_are_rate_limited();
+    hiding_drops_everything_not_yet_sent();
+    a_gone_phone_leaves_nothing_behind();
+    stopping_a_search_drops_its_queued_probe();
+    claims_take_exactly_the_named_live_start();
+    deadlines_hold_when_the_clock_steps_back();
+    a_full_outbox_keeps_the_newest_frames();
     three_people_listed();
     std::cout << "PASS " << groups << " board discovery groups\n";
     return 0;
