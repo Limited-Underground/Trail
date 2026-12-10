@@ -464,9 +464,9 @@ should have captured during W-004 (D-250, D-252).
 
 ### Commands
 
-    python -I C:\Users\bjela\AppData\Local\Temp\claude\s\873242506229\scratchpad\backfill_wio_evidence.py
+    python -I D:\LimitedUnderground\Backup\TRL-WIO\transcripts\backfill_wio_evidence.py
 
-The script is kept next to the transcript as `backfill_wio_evidence.py`.
+The script ran from a temporary folder; this is the copy kept next to the transcript.
 
 ### Results
 
