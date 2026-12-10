@@ -412,6 +412,15 @@ def run(output, cached_component=None, part="all"):
                    ROOT / "tests/host/discovery_requests_tests.cpp"],
                   [f5_components / "companion/include", f5_components / "protocol/include", *base], (),
                   " discovery request groups")
+            suite("discovery_board_tests",
+                  [f5_components / "companion/src/discovery_tokens.cpp",
+                   f5_components / "companion/src/discovery_owner.cpp",
+                   f5_components / "companion/src/discovery_requests.cpp",
+                   f5_components / "companion/src/discovery_board.cpp",
+                   f5_components / "companion/src/companion_direct_configuration.cpp",
+                   ROOT / "tests/host/discovery_board_tests.cpp"],
+                  [f5_components / "companion/include", f5_components / "protocol/include", *base], (),
+                  " board discovery groups")
             # D-271: the board's approval slots and the phone-approved review pages.
             suite("phone_approval_authority_tests",
                   [f5_components / "companion/src/phone_approval_authority.cpp",

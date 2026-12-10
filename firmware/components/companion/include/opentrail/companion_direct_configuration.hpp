@@ -68,6 +68,34 @@ enum class DirectConfigurationOperation : std::uint8_t {
     approval = 16,
     approve = 17,
     reject = 18,
+    // D-271 checkpoint 2 (DESIGN.md 4.1-4.3): people nearby. Names are claims
+    // (never authenticated); tokens are one-time commitments to a key.
+    // search: action (1 start a search for people, 2 stop), 3 reserved. Plain
+    // answer: ok; busy, the board's probe limit (6 per 10 minutes) holds it.
+    search = 19,
+    // heard: index 0-15. ok: index, flags, name size, 1 reserved, probe ID 4,
+    // salt 8, token 10, 2 reserved, name 20 (zero padded). busy: no entry.
+    heard = 20,
+    // ask: probe ID 4, salt 8, token 10, 2 reserved, from the card tapped (a
+    // person the current search heard). Plain answer: ok, the request is out;
+    // stale, not a person this search heard; refused, no public name; busy,
+    // no secure random bytes yet.
+    ask = 21,
+    // outgoing: no body. ok: state (1 waiting, 2 answered: the pairing reached
+    // the picked key, 3 no answer), 3 reserved. busy: no request.
+    outgoing = 22,
+    // requests: index 0-2. ok: index, name size, 2 reserved, request id u32,
+    // remaining ms u32, name 13 (zero padded), 3 reserved. busy: no entry.
+    requests = 23,
+    // answer: request id u32, action (1 accept, 2 not now, 3 mute), 3
+    // reserved. Plain answer: ok; stale, no such waiting request; busy, the
+    // last accepted pairing has not started yet.
+    answer = 24,
+    // start: no body. ok: a pairing to start now: role (1 starts, 2 joins),
+    // name size, 2 reserved, code u32, remaining ms u32, the other side's
+    // claimed name 20. The phone then sends begin with that role and code.
+    // busy: none.
+    start = 25,
 };
 
 // Same order as DirectResult.
@@ -126,6 +154,27 @@ struct DirectConfigurationApproval {
     std::array<std::uint8_t, kDirectConfigurationIdentityBytes> value{};
 };
 
+// D-271 checkpoint 2 fields (see search to start above).
+inline constexpr std::size_t kDirectConfigurationHeard = 16;
+inline constexpr std::size_t kDirectConfigurationRequests = 3;
+inline constexpr std::size_t kDirectConfigurationDiscoveryNameBytes = 20;
+inline constexpr std::size_t kDirectConfigurationRequestNameBytes = 13;
+struct DirectConfigurationDiscovery {
+    std::uint8_t action{0};      // search: 1 start, 2 stop; answer: 1 accept, 2 not now, 3 mute
+    std::uint8_t index{0};       // heard, requests
+    std::uint8_t flags{0};       // heard ok, as the reply carried it
+    std::array<std::uint8_t, 4> probe{};
+    std::array<std::uint8_t, 8> salt{};
+    std::array<std::uint8_t, 10> token{};
+    std::uint8_t name_size{0};
+    std::array<std::uint8_t, kDirectConfigurationDiscoveryNameBytes> name{};
+    std::uint32_t id{0};           // requests ok, answer
+    std::uint32_t remaining_ms{0}; // requests ok, start ok
+    std::uint8_t state{0};         // outgoing ok: 1 waiting, 2 answered, 3 no answer
+    std::uint8_t role{0};          // start ok: 1 starts, 2 joins
+    std::uint32_t code{0};         // start ok
+};
+
 struct DirectConfigurationCommand {
     DirectConfigurationOperation operation{DirectConfigurationOperation::review};
     std::uint8_t role{0};          // begin: 1 starts, 2 joins
@@ -134,6 +183,7 @@ struct DirectConfigurationCommand {
     DirectConfigurationBinding binding{};  // accept, finish, end, block; unblock uses peer only
     DirectConfigurationText text{};        // send; received, delivery, location and collected
     DirectConfigurationApproval approval{};  // approve (attempt, kind, peer, value); reject (attempt)
+    DirectConfigurationDiscovery discovery{};  // search, heard, ask, requests, answer
 };
 
 struct DirectConfigurationResult {
@@ -149,6 +199,7 @@ struct DirectConfigurationResult {
     DirectConfigurationDelivery phase{DirectConfigurationDelivery::queued};
     DirectConfigurationLocation location{};  // location ok
     DirectConfigurationApproval approval{};  // approval ok
+    DirectConfigurationDiscovery discovery{};  // heard, outgoing, requests, start ok
 };
 
 [[nodiscard]] ConfigurationEncodeResult encode_direct_configuration_command(

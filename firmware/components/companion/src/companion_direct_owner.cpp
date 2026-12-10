@@ -43,6 +43,15 @@ DirectConfigurationResult ConfigurationDirectOwner::execute(
     // D-271: approval slots belong to the board, not to the chat catalog.
     if (command.operation == Op::approval || command.operation == Op::approve ||
         command.operation == Op::reject) return approval(authority, command);
+    // D-271 checkpoint 2: people nearby belong to the board's discovery owner.
+    if (static_cast<std::uint8_t>(command.operation) >= static_cast<std::uint8_t>(Op::search) &&
+        static_cast<std::uint8_t>(command.operation) <= static_cast<std::uint8_t>(Op::start)) {
+        if (discovery_ == nullptr) {
+            result.status = Status::unavailable;
+            return result;
+        }
+        return discovery_->discovery(command, authority.now_ms);
+    }
     if (!owner_.load()) {
         result.status = Status::unavailable;
         return result;
@@ -231,6 +240,8 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
                                                    command.text.message_id));
         return result;
     case Op::approval: case Op::approve: case Op::reject:
+    case Op::search: case Op::heard: case Op::ask: case Op::outgoing: case Op::requests: case Op::answer:
+    case Op::start:
         return result;  // answered in execute()
     }
     return result;

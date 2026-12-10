@@ -362,6 +362,9 @@ class V1DirectConversations(
         is CompanionDirectResult.Location -> null
         // D-271: approval slots are kept by the direct session, not the conversation model.
         is CompanionDirectResult.ApprovalSlot -> null
+        // D-271 people nearby: not part of the conversation model.
+        is CompanionDirectResult.Heard, is CompanionDirectResult.Outgoing, is CompanionDirectResult.Request,
+        is CompanionDirectResult.PairingStart -> null
     }
 
     private fun onPlain(result: CompanionDirectResult.Plain): CompanionDirectCommand? {
