@@ -331,6 +331,10 @@ void DirectConversationRadio::ensure_text(std::uint64_t now) {
         // A fresh session: retire the old generation and claim the next one.
         drop_text();
         renew_ = false;
+        // The old text session (the only borrower of the lease bindings) is
+        // gone: free the retired lease slots, or the third renewal in this
+        // radio session finds none and rests the chat.
+        rekey_->release_retired_leases();
         // Each activation writes the catalog: a failure rests the conversation.
         // I-288: paced, it takes one durable step per pass and answers busy
         // until done; the conversation keeps the radio and no text starts.
@@ -610,8 +614,10 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
     }
     if (!packet_frame(frame, size) || !text_) return false;
     const auto ingress = text_->receive({frame, size}, now);
-    // I-320: the other board answers on these keys: no renewal is needed.
-    if (ingress != DirectTextSession::Ingress::refused) renew_ = false;
+    // I-320: the other board answers on these keys (a new authenticated DATA
+    // or ACK; a replayed duplicate does not count): no renewal is needed.
+    if (ingress != DirectTextSession::Ingress::refused && ingress != DirectTextSession::Ingress::duplicate)
+        renew_ = false;
     switch (ingress) {
     case DirectTextSession::Ingress::delivered:
         take_inbound(now);

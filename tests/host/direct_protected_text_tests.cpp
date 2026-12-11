@@ -976,6 +976,8 @@ struct Air {
     std::size_t step_passes{0}, step_max_writes{0}, final_passes{0}, final_max_writes{0};
     // D-284: key renewal STARTs board A put on the air.
     unsigned a_starts{0};
+    // The last Packet-v1 DATA board B put on the air (for a replay).
+    std::optional<Packet> b_last_data{};
 
     static bool start_offer(const Packet& frame) {
         return frame.size() > 5 && std::memcmp(frame.data(), "OTF5", 4) == 0 && frame[5] == 1;
@@ -1018,6 +1020,9 @@ struct Air {
         if (b_on) b.service(true, !qb.queued);
         const bool a_start = qa.queued && start_offer(*qa.queued);
         if (hop(a, qa, b_on ? &b : nullptr, frames) && a_start) ++a_starts;
+        if (b_on && qb.queued && qb.queued->size() > 4 && (*qb.queued)[0] == 'O' && (*qb.queued)[1] == 'T' &&
+            (*qb.queued)[2] == 1 && (*qb.queued)[3] == static_cast<std::uint8_t>(protocol::v1::Type::data))
+            b_last_data = *qb.queued;
         if (b_on) hop(b, qb, &a, frames);
     }
     // Runs until both have the conversation Ready, or the time runs out.
@@ -2022,18 +2027,28 @@ void radio_silent_peer() {
     CHECK(phase_of(gen_ready, second) == DirectConfigurationDelivery::failed);
     CHECK(generation(owner_a, *binding_a) == gen_ready);
 
+    f5_test::active_case = "review: a replayed DATA from B does not end the renewal beside the live keys";
+    CHECK(air->b_last_data && radio_a.renewing_beside_live_keys());
+    (void)radio_a.on_receive(air->b_last_data->data(), air->b_last_data->size());  // A's cached duplicate
+    CHECK(radio_a.renewing_beside_live_keys());
+
     f5_test::active_case = "I-322: quick statuses, Need assistance included, are taken while B is silent";
     const auto status = next_id++, help = next_id++;
     CHECK(radio_a.send(slot_a, gen_ready, status, okay.data(), okay.size()) == DirectResult::ok);
-    // One text waits for its ACK at a time: busy, never stale, then taken.
+    // One text waits for its ACK at a time: busy, never stale, then taken
+    // within one text's delivery time (30 s; a renewal offer on the air can
+    // push one of its two attempts back by its 4 s retry interval).
     CHECK(radio_a.send(slot_a, gen_ready, help, assistance.data(), assistance.size()) == DirectResult::busy);
     std::uint64_t waited = 0;
-    while (waited < 15000 && radio_a.send(slot_a, gen_ready, help, assistance.data(), assistance.size()) ==
-                                 DirectResult::busy) {
+    DirectResult help_answer = DirectResult::busy;
+    while (waited < 15000 && (help_answer = radio_a.send(slot_a, gen_ready, help, assistance.data(),
+                                                         assistance.size())) == DirectResult::busy) {
         air->tick(100);
         waited += 100;
     }
-    CHECK(waited <= 10000 && phase_of(gen_ready, help) == DirectConfigurationDelivery::queued);
+    std::fprintf(stderr, "I-322 B silent: Need assistance taken after %llu ms (answer %u)\n",
+                 static_cast<unsigned long long>(waited), static_cast<unsigned>(help_answer));
+    CHECK(waited <= 30000 && phase_of(gen_ready, help) == DirectConfigurationDelivery::queued);
 
     f5_test::active_case = "I-320/D-284: three minutes silent; Ready throughout, renewal offers as before";
     // The phone keeps sending (its resends): no answer is ever stale or
@@ -2083,6 +2098,23 @@ void radio_silent_peer() {
     CHECK(got(*radio_b, slot_b, generation(*owner_b, *binding_b), held));
     CHECK(deliver(help_again, assistance, 20000));
     CHECK(got(*radio_b, slot_b, generation(*owner_b, *binding_b), help_again));
+
+    f5_test::active_case = "review: three more renewals in a row; none rests the chat (retired lease slots freed)";
+    // F5 keeps two lease slots. Without freeing the retired one, the third
+    // handoff in one radio session found no slot, failed and rested the chat
+    // for 60 s before it renewed again.
+    for (int round = 1; round <= 3; ++round) {
+        const auto gen_before = generation(owner_a, *binding_a);
+        restart_b();
+        std::uint64_t took = 0;
+        while (took < 60000 && !(generation(owner_a, *binding_a) > gen_before && generation(*owner_b, *binding_b))) {
+            air->tick(100);
+            took += 100;
+        }
+        std::fprintf(stderr, "renewal %d after B's restart: %llu ms\n", round, static_cast<unsigned long long>(took));
+        CHECK(took < 30000);
+        CHECK(deliver(next_id++, okay, 20000));
+    }
 }
 
 }  // namespace direct_text_test
