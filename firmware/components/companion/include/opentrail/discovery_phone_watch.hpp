@@ -95,6 +95,12 @@ public:
         auto* d = current();
         return d != nullptr && d->next_frame(now_ms, out, size);
     }
+    // I-287: the radio's last check before it transmits a discovery frame
+    // that has been waiting in it: the phone first, then the owner's word.
+    bool launch_allowed() {
+        auto* d = current();
+        return d != nullptr && d->handed_frame_wanted();
+    }
 
 private:
     DeviceNameAuthoritySource* authority_{nullptr};
