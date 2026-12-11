@@ -11,6 +11,7 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectRole
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
 import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
+import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
 import java.security.SecureRandom
 
 /**
@@ -148,6 +149,8 @@ data class V1DirectChatState(
     val approval: CompanionDirectResult.ApprovalSlot? = null,
     /** I-267: the "Pair two devices" attempt the person cancelled on this phone, if any. */
     val boardPairCancel: V1BoardPairCancel? = null,
+    /** D-271: Add a person (people nearby) and this phone's request. */
+    val people: V1PeopleNearbyState = V1PeopleNearbyState(),
 ) {
     fun chat(key: String): V1DirectChatEntry? = chats.firstOrNull { it.key.key == key }
     override fun toString() = "V1DirectChatState(available=$available, chats=${chats.size}, blocked=${blocked.size}, busy=$busy)"
@@ -205,6 +208,16 @@ sealed interface V1DirectAction {
      * this phone never approves it and answers its approval request with Reject until the window ends.
      */
     data class CancelBoardPair(val attempt: V1BoardPairCancel) : V1DirectAction
+    /** D-271: the Add a person screen opened (a new search) or closed. */
+    data class WatchPeople(val on: Boolean) : V1DirectAction
+    /** D-271: "Search again" on Add a person. */
+    data object SearchPeople : V1DirectAction
+    /** D-271: ask exactly the person on the card tapped. */
+    data class AskPerson(val person: CompanionDirectResult.Heard) : V1DirectAction {
+        override fun toString() = "AskPerson(redacted)"
+    }
+    /** D-271: the person saw "No answer" (or that the chat started). */
+    data object DismissAsk : V1DirectAction
 }
 
 /** Process memory, like the group chat: chats survive reconnects and a new service owner, not an app restart. */
@@ -225,6 +238,9 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     internal var approval: CompanionDirectResult.ApprovalSlot? = null
     /** I-267: kept in process memory, so leaving the screen or a new Activity never forgets it. */
     internal var boardPairCancel: V1BoardPairCancel? = null
+    /** D-271: Add a person; and the phone's contact memory (stored once a service attaches its storage). */
+    internal val people = V1PeopleNearby { elapsedMillis() }
+    internal val contacts = V1ContactMemory(nowMillis)
 
     /** Until its window ends, or until the device took the Reject, every board-pairing request is answered Reject. */
     internal fun boardPairCancelActive(): Boolean {
@@ -260,6 +276,7 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
         // I-267: a cancelled attempt's request never makes an Approve card.
         approval = approval.takeIf { approvalWatch && !cancelledSlot(it) },
         boardPairCancel = boardPairCancel,
+        people = people.state(contacts.all()),
     )
 
     companion object {
@@ -301,6 +318,7 @@ internal class BleDirectSession(
     private val locationSupported get() = locationFailures < DIRECT_LOCATION_FAILURES_BEFORE_OFF
     private var closed = false
     private var approvalTick = 0
+    private var peopleTurn = 0
 
     val busy get() = pending != null
     val pendingExchange get() = pending?.exchange
@@ -314,6 +332,7 @@ internal class BleDirectSession(
         if (closed) return null
         if (store.approvalWatch || store.boardPairCancelActive()) return DIRECT_POLL_FAST_MILLIS
         if (store.available == false) return null
+        if (store.people.active) return DIRECT_POLL_FAST_MILLIS
         val invite = store.model.invite
         if (invite is V1DirectInvite.Waiting || invite is V1DirectInvite.Finishing) return DIRECT_POLL_FAST_MILLIS
         return if (store.model.conversations.isNotEmpty()) DIRECT_POLL_MILLIS else null
@@ -322,6 +341,7 @@ internal class BleDirectSession(
     /** A new protected connection: read the board's chats and blocked devices. */
     fun connected() {
         store.model.linkChanged()
+        store.people.linkChanged()
         store.shareChoice = false
         store.available = null
         locationFailures = 0
@@ -381,6 +401,15 @@ internal class BleDirectSession(
             is V1DirectAction.Approve -> action.slot.takeIf { shown -> store.approval?.sameSlot(shown) == true }?.approve()
             is V1DirectAction.Reject -> action.slot.takeIf { shown -> store.approval?.sameSlot(shown) == true }?.reject()
             is V1DirectAction.CancelBoardPair -> null
+            is V1DirectAction.WatchPeople -> if (action.on) {
+                if (store.available != true) null else store.people.open()
+            } else {
+                store.people.close() ?: run { changed(); return true }
+            }
+            V1DirectAction.SearchPeople -> if (store.available != true || !store.people.isOpen) null
+                else store.people.search()
+            is V1DirectAction.AskPerson -> store.people.ask(action.person)
+            V1DirectAction.DismissAsk -> { store.people.dismissAnswer(); changed(); return true }
         }
         if (command == null) { changed(); return false }
         if (busy || !laneFree) {
@@ -408,6 +437,8 @@ internal class BleDirectSession(
         model.pollReview()?.let { return request(it, user = false) }
         model.pollFinish()?.let { return request(it, user = false) }
         val chats = model.conversations
+        // D-271: Add a person's reads take turns with the chats' (every poll when there is no chat).
+        if (chats.isEmpty() || peopleTurn++ % 2 == 0) store.people.poll()?.let { return request(it, user = false) }
         if (chats.isEmpty()) return false
         ticks++
         if (ticks % DIRECT_READ_EVERY_TICKS == 0) readAll()
@@ -516,6 +547,7 @@ internal class BleDirectSession(
                     else -> chat?.let { model.deliveryUnknown(it.binding, command.messageId) }
                 }
             }
+            people(command) -> store.people.onResult(command, result)?.let { queue.addFirst(it) }
             result is CompanionDirectResult.Received -> {
                 val before = model.conversations.firstOrNull { it.slot == result.text.slot }
                     ?.let { model.messages(it.binding).size } ?: 0
@@ -532,6 +564,9 @@ internal class BleDirectSession(
             else -> {
                 val follow = model.onResult(result)
                 if (follow != null) queue.addFirst(follow)
+                // D-271 (DESIGN.md 5.1): a board this phone has a chat with is remembered, even after the chat ends.
+                if (result is CompanionDirectResult.Conversation && result.state == CompanionDirectState.READY)
+                    result.binding?.let { store.contacts.remember(it.peer, source = MeshTrailContactSource.CODE) }
                 if (result is CompanionDirectResult.Plain) afterPlain(command, result.status, request.user)
             }
         }
@@ -614,6 +649,7 @@ internal class BleDirectSession(
 
     private fun finish(request: Pending) {
         val command = request.command
+        store.people.lost(command)
         if (command is CompanionDirectCommand.Begin) store.model.inviteNotSent()
         if (command is CompanionDirectCommand.Send) {
             // It may have reached the device; it goes again by itself with the same id (D-264), and the
@@ -654,6 +690,10 @@ internal class BleDirectSession(
         }
         return true
     }
+
+    private fun people(command: CompanionDirectCommand) = command is CompanionDirectCommand.Search ||
+        command is CompanionDirectCommand.ReadHeard || command is CompanionDirectCommand.Ask ||
+        command == CompanionDirectCommand.ReadOutgoing
 
     private fun operation(command: CompanionDirectCommand): CompanionDirectOperation = when (command) {
         is CompanionDirectCommand.Begin -> CompanionDirectOperation.BEGIN

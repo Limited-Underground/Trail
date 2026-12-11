@@ -121,7 +121,9 @@ internal fun V1HomeScreen(
                 openTarget = openConversationTarget, groupChat = groupChat,
                 groups = bluetooth?.groupRoster ?: V1BoardGroupState(), onSubmitGroupText = onSubmitGroupText,
                 directChat = directChat, onDirectAction = onDirectAction, connected = connected,
-                directLocationAuthority = directLocationAuthority)
+                directLocationAuthority = directLocationAuthority,
+                publicName = readySession?.configuration?.publicName,
+                discoverable = readySession?.configuration?.publiclyDiscoverable)
         } },
         group = { retainedPages.SaveableStateProvider("group") {
             V1BoardGroupPanel(

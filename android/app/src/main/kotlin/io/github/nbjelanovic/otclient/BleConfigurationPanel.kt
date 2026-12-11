@@ -263,7 +263,11 @@ private fun RetryRead(visible: Boolean, retry: () -> Unit) {
 @Composable
 private fun VisibilitySwitch(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-        Text("Visible to nearby people",modifier=Modifier.weight(1f))
+        // D-271 (DESIGN.md 4.1): Settings > Discoverable.
+        Column(Modifier.weight(1f)) {
+            Text("Discoverable")
+            Text("Let people nearby find this device by its name.",style=MaterialTheme.typography.bodySmall)
+        }
         Switch(checked=checked,onCheckedChange=onChange,enabled=enabled)
     }
 }

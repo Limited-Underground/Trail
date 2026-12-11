@@ -71,12 +71,19 @@ internal object V1DirectChatReadMarks {
         chat.messages.filter { !it.outgoing && it.atMillis > (seen[chat.key.key] ?: 0L) }
 }
 
-/** The Messages list's way in: start a chat or enter a code, and the blocked devices. */
+/** The Messages list's way in: Add a person, start a chat or enter a code, and the blocked devices. */
 @Composable
-internal fun V1DirectChatButtons(state: V1DirectChatState, onStart: () -> Unit, onEnterCode: () -> Unit, onBlocked: () -> Unit) {
+internal fun V1DirectChatButtons(
+    state: V1DirectChatState,
+    onAddPerson: () -> Unit,
+    onStart: () -> Unit,
+    onEnterCode: () -> Unit,
+    onBlocked: () -> Unit,
+) {
     if (state.available != true) return
+    Button(onClick = onAddPerson, modifier = Modifier.heightIn(min = 48.dp)) { Text(V1PeopleNearbyText.TITLE) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = onStart, modifier = Modifier.heightIn(min = 48.dp)) { Text("Start a chat") }
+        OutlinedButton(onClick = onStart, modifier = Modifier.heightIn(min = 48.dp)) { Text("Start a chat") }
         OutlinedButton(onClick = onEnterCode, modifier = Modifier.heightIn(min = 48.dp)) { Text("Enter code") }
     }
     if (state.blocked.isNotEmpty()) {
@@ -228,7 +235,7 @@ private fun ReviewCard(invite: V1DirectInvite.Review, state: V1DirectChatState, 
  * is Ready and open on screen, and either person can turn it off at any time.
  */
 @Composable
-private fun ShareChoice(label: String, state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
+internal fun ShareChoice(label: String, state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
     Row(Modifier.fillMaxWidth().toggleable(value = state.shareChoice, role = Role.Checkbox,
         onValueChange = { onAction(V1DirectAction.ShareWhenStarted(it)) }),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -398,7 +405,7 @@ private fun DirectBubble(message: V1DirectMessage, nowMillis: Long) {
 }
 
 @Composable
-private fun DirectCard(title: String, content: @Composable () -> Unit) {
+internal fun DirectCard(title: String, content: @Composable () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
