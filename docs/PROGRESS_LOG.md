@@ -4,6 +4,21 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
+### OT-0423 Android unit tests and Debug lint run in CI (Portfolio I-290)
+
+Part of #77. Owner decision D-282 (verified 2026-12-10 audit A-17).
+
+- The required Android CI job compiled only the V1-Test variant (`:app:compileV1TestKotlin`); no
+  workflow or `Test-Host.ps1` ran the app's unit tests, so the 1,100+ tests ran only on developers' PCs.
+- New job `android-unit` ("Android unit tests and lint", ubuntu-24.04, Java 17) runs
+  `:protocol:test :app:testDebugUnitTest :app:lintDebug` with the same SHA-pinned
+  `gradle/actions/setup-gradle` v6.4.1 basic download cache as the V1-Test job (I-224, #382) and
+  `--no-build-cache`, so tests and lint always run. It runs beside the V1-Test job, and the required
+  "Windows host matrix" gate now needs it.
+- Local check of the same Gradle command on `origin/main` `ee649c65` (Windows, Java 17, warm download
+  cache, cold project cache, the PC also running two firmware builds): 1,318 unit tests, 0 failures,
+  Debug lint clean, 28 min 7 s. The CI time is on the PR's first run.
+
 ### OT-0419 People nearby, part 4: on the board's radio, and the pairing keeps to the picked key (D-271 checkpoint 2)
 
 Part of #100. Closes Portfolio I-280. No board or phone was touched.
