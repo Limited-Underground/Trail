@@ -46,12 +46,14 @@ public:
 
 // Owns one Packet-v1 text lease and one entry in the shared transport queue.
 // The launch caller must check frame_eligible for that exact queued copy.
-// A terminal text delivery failure retires the Packet lease and requires fresh
-// rekey. Requirement 7: the same lease also carries this conversation's
+// A text the other board leaves unanswered (no ACK in its attempts) ends only
+// that text: the lease and its keys stay (I-320); the owner may renew the keys
+// beside them. Any other delivery failure retires the Packet lease and
+// requires fresh rekey. Requirement 7: the same lease also carries this conversation's
 // location frames (OTLP, direct scope), one DATA at a time with text. A
 // location frame is best effort: one attempt, and its loss ends only that frame.
 // I-213: it also carries collected receipts (OTCR, this conversation's scope
-// ID), ACKed like text: an unACKed receipt ends the lease as a text does.
+// ID), ACKed like text: an unACKed receipt ends only itself, as a text does.
 class DirectTextSession final {
     using Rekey = security_evaluation::F5RekeySession;
     using Node = protocol::v1::selected_packet_detail::Node;
@@ -83,7 +85,8 @@ class DirectTextSession final {
 public:
     enum class Ingress { refused, delivered, duplicate, acknowledged, location_acknowledged, receipt_acknowledged };
     enum class Payload : std::uint8_t { text, location, receipt };
-    enum class SendState { idle, queued, acknowledged, closed };
+    // unanswered: the last text ended without an ACK; the lease goes on.
+    enum class SendState { idle, queued, acknowledged, unanswered, closed };
 
     struct Received {
         Payload kind{Payload::text};
@@ -125,6 +128,14 @@ public:
         return send_state_ == SendState::queued || location_queued_ || receipt_queued_;
     }
     [[nodiscard]] std::uint64_t location_scope() const { return location_scope_; }
+    // I-320: true once after each text or receipt that ended without an ACK
+    // (the other board did not answer on these keys). A location frame's
+    // single attempt does not count.
+    [[nodiscard]] bool take_unanswered() {
+        const bool was = unanswered_;
+        unanswered_ = false;
+        return was;
+    }
     void close();
 
 private:
@@ -147,7 +158,7 @@ private:
     SendState send_state_{SendState::idle};
     std::uint64_t location_deadline_{}, receipt_deadline_{};
     const std::uint64_t location_scope_{direct_location_scope_id(binding_.scope)};
-    bool unread_{}, closed_{}, location_queued_{}, receipt_queued_{};
+    bool unread_{}, closed_{}, location_queued_{}, receipt_queued_{}, unanswered_{};
 };
 
 }  // namespace opentrail::companion

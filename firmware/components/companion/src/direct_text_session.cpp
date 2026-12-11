@@ -80,9 +80,11 @@ bool DirectTextSession::start(std::uint64_t now, std::uint64_t deadline) {
         owners.ack_counter.start({at.domain, at.context.epoch, 1}) != CounterError::none ||
         !start_replay(owners.data_replay, dr) || !start_replay(owners.ack_replay, ar) ||
         !permitted(now)) return fail();
+    // I-320: a DATA the other board leaves unanswered ends only itself; the
+    // keys both boards share stay for the next one.
     owners.node.emplace(dt, at, dr, ar, owners.data_counter, owners.ack_counter,
                         owners.data_replay, owners.ack_replay, delivery_, &packet_permitted, this,
-                        delivery::DeliveryPolicy{true, 2, 4000, kDeliveryMs}, &admit_data, this);
+                        delivery::DeliveryPolicy{true, 2, 4000, kDeliveryMs}, &admit_data, this, true);
     return true;
 }
 
@@ -215,8 +217,18 @@ void DirectTextSession::service(std::uint64_t now) {
     }
     packet_->node->service(now);
     if (!permitted(now)) return close();
+    if (packet_->node->pending()) return;
     // A location frame's single attempt ended without an ACK.
-    if (location_queued_ && !packet_->node->pending()) location_queued_ = false;
+    location_queued_ = false;
+    // I-320: a text or receipt ended without an ACK; the lease goes on.
+    if (receipt_queued_) {
+        receipt_queued_ = false;
+        unanswered_ = true;
+    }
+    if (send_state_ == SendState::queued) {
+        send_state_ = SendState::unanswered;
+        unanswered_ = true;
+    }
 }
 
 bool DirectTextSession::frame_eligible(radio::ByteView frame, std::uint64_t now) {

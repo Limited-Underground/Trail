@@ -10,6 +10,13 @@
 // the consent owner and runs one DirectTextSession for the fresh lease. The
 // phone sends and polls through DirectTrafficPort (OTDC 11 to 15).
 //
+// I-320: a text the other board leaves unanswered ends only that text. The
+// chat stays Ready on the keys both boards still share, so the phone can send
+// again (a quick status, Need assistance included); the board renews the keys
+// beside them, at the same pace as any renewal (D-284), and the old keys go
+// only when the new ones are confirmed (the rekey's handoff). Anything heard
+// from the other board on the current keys ends that need.
+//
 // I-213 (D-264): when the receiving phone has stored a text it says collected
 // (OTDC 15); the board keeps a receipt in RAM and sends it to the other board
 // as an ACKed DATA (text first, then receipts, then location). The sending
@@ -134,6 +141,10 @@ public:
     void bind_location(DirectLocationSource* source) { location_ = source; }
     [[nodiscard]] const LocationCounters& location_counters() const { return location_counters_; }
     [[nodiscard]] const ReceiptCounters& receipt_counters() const { return receipt_counters_; }
+    // I-320: texts and receipts the other board left unanswered (the chat
+    // stayed Ready), and whether keys are being renewed beside the live ones.
+    [[nodiscard]] std::uint32_t unanswered_total() const { return unanswered_total_; }
+    [[nodiscard]] bool renewing_beside_live_keys() const { return renew_; }
     [[nodiscard]] std::size_t receipts_waiting() const {
         return static_cast<std::size_t>(std::count_if(receipts_.begin(), receipts_.end(),
                                                       [](const Receipt& r) { return r.used; }));
@@ -314,6 +325,10 @@ private:
     // The sender id of the receipt the text session carries now, 0 for none.
     std::uint32_t receipt_out_{0};
     bool identity_held_{false}, allowed_{false}, may_send_{false};
+    // I-320: the other board left a DATA unanswered on the live keys; renew
+    // them beside the live lease until it is heard again or new keys start.
+    bool renew_{false};
+    std::uint32_t unanswered_total_{0};
 };
 
 }  // namespace opentrail::companion
