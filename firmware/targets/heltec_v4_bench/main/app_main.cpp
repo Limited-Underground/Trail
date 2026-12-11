@@ -37,6 +37,7 @@
 #include "board_messaging_runtime.hpp"
 #include "board_group_join_runtime.hpp"
 #include "board_direct_runtime.hpp"
+#include "opentrail/discovery_frame.hpp"
 #include "board_group_messages_runtime.hpp"
 #include "companion_group_runtime.hpp"
 #include "pairing_nvs_storage.hpp"
@@ -705,6 +706,10 @@ extern "C" void app_main() {
         }
 #endif
 #if OPENTRAIL_LORA_LINK_TEST
+        // D-271 checkpoint 2: people nearby checks its phone once per tick,
+        // whatever the radio is doing, so a disconnect or another phone session
+        // is seen at once (and on every other use too).
+        opentrail::target::heltec_v4_bench::direct_discovery_tick(elapsed_ms);
         if (g_lora.running()) {
             const auto before = g_lora.counters();
             g_lora.service(elapsed_ms);
@@ -762,6 +767,9 @@ extern "C" void app_main() {
                              static_cast<int>(got.metadata.rssi_dbm),
                              static_cast<int>(got.metadata.snr_db_quarter),
                              static_cast<unsigned long>(beaconer.heard_count()));
+                } else if (opentrail::target::heltec_v4_bench::direct_discovery_on_frame(
+                               rx.data(), got.received_bytes, elapsed_ms)) {
+                    // D-271 checkpoint 2: a people-nearby frame ('O' 'D'), consumed.
                 } else if (!g_group_join.on_receive(rx.data(), got.received_bytes, elapsed_ms) &&
                            !g_group_messages.on_receive(rx.data(), got.received_bytes, elapsed_ms) &&
                            !opentrail::target::heltec_v4_bench::direct_radio().on_receive(
@@ -855,9 +863,31 @@ extern "C" void app_main() {
                 direct.service(chats_allowed, direct_may_send);
                 opentrail::target::heltec_v4_bench::log_direct_location();
             }
+            // D-271 checkpoint 2: people nearby. One frame at a time into an
+            // empty queue, never during a pairing, a QR join or a board pair,
+            // and never ahead of another owner's waiting frame or work (a chat
+            // or group message between its retries).
+            bool discovery_sent = false;
+            if (pairing_size == 0 && tx_allowed && !g_board_pairing.active() && !g_board_messaging.owns_radio() &&
+                !g_pairing_frame_queued && !g_group_join.active() && !g_join_frame_queued &&
+                !g_group_messages.frame_queued() && !g_group_messages.has_work() &&
+                !direct.frame_queued() && !direct.has_work() &&
+                g_lora.status().transmit_queue_depth == 0 &&
+                g_lora.status().state != opentrail::radio::RadioState::transmitting) {
+                std::array<std::uint8_t, opentrail::protocol::discovery::kMaxFrameBytes> discovery_out{};
+                std::size_t discovery_size = 0;
+                if (opentrail::target::heltec_v4_bench::direct_discovery_next_frame(
+                        elapsed_ms, discovery_out.data(), discovery_size)) {
+                    const bool accepted = g_lora.send({discovery_out.data(), discovery_size}, elapsed_ms).accepted();
+                    discovery_sent = accepted;
+                    ESP_LOGI(kLogTag, "people_nearby tx type=%u bytes=%u accepted=%u",
+                             static_cast<unsigned>(discovery_out[2] & 0x0f), static_cast<unsigned>(discovery_size),
+                             static_cast<unsigned>(accepted));
+                }
+            }
             if (pairing_size == 0 && tx_allowed && !g_board_pairing.active() && !g_board_messaging.owns_radio() &&
                 !g_group_join.active() && !g_join_frame_queued && !g_group_messages.frame_queued() &&
-                !g_group_messages.has_work() && !direct.frame_queued() && !direct.has_work()) {
+                !g_group_messages.has_work() && !direct.frame_queued() && !direct.has_work() && !discovery_sent) {
                 link_test::Beacon outgoing{};
                 if (beaconer.due(elapsed_ms, outgoing)) {
                     const auto frame = link_test::encode(outgoing);

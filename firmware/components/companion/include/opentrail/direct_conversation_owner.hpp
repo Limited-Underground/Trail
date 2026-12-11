@@ -99,7 +99,7 @@ public:
     bool load();
     DirectResult begin(const DeviceNameAuthority&, std::uint16_t handle,
                        std::uint64_t delivery, std::uint32_t exchange,
-                       CompanionEnrollmentRole, std::uint32_t code);
+                       CompanionEnrollmentRole, std::uint32_t code, bool people_nearby = false);
     DirectResult accept(const DeviceNameAuthority&, const SelectedEnrollmentRequest&);
     DirectResult decline(const DeviceNameAuthority&, const SelectedEnrollmentRequest&);
     DirectResult finish(const DeviceNameAuthority&, const SelectedEnrollmentRequest&);

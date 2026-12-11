@@ -76,6 +76,7 @@ public:
 
     // The phone's begin with this role and code: the start it names, once.
     [[nodiscard]] std::optional<PairingStart> claim_start(PairingRole role, std::uint32_t code, std::uint64_t now_ms);
+    [[nodiscard]] bool start_waiting(bool initiator, std::uint32_t code, std::uint64_t now_ms) override;
     // The pairing from a claimed start reached its key and committed.
     bool confirm(const PairingStart& start, std::uint64_t now_ms) { return requests_.confirm_paired(start, now_ms); }
     // Restart, factory reset: forget everything.

@@ -111,7 +111,7 @@ class CompanionDiscoveryConfigurationTest {
 
         val starts = assertIs<CompanionDirectResult.PairingStart>(codec.decodeResult(row("start-ok-starts")))
         assertEquals(CompanionDirectResult.PairingStart(CompanionDirectRole.START, 481_207, 119_000u, "Bob"), starts)
-        assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.START, 481_207), starts.begin())
+        assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.START, 481_207, peopleNearby = true), starts.begin())
         val joins = assertIs<CompanionDirectResult.PairingStart>(codec.decodeResult(row("start-ok-joins")))
         assertEquals(CompanionDirectResult.PairingStart(CompanionDirectRole.JOIN, 1, 120_000u, "Ana"), joins)
         assertFalse("Bob" in starts.toString())

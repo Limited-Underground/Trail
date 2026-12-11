@@ -1,11 +1,13 @@
 #include "companion_public_profile_storage.hpp"
 #include "nvs.h"
 #include <array>
+#include <atomic>
 #include <cstring>
 
 namespace opentrail::targets::heltec_v4_bench {
 namespace {
 using namespace companion;
+std::atomic<std::uint32_t> g_profile_generation{0};
 class PublicProfileStorage final : public PublicProfilePersistence {
 public:
     PublicProfileLoadResult load() noexcept override {
@@ -58,6 +60,8 @@ public:
         nvs_handle_t handle = 0;
         if (nvs_open(kCompanionPublicProfileNvsNamespace, NVS_READWRITE, &handle) != ESP_OK)
             return PublicProfileCommitStatus::unchanged;
+        // Readers (people nearby) reload after any attempt that may have written.
+        struct Bump { ~Bump() { g_profile_generation.fetch_add(1, std::memory_order_release); } } bump;
         // Once mutation begins, any failure is uncertain. The owner performs
         // exact fresh-handle readback before admitting a display/result receipt.
         const auto written = nvs_set_blob(handle, kCompanionPublicProfileNvsKey, bytes.data(), encoded.encoded_bytes);
@@ -67,6 +71,9 @@ public:
             ? PublicProfileCommitStatus::committed : PublicProfileCommitStatus::possibly_committed;
     }
 };
+}
+std::uint32_t companion_public_profile_generation() noexcept {
+    return g_profile_generation.load(std::memory_order_acquire);
 }
 companion::PublicProfilePersistence& companion_public_profile_storage() noexcept {
     static PublicProfileStorage storage;

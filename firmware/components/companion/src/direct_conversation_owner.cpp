@@ -208,12 +208,12 @@ DirectResult DirectConversationOwner::check(const DeviceNameAuthority& current,
 
 DirectResult DirectConversationOwner::begin(
     const DeviceNameAuthority& current, std::uint16_t handle, std::uint64_t delivery,
-    std::uint32_t exchange, CompanionEnrollmentRole role, std::uint32_t code) {
+    std::uint32_t exchange, CompanionEnrollmentRole role, std::uint32_t code, bool people_nearby) {
     if (!healthy_) return DirectResult::unavailable;
     if (role == CompanionEnrollmentRole::none || code == 0 || delivery == 0) return DirectResult::refused;
     if (delivery <= last_delivery_) return DirectResult::stale;
     if (request_.pending()) observe(current, request_.request().connection_handle);
-    const auto result = request_.admit(current, handle, delivery, exchange, role, code);
+    const auto result = request_.admit(current, handle, delivery, exchange, role, code, people_nearby);
     if (result == SelectedEnrollmentRequestResult::busy) return DirectResult::busy;
     if (result != SelectedEnrollmentRequestResult::admitted) return DirectResult::refused;
     // The protected configuration lane issues monotonically increasing

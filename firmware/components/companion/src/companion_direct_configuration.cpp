@@ -209,7 +209,8 @@ DirectConfigurationText read_text(const std::uint8_t* in, std::size_t size) {
 std::size_t command_size(const DirectConfigurationCommand& c) {
     switch (c.operation) {
     case Op::begin:
-        return (c.role == 1 || c.role == 2) && c.code >= kCompanionPairingCodeMin &&
+        // Roles 1 start, 2 join; 3 and 4 the same for a people-nearby start (D-271).
+        return c.role >= 1 && c.role <= 4 && c.code >= kCompanionPairingCodeMin &&
                c.code <= kCompanionPairingCodeMax ? kBeginBytes : 0;
     case Op::review: case Op::decline: return kHeader;
     case Op::accept: case Op::finish: case Op::end: case Op::block:

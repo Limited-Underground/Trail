@@ -47,6 +47,11 @@ class CompanionDirectConfigurationTest {
     fun commandsEncodeExactly() {
         val codec = CompanionDirectConfigurationCodec
         assertContentEquals(row("begin-start"), codec.encode(CompanionDirectCommand.Begin(CompanionDirectRole.START, 123456)))
+        // D-271: a begin for a people-nearby start is role 3 (start) or 4 (join).
+        assertContentEquals(row("begin-people-start"),
+            codec.encode(CompanionDirectCommand.Begin(CompanionDirectRole.START, 123456, peopleNearby = true)))
+        assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.JOIN, 999999, peopleNearby = true),
+            codec.decodeCommand(row("begin-people-join")))
         assertContentEquals(row("accept"), codec.encode(CompanionDirectCommand.Accept(binding)))
         assertContentEquals(row("finish"), codec.encode(CompanionDirectCommand.Finish(binding)))
         assertContentEquals(row("block"), codec.encode(CompanionDirectCommand.Block(binding)))

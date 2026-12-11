@@ -438,6 +438,9 @@ def run(output, cached_component=None, part="all"):
             suite("pairing_completion_archive_tests", [*common, ROOT / "tests/host/pairing_completion_archive_tests.cpp"],
                   base, (), " pairing completion archive groups")
             suite("pairing_session_adapter_tests", [*common, ROOT / "firmware/components/companion/src/phone_approval_authority.cpp",
+                                                     ROOT / "firmware/components/companion/src/discovery_tokens.cpp",
+                                                     ROOT / "firmware/components/companion/src/discovery_owner.cpp",
+                                                     ROOT / "firmware/components/companion/src/discovery_requests.cpp",
                                                      ROOT / "tests/host/pairing_session_adapter_tests.cpp"],
                   [*base, ROOT / "firmware/components/companion/include", ROOT / "firmware/components/protocol/include", ROOT / "firmware/components/radio/include"],
                   (), " pairing session adapter groups")

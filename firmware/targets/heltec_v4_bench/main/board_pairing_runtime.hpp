@@ -32,6 +32,7 @@
 #include "opentrail/enrollment_session_review_device_port.hpp"
 #include "opentrail/pairing_coordinator.hpp"
 #include "opentrail/pairing_session_adapter.hpp"
+#include "opentrail/discovery_pairing_filter.hpp"
 #include "opentrail/phone_review_approver.hpp"
 
 namespace opentrail::target::heltec_v4_bench {
@@ -52,6 +53,13 @@ public:
     // A live direct chat stops and gives back the radio and the board identity
     // before any pairing attempt takes them.
     virtual void release_radio() = 0;
+    // D-271 checkpoint 2: the people-nearby start this attempt's begin claimed,
+    // if any. The pairing then accepts only a candidate, and commits only with
+    // a peer, whose identity key matches its token commitment (I-280).
+    virtual std::optional<companion::discovery::PairingStart> discovery_start(
+        const companion::SelectedEnrollmentRequest&) { return std::nullopt; }
+    // The pairing from that start reached its key and both boards committed.
+    virtual void discovery_paired(const companion::discovery::PairingStart&, std::uint64_t /*now_ms*/) {}
 };
 
 class BoardPairingRuntime final : private companion::DeviceNameAuthoritySource {
@@ -170,6 +178,8 @@ private:
         DirectEvidence evidence{};
     };
     std::optional<DirectDone> direct_done_;
+    // D-271 checkpoint 2: the people-nearby start of the running direct attempt.
+    companion::discovery::DiscoveryPairingGuard discovery_;
     // The last direct attempt that ended without pairing, until the phone's
     // request is cancelled or another direct attempt starts.
     std::optional<companion::SelectedEnrollmentRequest> direct_failed_;

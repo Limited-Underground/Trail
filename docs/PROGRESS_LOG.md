@@ -4,6 +4,36 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
+### OT-0419 People nearby, part 4: on the board's radio, and the pairing keeps to the picked key (D-271 checkpoint 2)
+
+Part of #100. Closes Portfolio I-280. No board or phone was touched.
+
+- Link Test boards now carry people nearby: the board's owner is made once its identity key can be
+  read, reads the public profile (name, visible) at start and after each profile write, takes 'O' 'D'
+  frames before every other radio owner, and sends one discovery frame at a time into an empty queue,
+  never during a pairing, a QR join or a board pair and never ahead of another owner's waiting frame
+  or work. OTDC 19-25 reach it.
+- Every way in goes through `PhoneBoundDiscovery`, which checks the phone first (and once per main-loop
+  tick): when the phone disconnects, or another owner, owner generation, connection or session takes
+  its place, the owner forgets what that phone saw or set up (`phone_gone`), so a new phone never reads
+  or uses it, even inside one tick; waiting requests go too for now (Portfolio I-282).
+- OTDC begin roles 3 and 4 (start, join) are a begin for a people-nearby start. The board refuses one
+  unless that start is waiting and claimed; it never falls back to a plain code pairing. A plain begin
+  (roles 1, 2) never claims a start. Vectors `begin-people-start`, `begin-people-join`, `begin-role-5`;
+  the Android and simulator codecs read them.
+- The direct pairing keeps to the start's key commitment (`DiscoveryPairingGuard`): a candidate with
+  any other key is dropped at the first frame and the attempt goes on; a reviewed peer with another key
+  is never shown to the phone, never committed, and ends the attempt; the request is settled
+  (`confirm_paired`) once, only when both boards committed with the picked key, never after the
+  attempt ended.
+- Tests: `test_people_nearby_starts_keep_to_the_picked_key` (pairing adapter, real sessions, through
+  the guard): the right key pairs and settles once; five other keys (not one flipped bit) drop the real
+  candidates; a forger's copy carrying the picked key (I-281) passes the first frame but its possession
+  proof fails, so nothing pairs or settles. `the_gate_checks_the_phone_on_every_use` (board discovery):
+  reconnect, new owner, disconnect and a changed connection inside one tick, and a start claimed before
+  the change. `a_people_nearby_begin_needs_its_start` (direct owner).
+- Not yet (Portfolio I-281): the copied candidate still holds the attempt until its proof fails (design
+  3.3 asks to hold the lock until the proof verifies); a nuisance, never access.
 ### OT-0418 Wio capture backfilled for the storage session (I-283)
 
 Issue #344. PR #418. Firmwright journal wio-tracker-l1-pro/W-005. Records only.

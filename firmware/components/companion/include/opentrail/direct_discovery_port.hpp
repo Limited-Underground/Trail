@@ -13,6 +13,9 @@ public:
     virtual ~DirectDiscoveryPort() = default;
     [[nodiscard]] virtual DirectConfigurationResult discovery(const DirectConfigurationCommand&,
                                                               std::uint64_t now_ms) = 0;
+    // D-271: a people-nearby start with this role (initiator: this board
+    // starts the pairing) and code is waiting now. A begin for one is refused without it.
+    [[nodiscard]] virtual bool start_waiting(bool initiator, std::uint32_t code, std::uint64_t now_ms) = 0;
 };
 
 }  // namespace opentrail::companion
