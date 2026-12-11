@@ -23,7 +23,11 @@ sealed interface V1DirectInvite {
     }
     /** This board said yes; waiting for the other board to confirm. */
     data class Finishing(val binding: CompanionDirectBinding) : V1DirectInvite
-    data class Ended(val outcome: V1DirectOutcome) : V1DirectInvite
+    /**
+     * [binding]: the chat it is about, when there is one: the chat just started (CONNECTED, I-326) or the chat
+     * this device already has with that device (ALREADY, I-325).
+     */
+    data class Ended(val outcome: V1DirectOutcome, val binding: CompanionDirectBinding? = null) : V1DirectInvite
 }
 
 /** Text message ids stay below the board's location id space (top bit set). */
@@ -51,8 +55,11 @@ internal const val DIRECT_BUSY_RETRY_MILLIS = 5_000L
  */
 internal const val DIRECT_NO_ANSWER_MILLIS = 60_000L
 
-/** NOT_CONNECTED: the device's attempt to reach the other device ended (a refused review or finish). */
-enum class V1DirectOutcome { CONNECTED, DECLINED, BLOCKED, FULL, EXPIRED, STALE, REFUSED, UNAVAILABLE, NOT_CONNECTED }
+/**
+ * NOT_CONNECTED: the device's attempt to reach the other device ended (a refused review or finish).
+ * ALREADY (I-325): this device already has a chat with that device, which the device never replaces.
+ */
+enum class V1DirectOutcome { CONNECTED, DECLINED, BLOCKED, FULL, EXPIRED, STALE, REFUSED, UNAVAILABLE, NOT_CONNECTED, ALREADY }
 
 data class V1DirectConversation(
     val slot: Int,
@@ -431,21 +438,20 @@ class V1DirectConversations(
                     invite = V1DirectInvite.Ended(if (failed) V1DirectOutcome.NOT_CONNECTED else outcome(status))
                 }
             CompanionDirectOperation.ACCEPT -> (invite as? V1DirectInvite.Review)?.let {
-                invite = if (status == CompanionDirectStatus.OK) V1DirectInvite.Finishing(it.binding) else V1DirectInvite.Ended(outcome(status))
+                invite = if (status == CompanionDirectStatus.OK) V1DirectInvite.Finishing(it.binding) else refusedEnd(status, it.binding)
                 if (status == CompanionDirectStatus.OK) return CompanionDirectCommand.Finish(it.binding)
             }
             CompanionDirectOperation.DECLINE ->
                 if (status == CompanionDirectStatus.OK && (invite is V1DirectInvite.Waiting || invite is V1DirectInvite.Review)) {
                     invite = V1DirectInvite.Ended(V1DirectOutcome.DECLINED)
                 }
-            CompanionDirectOperation.FINISH -> if (invite is V1DirectInvite.Finishing && status != CompanionDirectStatus.BUSY) {
-                invite = V1DirectInvite.Ended(
-                    when (status) {
-                        CompanionDirectStatus.OK -> V1DirectOutcome.CONNECTED
-                        CompanionDirectStatus.REFUSED -> V1DirectOutcome.NOT_CONNECTED
-                        else -> outcome(status)
-                    },
-                )
+            CompanionDirectOperation.FINISH -> (invite as? V1DirectInvite.Finishing)?.takeIf { status != CompanionDirectStatus.BUSY }?.let {
+                invite = when (status) {
+                    // I-326: the screen opens this chat once the device lists it.
+                    CompanionDirectStatus.OK -> V1DirectInvite.Ended(V1DirectOutcome.CONNECTED, it.binding)
+                    CompanionDirectStatus.REFUSED -> V1DirectInvite.Ended(V1DirectOutcome.NOT_CONNECTED)
+                    else -> refusedEnd(status, it.binding)
+                }
             }
             CompanionDirectOperation.SEND -> lastSend?.let { (binding, id) -> sendAnswered(binding, id, status) }
             else -> Unit
@@ -526,6 +532,24 @@ class V1DirectConversations(
         now == CompanionDirectDelivery.COLLECTED -> now
         now == CompanionDirectDelivery.DELIVERED && answer != CompanionDirectDelivery.COLLECTED -> now
         else -> answer
+    }
+
+    /**
+     * I-325: the device answers "stale" when it already has a live chat with the device just found: it never
+     * replaces one (the person ends it first). That is said as it is, with the chat to open; other stale
+     * answers keep their meaning.
+     */
+    private fun refusedEnd(status: CompanionDirectStatus, reviewed: CompanionDirectBinding): V1DirectInvite.Ended {
+        val existing = if (status == CompanionDirectStatus.STALE) liveChatWith(reviewed) else null
+        return if (existing != null) V1DirectInvite.Ended(V1DirectOutcome.ALREADY, existing.binding)
+            else V1DirectInvite.Ended(outcome(status))
+    }
+
+    /** A chat this device holds with the device of [reviewed], other than the attempt itself. */
+    internal fun liveChatWith(reviewed: CompanionDirectBinding): V1DirectConversation? = slots.firstOrNull {
+        it != null && it.binding != reviewed && it.binding.peer.contentEquals(reviewed.peer) &&
+            (it.state == CompanionDirectState.ACCEPTED || it.state == CompanionDirectState.READY ||
+                it.state == CompanionDirectState.ENDING)
     }
 
     private fun outcome(status: CompanionDirectStatus) = when (status) {

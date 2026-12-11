@@ -104,7 +104,7 @@ class BleDirectSessionTest {
         assertIs<V1DirectInvite.Finishing>(h.store.model.invite)
         assertTrue(h.session.poll())
         h.answer(plain(CompanionDirectOperation.FINISH))
-        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.CONNECTED), h.store.model.invite)
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.CONNECTED, binding), h.store.model.invite)
         h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.ACCEPTED, 0uL)))
         assertEquals(1, h.session.state().chats.size)
         assertFalse(h.session.state().chats.single().conversation.composerEnabled)
@@ -355,6 +355,44 @@ class BleDirectSessionTest {
         assertEquals(CompanionDirectDelivery.FAILED, waiting.delivery, "never left the phone")
         assertFalse(waiting.missedAck, "says nothing about the other device")
         assertEquals(h.now, waiting.nextAttemptMillis, "goes with the next resend")
+    }
+
+    @Test
+    fun aMessageNoticeStaysInItsChatAndGoesWhenTheChatDoes() {
+        // I-328, 2026-12-11 bench: after both devices were erased, "still sending" was still on Start a chat.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")))
+        h.answer(plain(CompanionDirectOperation.SEND, CompanionDirectStatus.BUSY))
+        val state = h.session.state()
+        assertEquals("Your device is still sending. MeshTrail will send it in a moment.", state.noticeFor(binding))
+        assertNull(state.generalNotice, "not shown on Start a chat or Blocked devices")
+        // The device's chats go away (erased): the notice goes with its chat.
+        h.session.submit(V1DirectAction.Refresh)
+        h.drainReads()
+        assertTrue(h.session.state().chats.isEmpty())
+        assertNull(h.session.state().notice)
+        // A notice about the device itself still shows on Start a chat.
+        h.writes = false
+        assertFalse(h.session.submit(V1DirectAction.StartChat))
+        assertEquals("Your device didn't answer. Try again.", h.session.state().generalNotice)
+    }
+
+    @Test
+    fun watchingForApprovalsIsNeverTurnedAwayWhileARequestIsOut() {
+        // I-327: the screen asks while this phone's own pairing request, or another request, is still out.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")), "a request of the person's is out")
+        assertTrue(h.session.submit(V1DirectAction.WatchApprovals(true)))
+        assertTrue(h.store.approvalWatch)
+        assertNull(h.session.state().notice, "no \"try again\" for it")
+        h.answer(plain(CompanionDirectOperation.SEND))
+        assertEquals(DIRECT_POLL_FAST_MILLIS, h.session.pollDelayMillis())
+        assertTrue(h.session.submit(V1DirectAction.WatchApprovals(false)))
+        assertFalse(h.store.approvalWatch)
     }
 
     @Test

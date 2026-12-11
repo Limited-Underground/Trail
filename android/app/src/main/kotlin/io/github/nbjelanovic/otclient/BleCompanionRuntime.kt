@@ -630,6 +630,17 @@ class BleCompanionRuntime(
             scheduleDirectChat()
             return true
         }
+        if (directChatEnabled && action is V1DirectAction.WatchApprovals) {
+            // I-327: asked while the pairing request itself is still out, so never refused for a busy link. Without a
+            // configuration session it is kept for the next one.
+            val session = configurationSession?.takeIf { state is BleRuntimeState.Ready && !deliveringObserver }
+            if (session == null || !session.submitDirect(action)) {
+                directChatStore.approvalWatch = action.on
+                if (!action.on) directChatStore.approval = null
+            }
+            scheduleDirectChat()
+            return true
+        }
         return directChatEnabled && configurationOperation { it.submitDirect(action) }
     }
 
