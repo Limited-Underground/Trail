@@ -241,6 +241,10 @@ Texts held while the other device is away now reach it in the order they were se
 the oldest, which keeps its slow resend timer, and all follow at once when the other device is heard again
 (2026-12-13 recheck, I-351; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0437-texts-held-for-an-unreachable-chat-arrive-in-the-order-they-were-sent-portfolio-i-351-i-350-traced)).
+Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
+and any group Send still turned away says why in the group chat and is logged by check name (I-331;
+host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0430-a-group-message-is-never-turned-away-without-a-word-portfolio-i-331)).
 On the board, a text the other board leaves unanswered no longer ends the chat's keys: the chat stays
 Ready, so a second text (and with it the pause) and quick statuses can go, and the keys are renewed
 beside the live ones. Host-tested in a topic, bench pending

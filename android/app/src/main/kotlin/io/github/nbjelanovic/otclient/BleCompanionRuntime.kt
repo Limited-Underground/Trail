@@ -599,16 +599,36 @@ class BleCompanionRuntime(
         onGroupChatReceived = onReceived
     }
 
+    /**
+     * I-331 (as I-330 for chats outside a group): a group text tapped while the board's status was being read (about
+     * 3 s every half minute), an action was out or a group confirmation was busy was turned away with no word. It now
+     * waits its turn and goes first once the lane is free (the refresh's end and the group poll both send it); quick
+     * statuses always wait their turn (D-276). A Send that still can't go says why in its chat, and the check is logged.
+     */
     fun submitGroupText(groupId: ULong, text: String): Boolean {
         requireOwnerThread()
-        return configurationOperation { it.sendGroupText(groupId, text) }
+        if (!groupChatEnabled) return false
+        val session = configurationSession?.takeIf { state is BleRuntimeState.Ready }
+        val guard = when {
+            session == null -> V1GroupSendGuard.NOT_CONNECTED
+            deliveringObserver -> V1GroupSendGuard.APP_BUSY
+            else -> null
+        }
+        if (session == null || guard != null) {
+            groupChatStore.refuse(guard ?: V1GroupSendGuard.NOT_CONNECTED, groupId)
+            return false
+        }
+        val laneHeld = pendingAction != null || pendingStatusRefresh != null || groupConfirmationSession?.busy == true
+        if (!laneHeld) return configurationOperation { it.sendGroupText(groupId, text) }
+        return session.sendGroupText(groupId, text, laneFree = false).also { scheduleGroupChat() }
     }
 
     internal fun groupChatState(): V1GroupChatState {
         requireOwnerThread()
         val session = configurationSession
         return if (state is BleRuntimeState.Ready && session != null) session.groupChatState()
-        else V1GroupChatState(groupChatStore.available, groupChatStore.messages)
+        else V1GroupChatState(groupChatStore.available, groupChatStore.messages,
+            notice = groupChatStore.notice, noticeGroup = groupChatStore.noticeGroup)
     }
 
     /** Turns chats outside a group on for the connections that follow (task 6). */
@@ -2666,7 +2686,8 @@ class BleCompanionRuntime(
         if(pumpingAutomaticConfiguration || deliveringObserver || state !is BleRuntimeState.Ready ||
             pendingAction!=null || pendingStatusRefresh!=null || groupConfirmationSession?.busy==true) return
         val session=configurationSession ?: return
-        if (session.busy || (!session.hasLocationCleanup && !automaticNameReadPending && !automaticTimeSyncPending &&
+        if (session.busy || (!session.hasLocationCleanup && !session.groupSendWaiting &&
+                !automaticNameReadPending && !automaticTimeSyncPending &&
                 !automaticGroupReadPending && !groupChatDue && !session.groupMessagesWaiting &&
                 !(session.groupLocationsPollable && (groupLocationDue || session.groupLocationsWaiting)) &&
                 !(directChatEnabled && (directChatDue || session.directWaiting)))) {
@@ -2680,6 +2701,8 @@ class BleCompanionRuntime(
                 pendingStatusRefresh==null && !session.busy && groupConfirmationSession?.busy!=true) {
                 when {
                     session.flushLocationCleanup() -> Unit
+                    // I-331: a group text the person sent while the lane was held goes before any automatic question.
+                    session.groupSendWaiting -> if (!session.sendWaitingGroupText() && !session.busy) break
                     automaticNameReadPending -> { automaticNameReadPending=false;session.readName() }
                     automaticTimeSyncPending -> { automaticTimeSyncPending=false;session.synchronizeTime() }
                     // Task 5: read the board's groups once per connection so the group chat can show.
@@ -3235,9 +3258,11 @@ class BleCompanionRuntime(
             val frame = checkNotNull(configurationFrame)
             if(configurationSession?.receive(frame) == true) {
                 armConfigurationTimeout()
+                // I-331: a group text waiting behind any other answer goes as soon as that answer is in.
                 if (frame.kind == CompanionGroupConfigurationCodec.RESPONSE_KIND ||
                     frame.kind == CompanionLocationCodec.RESPONSE_KIND ||
-                    frame.kind == CompanionDirectConfigurationCodec.RESPONSE_KIND) pumpAutomaticConfiguration()
+                    frame.kind == CompanionDirectConfigurationCodec.RESPONSE_KIND ||
+                    configurationSession?.groupSendWaiting == true) pumpAutomaticConfiguration()
                 return
             }
             // Unsolicited or stale operation results cannot mutate current work.
