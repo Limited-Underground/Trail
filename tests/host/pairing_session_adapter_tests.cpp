@@ -1163,6 +1163,103 @@ unsigned test_real_approvers_through_the_review(bool paced = false) {
 }  // namespace pairing_adapter_test
 
 namespace pairing_adapter_test {
+// Bench 2026-12-11 (Portfolio I-324): "Pair two boards" with both phones
+// showing Approve; the approval never completed. Both boards run the real
+// coordinator scripts with the board's PhoneReviewApprover, and each phone
+// answers its board's PEER ID slot exactly as the app does (read the slot,
+// approve or reject it). Covered here:
+// - the phones approve seconds apart and half a minute apart, either board
+//   first; the board that approved first has sent its offer (type 2) long
+//   before the other board's approval, and the pairing still completes;
+// - a phone that never reads its slot: the board waits at its review (step 2)
+//   with the slot open, the other board's offers in its inbox, until its
+//   phone rejects (Cancel); then it ends at once with local_failed, step 2.
+//   On the bench every board-A attempt ended this way: its phone sent no
+//   approval command at all until Cancel.
+unsigned test_board_pair_phone_approvals_apart() {
+    unsigned groups = 0;
+    using opentrail::protocol::pairing::FailReason;
+    struct Plan {
+        std::uint64_t delay_a, delay_b;  // after each board's slot is first seen
+        bool a_rejects;                  // A's phone never approves: it rejects at reject_ms
+    };
+    constexpr std::uint64_t kNever = ~std::uint64_t{0};
+    constexpr std::uint64_t kRejectMs = 120000;
+    for (const Plan plan : {Plan{3000, 0, false}, Plan{0, 3000, false}, Plan{35000, 0, false},
+                            Plan{0, 35000, false}, Plan{kNever, 0, true}}) {
+        security::test_support::FakeSecureRandomSource random_a, random_b;
+        for (auto* random : {&random_a, &random_b}) {
+            std::array<std::uint8_t, 256> bytes{};
+            for (unsigned i = 0; i < bytes.size(); ++i)
+                bytes[i] = static_cast<std::uint8_t>(i * 17 + (random == &random_a ? 7 : 11));
+            CHECK(random->load_bytes(bytes.data(), bytes.size()));
+            random->set_state(security::EntropyState::ready);
+        }
+        PhoneApprovalAuthority slots_a(random_a), slots_b(random_b);
+        std::optional<PhoneReviewApprover> phone_a, phone_b;
+        Board a(InvitationRole::initiator, 1, 100, false), b(InvitationRole::responder, 81, 50100, false);
+        phone_a.emplace(slots_a, a.authority);
+        phone_b.emplace(slots_b, b.authority);
+        a.device.approver = &*phone_a;
+        b.device.approver = &*phone_b;
+        std::optional<std::uint64_t> seen_a, seen_b, approved_a, approved_b, rejected_a;
+        unsigned offers_to_a_before_approval = 0;
+        const auto phone = [&](PhoneApprovalAuthority& slots, Board& board, std::uint64_t now, std::uint64_t delay,
+                               std::optional<std::uint64_t>& seen, std::optional<std::uint64_t>& approved,
+                               bool rejects) {
+            const ApprovalOwner who{board.authority.value.context.owner, board.authority.value.context.owner_generation};
+            const auto view = slots.pending(who, now);
+            if (!view) return;
+            CHECK(view->kind == ApprovalKind::board_pair && view->peer != ApprovalKey{});
+            if (!seen) seen = now;
+            if (rejects) {
+                if (now < *seen + kRejectMs) return;
+                CHECK(slots.reject(who, view->attempt, now) == ApprovalAnswer::rejected);
+                rejected_a = now;
+                return;
+            }
+            if (now < *seen + delay) return;
+            CHECK(slots.approve(who, {view->attempt, view->kind, view->peer, view->value}, now) ==
+                  ApprovalAnswer::approved);
+            approved = now;
+            ++board.approvals;
+        };
+        a.phone_tap = [&](std::uint64_t now) { phone(slots_a, a, now, plan.delay_a, seen_a, approved_a, plan.a_rejects); };
+        b.phone_tap = [&](std::uint64_t now) { phone(slots_b, b, now, plan.delay_b, seen_b, approved_b, false); };
+        // Board A's radio: count B's offers (type 2) heard before A's phone approved.
+        a.frame_filter = [&](const std::uint8_t* frame, std::size_t size) {
+            if (size > 2 && (frame[2] & 0x0f) == 2 && !approved_a) ++offers_to_a_before_approval;
+            return true;
+        };
+        Limits limits{};
+        stage(a, b, true);  // as on the board: one step and one durable save per call (I-255)
+        limits.one_step_per_service = true;
+        const auto result = drive(a, b, -1, -1, 123456, TailFault::none, limits, false);
+        if (plan.a_rejects) {
+            // A waited at its review with the slot open until its phone's Cancel.
+            CHECK(seen_a && rejected_a && *rejected_a >= *seen_a + kRejectMs && !approved_a);
+            CHECK(approved_b && offers_to_a_before_approval > 0);
+            CHECK(result.a == Outcome::failed && result.reason_a == FailReason::local_failed && result.step_a == 2);
+            CHECK(result.b != Outcome::paired);
+        } else {
+            if (result.reason_a != FailReason::none || result.reason_b != FailReason::none) {
+                std::cerr << "I-324 plan a=" << plan.delay_a << " b=" << plan.delay_b << ": reason a="
+                          << static_cast<unsigned>(result.reason_a) << " step " << result.step_a
+                          << ", b=" << static_cast<unsigned>(result.reason_b) << " step " << result.step_b << '\n';
+            }
+            CHECK(result.a == Outcome::paired && result.b == Outcome::paired);
+            CHECK(result.ready_a && result.ready_b && result.approvals_a == 1 && result.approvals_b == 1);
+            CHECK(approved_a && approved_b);
+            // The joiner approved first: its offer was waiting at A before A's approval.
+            if (plan.delay_a > plan.delay_b) CHECK(offers_to_a_before_approval > 0);
+        }
+        ++groups;
+    }
+    return groups;
+}
+}  // namespace pairing_adapter_test
+
+namespace pairing_adapter_test {
 // D-271 checkpoint 2 (DESIGN.md 3.3, Portfolio I-280): a direct pairing
 // started from people nearby keeps to the picked key, through the same guard
 // the board's pairing runtime uses (DiscoveryPairingGuard).
@@ -1340,6 +1437,11 @@ int main(int argc, char** argv) {
             std::cout << "PASS " << count << " pairing session adapter groups\n";
             return 0;
         }
+        if (name == "approvals-apart") {
+            const auto count = pairing_adapter_test::test_board_pair_phone_approvals_apart();
+            std::cout << "PASS " << count << " pairing session adapter groups\n";
+            return 0;
+        }
         if (name == "launch-gate") {
             const auto count = pairing_adapter_test::test_real_session_queued_launch_gates();
             std::cout << "PASS " << count << " pairing session adapter groups\n";
@@ -1486,6 +1588,7 @@ int main(int argc, char** argv) {
     groups += test_people_nearby_starts_keep_to_the_picked_key();
     groups += test_real_approvers_through_the_review();
     groups += test_real_approvers_through_the_review(true);
+    groups += test_board_pair_phone_approvals_apart();
     groups += test_recoverable_tail();
     groups += test_recoverable_tail(true);
     groups += test_staged_commit_interruption();

@@ -166,6 +166,7 @@ private:
     Phase phase_{Phase::idle};
     companion::CompanionPairingReason failure_reason_{companion::CompanionPairingReason::unavailable};
     bool saw_peer_{false}, sent_any_{false};
+    bool phone_wait_logged_{false};  // I-324: the last logged phone-approval wait state
     bool successful_start_{false};
     DirectPairingSource* direct_source_{nullptr};
     DirectNvsStorage* direct_storage_{nullptr};  // the attempt's scope owner (I-255 diagnostics)
