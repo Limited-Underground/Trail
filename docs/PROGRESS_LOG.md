@@ -4,6 +4,25 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
+### OT-0421 People nearby: a discovery frame waiting in the radio goes only while still wanted (Portfolio I-287)
+
+Part of #100. Owner decision D-282 (verified 2026-12-10 audit A-2, low A-9). No board or phone was touched.
+
+- #417/#419 emptied only the discovery outbox when Discoverable turned off. A frame already handed to
+  the radio and waiting out a CAD back-off still went out: `lora_transmit_permitted` passed discovery
+  frames with no discovery or phone check.
+- `BoardDiscovery` now remembers the frame it last handed to the radio. Whatever drops outbox frames
+  (Discoverable off, the phone gone, a new or stopped search for a probe, a reset) withdraws that frame
+  too. The radio's transmit check asks `direct_discovery_launch_allowed` for a queued discovery frame:
+  the profile is read again if it changed, the phone is checked, then the owner answers.
+- A-9: accepting a request is refused while an earlier accepted start, already moved to the board's
+  list, still waits for the phone's begin (one accepted pairing at a time, as the request owner meant).
+- Tests: `heltec_v4_pairing_launch_tests` (real driver, the callback copied from `app_main.cpp`) with a
+  reply waiting in a CAD back-off, hidden during the back-off or during the CAD scan: not sent; the
+  old callback sent it in both cases. `discovery_board_tests` 16 groups (new: a frame in the radio goes
+  only while wanted, through the phone gate too; a second accept waits for the first start).
+  Bench target admission tests 30 groups. Link Test image built twice (see the PR).
+
 ### OT-0419 People nearby, part 4: on the board's radio, and the pairing keeps to the picked key (D-271 checkpoint 2)
 
 Part of #100. Closes Portfolio I-280. No board or phone was touched.

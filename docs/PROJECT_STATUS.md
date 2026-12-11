@@ -453,6 +453,12 @@ See [the protected phone link](PROGRESS_LOG.md#ot-0316-carry-meshtrail-location-
 [location dispatch](PROGRESS_LOG.md#ot-0316-gate-meshtrail-position-and-stop-frames-on-the-current-lease)
 and [location consent](PROGRESS_LOG.md#ot-0315-check-the-signed-group-rule-before-meshtrail-location-consent).
 
+People nearby on the radio (I-287, D-282): a discovery frame already waiting in the
+radio (a CAD back-off) now goes out only while the discovery owner still wants it, so
+nothing is sent after Discoverable is turned off or the phone goes; one accepted chat
+request at a time (audit A-9). Host-tested and built in a topic, bench pending
+([progress entry](PROGRESS_LOG.md#ot-0421-people-nearby-a-discovery-frame-waiting-in-the-radio-goes-only-while-still-wanted-portfolio-i-287)).
+
 Direct conversations (F9). The first F9 host composition implements the direct consent
 catalog, packet claim admission and retirement. It exercises the existing
 protected request owner and the #302 allocator with a synthetic pairing
