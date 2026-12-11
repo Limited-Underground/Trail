@@ -69,6 +69,12 @@ public:
     bool on_frame(const std::uint8_t* data, std::size_t size, std::uint64_t now_ms);
     // The next frame due now, if any (out holds at least wire::kMaxFrameBytes).
     [[nodiscard]] bool next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size);
+    // I-287: the frame next_frame last gave the radio may still wait there (a
+    // CAD back-off). It may go only while it is still wanted: whatever drops
+    // the outbox's frames (Discoverable off, the phone gone, a new or stopped
+    // search for a probe, a reset) withdraws it too. The radio asks this just
+    // before it transmits a discovery frame.
+    [[nodiscard]] bool handed_frame_wanted() const { return handed_.live; }
     [[nodiscard]] bool has_work(std::uint64_t now_ms) const;
 
     // DirectDiscoveryPort: the phone's people-nearby commands.
@@ -94,6 +100,10 @@ private:
         std::size_t size{0};
         std::uint64_t not_before_ms{0};
     };
+    struct Handed {
+        bool live{false};
+        bool probe{false};
+    };
     template <class Frame>
     bool queue(const Frame& frame, std::uint64_t not_before_ms);
     void pull_starts(std::uint64_t now_ms);
@@ -106,6 +116,7 @@ private:
     DiscoveryProber prober_;
     PeerRequestOwner requests_;
     std::array<Out, kDiscoveryOutbox> outbox_{};
+    Handed handed_{};
     std::uint64_t search_until_ms_{0}, next_probe_ms_{0}, next_request_ms_{0}, next_answer_ms_{0}, latest_ms_{0};
     // Starts taken from the request owner, waiting for the phone's begin.
     std::array<std::optional<PairingStart>, kPendingStarts + 1> starts_{};

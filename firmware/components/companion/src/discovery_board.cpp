@@ -19,6 +19,10 @@ std::uint32_t remaining(std::uint64_t deadline_ms, std::uint64_t now_ms) {
     return deadline_ms > now_ms ? static_cast<std::uint32_t>(deadline_ms - now_ms) : 0;
 }
 
+bool is_probe(const wire::FrameBuffer& bytes) {
+    return (bytes[2] & 0x0fU) == static_cast<std::uint8_t>(wire::FrameType::probe);
+}
+
 }  // namespace
 
 void BoardDiscovery::set_profile(const std::uint8_t* name, std::size_t size, bool visible) {
@@ -35,9 +39,10 @@ void BoardDiscovery::set_profile(const std::uint8_t* name, std::size_t size, boo
 void BoardDiscovery::drop_queued(bool probes_only) {
     for (auto& o : outbox_) {
         if (o.size == 0) continue;
-        const bool probe = (o.bytes[2] & 0x0fU) == static_cast<std::uint8_t>(wire::FrameType::probe);
-        if (!probes_only || probe) o = {};
+        if (!probes_only || is_probe(o.bytes)) o = {};
     }
+    // I-287: the frame already in the radio goes the same way.
+    if (!probes_only || handed_.probe) handed_ = {};
 }
 
 void BoardDiscovery::forget_exchanges() {
@@ -149,6 +154,7 @@ bool BoardDiscovery::next_frame(std::uint64_t now_ms, std::uint8_t* out, std::si
     if (due == nullptr || out == nullptr) return false;
     std::copy_n(due->bytes.begin(), due->size, out);
     size = due->size;
+    handed_ = {true, is_probe(due->bytes)};
     *due = {};
     return true;
 }
@@ -239,6 +245,14 @@ DirectConfigurationResult BoardDiscovery::discovery(const DirectConfigurationCom
         case Op::answer: {
             if (requests_.find(d.id, now_ms) == nullptr) { result.status = Status::stale; break; }
             if (d.action == 1) {
+                // One accepted pairing at a time (audit A-9): the last accepted
+                // start may already have moved here from the request owner, so
+                // its own check alone would let a second accept through.
+                pull_starts(now_ms);
+                bool responder_waiting = false;
+                for (const auto& s : starts_)
+                    if (s && s->role == PairingRole::responder && s->machine_deadline_ms > now_ms) responder_waiting = true;
+                if (responder_waiting) { result.status = Status::busy; break; }
                 const auto answer = requests_.accept(d.id, now_ms);
                 if (!answer) { result.status = Status::busy; break; }
                 (void)queue(*answer, now_ms);
@@ -302,6 +316,7 @@ void BoardDiscovery::reset() {
     prober_.stop();
     requests_.reset();
     outbox_ = {};
+    handed_ = {};
     starts_ = {};
     search_until_ms_ = next_probe_ms_ = next_request_ms_ = next_answer_ms_ = 0;
 }
