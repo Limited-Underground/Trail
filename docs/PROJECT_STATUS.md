@@ -394,6 +394,10 @@ The Android V1-Test compilation job restores the Gradle wrapper and dependencies
 from the Actions cache and retries rate-limited downloads, so Maven Central HTTP 429
 no longer fails it on every fresh run (I-224, [progress entry](PROGRESS_LOG.md#ot-0382-android-ci-gradle-cache-and-retries-for-maven-central-rate-limits-i-224)).
 
+The Android unit tests (`:protocol:test`, `:app:testDebugUnitTest`) and Debug lint now run in CI on
+every change, in their own job beside the V1-Test compile, and the required host matrix gate needs
+them (I-290, [progress entry](PROGRESS_LOG.md#ot-0423-android-unit-tests-and-debug-lint-run-in-ci-portfolio-i-290)).
+
 ## Development rules
 
 On 2026-11-11 the owner ended the November 2 product freeze and its November 3
