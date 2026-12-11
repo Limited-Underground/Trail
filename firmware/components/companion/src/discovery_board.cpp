@@ -287,6 +287,16 @@ std::optional<PairingStart> BoardDiscovery::claim_start(PairingRole role, std::u
     return std::nullopt;
 }
 
+bool BoardDiscovery::start_waiting(bool initiator, std::uint32_t code, std::uint64_t now_ms) {
+    now_ms = seen(now_ms);
+    latest_ms_ = now_ms;
+    pull_starts(now_ms);
+    const auto role = initiator ? PairingRole::initiator : PairingRole::responder;
+    for (const auto& s : starts_)
+        if (s && s->machine_deadline_ms > now_ms && s->role == role && s->code == code) return true;
+    return false;
+}
+
 void BoardDiscovery::reset() {
     responder_.reset();
     prober_.stop();

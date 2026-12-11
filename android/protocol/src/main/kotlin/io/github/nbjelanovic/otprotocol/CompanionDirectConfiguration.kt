@@ -71,7 +71,9 @@ class CompanionDirectText(val slot: Int, val generation: ULong, val messageId: U
 }
 
 sealed interface CompanionDirectCommand {
-    data class Begin(val role: CompanionDirectRole, val code: Int) : CompanionDirectCommand
+    /** [peopleNearby]: this begin is for a people-nearby start (wire role 3 or 4); the board refuses it without one. */
+    data class Begin(val role: CompanionDirectRole, val code: Int, val peopleNearby: Boolean = false) :
+        CompanionDirectCommand
     data object Review : CompanionDirectCommand
     data class Accept(val binding: CompanionDirectBinding) : CompanionDirectCommand
     data object Decline : CompanionDirectCommand
@@ -285,7 +287,7 @@ sealed interface CompanionDirectResult {
     data class PairingStart(val role: CompanionDirectRole, val code: Int, val remainingMs: UInt, val name: String) :
         CompanionDirectResult {
         override val status get() = CompanionDirectStatus.OK
-        fun begin() = CompanionDirectCommand.Begin(role, code)
+        fun begin() = CompanionDirectCommand.Begin(role, code, peopleNearby = true)
         override fun toString() = "PairingStart(role=$role, remainingMs=$remainingMs, redacted)"
     }
 }
@@ -346,7 +348,8 @@ object CompanionDirectConfigurationCodec {
         is CompanionDirectCommand.Begin ->
             if (command.code !in CODE_MIN..CODE_MAX) null
             else header(HEADER + 5, CompanionDirectOperation.BEGIN).also {
-                it[HEADER] = command.role.wire.toByte(); le(it).putInt(HEADER + 1, command.code)
+                it[HEADER] = (command.role.wire + if (command.peopleNearby) 2 else 0).toByte()
+                le(it).putInt(HEADER + 1, command.code)
             }
         CompanionDirectCommand.Review -> header(HEADER, CompanionDirectOperation.REVIEW)
         CompanionDirectCommand.Decline -> header(HEADER, CompanionDirectOperation.DECLINE)
@@ -420,8 +423,11 @@ object CompanionDirectConfigurationCodec {
         val command = when (op) {
             CompanionDirectOperation.BEGIN -> {
                 if (bytes.size != HEADER + 5) return null
-                val role = CompanionDirectRole.entries.firstOrNull { it.wire == u8(bytes[HEADER]) } ?: return null
-                CompanionDirectCommand.Begin(role, le(bytes).getInt(HEADER + 1))
+                val wire = u8(bytes[HEADER])
+                val people = wire == 3 || wire == 4
+                val role = CompanionDirectRole.entries.firstOrNull { it.wire == if (people) wire - 2 else wire }
+                    ?: return null
+                CompanionDirectCommand.Begin(role, le(bytes).getInt(HEADER + 1), people)
             }
             CompanionDirectOperation.REVIEW -> CompanionDirectCommand.Review.takeIf { bytes.size == HEADER }
             CompanionDirectOperation.DECLINE -> CompanionDirectCommand.Decline.takeIf { bytes.size == HEADER }

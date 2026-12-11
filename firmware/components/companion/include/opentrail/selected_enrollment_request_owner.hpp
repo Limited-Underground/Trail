@@ -23,6 +23,10 @@ struct SelectedEnrollmentRequest {
     // evaluation request may carry neither (none, 0) and is never a product pair.
     CompanionEnrollmentRole role{CompanionEnrollmentRole::none};
     std::uint32_t pairing_code{0};
+    // D-271: the phone began this for a people-nearby start (OTDC begin role 3
+    // or 4). The board then pairs only with that start's picked key and refuses
+    // the begin when no such start is waiting.
+    bool people_nearby{false};
     bool product_pairing() const {
         return role != CompanionEnrollmentRole::none && pairing_code != 0;
     }
@@ -53,7 +57,8 @@ public:
                                           std::uint32_t exchange_id,
                                           CompanionEnrollmentRole role =
                                               CompanionEnrollmentRole::none,
-                                          std::uint32_t pairing_code = 0) {
+                                          std::uint32_t pairing_code = 0,
+                                          bool people_nearby = false) {
         if (retired_) return SelectedEnrollmentRequestResult::retired;
         // Reconcile the prior request against the fresh serialized authority
         // before allowing a later attempt to replace an expired one.
@@ -70,7 +75,7 @@ public:
         request_ = {current.context, connection_handle, delivery_token,
                     exchange_id, current.now_ms,
                     current.now_ms + limit_ms_,
-                    role, pairing_code};
+                    role, pairing_code, people_nearby};
         last_observed_ms_ = current.now_ms;
         pending_ = true;
         return SelectedEnrollmentRequestResult::admitted;
@@ -142,7 +147,8 @@ private:
                a.exchange_id == b.exchange_id &&
                a.admitted_ms == b.admitted_ms &&
                a.deadline_ms == b.deadline_ms &&
-               a.role == b.role && a.pairing_code == b.pairing_code;
+               a.role == b.role && a.pairing_code == b.pairing_code &&
+               a.people_nearby == b.people_nearby;
     }
     void clear() {
         request_ = {};

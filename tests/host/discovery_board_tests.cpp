@@ -6,6 +6,7 @@
 // limits, stale and unknown commands, foreign and malformed frames, the clock
 // stepping back.
 #include "opentrail/discovery_board.hpp"
+#include "opentrail/discovery_phone_watch.hpp"
 
 #include <cstdlib>
 #include <iostream>
@@ -513,6 +514,123 @@ void a_full_outbox_keeps_the_newest_frames() {
     ++groups;
 }
 
+// Part 2 wiring: the board's phone watch calls phone_gone() when the phone
+// disconnects and when another owner or connection takes its place, through
+// the same BoardDiscovery the board composes; the same session keeps its state.
+void the_phone_watch_forgets_on_disconnect_and_on_a_new_session() {
+    scenario = "phone watch";
+    using Change = DiscoveryPhoneWatch::Change;
+    DeviceNameAuthority phone{DeviceNamePhase::connected, {1, 2, 3, 4, 5, 6, 7}, 1000};
+    for (int variant = 0; variant < 3; ++variant) {
+        Board ana(30 + variant, "Ana"), bob(40 + variant, "Bob");
+        DiscoveryPhoneWatch watch;
+        std::uint64_t t = 200000;
+        CHECK(watch.observe(phone, ana.discovery) == Change::none);
+        const auto request = asked(ana, bob, t);
+        (void)request;
+        CHECK(ana.simple(Op::heard, t, 0, 0).status == Status::ok);
+        CHECK(ana.simple(Op::outgoing, t).status == Status::ok);
+        // The same session: nothing is forgotten.
+        auto same = phone;
+        same.now_ms += 500;
+        CHECK(watch.observe(same, ana.discovery) == Change::none);
+        CHECK(ana.simple(Op::heard, t, 0, 0).status == Status::ok);
+        auto next = phone;
+        if (variant == 0) next.phase = DeviceNamePhase::disconnected;      // the phone goes away
+        if (variant == 1) ++next.context.session_nonce;                     // a new connection
+        if (variant == 2) ++next.context.owner_generation;                  // another owner
+        const auto change = watch.observe(next, ana.discovery);
+        CHECK(change == (variant == 0 ? Change::gone : Change::replaced));
+        CHECK(ana.simple(Op::heard, t, 0, 0).status == Status::busy);
+        CHECK(ana.simple(Op::outgoing, t).status == Status::busy);
+        CHECK(ana.discovery.queued_frames() == 0);
+        // Seeing the same state again changes nothing more.
+        CHECK(watch.observe(next, ana.discovery) == Change::none);
+    }
+    ++groups;
+}
+
+// #419 review: every way in goes through the phone-bound gate, which checks
+// the phone first. A phone that takes another's place inside one board tick
+// (no tick in between) never reads or uses the earlier phone's state: its
+// list, request, starts and claims. A start claimed before the phone changed
+// settles nothing afterwards.
+struct PhoneSource final : opentrail::companion::DeviceNameAuthoritySource {
+    DeviceNameAuthority value{DeviceNamePhase::connected, {1, 2, 3, 4, 5, 6, 7}, 1000};
+    DeviceNameAuthority current() noexcept override { return value; }
+};
+unsigned g_gate_reports = 0;
+void count_gate_report(PhoneBoundDiscovery::Change) { ++g_gate_reports; }
+
+void the_gate_checks_the_phone_on_every_use() {
+    scenario = "phone-bound gate";
+    using Change = PhoneBoundDiscovery::Change;
+    {
+        // No authority source, or no owner yet: nothing is available.
+        Board lone(60, "Lone");
+        PhoneBoundDiscovery gate;
+        gate.attach(lone.discovery);
+        CHECK(gate.discovery(DirectConfigurationCommand{Op::heard}, 1000).status == Status::unavailable);
+        CHECK(!gate.start_waiting(true, 1, 1000) && !gate.claim(PairingRole::initiator, 1, 1000));
+        PhoneSource phone;
+        PhoneBoundDiscovery empty;
+        empty.bind(phone);
+        CHECK(empty.discovery(DirectConfigurationCommand{Op::heard}, 1000).status == Status::unavailable);
+    }
+    for (int variant = 0; variant < 4; ++variant) {
+        Board ana(61 + variant, "Ana"), bob(71 + variant, "Bob");
+        PhoneSource phone;
+        PhoneBoundDiscovery gate;
+        gate.bind(phone);
+        gate.attach(ana.discovery);
+        gate.on_change(&count_gate_report);
+        g_gate_reports = 0;
+        std::uint64_t t = 300000;
+        CHECK(gate.watch() == Change::none);  // the first phone
+        const auto request = asked(ana, bob, t);
+        // An answer gives Ana a start.
+        w::Answer a{};
+        a.request_token = request.own;
+        a.answer_token = request.target;
+        a.request_nonce = request.nonce;
+        a.answer_nonce.fill(0x5a);
+        const auto bytes = encoded(a);
+        CHECK(gate.on_frame(bytes.data(), bytes.size(), t));
+        const auto code = request_code(a.request_token, a.answer_token, a.request_nonce, a.answer_nonce);
+        DirectConfigurationCommand heard{Op::heard};
+        // The same phone sees its state.
+        CHECK(gate.discovery(heard, t).status == Status::ok);
+        CHECK(gate.discovery(DirectConfigurationCommand{Op::outgoing}, t).status == Status::ok);
+        CHECK(gate.start_waiting(true, code, t) && !gate.start_waiting(false, code, t));
+        std::optional<PairingStart> claimed;
+        if (variant == 3) {
+            claimed = gate.claim(PairingRole::initiator, code, t);  // claimed, then the phone changes
+            CHECK(claimed.has_value());
+        }
+        // Inside one tick: no watch() call between the change and the next use.
+        if (variant == 0) ++phone.value.context.session_nonce;       // reconnect, new connection
+        if (variant == 1) ++phone.value.context.owner_generation;    // another owner
+        if (variant == 2) phone.value.phase = DeviceNamePhase::disconnected;
+        if (variant == 3) ++phone.value.context.transport_generation;
+        phone.value.now_ms += 100;
+        const auto heard_now = gate.discovery(heard, t + 100);
+        CHECK(heard_now.status == Status::busy);
+        CHECK(g_gate_reports == 1);
+        if (variant == 2) {  // the phone comes back as a new session
+            phone.value.phase = DeviceNamePhase::connected;
+            ++phone.value.context.session_nonce;
+        }
+        CHECK(gate.discovery(DirectConfigurationCommand{Op::outgoing}, t + 200).status == Status::busy);
+        CHECK(!gate.start_waiting(true, code, t + 200));
+        CHECK(!gate.claim(PairingRole::initiator, code, t + 200));
+        CHECK(gate.discovery(DirectConfigurationCommand{Op::start}, t + 200).status == Status::busy);
+        if (claimed) CHECK(!gate.confirm(*claimed, t + 300));  // its request went with the phone
+        CHECK(ana.discovery.queued_frames() == 0);
+        CHECK(g_gate_reports == 1);  // a connected phone after a seen disconnect is no second change
+    }
+    ++groups;
+}
+
 void three_people_listed() {
     scenario = "three people";
     Board ana(10, "Ana"), bob(11, "Bob"), cy(12, "Cy"), dee(13, "Dee");
@@ -541,6 +659,8 @@ int main() {
     claims_take_exactly_the_named_live_start();
     deadlines_hold_when_the_clock_steps_back();
     a_full_outbox_keeps_the_newest_frames();
+    the_phone_watch_forgets_on_disconnect_and_on_a_new_session();
+    the_gate_checks_the_phone_on_every_use();
     three_people_listed();
     std::cout << "PASS " << groups << " board discovery groups\n";
     return 0;
