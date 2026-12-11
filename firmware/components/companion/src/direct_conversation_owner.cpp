@@ -389,25 +389,68 @@ std::uint64_t DirectConversationOwner::send_generation(const DirectBinding& bind
 }
 
 DirectResult DirectConversationOwner::activate(const DirectBinding& binding) {
-    if (!healthy_) return DirectResult::unavailable;
+    if (!healthy_) { activation_.reset(); return DirectResult::unavailable; }
     const auto index = find(binding.peer);
-    if (blocked(binding.peer)) return DirectResult::blocked;
-    if (!index) return DirectResult::refused;
+    if (blocked(binding.peer)) { activation_.reset(); return DirectResult::blocked; }
+    if (!index) { activation_.reset(); return DirectResult::refused; }
     auto& record = records_[*index];
-    if (record.state != State::accepted || !(record.binding == binding)) return DirectResult::stale;
-    if (send_generation(binding)) return DirectResult::ok;
-    const auto session = pairing_.ready_session(binding);
-    if (!session || session <= record.session) return DirectResult::stale;
-    if (sequence_ == std::numeric_limits<std::uint32_t>::max()) return DirectResult::full;
-    live_[*index] = false;
-    if (record.generation && !packets_.quiesce_and_retire(binding.scope, record.generation)) {
-        return DirectResult::unavailable;
+    if (record.state != State::accepted || !(record.binding == binding)) {
+        activation_.reset();
+        return DirectResult::stale;
     }
-    record.session = session;
-    record.generation = ++sequence_;
-    if (!save() || !packets_.claim(binding.scope, record.generation)) return DirectResult::unavailable;
-    live_[*index] = pairing_.ready_session(binding) == session;
-    return live_[*index] ? DirectResult::ok : DirectResult::stale;
+    // I-288: carry on with this conversation's activation only while nothing
+    // changed under it; anything else starts again from the durable state.
+    if (activation_ && !(activation_->index == *index && activation_->binding == binding &&
+                         activation_->session == pairing_.ready_session(binding) &&
+                         (activation_->stage != Activation::Stage::claim ||
+                          record.generation == activation_->generation))) {
+        activation_.reset();
+    }
+    if (!activation_) {
+        if (send_generation(binding)) return DirectResult::ok;
+        const auto session = pairing_.ready_session(binding);
+        if (!session || session <= record.session) return DirectResult::stale;
+        if (sequence_ == std::numeric_limits<std::uint32_t>::max()) return DirectResult::full;
+        live_[*index] = false;
+        activation_ = Activation{*index, binding, session, 0, Activation::Stage::retire};
+    }
+    for (;;) {
+        const auto result = activation_step(*index, binding);
+        if (result != DirectResult::busy) {
+            activation_.reset();
+            return result;
+        }
+        if (paced_) return DirectResult::busy;
+    }
+}
+
+// One durable step of the activation in activation_. Busy after a durable
+// write; the caller ends its pass there when paced.
+DirectResult DirectConversationOwner::activation_step(std::size_t index, const DirectBinding& binding) {
+    auto& record = records_[index];
+    auto& a = *activation_;
+    switch (a.stage) {
+        case Activation::Stage::retire:
+            a.stage = Activation::Stage::save;
+            if (!record.generation) return activation_step(index, binding);
+            if (!packets_.quiesce_and_retire(binding.scope, record.generation)) return DirectResult::unavailable;
+            return DirectResult::busy;
+        case Activation::Stage::save:
+            record.session = a.session;
+            record.generation = ++sequence_;
+            a.generation = record.generation;
+            if (!save()) return DirectResult::unavailable;
+            a.stage = Activation::Stage::claim;
+            return DirectResult::busy;
+        case Activation::Stage::claim: {
+            const auto step = packets_.claim_step(binding.scope, a.generation);
+            if (step == DirectClaimStep::failed) return DirectResult::unavailable;
+            if (step == DirectClaimStep::pending) return DirectResult::busy;
+            live_[index] = pairing_.ready_session(binding) == a.session;
+            return live_[index] ? DirectResult::ok : DirectResult::stale;
+        }
+    }
+    return DirectResult::unavailable;
 }
 
 bool DirectConversationOwner::finish_retirement(std::size_t slot) {

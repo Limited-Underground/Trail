@@ -855,6 +855,87 @@ void interrupted_reclaim(bool legacy) {
  for(std::size_t erase=1;erase<=tuples;++erase) run(erase,true,false);
 }
 
+// I-288: a chat renewal's packet claim, one durable write per call. Same end
+// state as the one-call claim; a restart, or another owner's claim, between
+// any two steps leaves nothing usable and the owner's next generation
+// recovers (retire, then claim) with blank lanes.
+void stepped_claim_one_write_per_call() {
+ using Step=Storage::PacketClaimStep;
+ constexpr auto tuples=kLanes.size()*target::pairing_key::kSlots;
+ // Generation 1 used every lane slot, then was retired: renewal must erase them all.
+ fake::reset();
+ {
+  Storage s; CHECK(s.ready());
+  const auto first=s.claim_packets(owner(1),1); CHECK(first);
+  for(const auto store:kLanes) {
+   PacketView lane(s,store,*first);
+   for(unsigned slot=0;slot<target::pairing_key::kSlots;++slot) fake::put_packet(lane,0x4f,slot);
+  }
+  CHECK(s.retire_packets(*first));
+ }
+ const auto initial=fake::media;
+ const auto initial_namespaces=fake::namespaces;
+ const auto from_initial=[&] {
+  fake::reset(); fake::media=initial; fake::namespaces=initial_namespaces;
+ };
+ // The one-call claim's end state, for comparison.
+ from_initial();
+ std::map<fake::Key,fake::Entry> one_call;
+ { Storage s; CHECK(s.ready()); CHECK(s.claim_packets(owner(1),2)); one_call=fake::media; }
+ // Stepped: at most one set or erase, and one commit, per call.
+ from_initial();
+ std::size_t steps=0;
+ {
+  Storage s; CHECK(s.ready());
+  std::optional<Storage::PacketClaim> claimed;
+  Step step=Step::pending;
+  while(step==Step::pending) {
+   const auto sets=fake::sets, erases=fake::erases, commits=fake::commits;
+   step=s.claim_packets_step(owner(1),2,0,claimed);
+   CHECK(fake::sets+fake::erases-sets-erases<=1 && fake::commits-commits<=1);
+   if(step==Step::done) CHECK(fake::sets==sets && fake::erases==erases && fake::commits==commits && claimed);
+   else CHECK(!claimed);
+   ++steps;
+   CHECK(steps<=tuples+3);
+  }
+  CHECK(step==Step::done && steps==tuples+3);  // preparing, each erase, ready, done
+  for(const auto store:kLanes) { PacketView lane(s,store,*claimed); check_blank(lane); }
+  CHECK(fake::media==one_call);
+  // A done claim is not handed out twice: the same generation is refused.
+  CHECK(s.claim_packets_step(owner(1),2,0,claimed)==Step::failed && !claimed);
+ }
+ // Stop after each step: restart, or another owner's claim (the conversation
+ // left the radio). Nothing usable; the next generation recovers.
+ for(std::size_t cut=1;cut<steps;++cut) {
+  for(const bool restart:{true,false}) {
+   from_initial();
+   std::optional<Storage::PacketClaim> claimed;
+   std::optional<Storage> s; s.emplace(); CHECK(s->ready());
+   for(std::size_t i=0;i<cut;++i) CHECK(s->claim_packets_step(owner(1),2,0,claimed)==Step::pending);
+   if(restart) { s.reset(); s.emplace(); CHECK(s->ready()); }
+   else {
+    const auto other=s->claim_packets(owner(2),1); CHECK(other);
+    PacketView lane(*s,Store::packet_ack_rx,*other); check_blank(lane);
+   }
+   // The half-made generation is never continued or handed out.
+   const auto changes=fake::changes();
+   CHECK(s->claim_packets_step(owner(1),2,0,claimed)==Step::failed && !claimed);
+   CHECK(fake::changes()==changes);
+   // The owner's next activation: retire it, then claim a newer generation.
+   CHECK(s->retire_packets(owner(1),2));
+   Step step=Step::pending;
+   while(step==Step::pending) {
+    const auto sets=fake::sets, erases=fake::erases, commits=fake::commits;
+    step=s->claim_packets_step(owner(1),3,0,claimed);
+    CHECK(fake::sets+fake::erases-sets-erases<=1 && fake::commits-commits<=1);
+   }
+   CHECK(step==Step::done && claimed);
+   for(const auto store:kLanes) { PacketView lane(*s,store,*claimed); check_blank(lane); }
+   s.reset();
+  }
+ }
+}
+
 void seed_pairing_history() {
  constexpr std::size_t pairing_tuples=47+17*32;
  unsigned written=0;
@@ -1551,6 +1632,7 @@ int main(int argc,char** argv) {
  retained_legacy_with_mixed_owners(); ++groups;
  interrupted_reclaim(false); ++groups;
  interrupted_reclaim(true); ++groups;
+ stepped_claim_one_write_per_call(); ++groups;
  // Corrupt inventories may contain records from different versions with the
  // same physical coordinate, but must never hand out a lane or erase one.
  {

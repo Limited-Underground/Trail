@@ -4,6 +4,45 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
+### OT-0422 Chat renewal takes one flash step per main-loop pass (Portfolio I-288)
+
+Part of #100. Owner decision D-282 (verified 2026-12-10 audit A-4, the I-255 class). No board or phone
+was touched.
+
+- Renewing a direct chat's keys (`ensure_text` then `activate`) ran in one main-loop call: retire the
+  old packet claim, save the catalog, then `claim_packets` with a save, an erase and commit for each
+  leftover lane key (up to 16) and another save. #408 split only the pairing commit.
+- `PairingNvsStorage::claim_packets_step` takes the same claim with at most one durable write per call
+  (save as preparing; erase one leftover lane key per call; save as ready), then answers done from a
+  call that writes nothing. `claim_packets` is the loop over it, in the same order, with the storage
+  lock held throughout.
+- `DirectConversationOwner::activate` is resumable. The board sets it paced: one durable step per call
+  (retire the old generation, save the catalog, each claim step), busy until done. The chat keeps the
+  radio meanwhile and starts its text on the pass after. Unpaced (tests, other callers) it is one call.
+- Stop between steps: the RAM progress goes at a restart, when another claim starts or when the owner
+  retires. A half-made claim stays preparing, gives no lanes and is never continued after a restart
+  (the generation check refuses it); the owner's next activation (a newer session) retires it, then
+  claims a newer generation whose steps erase whatever lane keys are left. Anything that changes under
+  an activation (record, binding, session) starts it again from the durable state.
+- Bench log: `chat renewal step=N took=M ms` per pass (main loop) and `chat lanes claim step= took=`
+  per storage step, so the next bench can measure each stall.
+- Tests: `f5_pairing_nvs_tests` 45 groups (new: one write per call, the same end state as the one-call
+  claim, restart or another owner's claim after every step and then recovery with blank lanes);
+  `direct_conversation_owner_tests` 16 groups (new: one durable step per call, no grant until done, a
+  restart or a newer session after each of the 5 renewal steps, another chat activating in between);
+  `direct_protected_text_tests`: board A paced over the real storage, first activation 4 passes, a
+  renewal 13 passes (retire, catalog, preparing, 8 lane erases, ready, text start), at most 12 writes
+  in one pass (the text session's start, now on a pass of its own). Bench target admission tests 30
+  groups. Link Test image built twice (see the PR).
+- Coordinator review: the composed test now counts step passes and the final pass apart: every step
+  pass makes at most 1 flash write or erase. New `radio_renewal_cut_at_each_pass` stops board A's
+  renewal after each of its passes (1 to 12), then restarts board A (radio, owner and both storages
+  rebuilt from the same flash) or lets the chat leave the radio, as two cases of the suite (`cut-restart`,
+  `cut-leave`, each under the 60 s case limit): 24 renewals, each back on a strictly
+  newer F5 session and a newer generation, texts delivered both ways. A dropped activation cannot rest
+  for good on its old session: opening a chat makes a fresh F5 session object whose leases are RAM,
+  so it is ready only after a new exchange, and each exchange first reserves a higher allocation
+  durably. What is left: the final pass still makes the text start's 12 writes (Portfolio I-319).
 ### OT-0423 Android unit tests and Debug lint run in CI (Portfolio I-290)
 
 Part of #77. Owner decision D-282 (verified 2026-12-10 audit A-17).

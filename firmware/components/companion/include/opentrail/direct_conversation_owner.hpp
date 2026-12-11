@@ -68,10 +68,20 @@ public:
     virtual std::uint64_t ready_session(const DirectBinding&) const = 0;
 };
 
+// I-288: a packet claim taken one durable step per call (pending until the
+// last step), so the board's main task answers its phone between flash writes.
+enum class DirectClaimStep : std::uint8_t { pending, done, failed };
+
 class DirectPacketPort {
 public:
     virtual ~DirectPacketPort() = default;
     virtual bool claim(const DirectIdentity& scope, std::uint64_t generation) = 0;
+    // The same claim in steps of at most one durable write each. Pending
+    // after every write; done only from a call that wrote nothing. A port
+    // without steps claims in one call.
+    virtual DirectClaimStep claim_step(const DirectIdentity& scope, std::uint64_t generation) {
+        return claim(scope, generation) ? DirectClaimStep::done : DirectClaimStep::failed;
+    }
     // Stop queued sends and destroy borrowers first. Then retire only the
     // exact allocator claim, or verify it is absent, including after reboot.
     virtual bool quiesce_and_retire(const DirectIdentity& scope,
@@ -118,7 +128,17 @@ public:
     // A durable consent reserves one stable board storage index. Local consent
     // alone permits that slot to hold pairing records, never protected traffic.
     [[nodiscard]] std::optional<std::size_t> scope_slot(const DirectBinding&) const;
+    // A new traffic generation for this accepted conversation. Durable steps:
+    // retire the previous generation's packet claim, save the catalog with the
+    // new generation, then the packet claim's own steps (I-288). Paced (the
+    // board sets it), each call does at most one durable step and answers busy
+    // until the last; call again on a later main-loop pass. Unpaced, one call
+    // does them all. A stop between any two steps (power cut, the conversation
+    // leaving the radio, a newer session) leaves nothing usable: no grant
+    // until a later activation retires the half-made generation and finishes
+    // its own.
     DirectResult activate(const DirectBinding&);
+    void set_paced(bool paced) { paced_ = paced; }
     [[nodiscard]] std::optional<DirectTrafficGrant> traffic_grant(const DirectBinding&) const;
     // Checked again by the launch caller for each exact queued generation.
     std::uint64_t send_generation(const DirectBinding&) const;
@@ -151,6 +171,17 @@ private:
     DirectResult retire(const DirectBinding&, State);
     DirectResult block_reviewed(const DirectBinding&);
     bool finish_retirement(std::size_t slot);
+    DirectResult activation_step(std::size_t index, const DirectBinding&);
+
+    // I-288: an activation between its durable steps (RAM only).
+    struct Activation {
+        enum class Stage : std::uint8_t { retire, save, claim };
+        std::size_t index{};
+        DirectBinding binding{};
+        std::uint64_t session{};
+        std::uint64_t generation{};
+        Stage stage{Stage::retire};
+    };
 
     persistence::PersistentKvBackend& backend_;
     DirectPairingPort& pairing_;
@@ -165,6 +196,8 @@ private:
     std::uint64_t last_delivery_{};
     bool loaded_{};
     bool healthy_{};
+    bool paced_{};
+    std::optional<Activation> activation_;
 };
 
 }  // namespace opentrail::companion

@@ -176,14 +176,42 @@ struct Packets final : DirectPacketPort {
     std::map<DirectIdentity, std::uint64_t> claims;
     bool retirement_available{true};
     unsigned retired{0};
+    // I-288: a stepped claim takes claim_writes durable writes, one per call
+    // (preparing, lane erases, ready); `claiming` is its RAM progress.
+    bool stepped{false};
+    unsigned claim_writes{3};
+    unsigned durable{0};
+    std::map<DirectIdentity, std::pair<std::uint64_t, unsigned>> claiming;
 
     bool claim(const DirectIdentity& scope, std::uint64_t generation) override {
         if (generation == 0 || claims.count(scope)) return false;
         return claims.emplace(scope, generation).second;
     }
 
+    DirectClaimStep claim_step(const DirectIdentity& scope, std::uint64_t generation) override {
+        if (!stepped) return DirectPacketPort::claim_step(scope, generation);
+        if (generation == 0 || claims.count(scope)) return DirectClaimStep::failed;
+        auto found = claiming.find(scope);
+        if (found == claiming.end() || found->second.first != generation) {
+            found = claiming.insert_or_assign(scope, std::pair<std::uint64_t, unsigned>{generation, 0}).first;
+        }
+        if (found->second.second < claim_writes) {
+            ++found->second.second;
+            ++durable;
+            return DirectClaimStep::pending;
+        }
+        claiming.erase(found);
+        claims.emplace(scope, generation);
+        return DirectClaimStep::done;
+    }
+
     bool quiesce_and_retire(const DirectIdentity& scope, std::uint64_t generation) override {
         if (!retirement_available) return false;
+        if (stepped) {
+            ++durable;
+            const auto half = claiming.find(scope);
+            if (half != claiming.end() && half->second.first == generation) claiming.erase(half);
+        }
         const auto found = claims.find(scope);
         if (found == claims.end()) return true;
         if (found->second != generation) return false;
@@ -845,6 +873,105 @@ void failed_attempt_ends_the_request() {
 
 }  // namespace
 
+// I-288: paced, a renewal takes one durable step per call (retire the old
+// generation, save the catalog, each step of the packet claim) and grants no
+// traffic until the last. A stop between any two steps (restart, or a newer
+// session while the conversation was away from the radio) leaves no grant;
+// the next activation retires the half-made generation and finishes its own.
+unsigned durable(const Fixture& f) { return f.storage.commits + f.packets.durable; }
+
+unsigned paced_activation(Fixture& f, const DirectBinding& binding, unsigned max_calls = 32) {
+    unsigned calls = 0;
+    for (;;) {
+        CHECK(++calls <= max_calls);
+        const auto before = durable(f);
+        const auto result = f.owner->activate(binding);
+        CHECK(durable(f) - before <= 1);
+        if (result == DirectResult::busy) {
+            CHECK(!f.owner->traffic_grant(binding) && f.owner->send_generation(binding) == 0);
+            continue;
+        }
+        CHECK(result == DirectResult::ok);
+        CHECK(durable(f) == before);  // the call that grants writes nothing
+        return calls;
+    }
+}
+
+void paced_activation_takes_one_durable_step_per_call() {
+    const auto binding = contact(1);
+    {
+        Fixture f;
+        f.packets.stepped = true;
+        f.accept(binding);
+        f.owner->set_paced(true);
+        f.pairing.sessions[binding.scope] = 1;
+        // First activation: catalog save, 3 claim writes, then the grant.
+        CHECK(paced_activation(f, binding) == 1 + 3 + 1);
+        const auto first = f.owner->send_generation(binding);
+        CHECK(first != 0 && f.packets.claims.at(binding.scope) == first);
+        // Renewal (a new session): retire, save, 3 claim writes, grant.
+        f.pairing.sessions[binding.scope] = 2;
+        CHECK(!f.owner->traffic_grant(binding));
+        CHECK(paced_activation(f, binding) == 1 + 1 + 3 + 1);
+        const auto second = f.owner->send_generation(binding);
+        CHECK(second > first && f.packets.claims.at(binding.scope) == second && f.packets.claiming.empty());
+        // Unpaced, the same renewal is one call.
+        f.owner->set_paced(false);
+        f.pairing.sessions[binding.scope] = 3;
+        CHECK(f.owner->activate(binding) == DirectResult::ok);
+        CHECK(f.owner->send_generation(binding) > second);
+    }
+    // Stop after each of the renewal's five durable steps.
+    for (unsigned cut = 1; cut <= 5; ++cut) {
+        for (const bool restart : {true, false}) {
+            Fixture f;
+            f.packets.stepped = true;
+            f.accept(binding);
+            f.owner->set_paced(true);
+            f.pairing.sessions[binding.scope] = 1;
+            (void)paced_activation(f, binding);
+            const auto first = f.owner->send_generation(binding);
+            f.pairing.sessions[binding.scope] = 2;
+            for (unsigned i = 0; i < cut; ++i) CHECK(f.owner->activate(binding) == DirectResult::busy);
+            CHECK(!f.owner->traffic_grant(binding));
+            if (restart) {
+                f.packets.claiming.clear();  // the storage's RAM progress is gone too
+                f.restart();
+                f.owner->set_paced(true);
+            }
+            // A newer session (the rekey after a restart, or after the
+            // conversation came back to the radio).
+            f.pairing.sessions[binding.scope] = 3;
+            CHECK(!f.owner->traffic_grant(binding));
+            (void)paced_activation(f, binding);
+            const auto renewed = f.owner->send_generation(binding);
+            CHECK(renewed > first && f.packets.claims.size() == 1 &&
+                  f.packets.claims.at(binding.scope) == renewed && f.packets.claiming.empty());
+        }
+    }
+    // Another conversation's activation between the steps does not finish this one.
+    {
+        Fixture f;
+        f.packets.stepped = true;
+        const auto other = contact(2);
+        f.accept(binding);
+        f.accept(other);
+        f.owner->set_paced(true);
+        f.pairing.sessions[binding.scope] = 1;
+        f.pairing.sessions[other.scope] = 1;
+        CHECK(f.owner->activate(binding) == DirectResult::busy);  // catalog saved
+        CHECK(f.owner->activate(binding) == DirectResult::busy);  // first claim write
+        (void)paced_activation(f, other);
+        CHECK(!f.owner->traffic_grant(binding));
+        // The first conversation starts again from its durable state: its
+        // half-made generation is retired before a new one is claimed.
+        f.pairing.sessions[binding.scope] = 2;
+        (void)paced_activation(f, binding);
+        CHECK(f.owner->traffic_grant(binding) && f.owner->traffic_grant(other));
+        CHECK(f.packets.claims.size() == 2 && f.packets.claiming.empty());
+    }
+}
+
 int main() {
     const std::pair<const char*, void (*)()> tests[] = {
         {"route and review are not consent", &route_and_review_are_not_consent},
@@ -862,6 +989,7 @@ int main() {
         {"block an unwanted invitation", &unwanted_invitation_can_be_blocked_before_consent},
         {"leftover half chat replaced (I-252)", &leftover_half_chat_is_replaced_by_a_new_attempt},
         {"failed attempt ends the request", &failed_attempt_ends_the_request},
+        {"paced activation, one durable step per call (I-288)", &paced_activation_takes_one_durable_step_per_call},
     };
     for (const auto& test : tests) {
         scenario = test.first;
