@@ -4,7 +4,7 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
-### OT-0418 People nearby, part 4: on the board's radio, and the pairing keeps to the picked key (D-271 checkpoint 2)
+### OT-0419 People nearby, part 4: on the board's radio, and the pairing keeps to the picked key (D-271 checkpoint 2)
 
 Part of #100. Closes Portfolio I-280. No board or phone was touched.
 
