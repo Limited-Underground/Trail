@@ -40,6 +40,9 @@ internal class MeshTrailOperationLogging private constructor(context: Context) {
     /** I-330: which check turned a chat message away, by name only. */
     fun recordChatSendRefused(guard: V1DirectSendGuard) = record(MeshTrailLogKind.CHAT_SEND_REFUSED, guard.name)
 
+    /** I-331: which check turned a group message away, by name only. */
+    fun recordGroupSendRefused(guard: V1GroupSendGuard) = record(MeshTrailLogKind.GROUP_SEND_REFUSED, guard.name)
+
     fun serviceObservation(variant: ConnectedDeviceSessionLifecycleObserver?) =
         object : ConnectedDeviceSessionLifecycleObserver {
             private val transitions = MeshTrailLogTransitions(::record)

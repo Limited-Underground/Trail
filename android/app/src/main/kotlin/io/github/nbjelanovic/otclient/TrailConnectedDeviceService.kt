@@ -166,6 +166,8 @@ class TrailConnectedDeviceService : Service() {
                 V1DirectChatStore.process.contacts.attach(AndroidV1ContactStorage(applicationContext))
                 // I-330: a chat message turned away is logged by the check's name (never its text).
                 V1DirectChatStore.process.sendRefused = operationLog::recordChatSendRefused
+                // I-331: a group message turned away is logged the same way.
+                V1GroupChatStore.process.sendRefused = operationLog::recordGroupSendRefused
             }
             val createdController = TrailAppController(
                 localController = CompanionAppController(UnavailableProductionLocalTransport),

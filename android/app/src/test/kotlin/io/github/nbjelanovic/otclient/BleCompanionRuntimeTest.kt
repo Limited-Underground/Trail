@@ -3683,6 +3683,103 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun aGroupTextTappedWhileTheBoardStatusIsReadGoesOnceTheReadEnds() {
+        // I-331 (the group twin of I-330, 2026-12-11): a group text or quick status tapped while the phone read the
+        // board's status (a snapshot about every half minute while a screen is open) was turned away by the runtime,
+        // and the group chat kept the text with no word on screen and nothing in any log.
+        val wire = GroupRosterResponseFixture
+        val store = V1GroupChatStore()
+        val refused = mutableListOf<V1GroupSendGuard>()
+        store.sendRefused = { refused += it }
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = {}, groupStore = store)
+        f.name(); f.clock()
+        val owner = assertNotNull(f.owner)
+        // The groups are read once after connecting.
+        f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS)
+        f.respond(0x8f, wire.message(wire.DISCOVER))
+        for (offset in wire.rosterBytes().indices step 42) f.respond(0x8f, wire.rosterResult(0, offset))
+        for (slot in 1..3) f.respond(0x8f, wire.message(wire.READ_ROSTER, wire.MISSING))
+        assertEquals(wire.GROUP_ID, owner.state.groupRoster.groups.single().groupId)
+        // The group chat is on screen, so the board's status is read every half minute on the same lane.
+        val observation = checkNotNull(owner.observe {})
+
+        // The board: group texts taken and answered, status reads answered unless held.
+        var holdStatus = false
+        val taken = mutableListOf<String>()
+        fun header(operation: Int, status: Int) = byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, operation.toByte(), status.toByte(), 0)
+        fun le(size: Int, operation: Int) = java.nio.ByteBuffer.allocate(size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .put(header(operation, 0))
+        fun board(payload: ByteArray): ByteArray = when (val operation = payload[5].toInt()) {
+            10 -> {
+                taken += payload.copyOfRange(17, payload.size).decodeToString()
+                le(22, 10).putLong(wire.GROUP_ID.toLong()).putInt(taken.size).put(1).put(0).array()
+            }
+            12 -> {
+                val number = java.nio.ByteBuffer.wrap(payload, 16, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
+                le(24, 12).putLong(wire.GROUP_ID.toLong()).putInt(number).put(1).put(0).put(1).put(0).array()
+            }
+            11, 13 -> header(operation, 5)
+            else -> error("unexpected group request $operation")
+        }
+        var served: Pair<Any, UInt>? = null
+        fun serve() {
+            repeat(200) {
+                val connection = f.facade.connections.last()
+                if (connection.commands.isEmpty()) return
+                val frame = f.last()
+                if (served == (connection to frame.exchangeId)) return
+                served = connection to frame.exchangeId
+                when (frame.kind) {
+                    CompanionGroupConfigurationCodec.REQUEST_KIND -> f.respond(0x8f, board(frame.payload))
+                    1 -> if (!holdStatus) f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
+                    else -> error("unexpected request kind ${frame.kind}")
+                }
+            }
+            error("the phone kept asking")
+        }
+        fun runFor(millis: Long) = repeat((millis / 1_000).toInt()) { f.scheduler.advanceBy(1_000); serve() }
+        val help = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
+        val ok = V1QuickStatusComposer.label(CompanionQuickStatus.OK)
+        runFor(10_000)
+
+        // A group text and Need assistance are tapped while the board's status is being read.
+        holdStatus = true
+        repeat(40) { if (f.last().kind != 1) runFor(1_000) }
+        assertEquals(1, f.last().kind, "the status read holds the shared lane")
+        val typed = "Camp at 6"
+        assertTrue(owner.submitGroupText(wire.GROUP_ID, typed), "kept to go next, not turned away")
+        assertTrue(owner.submitGroupText(wire.GROUP_ID, help), "D-276: quick statuses always go")
+        assertNull(owner.state.groupChat.notice)
+        assertTrue(owner.state.groupChat.sending, "the chat shows it is sending")
+        assertTrue(taken.isEmpty(), "nothing is written while the read holds the lane")
+        // The read ends: what waited goes at once, Need assistance first, each once.
+        holdStatus = false
+        f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
+        serve()
+        assertEquals(listOf(help, typed), taken)
+        assertEquals(listOf(help, typed), owner.state.groupChat.messages.filter { !it.incoming }.map { it.text })
+        assertFalse(owner.state.groupChat.sending)
+        runFor(10_000)
+        assertEquals(listOf(help, typed), taken, "never sent twice")
+        assertTrue(refused.isEmpty(), "nothing was turned away")
+
+        // A text still waiting when the link drops never left the phone: the chat names it and the check is logged.
+        holdStatus = true
+        repeat(40) { if (f.last().kind != 1) runFor(1_000) }
+        assertTrue(owner.submitGroupText(wire.GROUP_ID, "Late text"))
+        f.facade.connections.last().emit(BleGattEvent.Disconnected)
+        assertEquals(V1GroupChatRules.unsent(V1GroupSendGuard.LINK_CLOSED.notice, listOf("Late text")),
+            f.runtime.groupChatState().notice)
+        // With no connection a Send says why, and that is logged too; nothing went.
+        assertFalse(f.runtime.submitGroupText(wire.GROUP_ID, ok))
+        assertEquals(V1GroupSendGuard.NOT_CONNECTED.notice, f.runtime.groupChatState().notice)
+        assertEquals(listOf(V1GroupSendGuard.LINK_CLOSED, V1GroupSendGuard.NOT_CONNECTED), refused)
+        assertEquals(listOf(help, typed), taken)
+        observation.close()
+        owner.close()
+    }
+
+    @Test
     fun directChatReadsTheBoardsChatsThenStartsWithACodeAndAsksForTheReview() {
         val f = ConfigurationFixture(profile = 5, withSessionOwner = true, directChat = { _, _ -> })
         f.name()
@@ -3940,7 +4037,8 @@ class BleCompanionRuntimeTest {
         onReceived: (V1ReceivedTextEntry) -> Unit = {},
         groupChat: ((V1GroupChatMessage) -> Unit)? = null,
         directChat: ((V1DirectChatEntry, V1DirectMessage) -> Unit)? = null,
-        directStore: V1DirectChatStore = V1DirectChatStore()) {
+        directStore: V1DirectChatStore = V1DirectChatStore(),
+        groupStore: V1GroupChatStore = V1GroupChatStore()) {
         val facade=TestBluetoothFacade(returningOwnerScanSupported=true,enforceOperationGate=true)
         val scheduler=TestRuntimeScheduler()
         var now=100L
@@ -3958,7 +4056,7 @@ class BleCompanionRuntimeTest {
                 proofCalls++;proofHook?.invoke()
                 if(!packetAdmission) null else proofTransform(BlePacketAuthority(query.lease,query.callbackGeneration,
                     query.nonce,query.peer,21u,22u,99u,100000L))
-            }, benchTextRecord=benchTextRecord, directChatStore=directStore).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) }
+            }, benchTextRecord=benchTextRecord, directChatStore=directStore, groupChatStore=groupStore).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) }
                 groupChat?.let { runtime.attachGroupChat(it) }
                 directChat?.let { runtime.attachDirectChat(it) } }
         val controller=if(withController || withSessionOwner) TrailAppController(CompanionAppController(FakeCompanionTransport()),runtime,

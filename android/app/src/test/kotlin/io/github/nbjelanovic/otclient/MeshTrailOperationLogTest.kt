@@ -66,6 +66,19 @@ class MeshTrailOperationLogTest {
         assertEquals(listOf("+1s  Chat send refused: PAUSED"), records)
     }
 
+    @Test fun groupSendRefusalExportsOnlyTheCheckName() {
+        // I-331: which check turned a group message away; the message itself never enters the log.
+        val directory = temp.newFolder()
+        val log = MeshTrailOperationLog(directory)
+        val kind = MeshTrailLogKind.GROUP_SEND_REFUSED
+        assertTrue(V1GroupSendGuard.entries.all { kind.accepts(it.name) })
+        assertTrue(log.append(1, kind, V1GroupSendGuard.LINK_CLOSED.name))
+        assertFalse(log.append(2, kind, "Camp at 6"))
+        assertFalse(log.append(3, kind, "LINK_CLOSED Camp at 6"))
+        val records = MeshTrailOperationLog(directory).exportText().lines().filter { it.startsWith("+") }
+        assertEquals(listOf("+1s  Group send refused: LINK_CLOSED"), records)
+    }
+
     @Test fun textIsUtf8WithoutBomOrJsonAndEmptyLogHasAPlainExplanation() {
         val log = MeshTrailOperationLog(temp.newFolder())
         assertEquals("MeshTrail operation log\nLog format 2\nTimes are seconds since logging started and may restart when the app restarts.\nNo events recorded yet.\n", log.exportText())

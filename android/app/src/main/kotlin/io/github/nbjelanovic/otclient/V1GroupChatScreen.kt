@@ -159,6 +159,9 @@ internal fun V1GroupConversationScreen(
     }
     val canSend = chat.available != false && entry.group != null && !entry.group.distrusted
     val pause = chat.pause(entry.groupId)
+    // I-331: a group Send the app turns away always says why; with no reason from the app, a short one is shown here.
+    var sendRefused by remember(key) { mutableStateOf(false) }
+    fun send(text: String): Boolean = onSend(text).also { sendRefused = !it }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -172,10 +175,10 @@ internal fun V1GroupConversationScreen(
             if (messages.isEmpty()) Text("No messages yet. Write the first one below.", style = MaterialTheme.typography.bodyMedium)
             messages.forEach { V1GroupMessageBubble(it, entry, nowMillis()) }
             if (chat.sending) Text("Sending to your device…", style = MaterialTheme.typography.bodySmall)
-            chat.notice?.takeIf { chat.noticeGroup == entry.groupId }?.let {
+            V1GroupChatRules.notice(chat, entry.groupId, sendRefused)?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            V1SendPauseNotice(pause, enabled = canSend && !chat.sending) { onSend(it) }
+            V1SendPauseNotice(pause, enabled = canSend && !chat.sending) { send(it) }
             when {
                 chat.available == false -> Text("This device's software can't send group messages.",
                     style = MaterialTheme.typography.bodySmall)
@@ -189,8 +192,10 @@ internal fun V1GroupConversationScreen(
         Row(Modifier.fillMaxWidth().testTag(V1_QUICK_MESSAGES_TAG).horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             choices.forEach { value ->
-                SuggestionChip(onClick = { onSend(value) },
-                    enabled = canSend && !chat.sending && V1GroupChatRules.refusal(value) == null && pause.allows(value),
+                // I-331 (D-276): quick statuses always send; one tapped while a text is on its way waits its turn.
+                val allowed = if (V1SendPause.alwaysSent(value)) canSend else canSend && !chat.sending && pause.allows(value)
+                SuggestionChip(onClick = { send(value) },
+                    enabled = allowed && V1GroupChatRules.refusal(value) == null,
                     label = { Text(value) }, modifier = Modifier.semantics { contentDescription = "Send: $value" })
             }
             AssistChip(onClick = onCustomize, enabled = templatesReadable, label = { Text("Customize") })
@@ -202,7 +207,7 @@ internal fun V1GroupConversationScreen(
                 minLines = 1, maxLines = 4, isError = refusal != null, modifier = Modifier.weight(1f),
                 supportingText = refusal?.let { { Text(it) } })
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Button(onClick = { if (onSend(draft)) onDraftChange("") },
+                Button(onClick = { if (send(draft)) onDraftChange("") },
                     enabled = canSend && !chat.sending && V1GroupChatRules.refusal(draft) == null && pause.allows(draft),
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Send") }
                 Text(V1GroupChatRules.counter(draft), style = MaterialTheme.typography.bodySmall,
