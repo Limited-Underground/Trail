@@ -1,6 +1,11 @@
 package io.github.nbjelanovic.otclient
 
 import android.os.SystemClock
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -16,7 +21,15 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import io.github.nbjelanovic.otprotocol.COMPANION_PAIRING_CODE_MAX
 import io.github.nbjelanovic.otprotocol.CompanionActionKind
 import io.github.nbjelanovic.otprotocol.CompanionActionRejectReason
@@ -105,6 +118,8 @@ internal fun boardPairCancelEnded(cancel: V1BoardPairCancel?, result: BoardPairi
         result.result.originExchangeId == cancel.exchangeId && result.result.originSessionNonce == cancel.sessionNonce &&
         (result.result.state == CompanionPairingState.FAILED || result.result.state == CompanionPairingState.CANCELLED)
 
+internal const val V1_BOARD_PAIR_ATTEMPT_TAG = "board-pair-attempt"
+
 @Composable
 internal fun V1BoardPairingPanel(
     state: BoardPairingState,
@@ -151,6 +166,11 @@ internal fun V1BoardPairingPanel(
         onDirectAction(V1DirectAction.WatchApprovals(attemptActive))
         onDispose { onDirectAction(V1DirectAction.WatchApprovals(false)) }
     }
+    // I-327: asked again once the device answered the request (the first ask goes while the request is still out).
+    val readyAttempt = (state as? BoardPairingState.Ready)?.takeIf { attemptActive }
+    LaunchedEffect(readyAttempt?.exchangeId, readyAttempt?.sessionNonce) {
+        if (readyAttempt != null) onDirectAction(V1DirectAction.WatchApprovals(true))
+    }
     // I-267: the device has no command to end a pairing attempt before it finds the other device, and it
     // never pairs without this phone's approval. Cancel is kept by the runtime, which answers the device's
     // approval request for this attempt with Reject until the window ends, on screen or not.
@@ -168,6 +188,16 @@ internal fun V1BoardPairingPanel(
     }
     // Codes are read between two phones and two device screens (D-221 Q-13).
     V1KeepScreenOnWhile(attemptActive || role != null)
+    // I-327: the attempt's card sits low on the Device screen. It is scrolled into view when the attempt starts
+    // (Keep the devices close, with Cancel) and again when the Approve card appears, which is also announced and felt.
+    val attemptCard = remember { BringIntoViewRequester() }
+    val haptics = LocalHapticFeedback.current
+    val approvalShown = readyAttempt != null && !cancelled && approval?.let { boardPairApprovalLines(it) } != null
+    LaunchedEffect(readyAttempt?.exchangeId, readyAttempt?.sessionNonce, approvalShown) {
+        if (readyAttempt == null) return@LaunchedEffect
+        if (approvalShown) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        attemptCard.bringIntoView()
+    }
 
     Text("Pair two devices", style = MaterialTheme.typography.titleMedium)
     val visibleInitiatorCode = if (onInitiatorCodeSubmitted != null) retainedInitiatorCode else submittedInitiatorCode
@@ -183,25 +213,29 @@ internal fun V1BoardPairingPanel(
         is BoardPairingState.Ready -> {
             if (remaining > 0) {
                 val lines = approval?.let { boardPairApprovalLines(it) }
-                if (cancelled) {
-                    Text("Pairing cancelled on this phone.")
-                    Text("This phone won't approve the other device, so the devices can't pair. Your device stops trying when it finds the other device or when the pairing window ends.")
-                } else if (approval != null && lines != null) {
-                    Text("Approve the other device", style = MaterialTheme.typography.titleMedium)
-                    Text(lines.first)
-                    Text(lines.second, style = MaterialTheme.typography.titleLarge)
-                    Text("The other phone shows the same two IDs the other way round. Approve only if they match.")
-                    Button(onClick = { onDirectAction(V1DirectAction.Approve(approval)) }) { Text("Approve") }
-                    // Cancel: the runtime answers this request (and any repeat of it) with Reject.
-                    OutlinedButton(onClick = { cancelAttempt(state) }) { Text("Cancel") }
-                } else {
-                    Text("Keep the devices close.\nThis phone asks you to approve the other device when the devices find each other. Nothing to press on the devices.")
-                    // I-267: a way out before the window ends, on both phones.
-                    OutlinedButton(onClick = { cancelAttempt(state) }) { Text("Cancel") }
+                Column(Modifier.fillMaxWidth().bringIntoViewRequester(attemptCard).testTag(V1_BOARD_PAIR_ATTEMPT_TAG),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (cancelled) {
+                        Text("Pairing cancelled on this phone.")
+                        Text("This phone won't approve the other device, so the devices can't pair. Your device stops trying when it finds the other device or when the pairing window ends.")
+                    } else if (approval != null && lines != null) {
+                        Text("Approve the other device", style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
+                        Text(lines.first)
+                        Text(lines.second, style = MaterialTheme.typography.titleLarge)
+                        Text("The other phone shows the same two IDs the other way round. Approve only if they match.")
+                        Button(onClick = { onDirectAction(V1DirectAction.Approve(approval)) }) { Text("Approve") }
+                        // Cancel: the runtime answers this request (and any repeat of it) with Reject.
+                        OutlinedButton(onClick = { cancelAttempt(state) }) { Text("Cancel") }
+                    } else {
+                        Text("Keep the devices close.\nThis phone asks you to approve the other device when the devices find each other. Nothing to press on the devices.")
+                        // I-267: a way out before the window ends, on both phones.
+                        OutlinedButton(onClick = { cancelAttempt(state) }) { Text("Cancel") }
+                    }
+                    if (cancelFailed) Text("Couldn't cancel on this phone. Don't approve the other device; the pairing window ends by itself.")
+                    val seconds = (remaining + 999) / 1000
+                    Text("Pairing window: ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')} left")
                 }
-                if (cancelFailed) Text("Couldn't cancel on this phone. Don't approve the other device; the pairing window ends by itself.")
-                val seconds = (remaining + 999) / 1000
-                Text("Pairing window: ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')} left")
                 return
             }
             if (boardPairCancel?.names(state) == true) Text("Pairing was cancelled.")
