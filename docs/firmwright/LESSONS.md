@@ -60,6 +60,7 @@ new one.
 | L-34 | - | Check an installed image with verify-flash, not by reading it back | 2026-12-10 D-271 bench |
 | L-35 | - | Bench every pairing route with each board starting it | 2026-12-10 D-271 bench, I-265 |
 | L-36 | - | Read the flash layer under a file system before trusting its power-loss guarantee | wio-tracker-l1-pro/W-004, I-274 |
+| L-37 | - | Confirm the capture is live in the session before the first line of device code | wio-tracker-l1-pro/W-005, I-283 |
 
 ## L-01: Freeze the board identity first
 
@@ -350,3 +351,11 @@ Chats by code and "Pair two boards" failed on whichever board started the attemp
 - source: wio-tracker-l1-pro/W-004, I-274
 
 The nRF52 core offers `InternalFS`, LittleFS on the 7 internal-flash pages at 0xED000, and its Bluetooth library keeps bonds there. LittleFS survives a power cut only if each block erase touches that block alone. The core gives LittleFS 128-byte blocks and maps them onto 4 KB pages through one RAM page cache: every flush erases and rewrites the whole page, so a cut between the erase and the rewrite loses up to 32 blocks of unrelated files and directories. Found by reading `flash_cache.c` before using it (Trail PR #412), not on a board. The prevention: before a port stores keys or an owner record, read the storage code down to the erase and program calls and check that one erase never covers data the layer above did not ask to rewrite; then host-test a power cut at every flash operation against a fake that behaves like the real flash (word programming, bits only cleared, cut words half programmed, cut erases moving bits towards one).
+
+## L-37: Confirm the capture is live in the session before the first line of device code (Wio Tracker L1 Pro)
+
+- device: Wio Tracker L1 Pro
+- date: 2026-12-10
+- source: wio-tracker-l1-pro/W-005, I-283
+
+The owner approved Firmwright phases 1 to 3 to be ready before the first Wio code (D-252), and they were. But the session that wrote the Wio storage layer (Trail PR #412) was started in the workspace folder, and the hooks live in the Trail repo's `.claude/settings.json`, so they never loaded: no build was captured, no transcript archived, nothing enforced. It was found only when the owner asked, and the records were backfilled from build logs and the transcript. The prevention: a tool being installed does not mean it is running. Before the first line of device code, the session checks that the capture is live: the hook's start message appears, or a harmless build command adds a record to `D:\LimitedUnderground\Build\firmwright\evidence`. If it is not live, stop and start the session in the Trail checkout.

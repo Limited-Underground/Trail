@@ -412,3 +412,88 @@ Service Changed, LE Secure Connections bonding with keys in the journal, no
 advertising until the owner's first-boot session.
 
 ### Later findings
+
+- 2026-12-10 causes: I-283
+
+## W-005: Capture backfilled for W-004; the hooks did not run in that session
+
+- date: 2026-12-10
+- stage: 3 and 4 (records)
+- author: Claude (the same session as W-004)
+- hardware: none (records only)
+- go-ahead: owner, 2026-12-10, in the session: "Yes, backfill now"
+- commits: none (this entry's own commit)
+- pr: #418
+- issue: #344
+- refs: I-283, R-22, L-37
+
+### Goal
+
+Record the gap the owner found and backfill what the Firmwright phase 2 hooks
+should have captured during W-004 (D-250, D-252).
+
+### Done
+
+1. The owner asked whether every Wio step was logged. Checking the capture
+   store showed that it was not: `D:\LimitedUnderground\Build\firmwright\evidence`
+   had nothing newer than 2026-12-08, and no Wio transcript had been
+   archived.
+2. Cause: the hooks are switched on by `.claude/settings.json` in the Trail
+   repository, so they load only in a Claude Code session whose project
+   folder is the Trail checkout. W-004's session was started in
+   `C:\Projects\LimitedUnderground` (the workspace) by the coordinator
+   session, and worked in a Trail worktree by path. No build command was
+   captured, no transcript was archived, and nothing enforced the journal
+   entry or the flash gate. The journal entry W-004 and the other records
+   were written by hand.
+3. Backfilled 24 evidence records into
+   `D:\LimitedUnderground\Build\firmwright\evidence\wio-tracker-l1-pro.jsonl`, in the
+   hooks' format, each marked `"backfilled": true`:
+   - 8 target builds (`s2-a` to `s2-h`): log hash, commit, ELF and HEX
+     hashes;
+   - 10 test runs with log files (native host shard runs and docs tests),
+     including the two failed runs;
+   - 6 summary records for runs that left no log file (ad-hoc storage test
+     builds, target tests, Firmwright and docs checks, the debug and
+     mutation harnesses, CI), each pointing at the archived transcript.
+4. Archived the session transcript, with its review subagent, as
+   `D:\LimitedUnderground\Backup\TRL-WIO\transcripts\2026-12-10_bbe7a0ab_wio-storage-session.zip`,
+   with the backfill script next to it.
+5. Started this device's `PROBLEMS.md` with I-273, I-274, I-275 and I-283;
+   added pre-mortem R-22 and lesson L-37.
+
+### Commands
+
+    python -I D:\LimitedUnderground\Backup\TRL-WIO\transcripts\backfill_wio_evidence.py
+
+The script ran from a temporary folder; this is the copy kept next to the transcript.
+
+### Results
+
+24 records appended. The backfilled image hashes equal the ones W-004
+records: `s2-a`/`s2-b` `edb72819`/`0baf65eb`, `s2-c`/`s2-d`
+`8de21ea2`/`660511da`, `s2-e`/`s2-f` `7ab90cba`/`8fdac4b8`, `s2-g`/`s2-h`
+`6411cff7`/`fb4bb998` (ELF/HEX, first 8 hex digits).
+
+### Dead ends
+
+None.
+
+### Decisions
+
+- Backfill, as the owner asked. How to stop it recurring (start Wio sessions
+  only in the Trail checkout, or switch the same hooks on for the workspace
+  folder) is the owner's decision, still open (I-283).
+
+### Back-references
+
+- caused-by: W-004
+- risk: R-22
+- lesson: L-37
+
+### Next
+
+The owner decides how the capture is guaranteed for the next Wio session;
+no Wio code until then (L-37). Then the Bluetooth part of #344 step 2.
+
+### Later findings

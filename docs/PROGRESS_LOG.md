@@ -4,6 +4,17 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
+### OT-0418 Wio capture backfilled for the storage session (I-283)
+
+Issue #344. PR #418. Firmwright journal wio-tracker-l1-pro/W-005. Records only.
+
+- The Firmwright phase 2 hooks did not run in the session that wrote the Wio storage layer (PR #412):
+  it was started in the workspace folder, and the hooks load only in a session opened in the Trail checkout.
+- Backfilled 24 evidence records (8 builds, 10 logged test runs, 6 summaries of unlogged runs) into the
+  Firmwright evidence store, marked backfilled, and archived the session transcript.
+- Started `devices/wio-tracker-l1-pro/PROBLEMS.md` (I-273, I-274, I-275, I-283); pre-mortem R-22; lesson
+  L-37 (confirm the capture is live before device code). How to prevent a repeat is the owner's decision.
+
 ### OT-0417 People nearby, part 3: phone commands and the board's discovery owner (D-271 checkpoint 2)
 
 Part of #100. Design steps B5 and B6 meet here (DESIGN.md 4.1-4.3). Host only: the board's main loop is
