@@ -71,7 +71,7 @@ import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
  * Task 3 (D-221 Q-1): the conversation list, one conversation, the quick-message editor. Task 6 (D-230):
  * Start a chat, Enter code and the blocked devices replace Nearby people.
  */
-internal enum class V1MessagesPage { LIST, CONVERSATION, CUSTOMIZE, START_CHAT, ENTER_CODE, BLOCKED }
+internal enum class V1MessagesPage { LIST, CONVERSATION, CUSTOMIZE, START_CHAT, ENTER_CODE, BLOCKED, ADD_PERSON }
 
 internal const val V1_QUICK_MESSAGES_TAG = "quick-messages"
 internal const val V1_CONVERSATION_HISTORY_TAG = "conversation-history"
@@ -107,6 +107,9 @@ internal fun V1MessagesScreen(
     connected: Boolean = false,
     /** Requirement 7: sharing this phone's position in a Ready chat. */
     directLocationAuthority: ((io.github.nbjelanovic.otprotocol.CompanionDirectBinding) -> V1GroupLocationAuthority?)? = null,
+    /** D-271: the name people nearby see, and Discoverable, as the device last reported them (null: not read). */
+    publicName: String? = null,
+    discoverable: Boolean? = null,
 ) {
     var page by rememberSaveable {
         mutableStateOf(when {
@@ -219,6 +222,15 @@ internal fun V1MessagesScreen(
             onOpenChats = { page = V1MessagesPage.LIST },
         )
         V1MessagesPage.BLOCKED -> V1DirectBlockedScreen(directChat, onDirectAction) { page = V1MessagesPage.LIST }
+        V1MessagesPage.ADD_PERSON -> V1AddPersonScreen(
+            state = directChat,
+            connected = connected,
+            publicName = publicName,
+            discoverable = discoverable,
+            onAction = onDirectAction,
+            onBack = { page = V1MessagesPage.LIST },
+            onStartByCode = { page = V1MessagesPage.START_CHAT },
+        )
         V1MessagesPage.CUSTOMIZE -> V1QuickMessageEditor(
             templates = templates,
             editable = loadedTemplates != null,
@@ -300,6 +312,7 @@ internal fun V1MessagesScreen(
             directChat = directChat,
             directSeen = directSeen,
             onOpenDirect = { chat -> selected = chat.key.key; page = V1MessagesPage.CONVERSATION },
+            onAddPerson = { page = V1MessagesPage.ADD_PERSON },
             onStartChat = { page = V1MessagesPage.START_CHAT },
             onEnterCode = { page = V1MessagesPage.ENTER_CODE },
             onBlocked = { page = V1MessagesPage.BLOCKED },
@@ -323,6 +336,7 @@ private fun V1ConversationList(
     directChat: V1DirectChatState = V1DirectChatState(),
     directSeen: Map<String, Long> = emptyMap(),
     onOpenDirect: (V1DirectChatEntry) -> Unit = {},
+    onAddPerson: () -> Unit = {},
     onStartChat: () -> Unit = {},
     onEnterCode: () -> Unit = {},
     onBlocked: () -> Unit = {},
@@ -371,8 +385,9 @@ private fun V1ConversationList(
             V1GroupConversationCard(entry, groupChat.conversation(entry.groupId), groupSeen, nowMillis) { onOpenGroup(entry) }
         }
         directChat.chats.forEach { chat -> V1DirectChatCard(chat, directSeen, nowMillis) { onOpenDirect(chat) } }
-        // Task 6 (D-230): chats outside a group start with a code shown on one phone and typed on the other.
-        V1DirectChatButtons(directChat, onStartChat, onEnterCode, onBlocked)
+        // D-271: Add a person (people nearby); the code route (task 6, D-230) stays beside it until chats start
+        // from people nearby (D-272 item 7: then Debug builds only).
+        V1DirectChatButtons(directChat, onAddPerson, onStartChat, onEnterCode, onBlocked)
     }
 }
 

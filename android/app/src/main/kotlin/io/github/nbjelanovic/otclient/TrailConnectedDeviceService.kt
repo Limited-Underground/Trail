@@ -162,6 +162,8 @@ class TrailConnectedDeviceService : Service() {
                 attachGroupChat { message -> notifications.showGroup(message, boardGroupState(), groupNames) }
                 // Task 6: one notification per text received in a chat outside a group.
                 attachDirectChat { chat, message -> notifications.showDirect(chat, message) }
+                // D-271: the phone's contact memory (Known / Verified in Add a person), kept on this phone.
+                V1DirectChatStore.process.contacts.attach(AndroidV1ContactStorage(applicationContext))
             }
             val createdController = TrailAppController(
                 localController = CompanionAppController(UnavailableProductionLocalTransport),
