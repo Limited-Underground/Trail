@@ -4,6 +4,40 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-11
 
+### OT-0427 Chat start and pairing screens from the checkpoint 1 rerun (Portfolio I-325 to I-328)
+
+Part of #95. From the 2026-12-11 D-271 checkpoint 1 rerun (bench app from `4d057c77`). Desk work only;
+no phone or board was touched. Builds on OT-0426.
+
+- I-325: a second chat with a device this device already chats with said "The other device changed.
+  Start again with a new code." The device answers "stale" when it keeps the live chat it has with that
+  device (`DirectConversationOwner::accept` never replaces one). The app knows the device it reviewed and
+  its own chats, so no new device status is needed: the review already says "You already have a chat with
+  this device.", the end says the same with Open chat, and other "stale" answers keep their meaning.
+- I-326: after Accept both phones stopped on "Chat started / Done" with Go to Messages. The started chat
+  now opens by itself as soon as the device lists it; while its secure connection is still being set up,
+  the chat screen says so and typing opens when it is ready.
+- I-327: on Device, Pair two devices, the card sat below the visible area (the starter's Cancel was there,
+  out of view), and the Approve card could stay away until a tab switch. Cause of the second: the screen
+  asks to watch for approvals the moment its request goes out, and the runtime turned that ask away while
+  the request was pending, so the approval slot was never read until the screen was opened again. Watching
+  is now this phone's own setting, taken at once by the runtime and the session, and asked again when the
+  device answers. The attempt's card scrolls into view when the attempt starts and again when Approve
+  appears, which is also announced (live region) and felt (a haptic tick).
+- I-328: a chat's "still sending" notice showed on a new Start a chat screen after the devices were
+  erased. A notice about a message now belongs to its chat: Start a chat and Blocked devices show only
+  notices about the invitation or the device, and the notice goes when its chat goes.
+- Tests: `V1DirectConversationsTest` (a second chat with the same device at Accept and at Finish; other
+  "stale" answers unchanged), `BleDirectSessionTest` (a message notice stays in its chat and goes with
+  it; watching for approvals while a request is out), `BleCompanionRuntimeTest` (watching taken while the
+  pairing request is still out, then the approval slot is read), `V1DirectStartScreenTest` (Compose: the
+  started chat opens itself once listed; the second-chat text and Open chat; the review says so before
+  Accept; no message notice on a new attempt) and `V1BoardPairingInViewTest` (Compose: Cancel and then
+  Approve come into view on a long screen).
+- Bench checks left: a second chat by code between A and B (both phones say "You already have a chat with
+  this device."); after Accept both phones open the chat; Pair two devices shows Cancel and the Approve
+  card in view without a tab switch; after erasing the boards, Start a chat shows no old notice.
+
 ### OT-0426 Send pause and quick statuses with a busy device (Portfolio I-320, I-322)
 
 Part of #95. From the 2026-12-11 D-271 checkpoint 1 rerun (bench app from `4d057c77`). Desk work only;

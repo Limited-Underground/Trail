@@ -115,6 +115,13 @@ only phone-to-device cancel for board pairing) until the device takes it or the 
 ([progress entry](PROGRESS_LOG.md#ot-0407-app-group-tab-shows-the-joined-group-cancel-while-pairing-two-devices-i-264-i-267)).
 Part of #99 and #100.
 
+The 2026-12-11 rerun found four screen gaps, fixed and host-tested in a topic, not yet on the phones: a
+second chat with the same device now says "You already have a chat with this device." (I-325), a started
+chat opens by itself (I-326), the Pair two devices card comes into view and its Approve card no longer
+waits for a tab switch (I-327), and a chat's notice no longer shows on a new Start a chat (I-328)
+([progress entry](PROGRESS_LOG.md#ot-0427-chat-start-and-pairing-screens-from-the-checkpoint-1-rerun-portfolio-i-325-to-i-328)).
+Part of #95.
+
 The app now targets Android 16 (API 36), which Google Play requires for any upload (I-147,
 D-219 O6): Android Gradle plugin 8.9.3, Compose 1.9 (BOM 2025.08.01) and Robolectric 4.16. The
 Android 15 and 16 behaviour changes were checked one by one; Back already goes through the back
