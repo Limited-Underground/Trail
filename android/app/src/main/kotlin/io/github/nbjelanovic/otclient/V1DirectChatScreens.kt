@@ -4,6 +4,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -72,6 +74,7 @@ internal object V1DirectChatReadMarks {
 }
 
 /** The Messages list's way in: Add a person, start a chat or enter a code, and the blocked devices. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun V1DirectChatButtons(
     state: V1DirectChatState,
@@ -82,7 +85,8 @@ internal fun V1DirectChatButtons(
 ) {
     if (state.available != true) return
     Button(onClick = onAddPerson, modifier = Modifier.heightIn(min = 48.dp)) { Text(V1PeopleNearbyText.TITLE) }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Wraps at large text and on narrow phones (D-219: 320 dp, 200 %).
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = onStart, modifier = Modifier.heightIn(min = 48.dp)) { Text("Start a chat") }
         OutlinedButton(onClick = onEnterCode, modifier = Modifier.heightIn(min = 48.dp)) { Text("Enter code") }
     }

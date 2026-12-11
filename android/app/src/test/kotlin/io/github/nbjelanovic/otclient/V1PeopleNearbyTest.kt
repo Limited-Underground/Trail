@@ -253,6 +253,8 @@ class V1PeopleNearbyTest {
         assertTrue(memory.verify(key(1)) && !memory.verify(key(1)) && !memory.verify(key(2)))
         assertFalse(memory.remember(key(1), "Eve", MeshTrailContactSource.QR))       // Verified included
         assertTrue(memory.rename(key(1), "Ana K"))                                   // the person's own edit
+        assertFalse(memory.rename(key(1), "x".repeat(V1ContactMemory.MAX_NAME_BYTES + 1)))  // too long
+        assertFalse(memory.remember(key(9), "y".repeat(V1ContactMemory.MAX_NAME_BYTES + 1), MeshTrailContactSource.CODE))
         val ana = assertNotNull(memory.find(key(1)))
         assertEquals("Ana K", ana.name)
         assertEquals(10L, ana.firstSeenMillis)
@@ -325,6 +327,21 @@ class V1PeopleNearbyTest {
         memory.all().filter { !it.verified }.forEach { memory.verify(it.key) }
         assertFalse(memory.remember(k(501), "Late", MeshTrailContactSource.CODE))
         assertEquals(V1ContactMemory.MAX_CONTACTS, memory.all().count { it.verified })
+    }
+
+    @Test
+    fun aFullListWithLongNamesStillFitsTheFile() {
+        val memory = V1ContactMemory { 1L }
+        val file = FakeFile()
+        memory.attach(file)
+        val longName = "\u00E9".repeat(V1ContactMemory.MAX_NAME_BYTES / 2)  // 96 bytes
+        for (i in 0 until V1ContactMemory.MAX_CONTACTS) {
+            memory.remember(ByteArray(32) { b -> (b + 1).toByte() }.also { it[0] = (i shr 8).toByte(); it[1] = i.toByte() },
+                longName, MeshTrailContactSource.CODE)
+        }
+        val stored = checkNotNull(file.stored)
+        assertTrue(stored.size <= V1ContactCodec.MAX_BYTES)
+        assertEquals(V1ContactMemory.MAX_CONTACTS, assertIs<V1ContactLoad.Loaded>(V1ContactCodec.decode(stored)).contacts.size)
     }
 
     @Test

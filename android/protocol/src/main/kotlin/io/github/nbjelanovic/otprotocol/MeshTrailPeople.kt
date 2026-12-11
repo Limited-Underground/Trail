@@ -215,12 +215,16 @@ data class MeshTrailNearbyPerson(
 /** D-271 (DESIGN.md 4.1, 5.1): marks for the people a search heard, from the phone's contact memory. */
 object MeshTrailPeopleNearby {
     /**
-     * The key behind the reply (its token) decides Known or Verified. Whatever it is, a name that compares the same as
+     * The key behind the reply (its token) decides Known or Verified. A known device using the name the person knows
+     * it by is just that, even if another contact has the same name. Otherwise a name that compares the same as
      * another contact's gets the lookalike warning: a known device that takes a Verified contact's name is shown as
      * "Not the device you know as …", never as Known. Contacts without a name are matched by key only.
      */
     fun mark(heard: CompanionDirectResult.Heard, contacts: List<MeshTrailContact>): MeshTrailPersonMark {
         val owner = contacts.firstOrNull { it.recognises(heard.probe, heard.salt, heard.token) }
+        if (owner != null && owner.name.isNotEmpty() && MeshTrailNameSkeleton.same(owner.name, heard.name)) {
+            return if (owner.verified) MeshTrailPersonMark.Verified(owner.name) else MeshTrailPersonMark.Known(owner.name)
+        }
         contacts.firstOrNull { other ->
             other.name.isNotEmpty() && (owner == null || !other.sameKey(owner.key)) &&
                 MeshTrailNameSkeleton.same(other.name, heard.name)

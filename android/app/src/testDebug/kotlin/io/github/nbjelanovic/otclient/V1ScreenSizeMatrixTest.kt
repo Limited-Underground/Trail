@@ -238,6 +238,16 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
         assertNoProblems()
     }
 
+    @Test fun messagesChatButtonsKeepEveryActionReachable() {
+        // Task 6 and D-271: Add a person, Start a chat, Enter code and the blocked devices on the Messages list.
+        val blocked = V1DirectBlockedPeer(0, ByteArray(32) { (it + 1).toByte() })
+        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {},
+            directChat = V1DirectChatState(available = true, blocked = listOf(blocked)), connected = true) } }
+        ui.waitForIdle()
+        checkActions("Messages with chats")
+        assertNoProblems()
+    }
+
     @Test fun setupStartKeepsEveryActionReachable() {
         show(P1UiController(TrailAppUiState.ChooseMode))
         tab("Device")

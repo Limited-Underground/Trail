@@ -101,6 +101,14 @@ class MeshTrailPeopleTest {
         assertEquals(MeshTrailPersonMark.Known("Marko"), MeshTrailPeopleNearby.mark(heardFrom(key(40), "MARKO ", 0, 3), contacts))
         assertEquals(MeshTrailPersonMark.Verified("Ana", renamed = true),
             MeshTrailPeopleNearby.mark(heardFrom(key(1), "Ana K", 0, 4), contacts))
+        // Two contacts with the same name: each genuine device is shown as itself, never as a lookalike.
+        val ana2 = MeshTrailContact(key(80), "ANA", 4, verified = false, MeshTrailContactSource.NEARBY)
+        val twoAnas = listOf(ana, ana2, marko)
+        assertEquals(MeshTrailPersonMark.Verified("Ana"), MeshTrailPeopleNearby.mark(heardFrom(key(1), "Ana", 0, 7), twoAnas))
+        assertEquals(MeshTrailPersonMark.Known("ANA"), MeshTrailPeopleNearby.mark(heardFrom(key(80), "Ana", 0, 8), twoAnas))
+        // ... while a third device as "Ana", or Marko's device taking that name, is warned about.
+        assertEquals(MeshTrailPersonMark.Lookalike("Ana"), MeshTrailPeopleNearby.mark(heardFrom(key(81), "Ana", 0, 9), twoAnas))
+        assertEquals(MeshTrailPersonMark.Lookalike("Ana"), MeshTrailPeopleNearby.mark(heardFrom(key(40), "Ana", 0, 10), twoAnas))
         // A contact without a name is matched by key only; its name never warns.
         assertEquals(MeshTrailPersonMark.Known(""), MeshTrailPeopleNearby.mark(heardFrom(key(70), "Zed", 0, 5), contacts))
         assertEquals(MeshTrailPersonMark.Unknown, MeshTrailPeopleNearby.mark(heardFrom(key(71), "Zed", 0, 6), contacts))

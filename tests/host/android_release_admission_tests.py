@@ -572,10 +572,12 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     # public identity keys, the names the person knows them by and Verified; never a secret or a message.
     contacts_path = package / "V1Contacts.kt"
     contacts = production_by_path[contacts_path]
-    # A file it cannot read whole is kept aside once ("v1-contacts.kept") and never written over.
+    # A file it cannot read whole is kept aside ("v1-contacts.kept1" to "kept4", one copy per different file)
+    # and never written over.
     assert 'const val FILE_NAME = "v1-contacts"' in contacts
     assert 'const val KEPT_NAME = "v1-contacts.kept"' in contacts
-    assert "AtomicFile(file.baseFile.resolveSibling(KEPT_NAME))" in contacts
+    assert "AtomicFile(file.baseFile.resolveSibling(KEPT_NAME + it))" in contacts
+    assert "const val KEPT_COPIES = 4" in contacts
     assert contacts.count("startWrite()") == 1
     assert re.findall(r"stream\.write\(([^\n]+)\)", contacts) == ["bytes"]
     outbox = production_by_path[outbox_path]

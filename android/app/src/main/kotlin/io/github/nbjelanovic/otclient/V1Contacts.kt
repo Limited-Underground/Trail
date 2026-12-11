@@ -2,6 +2,7 @@ package io.github.nbjelanovic.otclient
 
 import android.content.Context
 import android.util.AtomicFile
+import io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec
 import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
 import io.github.nbjelanovic.otprotocol.MeshTrailReplyToken
@@ -63,7 +64,7 @@ internal class V1ContactMemory(private val nowMillis: () -> Long = System::curre
      */
     @Synchronized
     fun remember(key: ByteArray, name: String = "", source: MeshTrailContactSource): Boolean {
-        if (key.size != MeshTrailReplyToken.KEY_BYTES || key.all { it == 0.toByte() }) return false
+        if (key.size != MeshTrailReplyToken.KEY_BYTES || key.all { it == 0.toByte() } || !nameFits(name)) return false
         val index = contacts.indexOfFirst { it.sameKey(key) }
         if (index >= 0) {
             val old = contacts[index]
@@ -80,6 +81,7 @@ internal class V1ContactMemory(private val nowMillis: () -> Long = System::curre
     /** The person renamed a contact themselves. */
     @Synchronized
     fun rename(key: ByteArray, name: String): Boolean {
+        if (!nameFits(name)) return false
         val index = contacts.indexOfFirst { it.sameKey(key) }
         if (index < 0 || name == contacts[index].name) return false
         contacts[index] = contacts[index].copy(name = name)
@@ -106,11 +108,20 @@ internal class V1ContactMemory(private val nowMillis: () -> Long = System::curre
 
     private fun save() {
         revision++
-        if (!readOnly) storage?.write(contacts.toList())
+        // Never a file the next start would refuse: unverified contacts give way first; if it still does not fit,
+        // nothing is written (the change stays in memory).
+        while (V1ContactCodec.encode(contacts).size > V1ContactCodec.MAX_BYTES && evictOne()) Unit
+        val bytes = V1ContactCodec.encode(contacts)
+        if (!readOnly && bytes.size <= V1ContactCodec.MAX_BYTES) storage?.write(contacts.toList())
     }
 
     companion object {
         const val MAX_CONTACTS = 200
+        /** The longest name the device keeps (its public profile limit). */
+        const val MAX_NAME_BYTES = CompanionPublicProfileCodec.MAX_NAME_BYTES
+
+        fun nameFits(name: String) = name.toByteArray(Charsets.UTF_8).size <= MAX_NAME_BYTES &&
+            !name.codePoints().anyMatch { it in 0xd800..0xdfff }
     }
 }
 
@@ -126,7 +137,11 @@ internal sealed interface V1ContactLoad {
 internal interface V1ContactStorage {
     fun read(): V1ContactLoad
     fun write(contacts: List<MeshTrailContact>): Boolean
-    /** Keeps a copy of the file as it is now, once, before it is written over; false if that failed. */
+    /**
+     * Keeps a copy of the file as it is now before it is written over or set aside. A copy of the same bytes counts;
+     * a different damaged file gets its own copy, never written over an older one. False when no copy could be made
+     * (then the file is never written over).
+     */
     fun keep(): Boolean
 }
 
@@ -180,11 +195,13 @@ internal object V1ContactCodec {
 /** App-private, not backed up (the same place as the inbox). Identity keys are public, the list is private. */
 internal class AndroidV1ContactStorage(context: Context) : V1ContactStorage {
     private val file = AtomicFile(context.noBackupFilesDir.resolve(FILE_NAME))
-    private val kept = AtomicFile(file.baseFile.resolveSibling(KEPT_NAME))
+    private val kept = (1..KEPT_COPIES).map { AtomicFile(file.baseFile.resolveSibling(KEPT_NAME + it)) }
 
     override fun read(): V1ContactLoad = synchronized(LOCK) {
         try {
-            V1ContactCodec.decode(file.readFully())
+            // The size is checked before anything is read.
+            if (file.baseFile.length() > V1ContactCodec.MAX_BYTES) V1ContactLoad.Unreadable
+            else V1ContactCodec.decode(file.readFully())
         } catch (_: FileNotFoundException) {
             V1ContactLoad.Empty
         } catch (_: Exception) {
@@ -193,13 +210,19 @@ internal class AndroidV1ContactStorage(context: Context) : V1ContactStorage {
     }
 
     override fun write(contacts: List<MeshTrailContact>): Boolean = synchronized(LOCK) {
-        commit(file, V1ContactCodec.encode(contacts))
+        val bytes = V1ContactCodec.encode(contacts)
+        bytes.size <= V1ContactCodec.MAX_BYTES && commit(file, bytes)
     }
 
     override fun keep(): Boolean = synchronized(LOCK) {
-        if (kept.baseFile.exists()) return@synchronized true
+        if (file.baseFile.length() > V1ContactCodec.MAX_BYTES) return@synchronized false
         val bytes = try { file.readFully() } catch (_: Exception) { return@synchronized false }
-        commit(kept, bytes)
+        for (copy in kept) {
+            if (!copy.baseFile.exists()) return@synchronized commit(copy, bytes)
+            val old = try { copy.readFully() } catch (_: Exception) { null }
+            if (old != null && old.contentEquals(bytes)) return@synchronized true
+        }
+        false  // every copy holds an older damaged file: keep them all, write nothing
     }
 
     private fun commit(target: AtomicFile, bytes: ByteArray): Boolean {
@@ -217,7 +240,9 @@ internal class AndroidV1ContactStorage(context: Context) : V1ContactStorage {
 
     private companion object {
         const val FILE_NAME = "v1-contacts"
+        /** "v1-contacts.kept1" to "v1-contacts.kept4". */
         const val KEPT_NAME = "v1-contacts.kept"
+        const val KEPT_COPIES = 4
         val LOCK = Any()
     }
 }
