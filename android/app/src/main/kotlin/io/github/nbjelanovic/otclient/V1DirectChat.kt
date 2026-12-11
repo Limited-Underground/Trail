@@ -50,6 +50,13 @@ internal object V1DirectChatRules {
 
     fun counter(text: String) = "${text.encodeToByteArray().size}/${CompanionDirectConfigurationCodec.MAX_TEXT_BYTES}"
 
+    /** I-330: shown when a Send was turned away and no reason came with it (the app between screens, say). */
+    const val NOT_SENT = "Not sent. Try again in a moment."
+
+    /** What the chat says under its messages: the app's reason, or [NOT_SENT] after a Send turned away without one. */
+    fun notice(state: V1DirectChatState, chat: CompanionDirectBinding, sendRefused: Boolean): String? =
+        state.noticeFor(chat) ?: NOT_SENT.takeIf { sendRefused }
+
     /** The other device's short code, the same the chat is named by. */
     fun name(binding: CompanionDirectBinding) = "Chat with ${binding.peerCheckCode()}"
 
@@ -117,6 +124,11 @@ class V1DirectChatEntry internal constructor(
     val peerLocation: V1DirectPeerLocation? = null,
     /** The person chose to share when this chat started; sharing begins when the chat is opened and Ready. */
     val shareWhenReady: Boolean = false,
+    /**
+     * D-276: the chat's send pause, read from its whole history exactly as the send path reads it (I-330), not
+     * from the shown part of it.
+     */
+    val pause: V1SendPauseState = V1DirectChatPause.of(messages),
 ) {
     val binding: CompanionDirectBinding get() = conversation.binding
     val name: String get() = V1DirectChatRules.name(conversation.binding)
@@ -249,6 +261,15 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     /** D-271: Add a person; and the phone's contact memory (stored once a service attaches its storage). */
     internal val people = V1PeopleNearby { elapsedMillis() }
     internal val contacts = V1ContactMemory(nowMillis)
+    /** I-330: hears the check that turned a Send away (the service writes its name to the support log). */
+    internal var sendRefused: (V1DirectSendGuard) -> Unit = {}
+
+    /** I-330: a Send turned away says why in its chat, and the check is logged by name. */
+    internal fun refuse(guard: V1DirectSendGuard, chat: CompanionDirectBinding, notice: String = guard.notice) {
+        this.notice = notice
+        noticeChat = chat
+        runCatching { sendRefused(guard) }
+    }
 
     /** Until its window ends, or until the device took the Reject, every board-pairing request is answered Reject. */
     internal fun boardPairCancelActive(): Boolean {
@@ -275,7 +296,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
                 peerLocations[it.binding]?.takeIf { pin ->
                     it.composerEnabled && pin.generation == it.generation && !pin.gone(nowMillis())
                 },
-                it.binding in shareWhenReady)
+                it.binding in shareWhenReady,
+                model.pause(it.binding))
         },
         shareChoice = shareChoice,
         blocked = blocked.withIndex().mapNotNull { (slot, peer) -> peer?.let { V1DirectBlockedPeer(slot, it) } },
@@ -367,7 +389,11 @@ internal class BleDirectSession(
      * when it is free. Only one such request waits at a time.
      */
     fun submit(action: V1DirectAction, laneFree: Boolean = true): Boolean {
-        if (closed || !isCurrent()) return false
+        if (closed || !isCurrent()) {
+            // I-330: a Send is never turned away without a word.
+            if (action is V1DirectAction.Send) { store.refuse(V1DirectSendGuard.LINK_CHANGED, action.binding); changed() }
+            return false
+        }
         if (action is V1DirectAction.CancelBoardPair) {
             // Never refused for a busy lane: the poll answers the device's request with Reject.
             store.cancelBoardPair(action.attempt)
@@ -385,12 +411,14 @@ internal class BleDirectSession(
         if (userNext != null || (pending?.user == true)) {
             // I-322 (D-276): a quick status is never turned away; it waits its turn and goes first.
             if (action is V1DirectAction.Send && V1SendPause.alwaysSent(action.text)) {
-                val command = store.model.send(action.binding, action.text) as? CompanionDirectCommand.Send
+                val command = store.model.send(action.binding, action.text) { store.refuse(it, action.binding) }
+                    as? CompanionDirectCommand.Send
                 if (command != null) statusNext.addLast(command)
                 changed()
                 return command != null
             }
-            notify("Your device is still answering. Try again in a moment.", (action as? V1DirectAction.Send)?.binding)
+            if (action is V1DirectAction.Send) store.refuse(V1DirectSendGuard.REQUEST_OUT, action.binding)
+            else notify(V1DirectSendGuard.REQUEST_OUT.notice)
             changed()
             return false
         }
@@ -405,8 +433,11 @@ internal class BleDirectSession(
             V1DirectAction.DismissOutcome -> { model.clearOutcome(); changed(); return true }
             is V1DirectAction.Send -> {
                 val refusal = V1DirectChatRules.refusal(action.text)
-                if (refusal != null) { notify(refusal, action.binding); changed(); return false }
-                model.send(action.binding, action.text)
+                if (refusal != null) {
+                    store.refuse(V1DirectSendGuard.INVALID_TEXT, action.binding, refusal); changed(); return false
+                }
+                // I-330: every check that turns the text away says why in this chat.
+                model.send(action.binding, action.text) { store.refuse(it, action.binding) }
             }
             is V1DirectAction.End -> model.end(action.binding)
             is V1DirectAction.Block -> model.conversation(action.binding)?.let { model.block(action.binding) }
@@ -470,8 +501,9 @@ internal class BleDirectSession(
         queue.removeFirstOrNull()?.let { return request(it, user = false) }
         val ready = chats.filter { it.composerEnabled }
         if (ready.isEmpty()) return false
-        // D-276 (I-320): texts left a minute without an answer count toward the send pause.
-        ready.forEach { model.noteUnanswered(it.binding) }
+        // D-276 (I-320): texts left a minute without an answer count toward the send pause. I-330: the screen hears of
+        // a new pause at once, so it never shows Send while the send path is paused.
+        if (ready.map { model.noteUnanswered(it.binding) }.any { it }) changed()
         // Requirement 7: the other person's position, now and then (the board keeps the latest only).
         if (locationSupported && ticks % V1DirectChatRules.LOCATION_EVERY_TICKS == 0) {
             val chat = ready[locationTurn++ % ready.size]
@@ -661,7 +693,14 @@ internal class BleDirectSession(
         closed = true
         val waitingSend = userNext ?: statusNext.firstOrNull()
         pending?.let { abandon(it.command) }
-        userNext?.let { abandon(it) }
+        // I-330: a text waiting for the lane never left this phone either: it goes once the chat is back and says
+        // nothing about the other device (it doesn't count toward the send pause).
+        when (val waiting = userNext) {
+            is CompanionDirectCommand.Send -> store.model.conversations.firstOrNull { it.slot == waiting.text.slot }
+                ?.let { store.model.notSent(it.binding, waiting.text.messageId) }
+            null -> Unit
+            else -> abandon(waiting)
+        }
         // I-322: quick statuses still waiting never left this phone; they go once the chat is back.
         statusNext.forEach { send ->
             store.model.conversations.firstOrNull { it.slot == send.text.slot }

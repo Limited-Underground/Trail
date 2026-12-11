@@ -37,6 +37,9 @@ internal class MeshTrailOperationLogging private constructor(context: Context) {
     fun recordProtocolInfoCallbackFailure(detail: AndroidProtocolInfoCallbackFailure) =
         record(MeshTrailLogKind.PROTOCOL_INFO_CALLBACK_FAILURE, detail.name)
 
+    /** I-330: which check turned a chat message away, by name only. */
+    fun recordChatSendRefused(guard: V1DirectSendGuard) = record(MeshTrailLogKind.CHAT_SEND_REFUSED, guard.name)
+
     fun serviceObservation(variant: ConnectedDeviceSessionLifecycleObserver?) =
         object : ConnectedDeviceSessionLifecycleObserver {
             private val transitions = MeshTrailLogTransitions(::record)

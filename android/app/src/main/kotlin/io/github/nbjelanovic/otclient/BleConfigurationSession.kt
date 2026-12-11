@@ -91,7 +91,9 @@ internal class BleConfigurationSession(
     ).also { it.connected() } else null
 
     fun directChatState(): V1DirectChatState = direct?.state() ?: directChat?.state() ?: V1DirectChatState(available = false)
-    fun submitDirect(action: V1DirectAction): Boolean = !closed && direct?.submit(action, laneFree = !busy) == true
+    /** [laneFree] false: the runtime's shared lane is held for a moment (I-330); the request waits its turn. */
+    fun submitDirect(action: V1DirectAction, laneFree: Boolean = true): Boolean =
+        !closed && direct?.submit(action, laneFree = laneFree && !busy) == true
     fun pollDirect(): Boolean = !closed && !busy && direct?.poll() == true
     /** Follow-up questions about chats are waiting; the runtime asks again at once. */
     val directWaiting: Boolean get() = direct?.waiting == true

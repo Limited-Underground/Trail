@@ -53,6 +53,19 @@ class MeshTrailOperationLogTest {
         assertEquals(listOf("+1s  Protected read failed: STACK_INTERNAL_ERROR_129"), records)
     }
 
+    @Test fun chatSendRefusalExportsOnlyTheCheckName() {
+        // I-330: which check turned a chat message away; the message itself never enters the log.
+        val directory = temp.newFolder()
+        val log = MeshTrailOperationLog(directory)
+        val kind = MeshTrailLogKind.CHAT_SEND_REFUSED
+        assertTrue(V1DirectSendGuard.entries.all { kind.accepts(it.name) })
+        assertTrue(log.append(1, kind, V1DirectSendGuard.PAUSED.name))
+        assertFalse(log.append(2, kind, "after a restart from note20"))
+        assertFalse(log.append(3, kind, "PAUSED after a restart"))
+        val records = MeshTrailOperationLog(directory).exportText().lines().filter { it.startsWith("+") }
+        assertEquals(listOf("+1s  Chat send refused: PAUSED"), records)
+    }
+
     @Test fun textIsUtf8WithoutBomOrJsonAndEmptyLogHasAPlainExplanation() {
         val log = MeshTrailOperationLog(temp.newFolder())
         assertEquals("MeshTrail operation log\nLog format 2\nTimes are seconds since logging started and may restart when the app restarts.\nNo events recorded yet.\n", log.exportText())

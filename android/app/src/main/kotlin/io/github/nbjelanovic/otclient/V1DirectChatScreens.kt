@@ -358,7 +358,11 @@ internal fun V1DirectConversationScreen(
     val canSend = connected && chat.conversation.composerEnabled && !state.busy
     // I-322 (D-276): quick statuses always send. One tapped while an earlier request is out waits its turn.
     val canSendStatus = connected && chat.conversation.composerEnabled
-    val pause = V1DirectChatPause.of(chat.messages)
+    // I-330: the pause the send path itself reads (the chat's whole history), not one worked out from the shown part.
+    val pause = chat.pause
+    // I-330: a Send the app turns away always says why; with no reason from the app, a short one is shown here.
+    var sendRefused by remember(key) { mutableStateOf(false) }
+    fun send(text: String): Boolean = onAction(V1DirectAction.Send(chat.binding, text)).also { sendRefused = !it }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -373,8 +377,10 @@ internal fun V1DirectConversationScreen(
             if (chat.messages.isEmpty()) Text(if (canSend) "No messages yet. Write the first one below."
                 else "No messages yet.", style = MaterialTheme.typography.bodyMedium)
             chat.messages.forEach { DirectBubble(it, nowMillis()) }
-            state.noticeFor(chat.binding)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            V1SendPauseNotice(pause, enabled = canSend) { onAction(V1DirectAction.Send(chat.binding, it)) }
+            V1DirectChatRules.notice(state, chat.binding, sendRefused)?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            V1SendPauseNotice(pause, enabled = canSend) { send(it) }
             if (chat.conversation.composerEnabled) {
                 V1DirectLocationSection(chat, connected, locationAuthority, onAction, nowMillis)
             }
@@ -387,7 +393,7 @@ internal fun V1DirectConversationScreen(
             .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             choices.forEach { value ->
                 val allowed = if (V1SendPause.alwaysSent(value)) canSendStatus else canSend && pause.allows(value)
-                SuggestionChip(onClick = { onAction(V1DirectAction.Send(chat.binding, value)) },
+                SuggestionChip(onClick = { send(value) },
                     enabled = allowed && V1DirectChatRules.refusal(value) == null,
                     label = { Text(value) }, modifier = Modifier.semantics { contentDescription = "Send: $value" })
             }
@@ -399,7 +405,7 @@ internal fun V1DirectConversationScreen(
                 minLines = 1, maxLines = 4, isError = refusal != null, modifier = Modifier.weight(1f),
                 supportingText = refusal?.let { { Text(it) } })
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Button(onClick = { if (onAction(V1DirectAction.Send(chat.binding, draft))) onDraftChange("") },
+                Button(onClick = { if (send(draft)) onDraftChange("") },
                     enabled = canSend && V1DirectChatRules.refusal(draft) == null && pause.allows(draft),
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Send") }
                 Text(V1DirectChatRules.counter(draft), style = MaterialTheme.typography.bodySmall,

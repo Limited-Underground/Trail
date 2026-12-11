@@ -4,6 +4,44 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-11
 
+### OT-0428 A chat message is never turned away without a word (Portfolio I-330)
+
+Part of #95. From the 2026-12-11 PM rerun (app and boards from `bc6179a9`). Desk work only; no phone or
+board was touched.
+
+- What the bench saw: in a Ready chat, after board A restarted, a typed text and Send did nothing twice
+  (16:16:09 and 16:17:21 on the Note20's touch log); the text stayed, Send looked enabled, no notice and no
+  log line. I'm OK at 16:18:23 and the next Send at 16:19:34 went.
+- Cause: not the send pause (the chat's newest entries were texts heard from the other phone). Both refused
+  taps landed inside the app's periodic read of the board's status (board A's log: a snapshot and two
+  parameter pages, about 3 s every 30 s, at board uptime ~47 s and ~119 s); the two that went landed
+  between reads. While that read holds the shared lane, `BleCompanionRuntime.configurationOperation`
+  returned false, and the Send button dropped a false without a word. Quick statuses, Need assistance
+  included, were refused the same way during the read (against D-276).
+- Now a text or quick status tapped while the status read, an action or a group confirmation holds the lane
+  waits its turn in the chat session and goes first once the lane is free (the read's end and the chat poll
+  both send it). Other chat actions are unchanged.
+- Every check that still turns a Send away says why in its chat (not connected, reconnected, chat not
+  ready, still answering, paused, already trying again, text not sendable); with no reason from the app the
+  screen says "Not sent. Try again in a moment." The check's name goes to the support log as
+  `Chat send refused: <CHECK>`, never the text.
+- The chat screen reads the pause the send path reads (the whole history, not the shown part); the poll
+  that marks texts a minute without an answer tells the screen at once. A text still waiting for the lane
+  when the link closes never left the phone: it goes again once the chat is back and doesn't count toward
+  the pause. Try again works again after the device never answered the previous copy (before, refused for
+  good).
+- Not changed: how the screen treats the ACCEPTED state (`canSendStatus`), which waits for the firmware
+  finding on I-320/I-322.
+- Tests: `BleCompanionRuntimeTest` replays the bench through the runtime (Ready chat; two texts left
+  unanswered while the peer is away, paused, a new text refused with its reason; peer back; board restart
+  with new keys; Send and Need assistance during the status read are kept and go once it ends; it failed on
+  the old runtime); `BleDirectSessionTest` (every refusal says why and logs its check; a minute without an
+  answer tells the screen at once; a waiting text dropped by a disconnect doesn't count);
+  `V1DirectChatScreensTest` (a refused Send shows a reason and keeps the text; the screen shows the pause
+  it is given); `MeshTrailOperationLogTest` (only check names enter the log).
+- Bench check left: in a Ready chat, tap Send several times across 30 s or more, and right after a board
+  restart: each text goes within about 3 s or the chat says why.
+
 ### OT-0424 A restarted board opens its chats again; End always finishes (Portfolio I-321, I-323, I-322)
 
 Part of #100. From the 2026-12-11 D-271 checkpoint 1 rerun bench (pack `4d057c77`, steps A2-A3, 17
