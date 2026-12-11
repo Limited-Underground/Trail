@@ -964,6 +964,9 @@ struct Air {
     // I-288: board A's renewal passes (one durable activation step each) and
     // the most flash writes and erases any of them made.
     std::size_t renewal_passes{0}, renewal_max_writes{0}, renewal_activations{0};
+    // Step passes (the activation not finished yet) and final passes (it
+    // finished and the text session started), each with its most writes.
+    std::size_t step_passes{0}, step_max_writes{0}, final_passes{0}, final_max_writes{0};
 
     static void hop(DirectConversationRadio& from, QueuedRadio& queue, DirectConversationRadio* to, unsigned& frames) {
         if (!queue.queued) return;
@@ -983,11 +986,20 @@ struct Air {
         sa.now += step_ms;
         sb.now += step_ms;
         const auto steps = a.activation_steps();
+        const auto completed = a.activations_completed();
         const auto writes = fake::sets + fake::erases;
         a.service(true, !qa.queued);
         if (a.activation_steps() != steps) {
+            const auto made = fake::sets + fake::erases - writes;
             ++renewal_passes;
-            renewal_max_writes = std::max(renewal_max_writes, fake::sets + fake::erases - writes);
+            renewal_max_writes = std::max(renewal_max_writes, made);
+            if (a.activations_completed() == completed) {
+                ++step_passes;
+                step_max_writes = std::max(step_max_writes, made);
+            } else {
+                ++final_passes;
+                final_max_writes = std::max(final_max_writes, made);
+            }
         }
         if (b_on) b.service(true, !qb.queued);
         hop(a, qa, b_on ? &b : nullptr, frames);
@@ -1272,7 +1284,13 @@ void radio_conversation() {
     // No pass makes more than the text start's 12 writes (its counter and
     // replay records, now on a pass of its own); the claim's erases and saves
     // used to run in that same pass.
-    CHECK(air.renewal_max_writes <= 12 && air2.renewal_max_writes <= 12);
+    // Every step pass makes at most one flash write or erase; only the final
+    // pass, which starts the text session, makes more (12, I-319).
+    std::fprintf(stderr, "I-288 board A step passes=%zu most writes=%zu; final passes=%zu most writes=%zu\n",
+                 air.step_passes + air2.step_passes, std::max(air.step_max_writes, air2.step_max_writes),
+                 air.final_passes + air2.final_passes, std::max(air.final_max_writes, air2.final_max_writes));
+    CHECK(air.step_max_writes <= 1 && air2.step_max_writes <= 1);
+    CHECK(air.final_max_writes <= 12 && air2.final_max_writes <= 12);
     CHECK(radio_a.send(slot_a, gen_a1, 9, hello.data(), hello.size()) == DirectResult::stale);
     CHECK(radio_a.send(slot_a, gen_a2, 9, hello.data(), hello.size()) == DirectResult::ok);
     air2.run(3000);
@@ -1431,14 +1449,195 @@ void radio_conversation() {
     CHECK(radio_a.send(slot_a, gen_a2, 11, hello.data(), hello.size()) == DirectResult::stale);
 }
 
+
+// I-288 (coordinator review of #424): board A's renewal stopped after each of
+// its passes, over the real owner, chat radio and storage. Two stops: board A
+// restarts (its radio, owner and both storages are rebuilt from the same
+// flash, so the storage's RAM progress is gone too), or the chat leaves the
+// radio (a fresh F5 session object when it comes back). Either way the chat
+// comes back only on a newer F5 session (the rekey reserves its allocation
+// durably before use) and a newer generation; the half-made one gives no
+// lanes; texts then go both ways; every step pass makes at most one write.
+void radio_renewal_cut_at_each_pass() {
+    f5_test::active_case = "I-288: renewal stopped after each pass, then restart or away from the radio";
+    fake::reset();
+    std::optional<Native> native_packets;
+    std::optional<target::DirectNvsStorage> native;
+    native_packets.emplace();
+    native.emplace();
+    CHECK(native_packets->ready() && native->ready());
+    auto& scope = *native->scope(0);
+    const pairing_adapter_test::SessionStores stores{&scope.external(Store::journal),
+        &scope.external(Store::binding), &scope.external(Store::boot), &scope.external(Store::completion),
+        &scope, &scope, scope.archive_capacity()};
+    MemoryCatalog catalog_b;
+    Board board_a(InvitationRole::initiator, 1, 100, true, &stores);
+    Board board_b(InvitationRole::responder, 81, 50100, true);
+    Side a(board_a, 31), b(board_b, 131);
+    QueuedRadio queue_a, queue_b;
+    EndlessRandom random_a(3), random_b(4);
+    BoardRadioPort port_a(a, queue_a, &*native, &*native_packets), port_b(b, queue_b, nullptr, nullptr);
+    auto radio_a = std::make_unique<DirectConversationRadio>(port_a, queue_a, random_a);
+    DirectConversationRadio radio_b(port_b, queue_b, random_b);
+    AuthenticatedPairing fixture_a(a, &*native), fixture_b(b, nullptr);
+    RadioPairing pairing_a(fixture_a, &*native), pairing_b(fixture_b, nullptr);
+    auto owner_a = std::make_unique<Owner>(*native, pairing_a, *radio_a);
+    Owner owner_b(catalog_b, pairing_b, radio_b);
+    radio_a->bind(*owner_a);
+    owner_a->set_paced(true);
+    radio_b.bind(owner_b);
+    pairing_a.bind(*radio_a);
+    pairing_b.bind(radio_b);
+    begin(*owner_a, board_a);
+    begin(owner_b, board_b);
+    const auto ticket_a = owner_a->request(), ticket_b = owner_b.request();
+    std::optional<DirectBinding> binding_a, binding_b;
+    Limits limits{};
+    limits.direct_completion = true;
+    const auto result = pairing_adapter_test::drive(board_a, board_b, -1, -1, f5_test::pairing_code,
+        pairing_adapter_test::TailFault::none, limits, false, [&](std::uint64_t) {
+            if (binding_a) return;
+            const auto review_a = pairing_a.reviewed(ticket_a), review_b = pairing_b.reviewed(ticket_b);
+            if (!review_a || !review_b) return;
+            CHECK(owner_a->accept(board_a.authority.value, ticket_a) == DirectResult::ok);
+            CHECK(owner_b.accept(board_b.authority.value, ticket_b) == DirectResult::ok);
+            binding_a = review_a;
+            binding_b = review_b;
+        });
+    CHECK(result.a == Outcome::paired && result.b == Outcome::paired && binding_a && binding_b);
+    CHECK(owner_a->finish(board_a.authority.value, ticket_a) == DirectResult::ok);
+    CHECK(owner_b.finish(board_b.authority.value, ticket_b) == DirectResult::ok);
+    board_a.adapter.reset();
+    (void)board_a.session->close();
+    board_a.session.reset();
+    board_b.adapter.reset();
+    (void)board_b.session->close();
+    board_b.session.reset();
+    const auto slot_a = *owner_a->scope_slot(*binding_a), slot_b = *owner_b.scope_slot(*binding_b);
+    a.now = 200000;
+    b.now = 200000;
+    auto air = std::make_unique<Air>(Air{*radio_a, radio_b, queue_a, queue_b, a, b});
+    CHECK(air->until_ready(*owner_a, *binding_a, owner_b, *binding_b, 30000));
+    std::size_t step_max = air->step_max_writes, renewals = 0, longest = 0;
+
+    // Board A restarts: its radio, owner and both storages go and come back
+    // from the same flash (the partition is admitted again, so every RAM
+    // progress is gone).
+    const auto restart_a = [&] {
+        step_max = std::max(step_max, air->step_max_writes);
+        air.reset();
+        radio_a->close();
+        queue_a.queued.reset();
+        owner_a.reset();
+        radio_a.reset();
+        native.reset();
+        native_packets.reset();
+        native_packets.emplace();
+        native.emplace();
+        CHECK(native_packets->ready() && native->ready());
+        radio_a = std::make_unique<DirectConversationRadio>(port_a, queue_a, random_a);
+        owner_a = std::make_unique<Owner>(*native, pairing_a, *radio_a);
+        radio_a->bind(*owner_a);
+        owner_a->set_paced(true);
+        pairing_a.bind(*radio_a);
+        CHECK(owner_a->load() && !owner_a->traffic_grant(*binding_a));
+        air = std::make_unique<Air>(Air{*radio_a, radio_b, queue_a, queue_b, a, b});
+    };
+    // Texts both ways on the current generations, delivered.
+    std::uint32_t next_id = 100;
+    const Packet note{'c', 'u', 't'};
+    const auto got = [](DirectConversationRadio& radio, std::size_t slot, std::uint64_t gen, std::uint32_t sender) {
+        DirectReceivedText in{};
+        std::uint32_t cursor = 0;
+        for (int i = 0; i < 64 && radio.received(slot, gen, cursor, in) == DirectResult::ok; ++i) {
+            if (in.sender_id == sender) return true;
+            cursor = in.message_id;
+        }
+        return false;
+    };
+    const auto texts_both_ways = [&] {
+        const auto gen_a = generation(*owner_a, *binding_a), gen_b = generation(owner_b, *binding_b);
+        CHECK(gen_a && gen_b);
+        DirectConfigurationDelivery phase{};
+        const auto id_a = next_id++, id_b = next_id++;
+        CHECK(radio_a->send(slot_a, gen_a, id_a, note.data(), note.size()) == DirectResult::ok);
+        air->run(3000);
+        CHECK(radio_a->delivery(slot_a, gen_a, id_a, phase) == DirectResult::ok &&
+              phase == DirectConfigurationDelivery::delivered);
+        CHECK(got(radio_b, slot_b, gen_b, id_a));
+        CHECK(radio_b.send(slot_b, gen_b, id_b, note.data(), note.size()) == DirectResult::ok);
+        air->run(3000);
+        CHECK(radio_b.delivery(slot_b, gen_b, id_b, phase) == DirectResult::ok &&
+              phase == DirectConfigurationDelivery::delivered);
+        CHECK(got(*radio_a, slot_a, gen_a, id_b));
+    };
+    texts_both_ways();
+
+    for (std::size_t cut = 1;; ++cut) {
+        bool any = false;
+        for (const bool restart : {true, false}) {
+            const auto gen_before = generation(*owner_a, *binding_a);
+            const auto session_before = radio_a->ready_session(*binding_a);
+            // The peer goes away: A's lease ends and A renews when it is back.
+            air->b_on = false;
+            CHECK(radio_a->send(slot_a, gen_before, next_id++, note.data(), note.size()) == DirectResult::ok);
+            air->run(40000);
+            CHECK(!owner_a->traffic_grant(*binding_a));
+            air->b_on = true;
+            const auto steps = radio_a->activation_steps();
+            auto base = steps;
+            std::size_t carried = 0;  // passes before a restart (the new radio counts from 0)
+            for (std::uint64_t spent = 0; spent < 150000 && radio_a->activation_steps() - steps < cut &&
+                                          !owner_a->traffic_grant(*binding_a); spent += 100)
+                air->tick(100);
+            // No grant yet: stopped after exactly `cut` passes. A grant: the
+            // renewal finished within them (its last pass), nothing to stop.
+            const bool stopped = !owner_a->traffic_grant(*binding_a);
+            if (stopped) {
+                CHECK(radio_a->activation_steps() - steps == cut);
+                any = true;
+                const auto half = owner_a->entry(slot_a);
+                CHECK(half.state == DirectEntryState::accepted);
+                if (restart) {
+                    carried = radio_a->activation_steps() - base;
+                    restart_a();
+                    base = radio_a->activation_steps();
+                } else {
+                    radio_a->close();  // the chat leaves the radio; it comes back on the next pick
+                    queue_a.queued.reset();
+                }
+            }
+            for (std::uint64_t spent = 0; spent < 200000 && !(generation(*owner_a, *binding_a) &&
+                                                              generation(owner_b, *binding_b)); spent += 100)
+                air->tick(100);
+            ++renewals;
+            longest = std::max(longest, carried + (radio_a->activation_steps() - base));
+            CHECK(air->until_ready(*owner_a, *binding_a, owner_b, *binding_b, 30000));
+            const auto gen_after = generation(*owner_a, *binding_a);
+            CHECK(gen_after > gen_before);
+            CHECK(radio_a->ready_session(*binding_a) > session_before);
+            // The old generation's lanes are gone; only the new one has them.
+            CHECK(port_a.lanes(binding_a->scope, gen_before)[0] == nullptr);
+            texts_both_ways();
+        }
+        if (!any) break;  // the renewal finished in fewer passes than this cut
+        CHECK(cut < 32);
+    }
+    step_max = std::max(step_max, air->step_max_writes);
+    std::fprintf(stderr, "I-288 cut at each pass: renewals=%zu most passes=%zu most writes in a step pass=%zu\n",
+                 renewals, longest, step_max);
+    CHECK(renewals >= 10 && step_max <= 1);
+}
+
 }  // namespace direct_text_test
 
 int main() {
+    direct_text_test::radio_renewal_cut_at_each_pass();
     direct_text_test::native_scope_pairing_bounded();
     direct_text_test::native_scope_interrupted_commit();
     direct_text_test::native_scope_pairing();
     direct_text_test::exercise();
     direct_text_test::radio_conversation();
-    std::cout << "PASS 7 direct protected text groups\n";
+    std::cout << "PASS 8 direct protected text groups\n";
     return 0;
 }

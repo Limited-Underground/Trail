@@ -339,6 +339,7 @@ void DirectConversationRadio::ensure_text(std::uint64_t now) {
             rest_live(now);
             return;
         }
+        ++activations_completed_;
     }
     if (text_ && text_generation_ == grant->generation &&
         text_->send_state() != DirectTextSession::SendState::closed) return;

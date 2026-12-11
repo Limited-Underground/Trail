@@ -143,6 +143,8 @@ public:
     // I-288: durable steps an activation (chat renewal) took, for the board's
     // per-step timing log. Each paced step is one service call.
     [[nodiscard]] std::uint32_t activation_steps() const { return activation_steps_; }
+    // Activations that finished (their last pass also starts the text session).
+    [[nodiscard]] std::uint32_t activations_completed() const { return activations_completed_; }
     bool quiesce_and_retire(const DirectIdentity& scope, std::uint64_t generation) override;
     // DirectTextStoragePort (called by the text session).
     Lanes packet_lanes(std::size_t slot, const DirectIdentity& scope, std::uint64_t generation) override;
@@ -290,7 +292,7 @@ private:
     Queued queued_{Queued::none};
     std::uint64_t queued_latest_ms_{0}, next_offer_ms_{0}, next_start_ms_{0}, next_switch_ms_{0};
     unsigned accepted_offers_{0}, attempts_{0};
-    std::uint32_t activation_steps_{0};
+    std::uint32_t activation_steps_{0}, activations_completed_{0};
     std::array<std::uint64_t, DirectConversationOwner::kConversations> rest_until_{};
     std::size_t next_pick_{0};
     std::array<Inbound, kInbox> inbox_{};
