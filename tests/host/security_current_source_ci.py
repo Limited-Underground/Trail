@@ -319,6 +319,8 @@ def run(output, cached_component=None, part="all"):
                    f5_components / "identity/include", f5_components / "location/include"],
                   ("crypto_sign_verify_detached", "crypto_sign_detached", "crypto_scalarmult_curve25519",
                    "crypto_scalarmult_curve25519_base"), " direct protected text groups",
+                  # I-288: the renewal stopped after each pass, two cases of their own.
+                  cases=("", "cut-restart", "cut-leave"),
                   defines=("-DOPENTRAIL_HOST_F5_NVS_FIXTURE=1",))
             # F8 member messages: pair links over the kept QR pair keys, the
             # messenger, roster delivery and the lanes (real libsodium).

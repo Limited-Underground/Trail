@@ -34,6 +34,15 @@ was touched.
   renewal 13 passes (retire, catalog, preparing, 8 lane erases, ready, text start), at most 12 writes
   in one pass (the text session's start, now on a pass of its own). Bench target admission tests 30
   groups. Link Test image built twice (see the PR).
+- Coordinator review: the composed test now counts step passes and the final pass apart: every step
+  pass makes at most 1 flash write or erase. New `radio_renewal_cut_at_each_pass` stops board A's
+  renewal after each of its passes (1 to 12), then restarts board A (radio, owner and both storages
+  rebuilt from the same flash) or lets the chat leave the radio, as two cases of the suite (`cut-restart`,
+  `cut-leave`, each under the 60 s case limit): 24 renewals, each back on a strictly
+  newer F5 session and a newer generation, texts delivered both ways. A dropped activation cannot rest
+  for good on its old session: opening a chat makes a fresh F5 session object whose leases are RAM,
+  so it is ready only after a new exchange, and each exchange first reserves a higher allocation
+  durably. What is left: the final pass still makes the text start's 12 writes (Portfolio I-319).
 
 ### OT-0421 People nearby: a discovery frame waiting in the radio goes only while still wanted (Portfolio I-287)
 

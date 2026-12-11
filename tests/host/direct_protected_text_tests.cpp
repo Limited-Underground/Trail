@@ -11,6 +11,7 @@
 #include "opentrail/direct_text_session.hpp"
 #include "opentrail/direct_conversation_radio.hpp"
 
+#include <cstring>
 #include <chrono>
 #include <cstdio>
 #include <memory>
@@ -1458,8 +1459,9 @@ void radio_conversation() {
 // comes back only on a newer F5 session (the rekey reserves its allocation
 // durably before use) and a newer generation; the half-made one gives no
 // lanes; texts then go both ways; every step pass makes at most one write.
-void radio_renewal_cut_at_each_pass() {
-    f5_test::active_case = "I-288: renewal stopped after each pass, then restart or away from the radio";
+void radio_renewal_cut_at_each_pass(bool restart) {
+    f5_test::active_case = restart ? "I-288: renewal stopped after each pass, then board A restarts"
+                                   : "I-288: renewal stopped after each pass, then the chat leaves the radio";
     fake::reset();
     std::optional<Native> native_packets;
     std::optional<target::DirectNvsStorage> native;
@@ -1575,7 +1577,7 @@ void radio_renewal_cut_at_each_pass() {
 
     for (std::size_t cut = 1;; ++cut) {
         bool any = false;
-        for (const bool restart : {true, false}) {
+        {
             const auto gen_before = generation(*owner_a, *binding_a);
             const auto session_before = radio_a->ready_session(*binding_a);
             // The peer goes away: A's lease ends and A renews when it is back.
@@ -1624,20 +1626,27 @@ void radio_renewal_cut_at_each_pass() {
         CHECK(cut < 32);
     }
     step_max = std::max(step_max, air->step_max_writes);
-    std::fprintf(stderr, "I-288 cut at each pass: renewals=%zu most passes=%zu most writes in a step pass=%zu\n",
-                 renewals, longest, step_max);
+    std::fprintf(stderr, "I-288 cut at each pass (%s): renewals=%zu most passes=%zu most writes in a step pass=%zu\n",
+                 restart ? "restart" : "leave", renewals, longest, step_max);
     CHECK(renewals >= 10 && step_max <= 1);
 }
 
 }  // namespace direct_text_test
 
-int main() {
-    direct_text_test::radio_renewal_cut_at_each_pass();
+int main(int argc, char** argv) {
+    // I-288: the stop-after-each-pass runs are separate cases (each takes
+    // about 40 s on the host): `cut-restart` and `cut-leave`.
+    if (argc == 2 && (std::strcmp(argv[1], "cut-restart") == 0 || std::strcmp(argv[1], "cut-leave") == 0)) {
+        direct_text_test::radio_renewal_cut_at_each_pass(std::strcmp(argv[1], "cut-restart") == 0);
+        std::cout << "PASS 1 direct protected text groups (" << argv[1] << ")\n";
+        return 0;
+    }
+    if (argc != 1) return 2;
     direct_text_test::native_scope_pairing_bounded();
     direct_text_test::native_scope_interrupted_commit();
     direct_text_test::native_scope_pairing();
     direct_text_test::exercise();
     direct_text_test::radio_conversation();
-    std::cout << "PASS 8 direct protected text groups\n";
+    std::cout << "PASS 7 direct protected text groups\n";
     return 0;
 }
