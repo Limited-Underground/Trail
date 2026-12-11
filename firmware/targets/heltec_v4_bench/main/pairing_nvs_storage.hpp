@@ -121,6 +121,21 @@ public:
     // legacy slots. Foreign live or interrupted claims are never reclaimed.
     std::optional<PacketClaim> claim_packets(const PacketOwner&, std::uint64_t generation,
                                              std::uint64_t legacy_floor = 0);
+    // I-288: the same claim, at most one durable write per call, so the main
+    // task answers its phone between flash writes (a renewal took one call:
+    // a save, up to 16 erase+commit pairs and another save). The steps, in
+    // claim_packets' order: save the record as preparing; erase one leftover
+    // lane key per call; save it as ready. Pending after each write; done
+    // (with the claim) from the next call, which writes nothing. Failed ends it.
+    // A stop between steps (restart, or another claim starting) leaves the
+    // record preparing: it gives no lanes (owns_packet_claim needs ready), the
+    // same generation is never continued after a restart (the RAM progress is
+    // gone and the generation check refuses it), and the owner's next
+    // activation retires it (retire_packets) before claiming a newer one,
+    // whose own steps erase whatever lane keys are left.
+    enum class PacketClaimStep : std::uint8_t { pending, done, failed };
+    PacketClaimStep claim_packets_step(const PacketOwner&, std::uint64_t generation, std::uint64_t legacy_floor,
+                                       std::optional<PacketClaim>& claimed);
     // The caller must stop all borrowers before explicitly retiring a claim.
     bool retire_packets(const PacketClaim&);
     // Restart reconciliation after a durable owner fence. The exact claim may
@@ -218,7 +233,8 @@ private:
     static bool inventory_packets(nvs_handle_t handle);
     static bool has_packet_lanes(unsigned slot, unsigned first_namespace);
     bool save_packet_record(unsigned slot, const PacketRecord&);
-    bool clear_packet_lanes(unsigned slot, unsigned first_namespace);
+    enum class LaneErase : std::uint8_t { erased, none, failed };
+    LaneErase erase_one_packet_lane(unsigned slot, unsigned first_namespace);
     bool owns_packet_claim(const PacketClaim&) const;
 
     static bool key_for(std::uint64_t g, unsigned n, Domain d, std::size_t s, char (&key)[16]);
@@ -252,6 +268,14 @@ private:
     // Shared inventory is populated before any owner becomes ready. Only the
     // single pairing owner mutates payload tuples, under the partition lock.
     static std::array<PacketRecord, kCapacity> packet_records_;
+    // I-288: the one stepped claim in progress (RAM only; a restart forgets it).
+    struct ClaimInProgress {
+        PacketOwner owner{};
+        std::uint64_t generation{};
+        unsigned slot{};
+        bool ready{};
+    };
+    static std::optional<ClaimInProgress> claim_step_;
     static std::uint8_t legacy_floor_;
     static std::bitset<pairing_key::table_size(kCapacity) + 1> known_;
 };

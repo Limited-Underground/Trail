@@ -71,6 +71,13 @@ bool DirectConversationRadio::claim(const DirectIdentity& scope, std::uint64_t g
     return true;
 }
 
+DirectClaimStep DirectConversationRadio::claim_step(const DirectIdentity& scope, std::uint64_t generation) {
+    if (!live_ || live_->binding.scope != scope || claim_) return DirectClaimStep::failed;
+    const auto step = port_.claim_lanes_step(scope, generation);
+    if (step == DirectClaimStep::done) claim_ = Claim{scope, generation};
+    return step;
+}
+
 bool DirectConversationRadio::quiesce_and_retire(const DirectIdentity& scope, std::uint64_t generation) {
     if (claim_ && claim_->scope == scope && claim_->generation == generation) {
         // Stop the borrower and its queued copy before the lanes go.
@@ -323,7 +330,12 @@ void DirectConversationRadio::ensure_text(std::uint64_t now) {
         // A fresh session: retire the old generation and claim the next one.
         drop_text();
         // Each activation writes the catalog: a failure rests the conversation.
-        if (owner_->activate(binding) != DirectResult::ok || !(grant = owner_->traffic_grant(binding))) {
+        // I-288: paced, it takes one durable step per pass and answers busy
+        // until done; the conversation keeps the radio and no text starts.
+        const auto activated = owner_->activate(binding);
+        ++activation_steps_;  // every pass, the last one too (it also starts the text)
+        if (activated == DirectResult::busy) return;
+        if (activated != DirectResult::ok || !(grant = owner_->traffic_grant(binding))) {
             rest_live(now);
             return;
         }

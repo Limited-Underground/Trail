@@ -866,6 +866,25 @@ public:
         ++claims;
         return true;
     }
+    // I-288: as the board composes it, the real storage's claim in steps.
+    DirectClaimStep claim_lanes_step(const DirectIdentity& scope, std::uint64_t generation) override {
+        if (!packets_) return DirectRadioPort::claim_lanes_step(scope, generation);
+        for (auto& lane : views_) lane.reset();
+        claim_.reset();
+        generation_ = 0;
+        std::optional<Native::PacketClaim> claimed;
+        const auto step = packets_->claim_packets_step(scope, generation, 0, claimed);
+        if (step == Native::PacketClaimStep::pending) return DirectClaimStep::pending;
+        if (step != Native::PacketClaimStep::done || !claimed) return DirectClaimStep::failed;
+        claim_ = claimed;
+        constexpr std::array<Store, 4> lanes{Store::packet_data_tx, Store::packet_ack_tx,
+                                            Store::packet_data_rx, Store::packet_ack_rx};
+        for (std::size_t i = 0; i < lanes.size(); ++i) views_[i].emplace(*packets_, lanes[i], *claim_);
+        scope_ = scope;
+        generation_ = generation;
+        ++claims;
+        return DirectClaimStep::done;
+    }
     DirectTextStoragePort::Lanes lanes(const DirectIdentity& scope, std::uint64_t generation) override {
         if (!generation_ || scope != scope_ || generation != generation_) return {};
         DirectTextStoragePort::Lanes result{};
@@ -942,6 +961,9 @@ struct Air {
     Side& sb;
     bool b_on{true};
     unsigned frames{0};
+    // I-288: board A's renewal passes (one durable activation step each) and
+    // the most flash writes and erases any of them made.
+    std::size_t renewal_passes{0}, renewal_max_writes{0}, renewal_activations{0};
 
     static void hop(DirectConversationRadio& from, QueuedRadio& queue, DirectConversationRadio* to, unsigned& frames) {
         if (!queue.queued) return;
@@ -960,7 +982,13 @@ struct Air {
     void tick(std::uint64_t step_ms) {
         sa.now += step_ms;
         sb.now += step_ms;
+        const auto steps = a.activation_steps();
+        const auto writes = fake::sets + fake::erases;
         a.service(true, !qa.queued);
+        if (a.activation_steps() != steps) {
+            ++renewal_passes;
+            renewal_max_writes = std::max(renewal_max_writes, fake::sets + fake::erases - writes);
+        }
         if (b_on) b.service(true, !qb.queued);
         hop(a, qa, b_on ? &b : nullptr, frames);
         if (b_on) hop(b, qb, &a, frames);
@@ -1031,6 +1059,7 @@ void radio_conversation() {
     Owner owner_a(native, pairing_a, radio_a);
     auto owner_b = std::make_unique<Owner>(catalog_b, pairing_b, *radio_b);
     radio_a.bind(owner_a);
+    owner_a.set_paced(true);  // I-288: board A renews as the board runtime does
     radio_b->bind(*owner_b);
     pairing_a.bind(radio_a);
     pairing_b.bind(*radio_b);
@@ -1074,6 +1103,11 @@ void radio_conversation() {
     CHECK(radio_a.live_slot() == std::optional<std::size_t>{slot_a} && port_a.held && radio_a.holds_identity());
     CHECK(radio_a.identity_holder() != nullptr);
     CHECK(port_a.claims == 1 && port_b.claims == 1);
+    // I-288: board A's first activation took its durable steps one pass each
+    // (catalog save, claim preparing, claim ready), then the pass that starts the text.
+    std::fprintf(stderr, "I-288 board A first activation: passes=%zu most writes in a pass=%zu\n",
+                 air.renewal_passes, air.renewal_max_writes);
+    CHECK(air.renewal_passes == 4);
     const auto gen_a = generation(owner_a, *binding_a), gen_b = generation(*owner_b, *binding_b);
     CHECK(gen_a && gen_b);
     CHECK(!native_packets.packet_owner_absent(binding_a->scope));
@@ -1230,6 +1264,15 @@ void radio_conversation() {
     CHECK(air2.until_ready(owner_a, *binding_a, *owner_b, *binding_b, 1000));
     const auto gen_a2 = generation(owner_a, *binding_a), gen_b2 = generation(*owner_b, *binding_b);
     CHECK(gen_a2 > gen_a1 && gen_b2 > gen_b1);
+    // I-288: board A's renewal, one durable step per pass: retire, catalog,
+    // preparing, one erase per used lane key, ready, then the text start.
+    std::fprintf(stderr, "I-288 board A renewal: passes=%zu most writes in a pass=%zu\n",
+                 air2.renewal_passes, air2.renewal_max_writes);
+    CHECK(air2.renewal_passes >= 5);
+    // No pass makes more than the text start's 12 writes (its counter and
+    // replay records, now on a pass of its own); the claim's erases and saves
+    // used to run in that same pass.
+    CHECK(air.renewal_max_writes <= 12 && air2.renewal_max_writes <= 12);
     CHECK(radio_a.send(slot_a, gen_a1, 9, hello.data(), hello.size()) == DirectResult::stale);
     CHECK(radio_a.send(slot_a, gen_a2, 9, hello.data(), hello.size()) == DirectResult::ok);
     air2.run(3000);

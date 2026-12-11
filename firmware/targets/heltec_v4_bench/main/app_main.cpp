@@ -860,7 +860,15 @@ extern "C" void app_main() {
                     !g_pairing_frame_queued && !g_group_join.active() && !g_join_frame_queued &&
                     !g_group_messages.frame_queued() && g_lora.status().transmit_queue_depth == 0 &&
                     g_lora.status().state != opentrail::radio::RadioState::transmitting;
+                // I-288: each chat renewal step is one pass; log its stall for the bench.
+                const auto renewal_steps = direct.activation_steps();
+                const auto direct_started_us = esp_timer_get_time();
                 direct.service(chats_allowed, direct_may_send);
+                if (direct.activation_steps() != renewal_steps) {
+                    ESP_LOGI(kLogTag, "chat renewal step=%lu took=%lu ms",
+                             static_cast<unsigned long>(direct.activation_steps()),
+                             static_cast<unsigned long>((esp_timer_get_time() - direct_started_us) / 1000));
+                }
                 opentrail::target::heltec_v4_bench::log_direct_location();
             }
             // D-271 checkpoint 2: people nearby. One frame at a time into an

@@ -527,12 +527,14 @@ bool group_address(std::size_t scope, const char* partition_label, const char* n
 
 std::array<PairingNvsStorage::PacketRecord, PairingNvsStorage::kCapacity> PairingNvsStorage::packet_records_{};
 std::uint8_t PairingNvsStorage::legacy_floor_{};
+std::optional<PairingNvsStorage::ClaimInProgress> PairingNvsStorage::claim_step_{};
 std::bitset<pairing_key::table_size(PairingNvsStorage::kCapacity) + 1> PairingNvsStorage::known_{};
 
 bool PairingNvsStorage::admit_partition() {
     known_.reset();
     packet_records_.fill({});
     legacy_floor_ = 0;
+    claim_step_.reset();  // a remount (restart) forgets any stepped claim in progress
     ReadOnlyHandles handles;
     for (std::size_t scope = 0; scope < kScopes.size(); ++scope) {
         const auto status = nvs_open_from_partition(kPartition, kScopes[scope].name, NVS_READONLY,
@@ -755,11 +757,13 @@ bool PairingNvsStorage::save_packet_record(unsigned slot, const PacketRecord& re
     return true;
 }
 
-bool PairingNvsStorage::clear_packet_lanes(unsigned slot, unsigned first_namespace) {
+// One leftover lane key of this slot (lanes, then banks, in order), erased
+// and checked: one erase and commit per call, or none left.
+PairingNvsStorage::LaneErase PairingNvsStorage::erase_one_packet_lane(unsigned slot, unsigned first_namespace) {
     for (unsigned lane = first_namespace; lane < first_namespace + kLaneCount; ++lane) {
         for (unsigned bank = 0; bank < pairing_key::kSlots; ++bank) {
             pairing_key::Key key{};
-            if (!key_for(slot, lane, Domain::outbound_counter_state, bank, key)) return false;
+            if (!key_for(slot, lane, Domain::outbound_counter_state, bank, key)) return LaneErase::failed;
             const auto entry = index(key);
             std::size_t size = 0;
             const auto status = nvs_get_blob(handle_, key, nullptr, &size);
@@ -768,27 +772,80 @@ bool PairingNvsStorage::clear_packet_lanes(unsigned slot, unsigned first_namespa
                 nvs_erase_key(handle_, key) != ESP_OK || nvs_commit(handle_) != ESP_OK ||
                 nvs_get_blob(handle_, key, nullptr, &size) != ESP_ERR_NVS_NOT_FOUND) {
                 (void)fault();
-                return false;
+                return LaneErase::failed;
             }
             cache_.drop(key);
             known_[entry] = false;
             record_tuple_change(key, false);
+            return LaneErase::erased;
         }
     }
-    return true;
+    return LaneErase::none;
 }
 
 std::optional<PairingNvsStorage::PacketClaim> PairingNvsStorage::claim_packets(
     const PacketOwner& owner, std::uint64_t generation, std::uint64_t legacy_floor) {
+    Guard guard;  // recursive: held across every step, as before
+    claim_step_.reset();
+    std::optional<PacketClaim> claimed;
+    for (;;) {
+        const auto step = claim_packets_step(owner, generation, legacy_floor, claimed);
+        if (step == PacketClaimStep::pending) continue;
+        return step == PacketClaimStep::done ? claimed : std::nullopt;
+    }
+}
+
+PairingNvsStorage::PacketClaimStep PairingNvsStorage::claim_packets_step(
+    const PacketOwner& owner, std::uint64_t generation, std::uint64_t legacy_floor,
+    std::optional<PacketClaim>& claimed) {
     Guard guard;
+    claimed.reset();
     if (!good_ || g_media_uncertain || owner == PacketOwner{} || !generation || generation > std::numeric_limits<std::uint32_t>::max() ||
-        legacy_floor > kCapacity || legacy_floor >= generation) return std::nullopt;
+        legacy_floor > kCapacity || legacy_floor >= generation) {
+        claim_step_.reset();
+        return PacketClaimStep::failed;
+    }
+    // Another claim starts: the earlier one stays preparing for its owner to retire.
+    if (claim_step_ && (claim_step_->owner != owner || claim_step_->generation != generation)) claim_step_.reset();
+    if (claim_step_) {
+        const auto slot = claim_step_->slot;
+        auto next = packet_records_[slot - 1];
+        if (next.owner != owner || next.generation != generation) {
+            claim_step_.reset();
+            return PacketClaimStep::failed;
+        }
+        if (claim_step_->ready) {
+            claim_step_.reset();
+            if (next.state != PacketState::ready) return PacketClaimStep::failed;
+            claimed.emplace(PacketClaim(owner, generation, slot));
+            return PacketClaimStep::done;
+        }
+        if (next.state != PacketState::preparing) {
+            claim_step_.reset();
+            return PacketClaimStep::failed;
+        }
+        for (const unsigned first : {kLegacyLaneFirst, pairing_key::kReclaimedLaneFirst}) {
+            const auto erased = erase_one_packet_lane(slot, first);
+            if (erased == LaneErase::erased) return PacketClaimStep::pending;
+            if (erased == LaneErase::failed) {
+                claim_step_.reset();
+                return PacketClaimStep::failed;
+            }
+        }
+        next.state = PacketState::ready;
+        if (!save_packet_record(slot, next)) {
+            claim_step_.reset();
+            return PacketClaimStep::failed;
+        }
+        claim_step_->ready = true;
+        return PacketClaimStep::pending;
+    }
     const auto certified_floor = std::max(legacy_floor_, static_cast<std::uint8_t>(legacy_floor));
     unsigned owned = 0, legacy = 0, free = 0;
     for (unsigned slot = 1; slot <= kCapacity; ++slot) {
         const auto& previous = packet_records_[slot - 1];
         if (previous.owner == owner) {
-            if (previous.generation >= generation) return std::nullopt;
+            if (previous.generation >= generation) return PacketClaimStep::failed;
             owned = slot;
         } else if (previous.state == PacketState::absent && has_packet_lanes(slot, kLegacyLaneFirst)) {
             if (!legacy && slot <= certified_floor) legacy = slot;
@@ -798,16 +855,14 @@ std::optional<PairingNvsStorage::PacketClaim> PairingNvsStorage::claim_packets(
     }
     const unsigned available = legacy && legacy_floor ? legacy : free;
     const unsigned slot = owned ? owned : (available ? available : legacy);
-    if (!slot) return std::nullopt;
+    if (!slot) return PacketClaimStep::failed;
 
     // Keep the claim durable across every erase. A restart needs a new
     // reservation, and only the same owner can finish its interrupted cleanup.
-    PacketRecord next{owner, generation, PacketState::preparing, certified_floor};
-    if (!save_packet_record(slot, next) || !clear_packet_lanes(slot, kLegacyLaneFirst) ||
-        !clear_packet_lanes(slot, pairing_key::kReclaimedLaneFirst)) return std::nullopt;
-    next.state = PacketState::ready;
-    if (!save_packet_record(slot, next)) return std::nullopt;
-    return PacketClaim(owner, generation, slot);
+    const PacketRecord next{owner, generation, PacketState::preparing, certified_floor};
+    if (!save_packet_record(slot, next)) return PacketClaimStep::failed;
+    claim_step_ = ClaimInProgress{owner, generation, slot, false};
+    return PacketClaimStep::pending;
 }
 
 bool PairingNvsStorage::owns_packet_claim(const PacketClaim& claim) const {
@@ -819,6 +874,7 @@ bool PairingNvsStorage::owns_packet_claim(const PacketClaim& claim) const {
 
 bool PairingNvsStorage::retire_packets(const PacketClaim& claim) {
     Guard guard;
+    if (claim_step_ && claim_step_->owner == claim.owner_) claim_step_.reset();
     if (!owns_packet_claim(claim)) return false;
     auto record = packet_records_[claim.slot_ - 1];
     record.state = PacketState::retired;
@@ -827,6 +883,7 @@ bool PairingNvsStorage::retire_packets(const PacketClaim& claim) {
 
 bool PairingNvsStorage::retire_packets(const PacketOwner& owner, std::uint64_t generation) {
     Guard guard;
+    if (claim_step_ && claim_step_->owner == owner) claim_step_.reset();
     if (!good_ || owner == PacketOwner{} || !generation ||
         generation > std::numeric_limits<std::uint32_t>::max()) return false;
     for (unsigned slot = 1; slot <= kCapacity; ++slot) {

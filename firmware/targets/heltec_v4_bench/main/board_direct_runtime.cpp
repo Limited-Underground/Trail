@@ -343,6 +343,26 @@ public:
         ESP_LOGI(kTag, "chat lanes claimed generation=%llu", static_cast<unsigned long long>(generation));
         return true;
     }
+    // I-288: the renewal's claim, one durable write per call (the paced owner).
+    companion::DirectClaimStep claim_lanes_step(const DirectIdentity& scope, std::uint64_t generation) override {
+        auto* packets = pairing_ ? pairing_->shared_storage() : nullptr;
+        if (packets == nullptr) return companion::DirectClaimStep::failed;
+        lanes_.reset();
+        claim_.reset();
+        std::optional<PairingNvsStorage::PacketClaim> claimed;
+        const auto started_us = esp_timer_get_time();
+        const auto step = packets->claim_packets_step(scope, generation, 0, claimed);
+        ESP_LOGI(kTag, "chat lanes claim step=%u took=%lu ms", static_cast<unsigned>(step),
+                 static_cast<unsigned long>((esp_timer_get_time() - started_us) / 1000));
+        if (step == PairingNvsStorage::PacketClaimStep::pending) return companion::DirectClaimStep::pending;
+        if (step != PairingNvsStorage::PacketClaimStep::done || !claimed) return companion::DirectClaimStep::failed;
+        claim_.emplace(*claimed);
+        claim_scope_ = scope;
+        claim_generation_ = generation;
+        lanes_.emplace(*packets, *claim_);
+        ESP_LOGI(kTag, "chat lanes claimed generation=%llu", static_cast<unsigned long long>(generation));
+        return companion::DirectClaimStep::done;
+    }
     companion::DirectTextStoragePort::Lanes lanes(const DirectIdentity& scope, std::uint64_t generation) override {
         if (!lanes_ || scope != claim_scope_ || generation != claim_generation_) return {};
         return {&lanes_->data_tx, &lanes_->ack_tx, &lanes_->data_rx, &lanes_->ack_rx};
@@ -486,6 +506,8 @@ companion::ConfigurationDirectBackend& companion_direct_backend(
                                                       &discovery_holder()};
     static LocationSource location;
     g_owner = &owner;
+    // I-288: a chat renewal takes one durable step per main-loop pass.
+    owner.set_paced(true);
     discovery_holder().bind(authority);
     radio.bind(owner);
     radio.bind_location(&location);
