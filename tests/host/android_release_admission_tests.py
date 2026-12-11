@@ -568,6 +568,13 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     assert 'context.noBackupFilesDir.resolve("meshtrail-operation-log")' in history_owner
     assert 'variant?.onState(state)' in history_owner and 'variant?.close()' in history_owner
     outbox_path = package / "AndroidV1TextOutboxStorage.kt"
+    # D-271 (DESIGN.md 5.1): the phone's contact memory, one private file not backed up. It holds boards'
+    # public identity keys, the names the person knows them by and Verified; never a secret or a message.
+    contacts_path = package / "V1Contacts.kt"
+    contacts = production_by_path[contacts_path]
+    assert 'const val FILE_NAME = "v1-contacts"' in contacts
+    assert contacts.count("file.startWrite()") == 1
+    assert re.findall(r"stream\.write\(([^\n]+)\)", contacts) == ["V1ContactCodec.encode(contacts)"]
     outbox = production_by_path[outbox_path]
     # This store holds real message bodies. Only authenticated ciphertext may
     # reach its one private file. The Keystore alias is local to the app.
@@ -588,7 +595,7 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
             assert forbidden_file_class.search(source) is None
         if path != support_path:
             assert "cacheDir" not in source
-        if path in (package / "AndroidV1InboxStorage.kt", outbox_path):
+        if path in (package / "AndroidV1InboxStorage.kt", outbox_path, contacts_path):
             assert source.count("noBackupFilesDir") == 1
             assert "AtomicFile(context.noBackupFilesDir.resolve(FILE_NAME))" in source
         elif path != history_owner_path:
