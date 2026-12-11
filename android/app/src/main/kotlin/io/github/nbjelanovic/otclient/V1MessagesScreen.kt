@@ -220,6 +220,7 @@ internal fun V1MessagesScreen(
             onAction = onDirectAction,
             onBack = { page = V1MessagesPage.LIST },
             onOpenChats = { page = V1MessagesPage.LIST },
+            onOpenChat = { chat -> selected = chat.key.key; page = V1MessagesPage.CONVERSATION },
         )
         V1MessagesPage.BLOCKED -> V1DirectBlockedScreen(directChat, onDirectAction) { page = V1MessagesPage.LIST }
         V1MessagesPage.ADD_PERSON -> V1AddPersonScreen(

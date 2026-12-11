@@ -137,6 +137,8 @@ internal fun V1DirectStartScreen(
     onAction: (V1DirectAction) -> Boolean,
     onBack: () -> Unit,
     onOpenChats: () -> Unit,
+    /** I-326: open this chat (the one just started, or the one already held with that device, I-325). */
+    onOpenChat: (V1DirectChatEntry) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -158,16 +160,47 @@ internal fun V1DirectStartScreen(
                 is V1DirectInvite.Finishing -> DirectCard("Waiting for the other person") {
                     Text("You accepted. Waiting for ${invite.binding.peerCheckCode()} to accept too.")
                 }
-                is V1DirectInvite.Ended -> DirectCard(if (invite.outcome == V1DirectOutcome.CONNECTED) "Done" else "Not started") {
-                    Text(V1DirectChatRules.outcomeText(invite.outcome))
-                    Button(onClick = {
-                        onAction(V1DirectAction.DismissOutcome)
-                        if (invite.outcome == V1DirectOutcome.CONNECTED) onOpenChats()
-                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (invite.outcome == V1DirectOutcome.CONNECTED) "Go to Messages" else "OK") }
-                }
+                is V1DirectInvite.Ended -> EndedCard(invite, state, onAction, onOpenChats, onOpenChat)
             }
         }
-        state.notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        // I-328: a notice about a message in a chat stays in that chat; this screen starts something new.
+        state.generalNotice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+/**
+ * The invitation's end. I-326: a started chat opens by itself once the device lists it (still setting up its
+ * secure connection, its screen says so). I-325: an existing chat with that device can be opened from here.
+ */
+@Composable
+private fun EndedCard(
+    invite: V1DirectInvite.Ended,
+    state: V1DirectChatState,
+    onAction: (V1DirectAction) -> Boolean,
+    onOpenChats: () -> Unit,
+    onOpenChat: (V1DirectChatEntry) -> Unit,
+) {
+    val chat = invite.binding?.let { binding -> state.chats.firstOrNull { it.binding == binding } }
+    val started = invite.outcome == V1DirectOutcome.CONNECTED
+    if (started && chat != null) LaunchedEffect(chat.key.key) {
+        onAction(V1DirectAction.DismissOutcome)
+        onOpenChat(chat)
+    }
+    DirectCard(if (started) "Done" else "Not started") {
+        Text(V1DirectChatRules.outcomeText(invite.outcome))
+        Button(onClick = {
+            onAction(V1DirectAction.DismissOutcome)
+            when {
+                chat != null -> onOpenChat(chat)
+                started -> onOpenChats()
+            }
+        }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(when {
+                chat != null -> "Open chat"
+                started -> "Go to Messages"
+                else -> "OK"
+            })
+        }
     }
 }
 
@@ -222,6 +255,11 @@ private fun ReviewCard(invite: V1DirectInvite.Review, state: V1DirectChatState, 
     DirectCard("Your devices found each other") {
         Text("Other device: ${invite.checkCode}", style = MaterialTheme.typography.titleLarge)
         Text("This is the other device's ID. The chat is named by it. Accept to start the chat; the other person accepts on their phone too.")
+        // I-325: the device keeps the chat it already has with that device and refuses a second one.
+        if (state.chats.any { it.binding != invite.binding && it.binding.peer.contentEquals(invite.binding.peer) &&
+                it.conversation.state != CompanionDirectState.WAITING_FOR_PEER }) {
+            Text(V1DirectChatRules.outcomeText(V1DirectOutcome.ALREADY), color = MaterialTheme.colorScheme.error)
+        }
         ShareChoice("Share my location in this chat", state, onAction)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onAction(V1DirectAction.Accept) }, enabled = !state.busy,
@@ -263,7 +301,7 @@ internal fun V1DirectBlockedScreen(state: V1DirectChatState, onAction: (V1Direct
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Unblock") }
             }
         }
-        state.notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        state.generalNotice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }
 
@@ -318,6 +356,8 @@ internal fun V1DirectConversationScreen(
     }
     var confirm by rememberSaveable { mutableStateOf<String?>(null) }
     val canSend = connected && chat.conversation.composerEnabled && !state.busy
+    // I-322 (D-276): quick statuses always send. One tapped while an earlier request is out waits its turn.
+    val canSendStatus = connected && chat.conversation.composerEnabled
     val pause = V1DirectChatPause.of(chat.messages)
 
     Column(Modifier.fillMaxSize()) {
@@ -333,7 +373,7 @@ internal fun V1DirectConversationScreen(
             if (chat.messages.isEmpty()) Text(if (canSend) "No messages yet. Write the first one below."
                 else "No messages yet.", style = MaterialTheme.typography.bodyMedium)
             chat.messages.forEach { DirectBubble(it, nowMillis()) }
-            state.notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            state.noticeFor(chat.binding)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             V1SendPauseNotice(pause, enabled = canSend) { onAction(V1DirectAction.Send(chat.binding, it)) }
             if (chat.conversation.composerEnabled) {
                 V1DirectLocationSection(chat, connected, locationAuthority, onAction, nowMillis)
@@ -346,8 +386,9 @@ internal fun V1DirectConversationScreen(
         Row(Modifier.fillMaxWidth().testTag(V1_QUICK_MESSAGES_TAG).horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             choices.forEach { value ->
+                val allowed = if (V1SendPause.alwaysSent(value)) canSendStatus else canSend && pause.allows(value)
                 SuggestionChip(onClick = { onAction(V1DirectAction.Send(chat.binding, value)) },
-                    enabled = canSend && V1DirectChatRules.refusal(value) == null && pause.allows(value),
+                    enabled = allowed && V1DirectChatRules.refusal(value) == null,
                     label = { Text(value) }, modifier = Modifier.semantics { contentDescription = "Send: $value" })
             }
         }

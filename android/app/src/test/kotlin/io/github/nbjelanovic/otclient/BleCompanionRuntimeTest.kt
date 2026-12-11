@@ -3706,6 +3706,29 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun watchingForApprovalsIsTakenWhileThePairingRequestIsStillOut() {
+        // I-327, 2026-12-11 bench: the Pair two devices screen asks to watch for approvals the moment its request goes
+        // out. The runtime turned the ask away while that request was pending, so no Approve card came until the screen
+        // was opened again (a tab switch).
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, pairingResults = true, directChat = { _, _ -> })
+        f.name()
+        f.clock()
+        val owner = assertNotNull(f.owner)
+        repeat(8) { slot -> f.respond(0x90, BleDirectSessionTest.readEmpty(slot)) }
+        repeat(16) { slot -> f.respond(0x90, BleDirectSessionTest.blocked(slot, null)) }
+        assertTrue(f.runtime.submitAction(pairingRequest()))
+        assertEquals(BoardPairingState.Waiting, f.pairingState())
+        assertTrue(owner.submitDirectAction(V1DirectAction.WatchApprovals(true)))
+        f.pairingResult(CompanionActionDisposition.ADMITTED)
+        val before = f.gatt.commands.size
+        f.scheduler.advanceBy(DIRECT_POLL_FAST_MILLIS)
+        val asked = f.gatt.commands.drop(before).mapNotNull { f.codec.decodeFrame(it, 5) }
+            .filter { it.kind == 0x0c }.map { it.payload[5] }
+        assertEquals(listOf(CompanionDirectOperation.APPROVAL.wire.toByte()), asked, "the device's approval slot is read")
+        owner.close()
+    }
+
+    @Test
     fun directChatStaysOffUntilTheServiceTurnsItOn() {
         val f = ConfigurationFixture(profile = 5, withSessionOwner = true)
         f.name()

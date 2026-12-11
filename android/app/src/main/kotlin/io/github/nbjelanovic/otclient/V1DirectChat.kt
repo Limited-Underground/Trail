@@ -84,6 +84,7 @@ internal object V1DirectChatRules {
             "Your device couldn't start a chat. A device paired with another device by \"Pair two boards\" can't start chats."
         V1DirectOutcome.UNAVAILABLE -> "Your device isn't ready for chats. Check it is connected and try again."
         V1DirectOutcome.NOT_CONNECTED -> "The devices couldn't connect. Keep them close and start again with a new code."
+        V1DirectOutcome.ALREADY -> "You already have a chat with this device."
     }
 
     internal val assistanceLabel = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
@@ -140,6 +141,8 @@ data class V1DirectChatState(
     /** A request the person made is on its way to the device. */
     val busy: Boolean = false,
     val notice: String? = null,
+    /** I-328: the chat [notice] is about (a message sent in it); null: about the invitation or the device. */
+    val noticeChat: CompanionDirectBinding? = null,
     /** Requirement 7: the person ticked "Share my location" for the invitation under way. */
     val shareChoice: Boolean = false,
     /**
@@ -153,6 +156,9 @@ data class V1DirectChatState(
     val people: V1PeopleNearbyState = V1PeopleNearbyState(),
 ) {
     fun chat(key: String): V1DirectChatEntry? = chats.firstOrNull { it.key.key == key }
+    /** I-328: what the Start a chat and Blocked screens show; a chat's message notice stays in that chat. */
+    val generalNotice: String? get() = notice.takeIf { noticeChat == null }
+    fun noticeFor(chat: CompanionDirectBinding): String? = notice.takeIf { noticeChat == null || noticeChat == chat }
     override fun toString() = "V1DirectChatState(available=$available, chats=${chats.size}, blocked=${blocked.size}, busy=$busy)"
 }
 
@@ -233,6 +239,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
         internal set
     internal val blocked = arrayOfNulls<ByteArray>(CompanionDirectConfigurationCodec.BLOCKED)
     internal var notice: String? = null
+    /** I-328: the chat [notice] is about, if any. */
+    internal var noticeChat: CompanionDirectBinding? = null
     /** D-271: a screen wants the board's approval slots read; the open slot, if any. */
     internal var approvalWatch = false
     internal var approval: CompanionDirectResult.ApprovalSlot? = null
@@ -273,6 +281,7 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
         blocked = blocked.withIndex().mapNotNull { (slot, peer) -> peer?.let { V1DirectBlockedPeer(slot, it) } },
         busy = busy,
         notice = notice,
+        noticeChat = noticeChat,
         // I-267: a cancelled attempt's request never makes an Approve card.
         approval = approval.takeIf { approvalWatch && !cancelledSlot(it) },
         boardPairCancel = boardPairCancel,
@@ -309,6 +318,8 @@ internal class BleDirectSession(
     private var pending: Pending? = null
     /** A request the person made while the shared lane was busy; it goes out before any poll. */
     private var userNext: CompanionDirectCommand? = null
+    /** I-322: quick statuses tapped while an earlier request of the person's is still out; they go first. */
+    private val statusNext = ArrayDeque<CompanionDirectCommand.Send>()
     private val queue = ArrayDeque<CompanionDirectCommand>()
     private var ticks = 0
     private var receiveTurn = 0
@@ -323,9 +334,10 @@ internal class BleDirectSession(
     val busy get() = pending != null
     val pendingExchange get() = pending?.exchange
     /** Follow-up questions are waiting; the runtime asks again at once. */
-    val waiting get() = !closed && store.available != false && (userNext != null || queue.isNotEmpty())
+    val waiting get() = !closed && store.available != false &&
+        (userNext != null || statusNext.isNotEmpty() || queue.isNotEmpty())
 
-    fun state() = store.state(busy = pending?.user == true || userNext != null)
+    fun state() = store.state(busy = pending?.user == true || userNext != null || statusNext.isNotEmpty())
 
     /** How soon to ask the board again, or null when there is nothing to ask about. */
     fun pollDelayMillis(): Long? {
@@ -362,13 +374,28 @@ internal class BleDirectSession(
             changed()
             return true
         }
+        if (action is V1DirectAction.WatchApprovals) {
+            // I-327: reading the device's approval slot is this phone's own choice, never refused for a busy lane
+            // (the pairing request itself is still out when the screen asks) or an earlier request.
+            store.approvalWatch = action.on
+            if (!action.on) store.approval = null
+            changed()
+            return true
+        }
         if (userNext != null || (pending?.user == true)) {
-            store.notice = "Your device is still answering. Try again in a moment."
+            // I-322 (D-276): a quick status is never turned away; it waits its turn and goes first.
+            if (action is V1DirectAction.Send && V1SendPause.alwaysSent(action.text)) {
+                val command = store.model.send(action.binding, action.text) as? CompanionDirectCommand.Send
+                if (command != null) statusNext.addLast(command)
+                changed()
+                return command != null
+            }
+            notify("Your device is still answering. Try again in a moment.", (action as? V1DirectAction.Send)?.binding)
             changed()
             return false
         }
         val model = store.model
-        store.notice = null
+        notify(null)
         val command: CompanionDirectCommand? = when (action) {
             V1DirectAction.StartChat -> if (store.available != true) null else model.start(CompanionDirectRole.START, newCode())
             is V1DirectAction.EnterCode -> if (store.available != true) null else model.start(CompanionDirectRole.JOIN, action.code)
@@ -378,7 +405,7 @@ internal class BleDirectSession(
             V1DirectAction.DismissOutcome -> { model.clearOutcome(); changed(); return true }
             is V1DirectAction.Send -> {
                 val refusal = V1DirectChatRules.refusal(action.text)
-                if (refusal != null) { store.notice = refusal; changed(); return false }
+                if (refusal != null) { notify(refusal, action.binding); changed(); return false }
                 model.send(action.binding, action.text)
             }
             is V1DirectAction.End -> model.end(action.binding)
@@ -392,11 +419,7 @@ internal class BleDirectSession(
                 changed(); return true
             }
             is V1DirectAction.ShareChoiceUsed -> { store.shareWhenReady.remove(action.binding); changed(); return true }
-            is V1DirectAction.WatchApprovals -> {
-                store.approvalWatch = action.on
-                if (!action.on) store.approval = null
-                changed(); return true
-            }
+            is V1DirectAction.WatchApprovals -> null
             // The answer names the slot on the card the person tapped, never a later read (DESIGN.md 3.1).
             is V1DirectAction.Approve -> action.slot.takeIf { shown -> store.approval?.sameSlot(shown) == true }?.approve()
             is V1DirectAction.Reject -> action.slot.takeIf { shown -> store.approval?.sameSlot(shown) == true }?.reject()
@@ -424,6 +447,7 @@ internal class BleDirectSession(
     fun poll(): Boolean {
         val cancelWatch = store.boardPairCancelActive()
         if (closed || busy || !isCurrent() || (store.available == false && !store.approvalWatch && !cancelWatch)) return false
+        statusNext.removeFirstOrNull()?.let { return request(it, user = true) }
         userNext?.let { userNext = null; return request(it, user = true) }
         queue.removeFirstOrNull()?.let { return request(it, user = false) }
         // I-267: a cancelled attempt's open request is answered Reject, again after each read that still shows it.
@@ -446,6 +470,8 @@ internal class BleDirectSession(
         queue.removeFirstOrNull()?.let { return request(it, user = false) }
         val ready = chats.filter { it.composerEnabled }
         if (ready.isEmpty()) return false
+        // D-276 (I-320): texts left a minute without an answer count toward the send pause.
+        ready.forEach { model.noteUnanswered(it.binding) }
         // Requirement 7: the other person's position, now and then (the board keeps the latest only).
         if (locationSupported && ticks % V1DirectChatRules.LOCATION_EVERY_TICKS == 0) {
             val chat = ready[locationTurn++ % ready.size]
@@ -502,11 +528,11 @@ internal class BleDirectSession(
                 if (command is CompanionDirectCommand.Reject && result.status == CompanionDirectStatus.OK &&
                     store.boardPairCancelActive()) store.boardPairCancel = store.boardPairCancel?.copy(rejected = true)
                 if (command is CompanionDirectCommand.Approve && result.status != CompanionDirectStatus.OK) {
-                    store.notice = when (result.status) {
+                    notify(when (result.status) {
                         CompanionDirectStatus.EXPIRED -> "The request ran out of time. Start again on both phones."
                         CompanionDirectStatus.STALE -> "That request has already ended."
                         else -> "Your device didn't take the approval. Start again on both phones."
-                    }
+                    })
                 }
             }
             result is CompanionDirectResult.BlockedPeer -> store.blocked[result.slot] = result.peer
@@ -564,6 +590,10 @@ internal class BleDirectSession(
             else -> {
                 val follow = model.onResult(result)
                 if (follow != null) queue.addFirst(follow)
+                // I-328: a notice about a chat the device no longer has (ended, or the device erased) goes with it.
+                val noticeChat = store.noticeChat
+                if (result is CompanionDirectResult.Conversation && noticeChat != null && model.conversation(noticeChat) == null)
+                    notify(null)
                 // D-271 (DESIGN.md 5.1): a board this phone has a chat with is remembered, even after the chat ends.
                 // A chat started by code has no name the person saw, so it is remembered by key only: Known works,
                 // the lookalike warning needs a name and starts with chats from people nearby (slice 5) and QR (6).
@@ -601,15 +631,15 @@ internal class BleDirectSession(
                     if ((store.model.invite as? V1DirectInvite.Review)?.binding == command.binding) store.model.blockedInvite()
                     readAll()
                     readBlocked()
-                } else store.notice = "Your device didn't block it. Try again."
+                } else notify("Your device didn't block it. Try again.")
             }
-            is CompanionDirectCommand.Unblock -> if (ok) readBlocked() else store.notice = "Your device didn't unblock it. Try again."
+            is CompanionDirectCommand.Unblock -> if (ok) readBlocked() else notify("Your device didn't unblock it. Try again.")
             // A copy sent again by itself says nothing: it goes again later (D-264).
-            is CompanionDirectCommand.Send -> if (!ok && user) store.notice = when (status) {
+            is CompanionDirectCommand.Send -> if (!ok && user) notify(when (status) {
                 CompanionDirectStatus.BUSY -> "Your device is still sending. MeshTrail will send it in a moment."
                 CompanionDirectStatus.STALE -> "The secure connection was renewed. MeshTrail will send it again."
                 else -> "Not sent: your device refused this message."
-            }.also { if (status == CompanionDirectStatus.STALE) readAll() }
+            }, chatOf(command)).also { if (status == CompanionDirectStatus.STALE) readAll() }
             else -> Unit
         }
     }
@@ -629,11 +659,17 @@ internal class BleDirectSession(
 
     fun close() {
         closed = true
-        val waitingSend = userNext
+        val waitingSend = userNext ?: statusNext.firstOrNull()
         pending?.let { abandon(it.command) }
         userNext?.let { abandon(it) }
+        // I-322: quick statuses still waiting never left this phone; they go once the chat is back.
+        statusNext.forEach { send ->
+            store.model.conversations.firstOrNull { it.slot == send.text.slot }
+                ?.let { store.model.notSent(it.binding, send.text.messageId) }
+        }
         pending = null
         userNext = null
+        statusNext.clear()
         queue.clear()
         store.model.linkChanged()
         if (waitingSend != null) changed()
@@ -657,12 +693,21 @@ internal class BleDirectSession(
             // It may have reached the device; it goes again by itself with the same id (D-264), and the
             // other phone shows it once.
             abandon(command)
-            if (request.user) store.notice = "Your device didn't confirm this message. MeshTrail will try again."
+            if (request.user) notify("Your device didn't confirm this message. MeshTrail will try again.", chatOf(command))
         } else if (request.user) {
-            store.notice = "Your device didn't answer. Try again."
+            notify("Your device didn't answer. Try again.")
         }
         changed()
     }
+
+    /** I-328: a notice tied to the chat it is about ([chat]), or to nothing (the invitation, the device). */
+    private fun notify(text: String?, chat: CompanionDirectBinding? = null) {
+        store.notice = text
+        store.noticeChat = chat.takeIf { text != null }
+    }
+
+    private fun chatOf(command: CompanionDirectCommand): CompanionDirectBinding? =
+        (command as? CompanionDirectCommand.Send)?.let { send -> store.model.conversations.firstOrNull { it.slot == send.text.slot }?.binding }
 
     private fun readAll() {
         queue.removeAll { it is CompanionDirectCommand.Read }
@@ -677,7 +722,7 @@ internal class BleDirectSession(
     private fun request(command: CompanionDirectCommand, user: Boolean): Boolean {
         val exchange = CompanionDirectConfigurationCodec.encode(command)?.let { payload -> allocate()?.let { it to payload } }
         if (exchange == null) {
-            if (user) { abandon(command); store.notice = "Your device didn't take this. Try again."; changed() }
+            if (user) { abandon(command); notify("Your device didn't take this. Try again.", chatOf(command)); changed() }
             return false
         }
         val (id, payload) = exchange

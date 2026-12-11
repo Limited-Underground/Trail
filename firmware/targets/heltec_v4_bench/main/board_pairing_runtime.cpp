@@ -247,6 +247,10 @@ void BoardPairingRuntime::publish_result(companion::CompanionPairingState fallba
 }
 
 void BoardPairingRuntime::end(Phase result) {
+    if (phone_wait_logged_) {
+        ESP_LOGI(kTag, "phone approval wait over: attempt ended");
+        phone_wait_logged_ = false;
+    }
     if (have_phone_ && !direct_ && result == Phase::failed) {
         const auto state = failure_reason_ == companion::CompanionPairingReason::request_ended
             ? companion::CompanionPairingState::cancelled : companion::CompanionPairingState::failed;
@@ -378,6 +382,16 @@ void BoardPairingRuntime::service(std::uint64_t now_ms, bool radio_ready,
         const auto took_ms = static_cast<unsigned long>((esp_timer_get_time() - started_us) / 1000);
         if (took_ms >= 200) {  // I-066: long blocking work on the main task
             ESP_LOGW(kTag, "service took %lu ms at step %u", took_ms, static_cast<unsigned>(step_before));
+        }
+        // I-324: when a board pair starts and stops waiting for this board's
+        // phone to approve the other board (D-271), so the bench log shows
+        // whether the phone ever answered. Approved: the steps go on; Cancel
+        // or a closed slot: the attempt ends at the review.
+        if (!direct_ && phone_approver_.waiting_for_phone() != phone_wait_logged_) {
+            phone_wait_logged_ = !phone_wait_logged_;
+            ESP_LOGI(kTag, "%s at step=%u", phone_wait_logged_ ? "waiting for the phone's approval"
+                                                                : "phone approval wait over",
+                     static_cast<unsigned>(coordinator_->step()));
         }
         // Publish a local durable save while peer proof is still in flight.
         // Archived negative replies never project the unrelated current pair.

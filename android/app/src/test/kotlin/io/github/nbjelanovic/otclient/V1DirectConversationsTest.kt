@@ -43,7 +43,7 @@ class V1DirectConversationsTest {
         model.onResult(plain(CompanionDirectOperation.FINISH, CompanionDirectStatus.BUSY))
         assertTrue(model.invite is V1DirectInvite.Finishing, "busy keeps Finishing connection")
         model.onResult(plain(CompanionDirectOperation.FINISH))
-        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.CONNECTED), model.invite)
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.CONNECTED, alice), model.invite, "names the chat to open (I-326)")
 
         model.keepDraft(alice, "hello")
         model.onResult(read(0, CompanionDirectState.ACCEPTED, alice))
@@ -115,6 +115,34 @@ class V1DirectConversationsTest {
             assertEquals(V1DirectInvite.Ended(outcome), model.invite)
             assertNull(model.conversation(bob), "no conversation without consent")
         }
+    }
+
+    @Test
+    fun aSecondChatWithTheSameDeviceSaysSoAndNamesTheChatAlreadyThere() {
+        // I-325, 2026-12-11 bench: the device refuses a second chat with a device it already chats with ("stale").
+        val again = CompanionDirectBinding(ByteArray(32) { (1 + it).toByte() }, ByteArray(32) { (0x70 + it).toByte() })
+        val model = V1DirectConversations()
+        model.onResult(read(3, CompanionDirectState.READY, alice, 4uL))
+        model.start(CompanionDirectRole.START, 123456)
+        model.onResult(CompanionDirectResult.Reviewed(again))
+        model.accept()
+        assertNull(model.onResult(plain(CompanionDirectOperation.ACCEPT, CompanionDirectStatus.STALE)))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.ALREADY, alice), model.invite)
+        assertEquals("You already have a chat with this device.", V1DirectChatRules.outcomeText(V1DirectOutcome.ALREADY))
+        assertTrue(model.conversation(alice)!!.composerEnabled, "the first chat keeps working")
+
+        // The same answer at Finish (the other device refused it) says the same.
+        model.clearOutcome()
+        connect(model, again)
+        model.onResult(plain(CompanionDirectOperation.FINISH, CompanionDirectStatus.STALE))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.ALREADY, alice), model.invite)
+
+        // Without a chat with that device, "stale" keeps its own meaning, and so does another device's chat.
+        val other = V1DirectConversations()
+        other.onResult(read(0, CompanionDirectState.READY, bob, 4uL))
+        connect(other)
+        other.onResult(plain(CompanionDirectOperation.FINISH, CompanionDirectStatus.STALE))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.STALE), other.invite)
     }
 
     @Test
