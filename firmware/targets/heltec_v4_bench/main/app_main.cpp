@@ -163,6 +163,8 @@ bool g_pairing_frame_queued = false;
 opentrail::target::heltec_v4_bench::BoardGroupJoinRuntime g_group_join{
     g_factory_reset_input, g_board_pairing_random};
 bool g_join_frame_queued = false;
+// D-271 checkpoint 2 people-nearby frame in the radio's queue (I-287).
+bool g_discovery_frame_queued = false;
 // F8 member messages over the QR-joined pairs (Link Test only, like the join).
 opentrail::target::heltec_v4_bench::BoardGroupMessagesRuntime g_group_messages{
     g_lora, g_board_pairing_random};
@@ -188,6 +190,10 @@ bool lora_transmit_permitted(void*) {
     // The queued frame is the join's own copy, or a group message frame: the
     // same region grant covers it.
     if (g_join_frame_queued || g_group_messages.frame_queued()) return true;
+    // A people-nearby frame: only while its owner still wants it. A reply that
+    // waited out a CAD back-off must not go after Discoverable off (I-287).
+    if (g_discovery_frame_queued) return opentrail::target::heltec_v4_bench::direct_discovery_launch_allowed(
+        static_cast<std::uint64_t>(esp_timer_get_time() / 1000));
     // A direct chat's frame: only while its exact copy is still current.
     auto& direct = opentrail::target::heltec_v4_bench::direct_radio();
     if (direct.frame_queued()) return direct.launch_allowed();
@@ -808,6 +814,7 @@ extern "C" void app_main() {
             if (g_lora.status().transmit_queue_depth == 0) {
                 g_pairing_frame_queued = false;
                 g_join_frame_queued = false;
+                g_discovery_frame_queued = false;
                 g_group_messages.queue_drained();
                 direct.queue_drained();
             }
@@ -880,6 +887,7 @@ extern "C" void app_main() {
                         elapsed_ms, discovery_out.data(), discovery_size)) {
                     const bool accepted = g_lora.send({discovery_out.data(), discovery_size}, elapsed_ms).accepted();
                     discovery_sent = accepted;
+                    if (accepted) g_discovery_frame_queued = true;
                     ESP_LOGI(kLogTag, "people_nearby tx type=%u bytes=%u accepted=%u",
                              static_cast<unsigned>(discovery_out[2] & 0x0f), static_cast<unsigned>(discovery_size),
                              static_cast<unsigned>(accepted));

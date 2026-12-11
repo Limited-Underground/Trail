@@ -48,6 +48,10 @@ companion::DirectConversationRadio& direct_radio();
 void direct_discovery_tick(std::uint64_t now_ms);
 bool direct_discovery_on_frame(const std::uint8_t* data, std::size_t size, std::uint64_t now_ms);
 bool direct_discovery_next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size);
+// I-287: true only while the discovery frame last given to the radio is still
+// wanted (Discoverable on for a reply or request frame, the same phone
+// session, the same search for a probe). The radio asks just before it sends.
+bool direct_discovery_launch_allowed(std::uint64_t now_ms);
 
 // The live chat's rekey while it holds the board identity, or null. The group
 // signers go through it, as they go through the retained-pair messaging owner.

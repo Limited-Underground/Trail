@@ -631,6 +631,162 @@ void the_gate_checks_the_phone_on_every_use() {
     ++groups;
 }
 
+// I-287: a frame already given to the radio (waiting out a CAD back-off) goes
+// only while the outbox would still hold it: never after Discoverable off or
+// the phone gone; a probe not after its search stopped or restarted.
+std::vector<std::uint8_t> probe_bytes(std::uint8_t id) {
+    w::Probe probe{};
+    probe.id = {id, id, id, id};
+    std::array<std::uint8_t, w::kMaxFrameBytes> out{};
+    const auto n = w::encode(probe, out.data(), out.size());
+    CHECK(n != 0);
+    return {out.begin(), out.begin() + n};
+}
+bool hand_reply(Board& bob, std::uint8_t probe_id, std::uint64_t t) {
+    const auto probe = probe_bytes(probe_id);
+    CHECK(bob.discovery.on_frame(probe.data(), probe.size(), t));
+    std::array<std::uint8_t, w::kMaxFrameBytes> out{};
+    std::size_t size = 0;
+    for (std::uint64_t u = t; u < t + 2000; u += 10) {
+        if (bob.discovery.next_frame(u, out.data(), size)) {
+            w::Frame f{};
+            CHECK(w::decode(out.data(), size, f) == w::DecodeResult::ok && f.type == w::FrameType::person_reply);
+            return true;
+        }
+    }
+    return false;
+}
+
+void a_frame_in_the_radio_goes_only_while_wanted() {
+    scenario = "frame in the radio";
+    std::array<std::uint8_t, w::kMaxFrameBytes> out{};
+    std::size_t size = 0;
+    {
+        // A reply handed to the radio, then Bob hides: withdrawn.
+        Board bob(80, "Bob");
+        CHECK(!bob.discovery.handed_frame_wanted());
+        CHECK(hand_reply(bob, 1, 400000));
+        CHECK(bob.discovery.handed_frame_wanted());
+        bob.discovery.set_profile(reinterpret_cast<const std::uint8_t*>("Bob"), 3, false);
+        CHECK(!bob.discovery.handed_frame_wanted());
+        // Showing again does not bring it back.
+        bob.discovery.set_profile(reinterpret_cast<const std::uint8_t*>("Bob"), 3, true);
+        CHECK(!bob.discovery.handed_frame_wanted());
+        // A profile write that keeps Bob discoverable withdraws nothing.
+        CHECK(hand_reply(bob, 2, 420000));
+        bob.discovery.set_profile(reinterpret_cast<const std::uint8_t*>("Bobby"), 5, true);
+        CHECK(bob.discovery.handed_frame_wanted());
+        // A name that is not valid makes Bob not discoverable: withdrawn.
+        const std::uint8_t bad[] = {'B', 0x01};
+        bob.discovery.set_profile(bad, sizeof bad, true);
+        CHECK(!bob.discovery.discoverable() && !bob.discovery.handed_frame_wanted());
+    }
+    {
+        // The phone is gone: withdrawn. A restart (reset): withdrawn.
+        Board bob(81, "Bob");
+        CHECK(hand_reply(bob, 3, 400000));
+        bob.discovery.phone_gone();
+        CHECK(!bob.discovery.handed_frame_wanted());
+        CHECK(hand_reply(bob, 4, 420000));
+        bob.discovery.reset();
+        CHECK(!bob.discovery.handed_frame_wanted());
+    }
+    {
+        // A probe in the radio: a stopped or restarted search withdraws it.
+        Board ana(82, "Ana");
+        std::uint64_t t = 500000;
+        CHECK(ana.simple(Op::search, t, 1).status == Status::ok);
+        CHECK(ana.discovery.next_frame(t, out.data(), size));
+        CHECK(ana.discovery.handed_frame_wanted());
+        CHECK(ana.simple(Op::search, t, 2).status == Status::ok);
+        CHECK(!ana.discovery.handed_frame_wanted());
+        CHECK(ana.simple(Op::search, t + 10, 1).status == Status::ok);
+        CHECK(ana.discovery.next_frame(t + 10, out.data(), size));
+        CHECK(ana.simple(Op::search, t + 20, 1).status == Status::ok);  // a new search
+        CHECK(!ana.discovery.handed_frame_wanted());
+        // Hiding withdraws a probe too, as it drops queued probes; the
+        // search's next probe is queued afresh at its time.
+        CHECK(ana.discovery.next_frame(t + 20, out.data(), size));
+        ana.discovery.set_profile(reinterpret_cast<const std::uint8_t*>("Ana"), 3, false);
+        CHECK(!ana.discovery.handed_frame_wanted());
+    }
+    {
+        // A request in the radio: a new search (probes only) leaves it; hiding withdraws it.
+        Board ana(83, "Ana"), bob(84, "Bob");
+        std::uint64_t t = 600000;
+        (void)asked(ana, bob, t);  // the request is handed to the radio
+        CHECK(ana.discovery.handed_frame_wanted());
+        CHECK(ana.simple(Op::search, t, 2).status == Status::ok);
+        CHECK(ana.discovery.handed_frame_wanted());
+        ana.discovery.set_profile(reinterpret_cast<const std::uint8_t*>("Ana"), 3, false);
+        CHECK(!ana.discovery.handed_frame_wanted());
+    }
+    {
+        // Through the phone-bound gate, as the board asks: a phone that changed
+        // inside one tick withdraws the frame before the radio sends it.
+        Board bob(85, "Bob");
+        PhoneSource phone;
+        PhoneBoundDiscovery gate;
+        CHECK(!gate.launch_allowed());  // no owner, no authority source
+        gate.bind(phone);
+        gate.attach(bob.discovery);
+        CHECK(gate.watch() == PhoneBoundDiscovery::Change::none);
+        CHECK(!gate.launch_allowed());  // nothing handed yet
+        const auto probe = probe_bytes(5);
+        CHECK(gate.on_frame(probe.data(), probe.size(), 700000));
+        bool handed = false;
+        for (std::uint64_t u = 700000; u < 702000 && !handed; u += 10) handed = gate.next_frame(u, out.data(), size);
+        CHECK(handed && gate.launch_allowed());
+        ++phone.value.context.session_nonce;
+        CHECK(!gate.launch_allowed());
+    }
+    ++groups;
+}
+
+// Audit A-9: one accepted pairing at a time. The first accepted start moves to
+// the board's list at once; a second accept must still wait until the phone's
+// begin claims the first (or it expires).
+void a_second_accept_waits_for_the_first_start() {
+    scenario = "one accept at a time";
+    Board bob(90, "Bob"), ana(91, "Ana"), cy(92, "Cy");
+    std::uint64_t t = 800000;
+    const auto from_ana = asked(ana, bob, t);
+    t += 20000;  // Bob's first replies to different probes are 15 s apart
+    const auto from_cy = asked(cy, bob, t);
+    for (const auto* request : {&from_ana, &from_cy}) {
+        std::array<std::uint8_t, w::kMaxFrameBytes> rq{};
+        const auto rn = w::encode(*request, rq.data(), rq.size());
+        CHECK(bob.discovery.on_frame(rq.data(), rn, t));
+    }
+    const auto first = bob.simple(Op::requests, t, 0, 0).discovery.id;
+    const auto second = bob.simple(Op::requests, t, 0, 1).discovery.id;
+    CHECK(first != 0 && second != 0 && first != second);
+    CHECK(bob.simple(Op::answer, t, 1, 0, first).status == Status::ok);
+    CHECK(bob.simple(Op::answer, t, 1, 0, second).status == Status::busy);
+    CHECK(bob.simple(Op::requests, t, 0, 0).status == Status::ok);  // still waiting, not lost
+    const auto start = bob.simple(Op::start, t);
+    CHECK(start.status == Status::ok && start.discovery.role == 2);
+    CHECK(bob.discovery.claim_start(PairingRole::responder, start.discovery.code, t));
+    CHECK(bob.simple(Op::answer, t, 1, 0, second).status == Status::ok);
+    // And after a start expires unclaimed, the next accept goes too.
+    Board dee(93, "Dee"), eve(94, "Eve"), fay(95, "Fay");
+    t += 20000;
+    const auto from_eve = asked(eve, dee, t);
+    t += 20000;
+    const auto from_fay = asked(fay, dee, t);
+    for (const auto* request : {&from_eve, &from_fay}) {
+        std::array<std::uint8_t, w::kMaxFrameBytes> rq{};
+        const auto rn = w::encode(*request, rq.data(), rq.size());
+        CHECK(dee.discovery.on_frame(rq.data(), rn, t));
+    }
+    const auto a = dee.simple(Op::requests, t, 0, 0).discovery.id;
+    const auto b = dee.simple(Op::requests, t, 0, 1).discovery.id;
+    CHECK(dee.simple(Op::answer, t, 1, 0, a).status == Status::ok);
+    CHECK(dee.simple(Op::answer, t + 1000, 1, 0, b).status == Status::busy);
+    CHECK(dee.simple(Op::answer, t + 121000, 1, 0, b).status == Status::ok);  // the first start's 2 minutes ended
+    ++groups;
+}
+
 void three_people_listed() {
     scenario = "three people";
     Board ana(10, "Ana"), bob(11, "Bob"), cy(12, "Cy"), dee(13, "Dee");
@@ -661,6 +817,8 @@ int main() {
     a_full_outbox_keeps_the_newest_frames();
     the_phone_watch_forgets_on_disconnect_and_on_a_new_session();
     the_gate_checks_the_phone_on_every_use();
+    a_frame_in_the_radio_goes_only_while_wanted();
+    a_second_accept_waits_for_the_first_start();
     three_people_listed();
     std::cout << "PASS " << groups << " board discovery groups\n";
     return 0;

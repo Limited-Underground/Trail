@@ -150,6 +150,9 @@ public:
     bool start_waiting(bool initiator, std::uint32_t code, std::uint64_t now) override {
         return bound(now).start_waiting(initiator, code, now);
     }
+    // I-287: asked by the radio just before a waiting discovery frame goes.
+    // The profile is read again if it changed, then the phone is checked.
+    bool launch_allowed(std::uint64_t now) { return bound(now).launch_allowed(); }
 private:
     static void report(companion::discovery::PhoneBoundDiscovery::Change change) {
         using Change = companion::discovery::PhoneBoundDiscovery::Change;
@@ -453,6 +456,8 @@ bool direct_discovery_on_frame(const std::uint8_t* data, std::size_t size, std::
 bool direct_discovery_next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size) {
     return discovery_holder().bound(now_ms).next_frame(now_ms, out, size);
 }
+
+bool direct_discovery_launch_allowed(std::uint64_t now_ms) { return discovery_holder().launch_allowed(now_ms); }
 
 bool direct_location_audience(std::uint64_t scope_id, std::uint64_t generation) {
     return g_owner != nullptr && companion::direct_location_audience(*g_owner, scope_id, generation);
