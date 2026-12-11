@@ -659,6 +659,34 @@ bool PairingNvsStorage::packet_owner_absent(const PacketOwner& owner) {
     return true;
 }
 
+bool PairingNvsStorage::legacy_lanes_absent() {
+    for (unsigned slot = 1; slot <= kCapacity; ++slot) {
+        if (has_packet_lanes(slot, kLegacyLaneFirst)) return false;
+    }
+    return true;
+}
+
+bool PairingNvsStorage::board_pair_history_absent() {
+    Guard guard;
+    if (!good_ || g_media_uncertain) return false;
+    std::array<std::uint8_t, persistence::kPersistentSlotBytes> bytes{};
+    for (const auto store : {Store::f5_state, Store::f5_state_tail}) {
+        for (unsigned d = 0; d < persistence::kStorageDomainCount; ++d) {
+            for (unsigned slot = 0; slot < persistence::kPersistentSlotCount; ++slot) {
+                const auto r = external(store).read_slot(static_cast<Domain>(d), slot, {bytes.data(), bytes.size()});
+                if (!r.read() || r.bytes_read != bytes.size()) return false;
+                for (const auto byte : bytes) if (byte != 0xff) return false;
+            }
+        }
+    }
+    return legacy_lanes_absent();
+}
+
+bool PairingNvsStorage::board_pair_seed_allowed(const PacketOwner& owner) {
+    Guard guard;
+    return packet_owner_absent(owner) && legacy_lanes_absent();
+}
+
 PairingNvsStorage::Bytes PairingNvsStorage::encode_packet_record(unsigned slot, const PacketRecord& record) {
     Bytes bytes{};
     std::memcpy(bytes.data(), "OTP1", 4);

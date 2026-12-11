@@ -1453,6 +1453,59 @@ void reject_direct_media_and_mutation_growth() {
     }
 }
 
+// I-321 (bench 2026-12-11): the board pair's own questions. Chats (F9) claim
+// packet lanes in the same inventory under their own owners; those claims,
+// live or retired, are not board-pair history and never refuse another
+// owner's first seed. The board pair's F5 state, a legacy lane or a record of
+// its own owner do. The global question still counts every record.
+void board_pair_questions_ignore_chat_claims() {
+ fake::reset();
+ const auto pair=owner(0x7a);
+ {
+  Storage s; CHECK(s.ready());
+  CHECK(s.board_pair_history_absent() && s.board_pair_seed_allowed(pair));
+  const auto chat=s.claim_packets(owner(1),1); CHECK(chat);
+  PacketView lane(s,Store::packet_data_tx,*chat); fake::put_packet(lane,0x21);
+  const auto other=s.claim_packets(owner(2),3); CHECK(other);
+  CHECK(s.retire_packets(*other));
+  CHECK(!s.f5_packet_footprint_absent());
+  CHECK(s.board_pair_history_absent());
+  CHECK(s.board_pair_seed_allowed(pair));
+  CHECK(!s.board_pair_seed_allowed(owner(1)) && !s.board_pair_seed_allowed(owner(2)));
+  CHECK(!s.board_pair_seed_allowed(PacketOwner{}));
+ }
+ {
+  // After a restart the inventory is read back: the same answers.
+  Storage s; CHECK(s.ready());
+  CHECK(!s.f5_packet_footprint_absent() && s.board_pair_history_absent() && s.board_pair_seed_allowed(pair));
+  // The board pair's own record refuses its seed (no rewind of its allocation).
+  const auto own=s.claim_packets(pair,2); CHECK(own);
+  CHECK(!s.board_pair_seed_allowed(pair) && s.board_pair_history_absent());
+  CHECK(s.retire_packets(*own) && !s.board_pair_seed_allowed(pair));
+ }
+ {
+  // Board-pair F5 state (or its tail) is history.
+  fake::reset();
+  Storage s; CHECK(s.ready());
+  fake::put(s.external(Store::f5_state),0x3f);
+  CHECK(!s.board_pair_history_absent() && s.board_pair_seed_allowed(pair));
+ }
+ {
+  fake::reset();
+  Storage s; CHECK(s.ready());
+  fake::put(s.external(Store::f5_state_tail),0x1f);
+  CHECK(!s.board_pair_history_absent());
+ }
+ {
+  // A legacy lane (written before packet claims) is board-pair history and
+  // refuses every first seed.
+  fake::reset();
+  fill_legacy_slot(1);
+  Storage s; CHECK(s.ready());
+  CHECK(!s.board_pair_history_absent() && !s.board_pair_seed_allowed(pair));
+ }
+}
+
 #if defined(OPENTRAIL_HOST_F5_NVS_FIXTURE)
 #define main opentrail_host_f5_nvs_fixture_main
 #endif
@@ -1633,6 +1686,7 @@ int main(int argc,char** argv) {
  interrupted_reclaim(false); ++groups;
  interrupted_reclaim(true); ++groups;
  stepped_claim_one_write_per_call(); ++groups;
+ board_pair_questions_ignore_chat_claims(); ++groups;
  // Corrupt inventories may contain records from different versions with the
  // same physical coordinate, but must never hand out a lane or erase one.
  {

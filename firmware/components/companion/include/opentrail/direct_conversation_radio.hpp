@@ -110,6 +110,8 @@ public:
     static constexpr std::uint64_t kRemovePinMs = 240000;
     // I-213: collected receipts waiting for the other board (all conversations).
     static constexpr std::size_t kReceipts = 8;
+    // I-323: an unfinished End or Block is tried again at most this often.
+    static constexpr std::uint64_t kRetireRetryMs = 5000;
     // Sends of one receipt (each a full ACKed delivery) before it is dropped;
     // the other phone resends the text and this phone says collected again.
     static constexpr std::uint8_t kReceiptAttempts = 4;
@@ -290,7 +292,7 @@ private:
     std::uint64_t text_generation_{0};
     Rekey::Frame pending_{}, queued_copy_{};
     Queued queued_{Queued::none};
-    std::uint64_t queued_latest_ms_{0}, next_offer_ms_{0}, next_start_ms_{0}, next_switch_ms_{0};
+    std::uint64_t queued_latest_ms_{0}, next_offer_ms_{0}, next_start_ms_{0}, next_switch_ms_{0}, next_retire_ms_{0};
     unsigned accepted_offers_{0}, attempts_{0};
     std::uint32_t activation_steps_{0}, activations_completed_{0};
     std::array<std::uint64_t, DirectConversationOwner::kConversations> rest_until_{};

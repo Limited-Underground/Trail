@@ -489,6 +489,12 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         return;
     }
     if (!owner_->load()) return;
+    // I-323: an End or Block that could not finish (its lanes or scope were
+    // not available then) finishes here without the phone asking again.
+    if (owner_->retirement_pending() && now >= next_retire_ms_) {
+        next_retire_ms_ = now + kRetireRetryMs;
+        (void)owner_->finish_pending_retirements();
+    }
     if (live_) {
         const auto entry = owner_->entry(live_->slot);
         if (entry.state != DirectEntryState::accepted || !(entry.binding == live_->binding)) close_live();

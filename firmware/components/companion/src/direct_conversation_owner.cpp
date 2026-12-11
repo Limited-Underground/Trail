@@ -144,15 +144,32 @@ bool DirectConversationOwner::load() {
         !decode(bytes, records_, sequence_, legacy)) return false;
     healthy_ = true;
     if (legacy && !save()) return false;
+    // I-323: an End or Block that cannot finish yet (its packet lanes or scope
+    // not available on this boot) stays ending and is finished later; only a
+    // failed catalog save makes the catalog unhealthy.
+    (void)finish_pending_retirements();
+    return healthy_;
+}
+
+bool DirectConversationOwner::retirement_pending() const {
+    if (!healthy()) return false;
     for (std::size_t slot = 0; slot < kConversations; ++slot) {
         const auto state = records_[slot].state;
-        if ((state == State::retiring_end || state == State::retiring_block) &&
-            !finish_retirement(slot)) {
-            healthy_ = false;
-            return false;
-        }
+        if (state == State::retiring_end || state == State::retiring_block) return true;
     }
-    return true;
+    return false;
+}
+
+bool DirectConversationOwner::finish_pending_retirements() {
+    if (!healthy()) return false;
+    bool finished = true;
+    for (std::size_t slot = 0; slot < kConversations; ++slot) {
+        const auto state = records_[slot].state;
+        if ((state == State::retiring_end || state == State::retiring_block) && !finish_retirement(slot))
+            finished = false;
+        if (!healthy_) return false;
+    }
+    return finished;
 }
 
 bool DirectConversationOwner::save() {

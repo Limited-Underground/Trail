@@ -516,6 +516,12 @@ main-loop pass (retire, catalog save, each step of the packet claim) instead of 
 and erases in one call, and the board logs each pass's time. Host-tested and built in a topic, bench
 pending ([progress entry](PROGRESS_LOG.md#ot-0422-chat-renewal-takes-one-flash-step-per-main-loop-pass-portfolio-i-288)).
 
+Restart with a chat open (I-321, I-323): a board that ever had a chat refused, at boot, to let chats
+use the radio, because the board pair's boot check counted the chats' packet records as its own
+history; End then could not finish. The board pair now asks only about its own history, and an
+unfinished End stays ending and is finished by the board. Host-tested in a topic, bench pending
+([progress entry](PROGRESS_LOG.md#ot-0424-a-restarted-board-opens-its-chats-again-end-always-finishes-portfolio-i-321-i-323-i-322)).
+
 ## F12 host validation
 
 The counter store now checks consistency across committed slots before

@@ -64,6 +64,7 @@ new one.
 | L-38 | - | After every USB swap, check each board's log is growing before going on | 2026-12-11 D-271 bench rerun |
 | L-39 | - | When driving a phone over adb, hide the keyboard before tapping | 2026-12-11 D-271 bench rerun |
 | L-40 | - | Put a board-restart step last in a sitting, or plan an erase after it | 2026-12-11 D-271 bench rerun, I-321 to I-323 |
+| L-41 | - | After a board restart, read its first boot warnings and check it transmits before going on | 2026-12-11 D-271 bench rerun, I-321 (desk trace) |
 
 ## L-01: Freeze the board identity first
 
@@ -386,3 +387,11 @@ The operator drove both phones over adb (`uiautomator dump`, `input tap`, `input
 - source: 2026-12-11 D-271 checkpoint 1 rerun bench; I-321, I-322, I-323
 
 Switching board B off and on mid-chat (step A2) left the chat stuck on both boards: the restarted board never reopened it, the other board kept retrying, sends and End chat stopped working, and RST did not help. Only erasing `ot_state` on both boards cleared it, which cost a USB swap per board. Until restarts are known to be safe, put the restart step last in the sitting, or put an erase right after it in the step table, so the later steps start from clean boards.
+
+## L-41: After a board restart, read its first boot warnings and check it transmits before going on (Heltec V4, I-321)
+
+- device: Heltec V4
+- date: 2026-12-11
+- source: desk trace of the 2026-12-11 D-271 checkpoint 1 rerun bench; I-321, I-323; Trail PR #429
+
+Every boot of a board with a chat saved printed `W (1284) f5_msg: exchange unavailable phase=2` about one second after start, and from then on that board sent nothing (`lora_link counters tx=0/0`) and never opened its chat: the board pair's owner had failed and kept the radio. The line was in the log at the bench but was only read at the desk afterwards. A failed owner can hold the radio without any other sign. After any restart at the bench, read the board's first `W (` lines and check its `tx=` counter grows (or a beacon goes out) before the next step.

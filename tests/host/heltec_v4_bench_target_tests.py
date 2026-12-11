@@ -3825,6 +3825,14 @@ def test_f5_messaging_runtime_surface() -> None:
             "each queued class needs phase/deadline authority after CAD and actual phase quiet spacing")
     require("self.trust_view_->read(scope)" in owner and "Rekey::Trust{&read_trust,this,&seed_allowed,&trust_guard}" in owner,
             "raw local R2 commit cannot bypass D-112 peer-confirmed trust")
+    # I-321: at boot and for its first seed the board pair counts only its own
+    # F5 history; chats' packet records (F9) share the inventory under their
+    # own owners. The global footprint counted them and muted every board
+    # that ever had a chat.
+    require("storage_->board_pair_history_absent()" in owner and
+            "board_pair_seed_allowed(self.rekey_->packet_owner())" in owner and
+            "f5_packet_footprint_absent" not in owner,
+            "the board pair's boot and seed checks must be owner-scoped (I-321)")
     require("const PacketClaim claim_" in storage and "claim_packets(" in storage,
             "successor packet borrowers require immutable allocation views")
     start_packets = owner[owner.index("bool BoardMessagingRuntime::start_packets("):

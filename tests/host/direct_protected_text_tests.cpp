@@ -895,6 +895,9 @@ public:
     }
     bool retire_lanes(const DirectIdentity& scope, std::uint64_t generation) override {
         ++retires;
+        // I-323: the lanes cannot be retired now (on the bench the packet
+        // inventory was held by the board pair's failed boot probe, I-321).
+        if (retire_fails) return false;
         if (generation_ && scope == scope_ && generation == generation_) {
             for (auto& lane : views_) lane.reset();
             generation_ = 0;
@@ -911,7 +914,7 @@ public:
     }
     void discard_queued() override { radio_.queued.reset(); }
 
-    bool held{false};
+    bool held{false}, retire_fails{false};
     unsigned claims{0}, retires{0};
 private:
     Side& side_;
@@ -1631,11 +1634,234 @@ void radio_renewal_cut_at_each_pass(bool restart) {
     CHECK(renewals >= 10 && step_max <= 1);
 }
 
+
+// Bench 2026-12-11 (D-271 checkpoint 1 rerun), over board A's real packet
+// inventory and chat scopes:
+// - I-321: board B was switched off and on during a chat and never opened it
+//   again. At boot the board pair's owner (BoardMessagingRuntime::begin) asks
+//   whether a board pair's F5 history is left; it counted the chat's packet
+//   records as that history, failed, and kept the radio for a pair the board
+//   does not have. Its question is board_pair_history_absent.
+// - I-322: board A gives up a text to an unreachable peer within seconds and
+//   never answers busy for longer; once the peer is back, Need assistance goes.
+// - I-323: End works whatever the radio is doing, and an End that could not
+//   finish is finished by the board after a restart, by itself.
+void radio_restart_unreachable_and_end() {
+    f5_test::active_case = "I-321: before any chat, no board-pair history";
+    fake::reset();
+    std::optional<Native> native_packets;
+    std::optional<target::DirectNvsStorage> native;
+    native_packets.emplace();
+    native.emplace();
+    CHECK(native_packets->ready() && native->ready());
+    CHECK(native_packets->board_pair_history_absent());
+    auto& scope = *native->scope(0);
+    const pairing_adapter_test::SessionStores stores{&scope.external(Store::journal),
+        &scope.external(Store::binding), &scope.external(Store::boot), &scope.external(Store::completion),
+        &scope, &scope, scope.archive_capacity()};
+    MemoryCatalog catalog_b;
+    Board board_a(InvitationRole::initiator, 1, 100, true, &stores);
+    Board board_b(InvitationRole::responder, 81, 50100, true);
+    Side a(board_a, 31), b(board_b, 131);
+    QueuedRadio queue_a, queue_b;
+    EndlessRandom random_a(5), random_b(6);
+    BoardRadioPort port_a(a, queue_a, &*native, &*native_packets), port_b(b, queue_b, nullptr, nullptr);
+    auto radio_a = std::make_unique<DirectConversationRadio>(port_a, queue_a, random_a);
+    DirectConversationRadio radio_b(port_b, queue_b, random_b);
+    AuthenticatedPairing fixture_a(a, &*native), fixture_b(b, nullptr);
+    RadioPairing pairing_a(fixture_a, &*native), pairing_b(fixture_b, nullptr);
+    auto owner_a = std::make_unique<Owner>(*native, pairing_a, *radio_a);
+    Owner owner_b(catalog_b, pairing_b, radio_b);
+    radio_a->bind(*owner_a);
+    owner_a->set_paced(true);
+    radio_b.bind(owner_b);
+    pairing_a.bind(*radio_a);
+    pairing_b.bind(radio_b);
+    begin(*owner_a, board_a);
+    begin(owner_b, board_b);
+    const auto ticket_a = owner_a->request(), ticket_b = owner_b.request();
+    std::optional<DirectBinding> binding_a, binding_b;
+    Limits limits{};
+    limits.direct_completion = true;
+    const auto result = pairing_adapter_test::drive(board_a, board_b, -1, -1, f5_test::pairing_code,
+        pairing_adapter_test::TailFault::none, limits, false, [&](std::uint64_t) {
+            if (binding_a) return;
+            const auto review_a = pairing_a.reviewed(ticket_a), review_b = pairing_b.reviewed(ticket_b);
+            if (!review_a || !review_b) return;
+            CHECK(owner_a->accept(board_a.authority.value, ticket_a) == DirectResult::ok);
+            CHECK(owner_b.accept(board_b.authority.value, ticket_b) == DirectResult::ok);
+            binding_a = review_a;
+            binding_b = review_b;
+        });
+    CHECK(result.a == Outcome::paired && result.b == Outcome::paired && binding_a && binding_b);
+    CHECK(owner_a->finish(board_a.authority.value, ticket_a) == DirectResult::ok);
+    CHECK(owner_b.finish(board_b.authority.value, ticket_b) == DirectResult::ok);
+    board_a.adapter.reset();
+    (void)board_a.session->close();
+    board_a.session.reset();
+    board_b.adapter.reset();
+    (void)board_b.session->close();
+    board_b.session.reset();
+    const auto slot_a = *owner_a->scope_slot(*binding_a), slot_b = *owner_b.scope_slot(*binding_b);
+    a.now = 200000;
+    b.now = 200000;
+    auto air = std::make_unique<Air>(Air{*radio_a, radio_b, queue_a, queue_b, a, b});
+    CHECK(air->until_ready(*owner_a, *binding_a, owner_b, *binding_b, 30000));
+
+    // Board A restarts as the board does: radio, consent owner and both
+    // storages go and come back from the same flash.
+    const auto restart_a = [&] {
+        air.reset();
+        radio_a->close();
+        queue_a.queued.reset();
+        owner_a.reset();
+        radio_a.reset();
+        native.reset();
+        native_packets.reset();
+        native_packets.emplace();
+        native.emplace();
+        CHECK(native_packets->ready() && native->ready());
+        radio_a = std::make_unique<DirectConversationRadio>(port_a, queue_a, random_a);
+        owner_a = std::make_unique<Owner>(*native, pairing_a, *radio_a);
+        radio_a->bind(*owner_a);
+        owner_a->set_paced(true);
+        pairing_a.bind(*radio_a);
+        CHECK(owner_a->load());
+        air = std::make_unique<Air>(Air{*radio_a, radio_b, queue_a, queue_b, a, b});
+    };
+    std::uint32_t next_id = 300;
+    const Packet note{'h', 'i'};
+    const Packet assistance{'N', 'e', 'e', 'd', ' ', 'a', 's', 's', 'i', 's', 't', 'a', 'n', 'c', 'e'};
+    const auto got = [](DirectConversationRadio& radio, std::size_t slot, std::uint64_t gen, std::uint32_t sender) {
+        DirectReceivedText in{};
+        std::uint32_t cursor = 0;
+        for (int i = 0; i < 64 && radio.received(slot, gen, cursor, in) == DirectResult::ok; ++i) {
+            if (in.sender_id == sender) return true;
+            cursor = in.message_id;
+        }
+        return false;
+    };
+    const auto delivered = [&](DirectConversationRadio& from, Owner& owner, const DirectBinding& binding,
+                               std::size_t slot, std::uint32_t id) {
+        DirectConfigurationDelivery phase{};
+        return from.delivery(slot, generation(owner, binding), id, phase) == DirectResult::ok &&
+               phase == DirectConfigurationDelivery::delivered;
+    };
+    const auto texts_both_ways = [&] {
+        const auto gen_a = generation(*owner_a, *binding_a), gen_b = generation(owner_b, *binding_b);
+        CHECK(gen_a && gen_b);
+        const auto id_a = next_id++, id_b = next_id++;
+        CHECK(radio_a->send(slot_a, gen_a, id_a, note.data(), note.size()) == DirectResult::ok);
+        air->run(3000);
+        CHECK(delivered(*radio_a, *owner_a, *binding_a, slot_a, id_a) && got(radio_b, slot_b, gen_b, id_a));
+        CHECK(radio_b.send(slot_b, gen_b, id_b, note.data(), note.size()) == DirectResult::ok);
+        air->run(3000);
+        CHECK(delivered(radio_b, owner_b, *binding_b, slot_b, id_b) && got(*radio_a, slot_a, gen_a, id_b));
+    };
+    texts_both_ways();
+
+    f5_test::active_case = "I-321: board A restarts with its chat open; the board pair leaves it the radio";
+    const auto gen_before = generation(*owner_a, *binding_a);
+    restart_a();
+    // The chat's live claim is in the shared packet inventory. The old global
+    // question counts it (the bench board refused to start); the board pair's
+    // own question does not.
+    CHECK(!native_packets->f5_packet_footprint_absent());
+    CHECK(native_packets->board_pair_history_absent());
+    // A board pair's first seed checks only its own packet owner.
+    Native::PacketOwner pair_owner{};
+    pair_owner.fill(0x5a);
+    CHECK(native_packets->board_pair_seed_allowed(pair_owner));
+    CHECK(!native_packets->board_pair_seed_allowed(binding_a->scope));
+    for (std::uint64_t spent = 0; spent < 150000 && !(generation(*owner_a, *binding_a) > gen_before &&
+                                                      generation(owner_b, *binding_b)); spent += 100)
+        air->tick(100);
+    CHECK(air->until_ready(*owner_a, *binding_a, owner_b, *binding_b, 30000));
+    CHECK(radio_a->live_slot() == std::optional<std::size_t>{slot_a} && port_a.held);
+    texts_both_ways();
+
+    f5_test::active_case = "I-322: B goes away; A gives up its text within 10 s and never holds the lane";
+    const auto gen_away = generation(*owner_a, *binding_a), gen_b_away = generation(owner_b, *binding_b);
+    air->b_on = false;
+    const auto first = next_id++, second = next_id++, help = next_id++;
+    CHECK(radio_a->send(slot_a, gen_away, first, note.data(), note.size()) == DirectResult::ok);
+    // Three minutes away. Whatever A answers, a busy never lasts longer than
+    // the text's own attempts (two, 4 s apart).
+    std::uint64_t busy_run = 0, longest_busy = 0;
+    bool second_taken = false;
+    for (std::uint64_t spent = 0; spent < 180000; spent += 100) {
+        const auto gen_now = generation(*owner_a, *binding_a);
+        const auto answer = second_taken ? DirectResult::stale
+                                         : radio_a->send(slot_a, gen_now ? gen_now : gen_away, second,
+                                                         note.data(), note.size());
+        if (answer == DirectResult::ok) second_taken = true;
+        busy_run = answer == DirectResult::busy ? busy_run + 100 : 0;
+        longest_busy = std::max(longest_busy, busy_run);
+        air->tick(100);
+    }
+    std::fprintf(stderr, "I-322 peer away 180 s: longest busy run=%llu ms\n",
+                 static_cast<unsigned long long>(longest_busy));
+    CHECK(longest_busy > 0 && longest_busy <= 10000);
+    CHECK(!owner_a->traffic_grant(*binding_a));  // the lease ended: A renews the keys when B answers
+    air->b_on = true;
+    for (std::uint64_t spent = 0; spent < 200000 && !(generation(*owner_a, *binding_a) > gen_away &&
+                                                      generation(owner_b, *binding_b) > gen_b_away); spent += 100)
+        air->tick(100);
+    CHECK(air->until_ready(*owner_a, *binding_a, owner_b, *binding_b, 30000));
+    const auto gen_back = generation(*owner_a, *binding_a);
+    CHECK(gen_back > gen_away);
+    DirectConfigurationDelivery phase{};
+    CHECK(radio_a->delivery(slot_a, gen_back, first, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::failed);  // the phone resends it (D-264)
+    CHECK(radio_a->send(slot_a, gen_back, help, assistance.data(), assistance.size()) == DirectResult::ok);
+    air->run(3000);
+    CHECK(delivered(*radio_a, *owner_a, *binding_a, slot_a, help));
+    CHECK(got(radio_b, slot_b, generation(owner_b, *binding_b), help));
+
+    f5_test::active_case = "I-323: an End that cannot finish stays ending; after a restart the board finishes it";
+    port_a.retire_fails = true;
+    restart_a();
+    CHECK(owner_a->end(*binding_a) == DirectResult::unavailable);
+    CHECK(owner_a->entry(slot_a).state == DirectEntryState::ending && owner_a->retirement_pending());
+    // Restarted while the End is unfinished and the lanes still cannot be
+    // retired: the catalog stays usable (it used to refuse everything).
+    restart_a();
+    CHECK(owner_a->healthy() && owner_a->entry(slot_a).state == DirectEntryState::ending);
+    air->run(6000);
+    CHECK(owner_a->entry(slot_a).state == DirectEntryState::ending && !radio_a->live_slot());
+    // The lanes can be retired again: the board finishes the End by itself.
+    port_a.retire_fails = false;
+    air->run(6000);
+    CHECK(owner_a->entry(slot_a).state == DirectEntryState::empty && !owner_a->retirement_pending());
+    CHECK(!radio_a->live_slot() && !port_a.held && !queue_a.queued);
+    CHECK(port_a.lanes(binding_a->scope, gen_back)[0] == nullptr);
+    // A retired chat claim is not board-pair history either.
+    CHECK(native_packets->board_pair_history_absent());
+
+    f5_test::active_case = "I-323: End while B's radio is busy with a text A no longer answers";
+    const auto gen_b = generation(owner_b, *binding_b);
+    CHECK(gen_b && radio_b.send(slot_b, gen_b, next_id++, note.data(), note.size()) == DirectResult::ok);
+    air->tick(100);
+    CHECK(radio_b.has_work());
+    CHECK(owner_b.end(*binding_b) == DirectResult::ok);
+    CHECK(owner_b.entry(slot_b).state == DirectEntryState::empty);
+    CHECK(!radio_b.live_slot() && !port_b.held && !queue_b.queued && !radio_b.has_work());
+    air->run(3000);
+    CHECK(!queue_a.queued && !queue_b.queued);
+}
+
 }  // namespace direct_text_test
 
 int main(int argc, char** argv) {
     // I-288: the stop-after-each-pass runs are separate cases (each takes
     // about 40 s on the host): `cut-restart` and `cut-leave`.
+    // I-321, I-322, I-323 (bench 2026-12-11): restart with a chat open, the
+    // peer away, End. A case of its own (about 20 s on the host).
+    if (argc == 2 && std::strcmp(argv[1], "restart-end") == 0) {
+        direct_text_test::radio_restart_unreachable_and_end();
+        std::cout << "PASS 1 direct protected text groups (restart-end)\n";
+        return 0;
+    }
     if (argc == 2 && (std::strcmp(argv[1], "cut-restart") == 0 || std::strcmp(argv[1], "cut-leave") == 0)) {
         direct_text_test::radio_renewal_cut_at_each_pass(std::strcmp(argv[1], "cut-restart") == 0);
         std::cout << "PASS 1 direct protected text groups (" << argv[1] << ")\n";
