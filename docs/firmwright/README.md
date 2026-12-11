@@ -18,7 +18,7 @@ Wio Tracker L1 Pro port (#344).
 | [README.md](README.md) | This page: the record set, the ID scheme, the reference format and where each record lives. |
 | [LESSONS.md](LESSONS.md) | Every lesson, L-01 onward: the lessons' only home (D-253). |
 | [templates/](templates/) | One template per record type. Copy, never edit in place. |
-| [devices/wio-tracker-l1-pro/](devices/wio-tracker-l1-pro/) | The Wio Tracker L1 Pro records: [journal](devices/wio-tracker-l1-pro/JOURNAL.md), [pre-mortem](devices/wio-tracker-l1-pro/PREMORTEM.md), [pin map](devices/wio-tracker-l1-pro/PINMAP.md). |
+| [devices/wio-tracker-l1-pro/](devices/wio-tracker-l1-pro/) | The Wio Tracker L1 Pro records: [journal](devices/wio-tracker-l1-pro/JOURNAL.md), [pre-mortem](devices/wio-tracker-l1-pro/PREMORTEM.md), [pin map](devices/wio-tracker-l1-pro/PINMAP.md), [problems](devices/wio-tracker-l1-pro/PROBLEMS.md). |
 | [devices/heltec-v4.3/](devices/heltec-v4.3/) | The Heltec WiFi LoRa 32 V4.3 records (board C, #385): [journal](devices/heltec-v4.3/JOURNAL.md), [pre-mortem](devices/heltec-v4.3/PREMORTEM.md), [pin map](devices/heltec-v4.3/PINMAP.md). |
 
 ## The record set
