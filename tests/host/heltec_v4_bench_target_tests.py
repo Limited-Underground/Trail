@@ -3761,6 +3761,18 @@ def test_pairing_result_protected_route():
 
 
 
+def test_board_pair_phone_wait_logged():
+    """I-324: a board pair logs when it starts and stops waiting for its phone's approval."""
+    pairing = (TARGET / "main/board_pairing_runtime.cpp").read_text(encoding="utf-8")
+    service = pairing[pairing.index("void BoardPairingRuntime::service("):]
+    require("phone_approver_.waiting_for_phone() != phone_wait_logged_" in service and
+            "\"waiting for the phone's approval\"" in service and "!direct_" in service,
+            "the board pair must log when its review waits for the phone (I-324)")
+    end = pairing[pairing.index("void BoardPairingRuntime::end("):pairing.index("void BoardPairingRuntime::service(")]
+    require("phone approval wait over: attempt ended" in end and "phone_wait_logged_ = false;" in end,
+            "an attempt that ends while waiting must close the logged wait (I-324)")
+
+
 def test_pairing_queued_launch_behavior():
     app = SOURCE.read_text(encoding="utf-8")
     grant = app[app.index("bool lora_transmit_permitted("):app.index("\n}\n", app.index("bool lora_transmit_permitted(")) + 2]
@@ -4039,7 +4051,7 @@ def main() -> int:
              test_factory_reset_surfaces, test_secure_random_surface,
              test_configuration_transport_and_storage_surface, test_retained_identity_runtime_surface,
              test_selected_enrollment_request_route, test_pairing_result_protected_route,
-             test_pairing_queued_launch_behavior)
+             test_pairing_queued_launch_behavior, test_board_pair_phone_wait_logged)
     tests = (*tests, test_f5_messaging_runtime_surface, test_companion_gatt_layout_migration,
              test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface,
              test_f5_exchange_fits_status_session_cap,

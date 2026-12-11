@@ -2,6 +2,32 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-11
+
+### OT-0425 Pair two boards: approvals apart, and the board logs its wait for the phone (Portfolio I-324)
+
+Part of #100. From the 2026-12-11 D-271 checkpoint 1 rerun bench (pack `4d057c77`, Part C step 24).
+No board or phone was touched.
+
+- Trace: the board path works; the phones' approvals never reached the board. Board commands per
+  attempt (`companion_gatt: command kind=`, kind 12 carries the approval commands): in the attempt the
+  S24 approved, board B got 150 kind-12 commands and sent its offer (type 2) right after the approval,
+  while board A got none until the two of its phone's Cancel (read the slot, Reject); in the last
+  attempt neither board got any until Cancel. Each `failed reason=2 step=2` follows that Reject,
+  which ends the review at once. The offer board A heard is kept in the coordinator's inbox for
+  step 4; it never affects the review. Why the app did not read the slot is the Portfolio issue's next
+  step (app).
+- Test: `pairing_session_adapter_tests approvals-apart` (also in the plain run), both boards on the real
+  coordinator scripts with the board's `PhoneReviewApprover`, one step per call as on the board, each
+  phone reading and answering its slot as the app does: approvals 3 s and 35 s apart with either board
+  first (the board that approved first has its offer waiting at the other) pair both boards with one
+  approval each; a phone that never reads its slot leaves its board at the review with the slot open
+  for 2 minutes, then its Reject ends the attempt with local_failed at step 2, as on the bench. The
+  earlier real-approver test approved on the next tick only.
+- Board log: `pairing: waiting for the phone's approval at step=N` when the PEER ID slot opens and
+  `phone approval wait over at step=N` (or `phone approval wait over: attempt ended`) when it closes,
+  board pair only. Target source check added.
+
 ## 2026-12-10
 
 ### OT-0422 Chat renewal takes one flash step per main-loop pass (Portfolio I-288)
