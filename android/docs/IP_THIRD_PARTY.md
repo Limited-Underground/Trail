@@ -24,6 +24,7 @@ no registered-mark or new product-name claim is introduced.
 | JDK | JVM 17; qualified Microsoft 17.0.20.101 | Selected distribution's license/notice files and [OpenJDK license](https://openjdk.org/legal/gplv2+ce.html) |
 | Qualified test tooling | Robolectric 4.16 and preserved instrumented Android JARs | Private qualified dependency manifest; [Robolectric source/license](https://github.com/robolectric/robolectric) |
 | Bundled fonts (D-274 Light look) | Atkinson Hyperlegible Regular and Bold (Braille Institute) and Atkinson Hyperlegible Mono (variable weight), from the official `google/fonts` repository at commits `5e5a3e04` and `3a0be2fd`; Git blob IDs checked against the repository listing | SIL Open Font License 1.1, shipped with the app in `app/src/main/assets/licenses/` |
+| Unicode confusables data (D-271 name comparison) | `confusables.txt` of Unicode 18.0.0 (file date 2026-08-06, SHA-256 `6ed3ee96…5b92`) from the official `https://www.unicode.org/Public/security/latest/`, reduced to `protocol/src/main/resources/.../meshtrail_confusables.txt` by `tools/generate_meshtrail_confusables.py` (version, date and hash kept in its header) | Unicode License v3, shipped with the app in `app/src/main/assets/licenses/Unicode-License-v3.txt` |
 
 These are declared direct families, not a complete bundled/transitive inventory.
 The source packaging exclusion for `META-INF/AL2.0`/`LGPL2.1` is a build setting,
