@@ -368,6 +368,117 @@ class V1SendPauseTest {
         assertFalse(d.model.pause(alice).paused)
     }
 
+    @Test
+    fun directChatBenchSequenceWithTheOtherDeviceOffPausesAfterAMinute() {
+        // I-320, 2026-12-11 bench: the other device was off. The first text ended "Not confirmed yet" (the device could
+        // no longer answer for it); the second, and every copy after it, was refused as busy because the device was
+        // still sending ("Your device is still sending"). Only the first counted, so the pause never came.
+        val d = DirectHarness()
+        val one = d.send("One")
+        d.model.deliveryUnknown(alice, one)
+        val two = assertNotNull(d.model.send(alice, "Two") as? CompanionDirectCommand.Send).text.messageId
+        d.busy()
+        assertEquals(listOf("Not confirmed yet. Trying again.", "Not delivered yet. Trying again."),
+            d.model.messages(alice).map(V1DirectChatRules::deliveryText), "what the Note20 showed")
+        var seconds = 0
+        while (seconds < 55) {
+            d.now += DIRECT_BUSY_RETRY_MILLIS; seconds += 5
+            val copy = assertNotNull(d.model.resendDue(alice) as? CompanionDirectCommand.Send)
+            assertEquals(two, copy.text.messageId, "the busy one is asked again every few seconds")
+            d.busy()
+            d.model.noteUnanswered(alice)
+            assertFalse(d.model.pause(alice).paused, "after $seconds s: a short busy spell says nothing yet")
+        }
+        d.now += DIRECT_BUSY_RETRY_MILLIS
+        // The first one's D-264 copy is due too; the device refuses it as busy as well.
+        assertEquals(one, (d.model.resendDue(alice) as CompanionDirectCommand.Send).text.messageId)
+        d.busy()
+        d.model.noteUnanswered(alice)
+        assertEquals(V1SendPauseState(paused = true, trying = false, retryText = "Two"), d.model.pause(alice))
+        assertNull(d.model.send(alice, "On my way"))
+        assertNotNull(d.model.send(alice, help), "Need assistance still goes")
+    }
+
+    @Test
+    fun directChatPausesWhenTheDeviceKeepsTheFirstQueuedAndRefusesTheRest() {
+        // I-320/I-322: a device that never ends an unanswered text (fixed in firmware separately) keeps reporting it
+        // queued and refuses everything after it as busy.
+        val d = DirectHarness()
+        val one = d.send("One")
+        d.model.send(alice, "Two")
+        d.busy()
+        repeat(12) { tick ->
+            d.now += DIRECT_BUSY_RETRY_MILLIS
+            d.delivery(one, CompanionDirectDelivery.QUEUED)
+            assertNotNull(d.model.resendDue(alice)); d.busy()
+            d.model.noteUnanswered(alice)
+            assertEquals(tick == 11, d.model.pause(alice).paused, "paused once both waited a minute")
+        }
+        // The device still calls the first one queued: it is still trying, so Try again has nothing to add.
+        assertEquals(V1SendPauseState(paused = true, trying = true, retryText = "Two"), d.model.pause(alice))
+        assertEquals(CompanionDirectDelivery.QUEUED, d.model.messages(alice).first().delivery, "shown as the device says")
+        // A late acknowledgement still lifts it, and the minute of the one still held back starts again.
+        d.delivery(one, CompanionDirectDelivery.DELIVERED)
+        assertFalse(d.model.pause(alice).paused)
+        d.model.noteUnanswered(alice)
+        assertFalse(d.model.messages(alice).last().missedAck)
+    }
+
+    @Test
+    fun directChatShortBusySpellsAndPromptAnswersNeverCount() {
+        val d = DirectHarness()
+        // Busy for a few seconds (a receipt on its way), then taken and acknowledged.
+        val one = assertNotNull(d.model.send(alice, "One") as? CompanionDirectCommand.Send).text.messageId
+        d.busy()
+        d.now += DIRECT_BUSY_RETRY_MILLIS
+        assertNotNull(d.model.resendDue(alice))
+        d.model.onResult(CompanionDirectResult.Plain(CompanionDirectOperation.SEND, CompanionDirectStatus.OK))
+        d.now += 50_000L
+        d.model.noteUnanswered(alice)
+        assertFalse(d.model.messages(alice).single().missedAck, "taken 50 s ago: still within its minute")
+        d.delivery(one, CompanionDirectDelivery.COLLECTED)
+        d.now += DIRECT_NO_ANSWER_MILLIS
+        d.model.noteUnanswered(alice)
+        assertFalse(d.model.messages(alice).single().missedAck, "acknowledged texts never count")
+
+        // Held back 55 s, then taken: the held time ends when the device takes it.
+        val two = assertNotNull(d.model.send(alice, "Two") as? CompanionDirectCommand.Send).text.messageId
+        d.busy()
+        repeat(10) {
+            d.now += DIRECT_BUSY_RETRY_MILLIS
+            assertEquals(two, (d.model.resendDue(alice) as CompanionDirectCommand.Send).text.messageId)
+            d.busy()
+        }
+        d.now += DIRECT_BUSY_RETRY_MILLIS
+        assertNotNull(d.model.resendDue(alice))
+        d.model.onResult(CompanionDirectResult.Plain(CompanionDirectOperation.SEND, CompanionDirectStatus.OK))
+        d.now += 30_000L
+        d.model.noteUnanswered(alice)
+        val held = d.model.messages(alice).single { it.messageId == two }
+        assertFalse(held.missedAck)
+        assertEquals(1, held.attempts, "busy refusals are not copies: its D-264 wait starts at one minute")
+        assertEquals(d.now - 30_000L + DIRECT_RESEND_FIRST_MILLIS, held.nextAttemptMillis)
+    }
+
+    @Test
+    fun directChatHeldQuickStatusGoesBeforeOtherTexts() {
+        // I-322: when the device frees up, Need assistance is the first thing it takes.
+        val d = DirectHarness()
+        d.model.send(alice, "One"); d.busy()
+        d.model.send(alice, "Two"); d.busy()
+        val urgent = assertNotNull(d.model.send(alice, help) as? CompanionDirectCommand.Send).text.messageId
+        d.busy()
+        repeat(4) {
+            d.now += DIRECT_BUSY_RETRY_MILLIS
+            assertEquals(urgent, (d.model.resendDue(alice) as CompanionDirectCommand.Send).text.messageId)
+            d.busy()
+        }
+        d.now += DIRECT_BUSY_RETRY_MILLIS
+        assertEquals(urgent, (d.model.resendDue(alice) as CompanionDirectCommand.Send).text.messageId)
+        d.model.onResult(CompanionDirectResult.Plain(CompanionDirectOperation.SEND, CompanionDirectStatus.OK))
+        assertEquals("One", (d.model.resendDue(alice) as CompanionDirectCommand.Send).text.text, "then the others, oldest first")
+    }
+
     // ---- Helpers ----
 
     private fun pairedOutbox(storage: MemoryStorage = MemoryStorage()): V1TextOutbox {
@@ -416,6 +527,9 @@ class V1SendPauseTest {
 
         fun delivery(id: UInt, phase: CompanionDirectDelivery) =
             model.onResult(CompanionDirectResult.Delivery(0, GENERATION, id, phase))
+
+        /** The device refused the copy just sent: it is still sending ("Your device is still sending"). */
+        fun busy() = model.onResult(CompanionDirectResult.Plain(CompanionDirectOperation.SEND, CompanionDirectStatus.BUSY))
     }
 
     private class MemoryStorage : V1TextOutboxStorage {

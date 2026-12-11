@@ -318,6 +318,8 @@ internal fun V1DirectConversationScreen(
     }
     var confirm by rememberSaveable { mutableStateOf<String?>(null) }
     val canSend = connected && chat.conversation.composerEnabled && !state.busy
+    // I-322 (D-276): quick statuses always send. One tapped while an earlier request is out waits its turn.
+    val canSendStatus = connected && chat.conversation.composerEnabled
     val pause = V1DirectChatPause.of(chat.messages)
 
     Column(Modifier.fillMaxSize()) {
@@ -346,8 +348,9 @@ internal fun V1DirectConversationScreen(
         Row(Modifier.fillMaxWidth().testTag(V1_QUICK_MESSAGES_TAG).horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             choices.forEach { value ->
+                val allowed = if (V1SendPause.alwaysSent(value)) canSendStatus else canSend && pause.allows(value)
                 SuggestionChip(onClick = { onAction(V1DirectAction.Send(chat.binding, value)) },
-                    enabled = canSend && V1DirectChatRules.refusal(value) == null && pause.allows(value),
+                    enabled = allowed && V1DirectChatRules.refusal(value) == null,
                     label = { Text(value) }, modifier = Modifier.semantics { contentDescription = "Send: $value" })
             }
         }

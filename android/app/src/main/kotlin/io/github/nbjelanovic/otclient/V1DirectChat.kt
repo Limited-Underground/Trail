@@ -309,6 +309,8 @@ internal class BleDirectSession(
     private var pending: Pending? = null
     /** A request the person made while the shared lane was busy; it goes out before any poll. */
     private var userNext: CompanionDirectCommand? = null
+    /** I-322: quick statuses tapped while an earlier request of the person's is still out; they go first. */
+    private val statusNext = ArrayDeque<CompanionDirectCommand.Send>()
     private val queue = ArrayDeque<CompanionDirectCommand>()
     private var ticks = 0
     private var receiveTurn = 0
@@ -323,9 +325,10 @@ internal class BleDirectSession(
     val busy get() = pending != null
     val pendingExchange get() = pending?.exchange
     /** Follow-up questions are waiting; the runtime asks again at once. */
-    val waiting get() = !closed && store.available != false && (userNext != null || queue.isNotEmpty())
+    val waiting get() = !closed && store.available != false &&
+        (userNext != null || statusNext.isNotEmpty() || queue.isNotEmpty())
 
-    fun state() = store.state(busy = pending?.user == true || userNext != null)
+    fun state() = store.state(busy = pending?.user == true || userNext != null || statusNext.isNotEmpty())
 
     /** How soon to ask the board again, or null when there is nothing to ask about. */
     fun pollDelayMillis(): Long? {
@@ -363,6 +366,13 @@ internal class BleDirectSession(
             return true
         }
         if (userNext != null || (pending?.user == true)) {
+            // I-322 (D-276): a quick status is never turned away; it waits its turn and goes first.
+            if (action is V1DirectAction.Send && V1SendPause.alwaysSent(action.text)) {
+                val command = store.model.send(action.binding, action.text) as? CompanionDirectCommand.Send
+                if (command != null) statusNext.addLast(command)
+                changed()
+                return command != null
+            }
             store.notice = "Your device is still answering. Try again in a moment."
             changed()
             return false
@@ -424,6 +434,7 @@ internal class BleDirectSession(
     fun poll(): Boolean {
         val cancelWatch = store.boardPairCancelActive()
         if (closed || busy || !isCurrent() || (store.available == false && !store.approvalWatch && !cancelWatch)) return false
+        statusNext.removeFirstOrNull()?.let { return request(it, user = true) }
         userNext?.let { userNext = null; return request(it, user = true) }
         queue.removeFirstOrNull()?.let { return request(it, user = false) }
         // I-267: a cancelled attempt's open request is answered Reject, again after each read that still shows it.
@@ -446,6 +457,8 @@ internal class BleDirectSession(
         queue.removeFirstOrNull()?.let { return request(it, user = false) }
         val ready = chats.filter { it.composerEnabled }
         if (ready.isEmpty()) return false
+        // D-276 (I-320): texts left a minute without an answer count toward the send pause.
+        ready.forEach { model.noteUnanswered(it.binding) }
         // Requirement 7: the other person's position, now and then (the board keeps the latest only).
         if (locationSupported && ticks % V1DirectChatRules.LOCATION_EVERY_TICKS == 0) {
             val chat = ready[locationTurn++ % ready.size]
@@ -629,11 +642,17 @@ internal class BleDirectSession(
 
     fun close() {
         closed = true
-        val waitingSend = userNext
+        val waitingSend = userNext ?: statusNext.firstOrNull()
         pending?.let { abandon(it.command) }
         userNext?.let { abandon(it) }
+        // I-322: quick statuses still waiting never left this phone; they go once the chat is back.
+        statusNext.forEach { send ->
+            store.model.conversations.firstOrNull { it.slot == send.text.slot }
+                ?.let { store.model.notSent(it.binding, send.text.messageId) }
+        }
         pending = null
         userNext = null
+        statusNext.clear()
         queue.clear()
         store.model.linkChanged()
         if (waitingSend != null) changed()
