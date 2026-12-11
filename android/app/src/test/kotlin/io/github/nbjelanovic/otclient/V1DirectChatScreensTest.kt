@@ -1,6 +1,9 @@
 package io.github.nbjelanovic.otclient
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -46,5 +49,41 @@ class V1DirectChatScreensTest {
         compose.onNodeWithText("Send").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Send: Need assistance").performClick()
         assertEquals(listOf("Need assistance"), sent)
+    }
+
+    @Test
+    fun aSendTurnedAwayAlwaysSaysWhyAndKeepsTheText() {
+        // I-330, 2026-12-11 PM bench: Send did nothing, twice; the text stayed with no word on screen.
+        var draft = "after a restart from note20"
+        var state by mutableStateOf(V1DirectChatState(available = true, chats = listOf(chat)))
+        compose.setContent {
+            MaterialTheme {
+                V1DirectConversationScreen(chat, state, onAction = { false }, onBack = {}, nowMillis = { 0L },
+                    choices = statuses, draft = draft, onDraftChange = { draft = it })
+            }
+        }
+        compose.onNodeWithText("Send").performClick()
+        compose.onNodeWithText(V1DirectChatRules.NOT_SENT).assertExists()
+        assertEquals("after a restart from note20", draft)
+        // The app's own reason, when it gave one, is shown instead.
+        state = state.copy(notice = V1DirectSendGuard.CHAT_NOT_READY.notice, noticeChat = binding)
+        compose.onNodeWithText(V1DirectSendGuard.CHAT_NOT_READY.notice).assertExists()
+        compose.onNodeWithText(V1DirectChatRules.NOT_SENT).assertDoesNotExist()
+    }
+
+    @Test
+    fun theScreenShowsThePauseTheSendPathReads() {
+        // I-330: the chat entry carries the pause worked out from the chat's whole history; the screen uses it as given.
+        val paused = V1DirectChatEntry(chat.conversation, emptyList(), pause = V1SendPauseState(true, false, "board b off 2"))
+        compose.setContent {
+            MaterialTheme {
+                V1DirectConversationScreen(paused, V1DirectChatState(available = true, chats = listOf(paused)),
+                    onAction = { true }, onBack = {}, nowMillis = { 0L }, choices = statuses, draft = "Hello",
+                    onDraftChange = {})
+            }
+        }
+        compose.onNodeWithText(V1SendPause.NOTICE).assertExists()
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Send: Need assistance").assertIsEnabled()
     }
 }

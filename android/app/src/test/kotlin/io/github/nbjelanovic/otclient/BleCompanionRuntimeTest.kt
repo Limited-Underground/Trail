@@ -1,6 +1,12 @@
 package io.github.nbjelanovic.otclient
 
+import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
+import io.github.nbjelanovic.otprotocol.CompanionDirectCommand
+import io.github.nbjelanovic.otprotocol.CompanionDirectConfigurationCodec
+import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
 import io.github.nbjelanovic.otprotocol.CompanionDirectOperation
+import io.github.nbjelanovic.otprotocol.CompanionDirectState
+import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
 
 import io.github.nbjelanovic.otprotocol.*
 
@@ -3729,6 +3735,152 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun aTextTappedWhileTheBoardStatusIsReadGoesOnceTheReadEndsAfterABoardRestart() {
+        // I-330, 2026-12-11 PM bench (Note20 with board A, pack bc6179a9): a Ready chat; texts left unanswered while
+        // board B was away; board B back; board A restarted. Then two typed texts did nothing, with no word on screen or
+        // in any log. Both taps (16:16:09, 16:17:21) came while the phone read board A's status (board A's log: a
+        // snapshot and two parameter pages, about 3 s every half minute), and the runtime turned the chat's request
+        // away. I'm OK (16:18:23) and the next Send (16:19:34) came between two reads and went.
+        var clock: () -> Long = { 0L }
+        val store = V1DirectChatStore { clock() }
+        val refused = mutableListOf<V1DirectSendGuard>()
+        store.sendRefused = { refused += it }
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, directChat = { _, _ -> }, directStore = store)
+        clock = { f.scheduler.nowMillis }
+        f.name(); f.clock()
+        val owner = assertNotNull(f.owner)
+        // The chat is on screen, so the board's status is read every half minute on the same lane.
+        val observation = checkNotNull(owner.observe {})
+
+        // Board A as the phone sees it, and board B behind it (away or back).
+        val peer = ByteArray(32) { (it + 1).toByte() }
+        val scope = ByteArray(32) { (it + 0x41).toByte() }
+        val binding = CompanionDirectBinding(peer, scope)
+        var generation = 3uL
+        var peerAway = false
+        var holdStatus = false
+        val waitingForPeer = linkedSetOf<UInt>()
+        val delivered = hashSetOf<UInt>()
+        val inbox = ArrayDeque<String>()
+        var serial = 0u
+        val taken = mutableListOf<String>()
+        fun result(size: Int, op: CompanionDirectOperation, status: CompanionDirectStatus = CompanionDirectStatus.OK) =
+            ByteArray(size).also {
+                "OTDC".encodeToByteArray().copyInto(it); it[4] = 1; it[5] = op.wire.toByte(); it[6] = status.wire.toByte()
+            }
+        fun le(bytes: ByteArray) = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun board(c: CompanionDirectCommand): ByteArray = when (c) {
+            is CompanionDirectCommand.Read -> if (c.slot != 0) BleDirectSessionTest.readEmpty(c.slot)
+                else result(8 + 12 + 64, CompanionDirectOperation.READ).also {
+                    it[9] = CompanionDirectState.READY.wire.toByte(); le(it).putLong(12, generation.toLong())
+                    peer.copyInto(it, 20); scope.copyInto(it, 52)
+                }
+            is CompanionDirectCommand.ReadBlocked -> BleDirectSessionTest.blocked(c.slot, null)
+            is CompanionDirectCommand.Send -> {
+                taken += c.text.text
+                if (peerAway) waitingForPeer += c.text.messageId else delivered += c.text.messageId
+                result(8, CompanionDirectOperation.SEND)
+            }
+            is CompanionDirectCommand.PollDelivery -> result(24, CompanionDirectOperation.DELIVERY).also {
+                // Board B has it and its phone collected it, or board A still waits for board B.
+                it[9] = (if (c.messageId in delivered) CompanionDirectDelivery.COLLECTED else CompanionDirectDelivery.QUEUED)
+                    .wire.toByte()
+                le(it).putLong(12, generation.toLong()).putInt(20, c.messageId.toInt())
+            }
+            is CompanionDirectCommand.PollReceived -> inbox.removeFirstOrNull()?.let { body ->
+                val bytes = body.encodeToByteArray()
+                serial++
+                result(28 + bytes.size, CompanionDirectOperation.RECEIVED).also {
+                    le(it).putLong(12, generation.toLong()).putInt(20, serial.toInt()).putInt(24, (0x9000u + serial).toInt())
+                    bytes.copyInto(it, 28)
+                }
+            } ?: result(8, CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)
+            is CompanionDirectCommand.PollLocation -> result(8, CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
+            is CompanionDirectCommand.Collected -> result(8, CompanionDirectOperation.COLLECTED)
+            else -> error("unexpected $c")
+        }
+        // Answer the newest request once: chat requests by board A, status reads unless held.
+        var served: Pair<Any, UInt>? = null
+        fun serve() {
+            repeat(200) {
+                val connection = f.facade.connections.last()
+                if (connection.commands.isEmpty()) return
+                val frame = f.last()
+                if (served == (connection to frame.exchangeId)) return
+                served = connection to frame.exchangeId
+                when (frame.kind) {
+                    0x0c -> f.respond(0x90, board(checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(frame.payload))))
+                    1 -> if (!holdStatus) f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
+                    else -> error("unexpected request kind ${frame.kind}")
+                }
+            }
+            error("the phone kept asking")
+        }
+        fun runFor(millis: Long) = repeat((millis / 1_000).toInt()) { f.scheduler.advanceBy(1_000); serve() }
+        fun send(text: String) = owner.submitDirectAction(V1DirectAction.Send(binding, text)).also { serve() }
+        val chat = { owner.state.directChat.chats.single() }
+        val help = V1DirectChatRules.assistanceLabel
+
+        serve()
+        assertTrue(chat().conversation.composerEnabled)
+        // A Ready chat: a text each way.
+        assertTrue(send("pm text 1 from note20"))
+        inbox += "pm text 1 from s24"
+        runFor(10_000)
+        // Board B is away: two texts are left unanswered; a minute on, sending pauses (D-276) and says why.
+        peerAway = true
+        assertTrue(send("board b off 1"))
+        assertTrue(send("board b off 2"))
+        runFor(70_000)
+        assertTrue(chat().pause.paused, "two texts a minute without an answer")
+        assertFalse(send("while paused"))
+        assertEquals(V1DirectSendGuard.PAUSED.notice, owner.state.directChat.noticeFor(binding))
+        // Board B is back: the held texts reach it, it answers, and the pause lifts.
+        peerAway = false
+        delivered += waitingForPeer
+        waitingForPeer.clear()
+        inbox += "back after b restart"
+        runFor(10_000)
+        assertFalse(chat().pause.paused)
+        // Board A restarts (16:15:22): the link drops, comes back, and the chat is Ready again under new keys.
+        val connections = f.facade.connections.size
+        f.facade.connections.last().emit(BleGattEvent.Disconnected)
+        repeat(20) { if (f.facade.connections.size == connections) f.scheduler.runNext() }
+        generation = 4uL
+        f.negotiate(18u); f.name(); f.clock()
+        serve()
+        inbox += "after a restart from s24"
+        runFor(5_000)
+        assertEquals(4uL, chat().conversation.generation)
+        assertTrue(chat().conversation.composerEnabled)
+        assertFalse(chat().pause.paused)
+
+        // 16:16:09 and 16:17:21: Send is tapped while the board's status is being read.
+        holdStatus = true
+        repeat(40) { if (f.last().kind != 1) runFor(1_000) }
+        assertEquals(1, f.last().kind, "the status read holds the shared lane")
+        val typed = "after a restart from note20"
+        assertTrue(owner.submitDirectAction(V1DirectAction.Send(binding, typed)), "kept to go next, not turned away")
+        assertTrue(owner.submitDirectAction(V1DirectAction.Send(binding, help)), "D-276: quick statuses always go")
+        assertNull(owner.state.directChat.noticeFor(binding))
+        assertEquals(listOf(typed, help), chat().messages.takeLast(2).map { it.text })
+        assertFalse(typed in taken)
+        // The read ends: what waited goes at once, Need assistance first.
+        holdStatus = false
+        f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
+        serve()
+        assertEquals(listOf(help, typed), taken.takeLast(2))
+        // The chat poll asks for deliveries oldest first, and the texts sent while board B was away went again under
+        // the new keys (D-264), so these two are asked about last.
+        val reached = { chat().messages.takeLast(2).all { V1DirectChatPause.acknowledged(it) } }
+        repeat(60) { if (!reached()) runFor(1_000) }
+        assertTrue(reached(), "both reached board B")
+        assertEquals(listOf(V1DirectSendGuard.PAUSED), refused, "only the text sent while paused was turned away")
+        observation.close()
+        owner.close()
+    }
+
+    @Test
     fun directChatStaysOffUntilTheServiceTurnsItOn() {
         val f = ConfigurationFixture(profile = 5, withSessionOwner = true)
         f.name()
@@ -3787,7 +3939,8 @@ class BleCompanionRuntimeTest {
         onParameters: (io.github.nbjelanovic.otprotocol.CompanionDeviceParameters) -> Unit = {},
         onReceived: (V1ReceivedTextEntry) -> Unit = {},
         groupChat: ((V1GroupChatMessage) -> Unit)? = null,
-        directChat: ((V1DirectChatEntry, V1DirectMessage) -> Unit)? = null) {
+        directChat: ((V1DirectChatEntry, V1DirectMessage) -> Unit)? = null,
+        directStore: V1DirectChatStore = V1DirectChatStore()) {
         val facade=TestBluetoothFacade(returningOwnerScanSupported=true,enforceOperationGate=true)
         val scheduler=TestRuntimeScheduler()
         var now=100L
@@ -3805,7 +3958,7 @@ class BleCompanionRuntimeTest {
                 proofCalls++;proofHook?.invoke()
                 if(!packetAdmission) null else proofTransform(BlePacketAuthority(query.lease,query.callbackGeneration,
                     query.nonce,query.peer,21u,22u,99u,100000L))
-            }, benchTextRecord=benchTextRecord).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) }
+            }, benchTextRecord=benchTextRecord, directChatStore=directStore).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) }
                 groupChat?.let { runtime.attachGroupChat(it) }
                 directChat?.let { runtime.attachDirectChat(it) } }
         val controller=if(withController || withSessionOwner) TrailAppController(CompanionAppController(FakeCompanionTransport()),runtime,

@@ -641,7 +641,30 @@ class BleCompanionRuntime(
             scheduleDirectChat()
             return true
         }
+        if (directChatEnabled && action is V1DirectAction.Send) return submitDirectSend(action)
         return directChatEnabled && configurationOperation { it.submitDirect(action) }
+    }
+
+    /**
+     * I-330 (2026-12-11 PM bench): two typed texts tapped while the board's status was being read (about 3 s every
+     * half minute) were turned away with no word. A text or quick status tapped while the status refresh, an action or
+     * a group confirmation holds the shared lane now waits its turn and goes first once the lane is free (the refresh's
+     * end and the chat poll both pump it). A Send that still can't go says why in its chat, and the check is logged.
+     */
+    private fun submitDirectSend(action: V1DirectAction.Send): Boolean {
+        val session = configurationSession?.takeIf { state is BleRuntimeState.Ready }
+        val guard = when {
+            session == null -> V1DirectSendGuard.NOT_CONNECTED
+            deliveringObserver -> V1DirectSendGuard.APP_BUSY
+            else -> null
+        }
+        if (session == null || guard != null) {
+            directChatStore.refuse(guard ?: V1DirectSendGuard.NOT_CONNECTED, action.binding)
+            return false
+        }
+        val laneHeld = pendingAction != null || pendingStatusRefresh != null || groupConfirmationSession?.busy == true
+        if (!laneHeld) return configurationOperation { it.submitDirect(action) }
+        return session.submitDirect(action, laneFree = false).also { scheduleDirectChat() }
     }
 
     internal fun directChatState(): V1DirectChatState {

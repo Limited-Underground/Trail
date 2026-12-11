@@ -73,6 +73,8 @@ internal enum class MeshTrailLogKind(val label: String, private val shape: Regex
     PAIRING_REFUSED("Board pairing refused", enumChoices(CompanionActionRejectReason.entries)),
     PAIRING_RESULT_REASON("Board pairing result reason",
         enumChoices(CompanionPairingReason.entries.filter { it != CompanionPairingReason.NONE })),
+    /** I-330: the check that turned a chat message away; the message itself never enters the log. */
+    CHAT_SEND_REFUSED("Chat send refused", enumChoices(V1DirectSendGuard.entries)),
     PARAMETERS("Device parameters", Regex(
         "invalid record|sequence=$UNSIGNED age_ms=$UNSIGNED uptime_ms=(0|[1-9][0-9]{0,19})",
     )),
