@@ -4,6 +4,32 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
+### OT-0420 People nearby, part 5: Add a person and the phone's contact memory (D-271 checkpoint 2)
+
+Part of #100 and #99. App only; no board or phone was touched.
+
+- **Add a person** (Messages): the device searches only while the screen is open (OTDC search; stop when
+  it closes) and the phone reads the people it heard. Each row shows the claimed name and a mark from the
+  phone's contact memory: **Verified**, **Known** (the reply token matches a remembered key, all 80 bits),
+  **Not the device you know as {name}** (the name compares the same as a contact's, the key differs), or
+  "Two devices use this name" for unknown entries that compare the same. Tapping a person opens "Ask
+  {name} to chat?" with the location choice; a lookalike needs "Ask anyway". Then "Waiting for an answer",
+  "No answer" (never "Declined", SR-6) or "accepted" (the chat start itself is slice 6). Search again,
+  the device's search limit, refusals and a reconnect (the device forgot the request) are said plainly.
+  Other ways: Start a chat by code. Footer: "People nearby can find you as {name}" from the device's
+  public profile. Settings: the switch is now "Discoverable" ("Let people nearby find this device by its
+  name.").
+- **Contact memory** (`V1ContactMemory`): every board this phone has a Ready chat with (key, name,
+  first seen, Verified, how added), kept on the phone in `noBackupFilesDir` after the chat ends; at most
+  200, the oldest gives way. Names come with slices 6 and 7.
+- **Protocol module**: `MeshTrailReplyToken` (shared vectors `discovery_v1.tsv`), `MeshTrailPublicName`
+  (the board's name rules, shared `name` vectors), `MeshTrailNameSkeleton` (NFKC, case folding and the
+  UTS #39 skeleton from Unicode 18.0.0 `confusables.txt`, downloaded from unicode.org per D-235, reduced
+  by `tools/generate_meshtrail_confusables.py`; compared both folded and unfolded so "PauI" and "ALI"
+  are caught) and `MeshTrailPeopleNearby` (the marks).
+- Tests: `MeshTrailPeopleTest` (5), `V1PeopleNearbyTest` (6, through `BleDirectSession`),
+  `V1AddPersonUiTest` (3).
+
 ### OT-0419 People nearby, part 4: on the board's radio, and the pairing keeps to the picked key (D-271 checkpoint 2)
 
 Part of #100. Closes Portfolio I-280. No board or phone was touched.

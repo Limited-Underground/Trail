@@ -123,6 +123,14 @@ strip already use edge-to-edge insets, and the shell now picks the tab bar or si
 window size. Host-tested, not yet on a phone
 ([progress entry](PROGRESS_LOG.md#ot-0416-app-targets-android-16-api-36-with-the-compose-update-i-147)). Part of #77.
 
+D-271 checkpoint 2 on the phone: Messages has **Add a person**. The device searches while the screen is
+open; the list marks people the phone knows (Verified, Known, from its contact memory by reply token) and
+warns when another device uses a contact's name; tapping a person asks them, and the phone shows waiting,
+no answer or accepted. The phone remembers every device it has a chat with, after the chat ends too.
+Starting the chat from an accepted request is the next slice. Host-tested, not yet on a phone
+([progress entry](PROGRESS_LOG.md#ot-0420-people-nearby-part-5-add-a-person-and-the-phones-contact-memory-d-271-checkpoint-2)).
+Part of #100 and #99.
+
 ## App languages
 
 The app has a language framework (D-192): ten languages, a Language choice
