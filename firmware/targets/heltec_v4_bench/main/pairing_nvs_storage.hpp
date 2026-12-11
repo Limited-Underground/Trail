@@ -161,6 +161,19 @@ public:
     // F9: the same rule for one owner (a direct conversation scope). True only
     // when no packet record of any state names this owner. Read only.
     bool packet_owner_absent(const PacketOwner&);
+    // I-321: the board pair's (Pair two boards) own F5 history, asked at boot
+    // when no verified board pair is found. True when its F5 state and tail
+    // are blank and no legacy lane (written before packet claims) is left.
+    // Packet records are owned: a chat's claims, live or retired, are its own
+    // history, never the board pair's. Each owner's first seed checks its own
+    // records (board_pair_seed_allowed, packet_owner_absent) and every claim
+    // refuses an owner's older generation, so no allocation can be rewound.
+    // The global question above counts chats' records too: asked at boot it
+    // made every board that ever had a chat refuse to start (I-321). Read only.
+    bool board_pair_history_absent();
+    // I-321: the board pair's first rekey may seed: no legacy lane is left and
+    // no packet record of any state names its packet owner. Read only.
+    bool board_pair_seed_allowed(const PacketOwner&);
     persistence::PersistentStorage* archive_storage(std::uint64_t generation) override {
         if (!ready() || generation == 0 || generation > kCapacity) return nullptr;
         auto& view = archive_views_[static_cast<std::size_t>(generation - 1)];
@@ -232,6 +245,7 @@ private:
     static bool decode_packet_record(unsigned slot, const Bytes&, PacketRecord&);
     static bool inventory_packets(nvs_handle_t handle);
     static bool has_packet_lanes(unsigned slot, unsigned first_namespace);
+    static bool legacy_lanes_absent();
     bool save_packet_record(unsigned slot, const PacketRecord&);
     enum class LaneErase : std::uint8_t { erased, none, failed };
     LaneErase erase_one_packet_lane(unsigned slot, unsigned first_namespace);

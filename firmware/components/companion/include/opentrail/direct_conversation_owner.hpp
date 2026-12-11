@@ -105,8 +105,15 @@ public:
     DirectConversationOwner& operator=(const DirectConversationOwner&) = delete;
 
     // On restart, reconcile durable retirements before allowing another
-    // action. Retained consent never restores a live traffic lease.
+    // action. Retained consent never restores a live traffic lease. I-323: a
+    // retirement that cannot finish yet stays ending (no traffic, no slot
+    // reuse) without making the catalog unhealthy.
     bool load();
+    // I-323: an End or Block saved as ending whose retirement has not finished.
+    [[nodiscard]] bool retirement_pending() const;
+    // Finishes every such retirement it can (packet lanes retired, scope
+    // cleared, row emptied and saved). True when none is left.
+    bool finish_pending_retirements();
     DirectResult begin(const DeviceNameAuthority&, std::uint16_t handle,
                        std::uint64_t delivery, std::uint32_t exchange,
                        CompanionEnrollmentRole, std::uint32_t code, bool people_nearby = false);

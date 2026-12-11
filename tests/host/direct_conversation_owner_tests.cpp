@@ -972,6 +972,53 @@ void paced_activation_takes_one_durable_step_per_call() {
     }
 }
 
+// I-323 (bench 2026-12-11): an End whose packet lanes cannot be retired yet
+// stays ending. A restart while it is unfinished keeps the catalog usable for
+// every other chat (load used to fail, and then every command answered
+// unavailable until the board's state was erased); the board finishes the
+// End by itself once the lanes can be retired.
+void unfinished_end_keeps_the_catalog() {
+    Fixture f;
+    const auto ending = contact(1);
+    const auto other = contact(2);
+    f.accept(ending);
+    f.accept(other);
+    f.pairing.sessions[ending.scope] = 4;
+    f.pairing.sessions[other.scope] = 4;
+    CHECK(f.owner->activate(ending) == DirectResult::ok);
+    CHECK(f.owner->activate(other) == DirectResult::ok);
+    CHECK(!f.owner->retirement_pending());
+
+    f.packets.retirement_available = false;
+    CHECK(f.owner->end(ending) == DirectResult::unavailable);
+    CHECK(f.owner->entry(0).state == DirectEntryState::ending && f.owner->retirement_pending());
+    CHECK(f.packets.claims.count(ending.scope) == 1);
+    CHECK(!f.owner->finish_pending_retirements());
+
+    f.restart();  // load() succeeds with the End still unfinished
+    CHECK(f.owner->healthy() && f.owner->entry(0).state == DirectEntryState::ending);
+    CHECK(f.owner->retirement_pending() && f.packets.claims.count(ending.scope) == 1);
+    CHECK(!f.owner->traffic_grant(ending) && f.owner->activate(ending) != DirectResult::ok);
+    // The other chat is still there and a new chat takes a free slot.
+    CHECK(f.owner->entry(1).state == DirectEntryState::accepted && f.owner->entry(1).binding == other);
+    f.accept(contact(3));
+    CHECK(f.owner->scope_slot(contact(3)) == 2u);
+    // Asking End again while the lanes still cannot be retired changes nothing.
+    CHECK(f.owner->end(ending) == DirectResult::unavailable);
+    CHECK(f.owner->entry(0).state == DirectEntryState::ending);
+
+    f.packets.retirement_available = true;
+    CHECK(f.owner->finish_pending_retirements());
+    CHECK(f.owner->entry(0).state == DirectEntryState::empty && !f.owner->retirement_pending());
+    CHECK(f.packets.claims.count(ending.scope) == 0);
+    CHECK(f.pairing.retired_scope && f.pairing.retired_scope->first == 0 &&
+          f.pairing.retired_scope->second == ending);
+    f.pairing.sessions[other.scope] = 5;
+    CHECK(f.owner->activate(other) == DirectResult::ok && f.owner->traffic_grant(other));
+    f.restart();
+    CHECK(f.owner->entry(0).state == DirectEntryState::empty && !f.owner->retirement_pending());
+}
+
 int main() {
     const std::pair<const char*, void (*)()> tests[] = {
         {"route and review are not consent", &route_and_review_are_not_consent},
@@ -990,6 +1037,7 @@ int main() {
         {"leftover half chat replaced (I-252)", &leftover_half_chat_is_replaced_by_a_new_attempt},
         {"failed attempt ends the request", &failed_attempt_ends_the_request},
         {"paced activation, one durable step per call (I-288)", &paced_activation_takes_one_durable_step_per_call},
+        {"unfinished End keeps the catalog (I-323)", &unfinished_end_keeps_the_catalog},
     };
     for (const auto& test : tests) {
         scenario = test.first;

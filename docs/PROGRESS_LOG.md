@@ -2,6 +2,47 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-11
+
+### OT-0424 A restarted board opens its chats again; End always finishes (Portfolio I-321, I-323, I-322)
+
+Part of #100. From the 2026-12-11 D-271 checkpoint 1 rerun bench (pack `4d057c77`, steps A2-A3, 17
+and 18). No board or phone was touched.
+
+- Cause (I-321): every boot with a chat saved logged `f5_msg: exchange unavailable phase=2`. At boot the
+  board pair's owner (`BoardMessagingRuntime::begin`) checks whether a "Pair two boards" pair left any
+  F5 history, using the global `f5_packet_footprint_absent()`. That counts every record in the shared
+  packet inventory, also the chat's own lane claims (live or retired), so it failed. A failed board-pair
+  owner keeps the radio (chats never allowed, no `chat radio open`, no beacons, chat frames logged as
+  `rx other`) and keeps the shared packet store mounted. Any board that ever had a chat was affected.
+  #424 does not change this; its restart tests stop at the chat radio.
+- Cause (I-323): End retires the chat's lanes through that store. With the store held it failed after
+  saving the row as ending; at the next boot `DirectConversationOwner::load()` failed on the unfinished
+  retirement and made the whole catalog unhealthy, so every chat command answered unavailable until
+  `ot_state` was erased. The app sends End only on a tap.
+- I-322, board side: no defect. The board answers busy only while one DATA waits (two tries 4 s apart,
+  at most 30 s); then the chat's keys end and sends answer stale until the peer answers a renewal. The
+  frames the other board kept hearing were the renewal offers (one about every 5 s while the peer is
+  away). The endless busy on the phone is the app's part (OT-0426).
+- Fix: `PairingNvsStorage::board_pair_history_absent()` (its F5 state and tail blank, no legacy lane)
+  and `board_pair_seed_allowed(owner)` (no legacy lane, no record of the board pair's own packet owner)
+  replace the global question in the board pair's boot check and first seed. Packet records are
+  owner-scoped, each owner's first seed checks its own records and every claim refuses an owner's older
+  generation, so no allocation can be rewound; F9 chats already use this rule. It also stops a chat
+  made before a "Pair two boards" pair from refusing the pair's first seed.
+- Fix: `load()` leaves an End or Block that cannot finish yet as ending (no traffic, slot not reused)
+  and keeps the catalog usable; `retirement_pending()` and `finish_pending_retirements()`; the chat
+  radio tries again every 5 s (`kRetireRetryMs`).
+- Tests: `direct_protected_text_tests restart-end` (new case, board A on the real packet store and chat
+  scopes): restart with the chat open (the old question says no, the new one yes; the chat comes back
+  and texts go both ways; fails at that check with the old rule); peer away 3 minutes (longest busy
+  8.1 s, keys end, after the peer is back the text reads failed and Need assistance is delivered); an
+  End that cannot retire its lanes stays ending through a restart and the board finishes it by itself;
+  End while the other board has a text waiting. `direct_conversation_owner_tests` 17 groups (new:
+  unfinished End keeps the catalog; fails on the old `load()`). `f5_pairing_nvs_tests` 46 groups (new:
+  the two questions with live and retired chat claims, after a restart, the pair's own record, its F5
+  state or tail, a legacy lane). Target source check: the board pair asks the owner-scoped questions.
+
 ## 2026-12-10
 
 ### OT-0422 Chat renewal takes one flash step per main-loop pass (Portfolio I-288)

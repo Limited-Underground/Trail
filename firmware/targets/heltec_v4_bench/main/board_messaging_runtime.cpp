@@ -80,16 +80,6 @@ bool same(const security_evaluation::F5RekeySession::Frame& a,
           const security_evaluation::F5RekeySession::Frame& b) {
     return a.size && a.size==b.size && std::memcmp(a.bytes.data(),b.bytes.data(),a.size)==0;
 }
-bool blank(persistence::PersistentStorage& store) {
-    std::array<std::uint8_t,persistence::kPersistentSlotBytes> bytes{};
-    for(unsigned d=0;d<persistence::kStorageDomainCount;++d)
-        for(unsigned slot=0;slot<persistence::kPersistentSlotCount;++slot) {
-            const auto r=store.read_slot(static_cast<persistence::StorageDomain>(d),slot,{bytes.data(),bytes.size()});
-            if(!r.read() || r.bytes_read!=bytes.size())return false;
-            for(auto byte:bytes)if(byte!=0xff)return false;
-        }
-    return true;
-}
 }
 bool BoardMessagingRuntime::read_group_roster_key(identity::roster::PublicKey& output) {
     return identity_ && rekey_ && rekey_->read_group_roster_key(output);
@@ -128,9 +118,12 @@ bool BoardMessagingRuntime::read_trust(void* context,security_evaluation::Invita
     auto& self=*static_cast<BoardMessagingRuntime*>(context);
     return self.storage_ && self.storage_->ready() && self.trust_view_ && self.trust_view_->read(scope);
 }
+// I-321: only the board pair's own packet records and legacy lanes count. A
+// chat's records (F9) share the inventory under their own owners. Asked by the
+// rekey's first seed, after it derived its packet owner.
 bool BoardMessagingRuntime::seed_allowed(void* context) {
     auto& self=*static_cast<BoardMessagingRuntime*>(context);
-    return self.storage_ && self.storage_->f5_packet_footprint_absent();
+    return self.storage_ && self.rekey_ && self.storage_->board_pair_seed_allowed(self.rekey_->packet_owner());
 }
 bool BoardMessagingRuntime::trust_guard(void* context) {
     auto& self=*static_cast<BoardMessagingRuntime*>(context);
@@ -164,8 +157,8 @@ void BoardMessagingRuntime::begin(std::uint64_t now_ms) {
     if(!read_trust(this,scope)) {
         // A pending/legacy R2 pair belongs to D-112 recovery. It cannot grant
         // F5 traffic; an absent F5 history safely releases this mount to pairing.
-        if(blank(storage_->external(Store::f5_state)) &&
-           blank(storage_->external(Store::f5_state_tail)) && seed_allowed(this)) {
+        // I-321: a chat's packet records are not this history.
+        if(storage_->board_pair_history_absent()) {
             trust_view_.reset();
             if(identity_)identity_->retire_cache();
             identity_.reset();evidence_.reset();membership_.reset();storage_.reset();phase_=Phase::absent;
