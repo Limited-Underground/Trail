@@ -289,6 +289,75 @@ class BleDirectSessionTest {
     }
 
     @Test
+    fun withTheOtherDeviceOffNeedAssistanceStillSendsFirstAndThePauseComes() {
+        // I-322/I-320, 2026-12-11 bench: the other device was off; this device kept the first text queued and answered
+        // every later send "busy" ("Your device is still sending"). Need assistance must still go.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        var boardFree = false
+        val taken = mutableListOf<String>()
+        fun board(c: CompanionDirectCommand): ByteArray = when (c) {
+            is CompanionDirectCommand.Send -> if (boardFree || taken.isEmpty()) plain(CompanionDirectOperation.SEND)
+                .also { taken += c.text.text } else plain(CompanionDirectOperation.SEND, CompanionDirectStatus.BUSY)
+            is CompanionDirectCommand.PollDelivery -> delivery(0, 3uL, c.messageId, CompanionDirectDelivery.QUEUED)
+            is CompanionDirectCommand.PollReceived -> plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)
+            is CompanionDirectCommand.PollLocation -> plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
+            is CompanionDirectCommand.Read -> if (c.slot == 0) readResult(0, CompanionDirectState.READY, 3uL) else readEmpty(c.slot)
+            else -> error("unexpected $c")
+        }
+        // One poll a second (the runtime's timer), plus the follow-ups it asks for at once.
+        fun runFor(millis: Long) {
+            val end = h.now + millis
+            while (h.now < end) {
+                h.now += 1_000L
+                if (h.session.poll()) h.answer(board(h.last.second))
+                while (h.session.waiting && h.session.poll()) h.answer(board(h.last.second))
+            }
+        }
+        val help = V1DirectChatRules.assistanceLabel
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(board(h.last.second))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "two")))
+        // Need assistance tapped before the device answered: kept, not turned away with "Try again in a moment".
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, help)))
+        assertTrue(h.session.state().busy)
+        h.answer(board(h.last.second))
+        assertTrue(h.session.state().notice!!.contains("still sending"))
+        assertTrue(h.session.poll())
+        assertEquals(help, assertIs<CompanionDirectCommand.Send>(h.last.second).text.text, "it goes next")
+        h.answer(board(h.last.second))
+
+        runFor(55_000L)
+        val chat = { h.session.state().chats.single() }
+        assertFalse(V1DirectChatPause.of(chat().messages).paused)
+        runFor(10_000L)
+        assertTrue(V1DirectChatPause.of(chat().messages).paused, "the pause comes once they waited a minute")
+        assertEquals(listOf("one"), taken)
+        assertTrue(h.sent.count { (it.second as? CompanionDirectCommand.Send)?.text?.text == help } > 5,
+            "Need assistance keeps being offered to the device")
+
+        // The device frees up: Need assistance is the first thing it takes.
+        boardFree = true
+        runFor(10_000L)
+        assertEquals(listOf("one", help, "two"), taken)
+    }
+
+    @Test
+    fun aQuickStatusWaitingWhenTheLinkClosesGoesOnceTheChatIsBack() {
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, V1DirectChatRules.assistanceLabel)))
+        assertFalse(h.session.submit(V1DirectAction.Send(binding, "two")), "other texts still wait for the first answer")
+        h.session.close()
+        val waiting = h.store.model.messages(binding).last()
+        assertEquals(CompanionDirectDelivery.FAILED, waiting.delivery, "never left the phone")
+        assertFalse(waiting.missedAck, "says nothing about the other device")
+        assertEquals(h.now, waiting.nextAttemptMillis, "goes with the next resend")
+    }
+
+    @Test
     fun aBeginThatNeverReachedTheBoardEndsTheInvitation() {
         val h = Harness()
         h.session.connected(); h.drainReads()

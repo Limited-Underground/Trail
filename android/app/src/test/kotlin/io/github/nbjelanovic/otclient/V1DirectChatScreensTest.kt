@@ -1,0 +1,50 @@
+package io.github.nbjelanovic.otclient
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
+import io.github.nbjelanovic.otprotocol.CompanionDirectState
+import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+
+/** Chats outside a group: the chat screen's controls. Host Compose only; no phone or device. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-mdpi")
+@LooperMode(LooperMode.Mode.PAUSED)
+class V1DirectChatScreensTest {
+    private val compose = createComposeRule()
+    @get:Rule val composeHost = withRobolectricComposeHost(compose)
+
+    private val binding = CompanionDirectBinding(ByteArray(32) { (1 + it).toByte() }, ByteArray(32) { (0x41 + it).toByte() })
+    private val chat = V1DirectChatEntry(V1DirectConversation(0, CompanionDirectState.READY, 3uL, binding), emptyList())
+    private val statuses = CompanionQuickStatus.entries.map(V1QuickStatusComposer::label)
+
+    @Test
+    fun quickStatusesStayOnWhileAnEarlierRequestIsOut() {
+        // I-322: the person's earlier send is still on its way to the device (the state's busy).
+        val sent = mutableListOf<String>()
+        compose.setContent {
+            MaterialTheme {
+                V1DirectConversationScreen(chat, V1DirectChatState(available = true, chats = listOf(chat), busy = true),
+                    onAction = { (it as? V1DirectAction.Send)?.let { s -> sent += s.text }; true }, onBack = {},
+                    nowMillis = { 0L }, choices = listOf("On my way") + statuses, draft = "Hello", onDraftChange = {})
+            }
+        }
+        statuses.forEach { compose.onNodeWithContentDescription("Send: $it").assertIsEnabled() }
+        compose.onNodeWithContentDescription("Send: On my way").assertIsNotEnabled()
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Send: Need assistance").performClick()
+        assertEquals(listOf("Need assistance"), sent)
+    }
+}

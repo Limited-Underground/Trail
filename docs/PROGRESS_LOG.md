@@ -2,6 +2,40 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-11
+
+### OT-0426 Send pause and quick statuses with a busy device (Portfolio I-320, I-322)
+
+Part of #95. From the 2026-12-11 D-271 checkpoint 1 rerun (bench app from `4d057c77`). Desk work only;
+no phone or board was touched.
+
+- I-320 cause: the bench device (firmware I-322) never ended a text the other device didn't answer, so it
+  kept that text "queued" and answered every later send "busy". The app counted toward the D-276 pause only
+  texts the device reported failed or unconfirmed, and a text refused as busy never counted (it never went
+  on air). At most one text could count, and the pause needs two.
+- Now a sent text also counts when the other device leaves it a minute without an answer
+  (`DIRECT_NO_ANSWER_MILLIS`): the device took it and still calls it queued a minute later (its own tries end
+  within 30 s), or the device has refused it as busy for a whole minute (it is still waiting for the other
+  device's ACK to an earlier frame of the same chat). Any acknowledgement still lifts the pause and starts
+  that minute again for texts still waiting.
+- A busy refusal no longer counts as a copy: the D-264 resend wait stays at one minute after a long busy
+  spell (it used to double with every five-second retry, up to 30 minutes), and any busy copy goes again
+  after 5 s.
+- I-322 app part: quick statuses are never held back. Their chips stay on while the person's earlier
+  request is out; a status tapped then waits its turn (it used to be turned away with "Try again in a
+  moment") and goes before anything else; while the device holds a quick status back, other texts wait, so
+  Need assistance is the first thing the device takes once it is free. A status that never left the phone
+  when the link closed goes with the next resend and says nothing about the other device.
+- Tests: `V1SendPauseTest` replays the bench (first text unconfirmed, second refused busy, busy in between:
+  no pause at 55 s, paused at 60 s), a device that keeps the first text queued, short busy spells that never
+  count, and the held quick status going first; `BleDirectSessionTest` runs the session with the other
+  device off (Need assistance tapped while a send is out is kept, the pause comes, and the device takes Need
+  assistance first when it frees up); `V1DirectChatScreensTest` (Compose) shows the quick-status chips on
+  while an earlier request is out.
+- Bench check left: with board B off, send two texts on the Note20; within about a minute the pause shows,
+  and Need assistance still sends. The board side (giving up an unreachable text) is the firmware part of
+  I-322.
+
 ## 2026-12-10
 
 ### OT-0422 Chat renewal takes one flash step per main-loop pass (Portfolio I-288)
