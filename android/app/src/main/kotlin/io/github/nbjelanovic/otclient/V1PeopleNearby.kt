@@ -9,6 +9,7 @@ import io.github.nbjelanovic.otprotocol.CompanionSearchAction
 import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import io.github.nbjelanovic.otprotocol.MeshTrailNearbyPerson
 import io.github.nbjelanovic.otprotocol.MeshTrailPeopleNearby
+import io.github.nbjelanovic.otprotocol.MeshTrailPublicName
 
 /** This phone's request to a person nearby (DESIGN.md 4.1, 4.3). */
 sealed interface V1PersonAsk {
@@ -134,7 +135,9 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
                 if (!open) return null
                 val index = command.index
                 if (result is CompanionDirectResult.Heard && result.index == index) {
-                    heard[index] = result
+                    // The phone checks the name again (no invisible, bidi or control characters): an entry
+                    // with a name the board should have refused is not shown.
+                    heard[index] = result.takeIf { MeshTrailPublicName.valid(it.name) }
                     if (index + 1 < heard.size) return CompanionDirectCommand.ReadHeard(index + 1)
                 } else if (status == CompanionDirectStatus.BUSY) {
                     // No entry here: the list ends (a new search on the device starts it again).

@@ -572,9 +572,12 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     # public identity keys, the names the person knows them by and Verified; never a secret or a message.
     contacts_path = package / "V1Contacts.kt"
     contacts = production_by_path[contacts_path]
+    # A file it cannot read whole is kept aside once ("v1-contacts.kept") and never written over.
     assert 'const val FILE_NAME = "v1-contacts"' in contacts
-    assert contacts.count("file.startWrite()") == 1
-    assert re.findall(r"stream\.write\(([^\n]+)\)", contacts) == ["V1ContactCodec.encode(contacts)"]
+    assert 'const val KEPT_NAME = "v1-contacts.kept"' in contacts
+    assert "AtomicFile(file.baseFile.resolveSibling(KEPT_NAME))" in contacts
+    assert contacts.count("startWrite()") == 1
+    assert re.findall(r"stream\.write\(([^\n]+)\)", contacts) == ["bytes"]
     outbox = production_by_path[outbox_path]
     # This store holds real message bodies. Only authenticated ciphertext may
     # reach its one private file. The Keystore alias is local to the app.

@@ -217,6 +217,27 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
         false
     }
 
+    @Test fun addPersonKeepsEveryActionReachable() {
+        // D-271 checkpoint 2: Add a person with long names and every mark, then the Ask sheet of a lookalike.
+        fun heard(i: Int, name: String) = io.github.nbjelanovic.otprotocol.CompanionDirectResult.Heard(i, 0,
+            byteArrayOf(1, 2, 3, 4), ByteArray(8) { (i + it).toByte() }, ByteArray(10) { (i * 3 + it + 1).toByte() }, name)
+        val people = listOf(
+            io.github.nbjelanovic.otprotocol.MeshTrailNearbyPerson(heard(0, "Ana Kovacevic-Petrov"),
+                io.github.nbjelanovic.otprotocol.MeshTrailPersonMark.Verified("Ana Kovacevic-Petrov"), false),
+            io.github.nbjelanovic.otprotocol.MeshTrailNearbyPerson(heard(1, "Marko from the hut"),
+                io.github.nbjelanovic.otprotocol.MeshTrailPersonMark.Known("Marko Horvat", renamed = true), false),
+            io.github.nbjelanovic.otprotocol.MeshTrailNearbyPerson(heard(2, "Ana Kovacevic-Petrow"),
+                io.github.nbjelanovic.otprotocol.MeshTrailPersonMark.Lookalike("Ana Kovacevic-Petrov"), false),
+        )
+        val state = V1DirectChatState(available = true, people = V1PeopleNearbyState(open = true, searching = false, people = people))
+        ui.setContent { MaterialTheme { V1AddPersonScreen(state, connected = true, publicName = "Alexandra Lee",
+            discoverable = true, onAction = { false }, onBack = {}, onStartByCode = {}) } }
+        ui.waitForIdle()
+        checkActions("Add a person")
+        if (press("Ana Kovacevic-Petrow")) checkActions("Ask to chat (lookalike)")
+        assertNoProblems()
+    }
+
     @Test fun setupStartKeepsEveryActionReachable() {
         show(P1UiController(TrailAppUiState.ChooseMode))
         tab("Device")

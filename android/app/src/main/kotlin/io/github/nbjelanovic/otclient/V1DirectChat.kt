@@ -565,6 +565,8 @@ internal class BleDirectSession(
                 val follow = model.onResult(result)
                 if (follow != null) queue.addFirst(follow)
                 // D-271 (DESIGN.md 5.1): a board this phone has a chat with is remembered, even after the chat ends.
+                // A chat started by code has no name the person saw, so it is remembered by key only: Known works,
+                // the lookalike warning needs a name and starts with chats from people nearby (slice 5) and QR (6).
                 if (result is CompanionDirectResult.Conversation && result.state == CompanionDirectState.READY)
                     result.binding?.let { store.contacts.remember(it.peer, source = MeshTrailContactSource.CODE) }
                 if (result is CompanionDirectResult.Plain) afterPlain(command, result.status, request.user)

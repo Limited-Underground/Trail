@@ -3,6 +3,8 @@ package io.github.nbjelanovic.otclient
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,6 +51,7 @@ internal object V1PeopleNearbyText {
     const val VERIFIED = "Verified"
     const val KNOWN = "Known"
     const val TWO_DEVICES = "Two devices use this name"
+    fun renamed(contact: String) = "Known \u00B7 you know this device as $contact"
 
     fun lookalike(contact: String) = "Not the device you know as $contact"
     fun lookalikeDetail(contact: String) =
@@ -161,10 +164,13 @@ private fun PersonRow(person: MeshTrailNearbyPerson, onClick: () -> Unit) {
             Text(person.heard.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                 color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
             when (mark) {
-                is MeshTrailPersonMark.Verified -> Text(V1PeopleNearbyText.VERIFIED, color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.bodySmall)
-                is MeshTrailPersonMark.Known -> Text(V1PeopleNearbyText.KNOWN, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall)
+                is MeshTrailPersonMark.Verified -> Text(
+                    if (mark.renamed) "${V1PeopleNearbyText.VERIFIED} \u00B7 you know this device as ${mark.contactName}"
+                    else V1PeopleNearbyText.VERIFIED,
+                    color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                is MeshTrailPersonMark.Known -> Text(
+                    if (mark.renamed) V1PeopleNearbyText.renamed(mark.contactName) else V1PeopleNearbyText.KNOWN,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 is MeshTrailPersonMark.Lookalike -> Text(V1PeopleNearbyText.lookalike(mark.contactName),
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 MeshTrailPersonMark.Unknown -> if (person.sharesName) Text(V1PeopleNearbyText.TWO_DEVICES,
@@ -175,6 +181,7 @@ private fun PersonRow(person: MeshTrailNearbyPerson, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AskSheet(
     person: MeshTrailNearbyPerson,
@@ -189,7 +196,8 @@ private fun AskSheet(
             Text(V1PeopleNearbyText.lookalikeDetail(mark.contactName), color = MaterialTheme.colorScheme.error)
         }
         ShareChoice(V1PeopleNearbyText.SHARE, state, onAction)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Wraps at large text and on narrow phones (D-219: 320 dp, 200 %).
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { if (onAction(V1DirectAction.AskPerson(person.heard))) onClose() }, enabled = !state.busy,
                 modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(if (mark is MeshTrailPersonMark.Lookalike) V1PeopleNearbyText.ASK_ANYWAY else V1PeopleNearbyText.ASK)

@@ -27,8 +27,17 @@ Part of #100 and #99. App only; no board or phone was touched.
   UTS #39 skeleton from Unicode 18.0.0 `confusables.txt`, downloaded from unicode.org per D-235, reduced
   by `tools/generate_meshtrail_confusables.py`; compared both folded and unfolded so "PauI" and "ALI"
   are caught) and `MeshTrailPeopleNearby` (the marks).
-- Tests: `MeshTrailPeopleTest` (5), `V1PeopleNearbyTest` (6, through `BleDirectSession`),
-  `V1AddPersonUiTest` (3).
+- Review fixes (coordinator, #421): names are compared without invisible characters and with spaces
+  collapsed and trimmed (NBSP, U+3000, double spaces, zero-width, bidi); a known device that uses
+  another contact's name gets the lookalike warning, and one under a new name of its own shows "Known ·
+  you know this device as …"; the phone checks heard names again with the board's rules. Contact
+  memory: a bad line is skipped on its own, the file is kept aside before it is written over, a file
+  that cannot be read whole (another version) is never written over; the oldest unverified contact
+  gives way, a Verified one never; a stored name is never replaced except by the person's own edit.
+  The Ask buttons wrap (screen-size matrix, 320 dp at 200 %). Contacts from chats by code have no
+  name, so the lookalike warning starts with slices 5 and 6 (Portfolio I-284).
+- Tests: `MeshTrailPeopleTest` (7), `V1PeopleNearbyTest` (9, through `BleDirectSession`),
+  `V1AddPersonUiTest` (3), `V1ScreenSizeMatrixTest` (Add a person, 7 sizes).
 
 ### OT-0419 People nearby, part 4: on the board's radio, and the pairing keeps to the picked key (D-271 checkpoint 2)
 

@@ -61,6 +61,51 @@ class MeshTrailPeopleTest {
         assertNotEquals(MeshTrailNameSkeleton.of("Zo\u00EB"), MeshTrailNameSkeleton.of("Zoe x"))
     }
 
+    @Test
+    fun spacesAndInvisibleCharactersNeverMakeANameDifferent() {
+        val same = listOf(
+            "Ana\u00A0",            // no-break space at the end
+            "\u3000Ana",            // ideographic space
+            " Ana ",
+            "A\u200Bna",            // zero-width space
+            "A\u200Dna",            // zero-width joiner
+            "\u200FAna\u200E",  // bidi marks
+            "\u202EAna\u202C",  // bidi override
+            "A\u00ADna",            // soft hyphen
+            "\u0410n\u0430",  // mixed scripts: Cyrillic A, Latin n, Cyrillic a
+        )
+        for (name in same) assertTrue(MeshTrailNameSkeleton.same("Ana", name), name)
+        assertTrue(MeshTrailNameSkeleton.same("Ana Kovac", "Ana  Kovac"))            // double space
+        assertTrue(MeshTrailNameSkeleton.same("Ana Kovac", "Ana\u00A0\u3000Kovac"))
+        assertTrue(MeshTrailNameSkeleton.same("Zo\u00EB", "Zoe\u0308"))           // composed and combining
+        assertTrue(MeshTrailNameSkeleton.same("\u00C1na", "A\u0301na"))
+        assertFalse(MeshTrailNameSkeleton.same("Ana Kovac", "AnaKovac"))              // a space still counts
+        assertFalse(MeshTrailNameSkeleton.same("Ana", "\u00C1na"))                   // an accent still counts
+        // Nothing left after cleaning compares the same as nothing else.
+        assertFalse(MeshTrailNameSkeleton.same("", ""))
+        assertFalse(MeshTrailNameSkeleton.same("\u200B", ""))
+        assertFalse(MeshTrailNameSkeleton.same("\u200B", "\u200C"))
+    }
+
+    @Test
+    fun aKnownDeviceUsingAnotherContactsNameIsWarnedAbout() {
+        val ana = MeshTrailContact(key(1), "Ana", 1, verified = true, MeshTrailContactSource.QR)
+        val marko = MeshTrailContact(key(40), "Marko", 2, verified = false, MeshTrailContactSource.NEARBY)
+        val unnamed = MeshTrailContact(key(70), "", 3, verified = false, MeshTrailContactSource.CODE)
+        val contacts = listOf(ana, marko, unnamed)
+        // Marko's own device renamed itself "Ana": the warning, not Known.
+        assertEquals(MeshTrailPersonMark.Lookalike("Ana"), MeshTrailPeopleNearby.mark(heardFrom(key(40), "ANA", 0, 1), contacts))
+        // Marko's device under a new name of its own: Known, renamed.
+        assertEquals(MeshTrailPersonMark.Known("Marko", renamed = true),
+            MeshTrailPeopleNearby.mark(heardFrom(key(40), "Mare", 0, 2), contacts))
+        assertEquals(MeshTrailPersonMark.Known("Marko"), MeshTrailPeopleNearby.mark(heardFrom(key(40), "MARKO ", 0, 3), contacts))
+        assertEquals(MeshTrailPersonMark.Verified("Ana", renamed = true),
+            MeshTrailPeopleNearby.mark(heardFrom(key(1), "Ana K", 0, 4), contacts))
+        // A contact without a name is matched by key only; its name never warns.
+        assertEquals(MeshTrailPersonMark.Known(""), MeshTrailPeopleNearby.mark(heardFrom(key(70), "Zed", 0, 5), contacts))
+        assertEquals(MeshTrailPersonMark.Unknown, MeshTrailPeopleNearby.mark(heardFrom(key(71), "Zed", 0, 6), contacts))
+    }
+
     private fun key(seed: Int) = ByteArray(32) { (seed + it).toByte() }
 
     private fun heardFrom(key: ByteArray, name: String, index: Int, saltByte: Int): CompanionDirectResult.Heard {
@@ -76,7 +121,7 @@ class MeshTrailPeopleTest {
         val contacts = listOf(ana, marko)
         val heard = listOf(
             heardFrom(key(1), "Ana", 0, 0x10),          // Ana's board: Verified
-            heardFrom(key(40), "M", 1, 0x20),            // Marko's board under another name: still Known
+            heardFrom(key(40), "M", 1, 0x20),            // Marko's board under another name: Known, renamed
             heardFrom(key(90), "\u0410na", 2, 0x30),     // someone else as "Ana" (Cyrillic): lookalike
             heardFrom(key(91), "Jo", 3, 0x40),           // two unknown boards named Jo
             heardFrom(key(92), "JO", 4, 0x50),
@@ -84,7 +129,7 @@ class MeshTrailPeopleTest {
         )
         val list = MeshTrailPeopleNearby.list(heard, contacts)
         assertEquals(MeshTrailPersonMark.Verified("Ana"), list[0].mark)
-        assertEquals(MeshTrailPersonMark.Known("Marko"), list[1].mark)
+        assertEquals(MeshTrailPersonMark.Known("Marko", renamed = true), list[1].mark)
         assertEquals(MeshTrailPersonMark.Lookalike("Ana"), list[2].mark)
         assertEquals(MeshTrailPersonMark.Unknown, list[3].mark)
         assertTrue(list[3].sharesName && list[4].sharesName)

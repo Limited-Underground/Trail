@@ -87,9 +87,11 @@ object MeshTrailPublicName {
 }
 
 /**
- * D-271 (DESIGN.md 5.1, SR-14): the form two public names are compared in. NFKC, case folded, then the UTS #39
- * confusable skeleton (Unicode confusables.txt, see the resource header for its version): "Ana" written with a Cyrillic A
- * and "ANA" both compare equal to "Ana". Only for comparing; never shown.
+ * D-271 (DESIGN.md 5.1, SR-14): the form two public names are compared in. NFKC; invisible characters (controls,
+ * zero-width, bidi marks, every [MeshTrailPublicName.forbidden] one) dropped; any run of spaces (no-break, ideographic,
+ * doubled) one space, none at the ends; case folded; then the UTS #39 confusable skeleton (Unicode confusables.txt,
+ * see the resource header for its version): "Ana" written with a Cyrillic A, "ANA" and "Ana\u00A0" all compare
+ * equal to "Ana". Only for comparing; never shown.
  */
 object MeshTrailNameSkeleton {
     private val table: Map<Int, String> by lazy {
@@ -107,6 +109,27 @@ object MeshTrailNameSkeleton {
 
     private fun fold(text: String) = text.uppercase(Locale.ROOT).lowercase(Locale.ROOT)
 
+    private fun space(c: Int) = Character.isWhitespace(c) || Character.isSpaceChar(c)
+
+    /** NFKC, without invisible characters, spaces collapsed and trimmed. */
+    private fun prepared(name: String): String {
+        val nfkc = Normalizer.normalize(name, Normalizer.Form.NFKC)
+        val out = StringBuilder(nfkc.length)
+        var pendingSpace = false
+        nfkc.codePoints().forEach { c ->
+            when {
+                space(c) -> pendingSpace = out.isNotEmpty()
+                MeshTrailPublicName.forbidden(c) -> Unit
+                else -> {
+                    if (pendingSpace) out.append(' ')
+                    pendingSpace = false
+                    out.appendCodePoint(c)
+                }
+            }
+        }
+        return out.toString()
+    }
+
     private fun map(text: String): String {
         val decomposed = Normalizer.normalize(text, Normalizer.Form.NFD)
         val mapped = StringBuilder(decomposed.length)
@@ -118,20 +141,21 @@ object MeshTrailNameSkeleton {
     }
 
     /** The case-folded skeleton: "ANA", "Ana" and "\u0410na" (Cyrillic A) give the same. */
-    fun of(name: String): String = map(fold(Normalizer.normalize(name, Normalizer.Form.NFKC)))
+    fun of(name: String): String = map(fold(prepared(name)))
 
     /**
      * The forms a name is compared in: the case-folded skeleton, and the skeleton taken before case folding, which
      * keeps a capital I looking like a small l ("PauI" and "Paul").
      */
     fun forms(name: String): Set<String> {
-        val nfkc = Normalizer.normalize(name, Normalizer.Form.NFKC)
-        return setOf(map(fold(nfkc)), Normalizer.normalize(fold(map(nfkc)), Normalizer.Form.NFD))
+        val clean = prepared(name)
+        return setOf(map(fold(clean)), Normalizer.normalize(fold(map(clean)), Normalizer.Form.NFD))
     }
 
-    /** Two names a person could take for each other. */
+    /** Two names a person could take for each other. An empty name (after cleaning) is like no other. */
     fun same(a: String, b: String): Boolean {
         val fa = forms(a)
+        if ("" in fa) return false
         return forms(b).any { it in fa }
     }
 }
@@ -167,10 +191,13 @@ class MeshTrailContact(
 
 /** What the Add a person list shows next to a name (DESIGN.md 4.1, 5.1). */
 sealed interface MeshTrailPersonMark {
-    /** A remembered contact, verified by QR or safety number. */
-    data class Verified(val contactName: String) : MeshTrailPersonMark
-    /** A remembered contact. */
-    data class Known(val contactName: String) : MeshTrailPersonMark
+    /**
+     * A remembered contact, verified by QR or safety number. [renamed]: it now uses a name that does not compare the
+     * same as the one the person knows it by.
+     */
+    data class Verified(val contactName: String, val renamed: Boolean = false) : MeshTrailPersonMark
+    /** A remembered contact; [renamed] as for [Verified]. */
+    data class Known(val contactName: String, val renamed: Boolean = false) : MeshTrailPersonMark
     /** The name looks like a contact's, but the key behind it is another one. */
     data class Lookalike(val contactName: String) : MeshTrailPersonMark
     /** Nobody this phone knows. */
@@ -187,14 +214,21 @@ data class MeshTrailNearbyPerson(
 
 /** D-271 (DESIGN.md 4.1, 5.1): marks for the people a search heard, from the phone's contact memory. */
 object MeshTrailPeopleNearby {
+    /**
+     * The key behind the reply (its token) decides Known or Verified. Whatever it is, a name that compares the same as
+     * another contact's gets the lookalike warning: a known device that takes a Verified contact's name is shown as
+     * "Not the device you know as …", never as Known. Contacts without a name are matched by key only.
+     */
     fun mark(heard: CompanionDirectResult.Heard, contacts: List<MeshTrailContact>): MeshTrailPersonMark {
-        contacts.firstOrNull { it.recognises(heard.probe, heard.salt, heard.token) }?.let {
-            return if (it.verified) MeshTrailPersonMark.Verified(it.name) else MeshTrailPersonMark.Known(it.name)
-        }
-        contacts.firstOrNull { MeshTrailNameSkeleton.same(it.name, heard.name) }?.let {
-            return MeshTrailPersonMark.Lookalike(it.name)
-        }
-        return MeshTrailPersonMark.Unknown
+        val owner = contacts.firstOrNull { it.recognises(heard.probe, heard.salt, heard.token) }
+        contacts.firstOrNull { other ->
+            other.name.isNotEmpty() && (owner == null || !other.sameKey(owner.key)) &&
+                MeshTrailNameSkeleton.same(other.name, heard.name)
+        }?.let { return MeshTrailPersonMark.Lookalike(it.name) }
+        if (owner == null) return MeshTrailPersonMark.Unknown
+        val renamed = owner.name.isNotEmpty() && !MeshTrailNameSkeleton.same(owner.name, heard.name)
+        return if (owner.verified) MeshTrailPersonMark.Verified(owner.name, renamed)
+            else MeshTrailPersonMark.Known(owner.name, renamed)
     }
 
     /** The list in the order heard, each with its mark; unknown entries sharing a name are flagged. */
