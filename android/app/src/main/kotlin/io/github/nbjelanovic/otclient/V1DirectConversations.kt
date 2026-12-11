@@ -23,7 +23,11 @@ sealed interface V1DirectInvite {
     }
     /** This board said yes; waiting for the other board to confirm. */
     data class Finishing(val binding: CompanionDirectBinding) : V1DirectInvite
-    data class Ended(val outcome: V1DirectOutcome) : V1DirectInvite
+    /**
+     * [binding]: the chat it is about, when there is one: the chat just started (CONNECTED, I-326) or the chat
+     * this device already has with that device (ALREADY, I-325).
+     */
+    data class Ended(val outcome: V1DirectOutcome, val binding: CompanionDirectBinding? = null) : V1DirectInvite
 }
 
 /** Text message ids stay below the board's location id space (top bit set). */
@@ -44,9 +48,18 @@ internal const val DIRECT_SEEN_IDS = 256
 internal const val DIRECT_COLLECTED_WAITING = 32
 /** A board that is busy (sending a text or receipt) is asked again this soon. */
 internal const val DIRECT_BUSY_RETRY_MILLIS = 5_000L
+/**
+ * D-276 (I-320): a sent text left without an answer this long counts toward the send pause even when the device
+ * never reported it failed: the device took it and still calls it queued (its own tries end within 30 s), or the
+ * device keeps refusing it as busy because an earlier frame of this chat still waits for the other device's ACK.
+ */
+internal const val DIRECT_NO_ANSWER_MILLIS = 60_000L
 
-/** NOT_CONNECTED: the device's attempt to reach the other device ended (a refused review or finish). */
-enum class V1DirectOutcome { CONNECTED, DECLINED, BLOCKED, FULL, EXPIRED, STALE, REFUSED, UNAVAILABLE, NOT_CONNECTED }
+/**
+ * NOT_CONNECTED: the device's attempt to reach the other device ended (a refused review or finish).
+ * ALREADY (I-325): this device already has a chat with that device, which the device never replaces.
+ */
+enum class V1DirectOutcome { CONNECTED, DECLINED, BLOCKED, FULL, EXPIRED, STALE, REFUSED, UNAVAILABLE, NOT_CONNECTED, ALREADY }
 
 data class V1DirectConversation(
     val slot: Int,
@@ -80,6 +93,10 @@ data class V1DirectMessage(
      * when any later acknowledgement in this chat shows the other device can be reached.
      */
     val missedAck: Boolean = false,
+    /** Sent: when the device last took a copy of it (0: not yet). */
+    val takenAtMillis: Long = 0L,
+    /** Sent: since when the device has refused every copy as busy (0: it isn't held back). */
+    val heldSinceMillis: Long = 0L,
 ) {
     /** Sent and not yet collected by the other phone: it goes again later. */
     val retrying: Boolean get() = outgoing && !gaveUp && delivery != CompanionDirectDelivery.COLLECTED
@@ -198,6 +215,9 @@ class V1DirectConversations(
         val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
         val list = messages[binding] ?: return null
         val now = nowMillis()
+        // I-322: while the device holds back a quick status, other texts wait, so the status is the
+        // first thing the device takes once it is free.
+        val statusHeld = list.any { it.retrying && it.heldSinceMillis > 0L && V1SendPause.alwaysSent(it.text) }
         for (i in list.indices) {
             val m = list[i]
             if (!m.retrying || m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED) continue
@@ -206,9 +226,28 @@ class V1DirectConversations(
                 continue
             }
             if (now < m.nextAttemptMillis) continue
+            if (statusHeld && !V1SendPause.alwaysSent(m.text)) continue
             return resend(conversation, binding, list, i, now) ?: continue
         }
         return null
+    }
+
+    /**
+     * D-276 (I-320): marks the sent texts the other device has left without an answer for [DIRECT_NO_ANSWER_MILLIS]
+     * although the device never reported them failed. On the 2026-12-11 bench the device kept the first text
+     * queued and refused every later one as busy, so no text counted and the pause never came.
+     */
+    fun noteUnanswered(binding: CompanionDirectBinding) {
+        val list = messages[binding] ?: return
+        val now = nowMillis()
+        for (i in list.indices) {
+            val m = list[i]
+            if (!m.outgoing || m.missedAck || V1DirectChatPause.acknowledged(m)) continue
+            val queued = m.delivery == CompanionDirectDelivery.QUEUED && m.takenAtMillis > 0L &&
+                now - m.takenAtMillis >= DIRECT_NO_ANSWER_MILLIS
+            val held = m.heldSinceMillis > 0L && now - m.heldSinceMillis >= DIRECT_NO_ANSWER_MILLIS
+            if (queued || held) list[i] = m.copy(missedAck = true)
+        }
     }
 
     private fun resend(conversation: V1DirectConversation, binding: CompanionDirectBinding,
@@ -296,6 +335,21 @@ class V1DirectConversations(
         }
     }
 
+    /**
+     * I-322: a quick status that never left this phone (the link closed while it waited its turn). It goes with the
+     * next resend once the chat is back; nothing went on air, so it says nothing about the other device.
+     */
+    fun notSent(binding: CompanionDirectBinding, messageId: UInt) {
+        messages[binding]?.let { list ->
+            val index = list.indexOfFirst { it.outgoing && it.messageId == messageId }
+            if (index >= 0 && list[index].delivery == null) {
+                list[index] = list[index].copy(delivery = CompanionDirectDelivery.FAILED, attempts = 0,
+                    nextAttemptMillis = nowMillis())
+            }
+        }
+        if (lastSend == binding to messageId) lastSend = null
+    }
+
     /** The protected connection dropped: board state must be read again, and invites start over. */
     fun disconnected() {
         slots.fill(null)
@@ -347,9 +401,16 @@ class V1DirectConversations(
                             missedAck = before.missedAck || result.phase == CompanionDirectDelivery.FAILED ||
                                 result.phase == CompanionDirectDelivery.UNCONFIRMED)
                         // D-276: an acknowledgement, even a late one for an older message, shows the other device
-                        // can be reached: messages already unanswered no longer count toward a send pause.
+                        // can be reached: messages already unanswered no longer count toward a send pause, and the
+                        // minute of the ones still waiting starts again (I-320).
                         if (!V1DirectChatPause.acknowledged(before) && V1DirectChatPause.acknowledged(list[index])) {
-                            for (i in list.indices) if (list[i].missedAck) list[i] = list[i].copy(missedAck = false)
+                            val at = nowMillis()
+                            for (i in list.indices) {
+                                val m = list[i]
+                                if (m.missedAck || m.takenAtMillis > 0L || m.heldSinceMillis > 0L) list[i] = m.copy(
+                                    missedAck = false, takenAtMillis = if (m.takenAtMillis > 0L) at else 0L,
+                                    heldSinceMillis = if (m.heldSinceMillis > 0L) at else 0L)
+                            }
                         }
                     }
                 }
@@ -377,21 +438,20 @@ class V1DirectConversations(
                     invite = V1DirectInvite.Ended(if (failed) V1DirectOutcome.NOT_CONNECTED else outcome(status))
                 }
             CompanionDirectOperation.ACCEPT -> (invite as? V1DirectInvite.Review)?.let {
-                invite = if (status == CompanionDirectStatus.OK) V1DirectInvite.Finishing(it.binding) else V1DirectInvite.Ended(outcome(status))
+                invite = if (status == CompanionDirectStatus.OK) V1DirectInvite.Finishing(it.binding) else refusedEnd(status, it.binding)
                 if (status == CompanionDirectStatus.OK) return CompanionDirectCommand.Finish(it.binding)
             }
             CompanionDirectOperation.DECLINE ->
                 if (status == CompanionDirectStatus.OK && (invite is V1DirectInvite.Waiting || invite is V1DirectInvite.Review)) {
                     invite = V1DirectInvite.Ended(V1DirectOutcome.DECLINED)
                 }
-            CompanionDirectOperation.FINISH -> if (invite is V1DirectInvite.Finishing && status != CompanionDirectStatus.BUSY) {
-                invite = V1DirectInvite.Ended(
-                    when (status) {
-                        CompanionDirectStatus.OK -> V1DirectOutcome.CONNECTED
-                        CompanionDirectStatus.REFUSED -> V1DirectOutcome.NOT_CONNECTED
-                        else -> outcome(status)
-                    },
-                )
+            CompanionDirectOperation.FINISH -> (invite as? V1DirectInvite.Finishing)?.takeIf { status != CompanionDirectStatus.BUSY }?.let {
+                invite = when (status) {
+                    // I-326: the screen opens this chat once the device lists it.
+                    CompanionDirectStatus.OK -> V1DirectInvite.Ended(V1DirectOutcome.CONNECTED, it.binding)
+                    CompanionDirectStatus.REFUSED -> V1DirectInvite.Ended(V1DirectOutcome.NOT_CONNECTED)
+                    else -> refusedEnd(status, it.binding)
+                }
             }
             CompanionDirectOperation.SEND -> lastSend?.let { (binding, id) -> sendAnswered(binding, id, status) }
             else -> Unit
@@ -405,7 +465,8 @@ class V1DirectConversations(
         messages[binding]?.let { list ->
             val index = list.indexOfFirst { it.outgoing && it.messageId == id }
             if (index >= 0) {
-                val now = list[index].delivery
+                val m = list[index]
+                val now = m.delivery
                 // A copy sent again (D-264) only moves a failed or unconfirmed text back to queued.
                 val next = when (now) {
                     null -> phase
@@ -413,10 +474,18 @@ class V1DirectConversations(
                         if (status == CompanionDirectStatus.OK) phase else now
                     else -> now
                 }
-                // Busy: the board is still sending a text or a receipt; try again soon, not after the full wait.
-                val soon = if (status == CompanionDirectStatus.BUSY && next == CompanionDirectDelivery.FAILED)
-                    nowMillis() + DIRECT_BUSY_RETRY_MILLIS else list[index].nextAttemptMillis
-                list[index] = list[index].copy(delivery = next, nextAttemptMillis = soon)
+                val at = nowMillis()
+                list[index] = when (status) {
+                    // The device took this copy: the other device's answer is awaited from now (I-320).
+                    CompanionDirectStatus.OK -> m.copy(delivery = next, takenAtMillis = at, heldSinceMillis = 0L)
+                    // Busy: the device is still sending an earlier text, receipt or position of this chat. This
+                    // copy didn't go, so it isn't counted as one and goes again soon, not after the full wait.
+                    // Held back a whole minute, it counts toward the send pause (I-320, noteUnanswered).
+                    CompanionDirectStatus.BUSY -> m.copy(delivery = next, attempts = (m.attempts - 1).coerceAtLeast(0),
+                        nextAttemptMillis = at + DIRECT_BUSY_RETRY_MILLIS,
+                        heldSinceMillis = m.heldSinceMillis.takeIf { it > 0L } ?: at)
+                    else -> m.copy(delivery = next, heldSinceMillis = 0L)
+                }
             }
         }
         if (lastSend == binding to id) lastSend = null
@@ -463,6 +532,24 @@ class V1DirectConversations(
         now == CompanionDirectDelivery.COLLECTED -> now
         now == CompanionDirectDelivery.DELIVERED && answer != CompanionDirectDelivery.COLLECTED -> now
         else -> answer
+    }
+
+    /**
+     * I-325: the device answers "stale" when it already has a live chat with the device just found: it never
+     * replaces one (the person ends it first). That is said as it is, with the chat to open; other stale
+     * answers keep their meaning.
+     */
+    private fun refusedEnd(status: CompanionDirectStatus, reviewed: CompanionDirectBinding): V1DirectInvite.Ended {
+        val existing = if (status == CompanionDirectStatus.STALE) liveChatWith(reviewed) else null
+        return if (existing != null) V1DirectInvite.Ended(V1DirectOutcome.ALREADY, existing.binding)
+            else V1DirectInvite.Ended(outcome(status))
+    }
+
+    /** A chat this device holds with the device of [reviewed], other than the attempt itself. */
+    internal fun liveChatWith(reviewed: CompanionDirectBinding): V1DirectConversation? = slots.firstOrNull {
+        it != null && it.binding != reviewed && it.binding.peer.contentEquals(reviewed.peer) &&
+            (it.state == CompanionDirectState.ACCEPTED || it.state == CompanionDirectState.READY ||
+                it.state == CompanionDirectState.ENDING)
     }
 
     private fun outcome(status: CompanionDirectStatus) = when (status) {

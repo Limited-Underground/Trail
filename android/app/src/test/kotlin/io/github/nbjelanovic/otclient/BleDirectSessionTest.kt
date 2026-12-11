@@ -104,7 +104,7 @@ class BleDirectSessionTest {
         assertIs<V1DirectInvite.Finishing>(h.store.model.invite)
         assertTrue(h.session.poll())
         h.answer(plain(CompanionDirectOperation.FINISH))
-        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.CONNECTED), h.store.model.invite)
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.CONNECTED, binding), h.store.model.invite)
         h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.ACCEPTED, 0uL)))
         assertEquals(1, h.session.state().chats.size)
         assertFalse(h.session.state().chats.single().conversation.composerEnabled)
@@ -286,6 +286,113 @@ class BleDirectSessionTest {
         assertEquals(1, h.session.state().chats.size)
         h.drainReads()
         assertTrue(h.session.state().chats.isEmpty(), "an empty slot on the board ends it")
+    }
+
+    @Test
+    fun withTheOtherDeviceOffNeedAssistanceStillSendsFirstAndThePauseComes() {
+        // I-322/I-320, 2026-12-11 bench: the other device was off; this device kept the first text queued and answered
+        // every later send "busy" ("Your device is still sending"). Need assistance must still go.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        var boardFree = false
+        val taken = mutableListOf<String>()
+        fun board(c: CompanionDirectCommand): ByteArray = when (c) {
+            is CompanionDirectCommand.Send -> if (boardFree || taken.isEmpty()) plain(CompanionDirectOperation.SEND)
+                .also { taken += c.text.text } else plain(CompanionDirectOperation.SEND, CompanionDirectStatus.BUSY)
+            is CompanionDirectCommand.PollDelivery -> delivery(0, 3uL, c.messageId, CompanionDirectDelivery.QUEUED)
+            is CompanionDirectCommand.PollReceived -> plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)
+            is CompanionDirectCommand.PollLocation -> plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
+            is CompanionDirectCommand.Read -> if (c.slot == 0) readResult(0, CompanionDirectState.READY, 3uL) else readEmpty(c.slot)
+            else -> error("unexpected $c")
+        }
+        // One poll a second (the runtime's timer), plus the follow-ups it asks for at once.
+        fun runFor(millis: Long) {
+            val end = h.now + millis
+            while (h.now < end) {
+                h.now += 1_000L
+                if (h.session.poll()) h.answer(board(h.last.second))
+                while (h.session.waiting && h.session.poll()) h.answer(board(h.last.second))
+            }
+        }
+        val help = V1DirectChatRules.assistanceLabel
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(board(h.last.second))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "two")))
+        // Need assistance tapped before the device answered: kept, not turned away with "Try again in a moment".
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, help)))
+        assertTrue(h.session.state().busy)
+        h.answer(board(h.last.second))
+        assertTrue(h.session.state().notice!!.contains("still sending"))
+        assertTrue(h.session.poll())
+        assertEquals(help, assertIs<CompanionDirectCommand.Send>(h.last.second).text.text, "it goes next")
+        h.answer(board(h.last.second))
+
+        runFor(55_000L)
+        val chat = { h.session.state().chats.single() }
+        assertFalse(V1DirectChatPause.of(chat().messages).paused)
+        runFor(10_000L)
+        assertTrue(V1DirectChatPause.of(chat().messages).paused, "the pause comes once they waited a minute")
+        assertEquals(listOf("one"), taken)
+        assertTrue(h.sent.count { (it.second as? CompanionDirectCommand.Send)?.text?.text == help } > 5,
+            "Need assistance keeps being offered to the device")
+
+        // The device frees up: Need assistance is the first thing it takes.
+        boardFree = true
+        runFor(10_000L)
+        assertEquals(listOf("one", help, "two"), taken)
+    }
+
+    @Test
+    fun aQuickStatusWaitingWhenTheLinkClosesGoesOnceTheChatIsBack() {
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, V1DirectChatRules.assistanceLabel)))
+        assertFalse(h.session.submit(V1DirectAction.Send(binding, "two")), "other texts still wait for the first answer")
+        h.session.close()
+        val waiting = h.store.model.messages(binding).last()
+        assertEquals(CompanionDirectDelivery.FAILED, waiting.delivery, "never left the phone")
+        assertFalse(waiting.missedAck, "says nothing about the other device")
+        assertEquals(h.now, waiting.nextAttemptMillis, "goes with the next resend")
+    }
+
+    @Test
+    fun aMessageNoticeStaysInItsChatAndGoesWhenTheChatDoes() {
+        // I-328, 2026-12-11 bench: after both devices were erased, "still sending" was still on Start a chat.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")))
+        h.answer(plain(CompanionDirectOperation.SEND, CompanionDirectStatus.BUSY))
+        val state = h.session.state()
+        assertEquals("Your device is still sending. MeshTrail will send it in a moment.", state.noticeFor(binding))
+        assertNull(state.generalNotice, "not shown on Start a chat or Blocked devices")
+        // The device's chats go away (erased): the notice goes with its chat.
+        h.session.submit(V1DirectAction.Refresh)
+        h.drainReads()
+        assertTrue(h.session.state().chats.isEmpty())
+        assertNull(h.session.state().notice)
+        // A notice about the device itself still shows on Start a chat.
+        h.writes = false
+        assertFalse(h.session.submit(V1DirectAction.StartChat))
+        assertEquals("Your device didn't answer. Try again.", h.session.state().generalNotice)
+    }
+
+    @Test
+    fun watchingForApprovalsIsNeverTurnedAwayWhileARequestIsOut() {
+        // I-327: the screen asks while this phone's own pairing request, or another request, is still out.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")), "a request of the person's is out")
+        assertTrue(h.session.submit(V1DirectAction.WatchApprovals(true)))
+        assertTrue(h.store.approvalWatch)
+        assertNull(h.session.state().notice, "no \"try again\" for it")
+        h.answer(plain(CompanionDirectOperation.SEND))
+        assertEquals(DIRECT_POLL_FAST_MILLIS, h.session.pollDelayMillis())
+        assertTrue(h.session.submit(V1DirectAction.WatchApprovals(false)))
+        assertFalse(h.store.approvalWatch)
     }
 
     @Test
