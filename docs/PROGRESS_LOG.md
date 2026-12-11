@@ -4,7 +4,6 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-10
 
-<<<<<<< HEAD
 ### OT-0422 Chat renewal takes one flash step per main-loop pass (Portfolio I-288)
 
 Part of #100. Owner decision D-282 (verified 2026-12-10 audit A-4, the I-255 class). No board or phone
@@ -44,7 +43,6 @@ was touched.
   for good on its old session: opening a chat makes a fresh F5 session object whose leases are RAM,
   so it is ready only after a new exchange, and each exchange first reserves a higher allocation
   durably. What is left: the final pass still makes the text start's 12 writes (Portfolio I-319).
-=======
 ### OT-0423 Android unit tests and Debug lint run in CI (Portfolio I-290)
 
 Part of #77. Owner decision D-282 (verified 2026-12-10 audit A-17).
@@ -59,7 +57,6 @@ Part of #77. Owner decision D-282 (verified 2026-12-10 audit A-17).
 - Local check of the same Gradle command on `origin/main` `ee649c65` (Windows, Java 17, warm download
   cache, cold project cache, the PC also running two firmware builds): 1,318 unit tests, 0 failures,
   Debug lint clean, 28 min 7 s. The CI time is on the PR's first run.
->>>>>>> origin/main
 
 ### OT-0421 People nearby: a discovery frame waiting in the radio goes only while still wanted (Portfolio I-287)
 
