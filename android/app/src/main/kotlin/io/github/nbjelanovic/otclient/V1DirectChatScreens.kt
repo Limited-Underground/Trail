@@ -4,6 +4,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -71,12 +73,21 @@ internal object V1DirectChatReadMarks {
         chat.messages.filter { !it.outgoing && it.atMillis > (seen[chat.key.key] ?: 0L) }
 }
 
-/** The Messages list's way in: start a chat or enter a code, and the blocked devices. */
+/** The Messages list's way in: Add a person, start a chat or enter a code, and the blocked devices. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun V1DirectChatButtons(state: V1DirectChatState, onStart: () -> Unit, onEnterCode: () -> Unit, onBlocked: () -> Unit) {
+internal fun V1DirectChatButtons(
+    state: V1DirectChatState,
+    onAddPerson: () -> Unit,
+    onStart: () -> Unit,
+    onEnterCode: () -> Unit,
+    onBlocked: () -> Unit,
+) {
     if (state.available != true) return
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = onStart, modifier = Modifier.heightIn(min = 48.dp)) { Text("Start a chat") }
+    Button(onClick = onAddPerson, modifier = Modifier.heightIn(min = 48.dp)) { Text(V1PeopleNearbyText.TITLE) }
+    // Wraps at large text and on narrow phones (D-219: 320 dp, 200 %).
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = onStart, modifier = Modifier.heightIn(min = 48.dp)) { Text("Start a chat") }
         OutlinedButton(onClick = onEnterCode, modifier = Modifier.heightIn(min = 48.dp)) { Text("Enter code") }
     }
     if (state.blocked.isNotEmpty()) {
@@ -228,7 +239,7 @@ private fun ReviewCard(invite: V1DirectInvite.Review, state: V1DirectChatState, 
  * is Ready and open on screen, and either person can turn it off at any time.
  */
 @Composable
-private fun ShareChoice(label: String, state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
+internal fun ShareChoice(label: String, state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
     Row(Modifier.fillMaxWidth().toggleable(value = state.shareChoice, role = Role.Checkbox,
         onValueChange = { onAction(V1DirectAction.ShareWhenStarted(it)) }),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -398,7 +409,7 @@ private fun DirectBubble(message: V1DirectMessage, nowMillis: Long) {
 }
 
 @Composable
-private fun DirectCard(title: String, content: @Composable () -> Unit) {
+internal fun DirectCard(title: String, content: @Composable () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
