@@ -61,6 +61,9 @@ new one.
 | L-35 | - | Bench every pairing route with each board starting it | 2026-12-10 D-271 bench, I-265 |
 | L-36 | - | Read the flash layer under a file system before trusting its power-loss guarantee | wio-tracker-l1-pro/W-004, I-274 |
 | L-37 | - | Confirm the capture is live in the session before the first line of device code | wio-tracker-l1-pro/W-005, I-283 |
+| L-38 | - | After every USB swap, check each board's log is growing before going on | 2026-12-11 D-271 bench rerun |
+| L-39 | - | When driving a phone over adb, hide the keyboard before tapping | 2026-12-11 D-271 bench rerun |
+| L-40 | - | Put a board-restart step last in a sitting, or plan an erase after it | 2026-12-11 D-271 bench rerun, I-321 to I-323 |
 
 ## L-01: Freeze the board identity first
 
@@ -359,3 +362,27 @@ The nRF52 core offers `InternalFS`, LittleFS on the 7 internal-flash pages at 0x
 - source: wio-tracker-l1-pro/W-005, I-283
 
 The owner approved Firmwright phases 1 to 3 to be ready before the first Wio code (D-252), and they were. But the session that wrote the Wio storage layer (Trail PR #412) was started in the workspace folder, and the hooks live in the Trail repo's `.claude/settings.json`, so they never loaded: no build was captured, no transcript archived, nothing enforced. It was found only when the owner asked, and the records were backfilled from build logs and the transcript. The prevention: a tool being installed does not mean it is running. Before the first line of device code, the session checks that the capture is live: the hook's start message appears, or a harmless build command adds a record to `D:\LimitedUnderground\Build\firmwright\evidence`. If it is not live, stop and start the session in the Trail checkout.
+
+## L-38: After every USB swap, check each board's log is growing before going on (Heltec V4, 2026-12-11 bench)
+
+- device: Heltec V4
+- date: 2026-12-11
+- source: 2026-12-11 D-271 checkpoint 1 rerun bench
+
+Board A's serial capture was restarted while board A was off USB for an erase swap. It only reconnected 14 minutes later, so board A's log has no lines for the chat setup and the first pairing attempt of Part C. Board B's log and the phones' logs covered the window, but board A's side of a failing pairing was lost. After any swap or restart of the capture, look at the last lines of each board's log and check they are new before the next step.
+
+## L-39: When driving a phone over adb, hide the keyboard before tapping (Android, 2026-12-11 bench)
+
+- device: Samsung S24 and Note20 test phones
+- date: 2026-12-11
+- source: 2026-12-11 D-271 checkpoint 1 rerun bench
+
+The operator drove both phones over adb (`uiautomator dump`, `input tap`, `input text`). After typing a code, two taps on Connect did nothing: the on-screen keyboard covered the button, and the UI dump still listed the button, with coordinates under the keyboard. Pressing Back (`keyevent 4`) hid the keyboard and the next tap worked. Hide the keyboard after typing, then read the screen again before tapping. Also scroll to a card before deciding it is missing: the dump lists only what is on screen.
+
+## L-40: Put a board-restart step last in a sitting, or plan an erase after it (Heltec V4, I-321 to I-323)
+
+- device: Heltec V4
+- date: 2026-12-11
+- source: 2026-12-11 D-271 checkpoint 1 rerun bench; I-321, I-322, I-323
+
+Switching board B off and on mid-chat (step A2) left the chat stuck on both boards: the restarted board never reopened it, the other board kept retrying, sends and End chat stopped working, and RST did not help. Only erasing `ot_state` on both boards cleared it, which cost a USB swap per board. Until restarts are known to be safe, put the restart step last in the sitting, or put an erase right after it in the step table, so the later steps start from clean boards.
