@@ -89,10 +89,21 @@ struct DirectLaunchRuntime {
     bool launch_allowed() { ++queries; return current; }
 };
 DirectLaunchRuntime g_direct;
+// D-271 people nearby (I-287): a queued discovery frame launches only while
+// the discovery owner still wants it (Discoverable on, same phone session).
+// The owner's own answer is tested on the real BoardDiscovery in
+// discovery_board_tests (a_frame_in_the_radio_goes_only_while_wanted).
+bool g_discovery_frame_queued=false;
+struct DiscoveryLaunchOwner {
+    bool wanted{};
+    unsigned queries{};
+};
+DiscoveryLaunchOwner g_discovery;
 namespace opentrail::target::heltec_v4_bench {
 struct TestRegion { unsigned selection_id; };
 TestRegion companion_configuration_region() { return {g_region_id}; }
 DirectLaunchRuntime& direct_radio() { return g_direct; }
+bool direct_discovery_launch_allowed(std::uint64_t) { ++g_discovery.queries; return g_discovery.wanted; }
 }
 // Generated verbatim from app_main.cpp by the Python runner, not a test copy.
 #include "app_pairing_permission.inc"
@@ -301,6 +312,58 @@ void join_launch_cases() {
         }
     }
 }
+// I-287: a discovery reply handed to the radio waits out a CAD back-off; the
+// person turns Discoverable off meanwhile (or during the CAD scan itself). It
+// must not go. Region first, then the owner's word; nothing else is asked.
+void discovery_launch_cases() {
+    for (unsigned region : {1U, 2U}) {
+        for (unsigned when = 0; when < 3; ++when) {  // 0 stays on, 1 off during back-off, 2 off during CAD
+            ++groups;
+            mock::reset();
+            Random random;
+            HeltecV4Lora radio{random};
+            g_region_id = region;
+            g_pairing_frame_queued = false;
+            g_discovery_frame_queued = true;
+            g_discovery = {true, 0};
+            g_board_messaging = {};  // discovery runs only without a board pair
+            const std::array<std::uint8_t, 6> frame{'O', 'D', 0x12, 1, 2, 3};
+            radio.set_transmit_permission(&lora_transmit_permitted, nullptr);
+            CHECK(radio.start());
+            CHECK(radio.send({frame.data(), frame.size()}, 100).accepted());
+            mock::airtime_us = 1000;
+            std::uint64_t now = 100;
+            if (region == 1) {
+                // The channel is busy: the reply waits in the radio.
+                mock::now_us = 100000;
+                mock::cad_result = RADIOLIB_LORA_DETECTED;
+                mock::callback = [](const std::string& op) { if (op == "cad_result") mock::now_us += 1000; };
+                radio.launch_queued(now);
+                CHECK(mock::count("start_tx") == 0 && radio.status().transmit_queue_depth == 1);
+                if (when == 1) g_discovery.wanted = false;  // hidden while it waits
+                now += 10;
+                mock::now_us = static_cast<std::int64_t>(now * 1000);
+                mock::cad_result = RADIOLIB_CHANNEL_FREE;
+                mock::callback = [when](const std::string& op) {
+                    if (op == "cad_result" && when == 2) g_discovery.wanted = false;  // hidden during CAD
+                };
+            }
+            radio.launch_queued(now);
+            const bool sent = mock::count("start_tx") != 0;
+            CHECK(sent == (region == 1 && when == 0));
+            CHECK(radio.counters().tx_prelaunch_dropped == (sent ? 0U : 1U));
+            CHECK(radio.status().transmit_queue_depth == 0);
+            CHECK((g_discovery.queries != 0) == (region == 1));
+            CHECK(g_board_messaging.queries == 0 && g_direct.queries == 0);
+            std::cout << "CASE discovery region=" << region << " hidden=" << when << " sent=" << sent << '\n';
+            mock::callback = {};
+            radio.stop();
+            g_discovery_frame_queued = false;
+            g_discovery = {};
+            g_board_messaging = {};
+        }
+    }
+}
 int main(int argc, char**) {
     if (argc == 1) {
     for(const bool version2:{false,true})
@@ -314,6 +377,7 @@ int main(int argc, char**) {
     }
     messaging_launch_cases();
     join_launch_cases();
+    discovery_launch_cases();
     if(failures){std::cerr<<failures<<" failed checks in "<<groups<<" composed launch cases\n";return 1;}
     std::cout<<"PASS "<<groups<<" composed pairing launch groups\n";return 0;
 }
