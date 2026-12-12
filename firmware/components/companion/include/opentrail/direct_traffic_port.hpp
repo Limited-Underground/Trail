@@ -34,6 +34,11 @@ public:
                                   DirectConfigurationDelivery& out) = 0;
     virtual DirectResult location(std::size_t slot, std::uint64_t generation, DirectLocationPin& out) = 0;
     virtual DirectResult collected(std::size_t slot, std::uint64_t generation, std::uint32_t sender_id) = 0;
+    // D-287: the other device's own public name, as it sent it inside this
+    // conversation's authenticated session, for exactly this slot and binding.
+    // False when none is held (none came yet, or an older peer sends none).
+    virtual bool peer_name(std::size_t /*slot*/, const DirectBinding& /*binding*/,
+                           DirectConfigurationPeerName& /*out*/) const { return false; }
 };
 
 }  // namespace opentrail::companion

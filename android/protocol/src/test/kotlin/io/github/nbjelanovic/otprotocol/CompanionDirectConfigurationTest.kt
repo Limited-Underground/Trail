@@ -101,8 +101,26 @@ class CompanionDirectConfigurationTest {
         assertEquals(CompanionDirectState.READY, ready.state)
         assertEquals(0x0807060504030201uL, ready.generation)
         assertEquals(binding, ready.binding)
+        assertNull(ready.peerName)  // a board on older firmware, or no name held yet
         val empty = assertIs<CompanionDirectResult.Conversation>(codec.decodeResult(row("read-empty")))
         assertNull(empty.binding)
+        // D-287: the other device's own name follows the binding on an accepted or Ready chat.
+        val named = assertIs<CompanionDirectResult.Conversation>(codec.decodeResult(row("read-ready-name")))
+        assertEquals("Ana", named.peerName)
+        assertEquals(binding, named.binding)
+        assertEquals(0x0807060504030201uL, named.generation)
+        assertEquals("Ana", assertIs<CompanionDirectResult.Conversation>(codec.decodeResult(row("read-accepted-name"))).peerName)
+        assertEquals("Zoë Ж", assertIs<CompanionDirectResult.Conversation>(codec.decodeResult(row("read-ready-name-utf8"))).peerName)
+        assertEquals("x".repeat(44), assertIs<CompanionDirectResult.Conversation>(codec.decodeResult(row("read-ready-name-44"))).peerName)
+        assertEquals(44, CompanionDirectConfigurationCodec.PEER_NAME_BYTES)
+        for (name in listOf("read-ready-name-45", "read-name-size-short", "read-name-size-long", "read-name-reserved",
+                "read-waiting-name", "read-ending-name", "read-name-control", "read-name-bad-utf8")) {
+            assertNull(codec.decodeResult(row(name)), name)
+        }
+        // A name is never written to a log.
+        assertTrue("Ana" !in named.toString())
+        // Short reads never reach past their end.
+        for (size in 8..11) assertNull(codec.decodeResult(row("read-ready").copyOf(size)))
         val busy = assertIs<CompanionDirectResult.Plain>(codec.decodeResult(row("finish-busy")))
         assertEquals(CompanionDirectOperation.FINISH, busy.operation)
         assertEquals(CompanionDirectStatus.BUSY, busy.status)

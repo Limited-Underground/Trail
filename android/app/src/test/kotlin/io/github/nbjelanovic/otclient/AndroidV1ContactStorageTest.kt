@@ -33,7 +33,7 @@ class AndroidV1ContactStorageTest {
     @Test fun contactsRoundTripThroughTheFile() {
         val storage = AndroidV1ContactStorage(context)
         assertEquals(V1ContactLoad.Empty, storage.read())
-        val list = listOf(MeshTrailContact(key(1), "Ana", 5, verified = true, MeshTrailContactSource.QR))
+        val list = listOf(MeshTrailContact(key(1), "Ana", 5, MeshTrailContactSource.QR))
         assertTrue(storage.write(list))
         assertEquals(V1ContactLoad.Loaded(list), storage.read())
     }

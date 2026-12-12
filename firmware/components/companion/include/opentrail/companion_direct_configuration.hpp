@@ -28,7 +28,12 @@ enum class DirectConfigurationOperation : std::uint8_t {
     accept = 3,        // binding: local consent for exactly that peer and scope
     decline = 4,
     finish = 5,        // binding: busy until both boards have committed
-    read = 6,          // slot: conversation state and current traffic generation
+    // slot: conversation state and current traffic generation. ok: slot,
+    // state, name size, 1 reserved, u64 generation, binding, then (D-287) the
+    // other device's own name when this board holds one for exactly that
+    // binding (accepted or ready only): 0 to 44 bytes, so 84 to 128 bytes in
+    // all. The name came inside the conversation's authenticated session.
+    read = 6,
     end = 7,           // binding
     block = 8,         // binding
     unblock = 9,       // peer
@@ -144,6 +149,13 @@ struct DirectConfigurationLocation {
     std::int32_t longitude_e4{0};
 };
 
+// D-287: the other device's own public name in a read ok (size 0: none held).
+inline constexpr std::size_t kDirectConfigurationPeerNameBytes = 44;
+struct DirectConfigurationPeerName {
+    std::uint8_t size{0};
+    std::array<std::uint8_t, kDirectConfigurationPeerNameBytes> bytes{};
+};
+
 // D-271 approval slot fields (kinds as ApprovalKind: 7 is a board pairing).
 struct DirectConfigurationApproval {
     std::array<std::uint8_t, kDirectConfigurationAttemptBytes> attempt{};
@@ -189,12 +201,13 @@ struct DirectConfigurationCommand {
 struct DirectConfigurationResult {
     DirectConfigurationOperation operation{DirectConfigurationOperation::review};
     DirectConfigurationStatus status{DirectConfigurationStatus::unavailable};
-    // review ok: binding. read ok: slot, state, generation, binding.
+    // review ok: binding. read ok: slot, state, generation, binding, peer_name.
     // read_blocked ok: slot, binding.peer.
     std::uint8_t slot{0};
     DirectConfigurationState state{DirectConfigurationState::empty};
     std::uint64_t generation{0};
     DirectConfigurationBinding binding{};
+    DirectConfigurationPeerName peer_name{};  // read ok (D-287), zero padded
     DirectConfigurationText text{};  // received; delivery uses slot, generation, message_id
     DirectConfigurationDelivery phase{DirectConfigurationDelivery::queued};
     DirectConfigurationLocation location{};  // location ok

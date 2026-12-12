@@ -165,13 +165,13 @@ enum class MeshTrailContactSource { NEARBY, QR, CODE }
 
 /**
  * D-271 (DESIGN.md 5.1): a board this phone completed a chat with. [key] is the board's identity key; [name] the
- * last name the person used for it here; [verified] only after a QR scan of their screen or a matching safety number.
+ * device's own name, the first one it sent inside a chat's authenticated session (D-287; empty until then). There is
+ * no Verified (D-289).
  */
 class MeshTrailContact(
     key: ByteArray,
     val name: String,
     val firstSeenMillis: Long,
-    val verified: Boolean,
     val source: MeshTrailContactSource,
 ) {
     private val k = key.copyOf()
@@ -179,24 +179,23 @@ class MeshTrailContact(
     val deviceId: String? get() = MeshTrailDeviceId.of(k)
     fun sameKey(other: ByteArray) = MessageDigest.isEqual(k, other)
     fun recognises(probe: ByteArray, salt: ByteArray, token: ByteArray) = MeshTrailReplyToken.matches(k, probe, salt, token)
-    fun copy(
-        name: String = this.name,
-        verified: Boolean = this.verified,
-    ) = MeshTrailContact(k, name, firstSeenMillis, verified, source)
+    fun copy(name: String = this.name) = MeshTrailContact(k, name, firstSeenMillis, source)
     override fun equals(other: Any?) = other is MeshTrailContact && k.contentEquals(other.k) && name == other.name &&
-        firstSeenMillis == other.firstSeenMillis && verified == other.verified && source == other.source
-    override fun hashCode() = listOf(k.contentHashCode(), name, firstSeenMillis, verified, source).hashCode()
-    override fun toString() = "MeshTrailContact(source=$source, verified=$verified, redacted)"
+        firstSeenMillis == other.firstSeenMillis && source == other.source
+    override fun hashCode() = listOf(k.contentHashCode(), name, firstSeenMillis, source).hashCode()
+    override fun toString() = "MeshTrailContact(source=$source, redacted)"
 }
 
 /** What the Add a person list shows next to a name (DESIGN.md 4.1, 5.1). */
 sealed interface MeshTrailPersonMark {
     /**
-     * A remembered contact, verified by QR or safety number. [renamed]: it now uses a name that does not compare the
-     * same as the one the person knows it by.
+     * D-289: never given any more (there is no Verified). Kept only while screens still name it; remove it with them.
      */
     data class Verified(val contactName: String, val renamed: Boolean = false) : MeshTrailPersonMark
-    /** A remembered contact; [renamed] as for [Verified]. */
+    /**
+     * A remembered contact. [renamed]: it now uses a name that does not compare the same as the one the person knows
+     * it by.
+     */
     data class Known(val contactName: String, val renamed: Boolean = false) : MeshTrailPersonMark
     /** The name looks like a contact's, but the key behind it is another one. */
     data class Lookalike(val contactName: String) : MeshTrailPersonMark
@@ -215,15 +214,15 @@ data class MeshTrailNearbyPerson(
 /** D-271 (DESIGN.md 4.1, 5.1): marks for the people a search heard, from the phone's contact memory. */
 object MeshTrailPeopleNearby {
     /**
-     * The key behind the reply (its token) decides Known or Verified. A known device using the name the person knows
-     * it by is just that, even if another contact has the same name. Otherwise a name that compares the same as
-     * another contact's gets the lookalike warning: a known device that takes a Verified contact's name is shown as
-     * "Not the device you know as …", never as Known. Contacts without a name are matched by key only.
+     * The key behind the reply (its token) decides Known. A known device using the name the person knows it by is
+     * just that, even if another contact has the same name. Otherwise a name that compares the same as another
+     * contact's gets the lookalike warning: a known device that takes another contact's name is shown as "Not the
+     * device you know as …", never as Known. Contacts without a name are matched by key only. No Verified (D-289).
      */
     fun mark(heard: CompanionDirectResult.Heard, contacts: List<MeshTrailContact>): MeshTrailPersonMark {
         val owner = contacts.firstOrNull { it.recognises(heard.probe, heard.salt, heard.token) }
         if (owner != null && owner.name.isNotEmpty() && MeshTrailNameSkeleton.same(owner.name, heard.name)) {
-            return if (owner.verified) MeshTrailPersonMark.Verified(owner.name) else MeshTrailPersonMark.Known(owner.name)
+            return MeshTrailPersonMark.Known(owner.name)
         }
         contacts.firstOrNull { other ->
             other.name.isNotEmpty() && (owner == null || !other.sameKey(owner.key)) &&
@@ -231,8 +230,7 @@ object MeshTrailPeopleNearby {
         }?.let { return MeshTrailPersonMark.Lookalike(it.name) }
         if (owner == null) return MeshTrailPersonMark.Unknown
         val renamed = owner.name.isNotEmpty() && !MeshTrailNameSkeleton.same(owner.name, heard.name)
-        return if (owner.verified) MeshTrailPersonMark.Verified(owner.name, renamed)
-            else MeshTrailPersonMark.Known(owner.name, renamed)
+        return MeshTrailPersonMark.Known(owner.name, renamed)
     }
 
     /** The list in the order heard, each with its mark; unknown entries sharing a name are flagged. */
