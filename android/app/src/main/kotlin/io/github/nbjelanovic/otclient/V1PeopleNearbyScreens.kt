@@ -48,7 +48,6 @@ internal object V1PeopleNearbyText {
     const val OTHER_WAYS = "Other ways"
     const val BY_CODE = "Start a chat by code"
     const val BY_CODE_HELP = "Both phones use a 6-digit code."
-    const val VERIFIED = "Verified"
     const val KNOWN = "Known"
     const val TWO_DEVICES = "Two devices use this name"
     fun renamed(contact: String) = "Known \u00B7 you know this device as $contact"
@@ -163,17 +162,14 @@ private fun PersonRow(person: MeshTrailNearbyPerson, onClick: () -> Unit) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(person.heard.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                 color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-            when (mark) {
-                is MeshTrailPersonMark.Verified -> Text(
-                    if (mark.renamed) "${V1PeopleNearbyText.VERIFIED} \u00B7 you know this device as ${mark.contactName}"
-                    else V1PeopleNearbyText.VERIFIED,
-                    color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                is MeshTrailPersonMark.Known -> Text(
+            // D-289: no Verified mark; a device this phone has had a chat with is Known.
+            when {
+                mark is MeshTrailPersonMark.Known -> Text(
                     if (mark.renamed) V1PeopleNearbyText.renamed(mark.contactName) else V1PeopleNearbyText.KNOWN,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                is MeshTrailPersonMark.Lookalike -> Text(V1PeopleNearbyText.lookalike(mark.contactName),
+                mark is MeshTrailPersonMark.Lookalike -> Text(V1PeopleNearbyText.lookalike(mark.contactName),
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                MeshTrailPersonMark.Unknown -> if (person.sharesName) Text(V1PeopleNearbyText.TWO_DEVICES,
+                mark == MeshTrailPersonMark.Unknown && person.sharesName -> Text(V1PeopleNearbyText.TWO_DEVICES,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }

@@ -34,12 +34,16 @@ work only; no phone or board was touched.
   (the device-name exchange is another session's work). The direct-chat notification uses the same name and
   honours Mute.
 - Group chat: an options button that opens the Group tab (D-285 item 10).
+- D-289 (no Verified): Chat options, Contacts and Add a person show Known only; the app no longer uses
+  `MeshTrailPersonMark.Verified`, so the D-287 names session can delete it with the stored Verified flag.
+  The proposal and mockups still show Verify and Verified; they were not changed.
 - Not built: Block for a contact with no open chat (the mockup shows it; the device's Block needs the chat,
-  Portfolio I-340). D-289 is applied on these screens only; Add a person still shows Verified (I-341).
+  Portfolio I-340).
 - Tests: `V1ChatOptionsUiTest` (the chat's title bar and what left it; Chat options content; End and Block
   confirmations; opening Chat options keeps sharing on and leaving both stops it; a muted chat still posts
   Need assistance; Contacts order, blocked mark, Remove refused with an open chat, Unblock, Start a chat; a
   nickname shown instead of the device's name; the group options button opens the Group tab),
+  `V1AddPersonUiTest` and `V1ScreenSizeMatrixTest` (Add a person with Known marks only),
   `V1ContactsRulesTest` (rows, Remove, mute per chat, nicknames, the title line) and
   `V1ChatOptionsLayoutTest` (the chat, Chat options, its confirmations, Contacts and the contact pages at
   360 and 320 dp, 100 % and 200 % text, Dark and Light: every control and text reachable and whole).

@@ -131,7 +131,7 @@ window size. Host-tested, not yet on a phone
 ([progress entry](PROGRESS_LOG.md#ot-0416-app-targets-android-16-api-36-with-the-compose-update-i-147)). Part of #77.
 
 D-271 checkpoint 2 on the phone: Messages has **Add a person**. The device searches while the screen is
-open; the list marks people the phone knows (Verified, Known, from its contact memory by reply token) and
+open; the list marks people the phone knows (Known, from its contact memory by reply token; no Verified, D-289) and
 warns when another device uses a contact's name (not yet for devices known only from chats by code, which
 have no name: that comes with slices 5 and 6, Portfolio I-284); tapping a person asks them, and the phone shows waiting,
 no answer or accepted. The phone remembers every device it has a chat with, after the chat ends too.

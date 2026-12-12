@@ -4,6 +4,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -28,7 +30,7 @@ class V1AddPersonUiTest {
     private fun heard(index: Int, name: String) = CompanionDirectResult.Heard(index, 0, byteArrayOf(1, 2, 3, 4),
         ByteArray(8) { (index + it).toByte() }, ByteArray(10) { (index * 3 + it + 1).toByte() }, name)
 
-    private val ana = MeshTrailNearbyPerson(heard(0, "Ana"), MeshTrailPersonMark.Verified("Ana"), false)
+    private val ana = MeshTrailNearbyPerson(heard(0, "Ana"), MeshTrailPersonMark.Known("Ana"), false)
     private val marko = MeshTrailNearbyPerson(heard(1, "Marko"), MeshTrailPersonMark.Known("Marko"), false)
     private val fake = MeshTrailNearbyPerson(heard(2, "Ana."), MeshTrailPersonMark.Lookalike("Ana"), false)
     private val jo1 = MeshTrailNearbyPerson(heard(3, "Jo"), MeshTrailPersonMark.Unknown, true)
@@ -43,8 +45,9 @@ class V1AddPersonUiTest {
         ui.runOnIdle { assertEquals(V1DirectAction.WatchPeople(true), actions.single()) }
         ui.onNodeWithText(V1PeopleNearbyText.INTRO).assertExists()
         ui.onNodeWithText(V1PeopleNearbyText.LOOKING).assertExists()
-        ui.onNodeWithText(V1PeopleNearbyText.VERIFIED).assertExists()
-        ui.onNodeWithText(V1PeopleNearbyText.KNOWN).assertExists()
+        // D-289: Known only, never Verified.
+        ui.onAllNodesWithText(V1PeopleNearbyText.KNOWN).assertCountEquals(2)
+        ui.onNodeWithText("Verified", substring = true).assertDoesNotExist()
         ui.onNodeWithText(V1PeopleNearbyText.lookalike("Ana")).assertExists()
         ui.onNodeWithText(V1PeopleNearbyText.TWO_DEVICES).performScrollTo().assertExists()
         ui.onNodeWithText(V1PeopleNearbyText.footer("Alex", true)).performScrollTo().assertExists()
