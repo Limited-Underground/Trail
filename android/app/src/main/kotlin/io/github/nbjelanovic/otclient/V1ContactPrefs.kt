@@ -8,7 +8,9 @@ import androidx.compose.ui.platform.LocalContext
 import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import kotlinx.coroutines.flow.MutableStateFlow
+import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.util.Base64
 
 /**
  * I-337, I-336: what this phone keeps about a person beside the contact memory. A nickname only the person sees
@@ -62,42 +64,130 @@ internal object V1ContactsRevision {
     fun bump() { value.value = value.value + 1 }
 }
 
-internal class AndroidV1ContactPrefs(context: Context) : V1ContactPrefs {
-    private val preferences = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+/**
+ * Where nicknames and mutes are kept: one private file beside the contact file, not backed up
+ * ([AndroidV1ContactStorage.prefs]); tests keep it in memory.
+ */
+internal interface V1ContactPrefsStorage {
+    /** The stored bytes; empty when there is no file yet; null when the file can't be read (never written over). */
+    fun read(): ByteArray?
+    fun write(bytes: ByteArray): Boolean
+}
 
-    override fun nickname(peer: ByteArray): String? =
-        V1ContactPrefsRules.clean(preferences.getString(NICK + V1ContactPrefsRules.peerKey(peer), null))
+/**
+ * The stored form: a "MTP1" line, then one line per nickname, "N", the device's identity key (hex) and the
+ * nickname (Base64 of UTF-8), and one per muted chat, "M" and its [V1ContactPrefsRules.chatKey]. Tab-separated.
+ * Identity keys are public; nothing secret and no message is kept.
+ */
+internal object V1ContactPrefsCodec {
+    private const val HEADER = "MTP1"
+    const val MAX_BYTES = 64 * 1024
+    /** Nicknames and mutes together; past this a new one is refused (200 contacts, 8 chats at a time). */
+    const val MAX_ENTRIES = 512
+    private val peer = Regex("[0-9a-f]{64}")
+    private val chat = Regex("[0-9a-f]{64}-[0-9a-f]{16}")
 
+    fun encode(nicknames: Map<String, String>, mutes: Set<String>): ByteArray = buildString {
+        append(HEADER).append('\n')
+        nicknames.forEach { (key, name) ->
+            append("N\t").append(key).append('\t')
+                .append(Base64.getEncoder().encodeToString(name.toByteArray(Charsets.UTF_8))).append('\n')
+        }
+        mutes.forEach { append("M\t").append(it).append('\n') }
+    }.toByteArray(Charsets.US_ASCII)
+
+    /** Null for a file this app cannot read (another version, damage); a line that can't be read is skipped. */
+    fun decode(bytes: ByteArray): Pair<Map<String, String>, Set<String>>? {
+        if (bytes.isEmpty()) return emptyMap<String, String>() to emptySet()
+        if (bytes.size > MAX_BYTES) return null
+        val lines = bytes.toString(Charsets.US_ASCII).split('\n').filter { it.isNotEmpty() }
+        if (lines.firstOrNull() != HEADER) return null
+        val nicknames = LinkedHashMap<String, String>()
+        val mutes = LinkedHashSet<String>()
+        for (line in lines.drop(1)) {
+            val f = line.split('\t')
+            when {
+                f.size == 3 && f[0] == "N" && peer.matches(f[1]) -> {
+                    val name = try {
+                        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(Base64.getDecoder().decode(f[2])))
+                            .toString()
+                    } catch (_: Exception) { null }
+                    V1ContactPrefsRules.clean(name)?.let { nicknames[f[1]] = it }
+                }
+                f.size == 2 && f[0] == "M" && chat.matches(f[1]) -> mutes += f[1]
+            }
+        }
+        return nicknames to mutes
+    }
+}
+
+/** Nicknames and mutes read once from [storage] and written back whole on each change. */
+internal class StoredV1ContactPrefs(private val storage: V1ContactPrefsStorage) : V1ContactPrefs {
+    private val nicknames = LinkedHashMap<String, String>()
+    private val mutes = LinkedHashSet<String>()
+    private var loaded = false
+    /** The stored file could not be read: it is kept as it is, and changes are refused. */
+    var readOnly = false
+        private set
+
+    private fun load() {
+        if (loaded) return
+        loaded = true
+        val stored = storage.read()?.let(V1ContactPrefsCodec::decode)
+        if (stored == null) { readOnly = true; return }
+        nicknames.putAll(stored.first)
+        mutes.addAll(stored.second)
+    }
+
+    /** Applies [edit] and writes the result; on any failure nothing changes (false). */
+    private fun change(edit: (MutableMap<String, String>, MutableSet<String>) -> Unit): Boolean {
+        load()
+        if (readOnly) return false
+        val nextNames = LinkedHashMap(nicknames)
+        val nextMutes = LinkedHashSet(mutes)
+        edit(nextNames, nextMutes)
+        if (nextNames.size + nextMutes.size > V1ContactPrefsCodec.MAX_ENTRIES) return false
+        val bytes = V1ContactPrefsCodec.encode(nextNames, nextMutes)
+        if (bytes.size > V1ContactPrefsCodec.MAX_BYTES || !storage.write(bytes)) return false
+        nicknames.clear(); nicknames.putAll(nextNames)
+        mutes.clear(); mutes.addAll(nextMutes)
+        V1ContactsRevision.bump()
+        return true
+    }
+
+    @Synchronized
+    override fun nickname(peer: ByteArray): String? { load(); return nicknames[V1ContactPrefsRules.peerKey(peer)] }
+
+    @Synchronized
     override fun setNickname(peer: ByteArray, name: String?): Boolean {
-        val key = NICK + V1ContactPrefsRules.peerKey(peer)
         val clean = V1ContactPrefsRules.clean(name)
         if (clean == null && !name.isNullOrBlank()) return false
-        val editor = preferences.edit()
-        if (clean == null) editor.remove(key) else editor.putString(key, clean)
-        return editor.commit().also { if (it) V1ContactsRevision.bump() }
+        val key = V1ContactPrefsRules.peerKey(peer)
+        return change { names, _ -> if (clean == null) names.remove(key) else names[key] = clean }
     }
 
-    override fun muted(chat: CompanionDirectBinding): Boolean =
-        preferences.getBoolean(MUTE + V1ContactPrefsRules.chatKey(chat), false)
+    @Synchronized
+    override fun muted(chat: CompanionDirectBinding): Boolean { load(); return V1ContactPrefsRules.chatKey(chat) in mutes }
 
+    @Synchronized
     override fun setMuted(chat: CompanionDirectBinding, muted: Boolean): Boolean {
-        val key = MUTE + V1ContactPrefsRules.chatKey(chat)
-        val editor = preferences.edit()
-        if (muted) editor.putBoolean(key, true) else editor.remove(key)
-        return editor.commit().also { if (it) V1ContactsRevision.bump() }
+        val key = V1ContactPrefsRules.chatKey(chat)
+        return change { _, set -> if (muted) set += key else set -= key }
     }
 
+    @Synchronized
     override fun forget(peer: ByteArray): Boolean {
         val device = V1ContactPrefsRules.peerKey(peer)
-        val editor = preferences.edit()
-        preferences.all.keys.filter { it == NICK + device || it.startsWith("$MUTE$device-") }.forEach(editor::remove)
-        return editor.commit().also { if (it) V1ContactsRevision.bump() }
+        return change { names, set -> names.remove(device); set.removeAll { it.startsWith("$device-") } }
     }
+}
 
-    private companion object {
-        const val FILE = "v1-contact-prefs"
-        const val NICK = "nick-"
-        const val MUTE = "mute-"
+/** One store per app process, shared by the screens and the chat notifications. */
+internal object V1ContactPrefsStore {
+    @Volatile private var instance: V1ContactPrefs? = null
+
+    fun process(context: Context): V1ContactPrefs = instance ?: synchronized(this) {
+        instance ?: StoredV1ContactPrefs(AndroidV1ContactStorage(context.applicationContext).prefs).also { instance = it }
     }
 }
 
@@ -126,7 +216,7 @@ internal val LocalV1ContactBook = staticCompositionLocalOf<V1ContactBook?> { nul
 internal fun rememberV1ContactPrefs(): V1ContactPrefs {
     LocalV1ContactPrefs.current?.let { return it }
     val context = LocalContext.current
-    return remember(context) { AndroidV1ContactPrefs(context) }
+    return remember(context) { V1ContactPrefsStore.process(context) }
 }
 
 @Composable

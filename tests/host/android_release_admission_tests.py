@@ -569,9 +569,16 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     assert 'variant?.onState(state)' in history_owner and 'variant?.close()' in history_owner
     outbox_path = package / "AndroidV1TextOutboxStorage.kt"
     # D-271 (DESIGN.md 5.1): the phone's contact memory, one private file not backed up. It holds boards'
-    # public identity keys, the names the person knows them by and Verified; never a secret or a message.
+    # public identity keys and the devices' own names (D-287; no Verified, D-289); never a secret or a message.
     contacts_path = package / "V1Contacts.kt"
     contacts = production_by_path[contacts_path]
+    # I-336, I-337 (D-290, D-285 item 7): beside it, in the same folder and through the same atomic write, one
+    # more private file: the person's nicknames for contacts and the chats they muted, by public identity key.
+    assert 'const val PREFS_NAME = "v1-contact-prefs"' in contacts
+    assert "AtomicFile(file.baseFile.resolveSibling(PREFS_NAME))" in contacts
+    contact_prefs = production_by_path[package / "V1ContactPrefs.kt"]
+    assert 'HEADER = "MTP1"' in contact_prefs
+    assert "const val MAX_ENTRIES = 512" in contact_prefs
     # A file it cannot read whole is kept aside ("v1-contacts.kept1" to "kept4", one copy per different file)
     # and never written over.
     assert 'const val FILE_NAME = "v1-contacts"' in contacts

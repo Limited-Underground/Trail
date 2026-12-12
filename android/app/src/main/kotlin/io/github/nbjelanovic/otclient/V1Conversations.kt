@@ -232,7 +232,7 @@ internal class AndroidV1MessageNotifications(
     fun showDirect(
         chat: V1DirectChatEntry,
         message: V1DirectMessage,
-        prefs: V1ContactPrefs = AndroidV1ContactPrefs(app),
+        prefs: V1ContactPrefs = V1ContactPrefsStore.process(app),
         contacts: List<MeshTrailContact> = V1DirectChatStore.process.contacts.all(),
     ) {
         val key = chat.key

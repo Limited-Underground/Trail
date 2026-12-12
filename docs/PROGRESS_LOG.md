@@ -20,6 +20,10 @@ work only; no phone or board was touched.
   notifications for this chat (Need assistance always comes through); Conversation with Export shown as
   Later; then, set apart in the warning colour (D-285 item 9), End chat and Block this device, each with its
   confirmation in the decided wording. No Rename of the device's name and no Verify.
+- Nicknames and mutes are kept in one private file beside the contact file (`v1-contact-prefs`, in the
+  folder that is not backed up, written through the same atomic write; a file this app can't read is kept and
+  never written over), not in Android preferences: the OT-088 privacy boundary admits it explicitly
+  (`android_release_admission_tests.py`).
 - Interim location rule: sharing used to stop when the chat screen was left (`V1DirectLocation.kt`). Its
   scope now covers the chat and its Chat options page, so opening Chat options keeps it on; leaving both
   still withdraws consent, and the card says so. Sharing that stays on with the app closed (D-286) is the
@@ -48,9 +52,10 @@ work only; no phone or board was touched.
   `V1ContactsRulesTest` (rows, Remove, mute per chat, nicknames, the title line) and
   `V1ChatOptionsLayoutTest` (the chat, Chat options, its confirmations, Contacts and the contact pages at
   360 and 320 dp, 100 % and 200 % text, Dark and Light: every control and text reachable and whole).
-  `aChatIsNamedInOneOrderEverywhere` checks the naming order. Results after merging main (with OT-0432):
-  protocol 177, Debug app 1,241 and Release app 1,004 tests, 0 failures; `lintDebug` and `lintRelease` no
-  issues; documentation checks pass.
+  `aChatIsNamedInOneOrderEverywhere` checks the naming order; `V1ContactPrefsStoreTest` the nickname file.
+  Results after merging main (with OT-0432) and moving nicknames into the file: protocol 177, Debug app
+  1,244 and Release app 1,007 tests, 0 failures; `lintDebug` and `lintRelease` no issues;
+  `android_release_admission_tests.py` and the documentation checks pass.
 
 ### OT-0428 A chat message is never turned away without a word (Portfolio I-330)
 
