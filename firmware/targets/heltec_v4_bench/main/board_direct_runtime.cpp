@@ -115,11 +115,13 @@ public:
                 std::copy(key.begin(), key.end(), identity.begin());
                 discovery_.emplace(random_proxy(), identity);
                 bound_.attach(*discovery_);
+                // The new owner needs the profile too.
+                profile_loaded_ = false;
                 ESP_LOGI(kTag, "people nearby ready");
             }
         }
         const auto generation = targets::heltec_v4_bench::companion_public_profile_generation();
-        if (discovery_ && (!profile_loaded_ || generation != profile_generation_)) {
+        if (!profile_loaded_ || generation != profile_generation_) {
             profile_loaded_ = true;
             profile_generation_ = generation;
             const auto loaded = targets::heltec_v4_bench::companion_public_profile_storage().load();
@@ -127,11 +129,20 @@ public:
             // An absent profile is visible with no name: not discoverable until a name is set.
             const bool visible = present ? loaded.value.visible : true;
             const auto size = present ? loaded.value.name_bytes : 0;
-            discovery_->set_profile(loaded.value.name.data(), size, visible);
-            const bool on = discovery_->discoverable();
-            if (on != discoverable_logged_) {
-                ESP_LOGI(kTag, "people nearby discoverable=%u", static_cast<unsigned>(on));
-                discoverable_logged_ = on;
+            // D-287: chats send this board's name to the other board inside
+            // their session, whether or not it is discoverable.
+            const bool named = direct_radio().set_own_name(loaded.value.name.data(), size);
+            if (named != chat_name_logged_) {
+                ESP_LOGI(kTag, "chat name set=%u", static_cast<unsigned>(named));
+                chat_name_logged_ = named;
+            }
+            if (discovery_) {
+                discovery_->set_profile(loaded.value.name.data(), size, visible);
+                const bool on = discovery_->discoverable();
+                if (on != discoverable_logged_) {
+                    ESP_LOGI(kTag, "people nearby discoverable=%u", static_cast<unsigned>(on));
+                    discoverable_logged_ = on;
+                }
             }
         }
     }
@@ -163,7 +174,7 @@ private:
     companion::discovery::PhoneBoundDiscovery bound_;
     std::uint64_t next_key_try_ms_{0};
     std::uint32_t profile_generation_{0};
-    bool profile_loaded_{false}, discoverable_logged_{false};
+    bool profile_loaded_{false}, discoverable_logged_{false}, chat_name_logged_{false};
 };
 
 DiscoveryHolder& discovery_holder() {
@@ -500,6 +511,15 @@ void log_direct_location() {
     if (receipts.dropped != last_receipts.dropped)
         ESP_LOGI(kTag, "receipt dropped total=%u", static_cast<unsigned>(receipts.dropped));
     last_receipts = receipts;
+    // D-287: the chat name exchange, counts only (never the name).
+    static companion::DirectConversationRadio::NameCounters last_names{};
+    const auto names = direct_radio().name_counters();
+    if (names.sent != last_names.sent) ESP_LOGI(kTag, "chat name sent total=%u", static_cast<unsigned>(names.sent));
+    if (names.received != last_names.received)
+        ESP_LOGI(kTag, "chat name received total=%u", static_cast<unsigned>(names.received));
+    if (names.unanswered != last_names.unanswered)
+        ESP_LOGI(kTag, "chat name not acknowledged total=%u", static_cast<unsigned>(names.unanswered));
+    last_names = names;
     // I-320: an unanswered text leaves the chat Ready; keys renew beside it.
     static std::uint32_t last_unanswered = 0;
     static bool last_renewing = false;

@@ -89,9 +89,9 @@ class MeshTrailPeopleTest {
 
     @Test
     fun aKnownDeviceUsingAnotherContactsNameIsWarnedAbout() {
-        val ana = MeshTrailContact(key(1), "Ana", 1, verified = true, MeshTrailContactSource.QR)
-        val marko = MeshTrailContact(key(40), "Marko", 2, verified = false, MeshTrailContactSource.NEARBY)
-        val unnamed = MeshTrailContact(key(70), "", 3, verified = false, MeshTrailContactSource.CODE)
+        val ana = MeshTrailContact(key(1), "Ana", 1, MeshTrailContactSource.QR)
+        val marko = MeshTrailContact(key(40), "Marko", 2, MeshTrailContactSource.NEARBY)
+        val unnamed = MeshTrailContact(key(70), "", 3, MeshTrailContactSource.CODE)
         val contacts = listOf(ana, marko, unnamed)
         // Marko's own device renamed itself "Ana": the warning, not Known.
         assertEquals(MeshTrailPersonMark.Lookalike("Ana"), MeshTrailPeopleNearby.mark(heardFrom(key(40), "ANA", 0, 1), contacts))
@@ -99,12 +99,12 @@ class MeshTrailPeopleTest {
         assertEquals(MeshTrailPersonMark.Known("Marko", renamed = true),
             MeshTrailPeopleNearby.mark(heardFrom(key(40), "Mare", 0, 2), contacts))
         assertEquals(MeshTrailPersonMark.Known("Marko"), MeshTrailPeopleNearby.mark(heardFrom(key(40), "MARKO ", 0, 3), contacts))
-        assertEquals(MeshTrailPersonMark.Verified("Ana", renamed = true),
+        assertEquals(MeshTrailPersonMark.Known("Ana", renamed = true),
             MeshTrailPeopleNearby.mark(heardFrom(key(1), "Ana K", 0, 4), contacts))
         // Two contacts with the same name: each genuine device is shown as itself, never as a lookalike.
-        val ana2 = MeshTrailContact(key(80), "ANA", 4, verified = false, MeshTrailContactSource.NEARBY)
+        val ana2 = MeshTrailContact(key(80), "ANA", 4, MeshTrailContactSource.NEARBY)
         val twoAnas = listOf(ana, ana2, marko)
-        assertEquals(MeshTrailPersonMark.Verified("Ana"), MeshTrailPeopleNearby.mark(heardFrom(key(1), "Ana", 0, 7), twoAnas))
+        assertEquals(MeshTrailPersonMark.Known("Ana"), MeshTrailPeopleNearby.mark(heardFrom(key(1), "Ana", 0, 7), twoAnas))
         assertEquals(MeshTrailPersonMark.Known("ANA"), MeshTrailPeopleNearby.mark(heardFrom(key(80), "Ana", 0, 8), twoAnas))
         // ... while a third device as "Ana", or Marko's device taking that name, is warned about.
         assertEquals(MeshTrailPersonMark.Lookalike("Ana"), MeshTrailPeopleNearby.mark(heardFrom(key(81), "Ana", 0, 9), twoAnas))
@@ -124,11 +124,11 @@ class MeshTrailPeopleTest {
 
     @Test
     fun theListMarksContactsByKeyAndWarnsOnLookalikes() {
-        val ana = MeshTrailContact(key(1), "Ana", 1000, verified = true, MeshTrailContactSource.QR)
-        val marko = MeshTrailContact(key(40), "Marko", 2000, verified = false, MeshTrailContactSource.NEARBY)
+        val ana = MeshTrailContact(key(1), "Ana", 1000, MeshTrailContactSource.QR)
+        val marko = MeshTrailContact(key(40), "Marko", 2000, MeshTrailContactSource.NEARBY)
         val contacts = listOf(ana, marko)
         val heard = listOf(
-            heardFrom(key(1), "Ana", 0, 0x10),          // Ana's board: Verified
+            heardFrom(key(1), "Ana", 0, 0x10),          // Ana's board: Known (no Verified, D-289)
             heardFrom(key(40), "M", 1, 0x20),            // Marko's board under another name: Known, renamed
             heardFrom(key(90), "\u0410na", 2, 0x30),     // someone else as "Ana" (Cyrillic): lookalike
             heardFrom(key(91), "Jo", 3, 0x40),           // two unknown boards named Jo
@@ -136,7 +136,7 @@ class MeshTrailPeopleTest {
             heardFrom(key(93), "Lea", 5, 0x60),
         )
         val list = MeshTrailPeopleNearby.list(heard, contacts)
-        assertEquals(MeshTrailPersonMark.Verified("Ana"), list[0].mark)
+        assertEquals(MeshTrailPersonMark.Known("Ana"), list[0].mark)
         assertEquals(MeshTrailPersonMark.Known("Marko", renamed = true), list[1].mark)
         assertEquals(MeshTrailPersonMark.Lookalike("Ana"), list[2].mark)
         assertEquals(MeshTrailPersonMark.Unknown, list[3].mark)
@@ -154,7 +154,7 @@ class MeshTrailPeopleTest {
     @Test
     fun contactsKeepTheirKeyPrivate() {
         val k = key(5)
-        val contact = MeshTrailContact(k, "Ana", 1, false, MeshTrailContactSource.NEARBY)
+        val contact = MeshTrailContact(k, "Ana", 1, MeshTrailContactSource.NEARBY)
         k[0] = 99
         assertFalse(contact.sameKey(k))
         assertTrue(contact.sameKey(key(5)))
@@ -162,6 +162,7 @@ class MeshTrailPeopleTest {
         assertTrue(contact.sameKey(key(5)))
         assertFalse(contact.toString().contains("Ana"))
         assertEquals(MeshTrailDeviceId.of(key(5)), contact.deviceId)
-        assertTrue(contact.copy(verified = true).verified)
+        assertEquals("Ana R", contact.copy(name = "Ana R").name)
+        assertTrue(contact.copy(name = "Ana R").sameKey(key(5)))
     }
 }

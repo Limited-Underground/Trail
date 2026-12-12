@@ -1,5 +1,7 @@
 #include "opentrail/companion_direct_owner.hpp"
 
+#include <algorithm>
+
 namespace opentrail::companion {
 namespace {
 
@@ -167,6 +169,13 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
             const auto grant = owner_.traffic_grant(entry.binding);
             result.state = grant ? State::ready : State::accepted;
             result.generation = grant ? grant->generation : 0;
+            // D-287: the name the other board sent inside this exact chat's session.
+            DirectConfigurationPeerName name{};
+            if (traffic_ != nullptr && traffic_->peer_name(command.slot, entry.binding, name) &&
+                name.size != 0 && name.size <= kDirectConfigurationPeerNameBytes) {
+                result.peer_name.size = name.size;
+                std::copy_n(name.bytes.begin(), name.size, result.peer_name.bytes.begin());
+            }
             break;
         }
         }

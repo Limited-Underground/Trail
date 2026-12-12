@@ -276,6 +276,8 @@ internal static class DirectRecordCodec
     private const int ReceivedHeader = TextHeader + 4;
     private const uint TextIdLimit = 0x80000000;
     private const int ReadResultBytes = Header + 12 + 2 * Id;
+    // D-287: a read ok may end with the other device's own name (0 to 44 bytes, size in body[2]).
+    private const int PeerNameBytes = 44;
     private const int BlockedResultBytes = Header + 4 + Id;
     private const int LocationResultBytes = Header + 24;
     // D-271 approval slots: attempt 16, kind 1, 3 reserved, then keys (result: u32 time left first).
@@ -445,9 +447,11 @@ internal static class DirectRecordCodec
             case DirectOp.Read:
                 body[0] = r.Slot;
                 body[1] = (byte)r.State;
+                body[2] = (byte)(r.Name?.Length ?? 0);
                 BinaryPrimitives.WriteUInt64LittleEndian(body[4..], r.Generation);
                 (r.Peer ?? new byte[Id]).CopyTo(body[12..]);
                 (r.Scope ?? new byte[Id]).CopyTo(body[(12 + Id)..]);
+                r.Name?.CopyTo(body[(12 + 2 * Id)..]);
                 break;
             case DirectOp.ReadBlocked:
                 body[0] = r.Slot;
@@ -522,12 +526,14 @@ internal static class DirectRecordCodec
                     r = r with { Peer = body[..Id].ToArray(), Scope = body[Id..].ToArray() };
                     break;
                 case DirectOp.Read:
-                    if (b.Length != ReadResultBytes || !Zero(body.Slice(2, 2)) || body[1] > (byte)DirectState.Ending) return null;
+                    if (b.Length < ReadResultBytes || b.Length != ReadResultBytes + body[2] || body[3] != 0 ||
+                        body[1] > (byte)DirectState.Ending) return null;
                     r = r with
                     {
                         Slot = body[0], State = (DirectState)body[1],
                         Generation = BinaryPrimitives.ReadUInt64LittleEndian(body[4..]),
                         Peer = body.Slice(12, Id).ToArray(), Scope = body.Slice(12 + Id, Id).ToArray(),
+                        Name = body[2] == 0 ? null : body.Slice(12 + 2 * Id, body[2]).ToArray(),
                     };
                     break;
                 case DirectOp.ReadBlocked:
@@ -671,7 +677,7 @@ internal static class DirectRecordCodec
         return r.Op switch
         {
             DirectOp.Review => BindingValid(r.Peer, r.Scope) ? BindingBytes : 0,
-            DirectOp.Read => ReadValid(r) ? ReadResultBytes : 0,
+            DirectOp.Read => ReadValid(r) ? ReadResultBytes + (r.Name?.Length ?? 0) : 0,
             DirectOp.ReadBlocked => r.Slot < BlockedSlots && !NonZero(r.Scope) ? BlockedResultBytes : 0,
             DirectOp.Approval => ApprovalViewValid(r) ? ApprovalResultBytes : 0,
             DirectOp.Heard => r.Index < HeardEntries && CommitmentValid(r.Probe, r.Salt, r.Token) &&
@@ -688,6 +694,9 @@ internal static class DirectRecordCodec
     private static bool ReadValid(DirectResult r)
     {
         if (r.Slot >= Conversations) return false;
+        // D-287: a name only on an accepted or ready chat (the board took it within the public-name rules).
+        if (r.Name is { Length: > 0 } &&
+            (r.State is not (DirectState.Accepted or DirectState.Ready) || !NameValid(r.Name, PeerNameBytes))) return false;
         return r.State switch
         {
             DirectState.Empty => r.Generation == 0 && !NonZero(r.Peer) && !NonZero(r.Scope),
