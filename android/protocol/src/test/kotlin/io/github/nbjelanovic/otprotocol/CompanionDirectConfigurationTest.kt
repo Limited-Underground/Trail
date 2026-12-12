@@ -157,7 +157,7 @@ class CompanionDirectConfigurationTest {
         )
         val stale = assertIs<CompanionDirectResult.Location>(codec.decodeResult(row("location-stale")))
         assertEquals(false, stale.current)
-        assertEquals(200u, stale.ageSeconds)
+        assertEquals(900u, stale.ageSeconds)
         assertEquals(-337000, stale.latitudeE4)
         assertEquals(1512000, stale.longitudeE4)
         val none = assertIs<CompanionDirectResult.Plain>(codec.decodeResult(row("location-busy")))

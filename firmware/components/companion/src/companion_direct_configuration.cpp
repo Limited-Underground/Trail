@@ -39,8 +39,9 @@ constexpr std::size_t kStartResultBytes = kHeader + 32;
 constexpr std::uint32_t kRequestWindowMs = 300000;   // D-110: the human wait
 constexpr std::uint32_t kPairingWindowMs = 120000;   // OD-6: the machine exchange
 static_assert(kApprovalResultBytes == kConfigurationPayloadBytes);
-constexpr std::uint32_t kLocationStaleSeconds = 150;
-constexpr std::uint32_t kLocationRemoveSeconds = 240;
+// D-288: a pin is current to 2.5 sharing intervals (12.5 min), gone at 4 (20 min).
+constexpr std::uint32_t kLocationStaleSeconds = 750;
+constexpr std::uint32_t kLocationRemoveSeconds = 1200;
 static_assert(kLocationResultBytes == 32);
 static_assert(kReceivedHeaderBytes + kDirectConfigurationMaxTextBytes <= kConfigurationPayloadBytes);
 static_assert(kReadResultBytes <= kConfigurationPayloadBytes);

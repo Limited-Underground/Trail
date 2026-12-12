@@ -47,6 +47,7 @@
 #include "opentrail/f5_pairing_trust.hpp"
 #include "opentrail/f5_rekey_session.hpp"
 #include "opentrail/secure_random.hpp"
+#include "opentrail/v1_location_stays_on.hpp"
 
 namespace opentrail::companion {
 
@@ -62,14 +63,17 @@ struct DirectScopeStores {
     persistence::PersistentStorage* state_tail{};
 };
 
-// Requirement 7: the board's location owner, asked for this board's own
-// position for one conversation while the phone's sharing lease for exactly
-// that scope ID and traffic generation is current. Anything else: nothing.
+// Requirement 7 and D-286: the board's location owner, asked what this board
+// shares with one conversation (its location scope ID): whether sharing is on
+// (the person's kept choice, or today's app lease at exactly that traffic
+// generation) and a position when it has a fresh fix.
 class DirectLocationSource {
 public:
     virtual ~DirectLocationSource() = default;
-    virtual std::optional<location::v1::Frame> direct_position(std::uint64_t scope_id, std::uint64_t generation,
-                                                               std::uint64_t now_ms) = 0;
+    virtual location::v1::Share direct_share(std::uint64_t scope_id, std::uint64_t generation,
+                                             std::uint64_t now_ms) = 0;
+    // End or Block: the conversation's sharing choice ends at once.
+    virtual void conversation_ended(std::uint64_t scope_id) { (void)scope_id; }
 };
 
 // The board side: storage, the identity hand-off and the radio queue.
@@ -116,13 +120,14 @@ public:
     static constexpr std::uint64_t kSwitchMs = 5000;
     // The text session's own deadline. After it, the keys are renewed.
     static constexpr std::uint64_t kTextLifetimeMs = 6ULL * 60 * 60 * 1000;
-    // Requirement 7: this board's position goes at once when the phone's lease
-    // starts, then at most this often; one stop after the lease ends.
-    static constexpr std::uint64_t kLocationIntervalMs = 60000;
-    // The peer's position shows as current until this age, stale until
-    // kRemovePinMs, then is gone.
-    static constexpr std::uint64_t kStalePinMs = 150000;
-    static constexpr std::uint64_t kRemovePinMs = 240000;
+    // Requirement 7 and D-288: this board's position goes at once when sharing
+    // starts (and after a restart), then every 5 minutes while it has a fix;
+    // one stop after sharing ends.
+    static constexpr std::uint64_t kLocationIntervalMs = location::v1::kShareIntervalMs;
+    // The peer's position shows as current until this age, old until
+    // kRemovePinMs, then is gone (D-288: 2.5 and 4 intervals).
+    static constexpr std::uint64_t kStalePinMs = location::v1::kSharedStalePinMs;
+    static constexpr std::uint64_t kRemovePinMs = location::v1::kSharedRemovePinMs;
     // I-213: collected receipts waiting for the other board (all conversations).
     static constexpr std::size_t kReceipts = 8;
     // I-323: an unfinished End or Block is tried again at most this often.
@@ -135,7 +140,8 @@ public:
     static constexpr std::uint8_t kNameAttempts = 3;
     static constexpr std::uint64_t kNameRetryMs = 30000;
     struct LocationCounters {
-        std::uint32_t sent{0}, received{0};
+        // sent_board and sent_phone split sent by the fix's source.
+        std::uint32_t sent{0}, received{0}, sent_board{0}, sent_phone{0}, stops{0}, dropped_at_launch{0};
     };
     struct ReceiptCounters {
         std::uint32_t sent{0}, received{0}, dropped{0};
@@ -188,8 +194,9 @@ public:
 
     // For the consent owner's pairing port: the live rekey's fresh session.
     std::uint64_t ready_session(const DirectBinding&);
-    // End or Block: give the slot's scope back before it is cleared.
-    void release_slot(std::size_t slot);
+    // End or Block: give the slot's scope back before it is cleared. `ending`
+    // (End or Block) also ends the person's sharing choice for that chat.
+    void release_slot(std::size_t slot, const DirectBinding* ending = nullptr);
     // Stop every radio activity and release the identity (pairing, reset, radio stop).
     void close();
     [[nodiscard]] bool holds_identity() const { return identity_held_; }
@@ -260,15 +267,22 @@ private:
         std::uint8_t size{};
         std::array<std::uint8_t, kDirectConfigurationMaxTextBytes> bytes{};
     };
-    // The peer's latest position for the live conversation (RAM only).
+    // The peer's latest position for one conversation (RAM only). It outlives
+    // new keys (D-286); End, Block, a stop or its age end it.
     struct Pin {
         bool held{};
-        std::size_t slot{};
         DirectBinding binding{};
-        std::uint64_t generation{};
         location::v1::Coordinates position{};
         std::uint32_t fix_age_ms{};
         std::uint64_t received_ms{};
+    };
+    // What this board sent one conversation: a position the peer may hold, and
+    // when it went. It outlives new keys, so the interval does too.
+    struct Sent {
+        DirectBinding binding{};
+        bool out{};     // a position went and no stop since
+        bool any{};     // a position went under this sharing (the interval runs)
+        std::uint64_t at_ms{};
     };
     struct Outbound {
         bool used{};
@@ -320,7 +334,8 @@ private:
     Outbound* find_sent(std::size_t slot, const DirectBinding& binding, std::uint32_t id);
     Outbound& outbox_place();
     void keep_location(const location::v1::Frame& frame, std::uint64_t now);
-    void clear_location();
+    void clear_location(std::size_t slot);
+    [[nodiscard]] bool still_sharing(std::uint64_t now);
     bool current(std::size_t slot, std::uint64_t generation, DirectBinding& binding) const;
 
     DirectRadioPort& port_;
@@ -347,11 +362,11 @@ private:
     std::uint64_t order_{0};
     DirectLocationSource* location_{nullptr};
     LocationCounters location_counters_{};
-    Pin pin_{};
-    // This board's position under the current text session.
-    bool location_out_{false};
-    std::uint64_t location_at_ms_{0};
+    std::array<Pin, DirectConversationOwner::kConversations> pins_{};
+    std::array<Sent, DirectConversationOwner::kConversations> sent_{};
     std::uint32_t location_sequence_{0};
+    // The location DATA the text session carries now is a position (not a stop).
+    bool position_in_flight_{false};
     std::array<Receipt, kReceipts> receipts_{};
     ReceiptCounters receipt_counters_{};
     std::uint32_t receipt_sequence_{0};

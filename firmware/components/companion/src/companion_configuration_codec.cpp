@@ -121,6 +121,7 @@ ConfigurationEncodeResult emit(const std::uint8_t* bytes, std::size_t size, std:
 namespace {
 
 constexpr std::uint8_t kLocationFormat = 1;
+constexpr std::uint8_t kLocationFormatStaysOn = 2;
 constexpr std::uint8_t kDirectLocationSlot = 0xff;
 
 template<class T> T read_location_word(const std::uint8_t* bytes) {
@@ -157,8 +158,22 @@ bool location_scope_valid(const ConfigurationLocationScope& scope) {
     return false;
 }
 
+// Version 2 share_off and state name a scope by kind, slot and ID: an off must
+// work even when the phone no longer knows the current roster or generation.
+bool location_scope_named(const ConfigurationLocationScope& scope) {
+    if (scope.id == 0) return false;
+    const auto nonzero = [](std::uint8_t value) { return value != 0; };
+    switch (scope.kind) {
+        case ConfigurationLocationKind::group:
+            return scope.slot < kConfigurationGroupSlots && scope.generation <= 0xffffffffULL;
+        case ConfigurationLocationKind::direct:
+            return scope.slot == kDirectLocationSlot && std::none_of(scope.admin.begin(), scope.admin.end(), nonzero) &&
+                   std::none_of(scope.digest.begin(), scope.digest.end(), nonzero);
+    }
+    return false;
+}
+
 bool location_command_valid(const ConfigurationLocationCommand& command) {
-    if (!location_scope_valid(command.scope)) return false;
     using Op = ConfigurationLocationOperation;
     const bool no_fix = command.sample == 0 && command.age_ms == 0 &&
         command.latitude_e4 == 0 && command.longitude_e4 == 0;
@@ -166,22 +181,42 @@ bool location_command_valid(const ConfigurationLocationCommand& command) {
         command.latitude_e4 >= -900000 && command.latitude_e4 <= 900000 &&
         command.longitude_e4 >= -1800000 && command.longitude_e4 <= 1800000;
     switch (command.operation) {
-        case Op::consent: case Op::withdraw: return command.lease == 0 && no_fix;
+        case Op::share_off: case Op::state:
+            return location_scope_named(command.scope) && command.lease == 0 && no_fix;
+        case Op::phone_position:
+            return command.scope == ConfigurationLocationScope{} && command.lease == 0 && fresh_fix;
+        default:
+            break;
+    }
+    if (!location_scope_valid(command.scope)) return false;
+    switch (command.operation) {
+        case Op::consent: case Op::withdraw: case Op::share_on: return command.lease == 0 && no_fix;
         case Op::start: return command.lease == 0 && fresh_fix;
         case Op::renew: return command.lease != 0 && (fresh_fix || no_fix);
         case Op::stop: return command.lease != 0 && no_fix;
+        default: return false;
     }
-    return false;
 }
 
 bool location_result_valid(const ConfigurationLocationResult& result) {
     using Op = ConfigurationLocationOperation;
     using Status = ConfigurationLocationStatus;
+    if (result.status < Status::ok || result.status > Status::unavailable) return false;
+    if (configuration_location_v2(result.operation)) {
+        // No lease; the ID is zero exactly for a phone position.
+        return result.lease == 0 && (result.flags & ~kConfigurationLocationFlags) == 0 &&
+               (result.operation == Op::phone_position) == (result.id == 0) &&
+               (result.operation != Op::phone_position || result.generation == 0);
+    }
     if (result.id == 0 || result.generation == 0 || result.operation < Op::consent || result.operation > Op::withdraw ||
-        result.status < Status::ok || result.status > Status::unavailable) return false;
+        result.flags != 0) return false;
     const bool has_lease = result.status == Status::ok &&
         (result.operation == Op::start || result.operation == Op::renew);
     return has_lease == (result.lease != 0);
+}
+
+std::uint8_t location_format(ConfigurationLocationOperation operation) {
+    return configuration_location_v2(operation) ? kLocationFormatStaysOn : kLocationFormat;
 }
 
 }  // namespace
@@ -190,7 +225,7 @@ ConfigurationEncodeResult encode_configuration_location_command(const Configurat
     std::uint8_t* out, std::size_t capacity) {
     if (!location_command_valid(command)) return {ConfigurationCodecError::malformed, 0};
     std::array<std::uint8_t, kConfigurationLocationCommandBytes> bytes{
-        kLocationFormat, static_cast<std::uint8_t>(command.operation),
+        location_format(command.operation), static_cast<std::uint8_t>(command.operation),
         static_cast<std::uint8_t>(command.scope.kind), command.scope.slot};
     write_location_word(bytes.data() + 4, command.scope.id);
     write_location_word(bytes.data() + 12, command.scope.generation);
@@ -206,9 +241,11 @@ ConfigurationEncodeResult encode_configuration_location_command(const Configurat
 
 ConfigurationDecodeResult<ConfigurationLocationCommand> decode_configuration_location_command(
     const std::uint8_t* bytes, std::size_t size) {
-    if (!bytes || size != kConfigurationLocationCommandBytes || bytes[0] != kLocationFormat) return {};
+    if (!bytes || size != kConfigurationLocationCommandBytes) return {};
     ConfigurationLocationCommand command{};
     command.operation = static_cast<ConfigurationLocationOperation>(bytes[1]);
+    // The body version names the operation set: 1 the lease, 2 stays on.
+    if (bytes[0] != location_format(command.operation)) return {};
     command.scope.kind = static_cast<ConfigurationLocationKind>(bytes[2]);
     command.scope.slot = bytes[3];
     command.scope.id = read_location_word<std::uint64_t>(bytes + 4);
@@ -228,7 +265,8 @@ ConfigurationEncodeResult encode_configuration_location_result(const Configurati
     std::uint8_t* out, std::size_t capacity) {
     if (!location_result_valid(result)) return {ConfigurationCodecError::malformed, 0};
     std::array<std::uint8_t, kConfigurationLocationResultBytes> bytes{
-        kLocationFormat, static_cast<std::uint8_t>(result.operation), static_cast<std::uint8_t>(result.status)};
+        location_format(result.operation), static_cast<std::uint8_t>(result.operation),
+        static_cast<std::uint8_t>(result.status), result.flags};
     write_location_word(bytes.data() + 4, result.id);
     write_location_word(bytes.data() + 12, result.generation);
     write_location_word(bytes.data() + 20, result.lease);
@@ -237,11 +275,12 @@ ConfigurationEncodeResult encode_configuration_location_result(const Configurati
 
 ConfigurationDecodeResult<ConfigurationLocationResult> decode_configuration_location_result(
     const std::uint8_t* bytes, std::size_t size) {
-    if (!bytes || size != kConfigurationLocationResultBytes || bytes[0] != kLocationFormat || bytes[3] != 0) return {};
+    if (!bytes || size != kConfigurationLocationResultBytes ||
+        bytes[0] != location_format(static_cast<ConfigurationLocationOperation>(bytes[1]))) return {};
     const ConfigurationLocationResult result{
         static_cast<ConfigurationLocationOperation>(bytes[1]), static_cast<ConfigurationLocationStatus>(bytes[2]),
         read_location_word<std::uint64_t>(bytes + 4), read_location_word<std::uint64_t>(bytes + 12),
-        read_location_word<std::uint64_t>(bytes + 20)};
+        read_location_word<std::uint64_t>(bytes + 20), bytes[3]};
     if (!location_result_valid(result)) return {ConfigurationCodecError::malformed, {}};
     return {ConfigurationCodecError::none, result};
 }

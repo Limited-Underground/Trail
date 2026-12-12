@@ -662,10 +662,10 @@ internal static class DirectRecordCodec
         {
             // A poll answer without a body: busy (nothing new), stale, refused...
             if (r.Status != DirectStatus.Ok) return Header;
-            // Requirement 7: pin state 1 current (under 150 s) or 2 stale (under 240 s).
+            // Requirement 7: pin state 1 current (under 750 s) or 2 stale (under 1200 s, D-288).
             if (r.Op == DirectOp.Location)
-                return r.Slot < Conversations && r.Generation != 0 && r.PinState is 1 or 2 && r.AgeSeconds < 240 &&
-                    (r.PinState == 1) == (r.AgeSeconds < 150) && r.LatitudeE4 is >= -900000 and <= 900000 &&
+                return r.Slot < Conversations && r.Generation != 0 && r.PinState is 1 or 2 && r.AgeSeconds < 1200 &&
+                    (r.PinState == 1) == (r.AgeSeconds < 750) && r.LatitudeE4 is >= -900000 and <= 900000 &&
                     r.LongitudeE4 is >= -1800000 and <= 1800000 ? LocationResultBytes : 0;
             if (r.Op == DirectOp.Received)
                 return TextValid(r.Slot, r.Generation, r.Text) && r.SenderId is >= 1 and < TextIdLimit

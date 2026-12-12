@@ -46,6 +46,7 @@
 #include "opentrail/group_qr_pair_lanes.hpp"
 #include "opentrail/group_receive_state.hpp"
 #include "opentrail/v1_location_frame.hpp"
+#include "opentrail/v1_location_stays_on.hpp"
 
 namespace opentrail::companion {
 
@@ -98,13 +99,14 @@ public:
     [[nodiscard]] virtual persistence::PersistentKvBackend& lane_storage() = 0;
     [[nodiscard]] virtual persistence::PersistentKvBackend& number_storage() = 0;
     [[nodiscard]] virtual persistence::PersistentKvBackend& receive_storage() = 0;
-    // I-212: this board's own position for that group while its phone shares
-    // it (the board's sharing lease, D-155), else nothing. The frame's scope
-    // names the roster the phone consented under.
-    [[nodiscard]] virtual std::optional<location::v1::Frame> position(std::uint64_t group, std::uint64_t now_ms) {
+    // I-212 and D-286: whether this board shares with that group (the person's
+    // kept choice, or today's app lease) and its position when it has a fresh
+    // fix. A lease frame names the roster the phone consented under; a frame
+    // with roster_version 0 takes the roster this board holds when it goes.
+    [[nodiscard]] virtual location::v1::Share position(std::uint64_t group, std::uint64_t now_ms) {
         (void)group;
         (void)now_ms;
-        return std::nullopt;
+        return {};
     }
     // I-159: the committed introduced pair at `index` (GroupIntroducedPairs::link),
     // with its lane storage only when `lanes` is true. The default has none.
@@ -137,15 +139,17 @@ public:
     static constexpr std::uint64_t kViewMs = 10000;
     static constexpr std::uint64_t kRetryMs = 15000;
     // I-212 positions (GROUP_PAIRWISE_V1.md rules 4 and 6): the first at once,
-    // then one per interval while the phone shares; one "stopped" when it ends.
+    // then one per interval while sharing is on and there is a fresh fix (none:
+    // nothing goes); one "stopped" when it ends. D-288: every 5 minutes.
     // A member not heard from with the current roster for kSilentMs gets one
-    // position per kSilentMs until it answers again.
-    static constexpr std::uint64_t kPositionIntervalMs = 60000;
+    // position per kSilentMs until it answers again (I-338: D-059 part 3 says
+    // stop; left for the owner).
+    static constexpr std::uint64_t kPositionIntervalMs = location::v1::kShareIntervalMs;
     static constexpr std::uint64_t kSilentMs = 600000;
     // A received position shows as current until kStalePinMs old, as stale
-    // until kRemovePinMs, then is dropped.
-    static constexpr std::uint32_t kStalePinMs = 150000;
-    static constexpr std::uint32_t kRemovePinMs = 240000;
+    // until kRemovePinMs, then is dropped (D-288: 2.5 and 4 intervals).
+    static constexpr std::uint32_t kStalePinMs = location::v1::kSharedStalePinMs;
+    static constexpr std::uint32_t kRemovePinMs = location::v1::kSharedRemovePinMs;
 
     enum class Status : std::uint8_t { ok, unavailable, refused, missing, uncertain };
     struct SendResult {
@@ -169,7 +173,8 @@ public:
     };
     struct Counters {
         std::uint32_t sent{0}, delivered{0}, failed{0}, received{0}, refused{0}, rosters_sent{0},
-            rosters_received{0}, storage_errors{0}, positions_sent{0}, positions_received{0};
+            rosters_received{0}, storage_errors{0}, positions_sent{0}, positions_received{0},
+            positions_dropped_at_launch{0};
     };
     // A member's last received position (I-212).
     struct Pin {
@@ -213,6 +218,14 @@ public:
     }
     [[nodiscard]] bool has_work() const;
     [[nodiscard]] const Counters& counters() const { return counters_; }
+    // The radio took a frame from this messenger's current pair (called by the
+    // port's radio when it accepts a frame). data: a Packet-v1 DATA, which is
+    // that pair's flight; an ACK the board owes is never held back.
+    void frame_taken(bool data);
+    void queue_drained() { queued_position_.reset(); }
+    // Asked before every launch: a position goes only while this board still
+    // shares with that group under a rule that allows it (stop wins).
+    [[nodiscard]] bool launch_allowed();
 
 private:
     enum class Flight : std::uint8_t { none, text, roster, position };
@@ -322,6 +335,15 @@ private:
     std::uint32_t next_id_{1}, next_serial_{1}, inbox_head_{0};
     std::uint32_t sent_clock_{0};
     Counters counters_{};
+    // The pair whose link is handing frames to the radio now, and the
+    // position DATA the radio holds (which pair, group and member it was for).
+    std::optional<std::size_t> handing_;
+    struct QueuedPosition {
+        std::size_t pair{};
+        std::uint64_t group{};
+        identity::roster::PublicKey peer{};
+    };
+    std::optional<QueuedPosition> queued_position_;
 };
 
 }  // namespace opentrail::companion

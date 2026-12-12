@@ -240,6 +240,70 @@ touched.
   pause shows, I'm OK and Need assistance send, and the held texts are delivered when the board
   comes back (switched on, and restarted).
 
+### OT-0433 Location stays on until the person turns it off (D-286 to D-288)
+
+Part of #100. On 2026-12-11 the owner decided that location sharing stays on until the person turns it
+off (D-286); that it comes from the device's own GPS when it has a fix, otherwise from the phone
+(D-287); every 5 minutes, with the pin timers scaled (D-288); and that the device keeps the choices
+across a restart, a group rule set to Off clears every member's sharing, and Request location is for
+chats only (D-291, location build details). This is the first of two changes; Request location and
+the rewritten location document follow in OT-0434. No board or phone was touched.
+
+- Before: positions came only from the phone, through a 15 s lease that the open chat renewed every
+  5 s. The lease and the consent were wiped whenever the phone's Bluetooth link changed, and each key
+  renewal cleared a chat's consent and pins. The GNSS reader kept no coordinates on purpose.
+- Board GPS: the NMEA reader keeps the last valid GGA/GNS fix's latitude and longitude, rounded to
+  1e-4 degree (about 11 m), with its arrival time, in RAM. A sentence without a fix clears it; a
+  rejected sentence changes nothing. The Link Test uses it while it is under 5 s old.
+- Kept choices: up to 8 chats and 4 groups (scope IDs only, a 116-byte "OTLS" record) in default NVS
+  (`ot_locshare_v1`, erased by factory reset). Written only when sharing is turned on or off, or when a
+  choice ends with its chat or group. A record this board did not write turns every choice off. A
+  store that cannot be read now is never written over: everything stays off, it is read again every
+  10 s, and an off asked for meanwhile wins once it is read. An off that cannot be written removes the
+  record instead, so after a restart every choice is off rather than that one back on.
+- Phone commands: version 2 of the location command (same kind 0x0a and 112-byte body, byte 0 = 2):
+  6 Share on (the exact verified scope), 7 Share off (scope ID only, always accepted), 8 Phone position
+  (no scope, no lease) and 9 State. Replies carry flags: sharing, board fix, phone fix. Today's
+  version 1 lease commands are unchanged for the current app; any off from either version ends both.
+- Location owner: says per chat or group whether sharing is on, and gives a position only with a
+  fresh fix (the board's first, then a phone fix under 15 s). Every 10 s it drops a choice whose chat
+  is no longer accepted, or whose group this board left, was removed from or set to Off (D-291 item 2);
+  a roster stored on this board makes it look on the next pass, so a rule set Off and back On within
+  10 s still clears it. End and Block drop it at once.
+- Chat radio: a position at once when sharing turns on, then every 5 minutes while there is a fresh
+  fix. No fix sends nothing (no stop); one stop follows when sharing ends. The interval and the other
+  person's pin are kept per chat and survive new keys. A queued position is refused at launch once
+  sharing has ended; its single attempt then ends without a key renewal. Only that position DATA is
+  held back: an ACK the board owes the other one still goes. Logs:
+  `location sent total=N source=board|phone`, `location stop sent`, `location dropped at launch`.
+- Group messenger: a kept choice's frame names the roster the board holds when it goes; no fix sends
+  nothing; the board's transmit guard asks the messenger before each launch and refuses a position
+  DATA (never an ACK) for a group it no longer shares with, or whose member pair has gone. Interval
+  5 minutes. The 10-minute silence rule is unchanged
+  (I-338): a silent member now gets a position every 10 minutes instead of every 5.
+- Pins: current to 750 s, gone at 1200 s (2.5 and 4 intervals) in the chat radio, the group messenger,
+  the OTDC 14 codec, the Android protocol decoder and the Windows simulator codec, with the shared
+  vectors.
+- Tests: `companion_location_owner_tests` 14 groups (6 new: no lease or phone needed, kept across a
+  restart, phone positions without a lease, off always wins (an unwritable off removes the record),
+  choices end with their chat or group (at once after a roster store), an unreadable store keeps its
+  choices);
+  `direct_protected_text_tests` all 5 cases (5-minute interval, no fix no stop, stop wins at launch,
+  an owed ACK still goes, pins at 750/1200 s, sharing and pins outlive new keys);
+  `group_member_messages_tests` 19 groups (no fix no stop, a kept choice follows the roster and ends
+  with rule Off, stop wins at launch while the owed ACK goes, and when the pair has gone);
+  `heltec_v4_gnss_tests` 11 groups (position rounding, hemispheres, limits, cleared without a fix);
+  the dispatcher codec (version 2 bodies and replies); OTDC vectors in C++, Kotlin (`:protocol:test`)
+  and the Windows simulator (59 core groups). Two checks were run against today's rules on purpose:
+  new keys clearing the pin fails `direct_protected_text_tests`, and a stop with no fix fails
+  `group_member_messages_tests`. Holding back the owed ACK too (found in review before the PR) fails
+  `direct_protected_text_tests`. An independent review before the PR found four more weak points, all
+  fixed here: an unreadable store, an unwritable off, a group rule switched Off and On within 10 s, and
+  a queued group position whose pair had gone.
+- Not in this change: Request location (OT-0434); the app part (background permission, the location
+  foreground-service type, the Chat options location section, the version 2 commands, and the app's
+  own 150/240 s pin constants in `V1DirectChat.kt`); a current measurement of the GNSS (I-268).
+
 ### OT-0432 A chat shows the other device's own name (D-287, Portfolio I-336)
 
 Part of #100. Owner decision D-287 (2026-12-11): a chat shows the other device's own public name,

@@ -1143,23 +1143,35 @@ struct Air {
     void run(std::uint64_t ms) {
         for (std::uint64_t spent = 0; spent < ms; spent += 100) tick(100);
     }
+    // A quiet stretch: both clocks jump, then the last 3 s run tick by tick.
+    void skip(std::uint64_t ms) {
+        const std::uint64_t ticked = ms < 3000 ? ms : 3000;
+        sa.now += ms - ticked;
+        sb.now += ms - ticked;
+        run(ticked);
+    }
 };
 
-// Requirement 7: the board's location owner as the chat radio sees it. It
-// answers only for the exact scope ID and generation the test sets.
+// Requirement 7 and D-286: the board's location owner as the chat radio sees
+// it. kept: the person's kept choice (any generation); otherwise today's app
+// lease, only for the exact generation the test sets. has_fix false: sharing
+// is on but no fresh fix is held.
 class FakeLocation final : public DirectLocationSource {
 public:
-    std::optional<location::v1::Frame> direct_position(std::uint64_t scope_id, std::uint64_t generation,
-                                                       std::uint64_t) override {
+    location::v1::Share direct_share(std::uint64_t scope_id, std::uint64_t generation, std::uint64_t) override {
         ++asked;
         asked_scope = scope_id;
         asked_generation = generation;
-        if (!sharing || scope_id != scope || generation != this->generation) return std::nullopt;
-        return location::v1::Frame{{location::v1::ScopeKind::direct, scope, 0, {}}, location::v1::Event::position,
-                                   {latitude, -1278}, 2000};
+        if (!sharing || scope_id != scope || (!kept && generation != this->generation)) return {};
+        location::v1::Share share{true, std::nullopt, location::v1::Source::board};
+        if (has_fix)
+            share.frame = location::v1::Frame{{location::v1::ScopeKind::direct, scope, 0, {}},
+                                              location::v1::Event::position, {latitude, -1278}, 2000};
+        return share;
     }
-    bool sharing{false};
-    std::uint64_t scope{0}, generation{0}, asked_scope{0}, asked_generation{0};
+    void conversation_ended(std::uint64_t scope_id) override { ended = scope_id; }
+    bool sharing{false}, kept{false}, has_fix{true};
+    std::uint64_t scope{0}, generation{0}, asked_scope{0}, asked_generation{0}, ended{0};
     std::int32_t latitude{515074};
     unsigned asked{0};
 };
@@ -1311,7 +1323,7 @@ void radio_conversation() {
     CHECK(!direct_location_audience(owner_a, scope_id ^ 1, gen_a1));  // another scope ID
     CHECK(!direct_location_audience(owner_a, 0, gen_a1) && !direct_location_audience(owner_a, scope_id, 0));
 
-    f5_test::active_case = "requirement 7: A's position goes at once, then at most every 60 s";
+    f5_test::active_case = "requirement 7, D-288: A's position goes at once, then every 5 minutes";
     FakeLocation where_a;
     where_a.scope = scope_id;
     where_a.generation = gen_a1;
@@ -1334,10 +1346,20 @@ void radio_conversation() {
     CHECK(radio_b->received(slot_b, gen_b1, 1, in) == DirectResult::busy);
     CHECK(radio_a.send(slot_a, gen_a1, kDirectLocationIdBit | 5, hello.data(), hello.size()) ==
           DirectResult::refused);
-    air.run(50000);
-    CHECK(radio_a.location_counters().sent == 1);
-    air.run(10000);
+    air.run(60000);
+    CHECK(radio_a.location_counters().sent == 1);  // not at today's 60 s
+    air.skip(DirectConversationRadio::kLocationIntervalMs - 60000 + 3000);
     CHECK(radio_a.location_counters().sent == 2 && radio_b->location_counters().received == 2);
+    CHECK(radio_a.location_counters().sent_board == 2);
+
+    f5_test::active_case = "D-286: sharing on with no fix sends nothing, not even a stop";
+    where_a.has_fix = false;
+    air.skip(DirectConversationRadio::kLocationIntervalMs + 3000);
+    CHECK(radio_a.location_counters().sent == 2 && radio_a.location_counters().stops == 0);
+    CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::ok);  // the pin there only ages
+    where_a.has_fix = true;
+    air.run(3000);  // a fix again, the interval long past: at once
+    CHECK(radio_a.location_counters().sent == 3 && radio_b->location_counters().received == 3);
 
     f5_test::active_case = "requirement 7: a stop clears the pin; text goes before a new position";
     where_a.sharing = false;
@@ -1368,17 +1390,53 @@ void radio_conversation() {
     CHECK(radio_a.send(slot_a, gen_a1, 21, hello.data(), hello.size()) == DirectResult::ok);
     air.run(3000);
 
-    f5_test::active_case = "requirement 7: a pin ages to stale at 150 s and is gone at 240 s";
+    f5_test::active_case = "D-286: stop wins at launch; a queued position never goes";
+    // The interval passes, A queues its next position, and the person turns
+    // sharing off before the radio launches it.
+    a.now += DirectConversationRadio::kLocationIntervalMs;
+    b.now += DirectConversationRadio::kLocationIntervalMs;
+    const auto received_before = radio_b->location_counters().received;
+    const auto sent_mid = radio_a.location_counters().sent;
+    radio_a.service(true, true);
+    CHECK(queue_a.queued.has_value() && radio_a.location_counters().sent == sent_mid + 1);
+    where_a.sharing = false;
+    air.tick(100);
+    CHECK(radio_a.location_counters().dropped_at_launch == 1 && radio_b->location_counters().received == received_before);
+    air.run(12000);  // the single attempt ends (no key renewal), then one stop clears B's pin
+    CHECK(radio_a.location_counters().stops >= 1 && radio_b->location(slot_b, gen_b1, pin) == DirectResult::busy);
+    CHECK(!radio_a.renewing_beside_live_keys() && generation(owner_a, *binding_a) == gen_a1);
+    where_a.sharing = true;
+    air.run(3000);
+
+    f5_test::active_case = "D-286: stop holds back only the position, never an ACK A owes B";
+    a.now += DirectConversationRadio::kLocationIntervalMs;
+    b.now += DirectConversationRadio::kLocationIntervalMs;
+    radio_a.service(true, true);  // A's next position waits in A's queue
+    CHECK(queue_a.queued.has_value());
+    CHECK(radio_b->send(slot_b, gen_b1, 30, hello.data(), hello.size()) == DirectResult::ok);
+    air.tick(100);            // A's position reaches B; B's text reaches A, which owes an ACK
+    where_a.sharing = false;  // turned off while A's position waits for its own ACK
+    air.run(2000);            // before B's second attempt (4 s): the first ACK got through
+    CHECK(radio_b->delivery(slot_b, gen_b1, 30, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::delivered);
+    air.run(10000);
+    CHECK(!radio_b->renewing_beside_live_keys() && radio_b->unanswered_total() == 0);
+    where_a.sharing = true;
+    air.run(3000);
+
+    f5_test::active_case = "D-288: a pin is current to 12.5 min, old to 20 min, then gone";
     CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::ok && pin.current);
     air.b_on = false;
     where_a.sharing = false;  // the stop is lost: B keeps the pin
     air.run(3000);
     CHECK(owner_a.traffic_grant(*binding_a) && generation(owner_a, *binding_a) == gen_a1);  // the loss ends only it
     air.b_on = true;
-    air.run(144000);
-    CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::ok && !pin.current && pin.age_seconds >= 150 &&
-          pin.age_seconds < 240);
-    air.run(90000);
+    air.skip(DirectConversationRadio::kStalePinMs - 150000);
+    CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::ok && pin.current);  // today's 150 s: still current
+    air.skip(150000);
+    CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::ok && !pin.current && pin.age_seconds >= 750 &&
+          pin.age_seconds < 1200);
+    air.skip(DirectConversationRadio::kRemovePinMs - DirectConversationRadio::kStalePinMs);
     CHECK(radio_b->location(slot_b, gen_b1, pin) == DirectResult::busy);
     radio_a.bind_location(nullptr);
 
@@ -1420,10 +1478,10 @@ void radio_conversation() {
     CHECK(radio_a.delivery(slot_a, gen_a2, 9, phase) == DirectResult::ok &&
           phase == DirectConfigurationDelivery::delivered);
 
-    f5_test::active_case = "requirement 7: a new generation needs fresh consent; it clears the pin";
+    f5_test::active_case = "requirement 7: today's app lease still needs its exact generation";
     FakeLocation where_b;
     where_b.scope = scope_id;
-    where_b.generation = gen_b1;  // consent given under the old generation
+    where_b.generation = gen_b1;  // a lease given under the old generation
     where_b.sharing = true;
     radio_b->bind_location(&where_b);
     air2.run(3000);
@@ -1432,6 +1490,8 @@ void radio_conversation() {
     air2.run(3000);
     CHECK(radio_b->location_counters().sent == 1 && radio_a.location_counters().received >= 1);
     CHECK(radio_a.location(slot_a, gen_a2, pin) == DirectResult::ok && pin.current);
+    // D-286: from here B's sharing is the person's kept choice, not a lease.
+    where_b.kept = true;
 
     f5_test::active_case = "chat radio: peer gone; the send ends failed, never delivered";
     air2.b_on = false;
@@ -1449,9 +1509,16 @@ void radio_conversation() {
         air2.tick(100);
     const auto gen_a3 = generation(owner_a, *binding_a);
     CHECK(gen_a3 > gen_a2);
-    // B's phone consented under its old generation: nothing new; A's old pin is gone.
+    // D-286: sharing and the pin outlive new keys. B's kept choice holds at the
+    // new generation (its 5-minute interval runs on), and A still shows B.
     air2.run(3000);
-    CHECK(radio_a.location(slot_a, gen_a3, pin) == DirectResult::busy);
+    CHECK(radio_a.location(slot_a, gen_a3, pin) == DirectResult::ok);
+    const auto b_sent = radio_b->location_counters().sent;
+    const auto a_received = radio_a.location_counters().received;
+    air2.skip(DirectConversationRadio::kLocationIntervalMs + 3000);
+    CHECK(radio_b->location_counters().sent > b_sent && radio_a.location_counters().received > a_received);
+    CHECK(where_b.asked_generation == generation(*owner_b, *binding_b));
+    CHECK(radio_a.location(slot_a, gen_a3, pin) == DirectResult::ok && pin.current);
     radio_b->bind_location(nullptr);
 
     f5_test::active_case = "I-213: received names the sender id; a resend before collection is kept once";

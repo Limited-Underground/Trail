@@ -574,6 +574,28 @@ bool ConfigurationGroupOwner::messaging_roster(std::uint64_t group, roster::Rost
     return true;
 }
 
+LocationAudienceState ConfigurationGroupOwner::location_audience(std::uint64_t group) noexcept {
+    const auto* signer = platform_.prepare();
+    if (group == 0 || !signer || !open_slots(signer->public_key(), false)) return LocationAudienceState::unknown;
+    const auto* slot = slot_for(group);
+    if (!slot) return LocationAudienceState::gone;
+    roster::DurableRosterSnapshot snapshot{};
+    if (load_snapshot(*slot, snapshot) != Error::none) return LocationAudienceState::unknown;
+    if (snapshot.state == roster::State::left || snapshot.state == roster::State::distrusted ||
+        snapshot.state == roster::State::ended)
+        return LocationAudienceState::gone;
+    if (snapshot.state != roster::State::active || snapshot.group.group_id != group)
+        return LocationAudienceState::unknown;
+    roster::Roster decoded{};
+    if (roster::decode(roster_bytes_.data(), snapshot.bytes, decoded) != roster::FormatError::none ||
+        decoded.version != snapshot.version || decoded.group_id != group)
+        return LocationAudienceState::unknown;
+    if (decoded.location_rule == roster::LocationRule::off) return LocationAudienceState::gone;
+    for (std::size_t i = 0; i < decoded.member_count; ++i)
+        if (decoded.members[i].key == signer->public_key()) return LocationAudienceState::live;
+    return LocationAudienceState::gone;
+}
+
 bool ConfigurationGroupOwner::messaging_owns_group(std::uint64_t group) noexcept {
     const auto* signer = platform_.prepare();
     if (!signer || !open_slots(signer->public_key(), false)) return false;
