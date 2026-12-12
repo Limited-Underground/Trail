@@ -178,7 +178,7 @@ class V1DirectChatNameTest {
 
     @Test
     fun theNameRule() {
-        val contact = { key: ByteArray, name: String -> MeshTrailContact(key, name, 1L, verified = false, MeshTrailContactSource.CODE) }
+        val contact = { key: ByteArray, name: String -> MeshTrailContact(key, name, 1L, MeshTrailContactSource.CODE) }
         val other = ByteArray(32) { 9 }
         assertEquals(deviceIdName, V1DirectChatRules.name(binding))
         assertEquals(deviceIdName, V1DirectChatRules.name(binding, ""))
