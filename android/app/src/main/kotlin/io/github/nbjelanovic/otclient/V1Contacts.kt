@@ -5,6 +5,7 @@ import android.util.AtomicFile
 import io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec
 import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
+import io.github.nbjelanovic.otprotocol.MeshTrailNameSkeleton
 import io.github.nbjelanovic.otprotocol.MeshTrailReplyToken
 import java.io.FileNotFoundException
 import java.util.Base64
@@ -61,22 +62,33 @@ internal class V1ContactMemory(private val nowMillis: () -> Long = System::curre
      * its name; [name] is set only where none is stored yet (the person's own edit is [rename]). Past [MAX_CONTACTS]
      * the oldest contact that is not Verified gives way; a Verified one never does, so with only Verified contacts
      * a new one is not remembered (false).
+     *
+     * D-287: [name] is the device's own name, sent inside the chat's authenticated session. A later, different name
+     * from the same device never replaces the stored one: otherwise a device could take another contact's name and
+     * be shown, and marked Known in Add a person, as that contact. A name that compares the same (DESIGN.md 5.1
+     * skeleton) as another contact's is not taken either; the key is still remembered, so the lookalike warning keeps
+     * working for it. Accepting a changed or lookalike name needs the person (the post-handshake card, DESIGN.md 3.4).
      */
     @Synchronized
     fun remember(key: ByteArray, name: String = "", source: MeshTrailContactSource): Boolean {
         if (key.size != MeshTrailReplyToken.KEY_BYTES || key.all { it == 0.toByte() } || !nameFits(name)) return false
+        val taken = name.takeUnless { lookalike(key, it) }.orEmpty()
         val index = contacts.indexOfFirst { it.sameKey(key) }
         if (index >= 0) {
             val old = contacts[index]
-            if (name.isEmpty() || old.name.isNotEmpty()) return false
-            contacts[index] = old.copy(name = name)
+            if (taken.isEmpty() || old.name.isNotEmpty()) return false
+            contacts[index] = old.copy(name = taken)
         } else {
             if (contacts.size >= MAX_CONTACTS && !evictOne()) return false
-            contacts += MeshTrailContact(key, name, nowMillis(), verified = false, source)
+            contacts += MeshTrailContact(key, taken, nowMillis(), verified = false, source)
         }
         save()
         return true
     }
+
+    /** [name] compares the same as the name of a contact with another key. */
+    private fun lookalike(key: ByteArray, name: String) = name.isNotEmpty() &&
+        contacts.any { !it.sameKey(key) && it.name.isNotEmpty() && MeshTrailNameSkeleton.same(it.name, name) }
 
     /** The person renamed a contact themselves. */
     @Synchronized

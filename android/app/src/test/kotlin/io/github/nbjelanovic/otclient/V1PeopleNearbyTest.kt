@@ -334,11 +334,16 @@ class V1PeopleNearbyTest {
         val memory = V1ContactMemory { 1L }
         val file = FakeFile()
         memory.attach(file)
-        val longName = "\u00E9".repeat(V1ContactMemory.MAX_NAME_BYTES / 2)  // 96 bytes
+        // 96 bytes each, all different (D-287: a name like another contact's is not stored, so equal names would not
+        // fill the file).
+        val longName = "\u00E9".repeat(V1ContactMemory.MAX_NAME_BYTES / 2 - 2)
         for (i in 0 until V1ContactMemory.MAX_CONTACTS) {
+            val name = longName + "%04d".format(i)
+            assertEquals(V1ContactMemory.MAX_NAME_BYTES, name.encodeToByteArray().size)
             memory.remember(ByteArray(32) { b -> (b + 1).toByte() }.also { it[0] = (i shr 8).toByte(); it[1] = i.toByte() },
-                longName, MeshTrailContactSource.CODE)
+                name, MeshTrailContactSource.CODE)
         }
+        assertEquals(V1ContactMemory.MAX_CONTACTS, memory.all().count { it.name.isNotEmpty() })
         val stored = checkNotNull(file.stored)
         assertTrue(stored.size <= V1ContactCodec.MAX_BYTES)
         assertEquals(V1ContactMemory.MAX_CONTACTS, assertIs<V1ContactLoad.Loaded>(V1ContactCodec.decode(stored)).contacts.size)

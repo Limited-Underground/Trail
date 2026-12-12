@@ -11,7 +11,9 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectRole
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
 import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
+import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
+import io.github.nbjelanovic.otprotocol.MeshTrailNameSkeleton
 import java.security.SecureRandom
 
 /**
@@ -57,8 +59,31 @@ internal object V1DirectChatRules {
     fun notice(state: V1DirectChatState, chat: CompanionDirectBinding, sendRefused: Boolean): String? =
         state.noticeFor(chat) ?: NOT_SENT.takeIf { sendRefused }
 
-    /** The other device's short code, the same the chat is named by. */
-    fun name(binding: CompanionDirectBinding) = "Chat with ${binding.peerCheckCode()}"
+    /**
+     * D-287: what a chat is called: the other device's own name ([peerName]) when there is one, else, as before,
+     * "Chat with" its Device ID (a device on older firmware sends no name).
+     */
+    fun name(binding: CompanionDirectBinding, known: String? = null): String =
+        known?.takeIf { it.isNotEmpty() } ?: "Chat with ${binding.peerCheckCode()}"
+
+    /**
+     * D-287 (DESIGN.md 3.4, 5.1): the name a chat shows for the other device, or null for its Device ID.
+     *
+     * - A contact with this key and a name: that name, the one the person knows the device by. The first name the
+     *   device sent inside the chat's authenticated session is kept: a later, different one never replaces it on its
+     *   own, so a device cannot take another contact's name and turn up as that contact (the lookalike warning in Add
+     *   a person keeps working). The device's current name stays in [V1DirectConversation.deviceName] for the Chat
+     *   options page.
+     * - Otherwise the device's own [deviceName], unless it compares the same (5.1 skeleton) as another contact's
+     *   name: then the Device ID, as for a device that sends no name.
+     */
+    fun peerName(binding: CompanionDirectBinding, deviceName: String?, contacts: List<MeshTrailContact>): String? {
+        val peer = binding.peer
+        contacts.firstOrNull { it.sameKey(peer) }?.name?.takeIf { it.isNotEmpty() }?.let { return it }
+        val name = deviceName?.takeIf { it.isNotEmpty() } ?: return null
+        if (contacts.any { !it.sameKey(peer) && it.name.isNotEmpty() && MeshTrailNameSkeleton.same(it.name, name) }) return null
+        return name
+    }
 
     fun tag(peer: ByteArray) = peer.copyOfRange(0, 6).joinToString("") { "%02x".format(it) }
 
@@ -129,9 +154,13 @@ class V1DirectChatEntry internal constructor(
      * from the shown part of it.
      */
     val pause: V1SendPauseState = V1DirectChatPause.of(messages),
+    /** D-287: the name this chat shows ([V1DirectChatRules.peerName]); null: the Device ID form. */
+    val peerName: String? = null,
 ) {
     val binding: CompanionDirectBinding get() = conversation.binding
-    val name: String get() = V1DirectChatRules.name(conversation.binding)
+    val name: String get() = V1DirectChatRules.name(conversation.binding, peerName)
+    /** D-287: the other device's own name as its board last reported it (it may differ from [name]). */
+    val deviceName: String? get() = conversation.deviceName
     internal val key get() = V1ConversationKey.Direct(V1DirectChatRules.tag(conversation.binding.peer))
     override fun toString() = "V1DirectChatEntry(slot=${conversation.slot}, state=${conversation.state}, count=${messages.size})"
 }
@@ -288,6 +317,10 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     private fun cancelledSlot(slot: CompanionDirectResult.ApprovalSlot?) =
         slot != null && slot.kind == CompanionApprovalKind.BOARD_PAIR && boardPairCancelActive()
 
+    /** D-287: the name [conversation] shows, from the contact memory and the device's own name. */
+    internal fun peerName(conversation: V1DirectConversation): String? =
+        V1DirectChatRules.peerName(conversation.binding, conversation.deviceName, contacts.all())
+
     fun state(busy: Boolean = false) = V1DirectChatState(
         available = available,
         invite = model.invite,
@@ -297,7 +330,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
                     it.composerEnabled && pin.generation == it.generation && !pin.gone(nowMillis())
                 },
                 it.binding in shareWhenReady,
-                model.pause(it.binding))
+                model.pause(it.binding),
+                peerName(it))
         },
         shareChoice = shareChoice,
         blocked = blocked.withIndex().mapNotNull { (slot, peer) -> peer?.let { V1DirectBlockedPeer(slot, it) } },
@@ -614,7 +648,9 @@ internal class BleDirectSession(
                 if (chat != null) {
                     val messages = model.messages(chat.binding)
                     // A text that came again (D-264) is not shown or announced twice.
-                    if (messages.size > before) onReceived(V1DirectChatEntry(chat, messages), messages.last())
+                    if (messages.size > before) {
+                        onReceived(V1DirectChatEntry(chat, messages, peerName = store.peerName(chat)), messages.last())
+                    }
                     // More may be waiting: ask again for this chat at once.
                     model.pollReceived(chat.binding)?.let { queue.addFirst(it) }
                 }
@@ -627,10 +663,15 @@ internal class BleDirectSession(
                 if (result is CompanionDirectResult.Conversation && noticeChat != null && model.conversation(noticeChat) == null)
                     notify(null)
                 // D-271 (DESIGN.md 5.1): a board this phone has a chat with is remembered, even after the chat ends.
-                // A chat started by code has no name the person saw, so it is remembered by key only: Known works,
-                // the lookalike warning needs a name and starts with chats from people nearby (slice 5) and QR (6).
-                if (result is CompanionDirectResult.Conversation && result.state == CompanionDirectState.READY)
-                    result.binding?.let { store.contacts.remember(it.peer, source = MeshTrailContactSource.CODE) }
+                // D-287: with the name the device sent inside the chat's session, once it came (a device on older
+                // firmware sends none: remembered by key only). The contact memory fills an empty name and never
+                // replaces one, nor takes a name that compares the same as another contact's (V1ContactMemory.remember).
+                if (result is CompanionDirectResult.Conversation && result.state == CompanionDirectState.READY) {
+                    result.binding?.let { chat ->
+                        val name = model.conversation(chat)?.deviceName.orEmpty()
+                        store.contacts.remember(chat.peer, name, source = MeshTrailContactSource.CODE)
+                    }
+                }
                 if (result is CompanionDirectResult.Plain) afterPlain(command, result.status, request.user)
             }
         }

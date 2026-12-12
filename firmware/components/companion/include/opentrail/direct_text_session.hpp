@@ -1,6 +1,7 @@
 #pragma once
 
 #include "opentrail/direct_conversation_owner.hpp"
+#include "opentrail/direct_name_frame.hpp"
 #include "opentrail/direct_receipt_frame.hpp"
 #include "opentrail/f5_rekey_session.hpp"
 #include "opentrail/otxt_payload_codec.hpp"
@@ -20,7 +21,8 @@ namespace opentrail::companion {
 // Message IDs with the top bit set are the board's own frames. Phone text IDs
 // never use it, so they cannot meet in one delivery record. I-213 splits the
 // top half: location frames use 0x80000000 to 0xbfffffff, collected receipts
-// 0xc0000000 and up.
+// 0xc0000000 and up. D-287: the board's name frames share the receipt space
+// and its sequence (the payload tells them apart).
 inline constexpr std::uint32_t kDirectLocationIdBit = 0x80000000U;
 inline constexpr std::uint32_t kDirectReceiptIdBase = 0xC0000000U;
 inline constexpr std::uint32_t kDirectIdSpaceMask = 0xC0000000U;
@@ -54,6 +56,9 @@ public:
 // location frame is best effort: one attempt, and its loss ends only that frame.
 // I-213: it also carries collected receipts (OTCR, this conversation's scope
 // ID), ACKed like text: an unACKed receipt ends only itself, as a text does.
+// D-287: and this board's public name (OTNM, this conversation's scope ID),
+// ACKed; an unACKed name ends only itself and never counts as the other board
+// not answering (a board on older firmware refuses the frame and never ACKs it).
 class DirectTextSession final {
     using Rekey = security_evaluation::F5RekeySession;
     using Node = protocol::v1::selected_packet_detail::Node;
@@ -83,8 +88,10 @@ class DirectTextSession final {
     };
 
 public:
-    enum class Ingress { refused, delivered, duplicate, acknowledged, location_acknowledged, receipt_acknowledged };
-    enum class Payload : std::uint8_t { text, location, receipt };
+    enum class Ingress {
+        refused, delivered, duplicate, acknowledged, location_acknowledged, receipt_acknowledged, name_acknowledged
+    };
+    enum class Payload : std::uint8_t { text, location, receipt, name };
     // unanswered: the last text ended without an ACK; the lease goes on.
     enum class SendState { idle, queued, acknowledged, unanswered, closed };
 
@@ -93,9 +100,11 @@ public:
         Node::MessageIdentity identity{};
         location::v1::Frame location{};  // kind location: a valid direct frame for this scope
         std::uint32_t collected_id{};    // kind receipt: the sender's text id the peer phone stored
+        // kind text: the text; kind name (D-287): the other board's public name, rules checked
         std::array<std::uint8_t, otxt::max_text_bytes> bytes{};
         std::size_t size{};
     };
+    static_assert(direct_name::max_name_bytes <= otxt::max_text_bytes);
 
     DirectTextSession(DirectConversationOwner& owner, const DirectBinding& binding,
                       Rekey& rekey, DirectTextStoragePort& storage,
@@ -114,6 +123,10 @@ public:
     // I-213: a collected receipt for collected_id (a text id) under a receipt
     // space ID (direct_receipt_id). Refused while any DATA waits.
     bool send_receipt(std::uint32_t id, std::uint32_t collected_id, std::uint64_t now);
+    // D-287: this board's public name (1 to 44 bytes, already checked by the
+    // sender with direct_name::own) under a receipt space ID. Refused while any
+    // DATA waits.
+    bool send_name(std::uint32_t id, const std::uint8_t* name, std::size_t size, std::uint64_t now);
     Ingress receive(radio::ByteView frame, std::uint64_t now);
     // text_room false leaves an unread text in place (the phone's inbox is
     // full) while a location frame is still taken.
@@ -123,14 +136,15 @@ public:
     SendState send_state() const { return send_state_; }
     [[nodiscard]] bool location_in_flight() const { return location_queued_; }
     [[nodiscard]] bool receipt_in_flight() const { return receipt_queued_; }
-    // Any DATA (text, location or receipt) waits for its ACK or its attempt.
+    [[nodiscard]] bool name_in_flight() const { return name_queued_; }
+    // Any DATA (text, location, receipt or name) waits for its ACK or its attempt.
     [[nodiscard]] bool data_waiting() const {
-        return send_state_ == SendState::queued || location_queued_ || receipt_queued_;
+        return send_state_ == SendState::queued || location_queued_ || receipt_queued_ || name_queued_;
     }
     [[nodiscard]] std::uint64_t location_scope() const { return location_scope_; }
     // I-320: true once after each text or receipt that ended without an ACK
     // (the other board did not answer on these keys). A location frame's
-    // single attempt does not count.
+    // single attempt does not count, nor does a name (D-287).
     [[nodiscard]] bool take_unanswered() {
         const bool was = unanswered_;
         unanswered_ = false;
@@ -156,9 +170,9 @@ private:
     Frame pending_ack_{}, queued_frame_{};
     std::uint64_t deadline_{}, last_now_{}, data_deadline_{};
     SendState send_state_{SendState::idle};
-    std::uint64_t location_deadline_{}, receipt_deadline_{};
+    std::uint64_t location_deadline_{}, receipt_deadline_{}, name_deadline_{};
     const std::uint64_t location_scope_{direct_location_scope_id(binding_.scope)};
-    bool unread_{}, closed_{}, location_queued_{}, receipt_queued_{}, unanswered_{};
+    bool unread_{}, closed_{}, location_queued_{}, receipt_queued_{}, name_queued_{}, unanswered_{};
 };
 
 }  // namespace opentrail::companion
