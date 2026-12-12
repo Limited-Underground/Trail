@@ -65,6 +65,7 @@ new one.
 | L-39 | - | When driving a phone over adb, hide the keyboard before tapping | 2026-12-11 D-271 bench rerun |
 | L-40 | - | Put a board-restart step last in a sitting, or plan an erase after it | 2026-12-11 D-271 bench rerun, I-321 to I-323 |
 | L-41 | - | After a board restart, read its first boot warnings and check it transmits before going on | 2026-12-11 D-271 bench rerun, I-321 (desk trace) |
+| L-42 | - | Switch a board off and restart it from the PC without closing its log | 2026-12-11 D-271 afternoon rerun |
 
 ## L-01: Freeze the board identity first
 
@@ -395,3 +396,11 @@ Switching board B off and on mid-chat (step A2) left the chat stuck on both boar
 - source: desk trace of the 2026-12-11 D-271 checkpoint 1 rerun bench; I-321, I-323; Trail PR #429
 
 Every boot of a board with a chat saved printed `W (1284) f5_msg: exchange unavailable phase=2` about one second after start, and from then on that board sent nothing (`lora_link counters tx=0/0`) and never opened its chat: the board pair's owner had failed and kept the radio. The line was in the log at the bench but was only read at the desk afterwards. A failed owner can hold the radio without any other sign. After any restart at the bench, read the board's first `W (` lines and check its `tx=` counter grows (or a beacon goes out) before the next step.
+
+## L-42: Switch a board off and restart it from the PC without closing its log (Heltec V4, 2026-12-11)
+
+- device: Heltec V4 (ESP32-S3, USB-Serial-JTAG port)
+- date: 2026-12-11
+- source: 2026-12-11 D-271 afternoon rerun (pack `bc6179a9`), steps A2, A3 and 17, run with nobody at the bench
+
+The board-off and restart steps used to need someone at the bench (power switch, RST), and every restart lost the first boot lines because the log capture had to let go of the port for esptool and reopen it afterwards (L-38, L-41). On the USB-Serial-JTAG port the log script itself can do both while it keeps the port open: esptool's download-mode sequence (`USBJTAGSerialReset`: DTR and RTS toggled, RTS set again after DTR for Windows) stops the firmware and leaves the chip in the ROM, which prints `waiting for download`, so Bluetooth and the radio are off like a switched-off board; esptool's hard reset (`HardReset`: RTS high for 0.2 s with DTR low) boots the firmware, and the log shows it from `rst:` on. The prevention: for an off/on or restart step, send these sequences from the program that holds the log port instead of switching the board or closing the log; check the ROM's `waiting for download` line for off and the `rst:` line for on. Writing images still goes through esptool with the log stopped, one board at a time, every step checked for the expected MAC.

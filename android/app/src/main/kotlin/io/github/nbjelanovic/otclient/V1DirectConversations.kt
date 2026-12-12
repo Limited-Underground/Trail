@@ -56,6 +56,31 @@ internal const val DIRECT_BUSY_RETRY_MILLIS = 5_000L
 internal const val DIRECT_NO_ANSWER_MILLIS = 60_000L
 
 /**
+ * I-330: the check that turned a Send away. The person sees [notice] in the chat (the D-276 pause also shows its own
+ * notice with Try again); the support log keeps only the name, never the text.
+ */
+enum class V1DirectSendGuard(val notice: String) {
+    /** The app has no ready connection to its device. */
+    NOT_CONNECTED("Not sent: your device isn't connected."),
+    /** The app was in the middle of updating the screen (it can't take a request at that moment). */
+    APP_BUSY("Not sent: MeshTrail was busy. Tap Send again."),
+    /** The connection to the device changed under the tap (it reconnected). */
+    LINK_CHANGED("Not sent: your device reconnected. Tap Send again."),
+    /** An earlier request of the person's is still waiting (one waits at a time). */
+    REQUEST_OUT("Your device is still answering. Try again in a moment."),
+    /** The chat isn't Ready on the device (no live keys yet). */
+    CHAT_NOT_READY("Not sent: this chat isn't ready yet."),
+    /** D-276: sending is paused; only Try again and quick statuses go. */
+    PAUSED("Not sent: sending is paused. Use Try again, or send a quick status."),
+    /** D-276: Try again is already on its way. */
+    TRYING("Not sent: MeshTrail is already trying again."),
+    /** Empty, too long or not sendable text: the chat's own reason is shown instead. */
+    INVALID_TEXT("Not sent: this message can't be sent."),
+    /** The text didn't fit a request to the device. */
+    NOT_ENCODABLE("Not sent: your device can't take this message."),
+}
+
+/**
  * NOT_CONNECTED: the device's attempt to reach the other device ended (a refused review or finish).
  * ALREADY (I-325): this device already has a chat with that device, which the device never replaces.
  */
@@ -180,23 +205,29 @@ class V1DirectConversations(
         return CompanionDirectCommand.Block(binding)
     }
 
-    /** Null unless the composer is enabled; the board checks the generation again. */
-    fun send(binding: CompanionDirectBinding, text: String): CompanionDirectCommand? {
-        val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
+    /**
+     * Null unless the composer is enabled; the board checks the generation again. [refused] hears which check
+     * turned it away (I-330: a refusal is never silent).
+     */
+    fun send(binding: CompanionDirectBinding, text: String, refused: (V1DirectSendGuard) -> Unit = {}): CompanionDirectCommand? {
+        fun no(guard: V1DirectSendGuard): CompanionDirectCommand? { refused(guard); return null }
+        val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return no(V1DirectSendGuard.CHAT_NOT_READY)
         // D-276: while paused only Need assistance and one Try again (the newest unanswered text) go.
         val pause = pause(binding)
         if (pause.paused && !V1SendPause.alwaysSent(text)) {
-            if (pause.trying || text != pause.retryText) return null
+            if (text != pause.retryText) return no(V1DirectSendGuard.PAUSED)
+            if (pause.trying) return no(V1DirectSendGuard.TRYING)
             // Try again sends that same message again with its id (D-264), so the other phone shows it once,
             // also after its resend window ended. Never while a copy of it waits for the device's answer.
-            val list = messages[binding] ?: return null
+            val list = messages[binding] ?: return no(V1DirectSendGuard.PAUSED)
             val index = list.indexOfLast { V1DirectChatPause.unanswered(it) }
-            if (index < 0 || lastSend == binding to list[index].messageId) return null
-            return resend(conversation, binding, list, index, nowMillis())
+            if (index < 0) return no(V1DirectSendGuard.PAUSED)
+            if (lastSend == binding to list[index].messageId) return no(V1DirectSendGuard.TRYING)
+            return resend(conversation, binding, list, index, nowMillis()) ?: no(V1DirectSendGuard.NOT_ENCODABLE)
         }
         val id = nextMessageId
         val command = CompanionDirectCommand.Send(CompanionDirectText(conversation.slot, conversation.generation, id, text))
-        if (CompanionDirectConfigurationCodec.encode(command) == null) return null
+        if (CompanionDirectConfigurationCodec.encode(command) == null) return no(V1DirectSendGuard.NOT_ENCODABLE)
         // The board keeps ids with the top bit set for location frames (requirement 7): text stays below.
         nextMessageId = if (id >= TEXT_ID_MAX) 1u else id + 1u
         val now = nowMillis()
@@ -237,17 +268,20 @@ class V1DirectConversations(
      * although the device never reported them failed. On the 2026-12-11 bench the device kept the first text
      * queued and refused every later one as busy, so no text counted and the pause never came.
      */
-    fun noteUnanswered(binding: CompanionDirectBinding) {
-        val list = messages[binding] ?: return
+    fun noteUnanswered(binding: CompanionDirectBinding): Boolean {
+        val list = messages[binding] ?: return false
         val now = nowMillis()
+        var marked = false
         for (i in list.indices) {
             val m = list[i]
             if (!m.outgoing || m.missedAck || V1DirectChatPause.acknowledged(m)) continue
             val queued = m.delivery == CompanionDirectDelivery.QUEUED && m.takenAtMillis > 0L &&
                 now - m.takenAtMillis >= DIRECT_NO_ANSWER_MILLIS
             val held = m.heldSinceMillis > 0L && now - m.heldSinceMillis >= DIRECT_NO_ANSWER_MILLIS
-            if (queued || held) list[i] = m.copy(missedAck = true)
+            if (queued || held) { list[i] = m.copy(missedAck = true); marked = true }
         }
+        // I-330: true when the chat's pause may have changed, so the screen is told at once.
+        return marked
     }
 
     private fun resend(conversation: V1DirectConversation, binding: CompanionDirectBinding,
@@ -333,6 +367,8 @@ class V1DirectConversations(
                 list[index] = list[index].copy(delivery = CompanionDirectDelivery.UNCONFIRMED, missedAck = true)
             }
         }
+        // I-330: no copy of it waits for the device's answer any more, so Try again may send it.
+        if (lastSend == binding to messageId) lastSend = null
     }
 
     /**

@@ -30,10 +30,14 @@ class BleDirectSessionTest {
         val received = mutableListOf<V1DirectMessage>()
         var current = true
         var writes = true
+        /** Times the session told the screen its state changed. */
+        var changes = 0
+        /** I-330: the checks that turned a Send away, by name. */
+        val refused = mutableListOf<V1DirectSendGuard>().also { list -> store.sendRefused = { list += it } }
         private var next = 1u
         val session = BleDirectSession(store, { current }, { next++ }, { id, bytes ->
             sent += id to checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(bytes)); writes
-        }, {}, { _, m -> received += m }, { code })
+        }, { changes++ }, { _, m -> received += m }, { code })
 
         val last get() = sent.last()
         fun answer(payload: ByteArray) = assertTrue(session.receive(last.first, payload))
@@ -352,6 +356,87 @@ class BleDirectSessionTest {
         assertFalse(h.session.submit(V1DirectAction.Send(binding, "two")), "other texts still wait for the first answer")
         h.session.close()
         val waiting = h.store.model.messages(binding).last()
+        assertEquals(CompanionDirectDelivery.FAILED, waiting.delivery, "never left the phone")
+        assertFalse(waiting.missedAck, "says nothing about the other device")
+        assertEquals(h.now, waiting.nextAttemptMillis, "goes with the next resend")
+    }
+
+    @Test
+    fun everySendTurnedAwaySaysWhyInItsChatAndLogsTheCheck() {
+        // I-330, 2026-12-11 PM bench: a typed text and Send did nothing, with no notice and nothing in the log.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.ACCEPTED, 0uL)))
+        fun refusedWith(guard: V1DirectSendGuard, text: String = "hello", notice: String = guard.notice) {
+            val before = h.refused.size
+            assertFalse(h.session.submit(V1DirectAction.Send(binding, text)))
+            assertEquals(notice, h.session.state().noticeFor(binding), guard.name)
+            assertEquals(listOf(guard), h.refused.drop(before), "logged by name")
+        }
+        refusedWith(V1DirectSendGuard.CHAT_NOT_READY)
+
+        h.session.submit(V1DirectAction.Refresh)
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        refusedWith(V1DirectSendGuard.INVALID_TEXT, " ", "Enter a message before sending.")
+        // An earlier request of the person's still waits for the lane: one waits at a time.
+        assertTrue(h.session.poll())
+        val poll = h.last
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")))
+        refusedWith(V1DirectSendGuard.REQUEST_OUT, "two")
+        h.session.receive(poll.first, plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
+        assertTrue(h.session.poll())
+        h.session.lost(h.last.first)
+        // Two texts the device couldn't confirm: sending pauses (D-276); a new text is turned away and says so.
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "three")))
+        h.session.lost(h.last.first)
+        assertTrue(h.session.state().chats.single().pause.paused)
+        refusedWith(V1DirectSendGuard.PAUSED, "four")
+        // Try again sends the newest unanswered text once (also after its last copy got no answer from the device);
+        // while that copy waits for the other device, another tap says so.
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "three")))
+        assertEquals("three", assertIs<CompanionDirectCommand.Send>(h.last.second).text.text)
+        h.answer(plain(CompanionDirectOperation.SEND))
+        assertTrue(h.session.state().chats.single().pause.trying)
+        refusedWith(V1DirectSendGuard.TRYING, "three")
+        // Need assistance still goes while paused (D-276).
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, V1DirectChatRules.assistanceLabel)))
+        // The link changed under the tap.
+        h.current = false
+        refusedWith(V1DirectSendGuard.LINK_CHANGED)
+        assertTrue(h.sent.none { (it.second as? CompanionDirectCommand.Send)?.text?.text == "four" })
+    }
+
+    @Test
+    fun aMinuteWithoutAnswerTellsTheScreenAtOnce() {
+        // I-330: the send path and the screen read one pause. When two texts pass a minute without an answer, the poll
+        // that marks them tells the screen there and then, so Send is never shown while the send path is paused.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plain(CompanionDirectOperation.SEND))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "two"))); h.answer(plain(CompanionDirectOperation.SEND))
+        assertFalse(h.session.state().chats.single().pause.paused)
+        h.now += DIRECT_NO_ANSWER_MILLIS
+        val before = h.changes
+        assertTrue(h.session.poll())
+        assertTrue(h.changes > before, "told before the device answers this poll")
+        val chat = h.session.state().chats.single()
+        assertTrue(chat.pause.paused)
+        assertEquals(h.store.model.pause(binding), chat.pause, "the screen's pause is the send path's")
+    }
+
+    @Test
+    fun aTextWaitingForTheLaneWhenTheLinkClosesNeverCountsTowardThePause() {
+        // I-330: a text tapped while the shared lane is held waits on this phone. If the link closes first it never
+        // went on air: it goes once the chat is back and says nothing about the other device.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "waiting"), laneFree = false))
+        assertTrue(h.session.state().busy)
+        assertTrue(h.sent.none { it.second is CompanionDirectCommand.Send }, "not sent while the lane is held")
+        h.session.close()
+        val waiting = h.store.model.messages(binding).single()
         assertEquals(CompanionDirectDelivery.FAILED, waiting.delivery, "never left the phone")
         assertFalse(waiting.missedAck, "says nothing about the other device")
         assertEquals(h.now, waiting.nextAttemptMillis, "goes with the next resend")
