@@ -287,6 +287,71 @@ touched.
   pause shows, I'm OK and Need assistance send, and the held texts are delivered when the board
   comes back (switched on, and restarted).
 
+### OT-0432 A chat shows the other device's own name (D-287, Portfolio I-336)
+
+Part of #100. Owner decision D-287 (2026-12-11): a chat shows the other device's own public name,
+which the two devices send each other inside the secure connection (the step planned in the D-271
+design, 3.4); the Device ID stays on Chat options as the check. D-290 (same day): names need not be
+unique; a nickname on the phone tells two contacts apart. Desk work only; no board or phone was touched.
+
+- Board: each board sends its stored public name once per chat session as an ACKed DATA on the
+  chat's own Packet-v1 lease (`OTNM`: version, kind, size, the conversation scope ID, the name; at
+  most 44 bytes, every 40-character ASCII name fits whole). Both boards check the people-nearby name
+  rules (no control, format or default-ignorable character, no leading or trailing space) and 40
+  characters; the receiver checks them before its ACK. The other board keeps the name in RAM per
+  slot and binding and reports it in the phone's chat read (OTDC 6: the name size in the byte after
+  the state, the name after the binding, 84 to 128 bytes). A later name replaces it; End and Block
+  forget it. The Link Test board feeds its stored public name to the chat radio at start and after
+  each profile change, and logs counts only (`chat name sent/received/not acknowledged total=n`).
+- Older firmware: a board without this change sends no name and refuses ours (never ACKs it). The
+  unanswered name ends only itself: it never counts as the other board not answering, never starts
+  a key renewal beside the live keys (I-320 unchanged), and is tried at most 3 times per session,
+  30 s apart. The phone keeps showing "Chat with" the Device ID.
+- Authentication: the lease's keys come from the F5 rekey over the chat's verified D-112 scope,
+  which is bound to the other board's identity key. Packet-v1 counters, replay windows, the rekey
+  and the anti-rewind rules are unchanged: the name is one more DATA kind under the same rules, in
+  the receipt message-ID space (`docs/security/DIRECT_CONVERSATIONS_V1.md`, "The other device's name").
+- App: the protocol decodes the name (`CompanionDirectResult.Conversation.peerName`, never logged).
+  The contact memory fills an empty name with the first name the device sent and never replaces it,
+  so a contact that renames itself to another contact's name gets the lookalike warning in Add a
+  person; two contacts may share a name (D-290). `V1DirectChatRules.name()` and the chat list use
+  the contact's name, else the name the board reports, else "Chat with" the Device ID; the device's
+  current name is `V1DirectChatEntry.deviceName` for the Chat options page. The Console simulator
+  codec reads the longer read too.
+- D-289 (no Verified), at the coordinator's request: the contact memory keeps no Verified flag and has
+  no `verify()`; past 200 contacts the oldest gives way. A stored file that still says Verified loads as
+  before (the column is read and ignored, and always written 0 so earlier app builds still read it).
+  Add a person marks a remembered device Known, never Verified; the lookalike warning is unchanged.
+  `MeshTrailPersonMark.Verified` is no longer given but stays until the screens stop naming it.
+- Review: an independent review of the first commit found one bug, fixed: a name changed while the
+  old one waited for its ACK was taken as sent, so the other board kept the old name until the next
+  session.
+- Tests: new case `direct_protected_text_tests peer-name` over the real pairing, rekey, packet
+  store, chat radio and OTDC backend: two boards pair by code; with B on older firmware A's name is
+  never ACKed (3 tries, chat Ready on the same keys, no renewal, then quiet) and neither phone reads
+  a name; B's name set later goes on the live session; after B restarts each board holds the other's
+  name and both phones read it; a later name replaces it, also one changed while the old one waits
+  for its ACK; a name outside the rules is never sent; End forgets it. Session cases: the frame
+  layout and rules, an ACKed name, a rule-breaking name refused before any ACK. Four deliberate
+  breaks of the firmware (no name sent, name not kept, unanswered name renewing the keys, rules
+  skipped on receipt) and the ACK bug each fail a test. Also `companion_direct_owner_tests` (the
+  read carries the name for an accepted or Ready chat and the exact binding only), 15 new OTDC
+  vectors, `CompanionDirectConfigurationTest`, `V1DirectChatNameTest` (8), `MeshTrailPeopleTest`, `V1PeopleNearbyTest` (an older file with
+  Verified loads; the oldest contact gives way), simulator core 59 groups.
+- Preflight (`docs/firmware-porting-lessons.md`): 2 applied (no hash-pinned input changed; the Link
+  Test image built twice from fresh directories); 4 applied (orders covered: name with a text
+  waiting, name while the other board is silent, older peer refusing, restart, name changed in
+  flight); 5 applied (RAM only, End and Block clear it, no new durable record); 6 applied (composed
+  host test over the real rekey, packet store, chat radio and OTDC backend). 1, 3 and 7 do not
+  apply: no new target, board, boot, serial or hardware step.
+- Link Test image from `f26fb8bc` (D-271 recipe, ESP-IDF 6.0.2, built twice from fresh directories,
+  byte-identical, 0 warnings): `d271-linktest-f26fb8bc.bin` 1,109,312 B, SHA-256
+  `EED7A12E72F2CCC2A7744272635889A69E2F7B040E4BC59E24777EC4B80E472A`. Not on any board.
+- Limit: a phone app from before this change reads a chat whose board holds a name as malformed, so
+  both phones need a build with this change (as for I-237).
+- Bench left: pair two boards by code with names set on both; each phone shows the other's name
+  once the chat is Connected; rename one device and its chat keeps the first name.
+
 ## 2026-12-10
 
 ### OT-0422 Chat renewal takes one flash step per main-loop pass (Portfolio I-288)

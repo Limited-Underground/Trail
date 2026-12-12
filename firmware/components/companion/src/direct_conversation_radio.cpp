@@ -152,6 +152,12 @@ void DirectConversationRadio::drop_text() {
     }
     // A receipt in flight stays queued for the next session (I-213).
     receipt_out_ = 0;
+    // D-287: the next lease sends this board's name again.
+    name_out_ = false;
+    name_done_ = false;
+    name_stale_ = false;
+    name_tries_ = 0;
+    next_name_ms_ = 0;
     text_generation_ = 0;
     // Location consent and pins belong to one traffic generation.
     clear_location();
@@ -204,6 +210,7 @@ void DirectConversationRadio::release_slot(std::size_t slot) {
         if (out.used && out.slot == slot) out = {};
     for (auto& receipt : receipts_)
         if (receipt.used && receipt.slot == slot) receipt = {};
+    if (slot < peer_names_.size()) peer_names_[slot] = {};
 }
 
 void DirectConversationRadio::close() {
@@ -226,7 +233,8 @@ void DirectConversationRadio::pick(std::uint64_t now) {
 
 bool DirectConversationRadio::busy() const {
     if (rekey_ && rekey_->candidate_active()) return true;
-    return text_ && (text_->send_state() == DirectTextSession::SendState::queued || text_->receipt_in_flight());
+    return text_ && (text_->send_state() == DirectTextSession::SendState::queued || text_->receipt_in_flight() ||
+                     text_->name_in_flight());
 }
 
 // A peer's START for another accepted conversation. The live one gives way only
@@ -321,7 +329,7 @@ bool DirectConversationRadio::launch_allowed() {
 
 bool DirectConversationRadio::has_work() const {
     return queued_ != Queued::none || (pending_.size && rekey_ && rekey_->candidate_active()) || busy() ||
-           (text_ && (text_->location_in_flight() || text_->receipt_in_flight()));
+           (text_ && (text_->location_in_flight() || text_->receipt_in_flight() || text_->name_in_flight()));
 }
 
 void DirectConversationRadio::ensure_text(std::uint64_t now) {
@@ -373,6 +381,18 @@ void DirectConversationRadio::take_inbound(std::uint64_t now) {
     }
     if (text->kind == DirectTextSession::Payload::receipt) {
         mark_collected(text->collected_id);
+        return;
+    }
+    if (text->kind == DirectTextSession::Payload::name) {
+        // D-287: kept with this conversation; a later name replaces it.
+        if (text->size == 0 || text->size > direct_name::max_name_bytes) return;
+        auto& kept = peer_names_[live_->slot];
+        kept = {};
+        kept.held = true;
+        kept.binding = live_->binding;
+        kept.name.size = static_cast<std::uint8_t>(text->size);
+        std::copy_n(text->bytes.begin(), text->size, kept.name.bytes.begin());
+        ++name_counters_.received;
         return;
     }
     if (free == inbox_.end() || text->size == 0 || text->size > kDirectConfigurationMaxTextBytes) return;
@@ -454,6 +474,47 @@ void DirectConversationRadio::send_receipt(std::uint64_t now) {
     if (!text_->send_receipt(kDirectReceiptIdBase | receipt_sequence_, next->id, now)) return;
     ++next->attempts;
     receipt_out_ = next->id;
+}
+
+// D-287: this board's name goes once per lease when no DATA waits: after a
+// text, before receipts and location. While the other board does not answer
+// (I-320) it waits, as receipts do. An unanswered delivery is tried again
+// after kNameRetryMs, at most kNameAttempts times per lease.
+void DirectConversationRadio::send_name(std::uint64_t now) {
+    if (!text_ || !live_ || text_generation_ == 0 || own_name_.size == 0 || name_done_ || name_out_ ||
+        name_tries_ >= kNameAttempts || renew_ || now < next_name_ms_ || text_->data_waiting()) return;
+    if (++receipt_sequence_ >= kDirectIdSequenceLimit) receipt_sequence_ = 1;
+    if (!text_->send_name(kDirectReceiptIdBase | receipt_sequence_, own_name_.bytes.data(), own_name_.size, now))
+        return;
+    ++name_tries_;
+    name_out_ = true;
+}
+
+bool DirectConversationRadio::set_own_name(const std::uint8_t* bytes, std::size_t size) {
+    const auto name = direct_name::own(bytes, size);
+    const bool same = name.size == own_name_.size &&
+                      std::equal(name.bytes.begin(), name.bytes.begin() + name.size, own_name_.bytes.begin());
+    own_name_ = name;
+    if (!same) {
+        // A new name goes out on the live lease too; one in flight finishes
+        // first, and its ACK is then for the old name (D-287 review).
+        name_done_ = false;
+        name_stale_ = name_out_;
+        name_tries_ = 0;
+        next_name_ms_ = 0;
+    }
+    return name.size != 0;
+}
+
+bool DirectConversationRadio::peer_name(std::size_t slot, const DirectBinding& binding,
+                                        DirectConfigurationPeerName& out) const {
+    if (slot >= peer_names_.size()) return false;
+    const auto& kept = peer_names_[slot];
+    if (!kept.held || !(kept.binding == binding) || kept.name.size == 0) return false;
+    out = {};
+    out.size = kept.name.size;
+    std::copy_n(kept.name.bytes.begin(), kept.name.size, out.bytes.begin());
+    return true;
 }
 
 DirectConversationRadio::Outbound* DirectConversationRadio::find_sent(std::size_t slot, const DirectBinding& binding,
@@ -571,6 +632,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
     send_offer(now);
     if (text_) {
         take_inbound(now);
+        send_name(now);
         send_receipt(now);
         share_location(now);
         text_->service(now);
@@ -578,7 +640,19 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
             // The lease ended (new keys took over, or a terminal failure): renew soon.
             drop_text();
             next_start_ms_ = std::min(next_start_ms_, now + 2 * kRetryMs);
-        } else if (text_->take_unanswered()) {
+            may_send_ = false;
+            return;
+        }
+        // D-287: the name's delivery ended without an ACK (an ACK clears
+        // name_out_ in on_receive). Only it ended, and it is no sign that the
+        // other board stopped answering (an older board never ACKs it).
+        if (name_out_ && !text_->name_in_flight()) {
+            name_out_ = false;
+            name_stale_ = false;
+            next_name_ms_ = now + kNameRetryMs;
+            ++name_counters_.unanswered;
+        }
+        if (text_->take_unanswered()) {
             // I-320: the other board did not answer this text or receipt. Only
             // that DATA ended; the chat stays Ready and renewal starts beside it.
             ++unanswered_total_;
@@ -637,6 +711,14 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
                 receipt.id == receipt_out_) receipt = {};
         if (receipt_out_ != 0) ++receipt_counters_.sent;
         receipt_out_ = 0;
+        return true;
+    case DirectTextSession::Ingress::name_acknowledged:
+        // D-287: the other board has this board's name for this lease.
+        if (name_out_) ++name_counters_.sent;
+        name_out_ = false;
+        // Done only when the name it ACKed is still this board's name.
+        name_done_ = !name_stale_;
+        name_stale_ = false;
         return true;
     case DirectTextSession::Ingress::duplicate:
         return true;

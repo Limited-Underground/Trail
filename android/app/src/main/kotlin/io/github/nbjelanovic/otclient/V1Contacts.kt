@@ -11,9 +11,9 @@ import java.util.Base64
 
 /**
  * D-271 (DESIGN.md 5.1): the phone's contact memory. Every board this phone completed a chat with: its identity
- * key, the name the person knows it by, when it was first seen, Verified, and how it was added. It lives on the
- * phone only and survives ending a chat, so a later Add a person list can mark the board Known (by its reply
- * token) and warn when another board uses a contact's name.
+ * key, the device's own name (D-287), when it was first seen and how it was added. It lives on the phone only and
+ * survives ending a chat, so a later Add a person list can mark the board Known (by its reply token) and warn when
+ * another board uses a contact's name. There is no Verified (D-289).
  */
 internal class V1ContactMemory(private val nowMillis: () -> Long = System::currentTimeMillis) {
     private var storage: V1ContactStorage? = null
@@ -57,10 +57,15 @@ internal class V1ContactMemory(private val nowMillis: () -> Long = System::curre
     fun find(key: ByteArray): MeshTrailContact? = contacts.firstOrNull { it.sameKey(key) }
 
     /**
-     * Remembers a board this phone completed a chat with. An existing contact keeps its first-seen date, Verified and
-     * its name; [name] is set only where none is stored yet (the person's own edit is [rename]). Past [MAX_CONTACTS]
-     * the oldest contact that is not Verified gives way; a Verified one never does, so with only Verified contacts
-     * a new one is not remembered (false).
+     * Remembers a board this phone completed a chat with. An existing contact keeps its first-seen date and its name;
+     * [name] is set only where none is stored yet. Past [MAX_CONTACTS] the oldest contact gives way (D-289).
+     *
+     * D-287: [name] is the device's own name, sent inside the chat's authenticated session; the first one is kept.
+     * A later, different name from the same device never replaces it: otherwise a device could rename itself to
+     * another contact's name and then be shown, and marked Known in Add a person, under that name, where the lookalike
+     * warning (DESIGN.md 5.1) now catches it. Names are not unique (D-290): two contacts may both be called David, and
+     * the person tells them apart with a nickname kept beside this memory. Taking a changed name needs the person
+     * (the post-handshake card, DESIGN.md 3.4, not built yet).
      */
     @Synchronized
     fun remember(key: ByteArray, name: String = "", source: MeshTrailContactSource): Boolean {
@@ -72,7 +77,7 @@ internal class V1ContactMemory(private val nowMillis: () -> Long = System::curre
             contacts[index] = old.copy(name = name)
         } else {
             if (contacts.size >= MAX_CONTACTS && !evictOne()) return false
-            contacts += MeshTrailContact(key, name, nowMillis(), verified = false, source)
+            contacts += MeshTrailContact(key, name, nowMillis(), source)
         }
         save()
         return true
@@ -85,15 +90,6 @@ internal class V1ContactMemory(private val nowMillis: () -> Long = System::curre
         val index = contacts.indexOfFirst { it.sameKey(key) }
         if (index < 0 || name == contacts[index].name) return false
         contacts[index] = contacts[index].copy(name = name)
-        save()
-        return true
-    }
-
-    @Synchronized
-    fun verify(key: ByteArray): Boolean {
-        val index = contacts.indexOfFirst { it.sameKey(key) }
-        if (index < 0 || contacts[index].verified) return false
-        contacts[index] = contacts[index].copy(verified = true)
         save()
         return true
     }
@@ -111,17 +107,16 @@ internal class V1ContactMemory(private val nowMillis: () -> Long = System::curre
         return true
     }
 
-    /** The oldest contact that is not Verified; false when every contact is Verified. */
+    /** The oldest contact gives way; false only when there is none. */
     private fun evictOne(): Boolean {
-        val oldest = contacts.withIndex().filter { !it.value.verified }.minByOrNull { it.value.firstSeenMillis }
-            ?: return false
+        val oldest = contacts.withIndex().minByOrNull { it.value.firstSeenMillis } ?: return false
         contacts.removeAt(oldest.index)
         return true
     }
 
     private fun save() {
         revision++
-        // Never a file the next start would refuse: unverified contacts give way first; if it still does not fit,
+        // Never a file the next start would refuse: the oldest contacts give way first; if it still does not fit,
         // nothing is written (the change stays in memory).
         while (V1ContactCodec.encode(contacts).size > V1ContactCodec.MAX_BYTES && evictOne()) Unit
         val bytes = V1ContactCodec.encode(contacts)
@@ -159,8 +154,10 @@ internal interface V1ContactStorage {
 }
 
 /**
- * The stored form: a "MTC1" line, then one line per contact: key (hex), first seen (ms), verified (0/1), source,
+ * The stored form: a "MTC1" line, then one line per contact: key (hex), first seen (ms), a 0/1 column, source,
  * name (Base64 of UTF-8). A line that cannot be read is skipped on its own; another first line is another version.
+ * The 0/1 column held Verified, dropped by D-289: it is always written 0 (so earlier app builds still read the file)
+ * and read and ignored, so a file that still says 1 loads as before.
  */
 internal object V1ContactCodec {
     private const val HEADER = "MTC1"
@@ -171,7 +168,7 @@ internal object V1ContactCodec {
         contacts.forEach { c ->
             append(c.key.joinToString("") { "%02x".format(it.toInt() and 0xff) }).append('\t')
             append(c.firstSeenMillis).append('\t')
-            append(if (c.verified) '1' else '0').append('\t')
+            append('0').append('\t')  // the former Verified column (D-289)
             append(c.source.name).append('\t')
             append(Base64.getEncoder().encodeToString(c.name.toByteArray(Charsets.UTF_8))).append('\n')
         }
@@ -196,12 +193,12 @@ internal object V1ContactCodec {
         val key = f[0].chunked(2).map { it.toIntOrNull(16)?.toByte() ?: return null }.toByteArray()
         if (key.all { it == 0.toByte() }) return null
         val seen = f[1].toLongOrNull() ?: return null
-        val verified = when (f[2]) { "1" -> true; "0" -> false; else -> return null }
+        if (f[2] != "0" && f[2] != "1") return null  // the former Verified column (D-289): read, ignored
         val source = MeshTrailContactSource.entries.firstOrNull { it.name == f[3] } ?: return null
         val name = try {
             Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(Base64.getDecoder().decode(f[4]))).toString()
         } catch (_: Exception) { return null }
-        return MeshTrailContact(key, name, seen, verified, source)
+        return MeshTrailContact(key, name, seen, source)
     }
 }
 

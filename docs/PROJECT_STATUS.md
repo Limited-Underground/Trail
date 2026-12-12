@@ -241,6 +241,10 @@ On the board, a text the other board leaves unanswered no longer ends the chat's
 Ready, so a second text (and with it the pause) and quick statuses can go, and the keys are renewed
 beside the live ones. Host-tested in a topic, bench pending
 ([progress entry](PROGRESS_LOG.md#ot-0429-a-ready-chat-stays-ready-while-the-other-board-is-silent-portfolio-i-320-i-322)).
+A chat is named by the other device's own name (D-287): the two boards send their public names inside
+the chat's authenticated session and the board reports it in the chat read; a device on older
+firmware sends none and its chat keeps the Device ID. Host-tested and built in a topic, bench pending
+([progress entry](PROGRESS_LOG.md#ot-0432-a-chat-shows-the-other-devices-own-name-d-287-portfolio-i-336)).
 
 ## Heltec V4 factory reset fixes
 

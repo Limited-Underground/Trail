@@ -69,7 +69,6 @@ class V1PeopleNearbyTest {
         val h = Harness()
         h.connect()
         h.store.contacts.remember(key(1), "Ana", MeshTrailContactSource.QR)
-        h.store.contacts.verify(key(1))
         h.store.contacts.remember(key(2), "Marko", MeshTrailContactSource.NEARBY)
         assertTrue(h.session.submit(V1DirectAction.WatchPeople(true)))
         assertEquals(CompanionDirectCommand.Search(CompanionSearchAction.START), h.last.second)
@@ -80,7 +79,7 @@ class V1PeopleNearbyTest {
             heard(3, key(4), "Lea", 4)))
         val list = h.people.people
         assertEquals(listOf("Ana", "Marko", "\u0410na", "Lea"), list.map { it.heard.name })
-        assertEquals(MeshTrailPersonMark.Verified("Ana"), list[0].mark)
+        assertEquals(MeshTrailPersonMark.Known("Ana"), list[0].mark)  // no Verified (D-289)
         assertEquals(MeshTrailPersonMark.Known("Marko"), list[1].mark)
         assertEquals(MeshTrailPersonMark.Lookalike("Ana"), list[2].mark)
         assertEquals(MeshTrailPersonMark.Unknown, list[3].mark)
@@ -216,7 +215,6 @@ class V1PeopleNearbyTest {
         h.connect(mapOf(2 to readResult(2, CompanionDirectState.READY, 7uL, peer, scope)))
         val contact = assertNotNull(h.store.contacts.find(peer))
         assertEquals(MeshTrailContactSource.CODE, contact.source)
-        assertFalse(contact.verified)
         // The chat ends on the device; the contact stays.
         h.connect()
         assertNotNull(h.store.contacts.find(peer))
@@ -250,8 +248,7 @@ class V1PeopleNearbyTest {
         assertTrue(memory.remember(key(1), "Ana", MeshTrailContactSource.NEARBY))   // a name where none was stored
         assertFalse(memory.remember(key(1), "Mallory", MeshTrailContactSource.NEARBY))  // never over a stored name
         assertFalse(memory.remember(key(1), "", MeshTrailContactSource.NEARBY))
-        assertTrue(memory.verify(key(1)) && !memory.verify(key(1)) && !memory.verify(key(2)))
-        assertFalse(memory.remember(key(1), "Eve", MeshTrailContactSource.QR))       // Verified included
+        assertFalse(memory.remember(key(1), "Eve", MeshTrailContactSource.QR))
         assertTrue(memory.rename(key(1), "Ana K"))                                   // the person's own edit
         assertFalse(memory.rename(key(1), "x".repeat(V1ContactMemory.MAX_NAME_BYTES + 1)))  // too long
         assertFalse(memory.remember(key(9), "y".repeat(V1ContactMemory.MAX_NAME_BYTES + 1), MeshTrailContactSource.CODE))
@@ -259,7 +256,6 @@ class V1PeopleNearbyTest {
         assertEquals("Ana K", ana.name)
         assertEquals(10L, ana.firstSeenMillis)
         assertEquals(MeshTrailContactSource.CODE, ana.source)
-        assertTrue(ana.verified)
         val again = V1ContactMemory { now }
         again.attach(FakeFile(file.stored))
         assertEquals(memory.all(), again.all())
@@ -268,15 +264,26 @@ class V1PeopleNearbyTest {
     @Test
     fun oneBadLineSkipsOnlyItselfAndAnUnreadableFileIsNeverWrittenOver() {
         val good = V1ContactCodec.encode(listOf(
-            MeshTrailContact(key(1), "Ana", 1, verified = true, MeshTrailContactSource.QR),
-            MeshTrailContact(key(2), "Bo", 2, verified = false, MeshTrailContactSource.CODE),
+            MeshTrailContact(key(1), "Ana", 1, MeshTrailContactSource.QR),
+            MeshTrailContact(key(2), "Bo", 2, MeshTrailContactSource.CODE),
         )).toString(Charsets.US_ASCII).split('\n')
         val mixed = listOf(good[0], good[1], "zz\t1\t0\tCODE\t", good[1], "${"ab".repeat(32)}\tx\t0\tCODE\t", good[2], "")
             .joinToString("\n").toByteArray(Charsets.US_ASCII)
         val decoded = assertIs<V1ContactLoad.Loaded>(V1ContactCodec.decode(mixed))
         assertEquals(listOf("Ana", "Bo"), decoded.contacts.map { it.name })
         assertEquals(3, decoded.skipped)  // a bad key, a repeated key, a bad time
-        assertTrue(decoded.contacts[0].verified)
+        // D-289: a file an earlier build wrote with Verified (1 in the third column) loads as before.
+        val older = good[1].split('\t').toMutableList().also { it[2] = "1" }.joinToString("\t")
+        val olderFile = listOf(good[0], older, good[2], "").joinToString("\n").toByteArray(Charsets.US_ASCII)
+        val loadedOlder = assertIs<V1ContactLoad.Loaded>(V1ContactCodec.decode(olderFile))
+        assertEquals(listOf("Ana", "Bo"), loadedOlder.contacts.map { it.name })
+        assertEquals(0, loadedOlder.skipped)
+        // ... and is written back with 0 there, so an earlier build still reads it.
+        assertEquals("0", V1ContactCodec.encode(loadedOlder.contacts).toString(Charsets.US_ASCII).split('\n')[1].split('\t')[2])
+        // Anything else in that column is a damaged line.
+        val damaged = good[1].split('\t').toMutableList().also { it[2] = "2" }.joinToString("\t")
+        assertEquals(1, assertIs<V1ContactLoad.Loaded>(V1ContactCodec.decode(
+            listOf(good[0], damaged, "").joinToString("\n").toByteArray(Charsets.US_ASCII))).skipped)
         assertEquals(V1ContactLoad.Unreadable, V1ContactCodec.decode("MTC9\n".toByteArray()))
         assertEquals(V1ContactLoad.Unreadable, V1ContactCodec.decode(ByteArray(V1ContactCodec.MAX_BYTES + 1)))
         assertEquals(V1ContactLoad.Loaded(emptyList()), V1ContactCodec.decode("MTC1\n".toByteArray()))
@@ -302,13 +309,13 @@ class V1PeopleNearbyTest {
         val reader = V1ContactMemory { 5L }
         reader.attach(newer)
         assertTrue(reader.readOnly && reader.all().isEmpty())
-        assertTrue(reader.remember(key(4), "", MeshTrailContactSource.CODE) && reader.verify(key(4)))
+        assertTrue(reader.remember(key(4), "", MeshTrailContactSource.CODE))
         assertEquals(0, newer.writes)
         assertContentEquals(other, newer.stored)
     }
 
     @Test
-    fun theOldestUnverifiedContactGivesWayAndVerifiedOnesNever() {
+    fun theOldestContactGivesWay() {
         var now = 0L
         val memory = V1ContactMemory { now }
         memory.attach(FakeFile())
@@ -316,17 +323,16 @@ class V1PeopleNearbyTest {
         for (i in 0 until V1ContactMemory.MAX_CONTACTS) {
             now = i.toLong()
             assertTrue(memory.remember(k(i), "P$i", MeshTrailContactSource.CODE))
-            if (i % 2 == 0) memory.verify(k(i))
         }
         now = 1_000
         assertTrue(memory.remember(k(500), "New", MeshTrailContactSource.CODE))
         assertEquals(V1ContactMemory.MAX_CONTACTS, memory.all().size)
-        assertNull(memory.find(k(1)))          // the oldest unverified went
-        assertNotNull(memory.find(k(0)))       // the oldest, Verified, stayed
-        // With only Verified contacts left, a new one is not remembered.
-        memory.all().filter { !it.verified }.forEach { memory.verify(it.key) }
-        assertFalse(memory.remember(k(501), "Late", MeshTrailContactSource.CODE))
-        assertEquals(V1ContactMemory.MAX_CONTACTS, memory.all().count { it.verified })
+        assertNull(memory.find(k(0)))          // the oldest went (D-289: no Verified contact is kept back)
+        assertNotNull(memory.find(k(1)))
+        now = 1_001
+        assertTrue(memory.remember(k(501), "Late", MeshTrailContactSource.CODE))
+        assertNull(memory.find(k(1)))
+        assertNotNull(memory.find(k(500)))
     }
 
     @Test

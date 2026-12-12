@@ -176,13 +176,21 @@ sealed interface CompanionDirectResult {
     data class Reviewed(val binding: CompanionDirectBinding) : CompanionDirectResult {
         override val status get() = CompanionDirectStatus.OK
     }
+    /**
+     * D-287: [peerName] is the other device's own public name as its board sent it inside this chat's authenticated
+     * session (accepted or Ready chats only); null when the board holds none (none came yet, or a device on older
+     * firmware, which sends none). The board took it within the public-name rules; the app decides what it shows.
+     */
     data class Conversation(
         val slot: Int,
         val state: CompanionDirectState,
         val generation: ULong,
         val binding: CompanionDirectBinding?,
+        val peerName: String? = null,
     ) : CompanionDirectResult {
         override val status get() = CompanionDirectStatus.OK
+        override fun toString() =
+            "Conversation(slot=$slot, state=$state, generation=$generation, named=${peerName != null}, redacted)"
     }
     class BlockedPeer(val slot: Int, peer: ByteArray?) : CompanionDirectResult {
         private val key = peer?.copyOf()
@@ -332,6 +340,8 @@ object CompanionDirectConfigurationCodec {
     const val TOKEN_BYTES = 10
     const val NAME_BYTES = 20
     const val REQUEST_NAME_BYTES = 13
+    /** D-287: the longest other-device name a read carries (the rest of the payload after the binding). */
+    const val PEER_NAME_BYTES = MAX_PAYLOAD_BYTES - (8 + 12 + 2 * CompanionDirectBinding.ID_BYTES)
     /** D-110: the human wait for a request; OD-6: the machine exchange of a started pairing. */
     const val REQUEST_WINDOW_MS = 300_000u
     const val PAIRING_WINDOW_MS = 120_000u
@@ -662,8 +672,12 @@ object CompanionDirectConfigurationCodec {
         return CompanionDirectResult.Location(slot, generation, current, age, latitude, longitude)
     }
 
+    // Slot, state, name size (D-287), 1 reserved, generation, binding, then the other device's name (0 to 44 bytes).
+    // A board on older firmware always sends name size 0 and no name.
     private fun readConversation(bytes: ByteArray): CompanionDirectResult.Conversation? {
-        if (bytes.size != READ_RESULT || !zero(bytes, HEADER + 2, 2)) return null
+        if (bytes.size < READ_RESULT) return null
+        val nameSize = u8(bytes[HEADER + 2])
+        if (nameSize > PEER_NAME_BYTES || bytes.size != READ_RESULT + nameSize || bytes[HEADER + 3] != 0.toByte()) return null
         val slot = u8(bytes[HEADER])
         val state = CompanionDirectState.entries.firstOrNull { it.wire == u8(bytes[HEADER + 1]) } ?: return null
         val generation = le(bytes).getLong(HEADER + 4).toULong()
@@ -671,12 +685,16 @@ object CompanionDirectConfigurationCodec {
         val scope = bytes.copyOfRange(HEADER + 12 + ID, HEADER + 12 + 2 * ID)
         if (slot >= CONVERSATIONS) return null
         if (state == CompanionDirectState.EMPTY) {
-            if (generation != 0uL || peer.any { it != 0.toByte() } || scope.any { it != 0.toByte() }) return null
+            if (generation != 0uL || nameSize != 0 || peer.any { it != 0.toByte() } || scope.any { it != 0.toByte() }) return null
             return CompanionDirectResult.Conversation(slot, state, 0uL, null)
         }
         val binding = CompanionDirectBinding(peer, scope).takeIf { it.valid() } ?: return null
         if ((state == CompanionDirectState.READY) != (generation != 0uL)) return null
-        return CompanionDirectResult.Conversation(slot, state, generation, binding)
+        val name = if (nameSize == 0) null else {
+            if (state != CompanionDirectState.ACCEPTED && state != CompanionDirectState.READY) return null
+            claimedName(bytes, READ_RESULT, nameSize, PEER_NAME_BYTES, nameSize) ?: return null
+        }
+        return CompanionDirectResult.Conversation(slot, state, generation, binding, name)
     }
 
     private fun bindingCommand(op: CompanionDirectOperation, binding: CompanionDirectBinding): ByteArray? {
