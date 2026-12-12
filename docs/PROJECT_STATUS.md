@@ -145,8 +145,8 @@ title bar. Chat options holds the device ID as the check, Known, the connection,
 controls; sharing now stays on while the chat or its options page is open), a nickname kept on the
 phone (D-290), Mute notifications (Need assistance always comes through), Export (Later) and, set apart
 in the warning colour, End chat and Block. Contacts, from the Messages title bar, lists the phone's
-contact memory with blocked devices at the bottom; a contact with no chat can be removed. Names come
-from the contact memory when one is stored. Host-tested in a topic, not yet on a phone
+contact memory with blocked devices at the bottom; a contact with no chat can be removed. Names follow
+one order: the nickname, the device's own name, then its Device ID. Host-tested in a topic, not yet on a phone
 ([progress entry](PROGRESS_LOG.md#ot-0431-chat-options-page-and-contacts-portfolio-i-337-i-336)).
 Part of #95.
 

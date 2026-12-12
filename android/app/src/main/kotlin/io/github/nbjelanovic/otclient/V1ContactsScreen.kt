@@ -73,9 +73,12 @@ internal object V1ContactsRules {
     ): Pair<List<V1ContactRow>, List<V1ContactRow>> {
         fun blockOf(peer: ByteArray) = blocked.firstOrNull { it.peer.contentEquals(peer) }
         fun chatOf(peer: ByteArray) = chats.firstOrNull { it.binding.peer.contentEquals(peer) }
-        fun row(peer: ByteArray, contact: MeshTrailContact?) = V1ContactRow(peer,
-            V1ContactNames.personName(peer, contacts, prefs), MeshTrailDeviceId.of(peer).orEmpty(), contact,
-            chatOf(peer), blockOf(peer))
+        fun row(peer: ByteArray, contact: MeshTrailContact?): V1ContactRow {
+            val chat = chatOf(peer)
+            // The same name the chat shows (nickname, contact memory, the reported name), else the Device ID.
+            val name = chat?.let { V1ContactNames.chatName(it, contacts, prefs) } ?: V1ContactNames.personName(peer, contacts, prefs)
+            return V1ContactRow(peer, name, MeshTrailDeviceId.of(peer).orEmpty(), contact, chat, blockOf(peer))
+        }
         val people = contacts.map { row(it.key, it) }
         val byName = compareBy<V1ContactRow>({ it.personName == null }, { it.title.lowercase() }, { it.deviceId })
         val shown = people.filter { it.blocked == null }.sortedWith(byName)

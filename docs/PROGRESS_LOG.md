@@ -30,12 +30,13 @@ work only; no phone or board was touched.
   chat gets Start a chat (Add a person) and Remove from contacts, which is refused while a chat with it is
   open; a blocked device gets Unblock. The separate Blocked devices screen is gone. Two contacts with the
   same name are both listed plainly (no lookalike warning between contacts, D-290).
-- Names: the nickname, else the device's own name from the contact memory, else the chat's name as before
-  (the device-name exchange is another session's work). The direct-chat notification uses the same name and
-  honours Mute.
+- Names, after the D-287 name exchange (OT-0432) was merged in: one order everywhere (chat title, Messages,
+  Contacts, Chat options, notifications): the nickname, then the device's own name in the contact memory,
+  then the name its board reports now (`V1DirectChatRules.peerName`), then "Chat with" the Device ID. Chat
+  options shows the device's own name beside a nickname. The direct-chat notification honours Mute.
 - Group chat: an options button that opens the Group tab (D-285 item 10).
-- D-289 (no Verified): Chat options, Contacts and Add a person show Known only; the app no longer uses
-  `MeshTrailPersonMark.Verified`, so the D-287 names session can delete it with the stored Verified flag.
+- D-289 (no Verified): Chat options, Contacts and Add a person show Known only, and
+  `MeshTrailPersonMark.Verified` is deleted (OT-0432 had already removed the stored flag and `verify()`).
   The proposal and mockups still show Verify and Verified; they were not changed.
 - Not built: Block for a contact with no open chat (the mockup shows it; the device's Block needs the chat,
   Portfolio I-340).
@@ -47,9 +48,9 @@ work only; no phone or board was touched.
   `V1ContactsRulesTest` (rows, Remove, mute per chat, nicknames, the title line) and
   `V1ChatOptionsLayoutTest` (the chat, Chat options, its confirmations, Contacts and the contact pages at
   360 and 320 dp, 100 % and 200 % text, Dark and Light: every control and text reachable and whole).
-  Results: protocol 177 and Debug app 1,232 tests, 0 failures; `lintDebug` no issues; documentation
-  checks pass. The last edit (consent is withdrawn when the chat leaves Ready, as when the card left the
-  screen before) was rechecked with the chat, location, Messages and layout tests and lint.
+  `aChatIsNamedInOneOrderEverywhere` checks the naming order. Results after merging main (with OT-0432):
+  protocol 177, Debug app 1,241 and Release app 1,004 tests, 0 failures; `lintDebug` and `lintRelease` no
+  issues; documentation checks pass.
 
 ### OT-0428 A chat message is never turned away without a word (Portfolio I-330)
 

@@ -237,8 +237,7 @@ internal class AndroidV1MessageNotifications(
     ) {
         val key = chat.key
         if (V1ConversationOnScreen.openKey == key.key) return
-        val content = V1MessageNotificationContent.of(message,
-            V1ContactNames.display(chat.binding.peer, contacts, prefs, chat.name))
+        val content = V1MessageNotificationContent.of(message, V1ContactNames.chatTitle(chat, contacts, prefs))
         if (!V1ChatMute.notifies(content.urgent, prefs.muted(chat.binding))) return
         post(content, key, DIRECT_NOTIFICATION_TAG,
             (chat.conversation.slot.toLong() shl 24) or (message.messageId.toLong() and 0xff_ffffL), message.atMillis)

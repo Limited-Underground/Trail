@@ -162,7 +162,7 @@ internal fun V1MessagesScreen(
     val contactBook = rememberV1ContactBook()
     // A new chat state may carry a newly remembered contact; a removal or a nickname raises the revision.
     val contacts = remember(contactsRevision, directChat) { contactBook.contacts() }
-    fun personName(chat: V1DirectChatEntry) = V1ContactNames.personName(chat.binding.peer, contacts, contactPrefs)
+    fun personName(chat: V1DirectChatEntry) = V1ContactNames.chatName(chat, contacts, contactPrefs)
     // Which contact's page is open (the chat's short tag), and where Chat options goes back to.
     var selectedContact by rememberSaveable { mutableStateOf("") }
     var optionsBack by rememberSaveable { mutableStateOf(V1MessagesPage.CONVERSATION) }
@@ -264,6 +264,7 @@ internal fun V1MessagesScreen(
             connected = connected,
             contact = contacts.firstOrNull { it.sameKey(selectedDirect.binding.peer) },
             personName = name,
+            deviceName = V1ContactNames.deviceNameOf(selectedDirect, contacts),
             prefs = contactPrefs,
             onAction = onDirectAction,
             onBack = { page = optionsBack },
@@ -398,7 +399,7 @@ internal fun V1MessagesScreen(
             onOpenGroup = { entry -> selected = entry.key.key; page = V1MessagesPage.CONVERSATION },
             directChat = directChat,
             directSeen = directSeen,
-            directName = { chat -> personName(chat) ?: chat.name },
+            directName = { chat -> V1ContactNames.chatTitle(chat, contacts, contactPrefs) },
             onOpenDirect = { chat -> selected = chat.key.key; page = V1MessagesPage.CONVERSATION },
             onAddPerson = { page = V1MessagesPage.ADD_PERSON },
             onStartChat = { page = V1MessagesPage.START_CHAT },

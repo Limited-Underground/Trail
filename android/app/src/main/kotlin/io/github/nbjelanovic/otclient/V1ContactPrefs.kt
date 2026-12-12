@@ -136,7 +136,11 @@ internal fun rememberV1ContactBook(): V1ContactBook {
     return remember(context) { ProcessV1ContactBook(context) }
 }
 
-/** Names on the chat screens (D-287, D-290). */
+/**
+ * Names on the chat screens and in notifications (D-287, D-290), in one order everywhere: the person's nickname,
+ * then the device's own name in the contact memory, then (for a chat) the name its board reports now
+ * ([V1DirectChatRules.peerName]), then "Chat with" the Device ID ([V1DirectChatRules.name]) or the Device ID.
+ */
 internal object V1ContactNames {
     /** The device's own name, as the contact memory holds it; null when none has arrived yet. */
     fun deviceName(peer: ByteArray, contacts: List<MeshTrailContact>): String? =
@@ -146,9 +150,17 @@ internal object V1ContactNames {
     fun personName(peer: ByteArray, contacts: List<MeshTrailContact>, prefs: V1ContactPrefs?): String? =
         prefs?.nickname(peer) ?: deviceName(peer, contacts)
 
-    /** What a chat or contact is called on screen: [personName], else [fallback] (the chat's name, or the device ID). */
-    fun display(peer: ByteArray, contacts: List<MeshTrailContact>, prefs: V1ContactPrefs?, fallback: String): String =
-        personName(peer, contacts, prefs) ?: fallback
+    /** A chat's: the nickname, else [V1DirectChatRules.peerName] (contact memory, then the reported name); null: none. */
+    fun chatName(chat: V1DirectChatEntry, contacts: List<MeshTrailContact>, prefs: V1ContactPrefs?): String? =
+        prefs?.nickname(chat.binding.peer) ?: V1DirectChatRules.peerName(chat.binding, chat.deviceName, contacts)
+
+    /** What a chat is called on screen: [chatName], else "Chat with" its Device ID. */
+    fun chatTitle(chat: V1DirectChatEntry, contacts: List<MeshTrailContact>, prefs: V1ContactPrefs?): String =
+        chatName(chat, contacts, prefs) ?: V1DirectChatRules.name(chat.binding)
+
+    /** The device's own name for Chat options' "Their device's name": the remembered one, else the reported one. */
+    fun deviceNameOf(chat: V1DirectChatEntry, contacts: List<MeshTrailContact>): String? =
+        V1DirectChatRules.peerName(chat.binding, chat.deviceName, contacts)
 
     /** The letter in the round mark beside a name. */
     fun initial(name: String): String =

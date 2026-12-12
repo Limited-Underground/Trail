@@ -52,7 +52,7 @@ class V1ChatOptionsUiTest {
         V1DirectConversation(seed % 8, CompanionDirectState.READY, 3uL, binding(seed)),
         listOf(V1DirectMessage(1u, false, "At the trailhead now.", null, 1_000L)), peerLocation = location)
     private fun contact(seed: Int, name: String) =
-        MeshTrailContact(key(seed), name, 1_000L, verified = false, MeshTrailContactSource.CODE)
+        MeshTrailContact(key(seed), name, 1_000L, MeshTrailContactSource.CODE)
 
     private val prefs = MemoryV1ContactPrefs()
     private val actions = mutableListOf<V1DirectAction>()

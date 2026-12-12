@@ -184,6 +184,8 @@ internal fun V1ChatOptionsScreen(
     contact: MeshTrailContact?,
     /** The nickname or the device's own name; null when neither is known. */
     personName: String?,
+    /** The device's own name (remembered, else as its board reports it), shown beside a nickname. */
+    deviceName: String? = null,
     prefs: V1ContactPrefs,
     onAction: (V1DirectAction) -> Boolean,
     onBack: () -> Unit,
@@ -207,7 +209,7 @@ internal fun V1ChatOptionsScreen(
         else Text(V1ChatOptionsText.LOCATION_NOT_READY, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         V1OptionsHeading(V1ChatOptionsText.CONTACT)
-        if (inContacts) V1NicknameRow(chat.binding.peer, personName, contact, prefs, revision)
+        if (inContacts) V1NicknameRow(chat.binding.peer, personName, deviceName, prefs, revision)
         val muted = prefs.muted(chat.binding)
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp)
             .toggleable(value = muted, role = Role.Switch, onValueChange = { prefs.setMuted(chat.binding, it) }),
@@ -304,7 +306,7 @@ internal fun V1ContactScreen(
             Button(onClick = onStartChat, modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.START_CHAT) }
         }
         if (contact != null) {
-            V1NicknameRow(contact.key, personName, contact, prefs, revision)
+            V1NicknameRow(contact.key, personName, contact.name.takeIf { it.isNotBlank() }, prefs, revision)
             Spacer(Modifier.height(8.dp))
             HorizontalDivider()
             V1WarningRow(V1ChatOptionsText.REMOVE,
@@ -403,7 +405,7 @@ private fun V1ConfirmDialog(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun V1NicknameRow(peer: ByteArray, personName: String?, contact: MeshTrailContact?, prefs: V1ContactPrefs, revision: Int) {
+private fun V1NicknameRow(peer: ByteArray, personName: String?, deviceName: String?, prefs: V1ContactPrefs, revision: Int) {
     // [revision] changes with every nickname saved, so this row reads it again.
     val nickname = remember(revision, peer.contentHashCode()) { prefs.nickname(peer) }
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -413,7 +415,6 @@ private fun V1NicknameRow(peer: ByteArray, personName: String?, contact: MeshTra
         if (!editing) nickname?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
         Text(V1ChatOptionsText.NICKNAME_HELP, style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val deviceName = contact?.name?.takeIf { it.isNotBlank() }
         if (nickname != null && deviceName != null) Text(V1ChatOptionsText.theirName(deviceName),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (!editing) {

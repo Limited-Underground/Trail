@@ -76,9 +76,9 @@ class V1ChatOptionsLayoutTest(private val window: String, private val fontScale:
     // Long names: the longest a person is likely to give their device.
     private val longName = "Alexandra Kovacevic-Petrovic"
     private val contacts = listOf(
-        MeshTrailContact(key(10), longName, 1_000L, verified = false, MeshTrailContactSource.CODE),
-        MeshTrailContact(key(20), "Jovana from the mountain hut", 1_000L, verified = false, MeshTrailContactSource.NEARBY),
-        MeshTrailContact(key(30), "Luka", 1_000L, verified = false, MeshTrailContactSource.QR),
+        MeshTrailContact(key(10), longName, 1_000L, MeshTrailContactSource.CODE),
+        MeshTrailContact(key(20), "Jovana from the mountain hut", 1_000L, MeshTrailContactSource.NEARBY),
+        MeshTrailContact(key(30), "Luka", 1_000L, MeshTrailContactSource.QR),
     )
     private val chat = V1DirectChatEntry(
         V1DirectConversation(0, CompanionDirectState.READY, 3uL, CompanionDirectBinding(key(10), ByteArray(32) { (0x41 + it).toByte() })),

@@ -14,7 +14,7 @@ import org.junit.Test
 /** I-336, I-337 (D-285, D-289, D-290): Contacts rows, Remove, mute and names. Host only; no phone or device. */
 class V1ContactsRulesTest {
     private fun key(seed: Int) = ByteArray(32) { (seed + it).toByte() }
-    private fun contact(seed: Int, name: String) = MeshTrailContact(key(seed), name, 1_000L + seed, verified = false,
+    private fun contact(seed: Int, name: String) = MeshTrailContact(key(seed), name, 1_000L + seed,
         MeshTrailContactSource.CODE)
     private fun chat(seed: Int, scope: Int = 0x41) = V1DirectChatEntry(
         V1DirectConversation(0, CompanionDirectState.READY, 3uL, CompanionDirectBinding(key(seed), ByteArray(32) { (scope + it).toByte() })),
@@ -42,8 +42,25 @@ class V1ContactsRulesTest {
         val (people, _) = V1ContactsRules.rows(contacts, emptyList(), emptyList(), prefs)
         assertEquals(listOf("David", "David (bike)"), people.map { it.title })
         assertEquals("David", V1ContactNames.deviceName(key(20), contacts))
-        assertEquals("David (bike)", V1ContactNames.display(key(20), contacts, prefs, "fallback"))
-        assertEquals("Chat with X", V1ContactNames.display(key(70), contacts, prefs, "Chat with X"))
+    }
+
+    @Test fun aChatIsNamedInOneOrderEverywhere() {
+        // Nickname (D-290), then the contact memory's name, then the name the board reports now (D-287), then the
+        // Device ID: the same in the title, Messages, Contacts and notifications.
+        val prefs = MemoryV1ContactPrefs()
+        val contacts = listOf(contact(20, "David"))
+        fun named(seed: Int, reported: String?) = V1DirectChatEntry(V1DirectConversation(0, CompanionDirectState.READY, 3uL,
+            CompanionDirectBinding(key(seed), ByteArray(32) { (0x41 + it).toByte() }), reported), emptyList())
+        assertEquals("David", V1ContactNames.chatTitle(named(20, "Dave"), contacts, prefs))
+        assertEquals("Dave", V1ContactNames.deviceNameOf(named(70, "Dave"), contacts))
+        assertEquals("Dave", V1ContactNames.chatTitle(named(70, "Dave"), contacts, prefs))
+        assertEquals("Chat with ${MeshTrailDeviceId.of(key(70))}", V1ContactNames.chatTitle(named(70, null), contacts, prefs))
+        assertNull(V1ContactNames.chatName(named(70, null), contacts, prefs))
+        prefs.setNickname(key(20), "David (bike)")
+        assertEquals("David (bike)", V1ContactNames.chatTitle(named(20, "Dave"), contacts, prefs))
+        assertEquals("David", V1ContactNames.deviceNameOf(named(20, "Dave"), contacts))
+        val (people, _) = V1ContactsRules.rows(contacts, listOf(named(20, "Dave"), named(70, "Dave")), emptyList(), prefs)
+        assertEquals(listOf("David (bike)"), people.map { it.title })
     }
 
     @Test fun removeIsRefusedWhileAChatIsOpen() {
