@@ -131,13 +131,24 @@ window size. Host-tested, not yet on a phone
 ([progress entry](PROGRESS_LOG.md#ot-0416-app-targets-android-16-api-36-with-the-compose-update-i-147)). Part of #77.
 
 D-271 checkpoint 2 on the phone: Messages has **Add a person**. The device searches while the screen is
-open; the list marks people the phone knows (Verified, Known, from its contact memory by reply token) and
+open; the list marks people the phone knows (Known, from its contact memory by reply token; no Verified, D-289) and
 warns when another device uses a contact's name (not yet for devices known only from chats by code, which
 have no name: that comes with slices 5 and 6, Portfolio I-284); tapping a person asks them, and the phone shows waiting,
 no answer or accepted. The phone remembers every device it has a chat with, after the chat ends too.
 Starting the chat from an accepted request is the next slice. Host-tested, not yet on a phone
 ([progress entry](PROGRESS_LOG.md#ot-0420-people-nearby-part-5-add-a-person-and-the-phones-contact-memory-d-271-checkpoint-2)).
 Part of #100 and #99.
+
+Each chat outside a group now has a Chat options page (D-285): the chat keeps its messages, quick
+messages and box, with the name, a line while anyone shares location and a Chat options button in its
+title bar. Chat options holds the device ID as the check, Known, the connection, Location (today's
+controls; sharing now stays on while the chat or its options page is open), a nickname kept on the
+phone (D-290), Mute notifications (Need assistance always comes through), Export (Later) and, set apart
+in the warning colour, End chat and Block. Contacts, from the Messages title bar, lists the phone's
+contact memory with blocked devices at the bottom; a contact with no chat can be removed. Names follow
+one order: the nickname, the device's own name, then its Device ID. Host-tested in a topic, not yet on a phone
+([progress entry](PROGRESS_LOG.md#ot-0431-chat-options-page-and-contacts-portfolio-i-337-i-336)).
+Part of #95.
 
 ## App languages
 

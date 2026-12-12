@@ -19,6 +19,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -69,9 +71,12 @@ import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
 
 /**
  * Task 3 (D-221 Q-1): the conversation list, one conversation, the quick-message editor. Task 6 (D-230):
- * Start a chat, Enter code and the blocked devices replace Nearby people.
+ * Start a chat and Enter code replace Nearby people. I-337, I-336 (D-285): a chat's Chat options page, Contacts and
+ * one contact's page; the blocked devices are at the bottom of Contacts.
  */
-internal enum class V1MessagesPage { LIST, CONVERSATION, CUSTOMIZE, START_CHAT, ENTER_CODE, BLOCKED, ADD_PERSON }
+internal enum class V1MessagesPage {
+    LIST, CONVERSATION, CUSTOMIZE, START_CHAT, ENTER_CODE, ADD_PERSON, CHAT_OPTIONS, CONTACTS, CONTACT,
+}
 
 internal const val V1_QUICK_MESSAGES_TAG = "quick-messages"
 internal const val V1_CONVERSATION_HISTORY_TAG = "conversation-history"
@@ -110,6 +115,8 @@ internal fun V1MessagesScreen(
     /** D-271: the name people nearby see, and Discoverable, as the device last reported them (null: not read). */
     publicName: String? = null,
     discoverable: Boolean? = null,
+    /** D-285 item 10: a group chat's options button opens the Group tab. */
+    onOpenGroupTab: () -> Unit = {},
 ) {
     var page by rememberSaveable {
         mutableStateOf(when {
@@ -149,11 +156,25 @@ internal fun V1MessagesScreen(
     val selectedDirect = selectedDirectKey?.let { directChat.chat(it.key) }
     val directSeen by V1DirectChatReadMarks.seen.collectAsState()
     var directDrafts by rememberAcrossRotation { emptyMap<String, String>() }
+    // I-336, I-337: names from the contact memory and this phone's nicknames (D-287, D-290); read again on each change.
+    val contactsRevision by V1ContactsRevision.value.collectAsState()
+    val contactPrefs = rememberV1ContactPrefs()
+    val contactBook = rememberV1ContactBook()
+    // A new chat state may carry a newly remembered contact; a removal or a nickname raises the revision.
+    val contacts = remember(contactsRevision, directChat) { contactBook.contacts() }
+    fun personName(chat: V1DirectChatEntry) = V1ContactNames.chatName(chat, contacts, contactPrefs)
+    // Which contact's page is open (the chat's short tag), and where Chat options goes back to.
+    var selectedContact by rememberSaveable { mutableStateOf("") }
+    var optionsBack by rememberSaveable { mutableStateOf(V1MessagesPage.CONVERSATION) }
     val hasConversation = textMessages.recipient != null || quickStatus.recipient != null ||
         textMessages.history.isNotEmpty() || textMessages.queued.isNotEmpty() || textMessages.received != null
     androidx.activity.compose.BackHandler(enabled = page != V1MessagesPage.LIST) {
-        page = if (page == V1MessagesPage.CUSTOMIZE && hasConversation) V1MessagesPage.CONVERSATION
-            else V1MessagesPage.LIST
+        page = when (page) {
+            V1MessagesPage.CUSTOMIZE -> if (hasConversation) V1MessagesPage.CONVERSATION else V1MessagesPage.LIST
+            V1MessagesPage.CHAT_OPTIONS -> optionsBack
+            V1MessagesPage.CONTACT -> V1MessagesPage.CONTACTS
+            else -> V1MessagesPage.LIST
+        }
     }
 
     // Quick messages: the built-in ones plus up to 12 of the person's own, kept on this phone.
@@ -212,7 +233,44 @@ internal fun V1MessagesScreen(
         }
     }
 
-    when (page) {
+    // I-337: the chat and its Chat options page share one location scope, so opening Chat options keeps sharing on.
+    val directPage = page == V1MessagesPage.CONVERSATION || page == V1MessagesPage.CHAT_OPTIONS
+    if (directPage && selectedDirect != null) {
+        val sharing = rememberV1DirectLocationScope(selectedDirect, connected, directLocationAuthority, onDirectAction)
+        val name = personName(selectedDirect)
+        if (page == V1MessagesPage.CONVERSATION) V1DirectConversationScreen(
+            chat = selectedDirect,
+            state = directChat,
+            onAction = onDirectAction,
+            onBack = { page = V1MessagesPage.LIST },
+            nowMillis = nowMillis,
+            choices = (V1QuickMessages.builtIn + CompanionQuickStatus.entries.map(V1QuickStatusComposer::label) +
+                templates).distinct(),
+            connected = connected,
+            draft = directDrafts[selectedDirect.key.key].orEmpty(),
+            onDraftChange = { value ->
+                if (value.length <= V1_NAVIGATION_DRAFT_MAX_CHARS) {
+                    val k = selectedDirect.key.key
+                    directDrafts = if (value.isEmpty()) directDrafts - k else directDrafts + (k to value)
+                }
+            },
+            personName = name,
+            sharingMine = sharing.sharing,
+            onOptions = { optionsBack = V1MessagesPage.CONVERSATION; page = V1MessagesPage.CHAT_OPTIONS },
+        ) else V1ChatOptionsScreen(
+            chat = selectedDirect,
+            state = directChat,
+            sharing = sharing,
+            connected = connected,
+            contact = contacts.firstOrNull { it.sameKey(selectedDirect.binding.peer) },
+            personName = name,
+            deviceName = V1ContactNames.deviceNameOf(selectedDirect, contacts),
+            prefs = contactPrefs,
+            onAction = onDirectAction,
+            onBack = { page = optionsBack },
+            nowMillis = nowMillis,
+        )
+    } else when (page) {
         V1MessagesPage.START_CHAT, V1MessagesPage.ENTER_CODE -> V1DirectStartScreen(
             state = directChat,
             enterCode = page == V1MessagesPage.ENTER_CODE,
@@ -222,7 +280,48 @@ internal fun V1MessagesScreen(
             onOpenChats = { page = V1MessagesPage.LIST },
             onOpenChat = { chat -> selected = chat.key.key; page = V1MessagesPage.CONVERSATION },
         )
-        V1MessagesPage.BLOCKED -> V1DirectBlockedScreen(directChat, onDirectAction) { page = V1MessagesPage.LIST }
+        V1MessagesPage.CONTACTS -> {
+            val (people, blocked) = V1ContactsRules.rows(contacts, directChat.chats, directChat.blocked, contactPrefs)
+            V1ContactsScreen(people, blocked, onBack = { page = V1MessagesPage.LIST }, onOpen = { row ->
+                val chat = row.chat
+                if (chat != null) {
+                    // D-285: tapping a contact with an open chat opens that chat's Chat options.
+                    selected = chat.key.key
+                    optionsBack = V1MessagesPage.CONTACTS
+                    page = V1MessagesPage.CHAT_OPTIONS
+                } else {
+                    selectedContact = row.tag
+                    page = V1MessagesPage.CONTACT
+                }
+            })
+        }
+        V1MessagesPage.CONTACT -> {
+            val (people, blocked) = V1ContactsRules.rows(contacts, directChat.chats, directChat.blocked, contactPrefs)
+            val row = (people + blocked).firstOrNull { it.tag == selectedContact }
+            val chat = row?.chat
+            when {
+                // Removed, unblocked and forgotten, or a chat started meanwhile: back to Contacts.
+                row == null || chat != null -> LaunchedEffect(selectedContact, chat) {
+                    if (chat != null) {
+                        selected = chat.key.key
+                        optionsBack = V1MessagesPage.CONTACTS
+                        page = V1MessagesPage.CHAT_OPTIONS
+                    } else page = V1MessagesPage.CONTACTS
+                }
+                else -> V1ContactScreen(
+                    contact = row.contact,
+                    blocked = row.blocked,
+                    personName = row.personName,
+                    deviceId = row.deviceId,
+                    state = directChat,
+                    prefs = contactPrefs,
+                    onAction = onDirectAction,
+                    onStartChat = { page = V1MessagesPage.ADD_PERSON },
+                    onRemove = { V1ContactsRules.remove(row.peer, directChat.chats, contactBook, contactPrefs) },
+                    onBack = { page = V1MessagesPage.CONTACTS },
+                )
+            }
+        }
         V1MessagesPage.ADD_PERSON -> V1AddPersonScreen(
             state = directChat,
             connected = connected,
@@ -241,24 +340,11 @@ internal fun V1MessagesScreen(
                 page = if (hasConversation || selectedGroup != null) V1MessagesPage.CONVERSATION else V1MessagesPage.LIST
             },
         )
-        V1MessagesPage.CONVERSATION -> if (selectedDirect != null) V1DirectConversationScreen(
-            chat = selectedDirect,
-            state = directChat,
-            onAction = onDirectAction,
-            onBack = { page = V1MessagesPage.LIST },
-            nowMillis = nowMillis,
-            choices = (V1QuickMessages.builtIn + CompanionQuickStatus.entries.map(V1QuickStatusComposer::label) +
-                templates).distinct(),
-            connected = connected,
-            locationAuthority = directLocationAuthority,
-            draft = directDrafts[selectedDirect.key.key].orEmpty(),
-            onDraftChange = { value ->
-                if (value.length <= V1_NAVIGATION_DRAFT_MAX_CHARS) {
-                    val k = selectedDirect.key.key
-                    directDrafts = if (value.isEmpty()) directDrafts - k else directDrafts + (k to value)
-                }
-            },
-        ) else if (selectedDirectKey != null) {
+        // The chat ended or this device no longer has it.
+        V1MessagesPage.CHAT_OPTIONS -> LaunchedEffect(selectedDirectKey) {
+            page = if (optionsBack == V1MessagesPage.CONTACTS) V1MessagesPage.CONTACTS else V1MessagesPage.LIST
+        }
+        V1MessagesPage.CONVERSATION -> if (selectedDirectKey != null) {
             // The chat ended or this device no longer has it.
             LaunchedEffect(selectedDirectKey) { page = V1MessagesPage.LIST }
         } else if (selectedGroup != null) V1GroupConversationScreen(
@@ -278,6 +364,7 @@ internal fun V1MessagesScreen(
                 }
             },
             onSend = { value -> onSubmitGroupText(selectedGroup.groupId, value) },
+            onOptions = onOpenGroupTab,
         ) else V1ConversationScreen(
             onBack = { page = V1MessagesPage.LIST },
             quickStatus = quickStatus,
@@ -312,11 +399,12 @@ internal fun V1MessagesScreen(
             onOpenGroup = { entry -> selected = entry.key.key; page = V1MessagesPage.CONVERSATION },
             directChat = directChat,
             directSeen = directSeen,
+            directName = { chat -> V1ContactNames.chatTitle(chat, contacts, contactPrefs) },
             onOpenDirect = { chat -> selected = chat.key.key; page = V1MessagesPage.CONVERSATION },
             onAddPerson = { page = V1MessagesPage.ADD_PERSON },
             onStartChat = { page = V1MessagesPage.START_CHAT },
             onEnterCode = { page = V1MessagesPage.ENTER_CODE },
-            onBlocked = { page = V1MessagesPage.BLOCKED },
+            onContacts = { page = V1MessagesPage.CONTACTS },
         )
     }
 }
@@ -336,15 +424,23 @@ private fun V1ConversationList(
     onOpenGroup: (V1GroupConversationEntry) -> Unit = {},
     directChat: V1DirectChatState = V1DirectChatState(),
     directSeen: Map<String, Long> = emptyMap(),
+    directName: (V1DirectChatEntry) -> String = { it.name },
     onOpenDirect: (V1DirectChatEntry) -> Unit = {},
     onAddPerson: () -> Unit = {},
     onStartChat: () -> Unit = {},
     onEnterCode: () -> Unit = {},
-    onBlocked: () -> Unit = {},
+    onContacts: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("Messages", style = MaterialTheme.typography.headlineMedium)
+        // D-285 item 3: Contacts in the title bar, beside Add a person (CHOSEN.md section 7).
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Messages", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            IconButton(onClick = onContacts) { Icon(V1ChatIcons.Contacts, contentDescription = V1ContactsText.TITLE) }
+            if (directChat.available == true) IconButton(onClick = onAddPerson) {
+                Icon(V1ChatIcons.AddPerson, contentDescription = V1PeopleNearbyText.TITLE)
+            }
+        }
         TextButton(onClick = onConnect) { Text(connectionStatus) }
         if (hasConversation) {
             val history = textMessages.history
@@ -385,10 +481,12 @@ private fun V1ConversationList(
         groupEntries.forEach { entry ->
             V1GroupConversationCard(entry, groupChat.conversation(entry.groupId), groupSeen, nowMillis) { onOpenGroup(entry) }
         }
-        directChat.chats.forEach { chat -> V1DirectChatCard(chat, directSeen, nowMillis) { onOpenDirect(chat) } }
+        directChat.chats.forEach { chat ->
+            V1DirectChatCard(chat, directSeen, nowMillis, name = directName(chat)) { onOpenDirect(chat) }
+        }
         // D-271: Add a person (people nearby); the code route (task 6, D-230) stays beside it until chats start
         // from people nearby (D-272 item 7: then Debug builds only).
-        V1DirectChatButtons(directChat, onAddPerson, onStartChat, onEnterCode, onBlocked)
+        V1DirectChatButtons(directChat, onAddPerson, onStartChat, onEnterCode)
     }
 }
 

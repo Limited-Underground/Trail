@@ -1,5 +1,6 @@
 package io.github.nbjelanovic.otclient
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,11 +17,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -34,7 +36,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -52,7 +53,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
-import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
 import io.github.nbjelanovic.otprotocol.CompanionDirectRole
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
@@ -73,7 +73,10 @@ internal object V1DirectChatReadMarks {
         chat.messages.filter { !it.outgoing && it.atMillis > (seen[chat.key.key] ?: 0L) }
 }
 
-/** The Messages list's way in: Add a person, start a chat or enter a code, and the blocked devices. */
+/**
+ * The Messages list's way in: Add a person, start a chat or enter a code. The blocked devices are at the bottom of
+ * Contacts (D-285 item 4).
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun V1DirectChatButtons(
@@ -81,7 +84,6 @@ internal fun V1DirectChatButtons(
     onAddPerson: () -> Unit,
     onStart: () -> Unit,
     onEnterCode: () -> Unit,
-    onBlocked: () -> Unit,
 ) {
     if (state.available != true) return
     Button(onClick = onAddPerson, modifier = Modifier.heightIn(min = 48.dp)) { Text(V1PeopleNearbyText.TITLE) }
@@ -90,15 +92,17 @@ internal fun V1DirectChatButtons(
         OutlinedButton(onClick = onStart, modifier = Modifier.heightIn(min = 48.dp)) { Text("Start a chat") }
         OutlinedButton(onClick = onEnterCode, modifier = Modifier.heightIn(min = 48.dp)) { Text("Enter code") }
     }
-    if (state.blocked.isNotEmpty()) {
-        TextButton(onClick = onBlocked, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Blocked devices (${state.blocked.size})")
-        }
-    }
 }
 
+/** [name]: the nickname or the device's own name when one is known (D-287, D-290), else the chat's name. */
 @Composable
-internal fun V1DirectChatCard(chat: V1DirectChatEntry, seen: Map<String, Long>, nowMillis: () -> Long, onOpen: () -> Unit) {
+internal fun V1DirectChatCard(
+    chat: V1DirectChatEntry,
+    seen: Map<String, Long>,
+    nowMillis: () -> Long,
+    name: String = chat.name,
+    onOpen: () -> Unit,
+) {
     val last = chat.messages.lastOrNull()
     val unread = V1DirectChatReadMarks.unread(chat, seen)
     val urgent = unread.any { it.text == V1DirectChatRules.assistanceLabel }
@@ -111,7 +115,7 @@ internal fun V1DirectChatCard(chat: V1DirectChatEntry, seen: Map<String, Long>, 
     Card(onClick = onOpen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(chat.name, style = MaterialTheme.typography.titleMedium,
+                Text(name, style = MaterialTheme.typography.titleMedium,
                     fontWeight = if (unread.isNotEmpty()) FontWeight.Bold else null, modifier = Modifier.weight(1f))
                 if (unread.isNotEmpty()) {
                     Badge(Modifier.semantics { contentDescription = "${unread.size} unread" }) { Text("${unread.size}") }
@@ -286,26 +290,11 @@ internal fun ShareChoice(label: String, state: V1DirectChatState, onAction: (V1D
     }
 }
 
-/** Devices this device refuses chats from, with Unblock. */
-@Composable
-internal fun V1DirectBlockedScreen(state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean, onBack: () -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to Messages") }
-        Text("Blocked devices", style = MaterialTheme.typography.headlineMedium)
-        if (state.blocked.isEmpty()) Text("No devices are blocked.")
-        state.blocked.forEach { peer ->
-            DirectCard(peer.code) {
-                Text("Can't start a chat with your device.")
-                OutlinedButton(onClick = { onAction(V1DirectAction.Unblock(peer)) }, enabled = !state.busy,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Unblock") }
-            }
-        }
-        state.generalNotice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    }
-}
-
-/** One chat outside a group: history both ways, the composer once the chat is Ready, End and Block. */
+/**
+ * One chat outside a group: history both ways and the composer once the chat is Ready. I-337 (D-285): the title bar
+ * has the name, a line while anyone shares location and the Chat options button; location, End chat and Block are
+ * on Chat options.
+ */
 @Composable
 internal fun V1DirectConversationScreen(
     chat: V1DirectChatEntry,
@@ -317,7 +306,11 @@ internal fun V1DirectConversationScreen(
     draft: String,
     onDraftChange: (String) -> Unit,
     connected: Boolean = true,
-    locationAuthority: ((CompanionDirectBinding) -> V1GroupLocationAuthority?)? = null,
+    /** The nickname or the device's own name (D-287, D-290); null when neither is known. */
+    personName: String? = null,
+    /** This phone shares its location in this chat (the scope over the chat and its options, I-337). */
+    sharingMine: Boolean = false,
+    onOptions: () -> Unit = {},
 ) {
     val key = chat.key.key
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -354,7 +347,6 @@ internal fun V1DirectConversationScreen(
         val max = historyScroll.maxValue
         if (followNewest && max < Int.MAX_VALUE && historyScroll.value != max) historyScroll.scrollTo(max)
     }
-    var confirm by rememberSaveable { mutableStateOf<String?>(null) }
     val canSend = connected && chat.conversation.composerEnabled && !state.busy
     // I-322 (D-276): quick statuses always send. One tapped while an earlier request is out waits its turn.
     val canSendStatus = connected && chat.conversation.composerEnabled
@@ -367,13 +359,25 @@ internal fun V1DirectConversationScreen(
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
-            Text(chat.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            // Tapping the name opens Chat options too (PROPOSAL.md section 3).
+            Column(Modifier.weight(1f).heightIn(min = 48.dp)
+                .clickable(onClickLabel = V1ChatOptionsText.OPTIONS, role = Role.Button, onClick = onOptions),
+                verticalArrangement = Arrangement.Center) {
+                Text(personName ?: chat.name, style = MaterialTheme.typography.titleLarge)
+                V1DirectLocationRules.titleLine(personName, sharingMine, chat.peerLocation != null)?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            IconButton(onClick = onOptions) { Icon(V1ChatIcons.Info, contentDescription = V1ChatOptionsText.OPTIONS) }
         }
         Column(Modifier.weight(1f).fillMaxWidth().testTag(V1_CONVERSATION_HISTORY_TAG).verticalScroll(historyScroll)
             .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (connected) V1DirectChatRules.stateText(chat.conversation.state)
-                else "Your device isn't connected. Connect it to send messages.", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // While Connected the title bar is enough (Chat options says "Connected"); otherwise this says why Send is off.
+            if (!connected || chat.conversation.state != CompanionDirectState.READY) {
+                Text(if (connected) V1DirectChatRules.stateText(chat.conversation.state)
+                    else "Your device isn't connected. Connect it to send messages.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (chat.messages.isEmpty()) Text(if (canSend) "No messages yet. Write the first one below."
                 else "No messages yet.", style = MaterialTheme.typography.bodyMedium)
             chat.messages.forEach { DirectBubble(it, nowMillis()) }
@@ -381,13 +385,6 @@ internal fun V1DirectConversationScreen(
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             V1SendPauseNotice(pause, enabled = canSend) { send(it) }
-            if (chat.conversation.composerEnabled) {
-                V1DirectLocationSection(chat, connected, locationAuthority, onAction, nowMillis)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { confirm = "end" }, enabled = !state.busy) { Text("End chat") }
-                TextButton(onClick = { confirm = "block" }, enabled = !state.busy) { Text("Block") }
-            }
         }
         Row(Modifier.fillMaxWidth().testTag(V1_QUICK_MESSAGES_TAG).horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -412,18 +409,6 @@ internal fun V1DirectConversationScreen(
                     color = if (refusal != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-    }
-    when (confirm) {
-        "end" -> AlertDialog(onDismissRequest = { confirm = null },
-            title = { Text("End this chat?") },
-            text = { Text("Your device stops this chat and forgets its keys. To talk again, start a new chat with a code.") },
-            confirmButton = { TextButton(onClick = { confirm = null; onAction(V1DirectAction.End(chat.binding)) }) { Text("End chat") } },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Keep") } })
-        "block" -> AlertDialog(onDismissRequest = { confirm = null },
-            title = { Text("Block this device?") },
-            text = { Text("This chat ends and ${chat.binding.peerCheckCode()} can't start a new chat with your device until you unblock it.") },
-            confirmButton = { TextButton(onClick = { confirm = null; onAction(V1DirectAction.Block(chat.binding)) }) { Text("Block") } },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } })
     }
 }
 
