@@ -64,6 +64,8 @@ security_evaluation::F5RekeySession* direct_identity_holder();
 bool direct_location_audience(std::uint64_t scope_id, std::uint64_t generation);
 // D-286: whether a kept sharing choice's chat is still accepted.
 companion::LocationAudienceState direct_location_scope_state(std::uint64_t scope_id);
+// D-288: Request location goes to the chat radio through this.
+companion::ConfigurationLocationRequests& direct_location_requests();
 
 // App task, after each radio poll: logs the direct location and collected
 // receipt counters when they change (counts only, never coordinates or ids).

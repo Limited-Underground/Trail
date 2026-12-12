@@ -79,6 +79,8 @@ bool valid_stays_on(const ConfigurationLocationCommand& command) {
     switch (command.operation) {
         case Operation::share_on:
             return valid_scope(command.scope) && no_fix(command);
+        case Operation::request:
+            return command.scope.kind == Kind::direct && valid_scope(command.scope) && no_fix(command);
         case Operation::share_off:
         case Operation::state:
             return named_scope(command.scope) && no_fix(command);
@@ -297,6 +299,9 @@ std::uint8_t ConfigurationLocationOwner::flags(const ConfigurationLocationScope&
     if (phone_.held && now_ms >= phone_.admitted_ms &&
         std::uint64_t{phone_.age_ms} + (now_ms - phone_.admitted_ms) < loc::kFreshFixMs)
         out |= kConfigurationLocationPhoneFix;
+    if (requests_ != nullptr && scope.kind == Kind::direct && scope.id != 0)
+        out |= requests_->peer_flags(scope.id, now_ms) &
+               (kConfigurationLocationPeerShares | kConfigurationLocationRequestOut);
     return out;
 }
 
@@ -412,7 +417,7 @@ ConfigurationLocationResult ConfigurationLocationOwner::execute_stays_on(
             break;
     }
 
-    // share_on: the exact verified scope, as a version 1 consent.
+    // share_on and request: the exact verified scope, as a version 1 consent.
     const auto rule = audiences_.verified_rule(command.scope);
     const auto after = authority_.current();
     observe(ready_context(after), after.now_ms);
@@ -420,6 +425,20 @@ ConfigurationLocationResult ConfigurationLocationOwner::execute_stays_on(
         return result(Status::denied, after.now_ms);
     const auto audience = rule ? audience_for(command.scope, *rule) : std::nullopt;
     if (!audience) return result(Status::unavailable, after.now_ms);
+    if (command.operation == Operation::request) {
+        // A request never turns sharing on; the chat radio decides the rest.
+        if (requests_ == nullptr) return result(Status::unavailable, after.now_ms);
+        switch (requests_->request_location(command.scope.id, after.now_ms)) {
+            case LocationRequestResult::sent:
+                return result(Status::ok, after.now_ms);
+            case LocationRequestResult::not_sharing:
+            case LocationRequestResult::too_soon:
+                return result(Status::denied, after.now_ms);
+            case LocationRequestResult::unavailable:
+                break;
+        }
+        return result(Status::unavailable, after.now_ms);
+    }
     if (command.scope.kind == Kind::group && audience->rule == loc::GroupRule::off)
         return result(Status::denied, after.now_ms);
     // Not read yet: nothing can be stored over it; the phone asks again.

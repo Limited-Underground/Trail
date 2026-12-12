@@ -1295,7 +1295,8 @@ void radio_conversation() {
     b.now += DirectConversationRadio::kLocationIntervalMs;
     const auto received_before = radio_b->location_counters().received;
     const auto sent_mid = radio_a.location_counters().sent;
-    radio_a.service(true, true);
+    radio_a.service(true, true);  // the position goes into the session after its own frames
+    radio_a.service(true, true);  // and to the radio on the next pass
     CHECK(queue_a.queued.has_value() && radio_a.location_counters().sent == sent_mid + 1);
     where_a.sharing = false;
     air.tick(100);
@@ -1309,6 +1310,7 @@ void radio_conversation() {
     f5_test::active_case = "D-286: stop holds back only the position, never an ACK A owes B";
     a.now += DirectConversationRadio::kLocationIntervalMs;
     b.now += DirectConversationRadio::kLocationIntervalMs;
+    radio_a.service(true, true);
     radio_a.service(true, true);  // A's next position waits in A's queue
     CHECK(queue_a.queued.has_value());
     CHECK(radio_b->send(slot_b, gen_b1, 30, hello.data(), hello.size()) == DirectResult::ok);
@@ -1417,6 +1419,71 @@ void radio_conversation() {
     CHECK(radio_b->location_counters().sent > b_sent && radio_a.location_counters().received > a_received);
     CHECK(where_b.asked_generation == generation(*owner_b, *binding_b));
     CHECK(radio_a.location(slot_a, gen_a3, pin) == DirectResult::ok && pin.current);
+
+    f5_test::active_case = "D-288: Request location gets one answer; a second within 60 s is refused";
+    using Request = DirectConversationRadio::LocationRequest;
+    FakeLocation asker;  // A does not share itself
+    asker.scope = scope_id;
+    radio_a.bind_location(&asker);
+    auto peer = radio_a.peer_location(scope_id, a.now);
+    CHECK(peer.shares && !peer.asked);
+    air2.skip(60000);  // B's next position is minutes away
+    const auto b_sent0 = radio_b->location_counters().sent;
+    CHECK(radio_a.request_location(scope_id ^ 1, a.now) == Request::unavailable);  // not this chat
+    CHECK(radio_a.request_location(scope_id, a.now) == Request::sent);
+    CHECK(radio_a.peer_location(scope_id, a.now).asked);
+    air2.run(3000);
+    CHECK(radio_a.location_counters().requests_sent == 1 && radio_b->location_counters().requests_received == 1);
+    CHECK(radio_b->location_counters().requests_answered == 1 && radio_b->location_counters().sent == b_sent0 + 1);
+    CHECK(radio_a.location(slot_a, gen_a3, pin) == DirectResult::ok && pin.current && pin.age_seconds < 6);
+    CHECK(radio_a.request_location(scope_id, a.now) == Request::too_soon);  // answered, still within 60 s
+    air2.skip(50000);
+    CHECK(radio_b->location_counters().sent == b_sent0 + 1);  // the answer restarted B's interval
+    CHECK(radio_a.request_location(scope_id, a.now) == Request::too_soon);
+    air2.skip(10000);  // past 60 s
+    CHECK(!radio_a.peer_location(scope_id, a.now).asked);
+    CHECK(radio_a.request_location(scope_id, a.now) == Request::sent);
+    air2.run(3000);
+    CHECK(radio_b->location_counters().requests_answered == 2);
+
+    f5_test::active_case = "D-288: the other board answers within 45 s of a fix, at most once a minute";
+    where_b.has_fix = false;
+    air2.skip(61000);
+    CHECK(radio_a.request_location(scope_id, a.now) == Request::sent);
+    air2.run(3000);  // B holds the request; no fix, no answer yet
+    CHECK(radio_b->location_counters().requests_received == 3 && radio_b->location_counters().requests_answered == 2);
+    air2.skip(37000);
+    where_b.has_fix = true;  // a fix about 40 s after the request
+    air2.run(2000);
+    CHECK(radio_b->location_counters().requests_answered == 3);
+    air2.skip(20000);  // A may ask again (60 s since its request); B answered 20 s ago
+    CHECK(radio_a.request_location(scope_id, a.now) == Request::sent);
+    air2.run(3000);
+    CHECK(radio_b->location_counters().requests_received == 4 && radio_b->location_counters().requests_refused == 1 &&
+          radio_b->location_counters().requests_answered == 3);
+    where_b.has_fix = false;  // no fix until the 45 s are over: no answer at all
+    air2.skip(61000);
+    CHECK(radio_a.request_location(scope_id, a.now) == Request::sent);
+    air2.run(3000);
+    air2.skip(46000);
+    where_b.has_fix = true;
+    air2.run(3000);
+    CHECK(radio_b->location_counters().requests_received == 5 && radio_b->location_counters().requests_answered == 3);
+
+    f5_test::active_case = "D-288: a request is refused when the other does not share";
+    air2.skip(61000);
+    // B turns sharing off; A asks before B's stop reaches it.
+    where_b.sharing = false;
+    CHECK(radio_a.request_location(scope_id, a.now) == Request::sent);
+    air2.run(200);  // both frames into their sessions, then on air: the request meets B not sharing
+    CHECK(radio_b->location_counters().requests_received == 6 && radio_b->location_counters().requests_refused == 2);
+    air2.run(3000);
+    CHECK(radio_a.location(slot_a, gen_a3, pin) == DirectResult::busy);  // B's stop cleared it
+    air2.skip(61000);
+    CHECK(radio_a.request_location(scope_id, a.now) == Request::not_sharing);
+    CHECK(!radio_a.peer_location(scope_id, a.now).shares);
+    CHECK(radio_b->location_counters().requests_answered == 3);
+    radio_a.bind_location(nullptr);
     radio_b->bind_location(nullptr);
 
     f5_test::active_case = "I-213: received names the sender id; a resend before collection is kept once";

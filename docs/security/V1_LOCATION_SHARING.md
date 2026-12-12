@@ -1,116 +1,106 @@
 # MeshTrail V1 location sharing
 
-Design for F10/A7 and requirements 6 and 7. D-155 accepts the design decisions below and selects phone GPS for V1. [Milestone #102](https://github.com/Limited-Underground/Trail/issues/102) · [Consent #119](https://github.com/Limited-Underground/Trail/issues/119) · [Protected location #120](https://github.com/Limited-Underground/Trail/issues/120) · [Acceptance checklist](../testing/OT-176-LOCATION-SHARING-ACCEPTANCE-CHECKLIST.md)
+Design for F10/A7 and requirements 6 and 7. Sharing stays on until the person turns it off, and the position comes from the device's own GPS when it has a fix (D-286, D-287, D-288 and D-291, location build details). This replaces the phone-only, screen-only lease that D-155 selected. [Milestone #102](https://github.com/Limited-Underground/Trail/issues/102) · [Consent #119](https://github.com/Limited-Underground/Trail/issues/119) · [Protected location #120](https://github.com/Limited-Underground/Trail/issues/120) · [Acceptance checklist](../testing/OT-176-LOCATION-SHARING-ACCEPTANCE-CHECKLIST.md)
+
+## The rule in short
+
+- Each person turns their own sharing on or off, per chat and per group. While it is on, their device sends its position every 5 minutes. It keeps going when MeshTrail is closed, the phone is locked or out of Bluetooth range, after new keys and after a device restart.
+- It ends only when the person turns it off, ends or blocks the chat, leaves the group or is removed from it, the group admin sets the group's rule to Off, or the device is erased.
+- In a chat, either person can ask the other for a fresh position with **Request location**, but only when the other person shares with them.
 
 ## Group consent (requirement 6)
 
-The admin chooses the policy. The board applies the current signed roster and the app shows the verified rule before joining. [Group pair design](GROUP_PAIRWISE_V1.md)
+The admin chooses the group's rule. The device applies the current signed roster, and the app shows the verified rule before joining. [Group pair design](GROUP_PAIRWISE_V1.md)
 
 | Rule | Join choice and effect |
 | --- | --- |
-| Off | Join or cancel. Group location stays disabled for every member. The board cancels queued positions and clears pins when it installs an Off roster. |
-| Preferred | Share and join, or join without sharing. Either choice can complete admission. A member who declines may receive permitted positions and choose to share later. |
-| Required | Agree to share or cancel. Refusal leaves the person outside the roster. Wait for a fresh fix from the phone GPS before finishing admission. The app shows what it needs and offers Cancel. |
+| Off | Join or cancel. Nobody's position goes to the group. When the admin sets the rule to Off, every member's sharing for that group is turned off; each member turns it on again themselves if the admin allows sharing again (D-291). |
+| Preferred | Share and join, or join without sharing. Either choice completes the join. A member who does not share can still see the positions of those who do, and can start sharing later. |
+| Required | Agree to share or cancel. Refusing leaves the person outside the roster. |
 
-Bind consent to the exact join and signed rule. Keep the fix on the phone until membership and recipient authority are active. The protected join exchange can report source readiness without coordinates. A changed rule or audience clears queued copies and requires new consent when sharing would continue under the change. The matching roster update that completes the original join carries that join's consent into the new member state. Stop local sending immediately when consent is withdrawn. Leaving or removal invalidates the affected member's state and preserves other pairs. During a partition, show the change as pending for disconnected members. Their boards apply the signed change on receipt. D-059 limits eligible recipients to members heard from with the current roster within 10 minutes. Revisit a shorter authorization lease only if a tighter remote cutoff is needed.
+Sharing with a group stays on through roster updates: each new member was accepted by every member's tap before their devices pair (D-059 part 4), so no new consent is asked. When a member stops sharing under Required, their device stops sending at once; the roster entry stays and group participation pauses until they share again or leave.
 
-When a member stops sharing under Required or declines a switch to Required, stop sending immediately. Keep their roster entry and pause group participation until they consent or leave. After consent, a temporary loss of phone GPS or app visibility still allows ordinary text.
-
-Older app data uses two rules and forced sharing at join. Read the old values during migration and collect fresh consent before enabling location.
+D-059 part 3 says a device stops sending positions to a member it has not heard from with the current roster for 10 minutes. The code instead sends that member one position every 10 minutes until it answers (I-338, left for the owner). With the 5-minute interval a silent member gets a position every 10 minutes instead of every 5.
 
 ## Direct consent (requirement 7)
 
-Offer Share when accepted to the inviter and Share back to the recipient. Each starts off. Hold pending choices locally and bind them to the exact authenticated invitation. Once both boards confirm the conversation is ready, each direction may start independently. Cancel, decline, expiry or loss of the app, board or conversation context invalidates the pending choice. A retained acceptance receipt cannot reactivate sharing. At any point in an active [direct conversation](DIRECT_CONVERSATIONS_V1.md), either person may start or stop their own sharing. Closing or blocking cancels pending positions and clears pins for that conversation.
+The invitation offers Share when accepted to the inviter and Share back to the recipient; each starts off. The phone holds the choice until the chat is Ready and then turns sharing on in its device. From then on the device keeps the choice. Either person can start or stop their own sharing at any time while the [chat](DIRECT_CONVERSATIONS_V1.md) exists. End chat or Block ends the device's sharing for that chat and clears its pins.
 
-## Phone GPS, lease and privacy
+## Where the position comes from
 
-The MeshTrail App uses the phone's GPS. The Heltec V4 needs an add-on for onboard GNSS, which can be added later. Ask for foreground location permission after the person chooses to share. Keep GPS sampling scoped to the visible app and the selected conversation or group. Direct invitations collect intent only. A Required group join may check for a fresh fix after consent while keeping coordinates on the phone.
+- **The device's own GPS.** Both bench Heltec V4 boards have the GNSS module (device record). The NMEA reader keeps only the last fix that the receiver marks valid, rounded to 4 decimal places (about 11 m), with the time it arrived. A sentence without a fix clears it. The device uses it while it is under 5 s old.
+- **The phone, when the device has no fix.** The phone sends its own fix to its device (the phone position command below). The device uses it while it is under 15 s old. To keep sending while MeshTrail is closed the phone needs Android's "Allow all the time" location permission and a location-type foreground service; that is the app's part, and Google Play reviews it before release.
+- **Neither:** nothing is sent that round. Sharing stays on; the other person's pin ages as below.
 
-Once the audience is authorized, the app rounds coordinates to four decimal places and sends the latest fresh position over the protected Bluetooth link. Each update is bound to the current app attachment, lease and audience. The board owns a 15-second lease, renewed every five seconds by the authorized, visible app while permission and a fresh phone fix remain available. The board checks fix age and elapsed time using its own monotonic clock after admission. Renewing a lease cannot make an old fix fresh.
+The GNSS module stays powered all the time. Sleeping it between fixes is a battery question for after a current measurement (I-268).
 
-Stop sampling and clear outgoing phone state when the user stops sharing, revokes permission, turns off phone location, backgrounds the app or loses the board link. Send a protected stop when possible. The board cancels pending positions when it observes a stop or authority loss. The lease bounds any delay if it cannot receive the stop. Require explicit Resume after a background or link pause. At launch the board must still have a valid lease, a fresh fix and the exact active audience.
+## Interval and pins
 
-Show **Allow phone location** when permission is missing and **Turn on phone location** when location services are disabled. Show **Waiting for phone GPS** while a permitted phone has no fresh fix, **Sharing** while the board confirms an active lease and a fresh position, **Paused** when sharing needs Resume, and **Off** when consent is absent. A GPS or permission change cannot turn sharing on by itself.
+- A position goes at once when sharing is turned on (and after a restart), then every 5 minutes, at the first moment the interval has passed and a fresh fix is held (D-288).
+- A received position shows as current until it is 12.5 minutes old, as old until 20 minutes, and then disappears. These keep today's ratios to the interval (2.5 and 4 intervals).
+- When sharing ends, the device sends one "stopped" frame to each person who may hold its position. The pin is cleared on receipt. If that frame is lost, the pin ages out.
+- Pins and the interval survive new keys. Before this change a key renewal cleared them.
 
-Keep the latest fix and each received position only in bounded memory. Discard raw coordinates after rounding for transmission. Exclude coordinates and location history from logs, F11, exports and durable inbox. Show live coordinate details only while current scope authority permits it. Review external copy and open actions under [coordinate details #121](https://github.com/Limited-Underground/Trail/issues/121).
+## Stop always wins
 
-Send protected best-effort positions and stop events per eligible pair. Check consent, scope, epoch, fix age and radio budget before launch. Coalesce updates and prioritize text, rekey and roster traffic. Use durable replay admission and receiver freshness proof before showing a pin. Show a received pin as stale at 150 seconds and remove it by 240 seconds. Stop clears a pin on receipt. If the stop is lost, expiry clears it. Require fresh consent after rekey or authority loss.
+1. Turning sharing off acts on the device's memory first, so nothing more is sent from that moment.
+2. A position already waiting in the radio queue is checked again just before it goes on air, and is dropped if sharing has ended (chats and groups). A group link may try that frame a few more times; each try is refused the same way.
+3. One "stopped" frame follows.
+4. Then the stored choice is cleared. If that write fails, the device removes the whole record instead, so after a restart every choice is off rather than this one back on, and writes the full record again later. Only if that also fails is the phone told "unavailable"; it sends the off again, and the device keeps retrying every 10 seconds.
 
-## Protected phone commands in the Link Test candidate
+End chat and Block clear the chat's choice at once. Leaving the group, removal and a rule set to Off are found within 10 seconds, and at once when a new roster is stored on this device (so a rule set Off and back On quickly still clears every member's sharing); the roster checks already refuse any frame to a group this device is no longer on, and a group position already handed to the radio is refused if its member pair has gone. Any off from either version of the phone command ends both kinds of sharing. A request never turns sharing on.
 
-The profile 5 Command and Stream use the existing authenticated owner,
-selected configuration session, Ready snapshot, nonce and exchange fence.
-The location request kind is 0x0a. The 112-byte body starts with version 1,
-operation, scope kind and slot. The rest is big-endian scope ID, generation,
-lease, monotonic sample ID (all 8 bytes), fix age in ms, signed latitude and
-longitude in E4 (all 4 bytes), then the 32-byte admin fingerprint and 32-byte
-roster digest. A group uses slot 0 through 3 and the current roster version
-for its generation. A direct scope uses slot 255 and zero roster fields.
+## Request location (chats only)
 
-Operations 1 through 5 mean Consent, Start, Renew, Stop and Withdraw. Only
-Start and Renew can include a fix. Renew can reuse an already admitted fix
-with zeroed fix fields. Consent, Start and Withdraw use a zero lease field.
-The 28-byte reply (kind 0x8c) echoes version, operation, status (1 accepted,
-2 denied, 3 unavailable), a reserved zero, scope ID, generation and lease.
-Only a successful Start or Renew returns a lease ID. A repeat cannot obtain
-a new result or extend the lease.
+- **Who can ask:** the phone's command is refused unless the other person shares with this device (their last frame was a position, not a stop, and that pin has not expired). One request per chat at a time: a second within 60 seconds is refused, answered or not.
+- **The frame:** the existing OTLP location frame with event 3, "request" (16 bytes plain, 76 bytes on air, about 35 ms at the bench profile), sent as one ACKed DATA in the chat like a position. Devices with older firmware refuse the unknown event. Groups refuse it until a member-picker design goes to the owner (D-291).
+- **The answer:** the other device answers only if it shares with the asker: one position at once if it holds a fresh fix, otherwise as soon as it gets one within 45 seconds, otherwise nothing. It answers at most once per 60 seconds per chat. The answer restarts its 5-minute interval.
+- A position, a request and an answer each start only after the frames the device owes the other one (such as the ACK for the request), so none spends its attempt on a busy radio.
+- Logs show counts only.
 
-The Link Test resolves a group scope against the current trusted signed
-roster without a storage write. Consent, lease and fix occupy bounded RAM
-and add zero NVS entries.
+## Kept on the device
 
-## Direct location in the Link Test candidate (requirement 7)
+- The choices sit in one record in the device's default NVS (namespace `ot_locshare_v1`): "OTLS", version 1, then up to 8 chat and 4 group scope IDs (116 bytes). No position, time or name is stored.
+- It is written only when the person turns sharing on or off, or when a choice ends with its chat or group.
+- A record this device did not write turns every choice off and is replaced by an empty one. A store that cannot be read at the moment is never written over: every choice stays off meanwhile, the device reads it again every 10 seconds, and an off asked for meanwhile wins once it is read.
+- Factory reset erases the namespace with the other user data.
 
-A direct scope ID is the first 8 bytes of the conversation's scope (the
-`scope` field that OTDC read returns), read little-endian. Its generation
-is the conversation's current traffic generation from OTDC read. The board
-verifies a direct scope only when exactly one accepted conversation has
-that ID and that current traffic generation. Each rekey starts a new
-generation, so sharing needs fresh consent after it.
+## Privacy
 
-While the phone's lease is current, the board sends its own position to
-the peer at once, then at most every 60 s. When the lease ends and a
-position went out, it sends one stop. Each frame is a direct OTLP frame
-inside the conversation's Packet-v1 lease, the same lease that carries
-text. Only one DATA waits at a time. A position or stop never starts while
-a text waits. A text sent while a position waits answers busy for a few
-seconds. A location frame uses message IDs with the top bit set, and phone
-text IDs with that bit are refused. Since I-213 location IDs stay in
-0x80000001 to 0xbfffffff; collected receipts use 0xc0000001 and up
-([direct conversations](DIRECT_CONVERSATIONS_V1.md#collected-receipts-i-213-d-264)).
-Text and receipts go before a position. Location frames never enter the
-phone's delivery records or text inbox. A location frame has one attempt
-and a short expiry. Losing it ends only that frame, never the text lease.
-The board receives a position only when it names this conversation's scope
-ID. It keeps the peer's latest position in RAM for the live conversation.
-The pin is current until 150 s old, stale until 240 s, then gone. A stop
-clears it, as do End, Block, closing the conversation on the radio and any
-new traffic generation. Logs show counts only: `location sent total=n` and
-`location received total=n`.
+Coordinates exist only in RAM: the device's last fix, the phone's last fix and each received pin. They never go to a log, the event log, an export or the stored inbox. Logs show counts and the source only, for example `location sent total=3 source=board`. Live coordinates are shown only while the chat or group allows it. Review external copy and open actions under [coordinate details #121](https://github.com/Limited-Underground/Trail/issues/121).
 
-Not built in this candidate: the separate receiver freshness grant. Like the
-group candidate (I-212), the shown age relies on the frame's fix age,
-Packet-v1 replay admission and local aging. In the MeshTrail App the choice
-made with the invitation starts sharing only once the chat is Ready and open
-on screen, and leaving the chat withdraws consent.
+## Protected phone commands
 
-The phone polls the pin with OTDC operation 14 (`location`). The request
-uses the poll layout: slot, three zero bytes, u64 generation and a zero u32
-message ID (24 bytes). An ok answer is 32 bytes. After the 8-byte header,
-the body holds the slot, the pin state (1 current, 2 stale), two zero
-bytes, the u64 generation, the u32 age in seconds, then the i32 latitude
-and longitude in E4, all little-endian. Busy means no position is held.
-Stale means the slot or generation is no longer current. Unavailable means
-the board has no radio route. The codec refuses an age of 240 s or more, a
-pin state that does not match the age and coordinates out of range. The
-shared vectors are in `tests/fixtures/companion_direct_configuration_v1.tsv`.
-One conversation uses the radio at a time (I-190), so pins exist only for
-the live conversation.
+Profile 5 location command (kind 0x0a) and reply (kind 0x8c), on the existing authenticated owner session, selected configuration session, Ready snapshot, nonce and exchange fence. The 112-byte body: body version, operation, scope kind and slot, then big-endian scope ID, generation, lease and sample (8 bytes each), fix age in ms, latitude and longitude in E4 (4 bytes each), then the 32-byte admin fingerprint and 32-byte roster digest. A group uses slot 0 to 3 and its roster version as generation; a chat uses slot 255, its traffic generation and zero roster fields. The 28-byte reply: body version, operation, status (1 accepted, 2 denied, 3 unavailable), byte 3, scope ID, generation and lease.
+
+**Version 1 (today's app):** operations 1 to 5, Consent, Start, Renew, Stop and Withdraw. Sharing lasts while the app renews a 15-second lease every 5 seconds with a fresh phone fix; only Start and Renew return a lease ID. A lease needs the exact traffic generation, so it ends with new keys. Kept until the app moves to version 2.
+
+**Version 2 (stays on):** byte 0 is 2, and byte 3 of the reply carries flags: 0x01 this device shares this scope, 0x02 its own GPS has a fresh fix, 0x04 it holds a phone fix under 15 s; with Request location also 0x08 the other person shares with this device and 0x10 a request is outstanding. Version 2 replies have no lease.
+
+| Operation | Scope | Effect |
+| --- | --- | --- |
+| 6 Share on | The exact verified scope, as Consent | Turns the choice on and stores it. Denied for a group whose rule is Off, or with 8 chats or 4 groups already on; unavailable if it could not be stored. |
+| 7 Share off | Kind, slot and ID only (generation and roster may be zero) | Turns the choice and any lease off. Always accepted for a valid scope. |
+| 8 Phone position | All zero; the reply's ID is 0 | A phone fix (sample, age under 15 s, E4). Samples rise within one Bluetooth attachment. |
+| 9 State | Kind, slot and ID only | The flags, nothing changed. |
+| 10 Request location | The exact verified chat scope | Asks the other device for a fresh position (rules above). |
+
+A body version and an operation from the other version are refused.
+
+## Direct location on the radio
+
+A chat's location scope ID is the first 8 bytes of its scope, read little-endian. Each frame is a direct OTLP frame in the chat's Packet-v1 lease, the same one that carries text. Only one DATA waits at a time; text and receipts go before location. Location frames use message IDs 0x80000001 to 0xbfffffff (collected receipts use 0xc0000001 and up). A location frame has one attempt and a short expiry; losing it ends only that frame and never starts a key renewal. Location frames never enter the phone's delivery records or text inbox. The device keeps the other person's latest position per chat in RAM.
+
+The phone reads a pin with OTDC operation 14 (`location`): slot, pin state (1 current, 2 stale), two zero bytes, u64 generation, u32 age in seconds, i32 latitude and longitude in E4, little-endian. The codec refuses an age of 1200 s or more and a pin state that does not match the age (current below 750 s). Shared vectors: `tests/fixtures/companion_direct_configuration_v1.tsv`.
+
+One chat holds the radio at a time (I-190, I-333). With two chats, positions go only to the chat that has the radio; each chat keeps its own pin.
+
+## Group location on the radio
+
+A group position is content type 5 over each member's pair link (I-212): the OTLP group frame naming the group, the roster version and digest the sending device holds, and the position and fix age, or "stopped". It goes to each other member, ACKed, with up to 4 tries 5 seconds apart. A receiving device takes it only from a member of its current roster naming that roster. The phone reads group pins with OTGC 13.
 
 ## Radio fit and acceptance
 
-D-133 and D-136 select the US 64-channel, 125 kHz hybrid route on 902.3–914.9 MHz, pending exact qualification. D-135 sets the separate 925.1 MHz/500 kHz interim bench. D-134 keeps Repeater transmit off in the first US release, and D-138 requires fresh pairing on the hopping profile.
+Sizes on air (bench profile, 925.1 MHz, 500 kHz, SF7): chat position 88 B (38.5 ms) plus a 68 B ACK, group position 125 B (52.5 ms) per member plus ACK, request 76 B (34.6 ms) plus ACK. At 5 minutes a 6-person group where everyone shares uses about 0.8 % of the bench channel and about 3 % of one channel on the planned 125 kHz hopping profile, before texts, rosters and key renewals. Desk calculation: `D:\LimitedUnderground\Build\trail-app-design\person-page\LOCATION-INTERVAL.md`. D-133 and D-136 select the US 64-channel 125 kHz hybrid route on 902.3 to 914.9 MHz, pending exact qualification; D-135 sets the interim bench channel; D-134 keeps Repeater transmit off in the first US release; D-138 requires fresh pairing on the hopping profile.
 
-Estimated full payloads are 138 B for a group position, 118 B for a group freshness grant, 92 B for a direct position and 72 B for a direct grant. Each fits D-137's 236 B size cap. At modeled SF7/125 kHz the group position takes about 226 ms and the grant about 200 ms. Six active members use about 12.8 aggregate RF seconds per 120 s for 30 positions and 30 grants before other traffic, hopping and contention. Use a nominal 120 s interval and keep D-058's 60 s minimum between group updates. The qualified scheduler may defer or drop location and must preserve the existing pairing and F5 deadlines. If 112 ms is confirmed as a burst ceiling, these intact frames fail the airtime check. Bring the owner costed framing and cadence options if the qualified burst limit or measured load cannot carry the design. Enable location only once it fits the qualified profile.
-
-Verify the consent matrix, including Required refusal, all four direct choices, phone permission denied or revoked, stale or unavailable phone fixes, background or Bluetooth loss, immediate local stop and a delayed or missing stop receipt. Observe two real boards and phones, then measure the six-member load on the qualified profile. Record eligible deliveries, forbidden deliveries, age, congestion drops and launches after local revocation. Keep interim bench evidence separate from hopping measurements.
+Verify with two real devices and phones: sharing continues with the app closed and the phone away; a position every 5 minutes from the device's own GPS (outdoors or at a window); the phone's positions when the device has no fix; Stop, End, Block, leaving the group and the rule set to Off each end sending at once; a restart keeps sharing; Request location gets one answer, a second within 60 s is refused, and it is refused when the other does not share; no coordinates in device logs or the exported app log. Keep bench-profile evidence separate from hopping measurements.

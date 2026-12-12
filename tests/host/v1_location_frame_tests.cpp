@@ -153,10 +153,33 @@ void test_rejected_decoding() {
 
 }  // namespace
 
+// D-288, D-291 item 3: Request location is a 16-byte direct frame, event 3,
+// with no position. A group frame never carries it.
+void test_request_bytes() {
+    Buffer bytes{};
+    const Frame request{kDirect, Event::request, {}, 0};
+    const auto size = encode_frame(request, bytes.data(), bytes.size());
+    assert(size == kDirectStopFrameBytes && bytes[4] == 1 && bytes[5] == 2 && bytes[6] == 3 && bytes[7] == 0);
+    Frame decoded{kGroup, Event::position, {1, 2}, 3};
+    assert(decode_frame(bytes.data(), size, decoded));
+    assert(decoded.event == Event::request && decoded.scope == kDirect && decoded.fix_age_ms == 0 &&
+           decoded.position.latitude_e4 == 0 && decoded.position.longitude_e4 == 0);
+    check_invalid_decode(bytes.data(), size + 12);  // a position's length
+    check_invalid_encode({kDirect, Event::request, {1, 0}, 0});
+    check_invalid_encode({kDirect, Event::request, {}, 1});
+    check_invalid_encode({kGroup, Event::request, {}, 0});
+    // A group stop with its event byte changed to request is refused.
+    const auto group_size = encode_frame({kGroup, Event::stop, {}, 0}, bytes.data(), bytes.size());
+    assert(group_size == kGroupStopFrameBytes);
+    bytes[6] = 3;
+    check_invalid_decode(bytes.data(), group_size);
+}
+
 int main() {
     test_position_bytes();
     test_stop_bytes();
     test_rejected_encoding();
     test_rejected_decoding();
-    std::puts("V1 location frame: 4 test groups passed");
+    test_request_bytes();
+    std::puts("V1 location frame: 5 test groups passed");
 }

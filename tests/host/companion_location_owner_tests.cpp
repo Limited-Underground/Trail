@@ -545,6 +545,60 @@ void unreadable_store_keeps_its_choices() {
           stored.on(loc::ScopeKind::direct, kDirect.id) && !stored.on(loc::ScopeKind::group, kGroup.id));
 }
 
+// D-288, D-291 item 3: Request location goes to the chat radio for the exact
+// verified chat only, never turns sharing on, and its answers map to statuses.
+class Requests final : public ConfigurationLocationRequests {
+public:
+    LocationRequestResult request_location(std::uint64_t scope_id, std::uint64_t) override {
+        ++asked;
+        asked_scope = scope_id;
+        return result;
+    }
+    std::uint8_t peer_flags(std::uint64_t scope_id, std::uint64_t) override {
+        return scope_id == kDirect.id ? flags : 0;
+    }
+    LocationRequestResult result{LocationRequestResult::sent};
+    std::uint8_t flags{0};
+    std::uint64_t asked_scope{0};
+    unsigned asked{0};
+};
+
+void request_location_goes_to_the_chat_radio() {
+    Fixture f;
+    bind(f);
+    Requests requests;
+    f.audiences.direct_active = true;
+    // No chat radio bound: unavailable.
+    CHECK(stays_on(f, Operation::request, kDirect).status == Status::unavailable);
+    f.owner.bind_requests(&requests);
+    auto reply = stays_on(f, Operation::request, kDirect);
+    CHECK(reply.status == Status::ok && requests.asked == 1 && requests.asked_scope == kDirect.id);
+    CHECK((reply.flags & kConfigurationLocationSharing) == 0);  // asking shares nothing
+    CHECK(!f.owner.direct_share(kDirect.id, kDirect.generation, f.authority.active.now_ms).sharing);
+    requests.result = LocationRequestResult::not_sharing;
+    CHECK(stays_on(f, Operation::request, kDirect).status == Status::denied);
+    requests.result = LocationRequestResult::too_soon;
+    CHECK(stays_on(f, Operation::request, kDirect).status == Status::denied);
+    requests.result = LocationRequestResult::unavailable;
+    CHECK(stays_on(f, Operation::request, kDirect).status == Status::unavailable);
+    // Only the exact verified chat: another generation, or no verified chat.
+    auto rekeyed = kDirect;
+    ++rekeyed.generation;
+    const auto asked = requests.asked;
+    CHECK(stays_on(f, Operation::request, rekeyed).status == Status::unavailable);
+    f.audiences.direct_active = false;
+    CHECK(stays_on(f, Operation::request, kDirect).status == Status::unavailable);
+    CHECK(requests.asked == asked);
+    // A group is refused before anything is asked (chats only for now).
+    CHECK(stays_on(f, Operation::request, kGroup).status == Status::denied && requests.asked == asked);
+    // The flags tell the phone when to offer it.
+    requests.flags = kConfigurationLocationPeerShares | kConfigurationLocationRequestOut;
+    reply = stays_on(f, Operation::state, kNamedDirect);
+    CHECK(reply.status == Status::ok &&
+          reply.flags == (kConfigurationLocationPeerShares | kConfigurationLocationRequestOut));
+    CHECK((stays_on(f, Operation::state, kNamedGroup).flags & kConfigurationLocationPeerShares) == 0);
+}
+
 // D-291 item 2 and End/Block: a choice ends with its chat or group, or when
 // the group's rule goes Off. Unknown (storage not read yet) keeps it.
 void choices_end_with_their_chat_or_group() {
@@ -609,5 +663,6 @@ int main() {
     off_always_wins();
     choices_end_with_their_chat_or_group();
     unreadable_store_keeps_its_choices();
-    std::puts("PASS: 14 protected location owner scenario groups");
+    request_location_goes_to_the_chat_radio();
+    std::puts("PASS: 15 protected location owner scenario groups");
 }
