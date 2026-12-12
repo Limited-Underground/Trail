@@ -2412,14 +2412,25 @@ void radio_peer_name() {
     air2.run(3000);
     CHECK(phone_read_name(phone_a, board_a, slot_a, DirectConfigurationState::ready) ==
           std::optional<std::string>{"Bobby"});
-    CHECK(own(*radio_b, "Bobby"));  // the same name again: nothing goes
+
+    // Review of the D-287 change: the ACK for the old name must not count for the new one.
+    f5_test::active_case = "D-287: a name changed while the old one waits for its ACK still goes on this lease";
+    CHECK(own(*radio_b, "Rob"));
+    air2.tick(100);  // "Rob" reaches A; A's ACK goes on the next pass
+    CHECK(held_name(radio_a, slot_a, *binding_a) == std::optional<std::string>{"Rob"});
+    CHECK(own(*radio_b, "Robin"));
+    air2.run(3000);
+    CHECK(held_name(radio_a, slot_a, *binding_a) == std::optional<std::string>{"Robin"});
+    CHECK(phone_read_name(phone_a, board_a, slot_a, DirectConfigurationState::ready) ==
+          std::optional<std::string>{"Robin"});
+    CHECK(own(*radio_b, "Robin"));  // the same name again: nothing goes
     const auto same = air2.frames;
     air2.run(10000);
     CHECK(air2.frames == same);
     // A name B can no longer use: B sends nothing; A keeps the last one.
     CHECK(!own(*radio_b, "Bo\xe2\x80\x8e""b") && !radio_b->has_own_name());  // a direction mark
     air2.run(10000);
-    CHECK(air2.frames == same && held_name(radio_a, slot_a, *binding_a) == std::optional<std::string>{"Bobby"});
+    CHECK(air2.frames == same && held_name(radio_a, slot_a, *binding_a) == std::optional<std::string>{"Robin"});
 
     f5_test::active_case = "D-287: End forgets the held name";
     CHECK(owner_a.end(*binding_a) == DirectResult::ok);

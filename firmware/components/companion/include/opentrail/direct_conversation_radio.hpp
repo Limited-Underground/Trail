@@ -363,7 +363,8 @@ private:
     NameCounters name_counters_{};
     std::uint64_t next_name_ms_{0};
     std::uint8_t name_tries_{0};
-    bool name_out_{false}, name_done_{false};
+    // name_stale_: the name in flight is no longer this board's name.
+    bool name_out_{false}, name_done_{false}, name_stale_{false};
     bool identity_held_{false}, allowed_{false}, may_send_{false};
     // I-320: the other board left a DATA unanswered on the live keys; renew
     // them beside the live lease until it is heard again or new keys start.

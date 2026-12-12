@@ -128,28 +128,43 @@ class V1DirectChatNameTest {
     }
 
     @Test
-    fun aNameLikeAnotherContactsIsNeitherShownNorTakenAndTheWarningStays() {
+    fun twoContactsMayShareANameAndTheWarningStaysForOtherDevices() {
         val h = Harness()
         val ana = ByteArray(32) { (it + 0x70).toByte() }
         h.store.contacts.remember(ana, "Ana", MeshTrailContactSource.QR)
         h.session.connected()
-        // "Ana" with a Cyrillic A, from another device.
-        h.reads(read(CompanionDirectState.READY, 5uL, "Аna"))
-        assertEquals(deviceIdName, h.chat.name)
-        assertEquals("Аna", h.chat.deviceName)
-        assertEquals("", h.store.contacts.find(peer)?.name)  // remembered by key only
-        // Add a person still warns about it: not the device known as Ana.
-        val probe = byteArrayOf(1, 2, 3, 4)
-        val salt = ByteArray(8) { 5 }
-        val heard = CompanionDirectResult.Heard(0, 0, probe, salt, checkNotNull(MeshTrailReplyToken.of(peer, probe, salt)), "Ana")
-        assertEquals(MeshTrailPersonMark.Lookalike("Ana"), MeshTrailPeopleNearby.mark(heard, h.store.contacts.all()))
+        // A second person called Ana (D-290: names are not unique; a nickname tells them apart).
+        h.reads(read(CompanionDirectState.READY, 5uL, "Ana"))
+        assertEquals("Ana", h.chat.name)
+        assertEquals("Ana", h.store.contacts.find(peer)?.name)
+        // Each is Known by its own key; a device that is not a contact using the name gets the warning.
+        val contacts = h.store.contacts.all()
+        assertEquals(MeshTrailPersonMark.Known("Ana"), MeshTrailPeopleNearby.mark(heard(peer, "Ana"), contacts))
+        assertEquals(MeshTrailPersonMark.Lookalike("Ana"), MeshTrailPeopleNearby.mark(heard(ByteArray(32) { 3 }, "\u0410na"), contacts))
+    }
+
+    @Test
+    fun aContactThatRenamesItselfToAnotherContactsNameStillGetsTheWarning() {
+        val h = Harness()
+        val ana = ByteArray(32) { (it + 0x70).toByte() }
+        h.store.contacts.remember(ana, "Ana", MeshTrailContactSource.QR)
+        h.session.connected()
+        h.reads(read(CompanionDirectState.READY, 5uL, "Mallory"))
+        assertEquals("Mallory", h.chat.name)
+        // The device now calls itself Ana: its chat and its contact keep Mallory.
+        h.reread(read(CompanionDirectState.READY, 5uL, "Ana"))
+        assertEquals("Mallory", h.chat.name)
+        assertEquals("Ana", h.chat.deviceName)
+        assertEquals("Mallory", h.store.contacts.find(peer)?.name)
+        // In Add a person it is not the device known as Ana.
+        assertEquals(MeshTrailPersonMark.Lookalike("Ana"), MeshTrailPeopleNearby.mark(heard(peer, "Ana"), h.store.contacts.all()))
     }
 
     @Test
     fun aNameOutsideThePublicNameRulesIsNotTaken() {
         val model = V1DirectConversations({ 1L }, 1u)
         // The board never reports one; if a read did, the app does not show it.
-        model.onResult(CompanionDirectResult.Conversation(0, CompanionDirectState.READY, 5uL, binding, "A​na"))
+        model.onResult(CompanionDirectResult.Conversation(0, CompanionDirectState.READY, 5uL, binding, "A\u200Bna"))
         assertNull(model.conversations.single().deviceName)
         model.onResult(CompanionDirectResult.Conversation(0, CompanionDirectState.READY, 5uL, binding, " Ana"))
         assertNull(model.conversations.single().deviceName)
@@ -175,14 +190,13 @@ class V1DirectChatNameTest {
         assertEquals("Ana", V1DirectChatRules.peerName(binding, null, listOf(contact(peer, "Ana"))))
         // A contact remembered by key only: the device's name.
         assertEquals("Bob", V1DirectChatRules.peerName(binding, "Bob", listOf(contact(peer, ""))))
-        // Another contact's name, or one that compares the same: the Device ID.
-        assertNull(V1DirectChatRules.peerName(binding, "ANA", listOf(contact(other, "Ana"))))
-        assertNull(V1DirectChatRules.peerName(binding, "Anа", listOf(contact(other, "Ana"))))
-        assertEquals("Ana R", V1DirectChatRules.peerName(binding, "Ana R", listOf(contact(other, "Ana"))))
+        // Names are not unique (D-290): another contact's name is still this device's own name.
+        assertEquals("Ana", V1DirectChatRules.peerName(binding, "Ana", listOf(contact(other, "Ana"))))
+        assertEquals("An\u0430", V1DirectChatRules.peerName(binding, "An\u0430", listOf(contact(other, "Ana"))))
     }
 
     @Test
-    fun theContactMemoryFillsAnEmptyNameOnceAndNeverTakesALookalike() {
+    fun theContactMemoryFillsAnEmptyNameOnceAndNeverReplacesIt() {
         val memory = V1ContactMemory { 10L }
         val ana = ByteArray(32) { (it + 0x70).toByte() }
         val bob = ByteArray(32) { (it + 0x30).toByte() }
@@ -191,14 +205,17 @@ class V1DirectChatNameTest {
         assertFalse(memory.remember(ana, "Ana", MeshTrailContactSource.CODE))       // nothing changes
         assertFalse(memory.remember(ana, "Anna", MeshTrailContactSource.CODE))      // a later name never replaces it
         assertEquals("Ana", memory.find(ana)?.name)
-        // Another device using a name like Ana's: remembered, but by key only.
-        assertTrue(memory.remember(bob, "aNA", MeshTrailContactSource.CODE))
-        assertEquals("", memory.find(bob)?.name)
-        assertFalse(memory.remember(bob, "Аna", MeshTrailContactSource.CODE))
-        assertEquals("", memory.find(bob)?.name)
-        // Its own, different name is taken.
-        assertTrue(memory.remember(bob, "Bob", MeshTrailContactSource.CODE))
-        assertEquals("Bob", memory.find(bob)?.name)
+        // Another device with the same name keeps it too (D-290).
+        assertTrue(memory.remember(bob, "Ana", MeshTrailContactSource.CODE))
+        assertEquals("Ana", memory.find(bob)?.name)
+        assertFalse(memory.remember(bob, "Bob", MeshTrailContactSource.CODE))
+        assertEquals("Ana", memory.find(bob)?.name)
+    }
+
+    private fun heard(key: ByteArray, name: String): CompanionDirectResult.Heard {
+        val probe = byteArrayOf(1, 2, 3, 4)
+        val salt = ByteArray(8) { 5 }
+        return CompanionDirectResult.Heard(0, 0, probe, salt, checkNotNull(MeshTrailReplyToken.of(key, probe, salt)), name)
     }
 
     // Board results (firmware OTDC v1 layout): read with the other device's name after the binding (D-287).

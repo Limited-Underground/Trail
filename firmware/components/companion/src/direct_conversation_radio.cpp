@@ -155,6 +155,7 @@ void DirectConversationRadio::drop_text() {
     // D-287: the next lease sends this board's name again.
     name_out_ = false;
     name_done_ = false;
+    name_stale_ = false;
     name_tries_ = 0;
     next_name_ms_ = 0;
     text_generation_ = 0;
@@ -495,8 +496,10 @@ bool DirectConversationRadio::set_own_name(const std::uint8_t* bytes, std::size_
                       std::equal(name.bytes.begin(), name.bytes.begin() + name.size, own_name_.bytes.begin());
     own_name_ = name;
     if (!same) {
-        // A new name goes out on the live lease too; one in flight finishes first.
+        // A new name goes out on the live lease too; one in flight finishes
+        // first, and its ACK is then for the old name (D-287 review).
         name_done_ = false;
+        name_stale_ = name_out_;
         name_tries_ = 0;
         next_name_ms_ = 0;
     }
@@ -645,6 +648,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         // other board stopped answering (an older board never ACKs it).
         if (name_out_ && !text_->name_in_flight()) {
             name_out_ = false;
+            name_stale_ = false;
             next_name_ms_ = now + kNameRetryMs;
             ++name_counters_.unanswered;
         }
@@ -712,7 +716,9 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
         // D-287: the other board has this board's name for this lease.
         if (name_out_) ++name_counters_.sent;
         name_out_ = false;
-        name_done_ = true;
+        // Done only when the name it ACKed is still this board's name.
+        name_done_ = !name_stale_;
+        name_stale_ = false;
         return true;
     case DirectTextSession::Ingress::duplicate:
         return true;

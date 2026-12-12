@@ -13,7 +13,6 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
 import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
 import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
-import io.github.nbjelanovic.otprotocol.MeshTrailNameSkeleton
 import java.security.SecureRandom
 
 /**
@@ -67,23 +66,16 @@ internal object V1DirectChatRules {
         known?.takeIf { it.isNotEmpty() } ?: "Chat with ${binding.peerCheckCode()}"
 
     /**
-     * D-287 (DESIGN.md 3.4, 5.1): the name a chat shows for the other device, or null for its Device ID.
-     *
-     * - A contact with this key and a name: that name, the one the person knows the device by. The first name the
-     *   device sent inside the chat's authenticated session is kept: a later, different one never replaces it on its
-     *   own, so a device cannot take another contact's name and turn up as that contact (the lookalike warning in Add
-     *   a person keeps working). The device's current name stays in [V1DirectConversation.deviceName] for the Chat
-     *   options page.
-     * - Otherwise the device's own [deviceName], unless it compares the same (5.1 skeleton) as another contact's
-     *   name: then the Device ID, as for a device that sends no name.
+     * D-287 (DESIGN.md 3.4, 5.1): the other device's own name for a chat, or null for its Device ID. The contact
+     * memory's name comes first: the first name the device sent inside the chat's authenticated session, which a
+     * later, different one never replaces on its own ([V1ContactMemory.remember]), so a device cannot rename itself
+     * into another contact. Else (nothing remembered yet) the name its board reports now, [deviceName]; the device's
+     * current name stays in [V1DirectConversation.deviceName] for the Chat options page. A nickname (D-290) is the
+     * screens' and goes before both.
      */
-    fun peerName(binding: CompanionDirectBinding, deviceName: String?, contacts: List<MeshTrailContact>): String? {
-        val peer = binding.peer
-        contacts.firstOrNull { it.sameKey(peer) }?.name?.takeIf { it.isNotEmpty() }?.let { return it }
-        val name = deviceName?.takeIf { it.isNotEmpty() } ?: return null
-        if (contacts.any { !it.sameKey(peer) && it.name.isNotEmpty() && MeshTrailNameSkeleton.same(it.name, name) }) return null
-        return name
-    }
+    fun peerName(binding: CompanionDirectBinding, deviceName: String?, contacts: List<MeshTrailContact>): String? =
+        contacts.firstOrNull { it.sameKey(binding.peer) }?.name?.takeIf { it.isNotEmpty() }
+            ?: deviceName?.takeIf { it.isNotEmpty() }
 
     fun tag(peer: ByteArray) = peer.copyOfRange(0, 6).joinToString("") { "%02x".format(it) }
 
@@ -665,7 +657,7 @@ internal class BleDirectSession(
                 // D-271 (DESIGN.md 5.1): a board this phone has a chat with is remembered, even after the chat ends.
                 // D-287: with the name the device sent inside the chat's session, once it came (a device on older
                 // firmware sends none: remembered by key only). The contact memory fills an empty name and never
-                // replaces one, nor takes a name that compares the same as another contact's (V1ContactMemory.remember).
+                // replaces one (V1ContactMemory.remember).
                 if (result is CompanionDirectResult.Conversation && result.state == CompanionDirectState.READY) {
                     result.binding?.let { chat ->
                         val name = model.conversation(chat)?.deviceName.orEmpty()
