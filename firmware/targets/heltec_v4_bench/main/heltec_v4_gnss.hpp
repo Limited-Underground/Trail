@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace opentrail::target::heltec_v4_bench {
 
@@ -47,18 +48,28 @@ struct GnssFixObservation {
     std::uint64_t sampled_at_ms{0};
 };
 
+// D-287: the board's own position for location sharing, degrees times 10^4
+// (about 11 m), at board monotonic time. RAM only; never logged.
+struct GnssPosition {
+    std::int32_t latitude_e4{0};
+    std::int32_t longitude_e4{0};
+    std::uint64_t sampled_at_ms{0};
+};
+
 enum class NmeaIngestResult : std::uint8_t {
     none = 0,
     observation_accepted,
     sentence_rejected,
 };
 
-// Streaming, allocation-free GGA/GNS observer. It retains coordinate digits
-// only while parsing a bounded sentence, then clears them on completion,
-// rejection or a one-second partial-sentence timeout. It retains no completed
-// position, time, altitude, accuracy, or raw sentence. Only a
-// checksum-valid satellite count in the range 0..99 and a separate fix state
-// can become observable. A satellite count alone never establishes a fix.
+// Streaming, allocation-free GGA/GNS observer. It parses coordinate digits
+// only within a bounded sentence and clears them on completion, rejection or a
+// one-second partial-sentence timeout. A checksum-valid satellite count in the
+// range 0..99 and a separate fix state can become observable. A satellite
+// count alone never establishes a fix. D-287: from a sentence with a valid fix
+// it keeps the latitude and longitude rounded to 1e-4 degree, for location
+// sharing only, until the next accepted sentence (a sentence without a fix
+// clears it). It keeps no time of day, altitude, accuracy or raw sentence.
 class NmeaSatelliteObserver {
 public:
     [[nodiscard]] NmeaIngestResult ingest(
@@ -73,6 +84,11 @@ public:
         std::uint64_t now_ms,
         std::uint64_t fresh_for_ms) const;
 
+    // The kept position while its sentence is younger than fresh_for_ms.
+    [[nodiscard]] std::optional<GnssPosition> position(
+        std::uint64_t now_ms,
+        std::uint64_t fresh_for_ms) const;
+
     void expire_partial(std::uint64_t now_ms);
     void reset();
 
@@ -82,6 +98,7 @@ private:
         std::uint8_t minutes{0};
         std::uint8_t whole_digits{0};
         std::uint8_t fractional_digits{0};
+        std::uint32_t fraction{0};  // the minutes' fractional digits
         bool decimal{false};
         bool fractional_nonzero{false};
         bool invalid{false};
@@ -89,6 +106,8 @@ private:
         void consume(char value, std::uint8_t degree_digits);
         [[nodiscard]] bool valid(std::uint8_t degree_digits,
                                  std::uint16_t max_degrees) const;
+        // Degrees times 10^4, rounded half up; only after valid().
+        [[nodiscard]] std::int32_t degrees_e4() const;
     };
 
     enum class ParseState : std::uint8_t {
@@ -125,11 +144,15 @@ private:
     std::uint8_t east_west_bytes_{0};
     bool north_south_valid_{false};
     bool east_west_valid_{false};
+    bool south_{false};
+    bool west_{false};
     bool candidate_supported_{false};
     bool candidate_invalid_{false};
     bool saw_carriage_return_{false};
     bool has_observation_{false};
     bool fix_valid_{false};
+    std::int32_t latitude_e4_{0};
+    std::int32_t longitude_e4_{0};
     std::uint8_t satellites_{0};
     std::uint64_t sampled_at_ms_{0};
     std::uint64_t last_byte_at_ms_{0};
@@ -161,6 +184,12 @@ public:
         std::uint64_t now_ms,
         std::uint64_t fresh_for_ms) const {
         return observer_.fix(now_ms, fresh_for_ms);
+    }
+
+    [[nodiscard]] std::optional<GnssPosition> position(
+        std::uint64_t now_ms,
+        std::uint64_t fresh_for_ms) const {
+        return observer_.position(now_ms, fresh_for_ms);
     }
 
 private:

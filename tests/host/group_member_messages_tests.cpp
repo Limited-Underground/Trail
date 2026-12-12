@@ -163,12 +163,14 @@ public:
     persistence::PersistentKvBackend& number_storage() override { return kv_; }
     persistence::PersistentKvBackend& receive_storage() override { return kv_; }
     // I-212: the board's sharing lease, as the location owner reports it.
+    // D-286: sharing_on with no frame is a kept choice with no fresh fix.
     std::optional<location::v1::Frame> sharing;
+    bool sharing_on{false};
     unsigned position_reads{0};
-    std::optional<location::v1::Frame> position(std::uint64_t group, std::uint64_t) override {
+    location::v1::Share position(std::uint64_t group, std::uint64_t) override {
         ++position_reads;
-        if (group != kGroup) return std::nullopt;
-        return sharing;
+        if (group != kGroup) return {};
+        return {sharing.has_value() || sharing_on, sharing, location::v1::Source::board};
     }
     // The frame this board's phone would share under its current roster.
     location::v1::Frame frame_here(std::int32_t lat, std::int32_t lon, std::uint32_t age_ms = 1000) {
@@ -916,6 +918,138 @@ void test_position_refusals() {
     std::fprintf(stderr, "  position refusals: ok\n");
 }
 
+// ---- D-286 to D-288: sharing kept by the board ----
+
+// Sharing on but no fresh fix: nothing goes, not even a "stopped"; the
+// member's pin only ages. A fix again: the next position goes.
+void test_position_no_fix_sends_no_stop() {
+    Board a(37), b(47);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::required));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    a.port->sharing = a.port->frame_here(100, 200);
+    w.run(20);
+    expect(pins(b, w.now) == 1 && a.messenger->counters().positions_sent == 1, "shared");
+    a.port->sharing.reset();
+    a.port->sharing_on = true;  // the GNSS lost its fix; sharing is still on
+    w.now += Messenger::kPositionIntervalMs;
+    w.run(40);
+    expect(a.messenger->counters().positions_sent == 1, "nothing sent without a fix");
+    expect(pins(b, w.now) == 1, "no stop: the member still shows the last position");
+    a.port->sharing = a.port->frame_here(300, 400);
+    w.run(20);
+    Messenger::Pin pin{};
+    expect(a.messenger->counters().positions_sent == 2 && b.messenger->pin_at(kGroup, 0, w.now, pin) &&
+               pin.position.latitude_e4 == 300,
+           "a fix again: the next position goes");
+    std::fprintf(stderr, "  no fix, no stop: ok\n");
+}
+
+// A kept choice names no roster: each position goes under the roster the
+// board holds then, so sharing carries on through roster updates.
+void test_position_kept_choice_follows_the_roster() {
+    Board a(38), b(48);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::preferred));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    location::v1::Frame kept{{location::v1::ScopeKind::group, kGroup}, location::v1::Event::position, {500, 600}, 900};
+    a.port->sharing = kept;
+    w.run(20);
+    expect(a.messenger->counters().positions_sent == 1 && pins(b, w.now) == 1, "sent under roster 2");
+    a.port->hold(make_roster(3, {a.key, b.key}, roster::LocationRule::preferred));
+    a.messenger->invalidate();
+    w.run(60);  // the member takes roster 3 first
+    w.now += Messenger::kPositionIntervalMs;
+    w.run(40);
+    expect(a.messenger->counters().positions_sent == 2, "still sharing under roster 3");
+    Messenger::Pin pin{};
+    expect(b.messenger->pin_at(kGroup, 0, w.now, pin) && pin.position.latitude_e4 == 500, "member holds it");
+    // The rule goes Off: nothing more, one "stopped".
+    a.port->hold(make_roster(4, {a.key, b.key}, roster::LocationRule::off));
+    a.messenger->invalidate();
+    w.run(60);
+    w.now += Messenger::kPositionIntervalMs;
+    w.run(40);
+    expect(pins(b, w.now) == 0, "rule off: the member's pin is cleared");
+    std::fprintf(stderr, "  kept choice follows the roster: ok\n");
+}
+
+// Stop wins at launch: a position handed to the link before sharing ended is
+// refused at the last check before the radio sends it.
+void test_position_stop_wins_at_launch() {
+    Board a(39), b(49);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::required));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    a.air.on_send = [](void* m, const std::uint8_t* frame, std::size_t size) {
+        static_cast<Messenger*>(m)->frame_taken(
+            size > 3 && frame[3] == static_cast<std::uint8_t>(protocol::v1::Type::data));
+    };
+    a.air.on_send_context = a.messenger.get();
+    a.port->sharing = a.port->frame_here(100, 200);
+    for (int i = 0; i < 50 && a.air.sent.empty(); ++i) {
+        w.now += 100;
+        a.messenger->service(w.now);
+    }
+    expect(a.messenger->counters().positions_sent == 1 && a.air.sent.size() == 1, "position handed to the radio");
+    expect(a.messenger->launch_allowed(), "still shared: it may go");
+    a.port->sharing.reset();  // the person turned sharing off
+    expect(!a.messenger->launch_allowed() && a.messenger->counters().positions_dropped_at_launch == 1,
+           "off: refused at launch");
+    a.air.take();  // the radio dropped it
+    a.messenger->queue_drained();
+    expect(a.messenger->launch_allowed(), "nothing queued: no refusal");
+    // A minute on, with each of A's frames passing the board's transmit guard
+    // first: the link's retries of that position are refused the same way,
+    // while the ACK A owes for B's text still goes.
+    expect(say(b, "still there?", w.now).status == Messenger::Status::ok, "B's text queued");
+    for (int i = 0; i < 600; ++i) {
+        w.now += 100;
+        a.messenger->service(w.now);
+        b.messenger->service(w.now);
+        for (auto& frame : a.air.take()) {
+            if (a.messenger->launch_allowed()) (void)b.messenger->on_receive(frame.data(), frame.size(), w.now);
+            a.messenger->queue_drained();
+        }
+        for (auto& frame : b.air.take()) (void)a.messenger->on_receive(frame.data(), frame.size(), w.now);
+    }
+    expect(a.messenger->counters().positions_dropped_at_launch >= 2, "each retry refused");
+    expect(b.messenger->counters().delivered == 1 && a.messenger->counters().received >= 1,
+           "B's text delivered: A's ACK was not held back");
+    expect(pins(b, w.now) == 0 && b.messenger->counters().positions_received == 0, "the member never had it");
+    // Sharing again; a position waits in the radio when its pair goes (this
+    // board leaves, Stop Trust, the radio stops): it is refused too.
+    a.port->sharing = a.port->frame_here(300, 400);
+    const auto before = a.messenger->counters().positions_sent;
+    a.air.take();
+    // The link hands the new DATA to the radio on the pass after it takes it.
+    for (int i = 0; i < 400 && !(a.messenger->counters().positions_sent > before && !a.air.sent.empty()); ++i) {
+        if (a.messenger->counters().positions_sent == before) {
+            a.air.take();
+            a.messenger->queue_drained();
+        }
+        w.now += 100;
+        a.messenger->service(w.now);
+    }
+    expect(a.messenger->counters().positions_sent == before + 1 && !a.air.sent.empty(), "position waits");
+    expect(a.messenger->launch_allowed(), "shared: it may go");
+    a.messenger->reset();
+    const auto dropped = a.messenger->counters().positions_dropped_at_launch;
+    expect(!a.messenger->launch_allowed(), "its pair gone: refused");
+    a.air.take();
+    a.messenger->queue_drained();
+    expect(a.messenger->launch_allowed() && a.messenger->counters().positions_dropped_at_launch == dropped + 1,
+           "nothing queued: no refusal");
+    a.air.on_send = nullptr;
+    std::fprintf(stderr, "  stop wins at launch: ok\n");
+}
+
 // Positions never block texts: a text waits for no position, and positions
 // resume after it.
 void test_position_with_texts() {
@@ -953,7 +1087,10 @@ int main() {
     test_position_reaches_member();
     test_position_stop_and_age();
     test_position_refusals();
+    test_position_no_fix_sends_no_stop();
+    test_position_kept_choice_follows_the_roster();
+    test_position_stop_wins_at_launch();
     test_position_with_texts();
-    std::printf("PASS 16 F8 member message groups\n");
+    std::printf("PASS 19 F8 member message groups\n");
     return 0;
 }

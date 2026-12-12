@@ -84,6 +84,9 @@ class Air final : public opentrail::radio::RadioTransport {
 public:
     std::vector<std::vector<std::uint8_t>> sent;
     bool busy{false};
+    // Called for each accepted frame, as the board's radio tells its owner.
+    void (*on_send)(void*, const std::uint8_t*, std::size_t){nullptr};
+    void* on_send_context{nullptr};
 
     std::size_t mtu() const override { return 255; }
     opentrail::radio::TransportStatus status() const override {
@@ -95,6 +98,7 @@ public:
     opentrail::radio::SendResult send(opentrail::radio::ByteView frame, std::uint64_t) override {
         if (busy) return {opentrail::radio::RadioError::busy, 0};
         sent.emplace_back(frame.data, frame.data + frame.size);
+        if (on_send) on_send(on_send_context, frame.data, frame.size);
         return {opentrail::radio::RadioError::none, frame.size};
     }
     opentrail::radio::ReceiveResult receive(opentrail::radio::MutableByteView) override { return {}; }

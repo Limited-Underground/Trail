@@ -16,6 +16,7 @@
 // pairing storage under the conversation's own scope.
 
 #include "opentrail/companion_configuration_dispatcher.hpp"
+#include "opentrail/companion_location_owner.hpp"
 #include "opentrail/direct_conversation_radio.hpp"
 #include "opentrail/phone_approval_authority.hpp"
 
@@ -61,6 +62,8 @@ security_evaluation::F5RekeySession* direct_identity_holder();
 // has this location scope ID (direct_location_scope_id) and this current
 // traffic generation.
 bool direct_location_audience(std::uint64_t scope_id, std::uint64_t generation);
+// D-286: whether a kept sharing choice's chat is still accepted.
+companion::LocationAudienceState direct_location_scope_state(std::uint64_t scope_id);
 
 // App task, after each radio poll: logs the direct location and collected
 // receipt counters when they change (counts only, never coordinates or ids).

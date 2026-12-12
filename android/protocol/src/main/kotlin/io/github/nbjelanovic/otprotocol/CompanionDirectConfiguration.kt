@@ -202,8 +202,9 @@ sealed interface CompanionDirectResult {
         override val status get() = CompanionDirectStatus.OK
     }
     /**
-     * Requirement 7: the peer's latest position. [current] is false once it is 150 s old (stale); the board drops
-     * it at 240 s. Coordinates are degrees times 10^4. Never log them: toString is redacted.
+     * Requirement 7: the peer's latest position. [current] is false once it is 750 s old (stale); the board drops
+     * it at 1200 s (D-288: 2.5 and 4 sharing intervals of 5 minutes). Coordinates are degrees times 10^4. Never
+     * log them: toString is redacted.
      */
     class Location(
         val slot: Int,
@@ -316,8 +317,8 @@ object CompanionDirectConfigurationCodec {
     private const val READ_RESULT = HEADER + 12 + 2 * ID
     private const val BLOCKED_RESULT = HEADER + 4 + ID
     private const val LOCATION_RESULT = HEADER + 24
-    private const val STALE_SECONDS = 150u
-    private const val REMOVE_SECONDS = 240u
+    private const val STALE_SECONDS = 750u
+    private const val REMOVE_SECONDS = 1200u
     /** D-271 approval slots. */
     const val ATTEMPT_BYTES = 16
     const val APPROVAL_WINDOW_MS = 300_000u

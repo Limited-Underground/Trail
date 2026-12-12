@@ -40,6 +40,8 @@
 #include "opentrail/discovery_frame.hpp"
 #include "board_group_messages_runtime.hpp"
 #include "companion_group_runtime.hpp"
+#include "companion_location_sharing_storage.hpp"
+#include "opentrail/companion_location_owner.hpp"
 #include "pairing_nvs_storage.hpp"
 #endif
 #if OPENTRAIL_LORA_F7_PHONE_TEST || OPENTRAIL_LORA_F6_PHONE_TEST
@@ -172,6 +174,33 @@ opentrail::companion::GroupConfigurationResult group_message_command(
     void*, const opentrail::companion::GroupConfigurationCommand& command) {
     return g_group_messages.command(command);
 }
+// D-287: the board's own GNSS fix for location sharing (RAM only, never logged).
+class GnssBoardFix final : public opentrail::location::v1::BoardFixSource {
+public:
+    std::optional<opentrail::location::v1::TimedFix> board_fix(std::uint64_t now_ms) override {
+        const auto position = g_gnss.position(now_ms, opentrail::location::v1::kBoardFixFreshMs);
+        if (!position) return std::nullopt;
+        return opentrail::location::v1::TimedFix{{position->latitude_e4, position->longitude_e4},
+                                                 position->sampled_at_ms};
+    }
+};
+GnssBoardFix g_board_fix;
+// D-286 to D-288: the kept sharing choices' upkeep, counts only in the log.
+void service_location_sharing(std::uint64_t now_ms) {
+    auto* location = opentrail::target::heltec_v4_bench::companion_location_owner_started();
+    if (location == nullptr) return;
+    location->maintain(now_ms);
+    static opentrail::companion::ConfigurationLocationOwner::Diagnostics last{};
+    const auto& now = location->diagnostics();
+    if (now.loads != last.loads || now.load_failures != last.load_failures || now.writes != last.writes ||
+        now.write_failures != last.write_failures || now.pruned != last.pruned) {
+        ESP_LOGI(kLogTag, "location_sharing loads=%lu load_failures=%lu writes=%lu write_failures=%lu ended=%lu",
+                 static_cast<unsigned long>(now.loads), static_cast<unsigned long>(now.load_failures),
+                 static_cast<unsigned long>(now.writes), static_cast<unsigned long>(now.write_failures),
+                 static_cast<unsigned long>(now.pruned));
+        last = now;
+    }
+}
 
 // Board tag for the link test: the low four bytes of the factory MAC.
 std::uint32_t lora_link_test_tag() {
@@ -188,8 +217,10 @@ bool lora_transmit_permitted(void*) {
     if (!link_test::transmit_allowed(
             opentrail::target::heltec_v4_bench::companion_configuration_region().selection_id)) return false;
     // The queued frame is the join's own copy, or a group message frame: the
-    // same region grant covers it.
-    if (g_join_frame_queued || g_group_messages.frame_queued()) return true;
+    // same region grant covers it. A group position goes only while this board
+    // still shares with that group (D-286: stop wins at launch).
+    if (g_join_frame_queued) return true;
+    if (g_group_messages.frame_queued()) return g_group_messages.launch_allowed();
     // A people-nearby frame: only while its owner still wants it. A reply that
     // waited out a CAD back-off must not go after Discoverable off (I-287).
     if (g_discovery_frame_queued) return opentrail::target::heltec_v4_bench::direct_discovery_launch_allowed(
@@ -595,6 +626,10 @@ extern "C" void app_main() {
 #if OPENTRAIL_LORA_LINK_TEST
     link_test::Beaconer beaconer{lora_link_test_tag()};
     g_lora.set_transmit_permission(&lora_transmit_permitted, nullptr);
+    // D-286 to D-288: sharing kept by the board, from its own GNSS fix first.
+    if (auto* location = opentrail::target::heltec_v4_bench::companion_location_owner_started())
+        location->bind_sharing(&opentrail::targets::heltec_v4_bench::companion_location_sharing_storage(),
+                               &g_board_fix);
     g_group_join.attach(&g_board_pairing, &g_board_messaging);
     // F9: a conversation's pairing runs in the board pairing runtime (D-232).
     opentrail::target::heltec_v4_bench::attach_direct_runtime(g_board_pairing, g_board_messaging, g_lora,
@@ -938,6 +973,9 @@ extern "C" void app_main() {
         opentrail::target::heltec_v4_bench::publish_companion_gnss_observation(
             g_gnss.initialized(),
             g_gnss.fix(elapsed_ms, kGnssFreshForMs), elapsed_ms);
+#if OPENTRAIL_LORA_LINK_TEST
+        service_location_sharing(elapsed_ms);
+#endif
         if (elapsed_ms >= next_gnss_diagnostic_ms) {
             const auto counts = g_gnss.diagnostics();
             ESP_LOGI(kLogTag,

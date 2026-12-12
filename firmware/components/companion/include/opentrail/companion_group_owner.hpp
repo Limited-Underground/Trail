@@ -86,6 +86,10 @@ public:
         const DeviceNameContext&, const GroupConfigurationCommand&, std::uint64_t admitted_ms) noexcept override;
     [[nodiscard]] std::optional<identity::roster::LocationRule> verified_location_rule(
         const ConfigurationLocationScope& scope) noexcept;
+    // D-291: whether this board may still share its location with `group`.
+    // gone: it holds no slot for it, left it, was removed or distrusted it, or
+    // the rule is Off; unknown while its storage cannot be read.
+    [[nodiscard]] LocationAudienceState location_audience(std::uint64_t group) noexcept;
 
     // The live pending join on this boot, if any and not expired. The radio
     // handshake (next increment) starts only from this.

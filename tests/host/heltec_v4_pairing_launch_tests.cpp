@@ -76,7 +76,11 @@ bool g_join_frame_queued=false;
 // F8 member messages: a queued group frame launches under the region grant.
 struct GroupMessagesLaunchRuntime {
     bool queued{};
+    // D-286: a group position goes only while this board still shares.
+    bool allowed{true};
+    unsigned queries{};
     bool frame_queued() const { return queued; }
+    bool launch_allowed() { ++queries; return allowed; }
 };
 GroupMessagesLaunchRuntime g_group_messages;
 unsigned g_region_id=1;
@@ -266,26 +270,30 @@ void join_launch_cases() {
         g_join_frame_queued = false;
         g_board_messaging = {};
     }
-    // F8 member message frame: the same rule as the join copy.
+    // F8 member message frame: the same region rule as the join copy, then
+    // (D-286) the messenger's own check that a position is still shared.
     for (unsigned region : {1U, 2U}) {
-        ++groups;
-        mock::reset();
-        Random random;
-        HeltecV4Lora radio{random};
-        g_region_id = region;
-        g_pairing_frame_queued = false;
-        g_group_messages.queued = true;
-        g_board_messaging = {true, 0, 0, false};
-        const std::array<std::uint8_t, 4> frame{'O', 'T', 1, 1};
-        radio.set_transmit_permission(&lora_transmit_permitted, nullptr);
-        CHECK(radio.start());
-        CHECK(radio.send({frame.data(), frame.size()}, 100).accepted());
-        radio.launch_queued(100);
-        CHECK((mock::count("start_tx") != 0) == (region == 1));
-        CHECK(g_board_messaging.queries == 0);
-        radio.stop();
-        g_group_messages.queued = false;
-        g_board_messaging = {};
+        for (const bool allowed : {true, false}) {
+            ++groups;
+            mock::reset();
+            Random random;
+            HeltecV4Lora radio{random};
+            g_region_id = region;
+            g_pairing_frame_queued = false;
+            g_group_messages = {true, allowed, 0};
+            g_board_messaging = {true, 0, 0, false};
+            const std::array<std::uint8_t, 4> frame{'O', 'T', 1, 1};
+            radio.set_transmit_permission(&lora_transmit_permitted, nullptr);
+            CHECK(radio.start());
+            CHECK(radio.send({frame.data(), frame.size()}, 100).accepted());
+            radio.launch_queued(100);
+            CHECK((mock::count("start_tx") != 0) == (region == 1 && allowed));
+            CHECK((g_group_messages.queries != 0) == (region == 1));
+            CHECK(g_board_messaging.queries == 0);
+            radio.stop();
+            g_group_messages = {};
+            g_board_messaging = {};
+        }
     }
     // F9 direct chat frame: region grant first, then the chat's own current-copy check.
     for (unsigned region : {1U, 2U}) {

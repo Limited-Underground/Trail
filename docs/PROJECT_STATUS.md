@@ -474,13 +474,16 @@ original completed evidence scope. No physical or release acceptance is added.
 
 The [direct conversation proposal](security/DIRECT_CONVERSATIONS_V1.md)
 covers F9/A6 through issue #100. The [location sharing proposal](security/V1_LOCATION_SHARING.md)
-covers F10/A7 through issue #102. D-155 accepts both designs with phone GPS
-for V1 location. The rebased F10/A7 topic carries separate consent, start,
-renew, stop and withdrawal commands over protected Bluetooth. The profile 5
-Link Test verifies the signed group scope and owns the 15-second lease in
-memory. The largest radio position candidate including Packet-v1 overhead
-remains 124 bytes. Direct-conversation authority, radio delivery, profile
-qualification and device acceptance remain open.
+covers F10/A7 through issue #102. Since D-286 to D-288 location sharing stays
+on until the person turns it off, from the device's own GPS when it has a fix,
+otherwise the phone's: the board keeps each chat's and group's choice across
+restarts and new keys, sends a position every 5 minutes and keeps pins current
+for 12.5 minutes and shown for 20; Stop, End, Block, leaving a group and a rule
+set to Off end it, including a position already queued
+([progress entry](PROGRESS_LOG.md#ot-0433-location-stays-on-until-the-person-turns-it-off-d-286-to-d-288)).
+Host-tested and built in a topic; the app part and the bench remain. Today's
+app keeps its 15-second lease commands until it moves to the version 2
+commands. Profile qualification and device acceptance remain open.
 See [the protected phone link](PROGRESS_LOG.md#ot-0316-carry-meshtrail-location-over-the-protected-phone-link),
 [location dispatch](PROGRESS_LOG.md#ot-0316-gate-meshtrail-position-and-stop-frames-on-the-current-lease)
 and [location consent](PROGRESS_LOG.md#ot-0315-check-the-signed-group-rule-before-meshtrail-location-consent).

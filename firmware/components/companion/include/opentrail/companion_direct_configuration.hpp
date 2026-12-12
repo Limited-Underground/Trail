@@ -138,7 +138,7 @@ struct DirectConfigurationText {
 struct DirectConfigurationLocation {
     std::uint8_t slot{0};
     std::uint64_t generation{0};
-    bool current{true};  // false: stale (150 s and older); gone at 240 s
+    bool current{true};  // false: stale (750 s and older, D-288); gone at 1200 s
     std::uint32_t age_seconds{0};
     std::int32_t latitude_e4{0};
     std::int32_t longitude_e4{0};

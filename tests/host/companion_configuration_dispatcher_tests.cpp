@@ -1421,6 +1421,72 @@ void location_configuration_codec_uses_profile_five_and_canonical_bytes() {
         frame.payload.data(), frame.payload.size()).encoded());
 }
 
+// D-286 to D-288: body version 2 carries the kept-sharing operations. Version
+// and operation set must agree; off and state name a scope only; a phone
+// position has no scope; replies carry flags and never a lease.
+void location_stays_on_codec_uses_body_version_two() {
+    using Op = ConfigurationLocationOperation;
+    using Status = ConfigurationLocationStatus;
+    ExactLocationAudience audience;
+    std::array<std::uint8_t, kConfigurationLocationCommandBytes> body{};
+    const auto encode = [&](const ConfigurationLocationCommand& command) {
+        return encode_configuration_location_command(command, body.data(), body.size()).encoded();
+    };
+    const auto decode = [&] { return decode_configuration_location_command(body.data(), body.size()); };
+    EXPECT(encode({audience.scope, Op::share_on}) && body[0] == 2 && body[1] == 6);
+    auto back = decode();
+    EXPECT(back.decoded() && back.value.operation == Op::share_on && back.value.scope == audience.scope);
+    body[0] = 1;  // a version 1 body cannot carry a version 2 operation
+    EXPECT(!decode().decoded());
+    EXPECT(encode({audience.scope, Op::consent}) && body[0] == 1);
+    body[0] = 2;  // nor the other way round
+    EXPECT(!decode().decoded());
+    // share_off and state name the scope only: zero generation and hashes.
+    const ConfigurationLocationScope named{audience.scope.kind, audience.scope.slot, audience.scope.id};
+    EXPECT(encode({named, Op::share_off}) && body[0] == 2 && body[1] == 7 && decode().decoded());
+    EXPECT(encode({named, Op::state}) && body[1] == 9 && decode().decoded());
+    EXPECT(!encode({named, Op::share_on}));  // on needs the exact verified scope
+    EXPECT(!encode({named, Op::share_off, 1}));  // no lease
+    EXPECT(!encode({named, Op::share_off, 0, 1, 0, 1, 1}));  // no fix
+    EXPECT(!encode({{named.kind, named.slot, 0}, Op::share_off}));  // an ID
+    // A phone position: an all-zero scope and a fresh fix, nothing else.
+    EXPECT(encode({{}, Op::phone_position, 0, 7, 1200, 515074, -1278}) && body[1] == 8 && body[2] == 0);
+    back = decode();
+    EXPECT(back.decoded() && back.value.sample == 7 && back.value.age_ms == 1200 &&
+           back.value.latitude_e4 == 515074 && back.value.longitude_e4 == -1278);
+    EXPECT(!encode({audience.scope, Op::phone_position, 0, 7, 1200, 515074, -1278}));
+    EXPECT(!encode({{}, Op::phone_position, 0, 7, 15000, 1, 1}));  // not fresh
+    EXPECT(!encode({{}, Op::phone_position, 0, 0, 0, 0, 0}));       // no fix
+    // Replies: version 2, flags in byte 3, no lease; ID 0 only for a phone position.
+    std::array<std::uint8_t, kConfigurationLocationResultBytes> reply{};
+    const auto result = [&](const ConfigurationLocationResult& r) {
+        return encode_configuration_location_result(r, reply.data(), reply.size()).encoded();
+    };
+    ConfigurationLocationResult state{Op::state, Status::ok, 9, 0, 0};
+    state.flags = kConfigurationLocationSharing | kConfigurationLocationBoardFix;
+    EXPECT(result(state) && reply[0] == 2 && reply[1] == 9 && reply[3] == 3);
+    const auto parsed = decode_configuration_location_result(reply.data(), reply.size());
+    EXPECT(parsed.decoded() && parsed.value.flags == 3 && parsed.value.id == 9);
+    auto bad = state;
+    bad.lease = 1;
+    EXPECT(!result(bad));
+    bad = state;
+    bad.flags = 0x08;
+    EXPECT(!result(bad));
+    bad = state;
+    bad.id = 0;
+    EXPECT(!result(bad));
+    ConfigurationLocationResult phone{Op::phone_position, Status::ok, 0, 0, 0};
+    phone.flags = kConfigurationLocationPhoneFix;
+    EXPECT(result(phone));
+    ConfigurationLocationResult consent{Op::consent, Status::ok, 9, 3, 0};
+    EXPECT(result(consent) && reply[0] == 1 && reply[3] == 0);
+    reply[3] = 1;  // version 1 replies carry no flags
+    EXPECT(!decode_configuration_location_result(reply.data(), reply.size()).decoded());
+    consent.flags = 1;
+    EXPECT(!result(consent));
+}
+
 void protected_location_frames_drive_the_actual_board_lease_owner() {
     using Op = ConfigurationLocationOperation;
     using Status = ConfigurationLocationStatus;
@@ -1486,6 +1552,7 @@ void protected_location_frames_drive_the_actual_board_lease_owner() {
 }
 
 int main(){location_configuration_codec_uses_profile_five_and_canonical_bytes();
+    location_stays_on_codec_uses_body_version_two();
     protected_location_frames_drive_the_actual_board_lease_owner();
     parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();group_backend_availability_is_protected();group_member_message_results_correlate();group_locations_codec_and_correlation();group_codec_requires_canonical_version_and_length();group_mutations_correlate_and_replay_once();group_execution_respects_expiry_and_disconnect();direct_backend_absence_is_reported_after_ready();direct_results_correlate_and_replay_once();direct_execution_respects_expiry_and_disconnect();selected_command_gate_admits_direct_chats();chat_and_location_requests_are_wiped();pairing_read_requires_selected_v0_ready_and_matching_response();public_profile_dispatch_composition();protected_snapshot_phone_ready();selected_enrollment_requires_exact_ready_lane();ready_capacity_and_exact_fence();shared_challenge_slot_and_replay();deadline_and_queue_consumption();ambiguity_reconciliation_and_authority_loss();lifecycle_and_malformed_snapshot();challenge_expiry_and_disconnect_clock();exhausted_exchange_and_postcommit_deadline();actual_target_lane_composes_with_dispatcher();region_versions_lane_and_catalog();region_uncertainty_lifecycle_and_queue();
     if(failures) return 1;

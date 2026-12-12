@@ -249,10 +249,11 @@ public:
         if (active_ && same_request(*active_, request)) active_.reset();
         if (pairing_) pairing_->cancel_direct(request);
     }
-    bool retire_scope(std::size_t slot, const DirectBinding&) override {
+    bool retire_scope(std::size_t slot, const DirectBinding& binding) override {
         if (pairing_ && pairing_->direct_slot() == std::optional<std::size_t>{slot}) return false;
-        // The live chat's rekey borrows the scope: it stops first.
-        if (radio_) radio_->release_slot(slot);
+        // The live chat's rekey borrows the scope: it stops first. Its
+        // sharing choice ends with it (D-286).
+        if (radio_) radio_->release_slot(slot, &binding);
         return storage_.ready() && storage_.clear_scope(slot);
     }
     std::uint64_t ready_session(const DirectBinding& binding) const override {
@@ -424,10 +425,13 @@ private:
 // conversation only while the phone's lease names exactly its scope and generation.
 class LocationSource final : public companion::DirectLocationSource {
 public:
-    std::optional<location::v1::Frame> direct_position(std::uint64_t scope_id, std::uint64_t generation,
-                                                       std::uint64_t now_ms) override {
+    location::v1::Share direct_share(std::uint64_t scope_id, std::uint64_t generation,
+                                     std::uint64_t now_ms) override {
         auto* owner = companion_location_owner_started();
-        return owner ? owner->direct_position(scope_id, generation, now_ms) : std::nullopt;
+        return owner ? owner->direct_share(scope_id, generation, now_ms) : location::v1::Share{};
+    }
+    void conversation_ended(std::uint64_t scope_id) override {
+        if (auto* owner = companion_location_owner_started()) owner->conversation_ended(scope_id);
     }
 };
 
@@ -483,10 +487,30 @@ bool direct_location_audience(std::uint64_t scope_id, std::uint64_t generation) 
     return g_owner != nullptr && companion::direct_location_audience(*g_owner, scope_id, generation);
 }
 
+companion::LocationAudienceState direct_location_scope_state(std::uint64_t scope_id) {
+    // Unknown until the chat catalog is read; then a choice whose chat is no
+    // longer accepted (End, Block, erased) is gone.
+    if (g_owner == nullptr || !g_owner->healthy() || scope_id == 0) return companion::LocationAudienceState::unknown;
+    for (std::size_t slot = 0; slot < companion::DirectConversationOwner::kConversations; ++slot) {
+        const auto entry = g_owner->entry(slot);
+        if (entry.state == companion::DirectEntryState::accepted &&
+            companion::direct_location_scope_id(entry.binding.scope) == scope_id)
+            return companion::LocationAudienceState::live;
+    }
+    return companion::LocationAudienceState::gone;
+}
+
 void log_direct_location() {
     static companion::DirectConversationRadio::LocationCounters last{};
     const auto now = direct_radio().location_counters();
-    if (now.sent != last.sent) ESP_LOGI(kTag, "location sent total=%u", static_cast<unsigned>(now.sent));
+    // Counts and the fix's source only, never coordinates (D-286).
+    if (now.sent != last.sent)
+        ESP_LOGI(kTag, "location sent total=%u source=%s", static_cast<unsigned>(now.sent),
+                 now.sent_board != last.sent_board ? "board" : now.sent_phone != last.sent_phone ? "phone" : "-");
+    if (now.stops != last.stops) ESP_LOGI(kTag, "location stop sent total=%u", static_cast<unsigned>(now.stops));
+    if (now.dropped_at_launch != last.dropped_at_launch)
+        ESP_LOGI(kTag, "location dropped at launch (sharing off) total=%u",
+                 static_cast<unsigned>(now.dropped_at_launch));
     if (now.received != last.received)
         ESP_LOGI(kTag, "location received total=%u", static_cast<unsigned>(now.received));
     last = now;
