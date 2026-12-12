@@ -226,6 +226,10 @@ A text or quick status tapped while the app reads the board's status now waits i
 dropped without a word, and any Send still turned away says why in its chat and is logged by check name
 (2026-12-11 PM bench, I-330; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0428-a-chat-message-is-never-turned-away-without-a-word-portfolio-i-330)).
+On the board, a text the other board leaves unanswered no longer ends the chat's keys: the chat stays
+Ready, so a second text (and with it the pause) and quick statuses can go, and the keys are renewed
+beside the live ones. Host-tested in a topic, bench pending
+([progress entry](PROGRESS_LOG.md#ot-0429-a-ready-chat-stays-ready-while-the-other-board-is-silent-portfolio-i-320-i-322)).
 
 ## Heltec V4 factory reset fixes
 

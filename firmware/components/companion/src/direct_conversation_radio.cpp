@@ -187,6 +187,7 @@ void DirectConversationRadio::close_live() {
     // through quiesce_and_retire when this conversation activates again or ends.
     claim_.reset();
     live_.reset();
+    renew_ = false;
 }
 
 void DirectConversationRadio::rest_live(std::uint64_t now) {
@@ -329,6 +330,11 @@ void DirectConversationRadio::ensure_text(std::uint64_t now) {
     if (!grant) {
         // A fresh session: retire the old generation and claim the next one.
         drop_text();
+        renew_ = false;
+        // The old text session (the only borrower of the lease bindings) is
+        // gone: free the retired lease slots, or the third renewal in this
+        // radio session finds none and rests the chat.
+        rekey_->release_retired_leases();
         // Each activation writes the catalog: a failure rests the conversation.
         // I-288: paced, it takes one durable step per pass and answers busy
         // until done; the conversation keeps the radio and no text starts.
@@ -429,7 +435,9 @@ void DirectConversationRadio::share_location(std::uint64_t now) {
 // I-213: the oldest waiting receipt of the live conversation goes out when no
 // DATA waits. Text goes first (a phone send waits for it), location after.
 void DirectConversationRadio::send_receipt(std::uint64_t now) {
-    if (!text_ || !live_ || text_generation_ == 0 || receipt_out_ != 0 || text_->data_waiting()) return;
+    // I-320: while the other board does not answer, receipts wait (their
+    // attempts are not used up) until it is heard again or new keys start.
+    if (!text_ || !live_ || text_generation_ == 0 || receipt_out_ != 0 || renew_ || text_->data_waiting()) return;
     Receipt* next = nullptr;
     for (auto& receipt : receipts_) {
         if (!receipt.used || receipt.slot != live_->slot) continue;
@@ -519,8 +527,9 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         accepted_offers_ = 0;
     }
 
-    if (rekey_->ready()) {
-        attempts_ = 0;
+    const bool ready = rekey_->ready();
+    if (ready) {
+        if (!renew_) attempts_ = 0;
         ensure_text(now);
         if (!live_) {
             may_send_ = false;
@@ -528,29 +537,34 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         }
     } else {
         if (text_) drop_text();
-        if (rekey_->can_start() && now >= next_start_ms_) {
-            // Rotate to another accepted conversation after unanswered attempts.
-            if (attempts_ >= kAttemptsBeforeRotate) {
-                bool other = false;
-                for (std::size_t slot = 0; slot < DirectConversationOwner::kConversations; ++slot)
-                    other = other || (slot != live_->slot &&
-                                      owner_->entry(slot).state == DirectEntryState::accepted);
-                if (other) {
-                    rest_live(now);
-                    may_send_ = false;
-                    return;
-                }
-            }
-            Rekey::Frame start{};
-            if (!rekey_->start(start)) {
+        renew_ = false;
+    }
+    // Renew the keys when there are none, or (I-320) beside the live ones
+    // while the other board does not answer on them. A renewal beside live
+    // keys keeps them until the new ones are confirmed.
+    const bool renew = ready ? renew_ && !rekey_->candidate_active() : rekey_->can_start();
+    if (renew && now >= next_start_ms_) {
+        // Rotate to another accepted conversation after unanswered attempts.
+        if (attempts_ >= kAttemptsBeforeRotate) {
+            bool other = false;
+            for (std::size_t slot = 0; slot < DirectConversationOwner::kConversations; ++slot)
+                other = other || (slot != live_->slot &&
+                                  owner_->entry(slot).state == DirectEntryState::accepted);
+            if (other) {
                 rest_live(now);
                 may_send_ = false;
                 return;
             }
-            ++attempts_;
-            next_start_ms_ = now + kStartRetryMs;
-            offer(start);
         }
+        Rekey::Frame start{};
+        if (!rekey_->start(start)) {
+            rest_live(now);
+            may_send_ = false;
+            return;
+        }
+        ++attempts_;
+        next_start_ms_ = now + kStartRetryMs;
+        offer(start);
     }
 
     // Rekey frames go first; text uses the same single queue slot.
@@ -561,9 +575,19 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         share_location(now);
         text_->service(now);
         if (text_->send_state() == DirectTextSession::SendState::closed) {
-            // A terminal delivery failure retired the lease: renew the keys soon.
+            // The lease ended (new keys took over, or a terminal failure): renew soon.
             drop_text();
             next_start_ms_ = std::min(next_start_ms_, now + 2 * kRetryMs);
+        } else if (text_->take_unanswered()) {
+            // I-320: the other board did not answer this text or receipt. Only
+            // that DATA ended; the chat stays Ready and renewal starts beside it.
+            ++unanswered_total_;
+            fail_queued_sends();
+            if (receipt_out_ != 0 && !text_->receipt_in_flight()) receipt_out_ = 0;  // it stays queued
+            if (!renew_) {
+                renew_ = true;
+                next_start_ms_ = std::min(next_start_ms_, now + 2 * kRetryMs);
+            }
         }
     }
     may_send_ = false;
@@ -590,6 +614,10 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
     }
     if (!packet_frame(frame, size) || !text_) return false;
     const auto ingress = text_->receive({frame, size}, now);
+    // I-320: the other board answers on these keys (a new authenticated DATA
+    // or ACK; a replayed duplicate does not count): no renewal is needed.
+    if (ingress != DirectTextSession::Ingress::refused && ingress != DirectTextSession::Ingress::duplicate)
+        renew_ = false;
     switch (ingress) {
     case DirectTextSession::Ingress::delivered:
         take_inbound(now);

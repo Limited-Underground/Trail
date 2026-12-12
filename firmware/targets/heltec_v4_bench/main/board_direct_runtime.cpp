@@ -500,6 +500,18 @@ void log_direct_location() {
     if (receipts.dropped != last_receipts.dropped)
         ESP_LOGI(kTag, "receipt dropped total=%u", static_cast<unsigned>(receipts.dropped));
     last_receipts = receipts;
+    // I-320: an unanswered text leaves the chat Ready; keys renew beside it.
+    static std::uint32_t last_unanswered = 0;
+    static bool last_renewing = false;
+    const auto unanswered = direct_radio().unanswered_total();
+    const auto renewing = direct_radio().renewing_beside_live_keys();
+    if (unanswered != last_unanswered)
+        ESP_LOGI(kTag, "chat: no answer from the other board total=%u; chat stays ready",
+                 static_cast<unsigned>(unanswered));
+    if (renewing && !last_renewing) ESP_LOGI(kTag, "chat: renewing keys beside the live ones");
+    if (!renewing && last_renewing) ESP_LOGI(kTag, "chat: renewal beside live keys over");
+    last_unanswered = unanswered;
+    last_renewing = renewing;
 }
 
 companion::ConfigurationDirectBackend& companion_direct_backend(
