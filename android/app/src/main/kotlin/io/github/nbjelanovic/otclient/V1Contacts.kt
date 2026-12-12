@@ -98,6 +98,19 @@ internal class V1ContactMemory(private val nowMillis: () -> Long = System::curre
         return true
     }
 
+    /**
+     * I-336 (D-285 item 8): Remove from contacts. The screens offer it only while this phone has no chat with that
+     * device ([V1ContactsRules.canRemove]); the device's blocked list is the device's own and is not changed here.
+     */
+    @Synchronized
+    fun remove(key: ByteArray): Boolean {
+        val index = contacts.indexOfFirst { it.sameKey(key) }
+        if (index < 0) return false
+        contacts.removeAt(index)
+        save()
+        return true
+    }
+
     /** The oldest contact that is not Verified; false when every contact is Verified. */
     private fun evictOne(): Boolean {
         val oldest = contacts.withIndex().filter { !it.value.verified }.minByOrNull { it.value.firstSeenMillis }

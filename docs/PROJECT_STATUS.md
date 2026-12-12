@@ -139,6 +139,17 @@ Starting the chat from an accepted request is the next slice. Host-tested, not y
 ([progress entry](PROGRESS_LOG.md#ot-0420-people-nearby-part-5-add-a-person-and-the-phones-contact-memory-d-271-checkpoint-2)).
 Part of #100 and #99.
 
+Each chat outside a group now has a Chat options page (D-285): the chat keeps its messages, quick
+messages and box, with the name, a line while anyone shares location and a Chat options button in its
+title bar. Chat options holds the device ID as the check, Known, the connection, Location (today's
+controls; sharing now stays on while the chat or its options page is open), a nickname kept on the
+phone (D-290), Mute notifications (Need assistance always comes through), Export (Later) and, set apart
+in the warning colour, End chat and Block. Contacts, from the Messages title bar, lists the phone's
+contact memory with blocked devices at the bottom; a contact with no chat can be removed. Names come
+from the contact memory when one is stored. Host-tested in a topic, not yet on a phone
+([progress entry](PROGRESS_LOG.md#ot-0431-chat-options-page-and-contacts-portfolio-i-337-i-336)).
+Part of #95.
+
 ## App languages
 
 The app has a language framework (D-192): ten languages, a Language choice

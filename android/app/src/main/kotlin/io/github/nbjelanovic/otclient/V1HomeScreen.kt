@@ -123,7 +123,8 @@ internal fun V1HomeScreen(
                 directChat = directChat, onDirectAction = onDirectAction, connected = connected,
                 directLocationAuthority = directLocationAuthority,
                 publicName = readySession?.configuration?.publicName,
-                discoverable = readySession?.configuration?.publiclyDiscoverable)
+                discoverable = readySession?.configuration?.publiclyDiscoverable,
+                onOpenGroupTab = { navigation = navigation.select(V1AppDestination.GROUP) })
         } },
         group = { retainedPages.SaveableStateProvider("group") {
             V1BoardGroupPanel(

@@ -14,6 +14,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
+import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import io.github.nbjelanovic.otprotocol.OtxtPayloadCodec
 import java.time.Instant
 import java.time.ZoneId
@@ -224,10 +225,22 @@ internal class AndroidV1MessageNotifications(
         post(content, key, GROUP_NOTIFICATION_TAG, message.id, message.atMillis)
     }
 
-    fun showDirect(chat: V1DirectChatEntry, message: V1DirectMessage) {
+    /**
+     * I-337: titled with the nickname or the device's own name when one is known (D-287, D-290). A muted chat posts
+     * nothing, except Need assistance, which always comes through (D-285 item 7).
+     */
+    fun showDirect(
+        chat: V1DirectChatEntry,
+        message: V1DirectMessage,
+        prefs: V1ContactPrefs = AndroidV1ContactPrefs(app),
+        contacts: List<MeshTrailContact> = V1DirectChatStore.process.contacts.all(),
+    ) {
         val key = chat.key
         if (V1ConversationOnScreen.openKey == key.key) return
-        post(V1MessageNotificationContent.of(message, chat.name), key, DIRECT_NOTIFICATION_TAG,
+        val content = V1MessageNotificationContent.of(message,
+            V1ContactNames.display(chat.binding.peer, contacts, prefs, chat.name))
+        if (!V1ChatMute.notifies(content.urgent, prefs.muted(chat.binding))) return
+        post(content, key, DIRECT_NOTIFICATION_TAG,
             (chat.conversation.slot.toLong() shl 24) or (message.messageId.toLong() and 0xff_ffffL), message.atMillis)
     }
 
