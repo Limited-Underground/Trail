@@ -229,15 +229,16 @@ void fields() {
     where.text.message_id = 1;
     check(!encode_direct_configuration_command(where, out.data(), out.size()).encoded(), "location poll id refused");
     DirectConfigurationResult pin{DirectConfigurationOperation::location, DirectConfigurationStatus::ok};
-    pin.location = {5, 0x0807060504030201ULL, false, 200, -337000, 1512000};
+    pin.location = {5, 0x0807060504030201ULL, false, 900, -337000, 1512000};
     const auto sent = encode_direct_configuration_result(pin, out.data(), out.size());
-    check(sent.encoded() && sent.encoded_bytes == 32 && out[9] == 2 && out[20] == 200, "location result layout");
+    check(sent.encoded() && sent.encoded_bytes == 32 && out[9] == 2 && out[20] == 0x84 && out[21] == 0x03,
+          "location result layout");
     const auto pin_back = decode_direct_configuration_result(out.data(), sent.encoded_bytes);
-    check(pin_back.decoded() && !pin_back.value.location.current && pin_back.value.location.age_seconds == 200 &&
+    check(pin_back.decoded() && !pin_back.value.location.current && pin_back.value.location.age_seconds == 900 &&
           pin_back.value.location.latitude_e4 == -337000 && pin_back.value.location.longitude_e4 == 1512000 &&
           pin_back.value.location.generation == 0x0807060504030201ULL && pin_back.value.location.slot == 5,
           "location result fields");
-    pin.location.current = true;  // a 200 s old position is never current
+    pin.location.current = true;  // a 900 s old position is never current (D-288: stale from 750 s)
     check(!encode_direct_configuration_result(pin, out.data(), out.size()).encoded(), "location state follows age");
     pin.location = {5, 1, true, 0, 900001, 0};
     check(!encode_direct_configuration_result(pin, out.data(), out.size()).encoded(), "location latitude range");
