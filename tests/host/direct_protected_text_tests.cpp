@@ -8,6 +8,7 @@
 #pragma GCC diagnostic pop
 
 #include "direct_nvs_storage.hpp"
+#include "opentrail/companion_direct_owner.hpp"
 #include "opentrail/direct_text_session.hpp"
 #include "opentrail/direct_conversation_radio.hpp"
 
@@ -748,6 +749,99 @@ void exercise() {
     CHECK(!text_b.receipt_in_flight() && !text_b.data_waiting() &&
           text_b.send_state() == Text::SendState::acknowledged && b.rekey->ready());
 
+    f5_test::active_case = "D-287: the name frame names exactly one scope; the public-name rules apply";
+    const std::uint8_t ana[] = {'A', 'n', 'a'};
+    std::array<std::uint8_t, direct_name::max_frame_bytes> name_frame{};
+    CHECK(direct_name::encode(scope_id, ana, sizeof ana, {name_frame.data(), name_frame.size()}) == 19);
+    CHECK(name_frame[0] == 'O' && name_frame[1] == 'T' && name_frame[2] == 'N' && name_frame[3] == 'M' &&
+          name_frame[4] == 1 && name_frame[5] == 1 && name_frame[6] == 3 && name_frame[7] == 0 &&
+          name_frame[15] == static_cast<std::uint8_t>(scope_id) && name_frame[16] == 'A' && name_frame[18] == 'a');
+    const protocol::v1::View name_view{name_frame.data(), 19};
+    const auto decoded_name = direct_name::decode(name_view, scope_id);
+    CHECK(decoded_name && decoded_name->size == 3 && std::equal(ana, ana + 3, decoded_name->bytes.begin()));
+    CHECK(!direct_name::decode(name_view, scope_id ^ 1) && !direct_name::decode(name_view, 0));
+    CHECK(!direct_name::decode({name_frame.data(), 18}, scope_id) && !direct_name::decode({name_frame.data(), 20}, scope_id));
+    for (std::size_t i = 0; i < 16; ++i) {
+        auto damaged = name_frame;
+        damaged[i] ^= 1;
+        CHECK(!direct_name::decode({damaged.data(), 19}, scope_id));
+    }
+    // Never a receipt, a text or a position.
+    CHECK(!direct_receipt::decode(name_view, scope_id) && !otxt::decode(name_view).data);
+    CHECK(!loc::decode_frame(name_frame.data(), 19, not_location));
+    const auto passes = [&](const std::vector<std::uint8_t>& name) {
+        std::array<std::uint8_t, direct_name::max_frame_bytes> frame{};
+        const auto size = direct_name::encode(scope_id, name.data(), name.size(), {frame.data(), frame.size()});
+        return size != 0 && direct_name::decode({frame.data(), size}, scope_id).has_value() &&
+               direct_name::valid(name.data(), name.size());
+    };
+    CHECK(passes({'A', 'n', 'a'}) && passes({'A', 'n', 'a', ' ', 'R', '.'}));
+    CHECK(passes({0xd0, 0x90, 'n', 'a'}));                    // a Cyrillic A is a letter (the app compares skeletons)
+    CHECK(!passes({'A', 0xe2, 0x80, 0x8b, 'n', 'a'}));        // a zero-width space
+    CHECK(!passes({'A', 0xe2, 0x80, 0xae, 'n', 'a'}));        // a direction override
+    CHECK(!passes({'A', 0x07}) && !passes({'A', 0x7f}));       // controls
+    CHECK(!passes({' ', 'A'}) && !passes({'A', ' '}));         // leading or trailing space
+    CHECK(!passes({'A', 0xc3}) && !passes({'A', 0xc0, 0x80})); // broken or overlong UTF-8
+    CHECK(passes(std::vector<std::uint8_t>(40, 'x')) && !passes(std::vector<std::uint8_t>(41, 'x')));  // 40 characters
+    std::vector<std::uint8_t> wide;
+    for (int i = 0; i < 14; ++i) wide.insert(wide.end(), {0xe6, 0x97, 0xa5});  // 14 three-byte characters
+    CHECK(passes(wide));
+    wide.insert(wide.end(), {0xe6, 0x97, 0xa5});  // 45 bytes: more than the frame and the read hold
+    std::array<std::uint8_t, direct_name::max_frame_bytes + 4> big{};
+    CHECK(direct_name::encode(scope_id, wide.data(), wide.size(), {big.data(), big.size()}) == 0);
+    // This board's own name: the whole stored name must pass, then it is fitted.
+    CHECK(direct_name::own(ana, sizeof ana).size == 3);
+    const std::uint8_t stored_hidden[] = {'A', 0xe2, 0x80, 0x8b, 'n', 'a'};
+    CHECK(direct_name::own(stored_hidden, sizeof stored_hidden).size == 0);
+    CHECK(direct_name::own(nullptr, 3).size == 0 && direct_name::own(ana, 0).size == 0);
+    const auto fitted = direct_name::own(wide.data(), wide.size());  // 15 characters, 45 bytes
+    CHECK(fitted.size == 42 && std::equal(wide.begin(), wide.begin() + 42, fitted.bytes.begin()));
+    const std::vector<std::uint8_t> forty(40, 'x');
+    CHECK(direct_name::own(forty.data(), forty.size()).size == 40);
+
+    f5_test::active_case = "D-287: a name on the same lease, ACKed, never a text";
+    const auto no_name = fake::changes();
+    CHECK(!text_b.send_name(3, ana, sizeof ana, b.now));                         // phone space
+    CHECK(!text_b.send_name(kDirectLocationIdBit | 3, ana, sizeof ana, b.now));  // location space
+    CHECK(!text_b.send_name(kDirectReceiptIdBase | 2, ana, 0, b.now));
+    CHECK(!text_b.send_name(kDirectReceiptIdBase | 2, wide.data(), wide.size(), b.now));
+    CHECK(fake::changes() == no_name && !radio_b.queued && !text_b.data_waiting());
+    CHECK(text_b.send_name(kDirectReceiptIdBase | 2, ana, sizeof ana, b.now) && text_b.name_in_flight() &&
+          text_b.data_waiting());
+    // One DATA at a time: text and a receipt wait.
+    CHECK(!text_b.send_text(9, view(peer_text), b.now) && !text_b.send_receipt(kDirectReceiptIdBase | 3, 4, b.now));
+    text_b.service(b.now);
+    const auto name_b = radio_b.launch(text_b, b.now);
+    CHECK(text_a.receive(view(name_b), a.now) == Text::Ingress::delivered);
+    const auto got_name = text_a.take_received(a.now, false);  // taken even when the inbox is full
+    CHECK(got_name && got_name->kind == Text::Payload::name && got_name->size == 3 &&
+          std::equal(ana, ana + 3, got_name->bytes.begin()) &&
+          got_name->identity.message_id == (kDirectReceiptIdBase | 2));
+    CHECK(!text_a.take_received(a.now));
+    text_a.service(a.now);
+    const auto ack_name = radio_a.launch(text_a, a.now);
+    CHECK(text_b.receive(view(ack_name), b.now) == Text::Ingress::name_acknowledged);
+    CHECK(!text_b.name_in_flight() && !text_b.data_waiting() &&
+          text_b.send_state() == Text::SendState::acknowledged && b.rekey->ready());
+
+    // As a board on older firmware refuses every name: no ACK, the lease goes
+    // on, and the sender is never told the other board stopped answering.
+    f5_test::active_case = "D-287: a name outside the rules is refused before any ACK; only it ends";
+    CHECK(text_b.send_name(kDirectReceiptIdBase | 4, stored_hidden, sizeof stored_hidden, b.now));
+    for (int copy = 0; copy < 2; ++copy) {
+        text_b.service(b.now);
+        const auto refused_name = radio_b.launch(text_b, b.now);
+        const auto unchanged = fake::changes();
+        CHECK(text_a.receive(view(refused_name), a.now) == Text::Ingress::refused);
+        CHECK(!text_a.take_received(a.now) && fake::changes() == unchanged);
+        text_a.service(a.now);
+        CHECK(!radio_a.queued);  // no ACK
+        b.now += 4000;
+    }
+    text_b.service(b.now);
+    CHECK(!text_b.name_in_flight() && !text_b.data_waiting() && !text_b.take_unanswered());
+    CHECK(text_b.send_state() == Text::SendState::acknowledged && b.rekey->ready() && !radio_b.queued);
+
     f5_test::active_case = "durable block cancels stale queued DATA and refuses authenticated ingress";
     const auto late_b = offer(text_b, radio_b, 4, peer_text, b.now);
     CHECK(text_a.send_text(5, view(long_text), a.now));
@@ -978,9 +1072,16 @@ struct Air {
     unsigned a_starts{0};
     // The last Packet-v1 DATA board B put on the air (for a replay).
     std::optional<Packet> b_last_data{};
+    // D-287: board A's Packet-v1 DATA never reaches B (as a board on older
+    // firmware refuses a name frame: no ACK). Other frames still go.
+    bool drop_a_data{false};
 
     static bool start_offer(const Packet& frame) {
         return frame.size() > 5 && std::memcmp(frame.data(), "OTF5", 4) == 0 && frame[5] == 1;
+    }
+    static bool packet_data(const Packet& frame) {
+        return frame.size() > 4 && frame[0] == 'O' && frame[1] == 'T' && frame[2] == 1 &&
+               frame[3] == static_cast<std::uint8_t>(protocol::v1::Type::data);
     }
     // True when a frame went on the air.
     static bool hop(DirectConversationRadio& from, QueuedRadio& queue, DirectConversationRadio* to, unsigned& frames) {
@@ -1019,7 +1120,8 @@ struct Air {
         }
         if (b_on) b.service(true, !qb.queued);
         const bool a_start = qa.queued && start_offer(*qa.queued);
-        if (hop(a, qa, b_on ? &b : nullptr, frames) && a_start) ++a_starts;
+        const bool a_dropped = drop_a_data && qa.queued && packet_data(*qa.queued);
+        if (hop(a, qa, b_on && !a_dropped ? &b : nullptr, frames) && a_start) ++a_starts;
         if (b_on && qb.queued && qb.queued->size() > 4 && (*qb.queued)[0] == 'O' && (*qb.queued)[1] == 'T' &&
             (*qb.queued)[2] == 1 && (*qb.queued)[3] == static_cast<std::uint8_t>(protocol::v1::Type::data))
             b_last_data = *qb.queued;
@@ -2186,12 +2288,237 @@ void radio_silent_peer() {
 
 }  // namespace direct_text_test
 
+namespace direct_text_test {
+
+// D-287: what each phone reads (OTDC 6), through the board's real OTDC backend
+// and the wire codec both ways, as the app receives it. Nullopt: no name.
+class PhoneLink final : public DirectLinkPort {
+public:
+    std::uint16_t connection_handle() noexcept override { return 8; }
+};
+
+std::optional<std::string> phone_read_name(ConfigurationDirectOwner& phone, Board& board, std::size_t slot,
+                                           DirectConfigurationState expected) {
+    DirectConfigurationCommand command{DirectConfigurationOperation::read};
+    command.slot = static_cast<std::uint8_t>(slot);
+    const auto result = phone.execute(board.authority.value.context, command, board.authority.value.now_ms);
+    CHECK(result.status == DirectConfigurationStatus::ok && result.slot == slot && result.state == expected);
+    std::array<std::uint8_t, kConfigurationPayloadBytes> bytes{};
+    const auto encoded = encode_direct_configuration_result(result, bytes.data(), bytes.size());
+    CHECK(encoded.encoded() && encoded.encoded_bytes == std::size_t{84} + result.peer_name.size);
+    const auto decoded = decode_direct_configuration_result(bytes.data(), encoded.encoded_bytes);
+    CHECK(decoded.decoded() && decoded.value.peer_name.size == result.peer_name.size &&
+          decoded.value.binding == result.binding);
+    if (decoded.value.peer_name.size == 0) return std::nullopt;
+    const auto& name = decoded.value.peer_name;
+    return std::string(name.bytes.begin(), name.bytes.begin() + name.size);
+}
+
+std::optional<std::string> held_name(const DirectConversationRadio& radio, std::size_t slot,
+                                     const DirectBinding& binding) {
+    DirectConfigurationPeerName name{};
+    if (!radio.peer_name(slot, binding, name)) return std::nullopt;
+    return std::string(name.bytes.begin(), name.bytes.begin() + name.size);
+}
+
+bool own(DirectConversationRadio& radio, const char* name) {
+    return radio.set_own_name(reinterpret_cast<const std::uint8_t*>(name), std::strlen(name));
+}
+
+// D-287 (DESIGN.md 3.4): two boards pair by code and each sends its own public
+// name inside the chat's authenticated session; each board keeps the other's
+// and each phone reads it. A board on older firmware sends none and never ACKs
+// ours: nothing else changes. A name outside the rules is never sent.
+void radio_peer_name() {
+    f5_test::active_case = "D-287: pairing over a native scope";
+    fake::reset();
+    Native native_packets;
+    target::DirectNvsStorage native;
+    CHECK(native_packets.ready() && native.ready());
+    auto& scope = *native.scope(0);
+    const pairing_adapter_test::SessionStores stores{&scope.external(Store::journal),
+        &scope.external(Store::binding), &scope.external(Store::boot), &scope.external(Store::completion),
+        &scope, &scope, scope.archive_capacity()};
+    MemoryCatalog catalog_b;
+    Board board_a(InvitationRole::initiator, 1, 100, true, &stores);
+    Board board_b(InvitationRole::responder, 81, 50100, true);
+    Side a(board_a, 31), b(board_b, 131);
+    QueuedRadio queue_a, queue_b;
+    EndlessRandom random_a(1), random_b(2);
+    BoardRadioPort port_a(a, queue_a, &native, &native_packets), port_b(b, queue_b, nullptr, nullptr);
+    DirectConversationRadio radio_a(port_a, queue_a, random_a);
+    auto radio_b = std::make_unique<DirectConversationRadio>(port_b, queue_b, random_b);
+    AuthenticatedPairing fixture_a(a, &native), fixture_b(b, nullptr);
+    RadioPairing pairing_a(fixture_a, &native), pairing_b(fixture_b, nullptr);
+    Owner owner_a(native, pairing_a, radio_a);
+    auto owner_b = std::make_unique<Owner>(catalog_b, pairing_b, *radio_b);
+    radio_a.bind(owner_a);
+    owner_a.set_paced(true);
+    radio_b->bind(*owner_b);
+    pairing_a.bind(radio_a);
+    pairing_b.bind(*radio_b);
+    PhoneLink link;
+    ConfigurationDirectOwner phone_a(board_a.authority, owner_a, link, &radio_a);
+    auto phone_b = std::make_unique<ConfigurationDirectOwner>(board_b.authority, *owner_b, link, radio_b.get());
+    begin(owner_a, board_a);
+    begin(*owner_b, board_b);
+    const auto ticket_a = owner_a.request(), ticket_b = owner_b->request();
+    std::optional<DirectBinding> binding_a, binding_b;
+    Limits limits{};
+    limits.direct_completion = true;
+    const auto result = pairing_adapter_test::drive(board_a, board_b, -1, -1, f5_test::pairing_code,
+        pairing_adapter_test::TailFault::none, limits, false, [&](std::uint64_t) {
+            if (binding_a) return;
+            const auto review_a = pairing_a.reviewed(ticket_a), review_b = pairing_b.reviewed(ticket_b);
+            if (!review_a || !review_b) return;
+            CHECK(owner_a.accept(board_a.authority.value, ticket_a) == DirectResult::ok);
+            CHECK(owner_b->accept(board_b.authority.value, ticket_b) == DirectResult::ok);
+            binding_a = review_a;
+            binding_b = review_b;
+        });
+    CHECK(result.a == Outcome::paired && result.b == Outcome::paired && binding_a && binding_b);
+    CHECK(owner_a.finish(board_a.authority.value, ticket_a) == DirectResult::ok);
+    CHECK(owner_b->finish(board_b.authority.value, ticket_b) == DirectResult::ok);
+    board_a.adapter.reset();
+    (void)board_a.session->close();
+    board_a.session.reset();
+    board_b.adapter.reset();
+    (void)board_b.session->close();
+    board_b.session.reset();
+    const auto slot_a = *owner_a.scope_slot(*binding_a), slot_b = *owner_b->scope_slot(*binding_b);
+    // Before any session: the phone reads the chat without a name.
+    CHECK(!phone_read_name(phone_a, board_a, slot_a, DirectConfigurationState::accepted));
+
+    f5_test::active_case = "D-287: a name outside the rules is never this board's chat name";
+    CHECK(!own(radio_a, "A\xe2\x80\x8bna") && !radio_a.has_own_name());  // a zero-width space
+    CHECK(!own(radio_a, " Ana") && !own(radio_a, "") && !radio_a.has_own_name());
+    CHECK(own(radio_a, "Ana") && radio_a.has_own_name());
+
+    // Board B is on older firmware: it has no name to send and refuses A's
+    // (here: A's DATA never reaches it, so A never gets an ACK).
+    f5_test::active_case = "D-287: an older peer sends no name and never ACKs ours; nothing else changes";
+    a.now = 200000;
+    b.now = 200000;
+    Air air{radio_a, *radio_b, queue_a, queue_b, a, b};
+    air.drop_a_data = true;
+    CHECK(air.until_ready(owner_a, *binding_a, *owner_b, *binding_b, 30000));
+    const auto gen_a = generation(owner_a, *binding_a), gen_b = generation(*owner_b, *binding_b);
+    CHECK(gen_a && gen_b);
+    air.run(3 * (8000 + DirectConversationRadio::kNameRetryMs) + 10000);
+    CHECK(radio_a.name_counters().unanswered == DirectConversationRadio::kNameAttempts &&
+          radio_a.name_counters().sent == 0 && radio_b->name_counters().received == 0);
+    // The chat stays Ready on the same keys; an unanswered name is no sign the
+    // other board stopped answering, so no renewal starts beside the live keys.
+    CHECK(generation(owner_a, *binding_a) == gen_a && generation(*owner_b, *binding_b) == gen_b);
+    CHECK(!radio_a.renewing_beside_live_keys() && radio_a.unanswered_total() == 0);
+    CHECK(!held_name(radio_a, slot_a, *binding_a) && !held_name(*radio_b, slot_b, *binding_b));
+    CHECK(!phone_read_name(phone_a, board_a, slot_a, DirectConfigurationState::ready));
+    CHECK(!phone_read_name(*phone_b, board_b, slot_b, DirectConfigurationState::ready));
+    // A gave up for this lease: nothing more goes on the air.
+    air.drop_a_data = false;
+    const auto quiet = air.frames;
+    air.run(60000);
+    CHECK(air.frames == quiet && radio_a.name_counters().unanswered == DirectConversationRadio::kNameAttempts);
+    // Texts are untouched.
+    const Packet hello{'h', 'e', 'l', 'l', 'o'};
+    DirectReceivedText in{};
+    DirectConfigurationDelivery phase{};
+    CHECK(radio_a.send(slot_a, gen_a, 7, hello.data(), hello.size()) == DirectResult::ok);
+    air.run(3000);
+    CHECK(radio_a.delivery(slot_a, gen_a, 7, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::delivered);
+    CHECK(radio_b->received(slot_b, gen_b, 0, in) == DirectResult::ok && in.size == hello.size());
+    CHECK(!held_name(*radio_b, slot_b, *binding_b));
+
+    f5_test::active_case = "D-287: a name set later goes on the live session; A keeps it, A's phone reads it";
+    CHECK(own(*radio_b, "Bob"));
+    air.run(3000);
+    CHECK(radio_b->name_counters().sent == 1 && radio_a.name_counters().received == 1);
+    CHECK(held_name(radio_a, slot_a, *binding_a) == std::optional<std::string>{"Bob"});
+    CHECK(phone_read_name(phone_a, board_a, slot_a, DirectConfigurationState::ready) ==
+          std::optional<std::string>{"Bob"});
+    // Only for exactly this chat: another slot or binding has none.
+    auto other = *binding_a;
+    other.peer[0] ^= 1;
+    CHECK(!held_name(radio_a, slot_a, other) && !held_name(radio_a, (slot_a + 1) % Owner::kConversations, *binding_a));
+    CHECK(generation(owner_a, *binding_a) == gen_a);
+
+    f5_test::active_case = "D-287: B restarts; on the new keys each board sends its name; both phones read them";
+    radio_b->close();
+    phone_b.reset();
+    owner_b.reset();
+    radio_b = std::make_unique<DirectConversationRadio>(port_b, queue_b, random_b);
+    owner_b = std::make_unique<Owner>(catalog_b, pairing_b, *radio_b);
+    radio_b->bind(*owner_b);
+    pairing_b.bind(*radio_b);
+    phone_b = std::make_unique<ConfigurationDirectOwner>(board_b.authority, *owner_b, link, radio_b.get());
+    CHECK(own(*radio_b, "Bob"));  // the board sets it again at start
+    Air air2{radio_a, *radio_b, queue_a, queue_b, a, b};
+    CHECK(owner_b->load() && !owner_b->traffic_grant(*binding_b));
+    for (std::uint64_t spent = 0; spent < 150000 && !(generation(owner_a, *binding_a) > gen_a &&
+                                                      generation(*owner_b, *binding_b)); spent += 100)
+        air2.tick(100);
+    CHECK(air2.until_ready(owner_a, *binding_a, *owner_b, *binding_b, 1000));
+    air2.run(5000);
+    const auto gen_a2 = generation(owner_a, *binding_a), gen_b2 = generation(*owner_b, *binding_b);
+    CHECK(gen_a2 > gen_a && gen_b2 > gen_b);
+    CHECK(held_name(*radio_b, slot_b, *binding_b) == std::optional<std::string>{"Ana"});
+    CHECK(held_name(radio_a, slot_a, *binding_a) == std::optional<std::string>{"Bob"});
+    CHECK(phone_read_name(*phone_b, board_b, slot_b, DirectConfigurationState::ready) ==
+          std::optional<std::string>{"Ana"});
+    CHECK(phone_read_name(phone_a, board_a, slot_a, DirectConfigurationState::ready) ==
+          std::optional<std::string>{"Bob"});
+    CHECK(radio_a.name_counters().sent == 1 && radio_b->name_counters().sent == 1);
+    // Once each per lease: nothing more goes.
+    const auto settled = air2.frames;
+    air2.run(60000);
+    CHECK(air2.frames == settled);
+
+    f5_test::active_case = "D-287: a later name replaces the held one; the phone decides what it shows";
+    CHECK(own(*radio_b, "Bobby"));
+    air2.run(3000);
+    CHECK(phone_read_name(phone_a, board_a, slot_a, DirectConfigurationState::ready) ==
+          std::optional<std::string>{"Bobby"});
+
+    // Review of the D-287 change: the ACK for the old name must not count for the new one.
+    f5_test::active_case = "D-287: a name changed while the old one waits for its ACK still goes on this lease";
+    CHECK(own(*radio_b, "Rob"));
+    air2.tick(100);  // "Rob" reaches A; A's ACK goes on the next pass
+    CHECK(held_name(radio_a, slot_a, *binding_a) == std::optional<std::string>{"Rob"});
+    CHECK(own(*radio_b, "Robin"));
+    air2.run(3000);
+    CHECK(held_name(radio_a, slot_a, *binding_a) == std::optional<std::string>{"Robin"});
+    CHECK(phone_read_name(phone_a, board_a, slot_a, DirectConfigurationState::ready) ==
+          std::optional<std::string>{"Robin"});
+    CHECK(own(*radio_b, "Robin"));  // the same name again: nothing goes
+    const auto same = air2.frames;
+    air2.run(10000);
+    CHECK(air2.frames == same);
+    // A name B can no longer use: B sends nothing; A keeps the last one.
+    CHECK(!own(*radio_b, "Bo\xe2\x80\x8e""b") && !radio_b->has_own_name());  // a direction mark
+    air2.run(10000);
+    CHECK(air2.frames == same && held_name(radio_a, slot_a, *binding_a) == std::optional<std::string>{"Robin"});
+
+    f5_test::active_case = "D-287: End forgets the held name";
+    CHECK(owner_a.end(*binding_a) == DirectResult::ok);
+    CHECK(!held_name(radio_a, slot_a, *binding_a));
+    CHECK(phone_read_name(phone_a, board_a, slot_a, DirectConfigurationState::empty) == std::nullopt);
+}
+
+}  // namespace direct_text_test
+
 int main(int argc, char** argv) {
     // I-288: the stop-after-each-pass runs are separate cases (each takes
     // about 40 s on the host): `cut-restart` and `cut-leave`.
     // I-321, I-322, I-323 (bench 2026-12-11): restart with a chat open, the
     // peer away, End. A case of its own (about 20 s on the host).
     // I-320, I-322 (bench 2026-12-11 PM): the peer silent, then restarted.
+    // D-287: the chat name exchange inside the session, with an older peer.
+    if (argc == 2 && std::strcmp(argv[1], "peer-name") == 0) {
+        direct_text_test::radio_peer_name();
+        std::cout << "PASS 1 direct protected text groups (peer-name)\n";
+        return 0;
+    }
     if (argc == 2 && std::strcmp(argv[1], "silent-peer") == 0) {
         direct_text_test::radio_silent_peer();
         std::cout << "PASS 1 direct protected text groups (silent-peer)\n";

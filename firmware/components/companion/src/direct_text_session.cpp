@@ -133,6 +133,21 @@ bool DirectTextSession::send_receipt(std::uint32_t id, std::uint32_t collected_i
     return true;
 }
 
+bool DirectTextSession::send_name(std::uint32_t id, const std::uint8_t* name, std::size_t size, std::uint64_t now) {
+    if (!packet_ || closed_ || data_waiting() || !direct_receipt_id(id) || location_scope_ == 0 || !permitted(now))
+        return false;
+    std::array<std::uint8_t, direct_name::max_frame_bytes> payload{};
+    const auto encoded = direct_name::encode(location_scope_, name, size, {payload.data(), payload.size()});
+    if (encoded == 0 || packet::header_bytes + packet::tag_bytes + encoded > transport_.mtu()) return false;
+    // ACKed, so the sender knows to stop; an unanswered one ends only itself.
+    const auto accepted = packet_->node->send(id, {payload.data(), encoded}, now);
+    sodium_memzero(payload.data(), payload.size());
+    if (!accepted) return fail();
+    name_deadline_ = now + std::min<std::uint64_t>(kDeliveryMs, deadline_ - now);
+    name_queued_ = true;
+    return true;
+}
+
 DirectTextSession::Ingress DirectTextSession::receive(radio::ByteView frame, std::uint64_t now) {
     if (!packet_ || !permitted(now) || !frame.data || frame.size < 4 || frame.size > transport_.mtu())
         return Ingress::refused;
@@ -154,6 +169,10 @@ DirectTextSession::Ingress DirectTextSession::receive(radio::ByteView frame, std
         if (receipt_queued_) {
             receipt_queued_ = false;
             return Ingress::receipt_acknowledged;
+        }
+        if (name_queued_) {
+            name_queued_ = false;
+            return Ingress::name_acknowledged;
         }
         send_state_ = SendState::acknowledged;
         return Ingress::acknowledged;
@@ -193,6 +212,16 @@ std::optional<DirectTextSession::Received> DirectTextSession::take_received(std:
         result.collected_id = *collected;
         return result;
     }
+    // D-287: the other board's public name, never a text. Admission checked
+    // the scope and the name rules; decode checks them again.
+    if (const auto name = direct_name::decode(plain, location_scope_)) {
+        unread_ = false;
+        if (!direct_receipt_id(identity->message_id)) return std::nullopt;
+        result.kind = Payload::name;
+        std::copy_n(name->bytes.begin(), name->size, result.bytes.begin());
+        result.size = name->size;
+        return result;
+    }
     const auto text = otxt::decode(plain, transport_.mtu());
     if (!text.data || !text_room) return std::nullopt;
     // The sender's id goes to the phone: only the phone text space.
@@ -220,6 +249,9 @@ void DirectTextSession::service(std::uint64_t now) {
     if (packet_->node->pending()) return;
     // A location frame's single attempt ended without an ACK.
     location_queued_ = false;
+    // D-287: a name without an ACK ends only itself. A board on older firmware
+    // refuses it, so this never says the other board stopped answering.
+    name_queued_ = false;
     // I-320: a text or receipt ended without an ACK; the lease goes on.
     if (receipt_queued_) {
         receipt_queued_ = false;
@@ -238,7 +270,8 @@ bool DirectTextSession::frame_eligible(radio::ByteView frame, std::uint64_t now)
     return type == packet::Type::ack || (type == packet::Type::data &&
            ((send_state_ == SendState::queued && now < data_deadline_) ||
             (location_queued_ && now < location_deadline_) ||
-            (receipt_queued_ && now < receipt_deadline_)));
+            (receipt_queued_ && now < receipt_deadline_) ||
+            (name_queued_ && now < name_deadline_)));
 }
 
 bool DirectTextSession::permitted(std::uint64_t now) {
@@ -266,6 +299,9 @@ bool DirectTextSession::admit_data(void* context, packet::View plaintext) {
     if (otxt::decode(plaintext, self.transport_.mtu()).data) return true;
     // I-213: a collected receipt naming exactly this conversation.
     if (direct_receipt::decode(plaintext, self.location_scope_)) return true;
+    // D-287: the other board's name for exactly this conversation, within the
+    // public-name rules. Anything else is refused here, before any ACK.
+    if (direct_name::decode(plaintext, self.location_scope_)) return true;
     // Requirement 7: a direct location frame naming exactly this conversation.
     location::v1::Frame frame{};
     return self.location_scope_ != 0 && location::v1::decode_frame(plaintext.data, plaintext.size, frame) &&
@@ -279,6 +315,7 @@ void DirectTextSession::close() {
     unread_ = false;
     location_queued_ = false;
     receipt_queued_ = false;
+    name_queued_ = false;
     if (packet_) {
         if (packet_->node) packet_->node->shutdown();
         if (packet_->data_replay.ready()) (void)packet_->data_replay.retire();

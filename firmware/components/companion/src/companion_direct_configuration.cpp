@@ -45,6 +45,9 @@ constexpr std::uint32_t kLocationRemoveSeconds = 1200;
 static_assert(kLocationResultBytes == 32);
 static_assert(kReceivedHeaderBytes + kDirectConfigurationMaxTextBytes <= kConfigurationPayloadBytes);
 static_assert(kReadResultBytes <= kConfigurationPayloadBytes);
+// D-287: the read's name fills the rest of the payload exactly.
+static_assert(kReadResultBytes + kDirectConfigurationPeerNameBytes == kConfigurationPayloadBytes);
+constexpr std::size_t kReadNameOffset = 12 + 2 * kId;
 
 template<class T> void put(std::uint8_t* out, T value) {
     for (std::size_t i = 0; i < sizeof(T); ++i) out[i] = static_cast<std::uint8_t>(value >> (8 * i));
@@ -242,8 +245,17 @@ std::size_t command_size(const DirectConfigurationCommand& c) {
     return 0;
 }
 
+// D-287: no name, or a name (UTF-8 without controls, zero padded; the board
+// applied the public-name rules when it took it) on an accepted or ready chat.
+bool read_name_valid(const DirectConfigurationResult& r) {
+    const auto& n = r.peer_name;
+    if (n.size == 0) return zero(n.bytes.data(), n.bytes.size());
+    return (r.state == State::accepted || r.state == State::ready) &&
+           name_valid(n.bytes.data(), n.size, kDirectConfigurationPeerNameBytes, n.bytes.size());
+}
+
 bool read_result_valid(const DirectConfigurationResult& r) {
-    if (r.slot >= kDirectConfigurationConversations) return false;
+    if (r.slot >= kDirectConfigurationConversations || !read_name_valid(r)) return false;
     switch (r.state) {
     case State::empty: return r.generation == 0 && r.binding == DirectConfigurationBinding{};
     case State::waiting_for_peer: case State::accepted: case State::ending:
@@ -266,7 +278,7 @@ std::size_t result_size(const DirectConfigurationResult& r) {
     if (r.status != Status::ok) return kHeader;
     switch (r.operation) {
     case Op::review: return binding_valid(r.binding) ? kBindingBytes : 0;
-    case Op::read: return read_result_valid(r) ? kReadResultBytes : 0;
+    case Op::read: return read_result_valid(r) ? kReadResultBytes + r.peer_name.size : 0;
     case Op::read_blocked:
         return r.slot < kDirectConfigurationBlocked && !nonzero(r.binding.scope) ? kBlockedResultBytes : 0;
     case Op::approval: return view_valid(r.approval) ? kApprovalResultBytes : 0;
@@ -406,8 +418,10 @@ ConfigurationEncodeResult encode_direct_configuration_result(const DirectConfigu
         case Op::read:
             body[0] = r.slot;
             body[1] = static_cast<std::uint8_t>(r.state);
+            body[2] = r.peer_name.size;
             put(body + 4, r.generation);
             write_binding(body + 12, r.binding);
+            std::copy_n(r.peer_name.bytes.begin(), r.peer_name.size, body + kReadNameOffset);
             break;
         case Op::read_blocked:
             body[0] = r.slot;
@@ -471,12 +485,16 @@ ConfigurationDecodeResult<DirectConfigurationResult> decode_direct_configuration
             r.binding = read_binding(body);
             break;
         case Op::read:
-            if (size != kReadResultBytes || !zero(body + 2, 2) ||
+            // D-287: a name of body[2] bytes may follow the binding.
+            if (size < kReadResultBytes || body[2] > kDirectConfigurationPeerNameBytes ||
+                size != kReadResultBytes + body[2] || body[3] != 0 ||
                 body[1] > static_cast<std::uint8_t>(State::ending)) return {ConfigurationCodecError::malformed, {}};
             r.slot = body[0];
             r.state = static_cast<State>(body[1]);
             r.generation = get<std::uint64_t>(body + 4);
             r.binding = read_binding(body + 12);
+            r.peer_name.size = body[2];
+            std::copy_n(body + kReadNameOffset, r.peer_name.size, r.peer_name.bytes.begin());
             break;
         case Op::read_blocked:
             if (size != kBlockedResultBytes || !zero(body + 1, 3)) return {ConfigurationCodecError::malformed, {}};

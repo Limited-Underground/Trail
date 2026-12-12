@@ -10,6 +10,7 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectRole
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
 import io.github.nbjelanovic.otprotocol.CompanionDirectText
+import io.github.nbjelanovic.otprotocol.MeshTrailPublicName
 
 /** Where an invitation to talk outside a group stands (A6). The board owns consent; this only mirrors it. */
 sealed interface V1DirectInvite {
@@ -91,6 +92,12 @@ data class V1DirectConversation(
     val state: CompanionDirectState,
     val generation: ULong,
     val binding: CompanionDirectBinding,
+    /**
+     * D-287: the other device's own public name, as its board last reported it in this chat's authenticated
+     * session (null: none yet, or a device on older firmware). Kept while the board has none to report again (after
+     * a restart). What the chat is called comes from [V1DirectChatRules.peerName].
+     */
+    val deviceName: String? = null,
 ) {
     /** Text may be sent only on a Ready conversation with a live traffic generation from the board. */
     val composerEnabled: Boolean get() = state == CompanionDirectState.READY && generation != 0uL
@@ -536,7 +543,13 @@ class V1DirectConversations(
             return
         }
         if (previous != null && previous.binding != binding) forget(previous.binding)
-        slots[result.slot] = V1DirectConversation(result.slot, result.state, result.generation, binding)
+        // D-287: a name outside the public-name rules is not taken; one the board no longer reports (it restarted
+        // and the devices have not sent their names again yet) stays.
+        val reported = result.peerName?.takeIf {
+            MeshTrailPublicName.valid(it, CompanionDirectConfigurationCodec.PEER_NAME_BYTES)
+        }
+        val deviceName = reported ?: previous?.takeIf { it.binding == binding }?.deviceName
+        slots[result.slot] = V1DirectConversation(result.slot, result.state, result.generation, binding, deviceName)
         // New keys (a restart or rekey): the board no longer answers for texts sent under the old ones.
         messages[binding]?.let { list ->
             for (i in list.indices) {

@@ -19,8 +19,16 @@
 //
 // I-213 (D-264): when the receiving phone has stored a text it says collected
 // (OTDC 15); the board keeps a receipt in RAM and sends it to the other board
-// as an ACKed DATA (text first, then receipts, then location). The sending
-// board marks that send collected for its phone. Nothing here is in flash.
+// as an ACKed DATA (text first, then the name, then receipts, then location).
+// The sending board marks that send collected for its phone. Nothing here is
+// in flash.
+//
+// D-287 (DESIGN.md 3.4): on every fresh lease (after the pairing, each key
+// renewal and each restart) the board sends its own public name once as an
+// ACKed DATA, at most kNameAttempts times. The other board keeps the name it
+// received with the conversation (RAM, per slot and binding) and reports it in
+// the phone's read (OTDC 6). A board on older firmware sends none and refuses
+// ours; neither ends anything.
 //
 // Trust is never decided here: the rekey verifies the scope's D-112 record and
 // every frame; the consent owner alone grants traffic; DirectTextSession checks
@@ -127,12 +135,21 @@ public:
     // Sends of one receipt (each a full ACKed delivery) before it is dropped;
     // the other phone resends the text and this phone says collected again.
     static constexpr std::uint8_t kReceiptAttempts = 4;
+    // D-287: deliveries of this board's name per lease (each two radio
+    // attempts), this far apart, before it waits for the next lease.
+    static constexpr std::uint8_t kNameAttempts = 3;
+    static constexpr std::uint64_t kNameRetryMs = 30000;
     struct LocationCounters {
         // sent_board and sent_phone split sent by the fix's source.
         std::uint32_t sent{0}, received{0}, sent_board{0}, sent_phone{0}, stops{0}, dropped_at_launch{0};
     };
     struct ReceiptCounters {
         std::uint32_t sent{0}, received{0}, dropped{0};
+    };
+    // D-287: names the other board ACKed, names received, and deliveries
+    // that ended without an ACK (an older peer refuses every one).
+    struct NameCounters {
+        std::uint32_t sent{0}, received{0}, unanswered{0};
     };
 
     DirectConversationRadio(DirectRadioPort& port, radio::RadioTransport& radio,
@@ -147,6 +164,13 @@ public:
     void bind_location(DirectLocationSource* source) { location_ = source; }
     [[nodiscard]] const LocationCounters& location_counters() const { return location_counters_; }
     [[nodiscard]] const ReceiptCounters& receipt_counters() const { return receipt_counters_; }
+    [[nodiscard]] const NameCounters& name_counters() const { return name_counters_; }
+    // D-287: this board's stored public name (the whole name must pass the
+    // public-name rules; it is fitted to 44 bytes). Call at start and after
+    // each profile change. False, and no name is sent, when it does not pass.
+    // A different name goes out again on the live lease.
+    bool set_own_name(const std::uint8_t* bytes, std::size_t size);
+    [[nodiscard]] bool has_own_name() const { return own_name_.size != 0; }
     // I-320: texts and receipts the other board left unanswered (the chat
     // stayed Ready), and whether keys are being renewed beside the live ones.
     [[nodiscard]] std::uint32_t unanswered_total() const { return unanswered_total_; }
@@ -208,6 +232,8 @@ public:
     // without going on air again; its delivery stays collected. A resend of an
     // id that is not collected goes on air again and reuses its record.
     DirectResult collected(std::size_t slot, std::uint64_t generation, std::uint32_t sender_id) override;
+    // D-287: the name the other board sent for exactly this slot and binding.
+    bool peer_name(std::size_t slot, const DirectBinding& binding, DirectConfigurationPeerName& out) const override;
 
 private:
     enum class Queued : std::uint8_t { none, rekey, text };
@@ -276,6 +302,12 @@ private:
         std::uint8_t attempts{};
         std::uint64_t order{};
     };
+    // D-287: the other board's name for one slot (RAM only).
+    struct PeerName {
+        bool held{};
+        DirectBinding binding{};
+        direct_name::Name name{};
+    };
 
     static std::uint64_t clock(void*);
     static bool read_trust(void*, security_evaluation::InvitationKey&);
@@ -297,6 +329,7 @@ private:
     void fail_queued_sends();
     void share_location(std::uint64_t now);
     void send_receipt(std::uint64_t now);
+    void send_name(std::uint64_t now);
     void mark_collected(std::uint32_t id);
     Outbound* find_sent(std::size_t slot, const DirectBinding& binding, std::uint32_t id);
     Outbound& outbox_place();
@@ -339,6 +372,14 @@ private:
     std::uint32_t receipt_sequence_{0};
     // The sender id of the receipt the text session carries now, 0 for none.
     std::uint32_t receipt_out_{0};
+    // D-287: this board's name, and its sending on the current lease.
+    direct_name::Name own_name_{};
+    std::array<PeerName, DirectConversationOwner::kConversations> peer_names_{};
+    NameCounters name_counters_{};
+    std::uint64_t next_name_ms_{0};
+    std::uint8_t name_tries_{0};
+    // name_stale_: the name in flight is no longer this board's name.
+    bool name_out_{false}, name_done_{false}, name_stale_{false};
     bool identity_held_{false}, allowed_{false}, may_send_{false};
     // I-320: the other board left a DATA unanswered on the live keys; renew
     // them beside the live lease until it is heard again or new keys start.

@@ -279,6 +279,84 @@ void read_reports_ready_only_with_a_live_traffic_grant() {
     CHECK(f.read(8).status == Status::refused);
 }
 
+// D-287: the read carries the name the radio route holds for exactly that
+// slot and binding, on an accepted or ready chat only. Without a route, or with
+// nothing held (an older peer sends none), the read has no name.
+void read_carries_the_other_devices_own_name() {
+    scenario = "read carries the other device's own name";
+    struct Names final : DirectTrafficPort {
+        std::size_t slot{99};
+        DirectBinding binding{};
+        std::uint8_t size{0};
+        mutable unsigned asked{0};
+        DirectResult send(std::size_t, std::uint64_t, std::uint32_t, const std::uint8_t*, std::size_t) override {
+            return DirectResult::unavailable;
+        }
+        DirectResult received(std::size_t, std::uint64_t, std::uint32_t, DirectReceivedText&) override {
+            return DirectResult::busy;
+        }
+        DirectResult delivery(std::size_t, std::uint64_t, std::uint32_t, DirectConfigurationDelivery&) override {
+            return DirectResult::refused;
+        }
+        DirectResult location(std::size_t, std::uint64_t, DirectLocationPin&) override { return DirectResult::busy; }
+        DirectResult collected(std::size_t, std::uint64_t, std::uint32_t) override { return DirectResult::busy; }
+        bool peer_name(std::size_t s, const DirectBinding& b, DirectConfigurationPeerName& out) const override {
+            ++asked;
+            if (s != slot || !(b == binding) || size == 0) return false;
+            out = {};
+            out.size = size;
+            for (std::uint8_t i = 0; i < size; ++i) out.bytes[i] = static_cast<std::uint8_t>("Ana R."[i]);
+            return true;
+        }
+    } names;
+    Fixture f;
+    ConfigurationDirectOwner routed{f.authority, f.owner, f.link, &names};
+    const auto read = [&](std::uint8_t slot) {
+        ++f.authority.value.now_ms;
+        DirectConfigurationCommand c{Op::read};
+        c.slot = slot;
+        const auto result = routed.execute(f.authority.value.context, c, f.authority.value.now_ms);
+        std::array<std::uint8_t, kConfigurationPayloadBytes> bytes{};
+        const auto encoded = encode_direct_configuration_result(result, bytes.data(), bytes.size());
+        CHECK(encoded.encoded() && encoded.encoded_bytes == std::size_t{84} + result.peer_name.size);
+        return result;
+    };
+    const auto b = contact(0x41);
+    CHECK(f.begin().status == Status::ok);
+    f.pairing.review = b;
+    CHECK(f.with_binding(Op::accept, b).status == Status::ok);
+    // Waiting for the other board: never a name, the route is not even asked.
+    names.slot = 0;
+    names.binding = b;
+    names.size = 3;
+    CHECK(read(0).state == State::waiting_for_peer && read(0).peer_name.size == 0 && names.asked == 0);
+    f.pairing.peer_vote = true;
+    CHECK(f.with_binding(Op::finish, b).status == Status::ok);
+    const auto accepted = read(0);
+    CHECK(accepted.state == State::accepted && accepted.peer_name.size == 3 && accepted.peer_name.bytes[0] == 'A' &&
+          accepted.peer_name.bytes[3] == 0);
+    f.pairing.sessions[b.scope] = 4;
+    CHECK(f.owner.activate(b) == DirectResult::ok);
+    names.size = 6;
+    const auto ready = read(0);
+    CHECK(ready.state == State::ready && ready.peer_name.size == 6 && ready.peer_name.bytes[5] == '.');
+    // Held for another binding (or slot): not this chat's name.
+    names.binding.peer[0] ^= 1;
+    CHECK(read(0).peer_name.size == 0);
+    names.binding = b;
+    names.slot = 1;
+    CHECK(read(0).peer_name.size == 0);
+    // An older peer: nothing held, the read is as before.
+    names.slot = 0;
+    names.size = 0;
+    CHECK(read(0).state == State::ready && read(0).peer_name.size == 0);
+    // Without a radio route there is no name.
+    names.size = 3;
+    CHECK(f.read(0).state == State::ready && f.read(0).peer_name.size == 0);
+    // An empty slot never has one.
+    CHECK(read(1).state == State::empty && read(1).peer_name.size == 0);
+}
+
 void decline_ends_the_attempt_without_storage() {
     scenario = "decline ends the attempt without storage";
     Fixture f;
@@ -774,6 +852,7 @@ int main() {
         begin_routes_only_a_valid_role_and_code,
         review_and_accept_name_exactly_the_reviewed_peer,
         read_reports_ready_only_with_a_live_traffic_grant,
+        read_carries_the_other_devices_own_name,
         decline_ends_the_attempt_without_storage,
         block_from_invitation_then_unblock,
         end_and_block_retire_an_accepted_conversation,

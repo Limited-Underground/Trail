@@ -220,6 +220,33 @@ void fields() {
     read.state = DirectConfigurationState::ready;
     check(encode_direct_configuration_result(read, out.data(), out.size()).encoded_bytes == 84, "ready read size");
 
+    // D-287: the other device's own name follows the binding: size in byte 10, name from byte 84.
+    read.peer_name.size = 3;
+    read.peer_name.bytes[0] = 'A';
+    read.peer_name.bytes[1] = 'n';
+    read.peer_name.bytes[2] = 'a';
+    const auto named = encode_direct_configuration_result(read, out.data(), out.size());
+    check(named.encoded() && named.encoded_bytes == 87 && out[10] == 3 && out[11] == 0 && out[84] == 'A' &&
+          out[86] == 'a', "read name layout");
+    const auto named_back = decode_direct_configuration_result(out.data(), named.encoded_bytes);
+    check(named_back.decoded() && named_back.value.peer_name.size == 3 &&
+          named_back.value.peer_name.bytes[1] == 'n' && named_back.value.peer_name.bytes[3] == 0 &&
+          named_back.value.generation == 9, "read name fields");
+    read.peer_name.bytes[5] = 'x';  // not zero padded
+    check(!encode_direct_configuration_result(read, out.data(), out.size()).encoded(), "read name padding refused");
+    read.peer_name.bytes[5] = 0;
+    read.peer_name.size = 45;
+    check(!encode_direct_configuration_result(read, out.data(), out.size()).encoded(), "read name 45 refused");
+    read.peer_name.size = 44;
+    std::fill(read.peer_name.bytes.begin(), read.peer_name.bytes.end(), static_cast<std::uint8_t>('x'));
+    const auto longest = encode_direct_configuration_result(read, out.data(), out.size());
+    check(longest.encoded() && longest.encoded_bytes == kConfigurationPayloadBytes, "read name 44 fills the payload");
+    read.state = DirectConfigurationState::waiting_for_peer;
+    read.generation = 0;
+    check(!encode_direct_configuration_result(read, out.data(), out.size()).encoded(), "waiting read name refused");
+    read.peer_name = {};
+    check(encode_direct_configuration_result(read, out.data(), out.size()).encoded_bytes == 84, "waiting read size");
+
     // Requirement 7 (op 14): the poll has message id 0; the result is 32 bytes.
     DirectConfigurationCommand where{DirectConfigurationOperation::location};
     where.text.slot = 5;
