@@ -172,6 +172,8 @@ void DirectConversationRadio::clear_location(std::size_t slot) {
     if (slot >= pins_.size()) return;
     pins_[slot] = {};
     sent_[slot] = {};
+    asked_[slot] = {};
+    answers_[slot] = {};
 }
 
 void DirectConversationRadio::close_live() {
@@ -440,6 +442,24 @@ void DirectConversationRadio::keep_location(const location::v1::Frame& frame, st
     if (!live_ || !text_ || frame.scope.kind != loc::ScopeKind::direct || frame.scope.id != text_->location_scope())
         return;
     auto& pin = pins_[live_->slot];
+    if (frame.event == loc::Event::request) {
+        // Request location: answered only while this board shares with this
+        // chat, at most once per kRequestWindowMs, with the next fresh fix
+        // within kAnswerWaitMs. A request never turns sharing on.
+        ++location_counters_.requests_received;
+        auto& answer = answers_[live_->slot];
+        if (!(answer.binding == live_->binding)) answer = Answer{live_->binding};
+        const bool sharing = location_ != nullptr &&
+                             location_->direct_share(frame.scope.id, text_generation_, now).sharing;
+        if (!sharing || answer.due ||
+            (answer.any && now >= answer.last_ms && now - answer.last_ms < kRequestWindowMs)) {
+            ++location_counters_.requests_refused;
+            return;
+        }
+        answer.due = true;
+        answer.until_ms = now + kAnswerWaitMs;
+        return;
+    }
     if (frame.event == loc::Event::stop) {
         pin = {};
         return;
@@ -460,16 +480,33 @@ void DirectConversationRadio::share_location(std::uint64_t now) {
     if (scope == 0) return;
     auto& sent = sent_[live_->slot];
     if (!(sent.binding == live_->binding)) sent = Sent{live_->binding};
+    // The person's Request location goes first (one DATA at a time).
+    auto& asked = asked_[live_->slot];
+    if (!(asked.binding == live_->binding)) asked = Asked{live_->binding};
+    if (asked.due) {
+        if (now < asked.at_ms || now - asked.at_ms >= kRequestWindowMs) {
+            asked.due = false;  // it never found a moment to go: the window is over
+        } else {
+            if (send_request(scope, now)) asked.due = false;
+            return;
+        }
+    }
     auto share = location_->direct_share(scope, text_generation_, now);
     auto& frame = share.frame;
     if (frame && (frame->event != loc::Event::position || frame->scope.kind != loc::ScopeKind::direct ||
                   frame->scope.id != scope)) frame.reset();
+    // An answer to the other board's request goes with the next fresh fix,
+    // whatever the interval says, while this board still shares.
+    auto& answer = answers_[live_->slot];
+    if (!(answer.binding == live_->binding)) answer = Answer{live_->binding};
+    if (answer.due && (!share.sharing || now > answer.until_ms)) answer.due = false;
+    const bool answering = answer.due;
     if (!share.sharing) {
         // Off: the next on sends at once.
         sent.any = false;
         if (!sent.out) return;
         frame = loc::Frame{{loc::ScopeKind::direct, scope}, loc::Event::stop, {}, 0};
-    } else if (!frame || (sent.any && now >= sent.at_ms && now - sent.at_ms < kLocationIntervalMs)) {
+    } else if (!frame || (!answering && sent.any && now >= sent.at_ms && now - sent.at_ms < kLocationIntervalMs)) {
         return;
     }
     // Location IDs stay below the receipt space (I-213).
@@ -486,10 +523,65 @@ void DirectConversationRadio::share_location(std::uint64_t now) {
         return;
     }
     sent.any = true;
-    sent.at_ms = now;
+    sent.at_ms = now;  // an answer restarts the interval too
     ++location_counters_.sent;
+    if (answering) {
+        answer.due = false;
+        answer.any = true;
+        answer.last_ms = now;
+        ++location_counters_.requests_answered;
+    }
     if (share.source == loc::Source::board) ++location_counters_.sent_board;
     if (share.source == loc::Source::phone) ++location_counters_.sent_phone;
+}
+
+bool DirectConversationRadio::send_request(std::uint64_t scope, std::uint64_t now) {
+    namespace loc = location::v1;
+    if (++location_sequence_ >= kDirectIdSequenceLimit) location_sequence_ = 1;
+    const loc::Frame request{{loc::ScopeKind::direct, scope}, loc::Event::request, {}, 0};
+    if (!text_->send_location(kDirectLocationIdBit | location_sequence_, request, now)) return false;
+    position_in_flight_ = false;
+    ++location_counters_.requests_sent;
+    return true;
+}
+
+bool DirectConversationRadio::peer_shares(std::size_t slot, std::uint64_t now) const {
+    const auto& pin = pins_[slot];
+    if (!pin.held || !live_ || live_->slot != slot || !(pin.binding == live_->binding) || now < pin.received_ms)
+        return false;
+    return std::uint64_t{pin.fix_age_ms} + (now - pin.received_ms) < kRemovePinMs;
+}
+
+DirectConversationRadio::LocationRequest DirectConversationRadio::request_location(std::uint64_t scope_id,
+                                                                                     std::uint64_t now) {
+    if (scope_id == 0 || !live_ || !text_ || text_generation_ == 0 || text_->location_scope() != scope_id)
+        return LocationRequest::unavailable;
+    const auto slot = live_->slot;
+    // Offered only when the other person shares with this board (D-288).
+    if (!peer_shares(slot, now)) return LocationRequest::not_sharing;
+    auto& asked = asked_[slot];
+    if (!(asked.binding == live_->binding)) asked = Asked{live_->binding};
+    // One at a time: again only after kRequestWindowMs, answered or not.
+    if (asked.held && now >= asked.at_ms && now - asked.at_ms < kRequestWindowMs) return LocationRequest::too_soon;
+    asked = Asked{live_->binding, true, true, now};
+    return LocationRequest::sent;
+}
+
+DirectConversationRadio::PeerLocation DirectConversationRadio::peer_location(std::uint64_t scope_id,
+                                                                             std::uint64_t now) const {
+    PeerLocation out{};
+    if (scope_id == 0) return out;
+    for (std::size_t slot = 0; slot < pins_.size(); ++slot) {
+        const auto& pin = pins_[slot];
+        if (pin.held && direct_location_scope_id(pin.binding.scope) == scope_id && now >= pin.received_ms &&
+            std::uint64_t{pin.fix_age_ms} + (now - pin.received_ms) < kRemovePinMs)
+            out.shares = true;
+        const auto& asked = asked_[slot];
+        if (asked.held && direct_location_scope_id(asked.binding.scope) == scope_id && now >= asked.at_ms &&
+            now - asked.at_ms < kRequestWindowMs)
+            out.asked = true;
+    }
+    return out;
 }
 
 // I-213: the oldest waiting receipt of the live conversation goes out when no
@@ -674,7 +766,6 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         take_inbound(now);
         send_name(now);
         send_receipt(now);
-        share_location(now);
         text_->service(now);
         if (text_->send_state() == DirectTextSession::SendState::closed) {
             // The lease ended (new keys took over, or a terminal failure): renew soon.
@@ -703,6 +794,10 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
                 next_start_ms_ = std::min(next_start_ms_, now + 2 * kRetryMs);
             }
         }
+        // Location last, and only into a free radio slot: the session's own
+        // frames (an ACK owed for the other board's request) go first, so a
+        // position or an answer never spends its attempt on a busy slot.
+        if (text_ && queued_ == Queued::none) share_location(now);
     }
     may_send_ = false;
 }

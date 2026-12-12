@@ -485,6 +485,9 @@ restarts and new keys, sends a position every 5 minutes and keeps pins current
 for 12.5 minutes and shown for 20; Stop, End, Block, leaving a group and a rule
 set to Off end it, including a position already queued
 ([progress entry](PROGRESS_LOG.md#ot-0433-location-stays-on-until-the-person-turns-it-off-d-286-to-d-288)).
+In a chat, Request location asks the other device for a fresh position, only
+when that person shares, once a minute
+([progress entry](PROGRESS_LOG.md#ot-0434-request-location-in-a-chat-and-the-location-design-rewritten-d-288-i-339)).
 Host-tested and built in a topic; the app part and the bench remain. Today's
 app keeps its 15-second lease commands until it moves to the version 2
 commands. Profile qualification and device acceptance remain open.

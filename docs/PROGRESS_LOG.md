@@ -240,6 +240,44 @@ touched.
   pause shows, I'm OK and Need assistance send, and the held texts are delivered when the board
   comes back (switched on, and restarted).
 
+### OT-0434 Request location in a chat, and the location design rewritten (D-288, I-339)
+
+Part of #100. Stacked on OT-0433. D-288 adds Request location: it asks the other device for a fresh
+position, is offered only when the other person shares with you, one request at a time, again after
+60 seconds without an answer; D-291 (location build details) keeps it to chats until a member-picker
+design for groups goes to the owner. No board or phone was touched.
+
+- Radio frame: the OTLP location frame gets event 3, "request": a 16-byte direct frame with no
+  position (76 B on air at the bench profile, about 35 ms plus the ACK). A group frame never carries
+  it; older firmware refuses the unknown event. The encoder now writes nothing for a frame it
+  cannot encode.
+- Phone command: version 2 operation 10 with the exact verified chat scope. The location owner never
+  turns sharing on for it; it asks the chat radio. Reply flags 0x08 (the other person shares with this
+  device) and 0x10 (a request went in the last 60 s).
+- Asking board: refused (denied) unless it holds the other person's position (a position, not a stop,
+  not expired), and again within 60 s of its last request, answered or not; unavailable when that
+  chat does not hold the radio. The request is one DATA with a single attempt, sent before the
+  board's own position.
+- Answering board: answers only while it shares with that chat, at most once a minute, with the next
+  fresh fix within 45 s (none: no answer). The answer ignores the interval and restarts it. Logs:
+  `location request sent/received/answered/refused total=N`, counts only.
+- Found while testing: a position started in the same pass as an ACK the board owed spent its first
+  attempt on the busy radio slot and went 4 s later. The chat radio now starts location frames after
+  the session's own frames and only into a free slot; an answer now arrives within about 300 ms.
+- Design document: `docs/security/V1_LOCATION_SHARING.md` rewritten for D-286 to D-288 and D-291
+  (I-339): sharing kept by the device, board GPS first, the 5-minute interval and scaled pins, stop
+  always wins, Request location, what is stored, the version 2 commands and the radio sizes (88 B
+  chat position, 125 B group position, 76 B request). `DIRECT_CONVERSATIONS_V1.md` no longer points
+  to the phone-only lease.
+- Tests: `direct_protected_text_tests` all 5 cases (one answer at once; a second request within 60 s
+  refused; the answer within 45 s of a fix, once a minute; no answer after 45 s; refused when the
+  other does not share, on both boards); `companion_location_owner_tests` 15 groups;
+  `v1_location_frame_tests` 5 groups; the dispatcher codec (operation 10, flags 0x18). Removing
+  each of the three rules on purpose (the other must share, one request per 60 s, one answer per
+  minute) fails `direct_protected_text_tests`.
+- Not in this change: Request location in groups (after the owner sees a member-picker design); the
+  app part.
+
 ### OT-0433 Location stays on until the person turns it off (D-286 to D-288)
 
 Part of #100. On 2026-12-11 the owner decided that location sharing stays on until the person turns it

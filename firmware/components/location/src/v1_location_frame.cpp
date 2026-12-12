@@ -32,6 +32,8 @@ std::size_t frame_bytes(ScopeKind kind, Event event) {
             return scope_bytes(kind) + kPositionFieldsBytes;
         case Event::stop:
             return scope_bytes(kind);
+        case Event::request:
+            return kind == ScopeKind::direct ? kDirectStopFrameBytes : 0;
     }
     return 0;
 }
@@ -41,6 +43,7 @@ bool valid_event_payload(const Frame& frame) {
         case Event::position:
             return valid_coordinates(frame.position) && frame.fix_age_ms < kFreshFixMs;
         case Event::stop:
+        case Event::request:
             return frame.position.latitude_e4 == 0 && frame.position.longitude_e4 == 0 &&
                    frame.fix_age_ms == 0;
     }
@@ -97,7 +100,7 @@ bool valid_coordinates(const Coordinates& coordinates) {
 
 std::size_t encode_frame(const Frame& frame, std::uint8_t* output, std::size_t capacity) {
     const std::size_t size = frame_bytes(frame.scope.kind, frame.event);
-    if (!output || capacity < size || !valid_scope(frame.scope) || !valid_event_payload(frame)) {
+    if (size == 0 || !output || capacity < size || !valid_scope(frame.scope) || !valid_event_payload(frame)) {
         return 0;
     }
 
