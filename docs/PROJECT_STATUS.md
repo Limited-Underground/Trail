@@ -222,6 +222,10 @@ In chats outside a group a text the other device leaves a minute without an answ
 when the device keeps it queued or refuses it as busy, and quick statuses wait their turn instead of
 being refused while the device is busy (2026-12-11 bench, I-320 and I-322;
 [progress entry](PROGRESS_LOG.md#ot-0426-send-pause-and-quick-statuses-with-a-busy-device-portfolio-i-320-i-322)).
+On the board, a text the other board leaves unanswered no longer ends the chat's keys: the chat stays
+Ready, so a second text (and with it the pause) and quick statuses can go, and the keys are renewed
+beside the live ones. Host-tested in a topic, bench pending
+([progress entry](PROGRESS_LOG.md#ot-0429-a-ready-chat-stays-ready-while-the-other-board-is-silent-portfolio-i-320-i-322)).
 
 ## Heltec V4 factory reset fixes
 

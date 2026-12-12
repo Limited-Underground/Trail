@@ -133,6 +133,75 @@ no phone or board was touched.
   and Need assistance still sends. The board side (giving up an unreachable text) is the firmware part of
   I-322.
 
+### OT-0429 A Ready chat stays Ready while the other board is silent (Portfolio I-320, I-322)
+
+Part of #100. From the 2026-12-11 afternoon D-271 rerun (pack `bc6179a9`, step A2): with board B held
+off, the Note20 sent one text and within about 20 s board A reported the chat as ACCEPTED ("Setting up
+a secure connection"), which greys out Send and every quick status, so for 6 minutes no second text
+(the D-276 pause needs two) and no status, Need assistance included, could go. No board or phone was
+touched.
+
+- Cause: not the D-284 renewal offers and not a silence timer. The text went out twice, 4 s apart,
+  with no ACK. The Packet-v1 engine (`selected_packet_detail::Node::service`) handled that like any
+  delivery failure: it closed, and closing calls the F5 lease's close callback, which retires the
+  chat's live keys. With no live lease `traffic_grant` is empty, so the OTDC read reports ACCEPTED
+  with generation 0 and every send answers stale; the chat radio then starts a renewal, whose offers
+  (about every 5 s) were what followed. Board A's log matches: two attempts at about 641 s and 645 s
+  of uptime, then one frame about every 5 s from about 651 s.
+- Could the board keep sending on the old keys while a renewal is pending: not before this change
+  (the keys were gone first). The F5 rekey already keeps an active lease through a START, its own or
+  the peer's, and retires it only at the handoff, when the new keys are proved (`prepare_binding`).
+- Fix: the engine gets an opt-in `unanswered_ends_message`. An ACK-required DATA that ends
+  unanswered (attempts used up or expired) ends only that message, as a best-effort location frame
+  already did; a transport rejection still closes. Other users of the engine are unchanged; the
+  OT-0005i pin is updated. `DirectTextSession` opts in; an unanswered text reads `unanswered` and
+  `take_unanswered()` reports it once. `DirectConversationRadio`:
+  - reports the text failed to the phone, which resends it (D-264) and counts it (D-276);
+  - keeps the chat Ready on the same generation;
+  - starts a renewal beside the live keys, at the same START pace as before (D-284 unchanged);
+  - stops starting renewals once anything is heard from the other board on the current keys;
+  - holds collected receipts while the other board does not answer;
+  - counts only a new authenticated DATA or ACK as hearing the other board (a replayed duplicate
+    does not end the renewal);
+  - frees the F5 rekey's retired lease slots once the old text session is gone. This was found in
+    review and predates this change: F5 keeps two slots, so the third key handoff in one radio
+    session found none, failed and rested the chat for 60 s.
+  Link Test logs `chat: no answer from the other board total=N; chat stays ready` and
+  `chat: renewing keys beside the live ones` / `... over`.
+- Tests: new case `direct_protected_text_tests silent-peer`, with board A on the real packet store and
+  chat scopes. It checks:
+  - Ready chat, B silent, one text unanswered: after 20 s still Ready on the same generation, the
+    text failed. This check fails on `origin/main` (generation 0).
+  - A second text is taken and also goes unanswered.
+  - I'm OK and Need assistance are taken (busy only while one waits).
+  - Three minutes silent: Ready throughout, never stale or unavailable, 21 texts taken, longest busy
+    12 s, 32 renewal offers. Need assistance was taken after 12.1 s, because a renewal offer on the
+    shared radio slot pushed one attempt back 4 s.
+  - A replayed copy of B's last DATA leaves the renewal on. This check fails without the fix.
+  - B back without a restart: the held text is delivered.
+  - B silent and then restarted, as on the bench: the chat renews, and the held text and Need
+    assistance are delivered.
+  - Three more B restarts in a row: each renewal about 1.9 s. Without the lease-slot fix, the second
+    one took 60 s.
+  Updated because they asserted the old rule: the session-level deadline check in the default case,
+  `radio_conversation` (peer gone; unACKed receipt), `cut-restart` and `cut-leave` (wait for the newer
+  generation) and `restart-end` (I-322). Full host gate (`tools/Test-Host.ps1`, all shards) passed on `20dc9409`.
+- Preflight (`docs/firmware-porting-lessons.md`): 2 applied (the hash-pinned packet engine is `-text`
+  LF, pin updated from the reviewed file; Link Test image built twice from fresh directories);
+  4 applied (orders covered: text unanswered then a second send, receipt unanswered, peer heard on
+  the old keys, peer restarted, renewal handoff while a text waits); 6 applied (composed host test
+  over the real rekey, packet store and chat radio). 1, 3, 5 and 7 do not apply: no new target,
+  board, boot, serial, storage layout or hardware step.
+- Limit: one chat is on the radio at a time. If another accepted chat waits, a chat whose partner is
+  silent still hands the radio over after two unanswered renewal attempts (about 2 min) and then
+  reads ACCEPTED, as before (Portfolio I-333). Link Test image from `20dc9409` (D-271 recipe, ESP-IDF
+  6.0.2, built twice from fresh directories, byte-identical, 0 warnings): 1,106,928 B, SHA-256
+  `56EC10E642BFCC0001D25A63AAF2847D280666EB66F31EA55263233DA481AA2C`; it carries the new log line.
+  Not on any board.
+- Bench left: with the other board off, the chat stays Connected, a second text sends and the D-276
+  pause shows, I'm OK and Need assistance send, and the held texts are delivered when the board
+  comes back (switched on, and restarted).
+
 ## 2026-12-10
 
 ### OT-0422 Chat renewal takes one flash step per main-loop pass (Portfolio I-288)
