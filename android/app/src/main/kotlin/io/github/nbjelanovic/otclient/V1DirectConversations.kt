@@ -248,6 +248,14 @@ class V1DirectConversations(
     /**
      * D-264: the oldest sent text whose next copy is due goes again with the same id, under the
      * chat's current keys. Null when nothing is due.
+     *
+     * I-351 (bench 2026-12-13): texts that have not reached the other device yet go again in the order they were
+     * sent. Each text has its own timer, so a newer text could be due before an older one that had already gone
+     * again once (two texts held while the other device was off reached it newest first). Only the oldest such text
+     * goes, on its own timer, as the slow probe; newer ones wait until it has reached the other device. Once the
+     * other device is heard from (new keys, an acknowledgement, a text from it) every held text is due at once
+     * ([dueNow]), so they follow in order. A text that already reached the other device (its copies only ask for the
+     * receipt) and a quick status, Need assistance included (I-322: it goes first), keep their own timers.
      */
     fun resendDue(binding: CompanionDirectBinding): CompanionDirectCommand? {
         val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
@@ -259,15 +267,35 @@ class V1DirectConversations(
         for (i in list.indices) {
             val m = list[i]
             if (!m.retrying || m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED) continue
-            if (now - m.atMillis >= DIRECT_RESEND_WINDOW_MILLIS) {
-                list[i] = m.copy(gaveUp = true, missedAck = true)
-                continue
-            }
-            if (now < m.nextAttemptMillis) continue
+            if (now - m.atMillis >= DIRECT_RESEND_WINDOW_MILLIS) list[i] = m.copy(gaveUp = true, missedAck = true)
+        }
+        // The oldest sent text not known to be at the other device: on its way (null or queued), failed or unconfirmed.
+        val head = list.indexOfFirst { ordered(it) }
+        for (i in list.indices) {
+            val m = list[i]
+            if (!m.retrying || m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED) continue
             if (statusHeld && !V1SendPause.alwaysSent(m.text)) continue
+            if (ordered(m) && i != head) continue
+            if (now < m.nextAttemptMillis) continue
             return resend(conversation, binding, list, i, now) ?: continue
         }
         return null
+    }
+
+    /** I-351: a sent text still to reach the other device, which keeps its place in the send order. */
+    private fun ordered(m: V1DirectMessage) =
+        m.retrying && m.delivery != CompanionDirectDelivery.DELIVERED && !V1SendPause.alwaysSent(m.text)
+
+    /**
+     * I-351: the other device was just heard from, so the texts held for it (failed or unconfirmed) go again now, in
+     * order (resendDue), not when their timers say.
+     */
+    private fun dueNow(list: MutableList<V1DirectMessage>, now: Long) {
+        for (i in list.indices) {
+            val m = list[i]
+            if (m.retrying && m.nextAttemptMillis > now && (m.delivery == CompanionDirectDelivery.FAILED ||
+                    m.delivery == CompanionDirectDelivery.UNCONFIRMED)) list[i] = m.copy(nextAttemptMillis = now)
+        }
     }
 
     /**
@@ -416,6 +444,8 @@ class V1DirectConversations(
                 val cursor = cursors[binding]?.takeIf { it.first == conversation.generation }?.second ?: 0u
                 if (result.text.messageId > cursor) {
                     cursors[binding] = conversation.generation to result.text.messageId
+                    // I-351: the other device was just heard: texts held for it go again now, in order.
+                    messages[binding]?.let { dueNow(it, nowMillis()) }
                     val sender = result.senderId
                     val known = seen.getOrPut(binding) { LinkedHashSet() }
                     // D-264: the same text came again (the other phone had no receipt yet): show it once.
@@ -454,6 +484,8 @@ class V1DirectConversations(
                                     missedAck = false, takenAtMillis = if (m.takenAtMillis > 0L) at else 0L,
                                     heldSinceMillis = if (m.heldSinceMillis > 0L) at else 0L)
                             }
+                            // I-351: the texts held behind it follow now, in order.
+                            dueNow(list, at)
                         }
                     }
                 }
@@ -551,15 +583,22 @@ class V1DirectConversations(
         val deviceName = reported ?: previous?.takeIf { it.binding == binding }?.deviceName
         slots[result.slot] = V1DirectConversation(result.slot, result.state, result.generation, binding, deviceName)
         // New keys (a restart or rekey): the board no longer answers for texts sent under the old ones.
+        // I-335/I-351: the two devices just agreed those keys, so the other one can be reached: a text that never
+        // got through under the old keys goes again now (in send order, resendDue), not when its timer says.
+        val now = nowMillis()
+        val renewed = result.state == CompanionDirectState.READY && result.generation != 0uL
         messages[binding]?.let { list ->
             for (i in list.indices) {
                 val m = list[i]
+                val due = if (renewed) minOf(m.nextAttemptMillis, now) else m.nextAttemptMillis
                 if (m.outgoing && m.generation != result.generation &&
                     (m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED)
-                ) list[i] = m.copy(delivery = CompanionDirectDelivery.UNCONFIRMED, missedAck = true)
+                ) list[i] = m.copy(delivery = CompanionDirectDelivery.UNCONFIRMED, missedAck = true, nextAttemptMillis = due)
                 // Reached the other device: the board still answers for its id, so keep asking for the receipt (D-264).
                 else if (m.outgoing && m.generation != result.generation && m.delivery == CompanionDirectDelivery.DELIVERED)
                     list[i] = m.copy(generation = result.generation)
+                else if (m.retrying && m.generation != result.generation && (m.delivery == CompanionDirectDelivery.FAILED ||
+                        m.delivery == CompanionDirectDelivery.UNCONFIRMED)) list[i] = m.copy(nextAttemptMillis = due)
             }
         }
     }
