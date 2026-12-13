@@ -43,6 +43,18 @@ public:
     [[nodiscard]] virtual bool clear() noexcept { return false; }
 };
 
+// Request location (D-288, D-291 item 3): the chat radio's side, named by a
+// chat's location scope ID.
+enum class LocationRequestResult : std::uint8_t { sent, not_sharing, too_soon, unavailable };
+class ConfigurationLocationRequests {
+public:
+    virtual ~ConfigurationLocationRequests() = default;
+    // Queues a request to the other device of that chat, or says why not.
+    [[nodiscard]] virtual LocationRequestResult request_location(std::uint64_t scope_id, std::uint64_t now_ms) = 0;
+    // kConfigurationLocationPeerShares and kConfigurationLocationRequestOut.
+    [[nodiscard]] virtual std::uint8_t peer_flags(std::uint64_t scope_id, std::uint64_t now_ms) = 0;
+};
+
 // Serialized app-task owner. Lease, fixes and positions use bounded RAM and
 // never go to the catalog, event log or retained inbox. Only the person's
 // sharing choices (scope IDs) are stored.
@@ -66,6 +78,8 @@ public:
         storage_ = storage;
         board_ = board;
     }
+    // Request location for chats; without it a request is unavailable.
+    void bind_requests(ConfigurationLocationRequests* requests) noexcept { requests_ = requests; }
 
     [[nodiscard]] ConfigurationLocationResult execute(
         const DeviceNameContext& context, const ConfigurationLocationCommand& command,
@@ -144,6 +158,7 @@ private:
     ConfigurationLocationAudienceSource& audiences_;
     ConfigurationLocationSharingStorage* storage_{nullptr};
     location::v1::BoardFixSource* board_{nullptr};
+    ConfigurationLocationRequests* requests_{nullptr};
     std::array<Entry, kConfigurationGroupSlots> groups_{};
     std::array<Entry, kDirectSlots> directs_{};
     std::optional<DeviceNameContext> attachment_;

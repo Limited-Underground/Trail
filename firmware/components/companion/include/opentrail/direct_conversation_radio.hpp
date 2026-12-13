@@ -139,9 +139,21 @@ public:
     // attempts), this far apart, before it waits for the next lease.
     static constexpr std::uint8_t kNameAttempts = 3;
     static constexpr std::uint64_t kNameRetryMs = 30000;
+    // Request location (D-288, D-291 item 3): one request per chat in this
+    // window, asked only while the other person shares with this board; the
+    // other board answers at most once per window, with a fresh fix that
+    // comes within kAnswerWaitMs, and only while it shares.
+    static constexpr std::uint64_t kRequestWindowMs = 60000;
+    static constexpr std::uint64_t kAnswerWaitMs = 45000;
+    enum class LocationRequest : std::uint8_t { sent, not_sharing, too_soon, unavailable };
+    struct PeerLocation {
+        bool shares{false};  // a position from the other person, not stopped, not expired
+        bool asked{false};   // a request went in the last kRequestWindowMs
+    };
     struct LocationCounters {
         // sent_board and sent_phone split sent by the fix's source.
         std::uint32_t sent{0}, received{0}, sent_board{0}, sent_phone{0}, stops{0}, dropped_at_launch{0};
+        std::uint32_t requests_sent{0}, requests_received{0}, requests_answered{0}, requests_refused{0};
     };
     struct ReceiptCounters {
         std::uint32_t sent{0}, received{0}, dropped{0};
@@ -163,6 +175,10 @@ public:
     // Requirement 7 (Link Test): without a source no position goes out.
     void bind_location(DirectLocationSource* source) { location_ = source; }
     [[nodiscard]] const LocationCounters& location_counters() const { return location_counters_; }
+    // The phone's Request location for the chat with this location scope ID.
+    // Only the chat that holds the radio can send one (else unavailable).
+    [[nodiscard]] LocationRequest request_location(std::uint64_t scope_id, std::uint64_t now);
+    [[nodiscard]] PeerLocation peer_location(std::uint64_t scope_id, std::uint64_t now) const;
     [[nodiscard]] const ReceiptCounters& receipt_counters() const { return receipt_counters_; }
     [[nodiscard]] const NameCounters& name_counters() const { return name_counters_; }
     // D-287: this board's stored public name (the whole name must pass the
@@ -284,6 +300,20 @@ private:
         bool any{};     // a position went under this sharing (the interval runs)
         std::uint64_t at_ms{};
     };
+    // Request location, per chat: this board's last request, and its answer
+    // to the other board's.
+    struct Asked {
+        DirectBinding binding{};
+        bool held{};  // asked at at_ms
+        bool due{};   // the request frame has not gone yet
+        std::uint64_t at_ms{};
+    };
+    struct Answer {
+        DirectBinding binding{};
+        bool due{};   // answer with the next fresh fix until until_ms
+        bool any{};   // answered at last_ms
+        std::uint64_t until_ms{}, last_ms{};
+    };
     struct Outbound {
         bool used{};
         std::size_t slot{};
@@ -334,6 +364,8 @@ private:
     Outbound* find_sent(std::size_t slot, const DirectBinding& binding, std::uint32_t id);
     Outbound& outbox_place();
     void keep_location(const location::v1::Frame& frame, std::uint64_t now);
+    [[nodiscard]] bool send_request(std::uint64_t scope, std::uint64_t now);
+    [[nodiscard]] bool peer_shares(std::size_t slot, std::uint64_t now) const;
     void clear_location(std::size_t slot);
     [[nodiscard]] bool still_sharing(std::uint64_t now);
     bool current(std::size_t slot, std::uint64_t generation, DirectBinding& binding) const;
@@ -364,6 +396,8 @@ private:
     LocationCounters location_counters_{};
     std::array<Pin, DirectConversationOwner::kConversations> pins_{};
     std::array<Sent, DirectConversationOwner::kConversations> sent_{};
+    std::array<Asked, DirectConversationOwner::kConversations> asked_{};
+    std::array<Answer, DirectConversationOwner::kConversations> answers_{};
     std::uint32_t location_sequence_{0};
     // The location DATA the text session carries now is a position (not a stop).
     bool position_in_flight_{false};

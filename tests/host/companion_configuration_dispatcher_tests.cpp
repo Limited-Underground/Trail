@@ -1449,6 +1449,12 @@ void location_stays_on_codec_uses_body_version_two() {
     EXPECT(!encode({named, Op::share_off, 1}));  // no lease
     EXPECT(!encode({named, Op::share_off, 0, 1, 0, 1, 1}));  // no fix
     EXPECT(!encode({{named.kind, named.slot, 0}, Op::share_off}));  // an ID
+    // Request location: the exact verified chat scope only (chats only, D-291).
+    const ConfigurationLocationScope chat{ConfigurationLocationKind::direct, 0xff, 77, 5};
+    EXPECT(encode({chat, Op::request}) && body[0] == 2 && body[1] == 10 && decode().decoded());
+    EXPECT(!encode({audience.scope, Op::request}));  // a group
+    EXPECT(!encode({{chat.kind, chat.slot, chat.id}, Op::request}));  // no generation
+    EXPECT(!encode({chat, Op::request, 0, 1, 0, 1, 1}));  // no fix
     // A phone position: an all-zero scope and a fresh fix, nothing else.
     EXPECT(encode({{}, Op::phone_position, 0, 7, 1200, 515074, -1278}) && body[1] == 8 && body[2] == 0);
     back = decode();
@@ -1471,8 +1477,12 @@ void location_stays_on_codec_uses_body_version_two() {
     bad.lease = 1;
     EXPECT(!result(bad));
     bad = state;
-    bad.flags = 0x08;
+    bad.flags = 0x20;
     EXPECT(!result(bad));
+    state.flags = kConfigurationLocationPeerShares | kConfigurationLocationRequestOut;
+    EXPECT(result(state) && reply[3] == 0x18);
+    ConfigurationLocationResult asked{Op::request, Status::ok, 77, 5, 0};
+    EXPECT(result(asked) && reply[0] == 2 && reply[1] == 10);
     bad = state;
     bad.id = 0;
     EXPECT(!result(bad));

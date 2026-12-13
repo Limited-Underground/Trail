@@ -627,9 +627,12 @@ extern "C" void app_main() {
     link_test::Beaconer beaconer{lora_link_test_tag()};
     g_lora.set_transmit_permission(&lora_transmit_permitted, nullptr);
     // D-286 to D-288: sharing kept by the board, from its own GNSS fix first.
-    if (auto* location = opentrail::target::heltec_v4_bench::companion_location_owner_started())
+    if (auto* location = opentrail::target::heltec_v4_bench::companion_location_owner_started()) {
         location->bind_sharing(&opentrail::targets::heltec_v4_bench::companion_location_sharing_storage(),
                                &g_board_fix);
+        // D-288: Request location in chats.
+        location->bind_requests(&opentrail::target::heltec_v4_bench::direct_location_requests());
+    }
     g_group_join.attach(&g_board_pairing, &g_board_messaging);
     // F9: a conversation's pairing runs in the board pairing runtime (D-232).
     opentrail::target::heltec_v4_bench::attach_direct_runtime(g_board_pairing, g_board_messaging, g_lora,

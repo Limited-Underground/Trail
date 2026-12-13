@@ -191,6 +191,8 @@ bool location_command_valid(const ConfigurationLocationCommand& command) {
     if (!location_scope_valid(command.scope)) return false;
     switch (command.operation) {
         case Op::consent: case Op::withdraw: case Op::share_on: return command.lease == 0 && no_fix;
+        case Op::request:
+            return command.scope.kind == ConfigurationLocationKind::direct && command.lease == 0 && no_fix;
         case Op::start: return command.lease == 0 && fresh_fix;
         case Op::renew: return command.lease != 0 && (fresh_fix || no_fix);
         case Op::stop: return command.lease != 0 && no_fix;

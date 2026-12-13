@@ -498,6 +498,33 @@ bool direct_location_audience(std::uint64_t scope_id, std::uint64_t generation) 
     return g_owner != nullptr && companion::direct_location_audience(*g_owner, scope_id, generation);
 }
 
+namespace {
+// Request location (D-288, D-291 item 3): the location owner's way to the chat radio.
+class LocationRequests final : public companion::ConfigurationLocationRequests {
+public:
+    companion::LocationRequestResult request_location(std::uint64_t scope_id, std::uint64_t now_ms) override {
+        using Request = companion::DirectConversationRadio::LocationRequest;
+        switch (direct_radio().request_location(scope_id, now_ms)) {
+            case Request::sent: return companion::LocationRequestResult::sent;
+            case Request::not_sharing: return companion::LocationRequestResult::not_sharing;
+            case Request::too_soon: return companion::LocationRequestResult::too_soon;
+            case Request::unavailable: break;
+        }
+        return companion::LocationRequestResult::unavailable;
+    }
+    std::uint8_t peer_flags(std::uint64_t scope_id, std::uint64_t now_ms) override {
+        const auto peer = direct_radio().peer_location(scope_id, now_ms);
+        return static_cast<std::uint8_t>((peer.shares ? companion::kConfigurationLocationPeerShares : 0) |
+                                         (peer.asked ? companion::kConfigurationLocationRequestOut : 0));
+    }
+};
+}  // namespace
+
+companion::ConfigurationLocationRequests& direct_location_requests() {
+    static LocationRequests instance;
+    return instance;
+}
+
 companion::LocationAudienceState direct_location_scope_state(std::uint64_t scope_id) {
     // Unknown until the chat catalog is read; then a choice whose chat is no
     // longer accepted (End, Block, erased) is gone.
@@ -524,6 +551,15 @@ void log_direct_location() {
                  static_cast<unsigned>(now.dropped_at_launch));
     if (now.received != last.received)
         ESP_LOGI(kTag, "location received total=%u", static_cast<unsigned>(now.received));
+    // Request location, counts only.
+    if (now.requests_sent != last.requests_sent)
+        ESP_LOGI(kTag, "location request sent total=%u", static_cast<unsigned>(now.requests_sent));
+    if (now.requests_received != last.requests_received)
+        ESP_LOGI(kTag, "location request received total=%u", static_cast<unsigned>(now.requests_received));
+    if (now.requests_answered != last.requests_answered)
+        ESP_LOGI(kTag, "location request answered total=%u", static_cast<unsigned>(now.requests_answered));
+    if (now.requests_refused != last.requests_refused)
+        ESP_LOGI(kTag, "location request refused total=%u", static_cast<unsigned>(now.requests_refused));
     last = now;
     // I-213: collected receipts, counts only.
     static companion::DirectConversationRadio::ReceiptCounters last_receipts{};
