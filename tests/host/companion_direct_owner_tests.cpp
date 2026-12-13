@@ -478,7 +478,7 @@ void send_and_polls_reach_the_radio_route() {
             out.slot = static_cast<std::uint8_t>(wrong_slot ? s + 1 : s);
             out.generation = g;
             out.current = false;
-            out.age_seconds = 151;
+            out.age_seconds = 751;  // just past current (D-288: 750 s)
             out.latitude_e4 = -337000;
             out.longitude_e4 = 1512000;
             return answer;
@@ -541,7 +541,7 @@ void send_and_polls_reach_the_radio_route() {
     traffic.answer = DirectResult::ok;
     const auto pin = run(where);
     CHECK(pin.status == Status::ok && pin.location.slot == 4 && pin.location.generation == 6 &&
-          !pin.location.current && pin.location.age_seconds == 151 && pin.location.latitude_e4 == -337000 &&
+          !pin.location.current && pin.location.age_seconds == 751 && pin.location.latitude_e4 == -337000 &&
           pin.location.longitude_e4 == 1512000);
     traffic.wrong_slot = true;
     const auto other = run(where);

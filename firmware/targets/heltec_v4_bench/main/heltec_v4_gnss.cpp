@@ -63,9 +63,19 @@ void NmeaSatelliteObserver::CoordinateProbe::consume(
         if (fractional_digits >= 8U) invalid = true;
         else {
             fractional_nonzero |= digit != 0;
+            fraction = fraction * 10U + digit;
             ++fractional_digits;
         }
     }
+}
+
+std::int32_t NmeaSatelliteObserver::CoordinateProbe::degrees_e4() const {
+    // Minutes in units of 1e-8, then 1e-4 degree = 6e-3 minute = 600000 units.
+    std::uint64_t scaled = fraction;
+    for (std::uint8_t digit = fractional_digits; digit < 8U; ++digit) scaled *= 10U;
+    const std::uint64_t minutes_e8 = std::uint64_t{minutes} * 100'000'000ULL + scaled;
+    return static_cast<std::int32_t>(std::uint32_t{degrees} * 10'000U +
+                                     static_cast<std::uint32_t>((minutes_e8 + 300'000ULL) / 600'000ULL));
 }
 
 bool NmeaSatelliteObserver::CoordinateProbe::valid(
@@ -83,6 +93,8 @@ void NmeaSatelliteObserver::clear_candidate_position() {
     east_west_bytes_ = 0;
     north_south_valid_ = false;
     east_west_valid_ = false;
+    south_ = false;
+    west_ = false;
 }
 
 void NmeaSatelliteObserver::begin_sentence() {
@@ -152,6 +164,7 @@ void NmeaSatelliteObserver::consume_body_character(char value) {
     if (field_index_ == 3) {
         north_south_valid_ = north_south_bytes_ == 0 &&
                              (value == 'N' || value == 'S');
+        south_ = value == 'S';
         ++north_south_bytes_;
         return;
     }
@@ -162,6 +175,7 @@ void NmeaSatelliteObserver::consume_body_character(char value) {
     if (field_index_ == 5) {
         east_west_valid_ = east_west_bytes_ == 0 &&
                            (value == 'E' || value == 'W');
+        west_ = value == 'W';
         ++east_west_bytes_;
         return;
     }
@@ -295,6 +309,15 @@ NmeaIngestResult NmeaSatelliteObserver::ingest(
                          longitude_.valid(3, 180) &&
                          north_south_bytes_ == 1 && north_south_valid_ &&
                          east_west_bytes_ == 1 && east_west_valid_;
+            // D-287: only a valid fix leaves a position; anything else clears it.
+            latitude_e4_ = 0;
+            longitude_e4_ = 0;
+            if (fix_valid_) {
+                latitude_e4_ = latitude_.degrees_e4();
+                longitude_e4_ = longitude_.degrees_e4();
+                if (south_) latitude_e4_ = -latitude_e4_;
+                if (west_) longitude_e4_ = -longitude_e4_;
+            }
             satellites_ = candidate_satellites_;
             sampled_at_ms_ = received_at_ms;
             clear_candidate_position();
@@ -320,6 +343,16 @@ GnssSatelliteObservation NmeaSatelliteObserver::snapshot(
         return {GnssSatelliteState::stale, 0, sampled_at_ms_};
     }
     return {GnssSatelliteState::valid, satellites_, sampled_at_ms_};
+}
+
+std::optional<GnssPosition> NmeaSatelliteObserver::position(
+    std::uint64_t now_ms,
+    std::uint64_t fresh_for_ms) const {
+    if (!has_observation_ || !fix_valid_ || now_ms < sampled_at_ms_ ||
+        fresh_for_ms == 0 || now_ms - sampled_at_ms_ >= fresh_for_ms) {
+        return std::nullopt;
+    }
+    return GnssPosition{latitude_e4_, longitude_e4_, sampled_at_ms_};
 }
 
 GnssFixObservation NmeaSatelliteObserver::fix(
@@ -362,6 +395,8 @@ void NmeaSatelliteObserver::reset() {
     saw_carriage_return_ = false;
     has_observation_ = false;
     fix_valid_ = false;
+    latitude_e4_ = 0;
+    longitude_e4_ = 0;
     satellites_ = 0;
     sampled_at_ms_ = 0;
     last_byte_at_ms_ = 0;

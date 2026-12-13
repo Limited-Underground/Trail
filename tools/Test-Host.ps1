@@ -382,6 +382,7 @@ $builds = @(
             (Join-Path $projectRoot 'firmware\components\companion\src\companion_location_owner.cpp'),
             (Join-Path $projectRoot 'firmware\components\location\src\v1_location_frame.cpp'),
             (Join-Path $projectRoot 'firmware\components\location\src\v1_location_sharing.cpp'),
+            (Join-Path $projectRoot 'firmware\components\location\src\v1_location_stays_on.cpp'),
             (Join-Path $projectRoot 'tests\host\companion_configuration_dispatcher_tests.cpp')
         )
     },
@@ -951,6 +952,7 @@ $builds = @(
             (Join-Path $projectRoot 'firmware\components\companion\src\companion_location_owner.cpp'),
             (Join-Path $projectRoot 'firmware\components\location\src\v1_location_frame.cpp'),
             (Join-Path $projectRoot 'firmware\components\location\src\v1_location_sharing.cpp'),
+            (Join-Path $projectRoot 'firmware\components\location\src\v1_location_stays_on.cpp'),
             (Join-Path $projectRoot 'tests\host\companion_location_owner_tests.cpp')
         )
     },
@@ -960,6 +962,7 @@ $builds = @(
         Sources = @(
             (Join-Path $projectRoot 'firmware\components\location\src\v1_location_frame.cpp'),
             (Join-Path $projectRoot 'firmware\components\location\src\v1_location_sharing.cpp'),
+            (Join-Path $projectRoot 'firmware\components\location\src\v1_location_stays_on.cpp'),
             (Join-Path $projectRoot 'tests\host\v1_location_sharing_tests.cpp')
         )
     },

@@ -594,15 +594,27 @@ bool GroupMemberMessenger::send_roster_piece(std::size_t pair, Live& live, std::
 bool GroupMemberMessenger::position_due(std::size_t pair, const GroupMemberView& view, std::uint64_t now_ms,
                                         std::optional<loc::Frame>& frame) {
     auto& state = pairs_[pair];
-    frame = port_.position(state.group, now_ms);
+    auto share = port_.position(state.group, now_ms);
+    frame = share.frame;
+    // D-286: a kept choice names no roster; it goes under the roster held now.
+    if (frame && frame->scope.kind == loc::ScopeKind::group && frame->scope.roster_version == 0) {
+        frame->scope.roster_version = view.version;
+        frame->scope.roster_digest = view.digest;
+    }
     // Only a position under the exact roster this board holds, to a member on
     // it, while the rule allows sharing.
     const bool allowed = view.rule != roster::LocationRule::off && listed(view, local_) && listed(view, state.peer);
+    bool sharing = share.sharing && allowed;
     if (frame && (!allowed || frame->event != loc::Event::position || frame->scope.kind != loc::ScopeKind::group ||
                   frame->scope.id != state.group || frame->scope.roster_version != view.version ||
-                  frame->scope.roster_digest != view.digest))
+                  frame->scope.roster_digest != view.digest)) {
         frame.reset();
+        // A lease named another roster: that consent no longer covers this one.
+        sharing = false;
+    }
     const auto since = [&](std::uint64_t at) { return now_ms >= at ? now_ms - at : 0; };
+    // Sharing on with no fresh fix: nothing goes this time; the pin there ages.
+    if (sharing && !frame) return false;
     if (!frame) {
         // Sharing ended: tell a member that may hold our position (its ACK
         // may have been lost), at once and once (an unanswered "stopped" is
@@ -838,13 +850,44 @@ void GroupMemberMessenger::service(std::uint64_t now_ms) {
             drop_live(i);
             continue;
         }
+        handing_ = live.pair;
         live.channel->service(now_ms);
+        handing_.reset();
         const auto failed = live.channel->take_failure();
         auto& state = pairs_[live.pair];
         if (failed && state.flight != Flight::none && state.flight_id == *failed) finish(live.pair, false);
         if (!live.channel->usable()) drop_live(i);
     }
-    for (std::size_t pair = 0; pair < pairs_.size(); ++pair) pump(pair, now_ms);
+    for (std::size_t pair = 0; pair < pairs_.size(); ++pair) {
+        handing_ = pair;
+        pump(pair, now_ms);
+        handing_.reset();
+    }
+}
+
+void GroupMemberMessenger::frame_taken(bool data) {
+    queued_position_.reset();
+    if (!data || !handing_ || *handing_ >= pairs_.size()) return;
+    const auto& state = pairs_[*handing_];
+    if (state.used && state.flight == Flight::position && !state.flight_stop)
+        queued_position_ = QueuedPosition{*handing_, state.group, state.peer};
+}
+
+bool GroupMemberMessenger::launch_allowed() {
+    if (!queued_position_) return true;
+    // Stop wins at the last moment too: a position handed to the link before
+    // sharing ended (or the rule went Off, or this board left the group, or
+    // the pair went) never goes. The link gives that frame up; the "stopped"
+    // follows where a member may hold the last one.
+    const auto& queued = *queued_position_;
+    const auto& state = pairs_[queued.pair];
+    GroupMemberView view{};
+    const bool allowed = state.used && state.group == queued.group && state.peer == queued.peer &&
+                         cached_view(queued.group, view) && view.rule != roster::LocationRule::off &&
+                         listed(view, local_) && listed(view, queued.peer);
+    if (allowed && port_.position(queued.group, now_ms_).sharing) return true;
+    ++counters_.positions_dropped_at_launch;
+    return false;
 }
 
 bool GroupMemberMessenger::has_work() const {
@@ -882,6 +925,8 @@ void GroupMemberMessenger::reset() {
     for (auto& v : views_) v = {};
     refresh_at_ = 0;
     views_at_ = 0;
+    handing_.reset();
+    // A position already in the radio stays refused: its pair is gone now.
 }
 
 }  // namespace opentrail::companion

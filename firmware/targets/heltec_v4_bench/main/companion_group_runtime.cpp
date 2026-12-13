@@ -98,6 +98,11 @@ public:
 
     void roster_stored(std::uint64_t group) noexcept override {
         if (g_accepted_handler) g_accepted_handler(g_accepted_context, group);
+#if OPENTRAIL_LORA_LINK_TEST
+        // D-291 item 2: this roster may set the rule Off; the location owner
+        // looks on its next pass (not from inside the group owner's call).
+        if (auto* location = companion_location_owner_started()) location->group_roster_changed(group);
+#endif
     }
 
     bool local_alias(std::array<char, identity::roster::kMaximumAliasBytes>& out,
@@ -240,6 +245,13 @@ public:
             return identity::roster::LocationRule::off;
         }
         return groups_.verified_location_rule(scope);
+    }
+    // D-291: a kept sharing choice ends with its chat or group (or the rule Off).
+    companion::LocationAudienceState direct_audience(std::uint64_t scope_id) noexcept override {
+        return direct_location_scope_state(scope_id);
+    }
+    companion::LocationAudienceState group_audience(std::uint64_t group_id) noexcept override {
+        return groups_.location_audience(group_id);
     }
 
 private:

@@ -1,5 +1,6 @@
 #include "heltec_v4_factory_reset_storage.hpp"
 #include "companion_public_profile_storage.hpp"
+#include "companion_location_sharing_storage.hpp"
 
 #include <array>
 #include <cstddef>
@@ -55,10 +56,12 @@ struct KeyPresence {
 // firmware. Its retained invitation/counter records remain prior-user data
 // even when that profile is not compiled. Never erase the whole default NVS:
 // reset intent, peer bonds and factory-only namespaces have separate owners.
-constexpr std::array<const char*, 8> kConfirmationResetNamespaces{
+// D-291: the location sharing choices (a Link Test image writes them) too.
+constexpr std::array<const char*, 9> kConfirmationResetNamespaces{
     kCompanionPublicProfileNvsNamespace,
     "ot216_ia", "ot216_ib", "ot216_ta", "ot216_tb",
-    "ot216_ra", "ot216_rb", "ot216_boot"};
+    "ot216_ra", "ot216_rb", "ot216_boot",
+    kCompanionLocationSharingNvsNamespace};
 
 KeyPresence find_key(nvs_handle_t handle, const char* key) {
     nvs_type_t type = NVS_TYPE_ANY;

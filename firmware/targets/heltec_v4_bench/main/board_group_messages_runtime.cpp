@@ -59,7 +59,13 @@ radio::SendResult BoardGroupMessagesRuntime::Air::send(radio::ByteView frame, st
         status.state == radio::RadioState::transmitting)
         return {radio::RadioError::busy, 0};
     const auto sent = owner.radio_.send(frame, now_ms);
-    if (sent.accepted()) owner.queued_ = true;
+    if (sent.accepted()) {
+        owner.queued_ = true;
+        // Which member's DATA it is, for the check before launch (stop wins).
+        if (owner.messenger_ != nullptr)
+            owner.messenger_->frame_taken(frame.size > 3 && frame.data[3] ==
+                                          static_cast<std::uint8_t>(protocol::v1::Type::data));
+    }
     ESP_LOGI(kTag, "tx bytes=%u type=%u accepted=%u", static_cast<unsigned>(frame.size),
              static_cast<unsigned>(frame.size > 3 ? frame.data[3] : 0), static_cast<unsigned>(sent.accepted()));
     return sent;
@@ -238,6 +244,13 @@ void BoardGroupMessagesRuntime::service(std::uint64_t now_ms, bool may_send) {
     if (after != before) ESP_LOGI(kTag, "location sent total=%u", static_cast<unsigned>(after));
 }
 
+bool BoardGroupMessagesRuntime::launch_allowed() {
+    if (messenger_ == nullptr || messenger_->launch_allowed()) return true;
+    ESP_LOGI(kTag, "location dropped at launch (sharing off) total=%u",
+             static_cast<unsigned>(messenger_->counters().positions_dropped_at_launch));
+    return false;
+}
+
 void BoardGroupMessagesRuntime::close() {
     closed_ = true;
     queued_ = false;
@@ -367,9 +380,9 @@ companion::GroupConfigurationResult BoardGroupMessagesRuntime::group_pairs(
     return result;
 }
 
-std::optional<location::v1::Frame> BoardGroupMessagesRuntime::position(std::uint64_t group, std::uint64_t now_ms) {
+location::v1::Share BoardGroupMessagesRuntime::position(std::uint64_t group, std::uint64_t now_ms) {
     auto* owner = companion_location_owner_started();
-    return owner ? owner->group_position(group, now_ms) : std::nullopt;
+    return owner ? owner->group_share(group, now_ms) : location::v1::Share{};
 }
 
 bool BoardGroupMessagesRuntime::local(roster::PublicKey& out) { return companion_group_local_key(out); }

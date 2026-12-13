@@ -341,6 +341,57 @@ void test_host_target_adapter_fails_closed() {
 
 }  // namespace
 
+// D-287: a valid fix leaves its position rounded to 1e-4 degree (about 11 m)
+// for location sharing; a sentence without a fix clears it, a rejected one
+// changes nothing, and it is offered only while fresh.
+void test_position_for_location_sharing() {
+    gnss::NmeaSatelliteObserver observer;
+    require(!observer.position(0, 5'000), "no position before any sentence");
+    const std::string known =
+        "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n";
+    require(feed(observer, known, 100) == gnss::NmeaIngestResult::observation_accepted, "fix accepted");
+    auto position = observer.position(100, 5'000);
+    require(position && position->latitude_e4 == 481173 && position->longitude_e4 == 115167 &&
+                position->sampled_at_ms == 100,
+            "48 07.038 N, 11 31.000 E rounds to 48.1173, 11.5167");
+    require(observer.position(5'099, 5'000).has_value(), "fresh until 5 s");
+    require(!observer.position(5'100, 5'000), "not offered once 5 s old");
+    require(!observer.position(99, 5'000), "not offered for an earlier clock");
+
+    // South and west are negative; half a unit rounds up.
+    require(feed(observer, sentence("GPGGA,000000,3352.4321,S,15112.3456,W,1,07,1.0,10.0,M,0.0,M,,"), 200) ==
+                gnss::NmeaIngestResult::observation_accepted,
+            "southern western fix accepted");
+    position = observer.position(200, 5'000);
+    require(position && position->latitude_e4 == -338739 && position->longitude_e4 == -1512058,
+            "33 52.4321 S, 151 12.3456 W");
+    require(feed(observer, sentence("GPGGA,000000,0000.0030,N,00000.0029,E,1,05,1.0,0.0,M,0.0,M,,"), 300) ==
+                gnss::NmeaIngestResult::observation_accepted,
+            "tiny minutes accepted");
+    position = observer.position(300, 5'000);
+    require(position && position->latitude_e4 == 1 && position->longitude_e4 == 0, "half up, below half down");
+    require(feed(observer, sentence("GPGGA,000000,9000.0000,N,18000.0000,W,1,05,1.0,0.0,M,0.0,M,,"), 400) ==
+                gnss::NmeaIngestResult::observation_accepted,
+            "limits accepted");
+    position = observer.position(400, 5'000);
+    require(position && position->latitude_e4 == 900000 && position->longitude_e4 == -1800000, "the limits");
+
+    // A rejected sentence changes nothing; a sentence without a fix clears it.
+    require(feed(observer, "$GPGGA,000000,1000.0000,N,01000.0000,E,1,05,1.0,0.0,M,0.0,M,,*00\r\n", 500) ==
+                gnss::NmeaIngestResult::sentence_rejected,
+            "bad checksum rejected");
+    position = observer.position(500, 5'000);
+    require(position && position->latitude_e4 == 900000 && position->sampled_at_ms == 400, "last good kept");
+    require(feed(observer, sentence("GNGGA,010203.00,,,,,0,00,99.9,,,,,,"), 600) ==
+                gnss::NmeaIngestResult::observation_accepted,
+            "no-fix sentence accepted");
+    require(!observer.position(600, 5'000), "fix lost: no position");
+    require(feed(observer, known, 700) == gnss::NmeaIngestResult::observation_accepted, "fix again");
+    require(observer.position(700, 5'000).has_value(), "position again");
+    observer.reset();
+    require(!observer.position(700, 5'000), "reset clears it");
+}
+
 int main() {
     test_exact_v42_binding_constants();
     test_known_gga_and_valid_zero_are_distinct_from_unavailable();
@@ -352,6 +403,7 @@ int main() {
     test_fragmentation_overlength_and_resynchronization();
     test_partial_sentence_expires_and_recovers();
     test_host_target_adapter_fails_closed();
-    std::cout << "10 Heltec V4 GNSS groups passed.\n";
+    test_position_for_location_sharing();
+    std::cout << "11 Heltec V4 GNSS groups passed.\n";
     return 0;
 }

@@ -44,7 +44,13 @@ public:
     void service(std::uint64_t now_ms, bool may_send);
     // A group frame this runtime queued is still in the radio queue.
     [[nodiscard]] bool frame_queued() const { return queued_; }
-    void queue_drained() { queued_ = false; }
+    void queue_drained() {
+        queued_ = false;
+        if (messenger_ != nullptr) messenger_->queue_drained();
+    }
+    // Asked before each launch of a queued group frame: a position goes only
+    // while this board still shares with its group (D-286, stop wins).
+    [[nodiscard]] bool launch_allowed();
     [[nodiscard]] bool has_work() const {
         return (messenger_ != nullptr && messenger_->has_work()) || (introduced_ != nullptr && introduced_->has_work());
     }
@@ -112,7 +118,7 @@ private:
     persistence::PersistentKvBackend& lane_storage() override { return lanes_; }
     persistence::PersistentKvBackend& number_storage() override { return numbers_; }
     persistence::PersistentKvBackend& receive_storage() override { return receive_; }
-    std::optional<location::v1::Frame> position(std::uint64_t group, std::uint64_t now_ms) override;
+    location::v1::Share position(std::uint64_t group, std::uint64_t now_ms) override;
     bool introduced_at(std::size_t index, bool lanes, companion::GroupIntroducedPairs::Link& out) override;
     void introduced_opened(std::size_t index, const identity::roster::Digest& transaction) override;
     // IntroducedPairsPort
