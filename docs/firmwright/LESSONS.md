@@ -66,6 +66,7 @@ new one.
 | L-40 | - | Put a board-restart step last in a sitting, or plan an erase after it | 2026-12-11 D-271 bench rerun, I-321 to I-323 |
 | L-41 | - | After a board restart, read its first boot warnings and check it transmits before going on | 2026-12-11 D-271 bench rerun, I-321 (desk trace) |
 | L-42 | - | Switch a board off and restart it from the PC without closing its log | 2026-12-11 D-271 afternoon rerun |
+| L-43 | - | Log free internal and DMA memory in every heartbeat; soak a chat for 15 minutes before a feature bench | I-347 |
 
 ## L-01: Freeze the board identity first
 
@@ -404,3 +405,13 @@ Every boot of a board with a chat saved printed `W (1284) f5_msg: exchange unava
 - source: 2026-12-11 D-271 afternoon rerun (pack `bc6179a9`), steps A2, A3 and 17, run with nobody at the bench
 
 The board-off and restart steps used to need someone at the bench (power switch, RST), and every restart lost the first boot lines because the log capture had to let go of the port for esptool and reopen it afterwards (L-38, L-41). On the USB-Serial-JTAG port the log script itself can do both while it keeps the port open: esptool's download-mode sequence (`USBJTAGSerialReset`: DTR and RTS toggled, RTS set again after DTR for Windows) stops the firmware and leaves the chip in the ROM, which prints `waiting for download`, so Bluetooth and the radio are off like a switched-off board; esptool's hard reset (`HardReset`: RTS high for 0.2 s with DTR low) boots the firmware, and the log shows it from `rst:` on. The prevention: for an off/on or restart step, send these sequences from the program that holds the log port instead of switching the board or closing the log; check the ROM's `waiting for download` line for off and the `rst:` line for on. Writing images still goes through esptool with the log stopped, one board at a time, every step checked for the expected MAC.
+
+## L-43: Log free internal and DMA memory in every heartbeat, and soak a chat for 15 minutes before a feature bench (Heltec V4, I-347)
+
+- device: Heltec V4 (ESP32-S3, ESP-IDF 6.0.2)
+- date: 2026-12-13
+- source: I-347; 2026-12-13 bench of main `f964317c`; OT-0435
+
+On 2026-12-13 both boards on main `f964317c` panicked 22 times (8 on board A, 14 on board B) and board B ended in a boot loop, each boot crashing 3 s after start. Every panic began with the SPI driver failing to get a DMA buffer for a radio transfer: RadioLib takes its SPI buffers from the general heap, internal RAM had run so short that they landed in RTC memory (which DMA cannot use), the driver needed a bounce buffer, could not get one, and ESP-IDF 6.0.2's clean-up then copied from a null pointer (`LoadProhibited`, EXCVADDR 0). Bluetooth also logged `Malloc failed`. The image started with 4,160 B less free internal RAM than `76f954d1` (static RAM grew, mostly the chat radio object, +3,560 B), which had run a full evening without a panic. No log line showed free memory, so the margin shrank unseen, and the bench went straight to the new features without first running a chat for long.
+
+The prevention: every heartbeat logs free internal RAM, free DMA-capable RAM, the largest DMA block and the lowest free internal RAM since boot (counts only). Each image's desk build compares its static RAM with the last good image (`python -m esp_idf_size --diff <good.map> <new.map>`) and explains any growth. A feature bench starts with a 15-minute chat soak (texts both ways on both boards, both phones connected) and stops if the lowest free internal RAM keeps falling or a `Malloc failed` or SPI failure appears. No driver path allocates per transfer: the radio HAL copies through one DMA block made at start.

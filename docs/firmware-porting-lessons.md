@@ -218,6 +218,7 @@ repository. Apply them to every new target together with the preflight above.
 | Check the phone's own Bluetooth first | With the phone's Bluetooth off, the app showed setup as if the device had never been paired (I-207, fixed by PR #364). | The app checks the phone's Bluetooth before blaming the device, says so plainly, and reconnects by itself when it comes on. |
 | Background connection must be switchable | Notifications could only be tested if background connection was turned on at app start (I-208, fixed by PR #364). | The app has an on/off switch that works at any time. Notification tests start by turning it on. |
 | A test build's needs go in the bench prep | The F7 test image needed a per-phone record that the prep did not make, so the first phone failed to connect (I-135). | Every extra record, key or setting a test build needs is a checked line in the bench prep, with the tool that makes it. |
+| Watch internal and DMA memory | Static internal RAM grew by 4,160 B (the chat radio object +3,560 B). Under load RadioLib's per-transfer SPI buffers landed in memory DMA cannot use, the SPI driver's bounce allocation failed and ESP-IDF 6.0.2 panicked in its clean-up: 22 panics in one bench and a boot loop (I-347, L-43). Free memory was never logged. | Every heartbeat logs free internal RAM, free DMA RAM, the largest DMA block and the minimum since boot. Compare static RAM with the last good image at each build. No driver path allocates per transfer. Soak a chat for 15 minutes before a feature bench. |
 
 ## Coverage gaps to preserve
 

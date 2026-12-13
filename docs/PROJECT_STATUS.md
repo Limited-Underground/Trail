@@ -246,6 +246,17 @@ the chat's authenticated session and the board reports it in the chat read; a de
 firmware sends none and its chat keeps the Device ID. Host-tested and built in a topic, bench pending
 ([progress entry](PROGRESS_LOG.md#ot-0432-a-chat-shows-the-other-devices-own-name-d-287-portfolio-i-336)).
 
+## Heltec V4 radio memory (I-347)
+
+On the 2026-12-13 bench both boards on main `f964317c` panicked 22 times in the radio's SPI path and
+board B ended in a boot loop. Cause: internal RAM ran short (4,160 B less at start than `76f954d1`,
+mostly the chat radio object), RadioLib's per-transfer SPI buffers fell into memory DMA cannot use, and
+ESP-IDF 6.0.2 crashed cleaning up a failed bounce buffer. The bench target now has its own radio HAL that
+copies every transfer through one DMA block made at start (a failed transfer becomes a radio error, not a
+panic), the chat radio object lives in PSRAM (32 KB of internal RAM back), and every heartbeat logs free
+internal and DMA memory. Host-tested and built in a topic; the bench recheck is pending
+([progress entry](PROGRESS_LOG.md#ot-0435-radio-spi-no-longer-panics-when-internal-ram-runs-short-portfolio-i-347)).
+
 ## Heltec V4 factory reset fixes
 
 On 2026-11-11 the button factory reset on the Heltec V4 bench target was fixed
