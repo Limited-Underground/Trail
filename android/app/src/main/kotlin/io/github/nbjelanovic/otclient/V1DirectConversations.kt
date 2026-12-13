@@ -270,21 +270,27 @@ class V1DirectConversations(
             if (now - m.atMillis >= DIRECT_RESEND_WINDOW_MILLIS) list[i] = m.copy(gaveUp = true, missedAck = true)
         }
         // The oldest sent text not known to be at the other device: on its way (null or queued), failed or unconfirmed.
-        val head = list.indexOfFirst { ordered(it) }
+        val head = list.indexOfFirst { ordered(it, now) }
         for (i in list.indices) {
             val m = list[i]
             if (!m.retrying || m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED) continue
             if (statusHeld && !V1SendPause.alwaysSent(m.text)) continue
-            if (ordered(m) && i != head) continue
+            if (ordered(m, now) && i != head) continue
             if (now < m.nextAttemptMillis) continue
             return resend(conversation, binding, list, i, now) ?: continue
         }
         return null
     }
 
-    /** I-351: a sent text still to reach the other device, which keeps its place in the send order. */
-    private fun ordered(m: V1DirectMessage) =
-        m.retrying && m.delivery != CompanionDirectDelivery.DELIVERED && !V1SendPause.alwaysSent(m.text)
+    /**
+     * I-351: a sent text still to reach the other device, which keeps its place in the send order. One the device has
+     * reported queued for over [DIRECT_NO_ANSWER_MILLIS] (its own tries end within 30 s) holds nothing back any more,
+     * so a device that never ends it cannot stall the chat.
+     */
+    private fun ordered(m: V1DirectMessage, now: Long) =
+        m.retrying && m.delivery != CompanionDirectDelivery.DELIVERED && !V1SendPause.alwaysSent(m.text) &&
+            !(m.delivery == CompanionDirectDelivery.QUEUED && m.takenAtMillis > 0L &&
+                now - m.takenAtMillis >= DIRECT_NO_ANSWER_MILLIS)
 
     /**
      * I-351: the other device was just heard from, so the texts held for it (failed or unconfirmed) go again now, in

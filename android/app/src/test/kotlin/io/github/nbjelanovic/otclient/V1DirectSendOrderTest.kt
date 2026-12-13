@@ -163,6 +163,18 @@ class V1DirectSendOrderTest {
     }
 
     @Test
+    fun aTextTheDeviceKeepsQueuedForAMinuteNoLongerHoldsTheNextBack() {
+        at(10, 0)
+        send("first") // the device took it and keeps reporting it queued
+        val two = send("second")
+        delivery(two, CompanionDirectDelivery.FAILED, 5uL)
+        at(10, 59)
+        assertNull(resent(), "the first is still on its way")
+        at(11, 0)
+        assertEquals(two, resent(), "a minute queued: the device is stuck on it, the next one may go")
+    }
+
+    @Test
     fun aTextAtTheOtherDeviceKeepsItsOwnTimer() {
         at(30, 0)
         val one = send("reached it")

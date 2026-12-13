@@ -412,8 +412,9 @@ class V1SendPauseTest {
         repeat(12) { tick ->
             d.now += DIRECT_BUSY_RETRY_MILLIS
             d.delivery(one, CompanionDirectDelivery.QUEUED)
-            // I-351: the second waits behind the first, which the device still has on its way.
-            assertNull(d.model.resendDue(alice))
+            // I-351: the second waits behind the first, which the device still has on its way, until the device has
+            // kept that one queued for a whole minute.
+            if (tick < 11) assertNull(d.model.resendDue(alice)) else { assertNotNull(d.model.resendDue(alice)); d.busy() }
             d.model.noteUnanswered(alice)
             assertEquals(tick == 11, d.model.pause(alice).paused, "paused once both waited a minute")
         }
