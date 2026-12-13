@@ -223,7 +223,7 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
             byteArrayOf(1, 2, 3, 4), ByteArray(8) { (i + it).toByte() }, ByteArray(10) { (i * 3 + it + 1).toByte() }, name)
         val people = listOf(
             io.github.nbjelanovic.otprotocol.MeshTrailNearbyPerson(heard(0, "Ana Kovacevic-Petrov"),
-                io.github.nbjelanovic.otprotocol.MeshTrailPersonMark.Verified("Ana Kovacevic-Petrov"), false),
+                io.github.nbjelanovic.otprotocol.MeshTrailPersonMark.Known("Ana Kovacevic-Petrov"), false),
             io.github.nbjelanovic.otprotocol.MeshTrailNearbyPerson(heard(1, "Marko from the hut"),
                 io.github.nbjelanovic.otprotocol.MeshTrailPersonMark.Known("Marko Horvat", renamed = true), false),
             io.github.nbjelanovic.otprotocol.MeshTrailNearbyPerson(heard(2, "Ana Kovacevic-Petrow"),

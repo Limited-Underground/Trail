@@ -1,0 +1,307 @@
+package io.github.nbjelanovic.otclient
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.location.LocationManager
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
+import io.github.nbjelanovic.otprotocol.CompanionDirectState
+import io.github.nbjelanovic.otprotocol.MeshTrailContact
+import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
+import io.github.nbjelanovic.otprotocol.MeshTrailDeviceId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** I-337, I-336 (D-285 to D-290): the chat's title bar, Chat options, Contacts and the contact page. Host Compose only. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-port")
+class V1ChatOptionsUiTest {
+    private val ui = createComposeRule()
+    @get:Rule val host = withRobolectricComposeHost(ui)
+    private val app get() = RuntimeEnvironment.getApplication()
+
+    private fun key(seed: Int) = ByteArray(32) { (seed + it).toByte() }
+    private fun binding(seed: Int) = CompanionDirectBinding(key(seed), ByteArray(32) { (0x41 + it).toByte() })
+    private fun chat(seed: Int, location: V1DirectPeerLocation? = null) = V1DirectChatEntry(
+        V1DirectConversation(seed % 8, CompanionDirectState.READY, 3uL, binding(seed)),
+        listOf(V1DirectMessage(1u, false, "At the trailhead now.", null, 1_000L)), peerLocation = location)
+    private fun contact(seed: Int, name: String) =
+        MeshTrailContact(key(seed), name, 1_000L, MeshTrailContactSource.CODE)
+
+    private val prefs = MemoryV1ContactPrefs()
+    private val actions = mutableListOf<V1DirectAction>()
+
+    @Before fun fresh() {
+        V1ConversationOnScreen.openKey = null
+    }
+
+    @Composable
+    private fun Shown(book: V1ContactBook, content: @Composable () -> Unit) {
+        CompositionLocalProvider(
+            LocalV1ContactBook provides book,
+            LocalV1ContactPrefs provides prefs,
+            LocalV1PhoneGps provides { _ -> V1PhoneGpsReading(V1PhoneGpsState.OFF) },
+        ) { MaterialTheme { content() } }
+    }
+
+    private fun dialogButton(text: String) = ui.onNode(hasText(text) and hasAnyAncestor(isDialog()))
+
+    @Test fun theChatKeepsTheConversationAndOpensChatOptions() {
+        val ana = chat(10, V1DirectPeerLocation(451_000, 190_000, 30, 1_000L, 3uL))
+        val book = MemoryV1ContactBook(listOf(contact(10, "Ana")))
+        ui.setContent {
+            Shown(book) {
+                V1MessagesScreen("Device connected", {}, nowMillis = { 2_000L }, openRequest = 1, openTarget = ana.key.key,
+                    directChat = V1DirectChatState(available = true, chats = listOf(ana)),
+                    onDirectAction = { actions += it; true }, connected = true)
+            }
+        }
+        // Title bar: the name from the contact memory, who shares, and the options button (D-285 item 1).
+        ui.onNodeWithText("Ana").assertExists()
+        ui.onNodeWithText("Ana shares location").assertExists()
+        ui.onNodeWithText("At the trailhead now.").assertExists()
+        // Location, End chat and Block left the chat screen; "Connected" is said on Chat options.
+        listOf("End chat", "Block", "Share my location", "Their location", "Connected").forEach {
+            ui.onNodeWithText(it, substring = true).assertDoesNotExist()
+        }
+        ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+
+        ui.onNodeWithText(V1ChatOptionsText.TITLE).assertExists()
+        ui.onNodeWithText(checkNotNull(MeshTrailDeviceId.of(key(10)))).assertExists()
+        ui.onNodeWithText("Known · Added by code").assertExists()
+        ui.onNodeWithText("Connected").assertExists()
+        ui.onNodeWithText("Their location:", substring = true).assertExists()
+        ui.onNodeWithText("Share my location").performScrollTo()
+        ui.onNodeWithText(V1ChatOptionsText.MUTE).performScrollTo()
+        ui.onNodeWithText(V1ChatOptionsText.MUTE_HELP).assertExists()
+        ui.onNodeWithText(V1ChatOptionsText.EXPORT).performScrollTo()
+        ui.onNodeWithText(V1ChatOptionsText.LATER).assertExists()
+        // D-285 item 6 and D-289: no Verify; D-287: no Rename.
+        listOf("Verify", "Verified", "Rename").forEach { ui.onNodeWithText(it, substring = true).assertDoesNotExist() }
+
+        ui.onNodeWithText(V1ChatOptionsText.END).performScrollTo().performClick()
+        ui.onNodeWithText(V1ChatOptionsText.endText("Ana")).assertExists()
+        dialogButton(V1ChatOptionsText.KEEP).performClick()
+        assertTrue(actions.none { it is V1DirectAction.End })
+        ui.onNodeWithText(V1ChatOptionsText.END).performScrollTo().performClick()
+        dialogButton(V1ChatOptionsText.END).performClick()
+        ui.runOnIdle { assertEquals(V1DirectAction.End(ana.binding), actions.last()) }
+
+        ui.onNodeWithText(V1ChatOptionsText.BLOCK).performScrollTo().performClick()
+        ui.onNodeWithText("Block Ana's device?").assertExists()
+        ui.onNodeWithText(V1ChatOptionsText.blockText(ana.binding.peerCheckCode())).assertExists()
+        dialogButton(V1ChatOptionsText.BLOCK_CONFIRM).performClick()
+        ui.runOnIdle { assertEquals(V1DirectAction.Block(ana.binding), actions.last()) }
+
+        // Mute is per chat on this phone.
+        ui.onNodeWithText(V1ChatOptionsText.MUTE).performScrollTo().performClick()
+        ui.runOnIdle { assertTrue(prefs.muted(ana.binding)) }
+        ui.onNodeWithText("Back").performScrollTo().performClick()
+        ui.onNodeWithText("At the trailhead now.").assertExists()
+    }
+
+    @Test fun openingChatOptionsKeepsSharingOn() {
+        // I-337 interim rule: sharing covers the chat and its Chat options; leaving both still withdraws consent.
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        shadowOf(app.getSystemService(LocationManager::class.java)).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+        val board = CountingBoard()
+        val authority = V1GroupLocationAuthority(LocationBinding(LocationAudience(LocationAudienceKind.DIRECT, 7, 1), 9),
+            board) { true }
+        val ana = chat(10)
+        ui.setContent {
+            Shown(MemoryV1ContactBook(listOf(contact(10, "Ana")))) {
+                V1MessagesScreen("Device connected", {}, nowMillis = { 2_000L }, openRequest = 1, openTarget = ana.key.key,
+                    directChat = V1DirectChatState(available = true, chats = listOf(ana)),
+                    onDirectAction = { actions += it; true }, connected = true, directLocationAuthority = { authority })
+            }
+        }
+        ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        ui.onNodeWithText("Share my location").performScrollTo().performClick()
+        ui.onNodeWithText("Stop sharing").assertExists()
+        ui.onNodeWithText("Your location: ${PhoneLocationState.WAITING_FOR_FIX.label}").assertExists()
+
+        ui.onNodeWithText("Back").performScrollTo().performClick()
+        ui.onNodeWithText("You share your location").assertExists()
+        ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        ui.onNodeWithText("Stop sharing").performScrollTo()
+        ui.runOnIdle { assertEquals(0, board.withdrawals) }
+
+        // Back to the chat, then to Messages: the chat and its options are both closed, so sharing stops.
+        ui.onNodeWithText("Back").performScrollTo().performClick()
+        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithText("Messages").assertExists()
+        ui.runOnIdle { assertEquals(1, board.withdrawals) }
+    }
+
+    @Test fun aMutedChatStillPostsNeedAssistance() {
+        // D-285 item 7: Mute notifications for this chat; Need assistance always comes through.
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val notifications = AndroidV1MessageNotifications(app)
+        val ana = chat(10)
+        val contacts = listOf(contact(10, "Ana"))
+        prefs.setMuted(ana.binding, true)
+        notifications.showDirect(ana, V1DirectMessage(2u, false, "Camp at 6", null, 1_000L), prefs, contacts)
+        assertEquals(0, shadowOf(manager).allNotifications.size)
+        notifications.showDirect(ana, V1DirectMessage(3u, false, V1DirectChatRules.assistanceLabel, null, 1_000L), prefs, contacts)
+        val urgent = shadowOf(manager).allNotifications.single()
+        assertEquals(AndroidV1MessageNotifications.ASSISTANCE_CHANNEL_ID, urgent.channelId)
+        // Named by the device's own name from the contact memory (D-287).
+        assertEquals("Ana", urgent.extras.getString(Notification.EXTRA_TITLE))
+        prefs.setMuted(ana.binding, false)
+        notifications.showDirect(ana, V1DirectMessage(4u, false, "Camp at 7", null, 1_000L), prefs, contacts)
+        assertEquals(2, shadowOf(manager).allNotifications.size)
+    }
+
+    @Test fun contactsListPeopleThenBlockedAndOpenTheirPages() {
+        val ana = chat(10)
+        val book = MemoryV1ContactBook(listOf(contact(10, "Ana"), contact(20, "Jovana"), contact(30, "Luka")))
+        val stranger = V1DirectBlockedPeer(1, key(90))
+        val luka = V1DirectBlockedPeer(0, key(30))
+        var state by mutableStateOf(V1DirectChatState(available = true, chats = listOf(ana), blocked = listOf(luka, stranger)))
+        ui.setContent {
+            Shown(book) {
+                V1MessagesScreen("Device connected", {}, nowMillis = { 2_000L }, directChat = state,
+                    onDirectAction = { actions += it; true }, connected = true)
+            }
+        }
+        // D-285 item 3: Contacts in the Messages title bar, beside Add a person.
+        ui.onNodeWithContentDescription(V1PeopleNearbyText.TITLE).assertExists()
+        ui.onNodeWithContentDescription(V1ContactsText.TITLE).performClick()
+        ui.onNodeWithText(V1ContactsText.INTRO).assertExists()
+        ui.onNodeWithText(V1ContactsText.CHAT_OPEN).assertExists()
+        ui.onNodeWithText(V1ContactsText.NO_CHAT).assertExists()
+        // D-285 item 4: the blocked devices at the bottom, with a clear mark.
+        ui.onNodeWithText(V1ContactsText.BLOCKED_BEFORE_CHAT).performScrollTo()
+        // The heading, and Luka's row.
+        ui.onAllNodesWithText(V1ContactsText.BLOCKED, useUnmergedTree = true).assertCountEquals(2)
+
+        // A contact with an open chat opens that chat's Chat options; Remove is not offered there.
+        ui.onNodeWithText("Ana").performClick()
+        ui.onNodeWithText(V1ChatOptionsText.TITLE).assertExists()
+        ui.onNodeWithText(V1ChatOptionsText.REMOVE).assertDoesNotExist()
+        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithText(V1ContactsText.INTRO).assertExists()
+
+        // A contact with no chat: Start a chat and Remove from contacts (D-285 item 8).
+        ui.onNodeWithText("Jovana").performClick()
+        ui.onNodeWithText(V1ChatOptionsText.CONTACT_TITLE).assertExists()
+        ui.onNodeWithText(V1ChatOptionsText.START_CHAT).assertExists()
+        ui.onNodeWithText(V1ChatOptionsText.REMOVE).performScrollTo().performClick()
+        ui.onNodeWithText("Remove Jovana from contacts?").assertExists()
+        dialogButton(V1ChatOptionsText.REMOVE_CONFIRM).performClick()
+        ui.onNodeWithText(V1ContactsText.INTRO).assertExists()
+        ui.onNodeWithText("Jovana").assertDoesNotExist()
+        assertEquals(listOf("Ana", "Luka"), book.contacts().map { it.name })
+
+        // A blocked contact: the band, Unblock, and Remove that keeps the block.
+        ui.onNodeWithText("Luka").performScrollTo().performClick()
+        ui.onNodeWithText(V1ChatOptionsText.BLOCKED_BAND).assertExists()
+        ui.onNodeWithText(V1ChatOptionsText.REMOVE_HELP_BLOCKED).performScrollTo()
+        ui.onNodeWithText(V1ChatOptionsText.UNBLOCK).performScrollTo().performClick()
+        ui.runOnIdle { assertTrue((actions.last() as V1DirectAction.Unblock).peer.peer.contentEquals(key(30))) }
+        // Once the device has unblocked it, Luka is an ordinary contact again.
+        state = state.copy(blocked = listOf(stranger))
+        ui.onNodeWithText(V1ChatOptionsText.START_CHAT).assertExists()
+        ui.onNodeWithText("Back").performClick()
+
+        // A device blocked before any chat: its device ID, Unblock, nothing to remove.
+        ui.onNodeWithText(checkNotNull(MeshTrailDeviceId.of(key(90)))).performScrollTo().performClick()
+        ui.onNodeWithText(V1ChatOptionsText.UNBLOCK).assertExists()
+        ui.onNodeWithText(V1ChatOptionsText.REMOVE).assertDoesNotExist()
+        ui.onNodeWithText("Back").performClick()
+
+        // Start a chat goes to Add a person.
+        ui.onNodeWithText("Luka").performScrollTo().performClick()
+        ui.onNodeWithText(V1ChatOptionsText.START_CHAT).performClick()
+        ui.onNodeWithText(V1PeopleNearbyText.INTRO).assertExists()
+    }
+
+    @Test fun aNicknameShowsInsteadOfTheDeviceName() {
+        // D-290: two contacts can both be called David; a nickname on this phone tells them apart.
+        val david = chat(10)
+        val book = MemoryV1ContactBook(listOf(contact(10, "David"), contact(20, "David")))
+        ui.setContent {
+            Shown(book) {
+                V1MessagesScreen("Device connected", {}, nowMillis = { 2_000L }, openRequest = 1, openTarget = david.key.key,
+                    directChat = V1DirectChatState(available = true, chats = listOf(david)),
+                    onDirectAction = { actions += it; true }, connected = true)
+            }
+        }
+        ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        ui.onNodeWithText(V1ChatOptionsText.SET_NICKNAME).performScrollTo().performClick()
+        ui.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("David (bike)")
+        ui.onNodeWithText(V1ChatOptionsText.SAVE).performScrollTo().performClick()
+        ui.runOnIdle { assertEquals("David (bike)", prefs.nickname(key(10))) }
+        ui.onNodeWithText(V1ChatOptionsText.theirName("David")).performScrollTo()
+        ui.onNodeWithText(V1ChatOptionsText.CHANGE_NICKNAME).assertExists()
+        ui.onNodeWithText("Back").performScrollTo().performClick()
+        ui.onNodeWithText("David (bike)").assertExists()
+        // Contacts: the nickname, and the other David by the device's own name.
+        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithText("David (bike)").assertExists()
+        ui.onNodeWithContentDescription(V1ContactsText.TITLE).performClick()
+        ui.onNodeWithText("David").assertExists()
+        ui.onNodeWithText("David (bike)").assertExists()
+    }
+
+    @Test fun aGroupChatsOptionsButtonOpensTheGroupTab() {
+        // D-285 item 10: no group page of its own; the options button opens the Group tab.
+        val names = object : V1GroupNameStore {
+            override fun name(groupId: ULong) = "Ridge crew"
+            override fun administrator(groupId: ULong) = false
+            override fun save(groupId: ULong, name: String, administrator: Boolean) = false
+        }
+        val group = V1BoardGroupSummary(0, 5uL, 2u, 1, listOf(V1BoardGroupMember("Admin", true, "aa00000000000000")),
+            distrusted = false)
+        var groupTab = 0
+        ui.setContent {
+            CompositionLocalProvider(LocalV1GroupNames provides names) {
+                Shown(MemoryV1ContactBook()) {
+                    V1MessagesScreen("Device connected", {}, groupChat = V1GroupChatState(available = true),
+                        groups = V1BoardGroupState(supported = true, available = true, groups = listOf(group)),
+                        onOpenGroupTab = { groupTab++ })
+                }
+            }
+        }
+        ui.onNodeWithText("Ridge crew").performClick()
+        ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        ui.runOnIdle { assertEquals(1, groupTab) }
+    }
+
+    private class CountingBoard : PhoneLocationBoard {
+        var withdrawals = 0
+        override fun laneAvailable(binding: LocationBinding) = true
+        override fun consent(binding: LocationBinding, result: (Boolean) -> Unit) = result(true)
+        override fun withdraw(binding: LocationBinding) { withdrawals++ }
+        override fun start(binding: LocationBinding, fix: PhoneLocationFix, result: (Long?) -> Unit) = result(1L)
+        override fun renew(binding: LocationBinding, lease: Long, fix: PhoneLocationFix?, result: (Boolean) -> Unit) = result(true)
+        override fun stop(binding: LocationBinding, lease: Long) = Unit
+    }
+}

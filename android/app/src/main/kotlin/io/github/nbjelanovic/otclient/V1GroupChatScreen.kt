@@ -17,6 +17,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
@@ -118,6 +120,8 @@ internal fun V1GroupConversationScreen(
     draft: String,
     onDraftChange: (String) -> Unit,
     onSend: (String) -> Boolean,
+    /** D-285 item 10: the options button opens the Group tab; no group page of its own yet. */
+    onOptions: () -> Unit = {},
 ) {
     val key = entry.key.key
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -164,6 +168,9 @@ internal fun V1GroupConversationScreen(
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
             Text(entry.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            IconButton(onClick = onOptions) {
+                Icon(V1ChatIcons.Info, contentDescription = V1ChatOptionsText.OPTIONS)
+            }
         }
         Column(Modifier.weight(1f).fillMaxWidth().testTag(V1_CONVERSATION_HISTORY_TAG).verticalScroll(historyScroll)
             .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -4,6 +4,59 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-11
 
+### OT-0431 Chat options page and Contacts (Portfolio I-337, I-336)
+
+Part of #95. Built to the owner's decisions D-285, D-289 and D-290 from the decided proposal
+(`D:\LimitedUnderground\Build\trail-app-design\person-page\PROPOSAL.md`, mockups in Dark and Light). Desk
+work only; no phone or board was touched.
+
+- Chat: the messages, quick statuses and box stay. The title bar has Back, the name, one line while anyone
+  shares location ("You and Ana share location", "Ana shares location", "You share your location") and a
+  Chat options button (spoken "Chat options"); tapping the name opens it too. The Location card and the End
+  chat and Block buttons left the chat screen. The chat's state line shows only while it is not Connected.
+- Chat options: the name, the device ID as the check, Known and how the device was added (no Verified,
+  D-289), the connection; Location with today's controls; Contact with a nickname kept on this phone only
+  (D-290, stored apart from the device's own name, so the lookalike check keeps comparing that) and Mute
+  notifications for this chat (Need assistance always comes through); Conversation with Export shown as
+  Later; then, set apart in the warning colour (D-285 item 9), End chat and Block this device, each with its
+  confirmation in the decided wording. No Rename of the device's name and no Verify.
+- Nicknames and mutes are kept in one private file beside the contact file (`v1-contact-prefs`, in the
+  folder that is not backed up, written through the same atomic write; a file this app can't read is kept and
+  never written over), not in Android preferences: the OT-088 privacy boundary admits it explicitly
+  (`android_release_admission_tests.py`).
+- Interim location rule: sharing used to stop when the chat screen was left (`V1DirectLocation.kt`). Its
+  scope now covers the chat and its Chat options page, so opening Chat options keeps it on; leaving both
+  still withdraws consent, and the card says so. Sharing that stays on with the app closed (D-286) is the
+  location session's work.
+- Contacts, from a button in the Messages title bar beside Add a person: the phone's contact memory by
+  name, "Known, chat open" or "Known, no chat"; blocked devices at the bottom with a block mark, a device
+  blocked before any chat by its device ID. A contact with an open chat opens its Chat options; one with no
+  chat gets Start a chat (Add a person) and Remove from contacts, which is refused while a chat with it is
+  open; a blocked device gets Unblock. The separate Blocked devices screen is gone. Two contacts with the
+  same name are both listed plainly (no lookalike warning between contacts, D-290).
+- Names, after the D-287 name exchange (OT-0432) was merged in: one order everywhere (chat title, Messages,
+  Contacts, Chat options, notifications): the nickname, then the device's own name in the contact memory,
+  then the name its board reports now (`V1DirectChatRules.peerName`), then "Chat with" the Device ID. Chat
+  options shows the device's own name beside a nickname. The direct-chat notification honours Mute.
+- Group chat: an options button that opens the Group tab (D-285 item 10).
+- D-289 (no Verified): Chat options, Contacts and Add a person show Known only, and
+  `MeshTrailPersonMark.Verified` is deleted (OT-0432 had already removed the stored flag and `verify()`).
+  The proposal and mockups still show Verify and Verified; they were not changed.
+- Not built: Block for a contact with no open chat (the mockup shows it; the device's Block needs the chat,
+  Portfolio I-340).
+- Tests: `V1ChatOptionsUiTest` (the chat's title bar and what left it; Chat options content; End and Block
+  confirmations; opening Chat options keeps sharing on and leaving both stops it; a muted chat still posts
+  Need assistance; Contacts order, blocked mark, Remove refused with an open chat, Unblock, Start a chat; a
+  nickname shown instead of the device's name; the group options button opens the Group tab),
+  `V1AddPersonUiTest` and `V1ScreenSizeMatrixTest` (Add a person with Known marks only),
+  `V1ContactsRulesTest` (rows, Remove, mute per chat, nicknames, the title line) and
+  `V1ChatOptionsLayoutTest` (the chat, Chat options, its confirmations, Contacts and the contact pages at
+  360 and 320 dp, 100 % and 200 % text, Dark and Light: every control and text reachable and whole).
+  `aChatIsNamedInOneOrderEverywhere` checks the naming order; `V1ContactPrefsStoreTest` the nickname file.
+  Results after merging main (with OT-0432) and moving nicknames into the file: protocol 177, Debug app
+  1,244 and Release app 1,007 tests, 0 failures; `lintDebug` and `lintRelease` no issues;
+  `android_release_admission_tests.py` and the documentation checks pass.
+
 ### OT-0428 A chat message is never turned away without a word (Portfolio I-330)
 
 Part of #95. From the 2026-12-11 PM rerun (app and boards from `bc6179a9`). Desk work only; no phone or

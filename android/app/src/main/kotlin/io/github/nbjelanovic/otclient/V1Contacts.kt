@@ -94,6 +94,19 @@ internal class V1ContactMemory(private val nowMillis: () -> Long = System::curre
         return true
     }
 
+    /**
+     * I-336 (D-285 item 8): Remove from contacts. The screens offer it only while this phone has no chat with that
+     * device ([V1ContactsRules.canRemove]); the device's blocked list is the device's own and is not changed here.
+     */
+    @Synchronized
+    fun remove(key: ByteArray): Boolean {
+        val index = contacts.indexOfFirst { it.sameKey(key) }
+        if (index < 0) return false
+        contacts.removeAt(index)
+        save()
+        return true
+    }
+
     /** The oldest contact gives way; false only when there is none. */
     private fun evictOne(): Boolean {
         val oldest = contacts.withIndex().minByOrNull { it.value.firstSeenMillis } ?: return false
@@ -194,6 +207,29 @@ internal class AndroidV1ContactStorage(context: Context) : V1ContactStorage {
     private val file = AtomicFile(context.noBackupFilesDir.resolve(FILE_NAME))
     private val kept = (1..KEPT_COPIES).map { AtomicFile(file.baseFile.resolveSibling(KEPT_NAME + it)) }
 
+    /**
+     * I-336, I-337: the file beside the contacts that holds this phone's nicknames (D-290) and muted chats (D-285
+     * item 7), in the same private folder, not backed up ([V1ContactPrefsCodec]).
+     */
+    val prefs: V1ContactPrefsStorage = object : V1ContactPrefsStorage {
+        private val prefsFile = AtomicFile(file.baseFile.resolveSibling(PREFS_NAME))
+
+        override fun read(): ByteArray? = synchronized(LOCK) {
+            try {
+                // The size is checked before anything is read.
+                if (prefsFile.baseFile.length() > V1ContactPrefsCodec.MAX_BYTES) null else prefsFile.readFully()
+            } catch (_: FileNotFoundException) {
+                ByteArray(0)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        override fun write(bytes: ByteArray): Boolean = synchronized(LOCK) {
+            bytes.size <= V1ContactPrefsCodec.MAX_BYTES && commit(prefsFile, bytes)
+        }
+    }
+
     override fun read(): V1ContactLoad = synchronized(LOCK) {
         try {
             // The size is checked before anything is read.
@@ -240,6 +276,8 @@ internal class AndroidV1ContactStorage(context: Context) : V1ContactStorage {
         /** "v1-contacts.kept1" to "v1-contacts.kept4". */
         const val KEPT_NAME = "v1-contacts.kept"
         const val KEPT_COPIES = 4
+        /** I-336, I-337: nicknames and muted chats ([prefs]). */
+        const val PREFS_NAME = "v1-contact-prefs"
         val LOCK = Any()
     }
 }

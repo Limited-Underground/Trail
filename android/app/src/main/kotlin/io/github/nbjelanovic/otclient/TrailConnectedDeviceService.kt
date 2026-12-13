@@ -162,7 +162,7 @@ class TrailConnectedDeviceService : Service() {
                 attachGroupChat { message -> notifications.showGroup(message, boardGroupState(), groupNames) }
                 // Task 6: one notification per text received in a chat outside a group.
                 attachDirectChat { chat, message -> notifications.showDirect(chat, message) }
-                // D-271: the phone's contact memory (Known / Verified in Add a person), kept on this phone.
+                // D-271: the phone's contact memory (Known in Add a person), kept on this phone.
                 V1DirectChatStore.process.contacts.attach(AndroidV1ContactStorage(applicationContext))
                 // I-330: a chat message turned away is logged by the check's name (never its text).
                 V1DirectChatStore.process.sendRefused = operationLog::recordChatSendRefused

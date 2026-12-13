@@ -189,10 +189,6 @@ class MeshTrailContact(
 /** What the Add a person list shows next to a name (DESIGN.md 4.1, 5.1). */
 sealed interface MeshTrailPersonMark {
     /**
-     * D-289: never given any more (there is no Verified). Kept only while screens still name it; remove it with them.
-     */
-    data class Verified(val contactName: String, val renamed: Boolean = false) : MeshTrailPersonMark
-    /**
      * A remembered contact. [renamed]: it now uses a name that does not compare the same as the one the person knows
      * it by.
      */

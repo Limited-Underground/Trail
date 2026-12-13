@@ -1,0 +1,443 @@
+package io.github.nbjelanovic.otclient
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import io.github.nbjelanovic.otprotocol.MeshTrailContact
+import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
+
+/**
+ * I-337 (D-285, D-289, D-290): the words of Chat options and the contact page, in one place for the screens and
+ * their tests. Design: `D:\LimitedUnderground\Build\trail-app-design\person-page\PROPOSAL.md` section 5.
+ */
+internal object V1ChatOptionsText {
+    const val TITLE = "Chat options"
+    /** Spoken for the options button in a chat's title bar. */
+    const val OPTIONS = "Chat options"
+    const val CONTACT_TITLE = "Contact"
+    const val DEVICE_ID = "Device ID"
+    const val KNOWN = "Known"
+    fun added(source: MeshTrailContactSource) = when (source) {
+        MeshTrailContactSource.CODE -> "Added by code"
+        MeshTrailContactSource.QR -> "Added by QR"
+        MeshTrailContactSource.NEARBY -> "Added from people nearby"
+    }
+    const val NOT_CONNECTED = "Your device isn't connected."
+
+    const val LOCATION = "Location"
+    const val LOCATION_NOT_READY = "Location can be shared once the chat is connected."
+
+    const val CONTACT = "Contact"
+    const val NICKNAME = "Nickname"
+    /** D-290: kept on this phone only; the other device keeps sending its own name. */
+    const val NICKNAME_HELP = "Only on this phone. The other device still sends its own name."
+    fun theirName(name: String) = "Their device's name: $name"
+    const val SET_NICKNAME = "Set nickname"
+    const val CHANGE_NICKNAME = "Change nickname"
+    const val REMOVE_NICKNAME = "Remove nickname"
+    const val SAVE = "Save"
+    const val CANCEL = "Cancel"
+    const val MUTE = "Mute notifications"
+    const val MUTE_HELP = "Need assistance always comes through."
+
+    const val CONVERSATION = "Conversation"
+    const val EXPORT = "Export conversation"
+    const val EXPORT_HELP = "Save the messages as a text file."
+    const val LATER = "Later"
+
+    const val END = "End chat"
+    fun endHelp(who: String?) = "Your device stops this chat." + (who?.let { " $it stays in your contacts." } ?: "")
+    const val END_TITLE = "End this chat?"
+    fun endText(who: String?) = "Your device stops this chat and forgets its keys." +
+        (who?.let { " $it stays in your contacts." } ?: "") + " To talk again, start a new chat."
+    const val KEEP = "Keep"
+    const val BLOCK = "Block this device"
+    const val BLOCK_HELP = "Ends the chat and refuses new chats from it."
+    const val BLOCK_HELP_NO_CHAT = "Refuses new chats from it."
+    fun blockTitle(name: String?) = if (name != null) "Block $name's device?" else "Block this device?"
+    fun blockText(id: String) = "The chat ends, and device $id can't start a new chat with yours. You can unblock it in Contacts."
+    const val BLOCK_CONFIRM = "Block"
+
+    const val START_CHAT = "Start a chat"
+    const val REMOVE = "Remove from contacts"
+    const val REMOVE_HELP = "Forgets this device on this phone."
+    const val REMOVE_HELP_BLOCKED = "Forgets this device on this phone. It stays blocked."
+    fun removeTitle(name: String?) = if (name != null) "Remove $name from contacts?" else "Remove this device from contacts?"
+    const val REMOVE_TEXT = "This phone forgets this device and its nickname. It comes back if you have a chat with it again."
+    const val REMOVE_CONFIRM = "Remove"
+    const val BLOCKED = "Blocked"
+    const val BLOCKED_BAND = "Blocked. This device can't start a chat with yours."
+    const val UNBLOCK = "Unblock"
+}
+
+/** Icons drawn for MeshTrail's chat screens (24 dp outlines, tinted by their button), like [V1AppIcons]. */
+internal object V1ChatIcons {
+    private fun outline(name: String, block: PathBuilder.() -> Unit): ImageVector =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+            pathBuilder = block,
+        ).build()
+
+    private fun PathBuilder.circle(cx: Float, cy: Float, r: Float) {
+        moveTo(cx - r, cy)
+        arcToRelative(r, r, 0f, true, true, 2 * r, 0f)
+        arcToRelative(r, r, 0f, true, true, -2 * r, 0f)
+    }
+
+    /** An "i" in a circle: Chat options. */
+    val Info: ImageVector = outline("Info") {
+        circle(12f, 12f, 9f)
+        moveTo(12f, 11f); lineTo(12f, 16.5f)
+        moveTo(12f, 7.5f); lineTo(12f, 7.6f)
+    }
+
+    /** A person on a card: Contacts. */
+    val Contacts: ImageVector = outline("Contacts") {
+        moveTo(5f, 3f); lineTo(19f, 3f); lineTo(19f, 21f); lineTo(5f, 21f); close()
+        circle(12f, 10f, 2.6f)
+        moveTo(8f, 17f); curveTo(8.5f, 14.8f, 10f, 13.8f, 12f, 13.8f); curveTo(14f, 13.8f, 15.5f, 14.8f, 16f, 17f)
+    }
+
+    /** A person with a plus: Add a person. */
+    val AddPerson: ImageVector = outline("AddPerson") {
+        circle(9f, 8f, 3.5f)
+        moveTo(2.5f, 20f); curveTo(3f, 16.2f, 5.5f, 14.2f, 9f, 14.2f); curveTo(12.5f, 14.2f, 15f, 16.2f, 15.5f, 20f)
+        moveTo(19f, 8f); lineTo(19f, 14f)
+        moveTo(16f, 11f); lineTo(22f, 11f)
+    }
+
+    /** A circle with a slash: blocked. */
+    val Block: ImageVector = outline("Block") {
+        circle(12f, 12f, 9f)
+        moveTo(5.6f, 5.6f); lineTo(18.4f, 18.4f)
+    }
+}
+
+/**
+ * D-285 item 1: one Chat options page per chat. The name, the device ID as the check and the mark; Location (the
+ * sharing as it works today, kept on while this page is open, I-337); Contact (nickname D-290, mute D-285 item 7; no
+ * Verify, D-289); Conversation (Export, Later); then, set apart in the warning colour, End chat and Block (D-285 item 9).
+ */
+@Composable
+internal fun V1ChatOptionsScreen(
+    chat: V1DirectChatEntry,
+    state: V1DirectChatState,
+    sharing: V1DirectLocationScope,
+    connected: Boolean,
+    contact: MeshTrailContact?,
+    /** The nickname or the device's own name; null when neither is known. */
+    personName: String?,
+    /** The device's own name (remembered, else as its board reports it), shown beside a nickname. */
+    deviceName: String? = null,
+    prefs: V1ContactPrefs,
+    onAction: (V1DirectAction) -> Boolean,
+    onBack: () -> Unit,
+    nowMillis: () -> Long,
+) {
+    // Read here so a nickname, a mute or a removal shows at once.
+    val revision = V1ContactsRevision.value.collectAsState().value
+    var confirm by rememberSaveable { mutableStateOf<String?>(null) }
+    val id = chat.binding.peerCheckCode()
+    val inContacts = contact != null
+    val who = personName.takeIf { inContacts }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+        Text(V1ChatOptionsText.TITLE, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
+        V1PersonHeader(personName, id, contact, blocked = false,
+            state = if (connected) V1DirectChatRules.stateText(chat.conversation.state) else V1ChatOptionsText.NOT_CONNECTED)
+
+        V1OptionsHeading(V1ChatOptionsText.LOCATION)
+        if (chat.conversation.composerEnabled) V1DirectLocationCard(chat, sharing, connected, nowMillis)
+        else Text(V1ChatOptionsText.LOCATION_NOT_READY, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+        V1OptionsHeading(V1ChatOptionsText.CONTACT)
+        if (inContacts) V1NicknameRow(chat.binding.peer, personName, deviceName, prefs, revision)
+        val muted = prefs.muted(chat.binding)
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp)
+            .toggleable(value = muted, role = Role.Switch, onValueChange = { prefs.setMuted(chat.binding, it) }),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(V1ChatOptionsText.MUTE, style = MaterialTheme.typography.titleMedium)
+                Text(V1ChatOptionsText.MUTE_HELP, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = muted, onCheckedChange = null)
+        }
+
+        V1OptionsHeading(V1ChatOptionsText.CONVERSATION)
+        // Export comes later (D-285): shown, not usable.
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).semantics(mergeDescendants = true) { disabled() },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(V1ChatOptionsText.EXPORT, style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(V1ChatOptionsText.EXPORT_HELP, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(V1ChatOptionsText.LATER, style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        // Set apart at the bottom, in the warning colour (D-285 item 9).
+        Spacer(Modifier.height(8.dp))
+        HorizontalDivider()
+        V1WarningRow(V1ChatOptionsText.END, V1ChatOptionsText.endHelp(who), enabled = !state.busy) { confirm = "end" }
+        V1WarningRow(V1ChatOptionsText.BLOCK, V1ChatOptionsText.BLOCK_HELP, enabled = !state.busy) { confirm = "block" }
+        V1DirectChatRules.notice(state, chat.binding, sendRefused = false)?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+    }
+    when (confirm) {
+        "end" -> V1ConfirmDialog(V1ChatOptionsText.END_TITLE, V1ChatOptionsText.endText(who), V1ChatOptionsText.END,
+            V1ChatOptionsText.KEEP, onDismiss = { confirm = null }) {
+            confirm = null
+            // Ending the chat ends its sharing too.
+            sharing.close()
+            onAction(V1DirectAction.End(chat.binding))
+        }
+        "block" -> V1ConfirmDialog(V1ChatOptionsText.blockTitle(personName), V1ChatOptionsText.blockText(id),
+            V1ChatOptionsText.BLOCK_CONFIRM, V1ChatOptionsText.CANCEL, onDismiss = { confirm = null }) {
+            confirm = null
+            sharing.close()
+            onAction(V1DirectAction.Block(chat.binding))
+        }
+    }
+}
+
+/**
+ * I-336: a contact with no open chat (Start a chat, Remove from contacts), or a blocked device (Unblock; Remove when
+ * it is also a contact). A contact with an open chat opens [V1ChatOptionsScreen] instead.
+ */
+@Composable
+internal fun V1ContactScreen(
+    contact: MeshTrailContact?,
+    blocked: V1DirectBlockedPeer?,
+    /** The nickname or the device's own name; null when neither is known. */
+    personName: String?,
+    deviceId: String,
+    state: V1DirectChatState,
+    prefs: V1ContactPrefs,
+    onAction: (V1DirectAction) -> Boolean,
+    onStartChat: () -> Unit,
+    /** False when this phone refused (an open chat with that device, D-285 item 8). */
+    onRemove: () -> Boolean,
+    onBack: () -> Unit,
+) {
+    // Read here so a nickname, a mute or a removal shows at once.
+    val revision = V1ContactsRevision.value.collectAsState().value
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+        Text(V1ChatOptionsText.CONTACT_TITLE, style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.semantics { heading() })
+        V1PersonHeader(personName, deviceId, contact, blocked = blocked != null, state = null)
+        if (blocked != null) {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer)) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(V1ChatIcons.Block, contentDescription = null)
+                    Text(V1ChatOptionsText.BLOCKED_BAND, modifier = Modifier.weight(1f))
+                }
+            }
+            OutlinedButton(onClick = { onAction(V1DirectAction.Unblock(blocked)) }, enabled = !state.busy,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.UNBLOCK) }
+        } else {
+            Button(onClick = onStartChat, modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.START_CHAT) }
+        }
+        if (contact != null) {
+            V1NicknameRow(contact.key, personName, contact.name.takeIf { it.isNotBlank() }, prefs, revision)
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider()
+            V1WarningRow(V1ChatOptionsText.REMOVE,
+                if (blocked != null) V1ChatOptionsText.REMOVE_HELP_BLOCKED else V1ChatOptionsText.REMOVE_HELP) { confirm = true }
+        }
+        state.generalNotice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+    if (confirm) V1ConfirmDialog(V1ChatOptionsText.removeTitle(personName), V1ChatOptionsText.REMOVE_TEXT,
+        V1ChatOptionsText.REMOVE_CONFIRM, V1ChatOptionsText.CANCEL, onDismiss = { confirm = false }) {
+        confirm = false
+        onRemove()
+    }
+}
+
+/** The person at the top of Chat options and the contact page: name, the device ID as the check, the mark. */
+@Composable
+private fun V1PersonHeader(name: String?, deviceId: String, contact: MeshTrailContact?, blocked: Boolean, state: String?) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        V1PersonMark(name, blocked)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            name?.let { Text(it, style = MaterialTheme.typography.headlineSmall) }
+            Text(V1ChatOptionsText.DEVICE_ID, style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val look = LocalMeshTrailLook.current
+            Text(deviceId, style = MaterialTheme.typography.titleMedium, fontFamily = look.monoFamily,
+                fontWeight = look.monoWeight)
+            if (blocked) Text(V1ChatOptionsText.BLOCKED, color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            // D-289: Known only; no Verified.
+            if (contact != null) Text("${V1ChatOptionsText.KNOWN} \u00B7 ${V1ChatOptionsText.added(contact.source)}",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            state?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        }
+    }
+}
+
+/** The round mark beside a person: their initial, a device for a device with no name, the block sign when blocked. */
+@Composable
+internal fun V1PersonMark(name: String?, blocked: Boolean) {
+    val background = if (blocked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
+    val content = if (blocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
+    Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clip(CircleShape).background(background),
+        contentAlignment = Alignment.Center) {
+        when {
+            blocked -> Icon(V1ChatIcons.Block, contentDescription = null, tint = content)
+            name == null -> Icon(V1AppIcons.Device, contentDescription = null, tint = content)
+            else -> Text(V1ContactNames.initial(name), color = content, style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun V1OptionsHeading(text: String) {
+    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 8.dp).semantics { heading() })
+}
+
+/** End chat, Block, Remove: a row in the warning colour, with what it does under it. */
+@Composable
+private fun V1WarningRow(title: String, help: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.error)
+        Text(help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** A confirmation whose text scrolls while its buttons stay in view; the confirm button is in the warning colour. */
+@Composable
+private fun V1ConfirmDialog(
+    title: String,
+    text: String,
+    confirmLabel: String,
+    dismissLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(text) } },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text(dismissLabel) } })
+}
+
+/**
+ * D-290: the person's own name for this device, kept on this phone; the device's own name is shown beside it.
+ * Edited on the page itself, so the box and its buttons scroll with the page at large text.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun V1NicknameRow(peer: ByteArray, personName: String?, deviceName: String?, prefs: V1ContactPrefs, revision: Int) {
+    // [revision] changes with every nickname saved, so this row reads it again.
+    val nickname = remember(revision, peer.contentHashCode()) { prefs.nickname(peer) }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var value by rememberSaveable { mutableStateOf("") }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(V1ChatOptionsText.NICKNAME, style = MaterialTheme.typography.titleMedium)
+        if (!editing) nickname?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+        Text(V1ChatOptionsText.NICKNAME_HELP, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (nickname != null && deviceName != null) Text(V1ChatOptionsText.theirName(deviceName),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!editing) {
+            OutlinedButton(onClick = { value = nickname ?: personName.orEmpty(); editing = true },
+                modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (nickname == null) V1ChatOptionsText.SET_NICKNAME else V1ChatOptionsText.CHANGE_NICKNAME)
+            }
+        } else {
+            val clean = V1ContactPrefsRules.clean(value)
+            OutlinedTextField(value, { value = V1ContactPrefsRules.limit(it) }, singleLine = true,
+                label = { Text(V1ChatOptionsText.NICKNAME) },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                modifier = Modifier.fillMaxWidth())
+            // Wraps at large text and on narrow phones (D-219: 320 dp, 200 %).
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { if (clean != null && prefs.setNickname(peer, clean)) editing = false },
+                    enabled = clean != null, modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.SAVE) }
+                OutlinedButton(onClick = { editing = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(V1ChatOptionsText.CANCEL)
+                }
+                if (nickname != null) TextButton(onClick = { if (prefs.setNickname(peer, null)) editing = false },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.REMOVE_NICKNAME) }
+            }
+        }
+    }
+}
