@@ -11,6 +11,8 @@ using Binding = packet::selected_packet_detail::Binding;
 using Replay = security_eval::EvaluationReplayStore;
 constexpr std::size_t kPacketMtu = 163;
 constexpr std::uint32_t kDeliveryMs = 30000;
+static_assert(std::uint64_t{DirectTextSession::kDeliveryAttempts} * DirectTextSession::kAttemptIntervalMs < kDeliveryMs,
+              "every attempt and the last one's ACK wait fit in a DATA's delivery time");
 
 bool blank_lane(persistence::PersistentStorage& lane) {
     for (std::size_t slot = 0; slot < persistence::kPersistentSlotCount; ++slot) {
@@ -84,7 +86,8 @@ bool DirectTextSession::start(std::uint64_t now, std::uint64_t deadline) {
     // keys both boards share stay for the next one.
     owners.node.emplace(dt, at, dr, ar, owners.data_counter, owners.ack_counter,
                         owners.data_replay, owners.ack_replay, delivery_, &packet_permitted, this,
-                        delivery::DeliveryPolicy{true, 2, 4000, kDeliveryMs}, &admit_data, this, true);
+                        delivery::DeliveryPolicy{true, kDeliveryAttempts, kAttemptIntervalMs, kDeliveryMs},
+                        &admit_data, this, true);
     return true;
 }
 

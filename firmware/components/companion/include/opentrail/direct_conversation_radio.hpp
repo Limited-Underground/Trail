@@ -17,6 +17,12 @@
 // only when the new ones are confirmed (the rekey's handoff). Anything heard
 // from the other board on the current keys ends that need.
 //
+// I-350: from a renewal's CONFIRM on, F5 has retired the old keys, so each
+// handshake frame that waits for the other board's answer goes again every
+// 2-3 s until it comes (and a repeat from the other board is answered at
+// once): one missed copy no longer leaves the chat without keys, reading
+// "accepted" on the phone, until the attempt ends 60 s later.
+//
 // I-213 (D-264): when the receiving phone has stored a text it says collected
 // (OTDC 15); the board keeps a receipt in RAM and sends it to the other board
 // as an ACKed DATA (text first, then the name, then receipts, then location).
@@ -352,6 +358,9 @@ private:
     void route_start(const std::uint8_t* frame, std::uint64_t now);
     bool busy() const;
     void offer(const Rekey::Frame& frame);
+    // The rekey's answer to a frame from the other board (I-350: a repeat of
+    // the frame already offered goes again at once).
+    void answer(const Rekey::Frame& frame);
     void send_offer(std::uint64_t now);
     void ensure_text(std::uint64_t now);
     void drop_text();
@@ -384,7 +393,9 @@ private:
     Rekey::Frame pending_{}, queued_copy_{};
     Queued queued_{Queued::none};
     std::uint64_t queued_latest_ms_{0}, next_offer_ms_{0}, next_start_ms_{0}, next_switch_ms_{0}, next_retire_ms_{0};
-    unsigned accepted_offers_{0}, attempts_{0};
+    // repeat_answers_: extra copies of pending_ sent because the other board
+    // repeated the frame it answers (I-350).
+    unsigned accepted_offers_{0}, repeat_answers_{0}, attempts_{0};
     std::uint32_t activation_steps_{0}, activations_completed_{0};
     std::array<std::uint64_t, DirectConversationOwner::kConversations> rest_until_{};
     std::size_t next_pick_{0};
