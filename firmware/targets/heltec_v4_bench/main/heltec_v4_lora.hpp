@@ -13,7 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "esp32_radiolib_hal.hpp"
+#include "heltec_v4_radio_hal.hpp"
 #include "opentrail/radio_transport.hpp"
 #include "opentrail/secure_random.hpp"
 
@@ -56,6 +56,8 @@ public:
         permission_context_ = context;
     }
     [[nodiscard]] LoraCounters counters() const { return counters_; }
+    // I-347: SPI transfers that did not run; each one ended in a radio fault.
+    [[nodiscard]] std::uint32_t spi_failures() const { return hal_.spi_failures(); }
     // Raw GetPacketStatus bytes of the last received frame (bench diagnostic).
     [[nodiscard]] std::array<std::uint8_t, 3> last_packet_status() const { return last_packet_status_; }
 
@@ -85,7 +87,8 @@ private:
 
     // Heltec V4.2 wiring (Heltec WIFI_LORA_32_V4): SPI SCK 9, MISO 11, MOSI 10;
     // NSS 8, DIO1 14, RESET 12, BUSY 13; GC1109 front end on GPIO 7, 2, 46.
-    Esp32RadioLibHal hal_{9, 11, 10};
+    // I-347: the product HAL copies SPI through one DMA block made at start.
+    HeltecV4RadioHal hal_{9, 11, 10};
     Module module_{&hal_, 8, 14, 12, 13};
     SX1262 radio_{&module_};
 

@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "spi_flash_mmap.h"
@@ -1041,7 +1042,7 @@ extern "C" void app_main() {
                          static_cast<unsigned>(served.last_gnss),
                          static_cast<unsigned long>(served.last_revision));
                 const auto c = g_lora.counters();
-                ESP_LOGI(kLogTag, "lora_link counters tx=%lu/%lu refused=%lu rx=%lu rx_err=%lu dropped=%lu heard=%lu cad_dropped=%lu prelaunch_dropped=%lu",
+                ESP_LOGI(kLogTag, "lora_link counters tx=%lu/%lu refused=%lu rx=%lu rx_err=%lu dropped=%lu heard=%lu cad_dropped=%lu prelaunch_dropped=%lu spi_failed=%lu",
                          static_cast<unsigned long>(c.tx_completed),
                          static_cast<unsigned long>(c.tx_attempts),
                          static_cast<unsigned long>(c.tx_refused),
@@ -1050,12 +1051,20 @@ extern "C" void app_main() {
                          static_cast<unsigned long>(c.rx_dropped),
                          static_cast<unsigned long>(beaconer.heard_count()),
                          static_cast<unsigned long>(c.tx_busy_dropped),
-                         static_cast<unsigned long>(c.tx_prelaunch_dropped));
+                         static_cast<unsigned long>(c.tx_prelaunch_dropped),
+                         static_cast<unsigned long>(g_lora.spi_failures()));
             }
 #endif
             // Pinned ESP-IDF task.h defines both stack results in bytes.
             const auto main_stack = static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(nullptr));
             ESP_LOGI(kLogTag, "app_stack minimum_free_bytes=%u", static_cast<unsigned>(main_stack));
+            // I-347: internal RAM in bytes, counts only. DMA-capable is the
+            // part the radio SPI and BLE need; the minimum is since boot.
+            ESP_LOGI(kLogTag, "heap internal_free=%u dma_free=%u dma_largest=%u internal_minimum=%u",
+                     static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                     static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DMA)),
+                     static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_DMA)),
+                     static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)));
             const auto free_heap = esp_get_free_heap_size();
             const auto minimum_heap = std::min(free_heap, esp_get_minimum_free_heap_size());
             const auto sampled_at_ms = static_cast<std::uint64_t>(esp_timer_get_time() / 1000);

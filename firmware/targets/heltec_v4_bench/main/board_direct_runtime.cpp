@@ -1,5 +1,7 @@
 #include "board_direct_runtime.hpp"
 
+#include <cstdlib>
+#include <new>
 #include <optional>
 
 #include "board_messaging_runtime.hpp"
@@ -8,7 +10,9 @@
 #include "companion_nimble_gatt.hpp"
 #include "direct_nvs_storage.hpp"
 #include "enrollment_identity_nvs_storage.hpp"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_memory_utils.h"
 #include "esp_timer.h"
 #include "heltec_enrollment_identity_owner.hpp"
 #include "heltec_v4_lora.hpp"
@@ -464,8 +468,27 @@ RandomProxy& random_proxy() {
 }  // namespace
 
 companion::DirectConversationRadio& direct_radio() {
-    static companion::DirectConversationRadio instance{ports(), radio_proxy(), random_proxy()};
-    return instance;
+    // I-347: about 32 KB of chat state, made once in PSRAM at first use like
+    // the group messenger, so internal RAM stays for the radio's DMA, BLE and
+    // the stacks. The keys it holds are also kept in plain flash (ot_state, no
+    // flash encryption), so this weakens nothing. Only the app task and the
+    // BLE host task use it; no interrupt does.
+    static companion::DirectConversationRadio* const instance = [] {
+        using Radio = companion::DirectConversationRadio;
+        void* memory = heap_caps_aligned_alloc(alignof(Radio), sizeof(Radio), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (memory == nullptr) {
+            ESP_LOGW(kTag, "no PSRAM for the chat radio; internal RAM");
+            memory = heap_caps_aligned_alloc(alignof(Radio), sizeof(Radio), MALLOC_CAP_8BIT);
+        }
+        if (memory == nullptr) {
+            ESP_LOGE(kTag, "no memory for the chat radio");
+            std::abort();
+        }
+        ESP_LOGI(kTag, "chat radio bytes=%u psram=%d", static_cast<unsigned>(sizeof(Radio)),
+                 esp_ptr_external_ram(memory) ? 1 : 0);
+        return new (memory) Radio{ports(), radio_proxy(), random_proxy()};
+    }();
+    return *instance;
 }
 
 void attach_direct_runtime(BoardPairingRuntime& pairing, BoardMessagingRuntime& messaging, HeltecV4Lora& radio,

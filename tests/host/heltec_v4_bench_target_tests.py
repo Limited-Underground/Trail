@@ -226,6 +226,8 @@ def admitted_target_sources(cmake: str) -> list[str]:
     lora_tokens = re.findall(pattern, ordinary[lora_start:lora_end])
     # F5 radio runtime stays opt-in. F8 shares the protected partition in both modes.
     require(set(lora_tokens) == {"heltec_v4_lora.cpp", "${OPENTRAIL_RADIOLIB_HAL}/esp32_radiolib_hal.cpp",
+                                 # I-347: the product radio HAL (SPI through one DMA block).
+                                 "radio_hal/heltec_v4_radio_hal.cpp",
                                  "board_pairing_runtime.cpp",
                                  "board_messaging_runtime.cpp",
                                  "board_group_join_runtime.cpp",
@@ -269,7 +271,7 @@ def admitted_target_sources(cmake: str) -> list[str]:
                                  "${OPENTRAIL_COMPONENT_ROOT}/security/src/aead_nonce.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/persistent_storage_kv.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/outbound_counter_lease_store.cpp"} and
-            len(lora_tokens) == 39 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
+            len(lora_tokens) == 40 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
             "LoRa link test sources must remain exact and opt-in")
     ordinary = ordinary[:lora_start] + ordinary[lora_end:]
     # F12 B12: the power-cut hold adds exactly two sources, only to a Link Test image.
@@ -412,6 +414,10 @@ def test_contract() -> None:
         "main/heltec_v4_lora.hpp",
         "main/lora_link_test.hpp",
         "main/lora_packet_status.hpp",
+        # I-347: product radio HAL; the SPI copy rules are host-tested.
+        "main/radio_hal/heltec_v4_radio_hal.cpp",
+        "main/radio_hal/heltec_v4_radio_hal.hpp",
+        "main/radio_hal/spi_bounce_transfer.hpp",
         # V1 F5 step R2a: board pairing storage (D-086).
         "main/pairing_nvs_storage.cpp",
         "main/companion_group_runtime.cpp",
@@ -4049,6 +4055,50 @@ def test_f12_cut_hold_surface() -> None:
             in hook, "without the opt-in the hold and the hook are empty inline functions")
 
 
+def test_radio_hal_spi_never_allocates_per_transfer() -> None:
+    """I-347: the product radio HAL copies every SPI transfer through one DMA block made once."""
+    hal_dir = TARGET / "main" / "radio_hal"
+    implementation = (hal_dir / "heltec_v4_radio_hal.cpp").read_text(encoding="utf-8")
+    declaration = (hal_dir / "heltec_v4_radio_hal.hpp").read_text(encoding="utf-8")
+    code = re.sub(r"//[^\n]*", "", implementation)
+
+    def body(signature: str) -> str:
+        start = code.index(signature)
+        brace = code.index("{", start)
+        depth = 0
+        for index in range(brace, len(code)):
+            depth += {"{": 1, "}": -1}.get(code[index], 0)
+            if depth == 0:
+                return code[brace + 1:index]
+        raise AssertionError(f"unterminated function: {signature}")
+
+    begin = body("void HeltecV4RadioHal::spiBegin()")
+    transfer = body("void HeltecV4RadioHal::spiTransfer(")
+    require(code.count("heap_caps_aligned_alloc(") == 1 and "heap_caps_aligned_alloc(" in begin and
+            "MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL" in begin and "if (dma_ == nullptr)" in begin,
+            "the DMA bounce block must be made once, in spiBegin, from internal DMA memory")
+    require("alloc" not in transfer and "free(" not in transfer and "new " not in transfer,
+            "an SPI transfer must not allocate")
+    require("radio_hal::spi_bounce_transfer(" in transfer and "transaction.tx_buffer = tx_dma;" in transfer and
+            "transaction.rx_buffer = rx_dma;" in transfer,
+            "the SPI bus must only see the fixed bounce buffers")
+    require("ESP_ERROR_CHECK" not in transfer and "== ESP_OK" in transfer and "++spi_failures_;" in transfer,
+            "a failed transfer is counted and returned to RadioLib, never aborts")
+    require("heap_caps_free" not in code and "free(dma_" not in code,
+            "the bounce block lives for the life of the board")
+    require("class HeltecV4RadioHal final : public RadioLibHal" in declaration and
+            "Esp32RadioLibHal pins_;" in declaration and "uint32_t spi_failures() const" in declaration,
+            "pins and timing stay with the shared HAL; the failure count is readable")
+    lora = (TARGET / "main" / "heltec_v4_lora.hpp").read_text(encoding="utf-8")
+    require('#include "heltec_v4_radio_hal.hpp"' in lora and "HeltecV4RadioHal hal_{9, 11, 10};" in lora and
+            "Esp32RadioLibHal hal_" not in lora,
+            "the product LoRa driver must use the product HAL")
+    application = SOURCE.read_text(encoding="utf-8")
+    require("heap internal_free=%u dma_free=%u dma_largest=%u internal_minimum=%u" in application and
+            "spi_failed=%lu" in application,
+            "the heartbeat must log internal and DMA heap and SPI failures (I-347)")
+
+
 def main() -> int:
     tests = (test_contract, test_lora_link_test_filter, test_executed_oled_startup_flash_plan,
              test_physical_flash_plan, test_recovery_partition_layout,
@@ -4069,7 +4119,8 @@ def main() -> int:
     tests = (*tests, test_f5_messaging_runtime_surface, test_companion_gatt_layout_migration,
              test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface,
              test_f5_exchange_fits_status_session_cap,
-             test_f5_start_offer_repeats_while_attempt_open, test_f12_cut_hold_surface)
+             test_f5_start_offer_repeats_while_attempt_open, test_f12_cut_hold_surface,
+             test_radio_hal_spi_never_allocates_per_transfer)
     for test in tests:
         test()
         print(f"PASS: {test.__name__}")

@@ -1079,6 +1079,14 @@ $builds = @(
         )
     },
     @{
+        Name = 'radio SPI bounce copy, no per-transfer allocation (I-347)'
+        Output = Join-Path $buildDirectory 'spi_bounce_transfer_tests.exe'
+        Arguments = @('-I', (Join-Path $projectRoot 'firmware\targets\heltec_v4_bench\main\radio_hal'))
+        Sources = @(
+            (Join-Path $projectRoot 'tests\host\spi_bounce_transfer_tests.cpp')
+        )
+    },
+    @{
         Name = 'bench LoRa link test beacon (V1 F5, step R1)'
         Output = Join-Path $buildDirectory 'lora_link_test_tests.exe'
         Sources = @(
