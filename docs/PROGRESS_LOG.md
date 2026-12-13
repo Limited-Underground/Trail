@@ -2,6 +2,59 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-13
+
+### OT-0435 Radio SPI no longer panics when internal RAM runs short (Portfolio I-347)
+
+Part of #100. Desk work from the 2026-12-13 bench of main `f964317c` (logs and ELF in
+`D:\LimitedUnderground\Build\trl-d271-cp1-pack`); no board or phone was touched.
+
+- What the logs show: 22 panics (board A 8, board B 14; B's last 8 boots each crashed 2.9 to 3.0 s after
+  start). Each began with `spicommon_dma_setup_priv_buffer: Failed to allocate priv RX buffer` (once TX),
+  then `LoadProhibited` at EXCVADDR 0. The register dump is ESP-IDF 6.0.2's `uninstall_priv_desc` copying
+  238 or 239 bytes from a null pointer into 0x600FE180, which is RTC fast memory. RadioLib 7.7.1 `new`s
+  two SPI buffers per transfer; with internal DRAM unable to give about 240 B they landed in RTC memory,
+  which DMA cannot use, so the SPI driver needed a bounce buffer from internal DMA memory, could not get one,
+  and its clean-up copied from the pointer it never set. Board B also logged `BLE_INIT: Malloc failed`:
+  internal RAM was exhausted, not only its DMA part.
+- Measured on the two bench builds (`esp_idf_size`, ELF symbols) and the boards' own `heap_init` lines:
+  internal static RAM (`.bss` + `.data`) 235,677 B on `76f954d1`, 239,837 B on `f964317c` (+4,160 B); free
+  internal DRAM heap at start 144,532 B, then 140,372 B (-4,160 B). Per object: the chat radio
+  (`direct_radio()::instance`) 28,584 to 32,144 B (+3,560 B: #434 peer names, #435 and #436 per-chat pins,
+  sends, requests and answers), the location owner 3,936 to 4,416 B (+480 B), the rest +128 B. The firmware
+  diff adds no heap allocation. Free heap was never logged, so the margin `76f954d1` had left is unknown.
+- Fix: the bench target has its own RadioLib HAL (`main/radio_hal/heltec_v4_radio_hal`). It owns the SPI
+  bus and copies every transfer through one DMA-capable block (2 x 320 B, 64-byte aligned, internal DMA
+  memory) made once in `spiBegin`; a transfer never allocates. A transfer that cannot run is counted and
+  RadioLib reads zeros, which it parses as an error status, so the LoRa driver faults the radio instead of
+  the board aborting. Pins, timing and interrupts still come from the shared `Esp32RadioLibHal`, unchanged,
+  because the OT-153 and OT-163 records pin its bytes (`noise_xk_contained_execution` failed when it was
+  edited).
+- Growth: the chat radio object is made once in PSRAM at first use, like the group messenger, so 32,144 B
+  of internal RAM come back (static internal RAM now 207,773 B, 27,904 B below `76f954d1`). Only the app task and the BLE
+  host task use it, no interrupt; its keys are also kept in plain flash (D-179), so this weakens nothing.
+- Heartbeat: `heap internal_free= dma_free= dma_largest= internal_minimum=` every 5 s (counts only); the
+  Link Test `lora_link counters` line ends with `spi_failed=`. Lesson L-43.
+- Tests: `spi_bounce_transfer_tests` (6 groups: copy through the fixed buffers, the full 320 B, one byte
+  more refused with zeros, bus failure gives zeros not stale bytes, missing buffers, zero length);
+  `heltec_v4_bench_target_tests` new group (the block is made once in `spiBegin` from internal DMA memory, a
+  transfer neither allocates nor aborts, the driver uses the product HAL, the heartbeat counts); LoRa driver
+  (11 groups) and the I-073 launch check against the new HAL stub. Full host gate
+  `tools/Test-Host.ps1` passed on `d6812907` (exit 0, 675 PASS lines, about an hour).
+- Image: `d271-linktest-d6812907.bin` (Link Test, from this branch at `d6812907`, `Build-D271-Image.ps1`,
+  ESP-IDF 6.0.2, esp32s3) 1,120,256 B, SHA-256 `FB719843…1411A937`, built twice from empty folders, BIN and
+  ELF byte-identical, 0 warnings; the chat radio object is now a 4-byte pointer in internal RAM. The ordinary
+  bench profile (no Link Test, same environment) also built once: 736,336 B, 0 warnings.
+- Porting preflight (`docs/firmware-porting-lessons.md`): 1 target boundary unchanged (Heltec V4.2,
+  ESP-IDF 6.0.2, same partitions; the 2 MB PSRAM is required at boot); 2 built twice from empty folders,
+  compared; 3 boot and serial unchanged, not applicable; 4 the chat radio is used by the app task and the BLE
+  host task only, flash writes from PSRAM buffers go through ESP-IDF's bounce copy; 5 no storage change;
+  6 host tests and the composed build; 7 no hardware, the recheck bench is separate.
+- Bench recheck must check: the `heap` line on both boards after boot, after Ready and every few minutes;
+  a 15-minute chat soak first with no panic, `spi_failed=0`, no `Malloc failed` and `internal_minimum`
+  levelling off; `direct: chat radio bytes=32144 psram=1` once; then the steps the 2026-12-13 bench did not
+  reach.
+
 ## 2026-12-11
 
 ### OT-0431 Chat options page and Contacts (Portfolio I-337, I-336)

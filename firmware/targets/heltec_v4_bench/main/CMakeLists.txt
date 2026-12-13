@@ -27,7 +27,10 @@ if(OPENTRAIL_LORA_LINK_TEST)
     # V1 F5 R2a: board pairing (session, storage, runtime) needs the same
     # supporting sources as the confirmation evaluation (never both; see below).
     set(OPENTRAIL_PAIRING_NOISE_ADAPTER "${CMAKE_CURRENT_LIST_DIR}/../../heltec_v4_security_eval/main/noise_adapter")
+    # I-347: the product HAL (radio_hal/) owns the SPI bus and uses the shared
+    # Esp32RadioLibHal, unchanged, for pins and timing.
     list(APPEND OPENTRAIL_LORA_SOURCES "heltec_v4_lora.cpp" "${OPENTRAIL_RADIOLIB_HAL}/esp32_radiolib_hal.cpp"
+        "radio_hal/heltec_v4_radio_hal.cpp"
         "board_pairing_runtime.cpp" "board_messaging_runtime.cpp" "board_group_join_runtime.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/group_qr_receipts.cpp"
         # F8 member messages over the QR-joined pairs (Link Test only, D-170 b).
@@ -66,7 +69,8 @@ if(OPENTRAIL_LORA_LINK_TEST)
         "${OPENTRAIL_COMPONENT_ROOT}/security/src/aead_nonce.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/persistent_storage_kv.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/outbound_counter_lease_store.cpp")
-    list(APPEND OPENTRAIL_LORA_INCLUDES "${OPENTRAIL_RADIOLIB_HAL}" "${OPENTRAIL_PAIRING_NOISE_ADAPTER}"
+    list(APPEND OPENTRAIL_LORA_INCLUDES "${OPENTRAIL_RADIOLIB_HAL}" "${CMAKE_CURRENT_LIST_DIR}/radio_hal"
+        "${OPENTRAIL_PAIRING_NOISE_ADAPTER}"
         "${OPENTRAIL_COMPONENT_ROOT}/delivery/include"
         "${OPENTRAIL_COMPONENT_ROOT}/identity/include"
         "${OPENTRAIL_COMPONENT_ROOT}/location/include")
