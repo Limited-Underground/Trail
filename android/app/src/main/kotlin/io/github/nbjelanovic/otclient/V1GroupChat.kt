@@ -306,8 +306,11 @@ internal class BleGroupMessageSession(
     private var pending: Pending? = null
     /** I-331: a text the person tapped while it couldn't go at once; it left the box and goes before any poll. */
     private class Waiting(val groupId: ULong, val text: String, val payload: ByteArray)
-    /** I-331: the person's text waiting for the shared lane. One waits at a time. */
-    private var userNext: Waiting? = null
+    /**
+     * I-331: the person's texts waiting for the shared lane, in tap order. I-334: up to [V1_TEXTS_WAITING_MAX] wait,
+     * also behind a text still on its way, so Send never greys out while the app is busy.
+     */
+    private val textNext = ArrayDeque<Waiting>()
     /** I-331 (D-276): quick statuses tapped while an earlier text of the person's waits or is out; they go first. */
     private val statusNext = ArrayDeque<Waiting>()
     private var closed = false
@@ -323,7 +326,7 @@ internal class BleGroupMessageSession(
     val pendingExchange get() = pending?.exchange
     val available get() = store.available
     /** I-331: a text of the person's waits for the lane; the runtime sends it as soon as the lane is free. */
-    val waiting get() = !closed && (userNext != null || statusNext.isNotEmpty())
+    val waiting get() = !closed && (textNext.isNotEmpty() || statusNext.isNotEmpty())
 
     fun state() = V1GroupChatState(store.available, store.messages,
         sending = pending?.operation == CompanionGroupOperation.SEND_GROUP_TEXT || waiting,
@@ -338,7 +341,8 @@ internal class BleGroupMessageSession(
 
     /**
      * [laneFree] false: another request holds the shared lane (I-331); the text waits its turn and goes out first
-     * when the lane is free. Only one typed text waits at a time; quick statuses always wait their turn (D-276).
+     * when the lane is free. Up to [V1_TEXTS_WAITING_MAX] typed texts wait (I-334); quick statuses always wait
+     * their turn (D-276).
      */
     fun sendText(groupId: ULong, text: String, laneFree: Boolean = true): Boolean {
         if (closed || !isCurrent()) return refuse(groupId, V1GroupSendGuard.LINK_CHANGED)
@@ -353,17 +357,19 @@ internal class BleGroupMessageSession(
         val payload = CompanionGroupConfigurationCodec.sendGroupText(groupId, text)
             ?: return refuse(groupId, V1GroupSendGuard.NOT_ENCODABLE)
         val send = Waiting(groupId, text, payload)
-        if (userNext != null || pending?.operation == CompanionGroupOperation.SEND_GROUP_TEXT) {
+        if (textNext.isNotEmpty() || pending?.operation == CompanionGroupOperation.SEND_GROUP_TEXT) {
             // I-322 (D-276): a quick status is never turned away; it waits its turn and goes first.
-            if (!V1SendPause.alwaysSent(text)) return refuse(groupId, V1GroupSendGuard.REQUEST_OUT)
-            statusNext.addLast(send)
+            // I-334: a typed text waits its turn too, after the texts typed before it.
+            if (V1SendPause.alwaysSent(text)) statusNext.addLast(send)
+            else if (textNext.size < V1_TEXTS_WAITING_MAX) textNext.addLast(send)
+            else return refuse(groupId, V1GroupSendGuard.REQUEST_OUT)
             changed()
             return true
         }
         store.notify(null, null)
         // Statuses keep their tap order in statusNext; a typed text never goes ahead of statuses still waiting.
         if (busy || !laneFree || statusNext.isNotEmpty()) {
-            if (V1SendPause.alwaysSent(text)) statusNext.addLast(send) else userNext = send
+            if (V1SendPause.alwaysSent(text)) statusNext.addLast(send) else textNext.addLast(send)
             changed()
             return true
         }
@@ -373,7 +379,7 @@ internal class BleGroupMessageSession(
     /** I-331: sends the person's waiting text, quick statuses first. False when none could go now. */
     fun sendWaiting(): Boolean {
         if (closed || busy || !isCurrent()) return false
-        val next = statusNext.removeFirstOrNull() ?: userNext?.also { userNext = null } ?: return false
+        val next = statusNext.removeFirstOrNull() ?: textNext.removeFirstOrNull() ?: return false
         return request(Pending(0u, CompanionGroupOperation.SEND_GROUP_TEXT, next.groupId, text = next.text,
             waited = true), next.payload)
     }
@@ -465,10 +471,10 @@ internal class BleGroupMessageSession(
         pending = null
         // I-331: texts still waiting for the lane never left this phone, and they left the box when tapped: the
         // notice repeats them so the person can send them again once the device is back.
-        val typed = userNext
-        val lost = statusNext.toList() + listOfNotNull(typed)
+        val typed = textNext.firstOrNull()
+        val lost = statusNext.toList() + textNext
         statusNext.clear()
-        userNext = null
+        textNext.clear()
         val first = lost.firstOrNull() ?: return
         store.refuse(V1GroupSendGuard.LINK_CLOSED, (typed ?: first).groupId,
             V1GroupChatRules.unsent(V1GroupSendGuard.LINK_CLOSED.notice, lost.map { it.text }))

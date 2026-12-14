@@ -347,6 +347,8 @@ internal const val DIRECT_POLL_MILLIS = 3_000L
 internal const val DIRECT_READ_EVERY_TICKS = 10
 /** Unanswered or refused location polls in a row before this link stops asking (an older board). */
 internal const val DIRECT_LOCATION_FAILURES_BEFORE_OFF = 3
+/** I-334: typed texts that may wait behind the person's earlier request (chats and groups); one more is turned away and says why. */
+internal const val V1_TEXTS_WAITING_MAX = 4
 
 /**
  * Runs on the protected configuration owner and shares its one request at a time. A sent text goes
@@ -368,6 +370,11 @@ internal class BleDirectSession(
     private var userNext: CompanionDirectCommand? = null
     /** I-322: quick statuses tapped while an earlier request of the person's is still out; they go first. */
     private val statusNext = ArrayDeque<CompanionDirectCommand.Send>()
+    /**
+     * I-334: typed texts tapped while an earlier request of the person's is out or waits. They wait their turn in tap
+     * order (after quick statuses and that earlier request), so Send never greys out while the app is busy.
+     */
+    private val textNext = ArrayDeque<CompanionDirectCommand.Send>()
     private val queue = ArrayDeque<CompanionDirectCommand>()
     private var ticks = 0
     private var receiveTurn = 0
@@ -383,9 +390,10 @@ internal class BleDirectSession(
     val pendingExchange get() = pending?.exchange
     /** Follow-up questions are waiting; the runtime asks again at once. */
     val waiting get() = !closed && store.available != false &&
-        (userNext != null || statusNext.isNotEmpty() || queue.isNotEmpty())
+        (userNext != null || statusNext.isNotEmpty() || textNext.isNotEmpty() || queue.isNotEmpty())
 
-    fun state() = store.state(busy = pending?.user == true || userNext != null || statusNext.isNotEmpty())
+    fun state() = store.state(busy = pending?.user == true || userNext != null || statusNext.isNotEmpty() ||
+        textNext.isNotEmpty())
 
     /** How soon to ask the board again, or null when there is nothing to ask about. */
     fun pollDelayMillis(): Long? {
@@ -434,12 +442,17 @@ internal class BleDirectSession(
             changed()
             return true
         }
-        if (userNext != null || (pending?.user == true)) {
+        if (userNext != null || (pending?.user == true) || textNext.isNotEmpty()) {
             // I-322 (D-276): a quick status is never turned away; it waits its turn and goes first.
-            if (action is V1DirectAction.Send && V1SendPause.alwaysSent(action.text)) {
+            // I-334: a typed text waits its turn too, after the texts typed before it.
+            val status = action is V1DirectAction.Send && V1SendPause.alwaysSent(action.text)
+            if (action is V1DirectAction.Send && (status || textNext.size < V1_TEXTS_WAITING_MAX)) {
+                V1DirectChatRules.refusal(action.text)?.takeIf { !status }?.let { refusal ->
+                    store.refuse(V1DirectSendGuard.INVALID_TEXT, action.binding, refusal); changed(); return false
+                }
                 val command = store.model.send(action.binding, action.text) { store.refuse(it, action.binding) }
                     as? CompanionDirectCommand.Send
-                if (command != null) statusNext.addLast(command)
+                if (command != null) (if (status) statusNext else textNext).addLast(command)
                 changed()
                 return command != null
             }
@@ -506,6 +519,7 @@ internal class BleDirectSession(
         if (closed || busy || !isCurrent() || (store.available == false && !store.approvalWatch && !cancelWatch)) return false
         statusNext.removeFirstOrNull()?.let { return request(it, user = true) }
         userNext?.let { userNext = null; return request(it, user = true) }
+        textNext.removeFirstOrNull()?.let { return request(it, user = true) }
         queue.removeFirstOrNull()?.let { return request(it, user = false) }
         // I-267: a cancelled attempt's open request is answered Reject, again after each read that still shows it.
         if (cancelWatch) store.approval?.takeIf { it.kind == CompanionApprovalKind.BOARD_PAIR }
@@ -724,7 +738,7 @@ internal class BleDirectSession(
 
     fun close() {
         closed = true
-        val waitingSend = userNext ?: statusNext.firstOrNull()
+        val waitingSend = userNext ?: statusNext.firstOrNull() ?: textNext.firstOrNull()
         pending?.let { abandon(it.command) }
         // I-330: a text waiting for the lane never left this phone either: it goes once the chat is back and says
         // nothing about the other device (it doesn't count toward the send pause).
@@ -734,14 +748,15 @@ internal class BleDirectSession(
             null -> Unit
             else -> abandon(waiting)
         }
-        // I-322: quick statuses still waiting never left this phone; they go once the chat is back.
-        statusNext.forEach { send ->
+        // I-322: quick statuses still waiting never left this phone; they go once the chat is back (I-334: typed too).
+        (statusNext + textNext).forEach { send ->
             store.model.conversations.firstOrNull { it.slot == send.text.slot }
                 ?.let { store.model.notSent(it.binding, send.text.messageId) }
         }
         pending = null
         userNext = null
         statusNext.clear()
+        textNext.clear()
         queue.clear()
         store.model.linkChanged()
         if (waitingSend != null) changed()

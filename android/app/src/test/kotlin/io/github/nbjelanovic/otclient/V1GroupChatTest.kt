@@ -216,28 +216,51 @@ class V1GroupChatTest {
         assertEquals(1, h.sent.size)
         assertTrue(h.session.state().sending)
         assertTrue(h.session.waiting)
-        // One typed text waits at a time, and the next one says so; a quick status always waits its turn (D-276).
-        assertFalse(h.session.sendText(5uL, "And again"))
-        assertEquals(V1GroupSendGuard.REQUEST_OUT.notice, h.session.state().notice)
+        // I-334: a second typed text waits too, after the first; a quick status always waits its turn (D-276).
+        assertTrue(h.session.sendText(5uL, "And again"))
         assertTrue(h.session.sendText(5uL, help), "D-276: quick statuses always go")
         h.session.receive(poll, CompanionGroupConfigurationCodec.decodeResult(header(11, 5)))
         assertFalse(h.session.busy)
-        // The poll's answer is in: Need assistance goes first, then the text, each once.
+        // The poll's answer is in: Need assistance goes first, then the texts in tap order, each once.
         assertTrue(h.session.sendWaiting())
         assertEquals(help, sentText(h.sent.last().second))
         h.reply(sendResult(5uL, 1u, total = 1, noPair = 0))
         assertTrue(h.session.poll(), "the next poll sends the waiting text before asking anything else")
         assertEquals("Camp at 6", sentText(h.sent.last().second))
         h.reply(sendResult(5uL, 2u, total = 1, noPair = 0))
+        assertTrue(h.session.sendWaiting())
+        assertEquals("And again", sentText(h.sent.last().second))
+        h.reply(sendResult(5uL, 3u, total = 1, noPair = 0))
         assertFalse(h.session.waiting)
-        assertEquals(listOf(help, "Camp at 6"), h.store.messages.map { it.text })
-        assertEquals(listOf(V1GroupSendGuard.REQUEST_OUT), h.refused)
+        assertEquals(listOf(help, "Camp at 6", "And again"), h.store.messages.map { it.text })
+        assertTrue(h.refused.isEmpty())
         // The lane held by the runtime (the board's status read, I-330's twin) makes a text wait the same way.
         val idle = Harness()
         assertTrue(idle.session.sendText(5uL, "Now", laneFree = false))
         assertTrue(idle.sent.isEmpty(), "waits while the runtime holds the lane")
         assertTrue(idle.session.sendWaiting())
         assertEquals("Now", sentText(idle.sent.single().second))
+    }
+
+    @Test fun textsTypedWhileATextIsOnItsWayWaitInOrderUpToTheLimit() {
+        // I-334, 2026-12-11 bench: Send was greyed out for a few seconds after each Send; a tap then did nothing.
+        val h = Harness()
+        assertTrue(h.session.sendText(5uL, "first"))
+        assertEquals(1, h.sent.size)
+        val typed = (1..V1_TEXTS_WAITING_MAX).map { "next $it" }
+        typed.forEach { assertTrue(h.session.sendText(5uL, it), "$it waits its turn") }
+        assertEquals(1, h.sent.size, "nothing more is written while the first is out")
+        // One more than the limit is turned away and says why.
+        assertFalse(h.session.sendText(5uL, "too many"))
+        assertEquals(listOf(V1GroupSendGuard.REQUEST_OUT), h.refused)
+        h.reply(sendResult(5uL, 1u, total = 1, noPair = 0))
+        typed.forEachIndexed { i, text ->
+            assertTrue(h.session.sendWaiting())
+            assertEquals(text, sentText(h.sent.last().second))
+            h.reply(sendResult(5uL, (2 + i).toUInt(), total = 1, noPair = 0))
+        }
+        assertFalse(h.session.waiting)
+        assertEquals(listOf("first") + typed, h.store.messages.map { it.text })
     }
 
     @Test fun quickStatusesTappedWhileTheLaneIsHeldGoInTheOrderTapped() {

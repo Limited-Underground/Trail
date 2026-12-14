@@ -347,9 +347,10 @@ internal fun V1DirectConversationScreen(
         val max = historyScroll.maxValue
         if (followNewest && max < Int.MAX_VALUE && historyScroll.value != max) historyScroll.scrollTo(max)
     }
-    val canSend = connected && chat.conversation.composerEnabled && !state.busy
+    // I-334: Send stays on while the app is busy; a text tapped while an earlier request is out waits its turn.
+    val canSend = connected && chat.conversation.composerEnabled
     // I-322 (D-276): quick statuses always send. One tapped while an earlier request is out waits its turn.
-    val canSendStatus = connected && chat.conversation.composerEnabled
+    val canSendStatus = canSend
     // I-330: the pause the send path itself reads (the chat's whole history), not one worked out from the shown part.
     val pause = chat.pause
     // I-330: a Send the app turns away always says why; with no reason from the app, a short one is shown here.

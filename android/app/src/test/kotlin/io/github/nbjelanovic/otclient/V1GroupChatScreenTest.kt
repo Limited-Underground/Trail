@@ -5,7 +5,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -69,9 +68,11 @@ class V1GroupChatScreenTest {
             }
         }
         statuses.forEach { compose.onNodeWithContentDescription("Send: $it").assertIsEnabled() }
-        compose.onNodeWithContentDescription("Send: On my way").assertIsNotEnabled()
-        compose.onNodeWithText("Send").assertIsNotEnabled()
+        // I-334: typed texts and quick messages stay on too; they wait their turn behind the earlier request.
+        compose.onNodeWithContentDescription("Send: On my way").assertIsEnabled()
+        compose.onNodeWithText("Send").assertIsEnabled()
         compose.onNodeWithContentDescription("Send: Need assistance").performClick()
-        assertEquals(listOf("Need assistance"), sent)
+        compose.onNodeWithText("Send").performClick()
+        assertEquals(listOf("Need assistance", "Hello"), sent)
     }
 }

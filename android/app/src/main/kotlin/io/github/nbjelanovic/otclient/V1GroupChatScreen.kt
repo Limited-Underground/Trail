@@ -185,7 +185,7 @@ internal fun V1GroupConversationScreen(
             V1GroupChatRules.notice(chat, entry.groupId, sendRefused)?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            V1SendPauseNotice(pause, enabled = canSend && !chat.sending) { send(it) }
+            V1SendPauseNotice(pause, enabled = canSend) { send(it) }
             when {
                 chat.available == false -> Text("This device's software can't send group messages.",
                     style = MaterialTheme.typography.bodySmall)
@@ -200,7 +200,8 @@ internal fun V1GroupConversationScreen(
             .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             choices.forEach { value ->
                 // I-331 (D-276): quick statuses always send; one tapped while a text is on its way waits its turn.
-                val allowed = if (V1SendPause.alwaysSent(value)) canSend else canSend && !chat.sending && pause.allows(value)
+                // I-334: so does a typed text; Send stays on while the app is busy.
+                val allowed = if (V1SendPause.alwaysSent(value)) canSend else canSend && pause.allows(value)
                 SuggestionChip(onClick = { send(value) },
                     enabled = allowed && V1GroupChatRules.refusal(value) == null,
                     label = { Text(value) }, modifier = Modifier.semantics { contentDescription = "Send: $value" })
@@ -215,7 +216,7 @@ internal fun V1GroupConversationScreen(
                 supportingText = refusal?.let { { Text(it) } })
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Button(onClick = { if (send(draft)) onDraftChange("") },
-                    enabled = canSend && !chat.sending && V1GroupChatRules.refusal(draft) == null && pause.allows(draft),
+                    enabled = canSend && V1GroupChatRules.refusal(draft) == null && pause.allows(draft),
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Send") }
                 Text(V1GroupChatRules.counter(draft), style = MaterialTheme.typography.bodySmall,
                     color = if (refusal != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
