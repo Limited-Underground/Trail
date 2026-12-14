@@ -295,9 +295,6 @@ internal fun ShareChoice(label: String, state: V1DirectChatState, onAction: (V1D
  * has the name, a line while anyone shares location and the Chat options button; location, End chat and Block are
  * on Chat options.
  */
-/** D-295: the chat's text box (greyed in a closed chat). */
-internal const val V1_DIRECT_TEXT_BOX_TAG = "v1-direct-text-box"
-
 @Composable
 internal fun V1DirectConversationScreen(
     chat: V1DirectChatEntry,
@@ -351,8 +348,6 @@ internal fun V1DirectConversationScreen(
         if (followNewest && max < Int.MAX_VALUE && historyScroll.value != max) historyScroll.scrollTo(max)
     }
     val canSend = connected && chat.conversation.composerEnabled && !state.busy
-    // D-295: the other device closed this chat (it blocked this one): the box is greyed, with no mention of a block.
-    val closed = chat.conversation.state == CompanionDirectState.CLOSED
     // I-322 (D-276): quick statuses always send. One tapped while an earlier request is out waits its turn.
     val canSendStatus = connected && chat.conversation.composerEnabled
     // I-330: the pause the send path itself reads (the chat's whole history), not one worked out from the shown part.
@@ -378,7 +373,7 @@ internal fun V1DirectConversationScreen(
         Column(Modifier.weight(1f).fillMaxWidth().testTag(V1_CONVERSATION_HISTORY_TAG).verticalScroll(historyScroll)
             .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // While Connected the title bar is enough (Chat options says "Connected"); otherwise this says why Send is off.
-            if (!connected || (chat.conversation.state != CompanionDirectState.READY && !closed)) {
+            if (!connected || chat.conversation.state != CompanionDirectState.READY) {
                 Text(if (connected) V1DirectChatRules.stateText(chat.conversation.state)
                     else "Your device isn't connected. Connect it to send messages.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -403,11 +398,9 @@ internal fun V1DirectConversationScreen(
         val refusal = V1DirectChatRules.refusal(draft).takeIf { draft.isNotEmpty() }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = if (closed) "" else draft, onValueChange = onDraftChange,
-                label = { Text(if (closed) V1DirectChatRules.CLOSED_TEXT else "Message") }, enabled = !closed,
-                minLines = 1, maxLines = 4, isError = refusal != null && !closed,
-                modifier = Modifier.weight(1f).testTag(V1_DIRECT_TEXT_BOX_TAG),
-                supportingText = refusal?.takeIf { !closed }?.let { { Text(it) } })
+            OutlinedTextField(value = draft, onValueChange = onDraftChange, label = { Text("Message") },
+                minLines = 1, maxLines = 4, isError = refusal != null, modifier = Modifier.weight(1f),
+                supportingText = refusal?.let { { Text(it) } })
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Button(onClick = { if (send(draft)) onDraftChange("") },
                     enabled = canSend && V1DirectChatRules.refusal(draft) == null && pause.allows(draft),

@@ -8,10 +8,10 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
+import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -21,7 +21,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** D-295 on screen: the greyed text box of a closed chat (no mention of a block) and the offer after Block. */
+/** D-295, D-296 on screen: the blocked side sees an ordinary chat; the offer after Block. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-port")
 class V1EndRemoveBlockUiTest {
@@ -29,37 +29,30 @@ class V1EndRemoveBlockUiTest {
     @get:Rule val host = withRobolectricComposeHost(ui)
 
     private val binding = CompanionDirectBinding(ByteArray(32) { (10 + it).toByte() }, ByteArray(32) { (0x41 + it).toByte() })
-    private fun chat(state: CompanionDirectState, generation: ULong) = V1DirectChatEntry(
-        V1DirectConversation(0, state, generation, binding),
-        listOf(V1DirectMessage(1u, false, "At the trailhead now.", null, 1_000L)))
 
-    @Test fun aClosedChatKeepsItsMessagesWithTheTextBoxGreyed() {
+    // D-296: Block is silent. The blocked side's chat looks like any chat whose texts do not get through:
+    // its box stays usable, and nothing on screen mentions a block or a closed chat.
+    @Test fun theBlockedSidesChatLooksOrdinary() {
+        val unanswered = V1DirectChatEntry(
+            V1DirectConversation(0, CompanionDirectState.READY, 3uL, binding),
+            listOf(V1DirectMessage(1u, false, "At the trailhead now.", null, 1_000L),
+                V1DirectMessage(2u, true, "Still there?", CompanionDirectDelivery.FAILED, 1_500L)))
         ui.setContent {
             MaterialTheme {
-                V1DirectConversationScreen(chat(CompanionDirectState.CLOSED, 0uL), V1DirectChatState(available = true),
+                V1DirectConversationScreen(unanswered, V1DirectChatState(available = true),
                     onAction = { true }, onBack = {}, nowMillis = { 2_000L }, choices = listOf("On my way"),
-                    draft = "", onDraftChange = {}, connected = true, personName = "Ana")
+                    draft = "Hello?", onDraftChange = {}, connected = true, personName = "Ana")
             }
         }
         ui.onNodeWithText("At the trailhead now.").assertExists()
-        ui.onNodeWithTag(V1_DIRECT_TEXT_BOX_TAG).assertIsNotEnabled()
-        ui.onNodeWithText("You can't send messages in this chat").assertExists()
-        ui.onNodeWithText("Send").assertIsNotEnabled()
+        ui.onNodeWithText("Not delivered", substring = true).assertExists()
+        ui.onNodeWithText("Send").assertIsEnabled()
+        ui.onAllNodesWithText("can't send messages", substring = true, ignoreCase = true).fetchSemanticsNodes().let {
+            assertTrue("no greyed box", it.isEmpty())
+        }
         ui.onAllNodesWithText("block", substring = true, ignoreCase = true).fetchSemanticsNodes().let {
-            assertTrue("a closed chat never mentions a block", it.isEmpty())
+            assertTrue("never mentions a block", it.isEmpty())
         }
-    }
-
-    @Test fun aReadyChatsTextBoxStaysOpen() {
-        ui.setContent {
-            MaterialTheme {
-                V1DirectConversationScreen(chat(CompanionDirectState.READY, 3uL), V1DirectChatState(available = true),
-                    onAction = { true }, onBack = {}, nowMillis = { 2_000L }, choices = emptyList(),
-                    draft = "", onDraftChange = {}, connected = true)
-            }
-        }
-        ui.onNodeWithTag(V1_DIRECT_TEXT_BOX_TAG).assertIsEnabled()
-        ui.onNodeWithText("You can't send messages in this chat").assertDoesNotExist()
     }
 
     @Test fun afterBlockOneTapEachThenDone() {

@@ -23,16 +23,16 @@ sealed interface V1PersonAsk {
 }
 
 /**
- * D-295: starting a chat again with a contact (Contacts > Start a chat). The device searches, the phone finds the
- * contact by its reply token, asks to start again, and both devices set the chat up without asking anyone.
+ * D-295, D-296: starting a chat again with a contact (Contacts > Start a chat). The device asks the contact's
+ * device straight away, with no search (so it works while either of them is not discoverable), and both devices
+ * set the chat up without asking anyone.
  */
 sealed interface V1StartAgain {
     val name: String
-    data class Looking(override val name: String) : V1StartAgain
     data class Asking(override val name: String) : V1StartAgain
     /** The devices are setting the chat up. */
     data class Connecting(override val name: String) : V1StartAgain
-    /** Not found nearby, or no answer: never more than that (it may be off, away, or not accepting). */
+    /** No answer: never more than that (it may be off, away, or not taking it). */
     data class NotReached(override val name: String) : V1StartAgain
     data class Started(override val name: String) : V1StartAgain
 }
@@ -70,14 +70,15 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     /** D-295: the contact this phone is starting a chat again with, and how far it got. */
     private var againContact: MeshTrailContact? = null
     private var again: V1StartAgain? = null
-    private var againAsked = false
+    /** The device took the request (OTDC 28 answered OK); its state is read from then on. */
+    private var againOut = false
 
     val isOpen get() = open
     val searching get() = open && elapsedMillis() < searchUntil
     /** The phone should ask the device often (1 s): a search or a request is under way. */
     val active get() = searching || ask is V1PersonAsk.Sending || ask is V1PersonAsk.Waiting || againActive
-    /** D-295: a chat is being started again with a contact (search, ask or setup). */
-    val againActive get() = again is V1StartAgain.Looking || again is V1StartAgain.Asking || again is V1StartAgain.Connecting
+    /** D-295: a chat is being started again with a contact (ask or setup). */
+    val againActive get() = again is V1StartAgain.Asking || again is V1StartAgain.Connecting
     /** D-295: the contact's key, while this phone's request to start again waits for the devices. */
     val againKey: ByteArray? get() = againContact?.key?.takeIf { again is V1StartAgain.Asking || again is V1StartAgain.Connecting }
 
@@ -91,17 +92,15 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     )
 
     /**
-     * D-295: start a chat again with [contact]: a search of its own (the Add a person screen stays closed), then
-     * the ask once the contact's reply is heard. Null while another request is out.
+     * D-296: start a chat again with [contact]: the device asks the contact's device straight away (OTDC 28), with
+     * no search. Null while another request is out.
      */
     fun startAgain(contact: MeshTrailContact, name: String): CompanionDirectCommand? {
         if (againActive || ask is V1PersonAsk.Sending || ask is V1PersonAsk.Waiting) return null
         againContact = contact
-        again = V1StartAgain.Looking(name)
-        againAsked = false
-        heard.fill(null)
-        searchUntil = elapsedMillis() + PEOPLE_SEARCH_MILLIS
-        return CompanionDirectCommand.Search(CompanionSearchAction.START)
+        again = V1StartAgain.Asking(name)
+        againOut = false
+        return CompanionDirectCommand.Again(contact.key)
     }
 
     /** D-295: the devices set the chat up (the start reached this phone), or it is in the list now. */
@@ -113,19 +112,11 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
         val name = again?.name ?: return
         again = if (started) V1StartAgain.Started(name) else V1StartAgain.NotReached(name)
         againContact = null
+        againOut = false
     }
 
     fun dismissAgain() {
         if (again is V1StartAgain.NotReached || again is V1StartAgain.Started) again = null
-    }
-
-    // The heard list has the contact (its reply token is from the contact's key): ask it to start again.
-    private fun askAgain(): CompanionDirectCommand? {
-        val contact = againContact ?: return null
-        if (again !is V1StartAgain.Looking || againAsked) return null
-        val person = heard.filterNotNull().firstOrNull { contact.recognises(it.probe, it.salt, it.token) } ?: return null
-        againAsked = true
-        return person.askAgain()
     }
 
     /** The screen opened: a new search. */
@@ -170,13 +161,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
 
     /** One automatic read: the list while searching, then this phone's request. */
     fun poll(): CompanionDirectCommand? {
-        if (again is V1StartAgain.Looking) {
-            askAgain()?.let { return it }
-            // The search ended without the contact's reply: not reached (never more than that).
-            if (elapsedMillis() >= searchUntil + LATE_REPLY_MILLIS) { againEnded(false); return null }
-            return CompanionDirectCommand.ReadHeard(0)
-        }
-        if (again is V1StartAgain.Asking) return CompanionDirectCommand.ReadOutgoing
+        if (again is V1StartAgain.Asking) return if (againOut) CompanionDirectCommand.ReadOutgoing else null
         val listing = searching || (open && elapsedMillis() < searchUntil + LATE_REPLY_MILLIS)
         val waiting = ask is V1PersonAsk.Waiting
         return when {
@@ -203,11 +188,9 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
                         notice = "Your device couldn't look for people nearby."
                     }
                 }
-                // D-295: starting again needs this search; without it the contact can't be found now.
-                if (status != CompanionDirectStatus.OK && again is V1StartAgain.Looking) againEnded(false)
             }
             is CompanionDirectCommand.ReadHeard -> {
-                if (!open && again !is V1StartAgain.Looking) return null
+                if (!open) return null
                 val index = command.index
                 if (result is CompanionDirectResult.Heard && result.index == index) {
                     // The phone checks the name again (no invisible, bidi or control characters): an entry
@@ -219,11 +202,11 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
                     for (i in index until heard.size) heard[i] = null
                 }
             }
-            is CompanionDirectCommand.Ask -> if (command.again) {
-                val name = again?.name ?: return null
-                if (status == CompanionDirectStatus.OK) again = V1StartAgain.Asking(name)
-                else againEnded(false)
-            } else {
+            is CompanionDirectCommand.Again -> if (again is V1StartAgain.Asking && !againOut) {
+                // STALE: no contact secret with that device yet, or not a contact any more.
+                if (status == CompanionDirectStatus.OK) againOut = true else againEnded(false)
+            }
+            is CompanionDirectCommand.Ask -> {
                 val name = ask?.name ?: return null
                 when (status) {
                     CompanionDirectStatus.OK -> ask = V1PersonAsk.Waiting(name)
@@ -238,7 +221,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
                     }
                 }
             }
-            CompanionDirectCommand.ReadOutgoing -> if (again is V1StartAgain.Asking) {
+            CompanionDirectCommand.ReadOutgoing -> if (again is V1StartAgain.Asking && againOut) {
                 // Answered: the start follows (the session reads it). No answer: not reached.
                 when {
                     result is CompanionDirectResult.Outgoing && result.state == CompanionOutgoingState.NO_ANSWER ->
@@ -266,7 +249,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
 
     /** A command that got no answer. */
     fun lost(command: CompanionDirectCommand) {
-        if (command is CompanionDirectCommand.Ask && command.again && again is V1StartAgain.Looking) {
+        if (command is CompanionDirectCommand.Again && again is V1StartAgain.Asking && !againOut) {
             againEnded(false)
             return
         }

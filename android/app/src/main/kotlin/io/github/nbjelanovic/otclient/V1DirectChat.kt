@@ -80,16 +80,11 @@ internal object V1DirectChatRules {
 
     fun tag(peer: ByteArray) = peer.copyOfRange(0, 6).joinToString("") { "%02x".format(it) }
 
-    /** D-295: a chat the other device closed (it blocked this one). Never says "blocked". */
-    const val CLOSED_TEXT = "You can't send messages in this chat"
-
     fun stateText(state: CompanionDirectState): String = when (state) {
         CompanionDirectState.READY -> "Connected"
         CompanionDirectState.ACCEPTED -> "Setting up a secure connection. This can take up to 2 minutes."
         CompanionDirectState.WAITING_FOR_PEER -> "Waiting for the other device."
         CompanionDirectState.ENDING -> "Ending this chat."
-        // D-295: the other device closed it (it blocked this one); no mention of a block.
-        CompanionDirectState.CLOSED -> CLOSED_TEXT
         CompanionDirectState.EMPTY -> "Ended"
     }
 
@@ -640,12 +635,13 @@ internal class BleDirectSession(
         val invitedPeer = (model.invite as? V1DirectInvite.Finishing)?.binding
         val wasAgain = model.startingAgain
         when {
-            // D-295: a chat started again is run without asking: on the side that asked, only for the contact it
-            // asked (the review must reach that key); on the side whose device answered by itself, the device
-            // keeps the pairing to the key it trusts. A first-time start waits for the request cards (S5).
+            // D-295: a chat started again is run without asking: on the side that asked, only while this phone
+            // asked a contact and only for that contact (the review must reach that key); on the side whose device
+            // answered by itself, the device keeps the pairing to the key it trusts. A first-time start waits for
+            // the request cards (S5).
             result is CompanionDirectResult.PairingStart -> {
                 val expected = if (result.role == CompanionDirectRole.START) store.people.againKey else null
-                if (result.again || expected != null) {
+                if ((result.again && result.role != CompanionDirectRole.START) || expected != null) {
                     model.startAgain(result.role, result.code, expected)?.let {
                         store.people.againConnecting()
                         queue.addFirst(it)
@@ -913,6 +909,7 @@ internal class BleDirectSession(
 
     private fun people(command: CompanionDirectCommand) = command is CompanionDirectCommand.Search ||
         command is CompanionDirectCommand.ReadHeard || command is CompanionDirectCommand.Ask ||
+        command is CompanionDirectCommand.Again ||
         command == CompanionDirectCommand.ReadOutgoing
 
     private fun operation(command: CompanionDirectCommand): CompanionDirectOperation = when (command) {

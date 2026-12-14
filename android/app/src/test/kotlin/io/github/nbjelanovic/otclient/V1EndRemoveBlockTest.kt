@@ -8,9 +8,7 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectOperation
 import io.github.nbjelanovic.otprotocol.CompanionDirectRole
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
-import io.github.nbjelanovic.otprotocol.CompanionSearchAction
 import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
-import io.github.nbjelanovic.otprotocol.MeshTrailReplyToken
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.test.Test
@@ -74,32 +72,22 @@ class V1EndRemoveBlockTest {
     }
 
     @Test
-    fun aContactsChatStartsAgainWithoutAskingAndOnlyForThatContact() {
+    fun aContactsChatStartsAgainWithNoSearchWithoutAskingAndOnlyForThatContact() {
         val h = Harness()
         h.session.connected(); h.drainReads()
         h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
         val contact = h.store.contacts.all().single()
         assertTrue(h.session.submit(V1DirectAction.StartAgain(contact, "Ana")))
-        assertEquals(CompanionDirectCommand.Search(CompanionSearchAction.START), h.last.second)
-        h.answer(plainOf(CompanionDirectOperation.SEARCH))
-        assertIs<V1StartAgain.Looking>(h.session.state().people.again)
-        // Two people answer; the phone asks only the one whose token is the contact's key.
-        assertEquals(CompanionDirectCommand.ReadHeard(0), h.pollFor<CompanionDirectCommand.ReadHeard>())
-        h.answer(heard(0, other, "Ana"))
-        assertTrue(h.session.poll())
-        assertEquals(CompanionDirectCommand.ReadHeard(1), h.last.second)
-        h.answer(heard(1, peer, "Ana"))
-        assertTrue(h.session.poll())
-        h.answer(plainOf(CompanionDirectOperation.HEARD, CompanionDirectStatus.BUSY))
-        val ask = h.pollFor<CompanionDirectCommand.Ask>()
-        assertTrue(ask.again)
-        assertTrue(MeshTrailReplyToken.matches(peer, ask.probe, ask.salt, ask.token))
-        h.answer(plainOf(CompanionDirectOperation.ASK))
+        // D-296: straight to the contact's device by its key: no search, so it works while either is hidden.
+        assertEquals(CompanionDirectCommand.Again(peer), h.last.second)
         assertIs<V1StartAgain.Asking>(h.session.state().people.again)
-        // The device's start for it: begun at once, as a people-nearby start, no card.
+        assertTrue(h.sent.none { it.second is CompanionDirectCommand.Search })
+        h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        assertIs<V1StartAgain.Asking>(h.session.state().people.again)
+        // The device's start for it (no name: this phone has it): begun at once, as a people-nearby start.
         assertTrue(h.session.poll())
         assertEquals(CompanionDirectCommand.ReadStart, h.last.second)
-        h.answer(start(CompanionDirectRole.START, again = false))
+        h.answer(startAsker())
         assertTrue(h.session.poll())
         assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.START, 482913, peopleNearby = true), h.last.second)
         assertIs<V1StartAgain.Connecting>(h.session.state().people.again)
@@ -124,11 +112,8 @@ class V1EndRemoveBlockTest {
         h.session.connected(); h.drainReads()
         h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
         assertTrue(h.session.submit(V1DirectAction.StartAgain(h.store.contacts.all().single(), "Ana")))
-        h.answer(plainOf(CompanionDirectOperation.SEARCH))
-        h.pollFor<CompanionDirectCommand.ReadHeard>(); h.answer(heard(0, peer, "Ana"))
-        assertTrue(h.session.poll()); h.answer(plainOf(CompanionDirectOperation.HEARD, CompanionDirectStatus.BUSY))
-        h.pollFor<CompanionDirectCommand.Ask>(); h.answer(plainOf(CompanionDirectOperation.ASK))
-        assertTrue(h.session.poll()); h.answer(start(CompanionDirectRole.START, again = false))
+        h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        h.pollFor<CompanionDirectCommand.ReadStart>(); h.answer(startAsker())
         assertTrue(h.session.poll()); h.answer(plainOf(CompanionDirectOperation.BEGIN))
         assertTrue(h.session.poll()); h.answer(reviewed(other, scope))
         assertTrue(h.session.poll())
@@ -138,20 +123,30 @@ class V1EndRemoveBlockTest {
     }
 
     @Test
-    fun aContactNotHeardNearbyIsNotReached() {
+    fun aContactTheDeviceCantStartAgainWithOrThatDoesNotAnswerIsNotReached() {
         val h = Harness()
         h.session.connected(); h.drainReads()
         h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
-        assertTrue(h.session.submit(V1DirectAction.StartAgain(h.store.contacts.all().single(), "Ana")))
-        h.answer(plainOf(CompanionDirectOperation.SEARCH))
-        h.pollFor<CompanionDirectCommand.ReadHeard>(); h.answer(heard(0, other, "Bob"))
-        assertTrue(h.session.poll()); h.answer(plainOf(CompanionDirectOperation.HEARD, CompanionDirectStatus.BUSY))
-        h.elapsed += PEOPLE_SEARCH_MILLIS + 4_000L
-        h.session.poll()
+        val contact = h.store.contacts.all().single()
+        // STALE: the device holds no contact secret with it (or it is not a contact there any more).
+        assertTrue(h.session.submit(V1DirectAction.StartAgain(contact, "Ana")))
+        h.answer(plainOf(CompanionDirectOperation.AGAIN, CompanionDirectStatus.STALE))
         assertEquals(V1StartAgain.NotReached("Ana"), h.session.state().people.again)
-        assertTrue(h.sent.none { (it.second as? CompanionDirectCommand.Ask) != null })
         assertTrue(h.session.submit(V1DirectAction.DismissStartAgain))
         assertNull(h.session.state().people.again)
+        // Out, but no answer within the request's time: not reached (never more than that).
+        assertTrue(h.session.submit(V1DirectAction.StartAgain(contact, "Ana")))
+        h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        h.pollFor<CompanionDirectCommand.ReadOutgoing>()
+        h.answer(outgoing(3))
+        assertEquals(V1StartAgain.NotReached("Ana"), h.session.state().people.again)
+        // A start the device says is this phone's own, while this phone asked nobody: never run by itself.
+        assertTrue(h.session.submit(V1DirectAction.DismissStartAgain))
+        h.store.startReads = true
+        h.pollFor<CompanionDirectCommand.ReadStart>()
+        h.answer(startAsker())
+        repeat(3) { if (h.session.poll()) h.answerQuietly(h.last.second) }
+        assertTrue(h.sent.none { it.second is CompanionDirectCommand.Begin })
     }
 
     @Test
@@ -237,18 +232,19 @@ class V1EndRemoveBlockTest {
     }
 
     @Test
-    fun aClosedChatStaysWithItsMessagesAndNoComposer() {
+    fun aBlockedSidesChatStaysOrdinaryWithItsComposer() {
+        // D-296: Block on the other side changes nothing here: the chat stays as it was, the box stays usable,
+        // and a text that goes unanswered says only that it did not get through.
         val h = Harness()
         h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
         assertTrue(h.session.state().chats.single().conversation.composerEnabled)
         assertTrue(h.session.submit(V1DirectAction.Refresh))
-        h.drainReads(mapOf(0 to read(0, CompanionDirectState.CLOSED, 0uL, scope)))
+        h.drainReads(mapOf(0 to read(0, CompanionDirectState.ACCEPTED, 0uL, scope)))
         val chat = h.session.state().chats.single()
-        assertEquals(CompanionDirectState.CLOSED, chat.conversation.state)
-        assertFalse(chat.conversation.composerEnabled)
-        assertEquals("You can't send messages in this chat", V1DirectChatRules.stateText(CompanionDirectState.CLOSED))
-        assertFalse(V1DirectChatRules.CLOSED_TEXT.contains("block", ignoreCase = true))
-        assertFalse(h.session.submit(V1DirectAction.Send(binding, "hi")))
+        assertEquals(CompanionDirectState.ACCEPTED, chat.conversation.state)
+        assertTrue(CompanionDirectState.entries.none { it.name == "CLOSED" })
+        assertTrue(listOf(CompanionDirectState.READY, CompanionDirectState.ACCEPTED, CompanionDirectState.ENDING)
+            .none { V1DirectChatRules.stateText(it).contains("block", ignoreCase = true) })
     }
 
     @Test
@@ -314,21 +310,17 @@ class V1EndRemoveBlockTest {
                 bytes.copyInto(it, 28)
             }
         }))
-    private fun heard(index: Int, key: ByteArray, name: String): ByteArray {
-        val probe = byteArrayOf(1, 2, 3, 4)
-        val salt = ByteArray(8) { (index * 16 + it).toByte() }
-        val token = checkNotNull(MeshTrailReplyToken.of(key, probe, salt))
-        return header(8 + 48, CompanionDirectOperation.HEARD).also {
-            it[8] = index.toByte(); it[10] = name.length.toByte()
-            probe.copyInto(it, 12); salt.copyInto(it, 16); token.copyInto(it, 24)
-            name.encodeToByteArray().copyInto(it, 36)
-        }
-    }
     private fun start(role: CompanionDirectRole, again: Boolean) = header(8 + 32, CompanionDirectOperation.START).also {
         it[8] = role.wire.toByte(); it[9] = 3; it[10] = if (again) 1 else 0
         ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(12, 482913).putInt(16, 60_000)
         "Ana".encodeToByteArray().copyInto(it, 20)
     }
+    // D-296: the start the asking side's device gives: again, no name.
+    private fun startAsker() = header(8 + 32, CompanionDirectOperation.START).also {
+        it[8] = CompanionDirectRole.START.wire.toByte(); it[9] = 0; it[10] = 1
+        ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(12, 482913).putInt(16, 60_000)
+    }
+    private fun outgoing(state: Int) = header(12, CompanionDirectOperation.OUTGOING).also { it[8] = state.toByte() }
     private fun contactsOnly(on: Boolean) = header(12, CompanionDirectOperation.CONTACTS_ONLY).also { it[8] = if (on) 1 else 0 }
 
     companion object {
@@ -339,6 +331,7 @@ class V1EndRemoveBlockTest {
             is CompanionDirectCommand.Search -> CompanionDirectOperation.SEARCH
             is CompanionDirectCommand.ReadHeard -> CompanionDirectOperation.HEARD
             is CompanionDirectCommand.Ask -> CompanionDirectOperation.ASK
+            is CompanionDirectCommand.Again -> CompanionDirectOperation.AGAIN
             CompanionDirectCommand.ReadOutgoing -> CompanionDirectOperation.OUTGOING
             CompanionDirectCommand.ReadStart -> CompanionDirectOperation.START
             else -> error("unexpected $c")

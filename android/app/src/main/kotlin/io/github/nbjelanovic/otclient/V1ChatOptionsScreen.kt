@@ -116,14 +116,13 @@ internal object V1ChatOptionsText {
     const val START_CHAT = "Start a chat"
     // D-295: starting a chat again with a contact (no code, no Accept).
     const val START_AGAIN = "Start the chat again"
-    const val START_AGAIN_HELP = "Finds their device nearby and sets the chat up again. Your messages stay."
+    const val START_AGAIN_HELP = "Asks their device to set the chat up again. Your messages stay."
     fun againText(again: V1StartAgain): String = when (again) {
-        is V1StartAgain.Looking -> "Looking for ${again.name} nearby…"
         is V1StartAgain.Asking -> "Asking ${again.name}'s device…"
         is V1StartAgain.Connecting -> "Setting up the chat…"
         is V1StartAgain.Started -> "Chat started with ${again.name}."
         is V1StartAgain.NotReached ->
-            "${again.name}'s device can't be reached right now. It may be away, off, or hidden from people nearby."
+            "${again.name}'s device can't be reached right now. It may be away or off."
     }
     const val ADD_PERSON_INSTEAD = "Add a person instead"
     const val CONNECT_TO_REMOVE = "Connect your device to remove this contact."
@@ -337,7 +336,7 @@ internal fun V1ContactScreen(
         } else if (contact != null) {
             // D-295: a contact's chat starts again without a code or an Accept (the first-time steps).
             val again = state.people.again
-            val busy = again is V1StartAgain.Looking || again is V1StartAgain.Asking || again is V1StartAgain.Connecting
+            val busy = again is V1StartAgain.Asking || again is V1StartAgain.Connecting
             Button(onClick = { onAction(V1DirectAction.StartAgain(contact, personName ?: deviceId)) },
                 enabled = connected && !busy && !state.busy,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.START_CHAT) }

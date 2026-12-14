@@ -429,7 +429,7 @@ internal object V1AfterBlockText {
     const val TITLE = "Device blocked"
     const val BODY = "It can't start a chat with yours, and your device doesn't answer it."
     const val HIDE = "Also hide from people nearby?"
-    const val HIDE_HELP = "Nobody nearby can find your device by its name. You can still start chats."
+    const val HIDE_HELP = "Nobody new nearby can find your device by its name. Your contacts can still start a chat with you."
     const val HIDE_BUTTON = "Hide"
     const val ONLY_CONTACTS = "Only let my contacts ask to chat?"
     const val ONLY_CONTACTS_HELP = "Requests from devices you haven't chatted with are ignored. They aren't told."
