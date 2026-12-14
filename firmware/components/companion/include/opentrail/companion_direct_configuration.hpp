@@ -115,9 +115,10 @@ enum class DirectConfigurationOperation : std::uint8_t {
     // while either side is not discoverable: peer 32. The request goes
     // straight to that device, tagged with the pair's contact secret; follow
     // it with outgoing and start as after ask. Plain answer: ok, the request
-    // is out; stale, not a contact this board can start again with (no
-    // contact secret yet, removed or blocked); refused, no public name; busy,
-    // no secure random bytes yet.
+    // is out; unavailable, a contact whose contact secret has not been
+    // exchanged yet (the two must chat once more, nearby); stale, not a
+    // contact here (removed or blocked); refused, no public name; busy, no
+    // secure random bytes yet, or its request counter (D-304) not saved.
     again = 28,
 };
 

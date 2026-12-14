@@ -826,6 +826,21 @@ struct Keys final : DiscoveryPeerPolicy {
         for (const auto& [k, c] : secrets) if (k == peer && usable(k)) return c;
         return std::nullopt;
     }
+    // D-304: each side's saved counters.
+    std::uint32_t sent{0};
+    std::vector<std::pair<IdentityKey, std::uint32_t>> seen;
+    bool fail_save{false};
+    bool is_contact(const IdentityKey& peer) override { return usable(peer); }
+    std::optional<std::uint32_t> next_again_counter(const IdentityKey& peer) override {
+        if (!usable(peer) || fail_save) return std::nullopt;
+        return ++sent;
+    }
+    bool accept_again_counter(const IdentityKey& peer, std::uint32_t n) override {
+        if (!usable(peer)) return false;
+        for (auto& [k, v] : seen) if (k == peer) { if (n <= v) return false; v = n; return true; }
+        seen.emplace_back(peer, n);
+        return true;
+    }
 };
 
 // The heard entry with this name's first letter.
@@ -867,7 +882,15 @@ void starting_again_needs_a_contact_and_the_phone() {
     CHECK(!bob.discovery.discoverable());
     // Not a contact on Ana's board (Carol): nothing goes.
     CHECK(ana.phone(again_with(carol.identity), t).status == Status::stale);
-    CHECK(ana.discovery.queued_frames() == 0);
+    // A contact whose secret has not been exchanged yet: unavailable (chat once more).
+    ana_keys.trusted.push_back(carol.identity);
+    CHECK(ana.phone(again_with(carol.identity), t).status == Status::unavailable);
+    ana_keys.trusted.pop_back();
+    // D-304: a counter that cannot be saved: nothing goes.
+    ana_keys.fail_save = true;
+    CHECK(ana.phone(again_with(bob.identity), t).status == Status::busy);
+    ana_keys.fail_save = false;
+    CHECK(ana.discovery.queued_frames() == 0 && ana_keys.sent == 0);
     CHECK(ana.phone(again_with(bob.identity), t).status == Status::ok);
     // Bob's phone is not linked: nothing is answered, and no card is held.
     air.run(t, t + 7000);
@@ -889,6 +912,7 @@ void starting_again_needs_a_contact_and_the_phone() {
     CHECK(cb && cb->again && candidate_matches(*cb, ana.identity) && !candidate_matches(*cb, carol.identity));
     const auto ca = ana.discovery.claim_start(PairingRole::initiator, sa.discovery.code, t);
     CHECK(ca && candidate_matches(*ca, bob.identity) && !candidate_matches(*ca, carol.identity));
+    CHECK(ana_keys.sent == 1 && bob_keys.seen.size() == 1 && bob_keys.seen[0].second == 1);
     // Hidden, Bob is never listed in a search, by Ana or by Carol.
     t += 20000;
     CHECK(ana.simple(Op::search, t, 1).status == Status::ok);

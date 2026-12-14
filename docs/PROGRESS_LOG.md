@@ -38,8 +38,8 @@ build: Block is fully silent, and contacts can always start again; this entry de
 Part of #100. Desk work; no board or phone was touched. D-296 corrected D-295 after the first build: Block is fully
 silent, and contacts can always start again, also while not discoverable. This entry describes the corrected build.
 
-- Trusted devices (`direct_trust.hpp`, `ot_trust_v1` record OTT2 in default NVS, erased by a factory reset, about
-  4.4 KB in PSRAM): a chat both boards committed trusts the device; End keeps the trust; Remove from contacts (OTDC
+- Trusted devices (`direct_trust.hpp`, `ot_trust_v1` record OTT3 in default NVS, erased by a factory reset, about
+  4.9 KB in PSRAM): a chat both boards committed trusts the device; End keeps the trust; Remove from contacts (OTDC
   26 `forget`, refused while a chat with that device is on the board) and Block take it away; Unblock takes it away
   before lifting the block and reports OK only once that is saved. The same record holds "Only my contacts can ask
   to chat" (OTDC 27). Unreadable: nothing trusted, contacts-only on.
@@ -56,13 +56,19 @@ silent, and contacts can always start again, also while not discoverable. This e
   name). A forged request matches no contact and is dropped before any state or budget is touched. A new chat with
   exactly the same device replaces the old one in one catalog write after both boards commit, the old keys and
   scope retired first; the code route still never replaces a live chat.
+- No replayed start again (D-304, from the second review): each trusted entry also keeps two saved request
+  counters (record OTT3). The asker's counter rides in the request nonce under the tag; the other board answers
+  only a counter above the highest it accepted from that contact, saved first, so a captured request does nothing
+  after its time or a restart and spends no budget. OTDC 28 says `unavailable` when the secret has not been
+  exchanged yet. A record of an earlier build of this work (OTT1, OTT2) reads as unreadable and fails closed
+  (contacts-only on until a write). The halves and counters are in default NVS, plain unless flash encryption is on.
 - Silent Block: nothing is sent. The blocking board retires the chat and answers the blocked device nothing; the
   other board keeps its chat and keeps trying, and its phone shows only "Messages aren't getting through". The
   closed notice, the closed chat state and OTDC read state 5 of the first build are gone.
-- Tests (each rule's removal makes one fail): `direct_conversation_owner_tests` 23 (trust through End, Remove and
+- Tests (each rule's removal makes one fail): `direct_conversation_owner_tests` 24 (saved counters that only rise, trust through End, Remove and
   Block, Unblock with a failing save, a blocked chat across a reboot, the halves following the trust, the policy's
-  again tag over the real catalog), `discovery_requests_tests` 19 (hidden boards answer contacts, forged tags spend
-  nothing), `discovery_board_tests` 17 (OTDC 28 through the codec to a hidden board), `discovery_tests` 11
+  again tag over the real catalog), `discovery_requests_tests` 20 (hidden boards answer contacts, forged tags spend
+  nothing, a replay after expiry or a restart and a lower or equal counter get nothing and spend no budget), `discovery_board_tests` 17 (OTDC 28 through the codec to a hidden board), `discovery_tests` 11
   (Python-generated contact secret and again tag vectors), `companion_direct_owner_tests` 20,
   `direct_protected_text_tests silent-block` (two boards on real keys: both halves exchanged, then after Block board
   A puts nothing on the air for 320 s while B keeps its chat), OTDC vectors with the Kotlin codec (`:protocol:test`)

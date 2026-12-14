@@ -14,11 +14,25 @@
 // session, OTCS). With both, a request to start again is tagged with a secret
 // only the two boards hold; it is answered while not discoverable.
 //
-// Record "OTT2" in its own small store (default NVS on the board, erased by a
+// D-304: and two request counters for that contact: the last one this board
+// sent (each request to start again takes the next, saved before it goes) and
+// the highest it accepted from the other board (a request is answered only
+// for a higher one, saved before the answer). So a captured request never
+// works again, after its time, a restart or anything else. A counter at
+// UINT32_MAX sends nothing more (Remove and a new chat start it again). A new
+// half from the other board (it made a new entry for this one) starts the
+// accepted counter again at 0.
+//
+// The halves and counters are kept in default NVS like the rest of the
+// record: readable from the flash chip unless flash encryption is on.
+//
+// Record "OTT3" in its own small store (default NVS on the board, erased by a
 // factory reset): magic 4, flags 1 (bit 0 contacts-only), 3 zero, the next
 // order number u32, 4 zero, then kTrusted entries of identity key 32, own
-// half 16, their half 16 and order u32 (an all-zero entry is empty). When the
-// list is full, the oldest entry whose device has no chat on this board goes.
+// half 16, their half 16, sent u32, seen u32 and order u32 (an all-zero entry
+// is empty). When the list is full, the oldest entry whose device has no chat
+// on this board goes. A record of an earlier layout (OTT1, OTT2 from earlier
+// builds of this work) reads as unreadable and fails closed.
 //
 // A record that cannot be read fails closed: nothing is trusted and
 // contacts-only reads as on; a write then starts a fresh record that keeps
@@ -29,6 +43,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace opentrail::companion {
 
@@ -48,7 +63,7 @@ class DirectTrust final {
 public:
     static constexpr std::size_t kTrusted = 32;
     static constexpr std::size_t kHeaderBytes = 16;
-    static constexpr std::size_t kEntryBytes = 68;
+    static constexpr std::size_t kEntryBytes = 76;
     static constexpr std::size_t kRecordBytes = kHeaderBytes + kTrusted * kEntryBytes;
     static constexpr std::uint8_t kContactsOnly = 0x01;
 
@@ -98,6 +113,41 @@ public:
     // Keeps a half for a key already trusted (saved at once); false otherwise.
     bool set_mine(const DirectTrustKey& key, const DirectTrustHalf& half) { return set_half(key, half, true); }
     bool set_theirs(const DirectTrustKey& key, const DirectTrustHalf& half) { return set_half(key, half, false); }
+    // D-304: the next counter for a request to this contact, saved first;
+    // nothing when it is not trusted, at the limit or not saved.
+    std::optional<std::uint32_t> next_sent(const DirectTrustKey& key) {
+        if (!nonzero(key) || !writable()) return std::nullopt;
+        for (auto& e : entries_) {
+            if (e.key != key) continue;
+            if (e.sent == UINT32_MAX) return std::nullopt;
+            ++e.sent;
+            dirty_ = true;
+            if (!commit()) return std::nullopt;
+            return e.sent;
+        }
+        return std::nullopt;
+    }
+    // D-304: true only for a counter above the highest accepted from this
+    // contact, once the new value is saved.
+    bool accept_seen(const DirectTrustKey& key, std::uint32_t counter) {
+        if (!nonzero(key) || !writable()) return false;
+        for (auto& e : entries_) {
+            if (e.key != key) continue;
+            if (counter <= e.seen) return false;
+            e.seen = counter;
+            dirty_ = true;
+            return commit();
+        }
+        return false;
+    }
+    [[nodiscard]] std::uint32_t sent(const DirectTrustKey& key) const {
+        const auto* e = find(key);
+        return e != nullptr ? e->sent : 0;
+    }
+    [[nodiscard]] std::uint32_t seen(const DirectTrustKey& key) const {
+        const auto* e = find(key);
+        return e != nullptr ? e->seen : 0;
+    }
     // Entry 0..kTrusted-1: a trusted key, or all zero.
     [[nodiscard]] DirectTrustKey key(std::size_t index) const {
         return healthy() && index < kTrusted ? entries_[index].key : DirectTrustKey{};
@@ -128,6 +178,8 @@ public:
         if (place->key != key) {
             place->mine = {};
             place->theirs = {};
+            place->sent = 0;
+            place->seen = 0;
         }
         place->key = key;
         place->order = ++next_order_;
@@ -177,6 +229,7 @@ private:
     struct Entry {
         DirectTrustKey key{};
         DirectTrustHalf mine{}, theirs{};
+        std::uint32_t sent{0}, seen{0};
         std::uint32_t order{0};
     };
     const Entry* find(const DirectTrustKey& key) const {
@@ -192,12 +245,13 @@ private:
             auto& slot = own ? e.mine : e.theirs;
             if (slot == half) return true;
             slot = half;
+            if (!own) e.seen = 0;  // a new secret: its counters start again
             dirty_ = true;
             return commit();
         }
         return false;
     }
-    static constexpr std::array<std::uint8_t, 4> kMagic{'O', 'T', 'T', '2'};
+    static constexpr std::array<std::uint8_t, 4> kMagic{'O', 'T', 'T', '3'};
 
     static bool nonzero(const DirectTrustKey& key) { return key != DirectTrustKey{}; }
     static void put_u32(std::uint8_t* out, std::uint32_t v) {
@@ -242,7 +296,9 @@ private:
             std::copy(entries_[i].key.begin(), entries_[i].key.end(), out);
             std::copy(entries_[i].mine.begin(), entries_[i].mine.end(), out + 32);
             std::copy(entries_[i].theirs.begin(), entries_[i].theirs.end(), out + 48);
-            put_u32(out + 64, entries_[i].order);
+            put_u32(out + 64, entries_[i].sent);
+            put_u32(out + 68, entries_[i].seen);
+            put_u32(out + 72, entries_[i].order);
         }
     }
     static const std::uint8_t* entry_at(const Bytes& bytes, std::size_t i) {
@@ -257,9 +313,9 @@ private:
         for (std::size_t i = 0; i < kTrusted; ++i) {
             const auto* in = entry_at(bytes, i);
             const bool used = std::any_of(in, in + 32, [](std::uint8_t v) { return v != 0; });
-            const auto order = get_u32(in + 64);
+            const auto order = get_u32(in + 72);
             if (used != (order != 0) || order > next) return false;
-            if (!used && std::any_of(in + 32, in + 64, [](std::uint8_t v) { return v != 0; })) return false;
+            if (!used && std::any_of(in + 32, in + 72, [](std::uint8_t v) { return v != 0; })) return false;
             for (std::size_t j = 0; used && j < i; ++j)
                 if (std::equal(in, in + 32, entry_at(bytes, j))) return false;
         }
@@ -271,7 +327,9 @@ private:
             std::copy_n(in, 32, entries_[i].key.begin());
             std::copy_n(in + 32, 16, entries_[i].mine.begin());
             std::copy_n(in + 48, 16, entries_[i].theirs.begin());
-            entries_[i].order = get_u32(in + 64);
+            entries_[i].sent = get_u32(in + 64);
+            entries_[i].seen = get_u32(in + 68);
+            entries_[i].order = get_u32(in + 72);
         }
         flags_ = bytes[4];
         next_order_ = get_u32(bytes.data() + 8);

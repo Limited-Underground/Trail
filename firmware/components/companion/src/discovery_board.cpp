@@ -254,10 +254,18 @@ DirectConfigurationResult BoardDiscovery::discovery(const DirectConfigurationCom
         }
         case Op::again: {
             // D-296: straight to a contact, tagged with the pair's contact secret.
-            const auto secret = policy_ != nullptr ? policy_->contact_secret_for(command.binding.peer) : std::nullopt;
-            if (!secret) { result.status = Status::stale; break; }
+            const auto& peer = command.binding.peer;
+            const auto secret = policy_ != nullptr ? policy_->contact_secret_for(peer) : std::nullopt;
+            if (!secret) {
+                // A contact whose secret has not been exchanged yet (they must chat once more) or not a contact.
+                result.status = policy_ != nullptr && policy_->is_contact(peer) ? Status::unavailable : Status::stale;
+                break;
+            }
             if (!responder_.has_name()) { result.status = Status::refused; break; }
-            const auto request = requests_.ask_again(command.binding.peer, *secret, now_ms);
+            // D-304: the request's counter is saved before it goes.
+            const auto counter = policy_->next_again_counter(peer);
+            if (!counter) { result.status = Status::busy; break; }
+            const auto request = requests_.ask_again(peer, *secret, *counter, now_ms);
             if (!request) { result.status = Status::busy; break; }
             for (auto& s : starts_) if (s && s->role == PairingRole::initiator) s.reset();
             (void)queue(*request, now_ms);
