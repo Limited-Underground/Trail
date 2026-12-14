@@ -655,7 +655,16 @@ extern "C" void app_main() {
     std::uint64_t next_battery_sample_ms = started_at_ms;
     std::uint64_t next_gnss_diagnostic_ms = started_at_ms + 30'000;
     std::uint64_t next_parameters_ms = started_at_ms;
+    // I-335: the longest main-loop pass and the longest chat radio pass since
+    // the last heartbeat. A DATA and its ACK need a pass on each board to go
+    // and to be read, so the passes bound how late an ACK can be.
+#if OPENTRAIL_LORA_LINK_TEST
+    std::int64_t loop_pass_max_us = 0, chat_pass_max_us = 0;
+#endif
     while (true) {
+#if OPENTRAIL_LORA_LINK_TEST
+        const auto pass_started_us = esp_timer_get_time();
+#endif
 #if OPENTRAIL_CONNECTION_DIAGNOSTICS
         const auto observed_ms =
             static_cast<std::uint64_t>(esp_timer_get_time() / 1000);
@@ -910,6 +919,7 @@ extern "C" void app_main() {
                 const auto renewal_steps = direct.activation_steps();
                 const auto direct_started_us = esp_timer_get_time();
                 direct.service(chats_allowed, direct_may_send);
+                chat_pass_max_us = std::max<std::int64_t>(chat_pass_max_us, esp_timer_get_time() - direct_started_us);
                 if (direct.activation_steps() != renewal_steps) {
                     ESP_LOGI(kLogTag, "chat renewal step=%lu took=%lu ms",
                              static_cast<unsigned long>(direct.activation_steps()),
@@ -1053,6 +1063,11 @@ extern "C" void app_main() {
                          static_cast<unsigned long>(c.tx_busy_dropped),
                          static_cast<unsigned long>(c.tx_prelaunch_dropped),
                          static_cast<unsigned long>(g_lora.spi_failures()));
+                ESP_LOGI(kLogTag, "loop_timing pass_max_ms=%lu chat_max_ms=%lu",
+                         static_cast<unsigned long>(loop_pass_max_us / 1000),
+                         static_cast<unsigned long>(chat_pass_max_us / 1000));
+                loop_pass_max_us = 0;
+                chat_pass_max_us = 0;
             }
 #endif
             // Pinned ESP-IDF task.h defines both stack results in bytes.
@@ -1114,6 +1129,9 @@ extern "C" void app_main() {
             }
             next_parameters_ms = collected_at_ms + kParameterCollectionPeriodMs;
         }
+#if OPENTRAIL_LORA_LINK_TEST
+        loop_pass_max_us = std::max<std::int64_t>(loop_pass_max_us, esp_timer_get_time() - pass_started_us);
+#endif
         vTaskDelay(pdMS_TO_TICKS(100));
     }
 }

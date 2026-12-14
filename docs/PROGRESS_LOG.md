@@ -34,6 +34,63 @@ Part of #100. Desk work; no board or phone was touched. Plan and owner questions
 - Bench must show: see the PR's step table (End then start again from Contacts, both directions; Remove then the
   first-time steps; Block with the greyed box and no reply to the blocked board; contacts-only).
 
+### OT-0436 Late ACKs and lost renewal frames no longer cost a chat its keys (Portfolio I-335, I-350)
+
+Part of #100. Desk work from the 2026-12-13 afternoon recheck of main `a5684ad4` (logs in
+`D:\LimitedUnderground\Build\trl-d271-cp1-pack\private\2026-12-13-pm\`); no board or phone was touched.
+
+- Late ACKs (I-335). With both boards on, 24 ACKed DATA ended with no answer (9 texts or receipts, 15
+  names). 12 of them were followed within 4 s, 8 within 1 s, by a 68-byte frame the sender refused: an ACK
+  (44 + 16 + 8 B) for the DATA it had just given up (`Node::receive` takes an ACK only while its DATA is
+  pending). So the other board had the DATA; its answer came 4 to 8 s after the second copy, and the sender
+  gives up 4 s after it. Why so slow: during a chat each board's main loop pass takes about a second (the
+  heartbeat line is printed about 0.85 s after its pass starts, against 0.4 s before any chat), a frame is
+  read on the other board about 0.8 s after it is queued (beacon numbers on both logs), and a DATA and its
+  ACK need four passes. Each such end reported the text "not delivered" to the phone and started a key
+  renewal beside the live keys (#431).
+- Renewals that lose a frame (I-350, and the other two I-335 symptoms). F5 retires a chat's old keys at the
+  renewal's CONFIRM (its handoff boundary). Every handshake frame after the START went only twice, 1 s apart
+  (one or two passes of a busy board), and a repeat from the other board was not answered because the same
+  frame was already offered. After board A's restart (16:45:23): keys at 20 s, the phone showed Connected
+  from its first read; at 97 s a late ACK started a renewal; from about 113 s board A had no keys (the
+  phone's reads drop to the not-Ready rhythm of one every 6 s; board B's receipt at 116.6 s refused as
+  `rx other bytes=80`) until the attempt timed out and a new START finished: generation 8 at 180 s, the
+  phone Ready at 16:48:26. The app followed the board within one read; the board itself reported
+  "accepted". The text that took about 80 s after the restart most likely is the Note20 text that board A
+  gave up at 96.8 s (its ACK came 0.6 s late, so the S24 already had it) and whose receipt could only come
+  back once board A had keys again. "before block S" (16:57:08) went just as board A gave up a DATA and began
+  a renewal; its one later copy (a minute later, D-264) met board B's own renewal, and the S24 blocked before
+  the next one. Per-text radio logs do not exist, so these two are reconstructions.
+- Fix: each ACKed DATA goes up to 3 times, 4 s apart (`DirectTextSession::kDeliveryAttempts`), so the second
+  copy's ACK has 8 s and a first copy lost to the other board transmitting still leaves two. A held DATA
+  now answers the phone busy for up to about 12 s (was 8 s). Each handshake frame that waits for an answer
+  (kinds 2 to 6) goes twice 1 s apart, then every 2 to 3 s until the answer comes or the attempt ends (at
+  most 10); when the other board repeats a frame, the answer goes again at once (at most 8 more), which also
+  covers the last frame (kind 7). No change to F5, Packet-v1 or the delivery controller.
+- Loop timing: the Link Test heartbeat logs `loop_timing pass_max_ms= chat_max_ms=` (longest main-loop pass
+  and longest chat radio pass since the last heartbeat). Likely cost, not measured on a board: every call
+  into the live F5 session re-reads and hashes its stored records (`current()`), and an idle chat pass makes
+  many such calls. Left as an issue for a measured, reviewed change.
+- Tests: `direct_protected_text_tests late-ack` (frames read 2.3 s after they go, the first copy of a text
+  lost, three rounds: delivered after 8.7 s, no "no answer", no renewal; with two attempts it fails as on the
+  bench) and `renewal-loss` (a renewal beside live keys loses three copies of one handshake frame, each kind
+  2 to 7 in turn: renewed within 10 s, each board at most 8 s without keys; without the re-offers board A
+  had no keys for 66.6 s, without the repeat answers board B for 60.6 s). Existing cases adjusted to the
+  third attempt: a held text gives up within 13 s (`restart-end`), Need assistance is taken within 30 s while
+  the other board is silent (`silent-peer`, taken after 16.1 s, was under 15 s), the name and the session-level
+  name cases count three copies. Full host gate: full host gate `tools/Test-Host.ps1` passed (exit 0, `RESULT: passed`, 635 PASS lines) on the code of `dccc2218`; the Link Test `#if` guards around the new heartbeat timing went into `app_main.cpp` during that run, so `heltec_v4_bench_target_tests` was run again on `dccc2218` (32 groups passed).
+- Image: `d271-linktest-dccc2218.bin` (Link Test, from `dccc2218` in a clean detached worktree, `Build-D271-Image.ps1`, ESP-IDF 6.0.2, esp32s3) 1,120,736 B, SHA-256 `821888B5…CAECADE`, built twice from empty folders, byte-identical, 0 warnings. Memory (`esp_idf_size` on the map): internal static RAM `.bss` 183,000 B + `.data` 24,773 B = 207,773 B, the same as `a5684ad4` (27,904 B below `76f954d1`, the I-347 level); flash code +444 B. The chat radio object (in PSRAM since I-347) gains one counter, so its boot line `chat radio bytes=` may read a few bytes above 32144.
+- Porting preflight (`docs/firmware-porting-lessons.md`): 1 target boundary unchanged (Heltec V4.2, ESP-IDF
+  6.0.2, same partitions); 2 built twice from empty folders, compared; 3 boot and serial unchanged, not
+  applicable; 4 no new task or interrupt use (one more log line in the app task); 5 no storage change; 6 host
+  tests and the composed build; 7 no hardware, the bench is separate.
+- Bench must show (both boards side by side, a chat open): over 15 minutes of texts both ways, no
+  `no answer` and no `renewing keys beside the live ones` while both boards are on, and every text Delivered;
+  `loop_timing pass_max_ms` on both boards (expected about 1,000 to 3,000 during a chat); after a board
+  restart, `chat lanes claimed` once and the phone Ready within about 30 s and staying Ready; with one board
+  held off for a minute then back, one renewal and no gap of a minute without keys (the phone never shows
+  "Setting up" again once Ready).
+
 ### OT-0435 Radio SPI no longer panics when internal RAM runs short (Portfolio I-347)
 
 Part of #100. Desk work from the 2026-12-13 bench of main `f964317c` (logs and ELF in

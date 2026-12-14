@@ -13,9 +13,17 @@ namespace {
 constexpr auto kPurpose = security_evaluation::EnrollmentCandidateSession::kDirectPairingGroup;
 // Rekey frame pacing, as the retained-pair messaging owner (I-140): a START is
 // offered twice 1 s apart, then every 4-5 s while the attempt keeps it
-// eligible; later handshake frames twice. The rekey answers repeats once.
-constexpr unsigned kQuickOffers = 2, kMaxStartOffers = 12;
-constexpr std::uint64_t kRetryMs = 1000, kReofferMs = 4000, kReofferSpreadMs = 1000;
+// eligible.
+// I-350 (bench 2026-12-13): every later handshake frame that waits for the
+// other board's answer (the REPLY to the sixth frame, kinds 2 to 6) goes twice
+// 1 s apart, then every 2-3 s until that answer comes or the attempt ends, at
+// most kMaxHandshakeOffers times. From the CONFIRM on, F5 has retired the old
+// keys (its handoff boundary), so two copies in one or two passes of a busy
+// board left that board without keys until its attempt ended 60 s later. The
+// last frame (kind 7) waits for nothing: it goes twice, and again whenever the
+// other board repeats the frame it answers (at most kMaxRepeatAnswers more).
+constexpr unsigned kQuickOffers = 2, kMaxStartOffers = 12, kMaxHandshakeOffers = 10, kMaxRepeatAnswers = 8;
+constexpr std::uint64_t kRetryMs = 1000, kReofferMs = 4000, kReofferSpreadMs = 1000, kHandshakeReofferMs = 2000;
 
 bool same(const security_evaluation::F5RekeySession::Frame& a,
           const security_evaluation::F5RekeySession::Frame& b) {
@@ -142,6 +150,7 @@ bool DirectConversationRadio::open(std::size_t slot, const DirectBinding& bindin
     }
     pending_ = {};
     accepted_offers_ = 0;
+    repeat_answers_ = 0;
     attempts_ = 0;
     next_offer_ms_ = 0;
     next_start_ms_ = 0;
@@ -376,13 +385,31 @@ void DirectConversationRadio::offer(const Rekey::Frame& frame) {
     }
     pending_ = frame;
     accepted_offers_ = 0;
+    repeat_answers_ = 0;
     next_offer_ms_ = 0;
+}
+
+// I-350: the rekey answered the other board's repeated frame with the frame
+// already offered here. The other board missed it: it goes again at once.
+void DirectConversationRadio::answer(const Rekey::Frame& frame) {
+    if (frame.size && same(frame, pending_)) {
+        if (repeat_answers_ < kMaxRepeatAnswers) {
+            ++repeat_answers_;
+            next_offer_ms_ = 0;
+        }
+        return;
+    }
+    offer(frame);
 }
 
 void DirectConversationRadio::send_offer(std::uint64_t now) {
     if (!pending_.size || !rekey_) return;
-    const bool start = pending_.size > 5 && pending_.bytes[5] == 1;
-    const unsigned limit = start ? kMaxStartOffers : kQuickOffers;
+    const auto kind = pending_.size > 5 ? pending_.bytes[5] : 0;
+    const bool start = kind == 1;
+    // Kinds 2 to 6 wait for the other board's next frame (I-350).
+    const bool awaits_answer = kind >= 2 && kind <= 6;
+    const unsigned limit = (start ? kMaxStartOffers : awaits_answer ? kMaxHandshakeOffers : kQuickOffers) +
+                           repeat_answers_;
     if (accepted_offers_ >= limit || now < next_offer_ms_) return;
     // Each copy leaves at least 1 s before the attempt ends.
     const auto end = rekey_->attempt_deadline();
@@ -395,7 +422,8 @@ void DirectConversationRadio::send_offer(std::uint64_t now) {
     const auto filled = random_.fill(bytes.data(), bytes.size());
     if (filled.ok() && filled.bytes_written == bytes.size())
         spread = ((std::uint64_t{bytes[0]} << 8) | bytes[1]) % (kReofferSpreadMs + 1);
-    next_offer_ms_ = now + (accepted_offers_ < kQuickOffers ? kRetryMs : kReofferMs + spread);
+    next_offer_ms_ = now + (accepted_offers_ < kQuickOffers ? kRetryMs
+                                                            : (start ? kReofferMs : kHandshakeReofferMs) + spread);
 }
 
 void DirectConversationRadio::launch_dropped() {
@@ -813,6 +841,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         }
         pending_ = {};
         accepted_offers_ = 0;
+        repeat_answers_ = 0;
     }
 
     const bool ready = rekey_->ready();
@@ -925,7 +954,7 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
             rest_live(now);
             return true;
         }
-        if (accepted) offer(response);
+        if (accepted) answer(response);
         return accepted || offer_frame(frame, size);
     }
     if (!packet_frame(frame, size) || !text_) return false;
