@@ -2,6 +2,23 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-14
+
+### OT-0443 The limit of D-304's replay protection, stated and tested (I-372)
+
+Part of #100. Docs and host tests only; no firmware behaviour changed, no board or phone touched.
+
+- Correction to the OT-0438 entry: a captured start-again request does nothing after its time or a restart only if
+  the target heard it. One the target never heard (it was off or out of range) is still new to it, so a copy played
+  later is answered once; that starts a pairing that cannot reach the asker's key and tells the player the target
+  is there (even hidden), once per such request. Any later request the target hears from that contact makes every
+  older one worthless. The security note, `direct_trust.hpp` and `discovery_requests.hpp` now say so.
+- New host tests: counter bits changed after tagging, and a forged higher counter under a wrong secret, take nothing
+  (the accepted counter stays) and spend no budget; a counter that cannot be saved is not answered and not taken,
+  so the asker's next copy is; the largest counter is taken once and nothing follows it, on the request owner and
+  in the saved trust record (nothing wraps; a new chat after Remove starts both counters again); counter 0 is never
+  sent; an unheard request is answered once at most and is worthless after a later heard one.
+
 ## 2026-12-13
 
 ### OT-0439 End, Remove from contacts and silent Block on the phone (I-352, D-295, D-296)

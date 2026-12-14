@@ -473,6 +473,7 @@ struct Keys final : DiscoveryPeerPolicy {
     std::vector<std::pair<IdentityKey, ContactSecret>> secrets;
     std::vector<std::pair<IdentityKey, std::uint32_t>> seen;  // as if saved: kept across a restart
     unsigned accepted{0};
+    bool fail_save{false};  // I-372: the counter cannot be saved
     bool only_contacts{false};
     unsigned asked{0}, again_asked{0};
     bool is_blocked(const IdentityKey& k) const {
@@ -503,7 +504,7 @@ struct Keys final : DiscoveryPeerPolicy {
     }
     bool is_contact(const IdentityKey& peer) override { return is_trusted(peer); }
     bool accept_again_counter(const IdentityKey& peer, std::uint32_t n) override {
-        if (!is_trusted(peer)) return false;
+        if (!is_trusted(peer) || fail_save) return false;
         for (auto& [k, v] : seen) {
             if (k != peer) continue;
             if (n <= v) return false;
@@ -733,6 +734,89 @@ void again_answers_share_the_new_request_budget() {
     ++groups;
 }
 
+// I-372: the limits of D-304's counter, each pinned down.
+std::uint32_t seen_of(const Keys& keys, const IdentityKey& peer) {
+    for (const auto& [k, v] : keys.seen) if (k == peer) return v;
+    return 0;
+}
+
+void again_counter_limits() {
+    scenario = "I-372 again counter limits";
+    Board ana(1, "Ana"), bob(2, "Bob");
+    Keys ana_keys, keys;
+    const auto secret = pair_up(ana, ana_keys, bob, keys, 0x60);
+    bob.requests.set_policy(&keys);
+    std::uint64_t t = 10000;
+    counter = 40;
+    // Counter bits changed after tagging: the tag no longer matches, so the
+    // request names no contact; nothing is taken and no budget is spent.
+    const auto real = ana.requests.ask_again(bob.key, secret, ++counter, t);
+    for (unsigned byte = 0; byte < 4; ++byte) {
+        auto bent = air(*real).request;
+        bent.nonce[byte] ^= 0x80;  // a much higher counter, untagged
+        CHECK(again_counter(bent.nonce) != 41);
+        CHECK(bob.requests.on_request(bent, t + 10 + byte, true) == RequestResult::ignored);
+    }
+    // A forged higher counter under a wrong secret: the same, and "seen" stays.
+    ContactSecret wrong = secret;
+    wrong[0] ^= 1;
+    const auto forged = ana.requests.ask_again(bob.key, wrong, 1000000, t + 20);
+    CHECK(bob.requests.on_request(air(*forged).request, t + 30, true) == RequestResult::ignored);
+    CHECK(keys.accepted == 0 && seen_of(keys, ana.key) == 0 && !bob.requests.take_start(t + 30));
+    // A counter that cannot be saved: the request is not answered and its
+    // counter is not taken, so the asker's next copy is answered once it can be.
+    const auto pending = ana.requests.ask_again(bob.key, secret, ++counter, t + 40);
+    keys.fail_save = true;
+    CHECK(bob.requests.on_request(air(*pending).request, t + 50, true) == RequestResult::ignored);
+    CHECK(keys.accepted == 0 && seen_of(keys, ana.key) == 0 && !bob.requests.take_start(t + 50));
+    keys.fail_save = false;
+    CHECK(bob.requests.on_request(air(*pending).request, t + 3050, true) == RequestResult::answered);
+    CHECK(seen_of(keys, ana.key) == 42 && bob.requests.take_start(t + 3050));
+    // The largest counter is taken once; nothing can follow it.
+    Board bob2(2, "Bob");
+    bob2.requests.set_policy(&keys);
+    const auto last = ana.requests.ask_again(bob.key, secret, UINT32_MAX, t + 4000);
+    CHECK(again_counter(last->nonce) == UINT32_MAX);
+    CHECK(bob2.requests.on_request(air(*last).request, t + 4100, true) == RequestResult::answered);
+    CHECK(seen_of(keys, ana.key) == UINT32_MAX);
+    Board bob3(2, "Bob");
+    bob3.requests.set_policy(&keys);
+    CHECK(bob3.requests.on_request(air(*last).request, t + 4200, true) == RequestResult::ignored);
+    // Counter 0 is never sent.
+    CHECK(!ana.requests.ask_again(bob.key, secret, 0, t + 4300));
+    ++groups;
+}
+
+// I-372, the limit D-304 leaves: a request the target never heard (it was
+// off or away) is new to it, so a copy played later is answered once. It
+// starts a pairing that cannot reach the asker's key, and confirms the
+// target is there. Any later request the target hears makes it worthless.
+void an_unheard_request_is_answered_once_at_most() {
+    scenario = "I-372 an unheard request";
+    Board ana(1, "Ana"), bob(2, "Bob");
+    Keys ana_keys, keys;
+    const auto secret = pair_up(ana, ana_keys, bob, keys, 0x70);
+    bob.requests.set_policy(&keys);
+    bob.responder.set_discoverable(false);
+    std::uint64_t t = 10000;
+    counter = 0;
+    const auto unheard = ana.requests.ask_again(bob.key, secret, ++counter, t);  // Bob is off: never heard
+    // Played later by someone who captured it: answered once, then never again.
+    CHECK(bob.requests.on_request(air(*unheard).request, t + 600000, true) == RequestResult::answered);
+    const auto start = bob.requests.take_start(t + 600000);
+    CHECK(start && candidate_matches(*start, ana.key));  // only Ana's real key could pair
+    Board bob2(2, "Bob");
+    bob2.requests.set_policy(&keys);
+    CHECK(bob2.requests.on_request(air(*unheard).request, t + 1200000, true) == RequestResult::ignored);
+    // Another unheard one is worthless once Bob has heard a later request.
+    const auto unheard2 = ana.requests.ask_again(bob.key, secret, ++counter, t + 1200100);
+    const auto heard = ana.requests.ask_again(bob.key, secret, ++counter, t + 1200200);
+    CHECK(bob2.requests.on_request(air(*heard).request, t + 1200300, true) == RequestResult::answered);
+    (void)bob2.requests.take_start(t + 1200300);
+    CHECK(bob2.requests.on_request(air(*unheard2).request, t + 1800000, true) == RequestResult::ignored);
+    ++groups;
+}
+
 }  // namespace
 
 int main() {
@@ -756,6 +840,8 @@ int main() {
     again_is_answered_only_for_contacts_also_while_hidden();
     again_answers_share_the_new_request_budget();
     again_requests_cannot_be_replayed();
+    again_counter_limits();
+    an_unheard_request_is_answered_once_at_most();
     std::cout << "PASS " << groups << " discovery request groups\n";
     return 0;
 }

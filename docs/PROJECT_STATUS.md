@@ -254,6 +254,9 @@ other side's chat stays as it was; a new "Only my contacts can ask to chat" sett
 starts it again by the contact's key, also with either device hidden, and Remove goes through the device
 (host-tested in topics, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0438-end-remove-from-contacts-and-silent-block-on-the-board-i-352-d-295-d-296)).
+A start-again request is answered at most once; one the other device never heard can still be played once later
+(a pairing that cannot succeed), which the security note now states (I-372; host-tested in a topic;
+[progress entry](PROGRESS_LOG.md#ot-0443-the-limit-of-d-304s-replay-protection-stated-and-tested-i-372)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
