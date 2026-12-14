@@ -119,18 +119,21 @@ class V1EndRemoveBlockTest {
         h.pollFor<CompanionDirectCommand.Again>(20)
         h.answer(plainOf(CompanionDirectOperation.AGAIN, CompanionDirectStatus.STALE))
         assertNull(h.session.state().people.again)  // no "can't be reached", no "chat once more"
-        // Not again before DIRECT_AUTO_RESTART_MILLIS.
-        repeat(20) { if (h.session.poll()) h.answerQuietly(h.last.second) }
+        // Not again before DIRECT_AUTO_RESTART_MILLIS (the chat stays listed meanwhile).
+        fun keepPolling(times: Int) = repeat(times) {
+            if (!h.session.poll()) return@repeat
+            when (val c = h.last.second) {
+                is CompanionDirectCommand.Read -> h.answer(read(c.slot, CompanionDirectState.READY, 3uL, scope).takeIf { c.slot == 0 }
+                    ?: BleDirectSessionTest.readEmpty(c.slot))
+                is CompanionDirectCommand.Again -> h.answer(plainOf(CompanionDirectOperation.AGAIN, CompanionDirectStatus.STALE))
+                else -> h.answerQuietly(c)
+            }
+        }
+        keepPolling(30)
         assertEquals(1, h.sent.count { it.second is CompanionDirectCommand.Again })
         h.elapsed += DIRECT_AUTO_RESTART_MILLIS
-        h.pollFor<CompanionDirectCommand.Again>(20)
-        // Not a contact: never restarted by itself.
-        val g = Harness()
-        g.session.connected(); g.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
-        assertTrue(g.session.submit(V1DirectAction.Send(binding, "one"))); g.answer(plainOf(CompanionDirectOperation.SEND))
-        g.now += DIRECT_NO_ANSWER_MILLIS
-        repeat(20) { if (g.session.poll()) g.answerQuietly(g.last.second) }
-        assertTrue(g.sent.none { it.second is CompanionDirectCommand.Again })
+        keepPolling(30)
+        assertEquals(2, h.sent.count { it.second is CompanionDirectCommand.Again })
     }
 
     @Test

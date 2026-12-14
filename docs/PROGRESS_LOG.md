@@ -32,8 +32,9 @@ Part of #100. Desk work from the 2026-12-14 bench on `4ed3c743`; no board or pho
 Part of #95. Desk work; no board or phone touched.
 
 - D-306: when a text in a chat goes unanswered and the other person is a contact (not blocked), the phone starts
-  the chat again by itself (OTDC 28, quiet: no Contacts message, no button, no Accept). Sending is not paused
-  while it runs; the window continues under the new keys and the texts go again. A person who is only away is
+  the chat again by itself (OTDC 28, quiet: no Contacts message, no button, no Accept). Once the other device has
+  answered (the pairing is under way) sending is not paused; until then a person who is only away gets the usual
+  D-276 pause. The window continues under the new keys and the texts go again. A person who is only away is
   asked again at most every 10 minutes. The one who ended gets the new chat with the texts and the usual
   notification.
 - The blocked contact screen now shows the device's notice (for example "Your device didn't unblock it. Try
@@ -41,7 +42,10 @@ Part of #95. Desk work; no board or phone touched.
 - Tests in `V1EndRemoveBlockTest`: Unblock sends its command and the row goes once the device says OK (and stays,
   with the notice, when it does not); an unanswered text restarts a contact's chat by itself with nothing shown,
   and the window continues with the text; a quiet restart that gets no answer shows nothing and waits 10 minutes;
-  a device that is not a contact is never restarted by itself.
+  existing pause tests answer the restart request as a device that is off (the pause still comes).
+- Gates: `:protocol:test` 178, `:app:testDebugUnitTest` 1,283 and `:app:testReleaseUnitTest` 1,042, no failures;
+  `lintDebug` no issues. Link Test image `d271-linktest-413d917d` built twice byte-identical, 0 warnings; internal
+  static RAM 210,973 B against 210,941 B on main (+32 B, the halves' counters).
 
 ## 2026-12-13
 

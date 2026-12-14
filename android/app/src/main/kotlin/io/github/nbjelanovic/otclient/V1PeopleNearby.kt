@@ -91,8 +91,11 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     val againActive get() = again is V1StartAgain.Asking || again is V1StartAgain.Connecting
     /** D-295: the contact's key, while this phone's request to start again waits for the devices. */
     val againKey: ByteArray? get() = againContact?.key?.takeIf { again is V1StartAgain.Asking || again is V1StartAgain.Connecting }
-    /** D-306: the contact whose chat this phone is restarting by itself, while it runs. */
-    val quietKey: ByteArray? get() = againKey?.takeIf { againQuiet }
+    /**
+     * D-306: the contact whose chat this phone is restarting by itself, once the other device answered (the
+     * pairing is under way). Until then a person who is only away is treated as before (D-276 pause).
+     */
+    val quietKey: ByteArray? get() = againContact?.key?.takeIf { againQuiet && again is V1StartAgain.Connecting }
 
     fun state(contacts: List<MeshTrailContact>) = V1PeopleNearbyState(
         open = open,
