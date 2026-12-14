@@ -216,6 +216,11 @@ class V1ChatOptionsUiTest {
         ui.onNodeWithText(V1ChatOptionsText.REMOVE).performScrollTo().performClick()
         ui.onNodeWithText("Remove Jovana from contacts?").assertExists()
         dialogButton(V1ChatOptionsText.REMOVE_CONFIRM).performClick()
+        // D-295: the device forgets it first; the phone follows on the device's ok (the session does that).
+        ui.runOnIdle {
+            assertTrue((actions.last() as V1DirectAction.RemoveContact).peer.contentEquals(key(20)))
+            book.remove(key(20))
+        }
         ui.onNodeWithText(V1ContactsText.INTRO).assertExists()
         ui.onNodeWithText("Jovana").assertDoesNotExist()
         assertEquals(listOf("Ana", "Luka"), book.contacts().map { it.name })
@@ -237,9 +242,17 @@ class V1ChatOptionsUiTest {
         ui.onNodeWithText(V1ChatOptionsText.REMOVE).assertDoesNotExist()
         ui.onNodeWithText("Back").performClick()
 
-        // Start a chat goes to Add a person.
+        // D-295: a contact's Start a chat starts the chat again (no code, no Add a person, no Accept).
         ui.onNodeWithText("Luka").performScrollTo().performClick()
         ui.onNodeWithText(V1ChatOptionsText.START_CHAT).performClick()
+        ui.runOnIdle {
+            val again = actions.last() as V1DirectAction.StartAgain
+            assertTrue(again.contact.sameKey(key(30)))
+        }
+        // Not reached: Add a person is offered instead.
+        state = state.copy(people = V1PeopleNearbyState(again = V1StartAgain.NotReached("Luka")))
+        ui.onNodeWithText(V1ChatOptionsText.againText(V1StartAgain.NotReached("Luka"))).assertExists()
+        ui.onNodeWithText(V1ChatOptionsText.ADD_PERSON_INSTEAD).performClick()
         ui.onNodeWithText(V1PeopleNearbyText.INTRO).assertExists()
     }
 

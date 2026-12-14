@@ -211,6 +211,10 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                     enabled=publicWritable && validPublic(publicText.trim())) { Text("Save") }
                 RetryRead(state.publicRevision==null && publicRead.gaveUp && !state.busy) { publicRead=V1SettingsRead() }
             } else Text("Your device needs an update to change this.")
+            // D-295: kept by the device (a device on older firmware has no such setting: not shown).
+            val contactsOnly=(controller.state as? TrailAppUiState.BluetoothDevice)?.directChat?.contactsOnly
+            LaunchedEffect(session.sessionNonce) { if(contactsOnly==null) controller.submitDirectAction(V1DirectAction.ReadContactsOnly) }
+            if(contactsOnly!=null) ContactsOnlySwitch(contactsOnly) { controller.submitDirectAction(V1DirectAction.SetContactsOnly(it)) }
         }
         V1SettingsCard("Radio region") {
             if(state.regionAvailable && V1OnboardingProjection.nameVerified(state)) {
@@ -286,6 +290,23 @@ private fun RetryRead(visible: Boolean, retry: () -> Unit) {
     if(!visible) return
     Text("Your device didn't answer yet.",style=MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick=retry) { Text("Try again") }
+}
+
+/** D-295: "Only my contacts can ask to chat", saved on the device at once. */
+internal object V1ContactsOnlyText {
+    const val TITLE = "Only my contacts can ask to chat"
+    const val HELP = "Requests from devices you haven't chatted with are ignored. They aren't told."
+}
+
+@Composable
+private fun ContactsOnlySwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(V1ContactsOnlyText.TITLE)
+            Text(V1ContactsOnlyText.HELP,style=MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked=checked,onCheckedChange=onChange)
+    }
 }
 
 @Composable

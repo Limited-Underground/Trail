@@ -53,6 +53,7 @@ void BoardDiscovery::forget_exchanges() {
 }
 
 void BoardDiscovery::phone_gone() {
+    phone_linked_ = false;
     prober_.forget();
     search_until_ms_ = next_probe_ms_ = 0;
     forget_exchanges();
@@ -92,6 +93,15 @@ void BoardDiscovery::pull_starts(std::uint64_t now_ms) {
     }
 }
 
+bool BoardDiscovery::add_asker(wire::Probe& probe) {
+    if (random_.state() != security::EntropyState::ready) return false;
+    const auto filled = random_.fill(probe.asker_salt.data(), probe.asker_salt.size());
+    if (!filled.ok() || filled.bytes_written != probe.asker_salt.size()) return false;
+    probe.asker = reply_token(identity_, probe.id, probe.asker_salt);
+    probe.has_asker = true;
+    return true;
+}
+
 bool BoardDiscovery::on_frame(const std::uint8_t* data, std::size_t size, std::uint64_t now_ms) {
     now_ms = seen(now_ms);
     latest_ms_ = now_ms;
@@ -101,6 +111,11 @@ bool BoardDiscovery::on_frame(const std::uint8_t* data, std::size_t size, std::u
     if (decoded != wire::DecodeResult::ok) return true;  // ours, malformed: dropped quietly
     switch (frame.type) {
         case wire::FrameType::probe:
+            // D-295: never an answer to a device this board blocked (no
+            // presence leak); its probe spends nothing of the reply budget.
+            if (frame.probe.has_asker && policy_ != nullptr &&
+                policy_->standing(frame.probe.id, frame.probe.asker_salt, frame.probe.asker) == PeerStanding::blocked)
+                break;
             if (const auto reply = responder_.on_probe(frame.probe, now_ms)) {
                 (void)queue(reply->frame, now_ms + reply->slot * timing_.slot_ms);
             }
@@ -109,7 +124,19 @@ bool BoardDiscovery::on_frame(const std::uint8_t* data, std::size_t size, std::u
             (void)prober_.on_reply(frame.reply);
             break;
         case wire::FrameType::request: {
-            const auto result = requests_.on_request(frame.request, now_ms);
+            // D-295: a request to start again is answered here at once, only
+            // while the phone can run the pairing and no other start waits.
+            pull_starts(now_ms);
+            const bool may_answer = phone_linked_ && !responder_waiting(now_ms);
+            const auto result = requests_.on_request(frame.request, now_ms, may_answer);
+            if (result == RequestResult::answered) {
+                if (const auto answer = requests_.stored_answer(frame.request, now_ms)) {
+                    (void)queue(*answer, now_ms);
+                    next_answer_ms_ = now_ms + timing_.answer_again_ms;
+                }
+                pull_starts(now_ms);
+                break;
+            }
             // A copy of an accepted request gets the same answer again, at most
             // once a second: replaying a heard request cannot make this board
             // transmit more than that.
@@ -139,7 +166,7 @@ bool BoardDiscovery::next_frame(std::uint64_t now_ms, std::uint8_t* out, std::si
     latest_ms_ = now_ms;
     if (prober_.searching() && now_ms < search_until_ms_ && now_ms >= next_probe_ms_) {
         next_probe_ms_ = now_ms + timing_.probe_every_ms;
-        if (const auto probe = prober_.next_probe(now_ms)) (void)queue(*probe, now_ms);
+        if (auto probe = prober_.next_probe(now_ms); probe && add_asker(*probe)) (void)queue(*probe, now_ms);
     }
     if (const auto* outgoing = requests_.outgoing(now_ms)) {
         if (now_ms >= next_request_ms_) {
@@ -182,8 +209,9 @@ DirectConfigurationResult BoardDiscovery::discovery(const DirectConfigurationCom
                 break;
             }
             if (!prober_.start(wire::kAskPeople)) { search_until_ms_ = 0; result.status = Status::busy; break; }
-            const auto probe = prober_.next_probe(now_ms);
-            if (!probe) {  // 6 probes per 10 minutes: the board holds this search
+            auto probe = prober_.next_probe(now_ms);
+            if (probe && !add_asker(*probe)) probe.reset();
+            if (!probe) {  // 6 probes per 10 minutes (or no random bytes): the board holds this search
                 prober_.stop();
                 search_until_ms_ = 0;
                 result.status = Status::busy;
@@ -224,6 +252,27 @@ DirectConfigurationResult BoardDiscovery::discovery(const DirectConfigurationCom
             result.status = Status::ok;
             break;
         }
+        case Op::again: {
+            // D-296: straight to a contact, tagged with the pair's contact secret.
+            const auto& peer = command.binding.peer;
+            const auto secret = policy_ != nullptr ? policy_->contact_secret_for(peer) : std::nullopt;
+            if (!secret) {
+                // A contact whose secret has not been exchanged yet (they must chat once more) or not a contact.
+                result.status = policy_ != nullptr && policy_->is_contact(peer) ? Status::unavailable : Status::stale;
+                break;
+            }
+            if (!responder_.has_name()) { result.status = Status::refused; break; }
+            // D-304: the request's counter is saved before it goes.
+            const auto counter = policy_->next_again_counter(peer);
+            if (!counter) { result.status = Status::busy; break; }
+            const auto request = requests_.ask_again(peer, *secret, *counter, now_ms);
+            if (!request) { result.status = Status::busy; break; }
+            for (auto& s : starts_) if (s && s->role == PairingRole::initiator) s.reset();
+            (void)queue(*request, now_ms);
+            next_request_ms_ = now_ms + timing_.request_every_ms;
+            result.status = Status::ok;
+            break;
+        }
         case Op::outgoing: {
             pull_starts(now_ms);
             const auto state = requests_.outgoing_status(now_ms);
@@ -249,10 +298,7 @@ DirectConfigurationResult BoardDiscovery::discovery(const DirectConfigurationCom
                 // start may already have moved here from the request owner, so
                 // its own check alone would let a second accept through.
                 pull_starts(now_ms);
-                bool responder_waiting = false;
-                for (const auto& s : starts_)
-                    if (s && s->role == PairingRole::responder && s->machine_deadline_ms > now_ms) responder_waiting = true;
-                if (responder_waiting) { result.status = Status::busy; break; }
+                if (responder_waiting(now_ms)) { result.status = Status::busy; break; }
                 const auto answer = requests_.accept(d.id, now_ms);
                 if (!answer) { result.status = Status::busy; break; }
                 (void)queue(*answer, now_ms);
@@ -276,6 +322,7 @@ DirectConfigurationResult BoardDiscovery::discovery(const DirectConfigurationCom
             const auto& s = **oldest;
             result.status = Status::ok;
             result.discovery.role = s.role == PairingRole::initiator ? 1 : 2;
+            result.discovery.again = s.again ? 1 : 0;
             result.discovery.code = s.code;
             result.discovery.remaining_ms = remaining(s.machine_deadline_ms, now_ms);
             put_name(result.discovery, s.peer_name);
@@ -285,6 +332,12 @@ DirectConfigurationResult BoardDiscovery::discovery(const DirectConfigurationCom
             break;
     }
     return result;
+}
+
+bool BoardDiscovery::responder_waiting(std::uint64_t now_ms) const {
+    for (const auto& s : starts_)
+        if (s && s->role == PairingRole::responder && s->machine_deadline_ms > now_ms) return true;
+    return false;
 }
 
 std::optional<PairingStart> BoardDiscovery::claim_start(PairingRole role, std::uint32_t code, std::uint64_t now_ms) {

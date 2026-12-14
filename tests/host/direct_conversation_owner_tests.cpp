@@ -1,4 +1,5 @@
 #include "opentrail/direct_conversation_owner.hpp"
+#include "opentrail/discovery_peer_policy.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -221,6 +222,28 @@ struct Packets final : DirectPacketPort {
     }
 };
 
+// D-295: the trust record's own store (default NVS on the board).
+struct TrustStore final : DirectTrustStorage {
+    std::optional<std::array<std::uint8_t, DirectTrust::kRecordBytes>> durable;
+    bool fail_save{false}, fail_load{false};
+    unsigned saves{0};
+    Load load(std::uint8_t* out, std::size_t size) override {
+        CHECK(size == DirectTrust::kRecordBytes);
+        if (fail_load) return Load::failed;
+        if (!durable) return Load::absent;
+        std::copy(durable->begin(), durable->end(), out);
+        return Load::present;
+    }
+    bool save(const std::uint8_t* bytes, std::size_t size) override {
+        CHECK(size == DirectTrust::kRecordBytes);
+        if (fail_save) return false;
+        durable.emplace();
+        std::copy_n(bytes, size, durable->begin());
+        ++saves;
+        return true;
+    }
+};
+
 DirectBinding contact(std::uint8_t peer, std::uint8_t scope = 1) {
     DirectBinding binding{};
     binding.peer[0] = peer;
@@ -233,6 +256,8 @@ struct Fixture {
     Kv storage;
     Pairing pairing;
     Packets packets;
+    TrustStore trust_store;
+    std::optional<DirectTrust> trust;
     std::optional<DirectConversationOwner> owner;
     DeviceNameAuthority authority{DeviceNamePhase::connected, {1, 2, 3, 4, 5, 6, 7}, 100};
     std::uint32_t exchange{0};
@@ -240,20 +265,22 @@ struct Fixture {
     CompanionEnrollmentRole role{CompanionEnrollmentRole::initiator};
 
     Fixture() {
+        trust.emplace(trust_store);
         owner.emplace(storage, pairing, packets);
+        owner->bind_trust(&*trust);
         CHECK(owner->load());
     }
 
-    DirectResult begin(std::uint32_t code = 123456) {
+    DirectResult begin(std::uint32_t code = 123456, bool people_nearby = false) {
         ++authority.now_ms;
         ++exchange;
-        return owner->begin(authority, handle, exchange, exchange, role, code);
+        return owner->begin(authority, handle, exchange, exchange, role, code, people_nearby);
     }
 
-    SelectedEnrollmentRequest review(const DirectBinding& binding) {
+    SelectedEnrollmentRequest review(const DirectBinding& binding, bool people_nearby = false) {
         pairing.review = binding;
         pairing.peer_vote = false;
-        CHECK(begin() == DirectResult::ok);
+        CHECK(begin(123456, people_nearby) == DirectResult::ok);
         const auto request = owner->request();
         CHECK(request.pairing_code == 123456 && request.role == role);
         CHECK(pairing.matches(request));
@@ -273,7 +300,9 @@ struct Fixture {
         pairing.pending = {};
         pairing.review.reset();
         pairing.peer_vote = false;
+        trust.emplace(trust_store);
         owner.emplace(storage, pairing, packets);
+        owner->bind_trust(&*trust);
         CHECK(owner->load());
         ++authority.context.runtime;
         ++authority.context.session_nonce;
@@ -1019,6 +1048,372 @@ void unfinished_end_keeps_the_catalog() {
     CHECK(f.owner->entry(0).state == DirectEntryState::empty && !f.owner->retirement_pending());
 }
 
+
+// D-295: End keeps the trust; Remove (forget) and Block take it; Unblock
+// does not give it back. A chat on the board counts as trust by itself.
+void trust_follows_end_remove_and_block() {
+    Fixture f;
+    const auto one = contact(1);
+    const auto two = contact(2);
+    CHECK(!f.owner->trusted(one.peer));
+    f.accept(one);
+    CHECK(f.owner->trusted(one.peer) && f.trust->contains(one.peer));
+    CHECK(f.owner->end(one) == DirectResult::ok);
+    CHECK(f.owner->entry(0).state == DirectEntryState::empty && f.owner->trusted(one.peer));
+    f.restart();
+    CHECK(f.owner->trusted(one.peer));
+    // Remove from contacts: the board forgets the trust, durably.
+    CHECK(f.owner->forget(one.peer) == DirectResult::ok);
+    CHECK(!f.owner->trusted(one.peer));
+    CHECK(f.owner->forget(one.peer) == DirectResult::ok);  // nothing left: still ok
+    f.restart();
+    CHECK(!f.owner->trusted(one.peer) && !f.trust->contains(one.peer));
+    // Refused while a chat with that device is on the board.
+    f.accept(two);
+    CHECK(f.owner->forget(two.peer) == DirectResult::refused && f.owner->trusted(two.peer));
+    // Block takes the trust; Unblock does not give it back.
+    CHECK(f.owner->block(two) == DirectResult::ok);
+    CHECK(!f.owner->trusted(two.peer) && !f.trust->contains(two.peer));
+    CHECK(f.owner->unblock(two.peer) == DirectResult::ok);
+    CHECK(!f.owner->trusted(two.peer));
+    f.restart();
+    CHECK(!f.owner->trusted(two.peer));
+    // A blocked device is never trusted, whatever the list says.
+    const auto three = contact(3);
+    f.accept(three);
+    CHECK(f.trust->contains(three.peer));
+    f.trust_store.fail_save = true;  // the trust removal after Block fails
+    CHECK(f.owner->block(three) == DirectResult::ok);
+    CHECK(f.owner->blocked(three.peer) && !f.owner->trusted(three.peer));
+    f.trust_store.fail_save = false;
+    f.restart();  // the list read again still holds it
+    CHECK(f.trust->contains(three.peer) && f.owner->blocked(three.peer) && !f.owner->trusted(three.peer));
+    // D-296: Unblock reports OK only once the trust is gone; the block stays otherwise.
+    f.trust_store.fail_save = true;
+    CHECK(f.owner->unblock(three.peer) == DirectResult::unavailable);
+    CHECK(f.owner->blocked(three.peer) && !f.owner->trusted(three.peer));
+    f.trust_store.fail_save = false;
+    f.restart();
+    CHECK(f.owner->blocked(three.peer) && f.trust->contains(three.peer));
+    CHECK(f.owner->unblock(three.peer) == DirectResult::ok);
+    f.restart();
+    CHECK(!f.owner->trusted(three.peer) && !f.trust->contains(three.peer));
+    // End trusts the device even when the write after the chat's finish failed.
+    const auto four = contact(4);
+    f.trust_store.fail_save = true;
+    f.accept(four);
+    f.trust_store.fail_save = false;
+    CHECK(!f.trust->contains(four.peer));
+    CHECK(f.owner->end(four) == DirectResult::ok);
+    f.restart();
+    CHECK(f.trust->contains(four.peer) && f.owner->trusted(four.peer));
+    CHECK(f.owner->forget(DirectIdentity{}) == DirectResult::refused);
+}
+
+// The first start on this firmware trusts every chat already on the board;
+// the trust list stays bounded and never drops a device with a chat here.
+void trust_is_seeded_bounded_and_fails_closed() {
+    Fixture f;
+    f.trust_store.fail_save = true;
+    f.accept(contact(1));
+    CHECK(!f.trust->contains(contact(1).peer) && f.owner->trusted(contact(1).peer));
+    f.trust_store.fail_save = false;
+    f.restart();
+    CHECK(f.trust->contains(contact(1).peer));
+    for (std::uint8_t i = 0; i < DirectTrust::kTrusted + 4; ++i) {
+        DirectTrustKey key{};
+        key[0] = 0x80;
+        key[1] = i;
+        CHECK(f.trust->add(key, [&](const DirectTrustKey& k) { return f.owner->trusted(k) && k == contact(1).peer; }));
+    }
+    CHECK(f.trust->size() == DirectTrust::kTrusted && f.trust->contains(contact(1).peer));
+    DirectTrustKey oldest{};
+    oldest[0] = 0x80;
+    CHECK(!f.trust->contains(oldest));  // the oldest without a chat went first
+    // Contacts-only is kept, and an unreadable record fails closed.
+    CHECK(!f.trust->contacts_only());
+    CHECK(f.trust->set_contacts_only(true));
+    f.restart();
+    CHECK(f.trust->contacts_only());
+    CHECK(f.trust->set_contacts_only(false));
+    (*f.trust_store.durable)[5] = 1;  // a reserved byte
+    f.restart();
+    CHECK(!f.trust->healthy() && f.trust->contacts_only() && !f.trust->contains(contact(1).peer));
+    CHECK(f.owner->trusted(contact(1).peer));  // its chat still counts
+    CHECK(f.trust->set_contacts_only(false));  // a write starts a fresh record
+    CHECK(f.trust->healthy() && !f.trust->contacts_only());
+    f.trust_store.fail_load = true;
+    f.restart();
+    CHECK(f.trust->contacts_only());
+}
+
+// D-296: Block is silent and only local. The blocked chat is gone from this
+// board's list across a reboot, its device is blocked and untrusted, and no
+// contact secret is left to start again with; Unblock makes it a newly
+// discovered device even while the other board still holds the old chat.
+void blocked_chat_across_reboot_and_unblock() {
+    Fixture f;
+    discovery::ConversationPeerPolicy policy{*f.owner};
+    const auto chat = contact(1);
+    f.accept(chat);
+    f.pairing.sessions[chat.scope] = 3;
+    CHECK(f.owner->activate(chat) == DirectResult::ok && f.owner->traffic_grant(chat));
+    DirectTrustHalf mine{}, theirs{};
+    mine.fill(0x11);
+    theirs.fill(0x22);
+    CHECK(f.trust->set_mine(chat.peer, mine) && f.trust->set_theirs(chat.peer, theirs));
+    CHECK(policy.contact_secret_for(chat.peer));
+    CHECK(f.owner->block(chat) == DirectResult::ok);
+    CHECK(f.packets.claims.count(chat.scope) == 0);
+    f.restart();
+    discovery::ConversationPeerPolicy after{*f.owner};
+    CHECK(f.owner->blocked(chat.peer) && !f.owner->trusted(chat.peer) && !f.trust->contains(chat.peer));
+    CHECK(f.owner->entry(0).state == DirectEntryState::empty && !f.owner->traffic_grant(chat));
+    CHECK(f.owner->activate(chat) != DirectResult::ok);
+    CHECK(!after.contact_secret_for(chat.peer));
+    // Unblock: nothing is kept, so the old secret starts nothing again.
+    CHECK(f.owner->unblock(chat.peer) == DirectResult::ok);
+    f.restart();
+    discovery::ConversationPeerPolicy fresh{*f.owner};
+    CHECK(!f.owner->blocked(chat.peer) && !f.owner->trusted(chat.peer) && !fresh.contact_secret_for(chat.peer));
+    CHECK(f.trust->mine(chat.peer) == DirectTrustHalf{} && f.trust->theirs(chat.peer) == DirectTrustHalf{});
+    // A new chat (first-time steps) trusts it again, with no halves yet.
+    f.accept(contact(1, 2));
+    CHECK(f.owner->trusted(chat.peer) && f.trust->mine(chat.peer) == DirectTrustHalf{});
+}
+
+// D-296: the contact secret's halves live with the trust entry: kept across a
+// restart and End, refused for a device not trusted, gone with Remove.
+void contact_secret_halves_follow_the_trust() {
+    Fixture f;
+    const auto one = contact(1);
+    DirectTrustHalf half{};
+    half.fill(0x5a);
+    CHECK(!f.trust->set_mine(one.peer, half));  // not trusted yet
+    f.accept(one);
+    CHECK(f.trust->set_mine(one.peer, half));
+    auto other = half;
+    other[0] = 0x01;
+    CHECK(f.trust->set_theirs(one.peer, other));
+    f.restart();
+    CHECK(f.trust->mine(one.peer) == half && f.trust->theirs(one.peer) == other);
+    CHECK(f.owner->end(one) == DirectResult::ok);
+    f.restart();
+    CHECK(f.trust->mine(one.peer) == half);
+    // A new chat with the same device keeps the halves.
+    f.accept(contact(1, 2));
+    CHECK(f.trust->mine(one.peer) == half && f.trust->theirs(one.peer) == other);
+    // A failed save keeps the old half.
+    f.trust_store.fail_save = true;
+    CHECK(!f.trust->set_theirs(one.peer, half));
+    f.trust_store.fail_save = false;
+    f.restart();
+    CHECK(f.trust->theirs(one.peer) == other);
+    CHECK(f.owner->end(contact(1, 2)) == DirectResult::ok && f.owner->forget(one.peer) == DirectResult::ok);
+    CHECK(f.trust->mine(one.peer) == DirectTrustHalf{});
+    // An empty entry that carries half bytes is not a valid record.
+    f.accept(contact(2));
+    CHECK(f.trust->set_mine(contact(2).peer, half));
+    auto& record = *f.trust_store.durable;
+    for (std::size_t i = 0; i < DirectTrust::kTrusted; ++i) {
+        auto* entry = record.data() + DirectTrust::kHeaderBytes + i * DirectTrust::kEntryBytes;
+        if (std::all_of(entry, entry + 32, [](std::uint8_t v) { return v == 0; })) {
+            entry[40] = 1;
+            break;
+        }
+    }
+    f.restart();
+    CHECK(!f.trust->healthy());
+}
+
+// D-295 starting again: the new chat replaces the old one only for exactly
+// the same device, only from people nearby, and only
+// once both boards committed; until then the old chat is untouched.
+void starting_again_replaces_only_the_same_device() {
+    Fixture f;
+    const auto old_chat = contact(1, 1);
+    const auto new_chat = contact(1, 2);
+    f.accept(old_chat);
+    f.pairing.sessions[old_chat.scope] = 2;
+    CHECK(f.owner->activate(old_chat) == DirectResult::ok);
+    const auto old_generation = f.owner->send_generation(old_chat);
+    CHECK(old_generation != 0);
+
+    // The code route never replaces a live chat (unchanged).
+    auto request = f.review(new_chat);
+    CHECK(f.owner->accept(f.authority, request) == DirectResult::stale);
+    CHECK(f.owner->entry(0).binding == old_chat && f.owner->entry(1).state == DirectEntryState::empty);
+
+    // From people nearby: nothing is written before both boards commit.
+    request = f.review(new_chat, true);
+    const auto commits = f.storage.commits;
+    CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);
+    CHECK(f.storage.commits == commits && f.pairing.votes >= 1);
+    CHECK(f.owner->entry(0).binding == old_chat && f.owner->entry(1).state == DirectEntryState::empty);
+    CHECK(f.owner->finish(f.authority, request) == DirectResult::busy);  // the other board has not committed
+    CHECK(f.owner->traffic_grant(old_chat));
+    // A restart before the commit leaves the old chat as it was.
+    f.restart();
+    CHECK(f.owner->entry(0).state == DirectEntryState::accepted && f.owner->entry(0).binding == old_chat);
+    CHECK(f.owner->entry(1).state == DirectEntryState::empty);
+
+    request = f.review(new_chat, true);
+    CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);
+    f.pairing.peer_vote = true;
+    CHECK(f.owner->finish(f.authority, request) == DirectResult::ok);
+    CHECK(f.owner->entry(0).state == DirectEntryState::empty);
+    CHECK(f.owner->entry(1).state == DirectEntryState::accepted && f.owner->entry(1).binding == new_chat);
+    CHECK(f.packets.claims.count(old_chat.scope) == 0);
+    CHECK(f.pairing.retired_scope && f.pairing.retired_scope->first == 0 && f.pairing.retired_scope->second == old_chat);
+    CHECK(f.owner->trusted(new_chat.peer));
+    f.restart();
+    CHECK(f.owner->entry(1).binding == new_chat && f.owner->entry(0).state == DirectEntryState::empty);
+
+    // Started again once more, from people nearby.
+    const auto third = contact(1, 3);
+    request = f.review(third, true);
+    CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);
+    f.pairing.peer_vote = true;
+    CHECK(f.owner->finish(f.authority, request) == DirectResult::ok);
+    CHECK(f.owner->entry(1).state == DirectEntryState::empty);
+    CHECK(f.owner->entry(0).state == DirectEntryState::accepted && f.owner->entry(0).binding == third);
+
+    // An attempt that fails before the commit changes nothing.
+    request = f.review(contact(1, 4), true);
+    CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);
+    f.pairing.attempt_failed = true;
+    CHECK(f.owner->finish(f.authority, request) == DirectResult::refused);
+    f.pairing.attempt_failed = false;
+    CHECK(f.owner->entry(0).binding == third && f.owner->entry(1).state == DirectEntryState::empty);
+
+    // Ending the chat under an attempt cancels the attempt.
+    request = f.review(contact(1, 5), true);
+    CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);
+    CHECK(f.owner->end(third) == DirectResult::ok);
+    f.pairing.peer_vote = true;
+    CHECK(f.owner->finish(f.authority, request) != DirectResult::ok);
+    CHECK(f.owner->entry(0).state == DirectEntryState::empty && f.owner->entry(1).state == DirectEntryState::empty);
+
+    // Another device never replaces anything: it is a new chat beside it.
+    f.accept(contact(1, 6));
+    request = f.review(contact(2), true);
+    CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);
+    f.pairing.peer_vote = true;
+    CHECK(f.owner->finish(f.authority, request) == DirectResult::ok);
+    CHECK(f.owner->entry(0).binding == contact(1, 6) && f.owner->entry(1).binding == contact(2));
+}
+
+// D-304: the request counters live with the trust entry: the sent one is
+// saved before use, the seen one only rises, both survive a restart, a new
+// half from the other board starts the seen one again, and a record of an
+// earlier layout fails closed.
+void again_counters_are_saved_and_only_rise() {
+    Fixture f;
+    discovery::ConversationPeerPolicy policy{*f.owner};
+    const auto one = contact(1);
+    CHECK(!f.trust->next_sent(one.peer) && !f.trust->accept_seen(one.peer, 1));  // not trusted
+    f.accept(one);
+    CHECK(f.trust->next_sent(one.peer) == std::optional<std::uint32_t>{1});
+    CHECK(policy.next_again_counter(one.peer) == std::optional<std::uint32_t>{2});
+    CHECK(f.trust->accept_seen(one.peer, 5) && !f.trust->accept_seen(one.peer, 5) &&
+          !f.trust->accept_seen(one.peer, 4) && policy.accept_again_counter(one.peer, 6));
+    f.restart();
+    discovery::ConversationPeerPolicy after{*f.owner};
+    CHECK(f.trust->sent(one.peer) == 2 && f.trust->seen(one.peer) == 6);
+    CHECK(!after.accept_again_counter(one.peer, 6) && after.accept_again_counter(one.peer, 7));
+    // Not saved: the sent counter is not handed out, the seen one not taken.
+    f.trust_store.fail_save = true;
+    CHECK(!f.trust->next_sent(one.peer) && !f.trust->accept_seen(one.peer, 8));
+    f.trust_store.fail_save = false;
+    f.restart();
+    CHECK(f.trust->sent(one.peer) == 2 && f.trust->seen(one.peer) == 7);
+    // A new half from the other board (it made a new entry): seen starts again.
+    DirectTrustHalf half{};
+    half.fill(0x44);
+    CHECK(f.trust->set_theirs(one.peer, half) && f.trust->seen(one.peer) == 0 && f.trust->sent(one.peer) == 2);
+    // Blocked or removed: no counters at all.
+    CHECK(f.owner->block(one) == DirectResult::ok);
+    CHECK(!after.next_again_counter(one.peer) && !after.accept_again_counter(one.peer, 100));
+    // A record of the earlier layout (OTT2) fails closed.
+    f.accept(contact(2));
+    (*f.trust_store.durable)[3] = '2';
+    f.restart();
+    CHECK(!f.trust->healthy() && f.trust->contacts_only() && !f.trust->contains(contact(2).peer));
+}
+
+// D-295: people nearby asks the catalog and the trust list who is behind a
+// one-time token; blocked wins; an unreadable catalog fails closed.
+void people_nearby_reads_the_catalog_and_trust() {
+    namespace dw = opentrail::protocol::discovery;
+    Fixture f;
+    discovery::ConversationPeerPolicy policy{*f.owner};
+    dw::ProbeId probe{1, 2, 3, 4};
+    dw::Salt salt{9, 8, 7, 6, 5, 4, 3, 2};
+    const auto standing = [&](const DirectBinding& who) {
+        return policy.standing(probe, salt, discovery::reply_token(who.peer, probe, salt));
+    };
+    const auto one = contact(1);
+    const auto two = contact(2);
+    CHECK(standing(one) == discovery::PeerStanding::unknown);
+    f.accept(one);
+    f.accept(two);
+    CHECK(standing(one) == discovery::PeerStanding::trusted && standing(two) == discovery::PeerStanding::trusted);
+    auto other_salt = salt;
+    other_salt[0] ^= 1;  // a token is bound to its probe ID and salt
+    CHECK(policy.standing(probe, other_salt, discovery::reply_token(one.peer, probe, salt)) ==
+          discovery::PeerStanding::unknown);
+    CHECK(f.owner->end(two) == DirectResult::ok);
+    CHECK(standing(two) == discovery::PeerStanding::trusted);  // the trust list
+    CHECK(f.owner->forget(two.peer) == DirectResult::ok);
+    CHECK(standing(two) == discovery::PeerStanding::unknown);
+    CHECK(f.owner->block(one) == DirectResult::ok);
+    CHECK(standing(one) == discovery::PeerStanding::blocked);
+    CHECK(!policy.contacts_only());
+    CHECK(f.trust->set_contacts_only(true) && policy.contacts_only());
+    // D-296: a request to start again names its asker only by the pair's
+    // contact secret, and only while that contact is trusted and not blocked.
+    const auto five = contact(5);
+    f.accept(five);
+    CHECK(!policy.contact_secret_for(five.peer));  // no halves yet
+    DirectTrustHalf mine{}, theirs{};
+    mine.fill(0x31);
+    theirs.fill(0x13);
+    CHECK(f.trust->set_mine(five.peer, mine));
+    CHECK(!policy.contact_secret_for(five.peer));  // only one half
+    CHECK(f.trust->set_theirs(five.peer, theirs));
+    const auto secret = policy.contact_secret_for(five.peer);
+    CHECK(secret);
+    discovery::ContactSecret expected{};
+    CHECK(discovery::contact_secret(theirs, mine, expected) && *secret == expected);  // either order
+    dw::Request again{};
+    again.kind = dw::RequestKind::again;
+    again.nonce = {1, 2, 3, 4, 5, 6, 7, 8};
+    again.own_salt = salt;
+    again.own = discovery::reply_token(five.peer, discovery::again_probe(again.nonce), again.own_salt);
+    again.target = discovery::again_tag(*secret, again.own, again.own_salt, again.nonce);
+    CHECK(policy.again_asker(again) == std::optional<DirectIdentity>{five.peer});
+    auto forged = again;
+    forged.target = discovery::reply_token(five.peer, discovery::again_probe(again.nonce), again.own_salt);
+    CHECK(!policy.again_asker(forged));  // the public key alone makes no tag
+    forged = again;
+    forged.nonce[7] ^= 1;  // the tag covers the nonce
+    CHECK(!policy.again_asker(forged));
+    CHECK(f.owner->end(five) == DirectResult::ok);
+    CHECK(policy.again_asker(again));  // End keeps the contact
+    CHECK(f.owner->forget(five.peer) == DirectResult::ok);
+    CHECK(!policy.again_asker(again) && !policy.contact_secret_for(five.peer));
+    // A catalog that cannot be read: every token reads as blocked.
+    f.accept(contact(3));
+    f.storage.fault = Kv::Fault::write;
+    CHECK(f.owner->end(contact(3)) == DirectResult::unavailable && !f.owner->healthy());
+    CHECK(standing(contact(4)) == discovery::PeerStanding::blocked);
+    // No trust list: no such setting.
+    Fixture bare;
+    bare.owner->bind_trust(nullptr);
+    discovery::ConversationPeerPolicy without{*bare.owner};
+    CHECK(!without.contacts_only());
+}
+
 int main() {
     const std::pair<const char*, void (*)()> tests[] = {
         {"route and review are not consent", &route_and_review_are_not_consent},
@@ -1038,6 +1433,13 @@ int main() {
         {"failed attempt ends the request", &failed_attempt_ends_the_request},
         {"paced activation, one durable step per call (I-288)", &paced_activation_takes_one_durable_step_per_call},
         {"unfinished End keeps the catalog (I-323)", &unfinished_end_keeps_the_catalog},
+        {"trust follows End, Remove and Block (D-295)", &trust_follows_end_remove_and_block},
+        {"trust seeded, bounded, failing closed (D-295)", &trust_is_seeded_bounded_and_fails_closed},
+        {"a blocked chat across a reboot, then Unblock (D-296)", &blocked_chat_across_reboot_and_unblock},
+        {"contact secret halves follow the trust (D-296)", &contact_secret_halves_follow_the_trust},
+        {"again counters are saved and only rise (D-304)", &again_counters_are_saved_and_only_rise},
+        {"starting again replaces only the same device (D-295)", &starting_again_replaces_only_the_same_device},
+        {"people nearby reads the catalog and trust (D-295)", &people_nearby_reads_the_catalog_and_trust},
     };
     for (const auto& test : tests) {
         scenario = test.first;

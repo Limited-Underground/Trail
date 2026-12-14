@@ -24,6 +24,82 @@ Part of #95. Desk work from the 2026-12-11 evening bench notes; no board or phon
 
 ## 2026-12-13
 
+### OT-0439 End, Remove from contacts and silent Block on the phone (I-352, D-295, D-296)
+
+Part of #95. Desk work on top of OT-0438; no board or phone was touched. D-296 corrected D-295 after the first
+build: Block is fully silent, and contacts can always start again; this entry describes the corrected build.
+
+- Block is silent: the blocked side's chat stays as it was, its box usable; a text that goes unanswered shows only
+  "Messages aren't getting through" / "Not delivered", as after End. The greyed box of the first build is gone.
+- Contacts > a contact > Start a chat starts the chat again with no search: the phone sends OTDC 28 with the
+  contact's key and the device asks the contact's device straight away, so it works while either device is not
+  discoverable. Both phones then run begin, review, accept and finish without asking (the asking phone accepts only
+  the contact's key, else declines, and runs a start by itself only while it asked). "Asking", "Setting up", then
+  the chat opens; no answer, or a contact the device can't start again with, says only that the device can't be
+  reached now, with Add a person instead; a contact the two devices have not yet exchanged what starting again
+  needs with (the device says `unavailable`) says to chat once more with the devices near each other. A chat that can't connect offers "Start the chat again" in Chat options.
+  The other phone runs its side from the device's start (`again`) with no card; a first-time start still waits for
+  the request cards (S5).
+- The chat window continues: when the device drops a chat by itself and lists the same device under new keys
+  within 10 minutes, its messages and draft move to the new chat; a chat this phone ended or blocked is forgotten
+  as before (a new chat there starts empty).
+- Remove from contacts asks the device first (OTDC 26); the contact, nickname and mutes go only on its ok; refused
+  while a chat is on the device; not connected says so.
+- Settings > Name people nearby see: "Only my contacts can ask to chat" (OTDC 27), read when shown.
+- Right after Block: "Also hide from people nearby?" (Discoverable off, the name kept; contacts can still start a
+  chat again) and "Only let my contacts ask to chat?", one tap each, only for what is still off.
+- End dialog: "To talk again, start a chat from Contacts."
+- Tests: `V1EndRemoveBlockTest` and `V1EndRemoveBlockUiTest` (Robolectric: the blocked side's chat looks ordinary);
+  `V1ChatOptionsUiTest` updated. Gates: `:protocol:test` 178, `:app:testDebugUnitTest` 1,280 and
+  `:app:testReleaseUnitTest` 1,039 tests, no failures; `lintDebug` no issues.
+- Bench must show: the step table in PR #440.
+
+### OT-0438 End, Remove from contacts and silent Block on the board (I-352, D-295, D-296)
+
+Part of #100. Desk work; no board or phone was touched. D-296 corrected D-295 after the first build: Block is fully
+silent, and contacts can always start again, also while not discoverable. This entry describes the corrected build.
+
+- Trusted devices (`direct_trust.hpp`, `ot_trust_v1` record OTT3 in default NVS, erased by a factory reset, about
+  4.9 KB in PSRAM): a chat both boards committed trusts the device; End keeps the trust; Remove from contacts (OTDC
+  26 `forget`, refused while a chat with that device is on the board) and Block take it away; Unblock takes it away
+  before lifting the block and reports OK only once that is saved. The same record holds "Only my contacts can ask
+  to chat" (OTDC 27). Unreadable: nothing trusted, contacts-only on.
+- Contact secret: each trusted entry keeps this board's random 16-byte half and the other board's, which each board
+  sends once per lease as an ACKed DATA inside the chat's own session (`OTCS`, 32 bytes). Both derive the same
+  secret; nobody else holds it.
+- People nearby asks the catalog and the trust list who is behind a one-time token (`discovery_peer_policy.hpp`):
+  a blocked device's requests (any kind) and probes get nothing; probes carry the searcher's own token (46 bytes;
+  28-byte probes stay valid). Contacts-only drops first-time requests from devices not trusted, without a reply.
+- Starting again: OTDC 28 `again` with the contact's key sends a request (kind 4) straight to the contact, its
+  target a tag of the contact secret; no search. The other board answers it by itself, also while it is not
+  discoverable, only for a contact it still trusts and has not blocked, while its phone is linked and no other
+  start waits, within the 6 per 10 minutes budget; OTDC 25 says `again` on both sides (the asking side gets no
+  name). A forged request matches no contact and is dropped before any state or budget is touched. A new chat with
+  exactly the same device replaces the old one in one catalog write after both boards commit, the old keys and
+  scope retired first; the code route still never replaces a live chat.
+- No replayed start again (D-304, from the second review): each trusted entry also keeps two saved request
+  counters (record OTT3). The asker's counter rides in the request nonce under the tag; the other board answers
+  only a counter above the highest it accepted from that contact, saved first, so a captured request does nothing
+  after its time or a restart and spends no budget. OTDC 28 says `unavailable` when the secret has not been
+  exchanged yet. A record of an earlier build of this work (OTT1, OTT2) reads as unreadable and fails closed
+  (contacts-only on until a write). The halves and counters are in default NVS, plain unless flash encryption is on.
+- Silent Block: nothing is sent. The blocking board retires the chat and answers the blocked device nothing; the
+  other board keeps its chat and keeps trying, and its phone shows only "Messages aren't getting through". The
+  closed notice, the closed chat state and OTDC read state 5 of the first build are gone.
+- Tests (each rule's removal makes one fail): `direct_conversation_owner_tests` 24 (saved counters that only rise, trust through End, Remove and
+  Block, Unblock with a failing save, a blocked chat across a reboot, the halves following the trust, the policy's
+  again tag over the real catalog), `discovery_requests_tests` 20 (hidden boards answer contacts, forged tags spend
+  nothing, a replay after expiry or a restart and a lower or equal counter get nothing and spend no budget), `discovery_board_tests` 17 (OTDC 28 through the codec to a hidden board), `discovery_tests` 11
+  (Python-generated contact secret and again tag vectors), `companion_direct_owner_tests` 20,
+  `direct_protected_text_tests silent-block` (two boards on real keys: both halves exchanged, then after Block board
+  A puts nothing on the air for 320 s while B keeps its chat), OTDC vectors with the Kotlin codec (`:protocol:test`)
+  and the Windows console simulator codec.
+- Link Test image `d271-linktest-97366200` 1,130,928 B, built twice byte-identical, 0 warnings; internal static RAM
+  210,941 B against 210,589 B on main 4ba88a83 (+352 B; the trust list is in PSRAM).
+- Bench must show: End then start again from Contacts, both directions and with the other device hidden; Remove
+  then the first-time steps; Block, with the blocked side seeing only "Messages aren't getting through" and no
+  reply to its search or requests; contacts-only (step table in PR #440).
+
 ### OT-0441 The device screen reads its saved values by itself after a reconnect (I-348)
 
 Part of #95. Desk work from the 2026-12-13 bench logs (in a local folder, not in this repository); no board or

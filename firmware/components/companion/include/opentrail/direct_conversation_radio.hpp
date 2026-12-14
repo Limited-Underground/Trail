@@ -144,6 +144,8 @@ public:
     // D-287: deliveries of this board's name per lease (each two radio
     // attempts), this far apart, before it waits for the next lease.
     static constexpr std::uint8_t kNameAttempts = 3;
+    // D-296: this board's half of the contact secret goes once per lease too.
+    static constexpr std::uint8_t kSecretAttempts = 3;
     static constexpr std::uint64_t kNameRetryMs = 30000;
     // Request location (D-288, D-291 item 3): one request per chat in this
     // window, asked only while the other person shares with this board; the
@@ -369,6 +371,8 @@ private:
     void share_location(std::uint64_t now);
     void send_receipt(std::uint64_t now);
     void send_name(std::uint64_t now);
+    void send_secret(std::uint64_t now);
+    void take_secret(const DirectBinding& binding, const std::uint8_t* half, std::size_t size);
     void mark_collected(std::uint32_t id);
     Outbound* find_sent(std::size_t slot, const DirectBinding& binding, std::uint32_t id);
     Outbound& outbox_place();
@@ -425,6 +429,9 @@ private:
     std::uint8_t name_tries_{0};
     // name_stale_: the name in flight is no longer this board's name.
     bool name_out_{false}, name_done_{false}, name_stale_{false};
+    bool secret_out_{false}, secret_done_{false};
+    std::uint8_t secret_tries_{0};
+    std::uint64_t next_secret_ms_{0};
     bool identity_held_{false}, allowed_{false}, may_send_{false};
     // I-320: the other board left a DATA unanswered on the live keys; renew
     // them beside the live lease until it is heard again or new keys start.

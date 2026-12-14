@@ -29,6 +29,7 @@ public:
         phone_ = now.context;
         had_phone_ = true;
         if (replaced) discovery.phone_gone();
+        discovery.set_phone_linked(true);
         return replaced ? Change::replaced : Change::none;
     }
 

@@ -13,15 +13,23 @@
 // the US hopping profile (DESIGN.md 8.1).
 //
 //   1 probe         probe ID 4, ask 1, heard filter 16, listening 4        28
+//                   + D-295: asker token 10, asker salt 8                   46
 //   2 person reply  probe ID 4, salt 8, token 10, flags 1, name len 1,
 //                   name <= 20                                           <= 47
-//   4 request       kind 1, target token (or QR proof) 10, own token 10,
+//   4 request       kind 1 (chat, QR, join, again), target token (or QR
+//                   proof) 10, own token 10,
 //                   own salt 8, nonce 8, name len 1, name <= 13          <= 54
 //   5 answer        request token 10, answer token 10, request nonce 8,
 //                   answer nonce 8, answer 1                               40
 //
 // Types 3 (group reply) and 8-10 (PIN join) belong to checkpoint 3 and are
 // refused as unknown until then.
+//
+// D-295 (quiet Block): a probe may carry the searcher's own one-time token
+// (as a request does, under the probe's ID and its own salt), so a board that
+// blocked the searcher can stay silent to it. Only boards that already hold
+// the searcher's key can tell whose it is. A probe without it (28 bytes, an
+// older board) is still valid.
 
 #include <array>
 #include <cstddef>
@@ -63,7 +71,9 @@ inline constexpr std::uint8_t kAskPeople = 0x01;
 inline constexpr std::uint8_t kAskGroups = 0x02;
 inline constexpr std::uint8_t kAskKnown = kAskPeople | kAskGroups;
 
-enum class RequestKind : std::uint8_t { chat = 1, qr = 2, join = 3 };
+// again (D-295): starting a chat again with a contact. The target answers it
+// by itself, only for a device it trusts; the pairing must reach that key.
+enum class RequestKind : std::uint8_t { chat = 1, qr = 2, join = 3, again = 4 };
 // Only "accepted" goes over the air: no "declined" from an unauthenticated
 // frame (DESIGN.md 4.3 step 4, SR-6).
 enum class AnswerKind : std::uint8_t { accepted = 1 };
@@ -86,6 +96,9 @@ struct Probe {
     std::uint8_t ask{kAskPeople};
     Filter heard{};
     std::array<std::uint8_t, kListeningBytes> listening{};  // hopping profile only; zero on the bench profile
+    bool has_asker{false};  // D-295: the searcher's one-time token follows
+    Token asker{};
+    Salt asker_salt{};
 };
 struct PersonReply {
     ProbeId probe{};
@@ -231,10 +244,12 @@ inline DecodeResult get_name(const std::uint8_t* in, std::size_t size, std::size
     return DecodeResult::ok;
 }
 inline bool known_ask(std::uint8_t ask) { return ask != 0 && (ask & ~kAskKnown) == 0; }
-inline bool known_kind(std::uint8_t kind) { return kind >= 1 && kind <= 3; }
+inline bool known_kind(std::uint8_t kind) { return kind >= 1 && kind <= 4; }
 }  // namespace detail
 
 inline constexpr std::size_t kProbeBytes = kHeaderBytes + kProbeIdBytes + 1 + kFilterBytes + kListeningBytes;
+inline constexpr std::size_t kProbeAskerBytes = kProbeBytes + kTokenBytes + kSaltBytes;
+static_assert(kProbeAskerBytes == 46 && kProbeAskerBytes <= kMaxFrameBytes, "D-295 probe with its asker token");
 inline constexpr std::size_t kAnswerBytes = kHeaderBytes + 2 * kTokenBytes + 2 * kNonceBytes + 1;
 inline constexpr std::size_t kReplyFixedBytes = kHeaderBytes + kProbeIdBytes + kSaltBytes + kTokenBytes + 1 + 1;
 inline constexpr std::size_t kRequestFixedBytes = kHeaderBytes + 1 + 2 * kTokenBytes + kSaltBytes + kNonceBytes + 1;
@@ -245,13 +260,18 @@ static_assert(kReplyFixedBytes + kReplyNameMaxBytes == 47 && kRequestFixedBytes 
 // Each encoder returns the frame size, or 0 for an invalid field or too
 // little room. Output is written only on success.
 inline std::size_t encode(const Probe& p, std::uint8_t* out, std::size_t capacity) {
-    if (out == nullptr || capacity < kProbeBytes || !detail::known_ask(p.ask)) return 0;
+    const auto size = p.has_asker ? kProbeAskerBytes : kProbeBytes;
+    if (out == nullptr || capacity < size || !detail::known_ask(p.ask)) return 0;
     std::size_t at = kHeaderBytes;
     detail::header(out, FrameType::probe);
     detail::put(out, at, p.id);
     out[at++] = p.ask;
     detail::put(out, at, p.heard);
     detail::put(out, at, p.listening);
+    if (p.has_asker) {
+        detail::put(out, at, p.asker);
+        detail::put(out, at, p.asker_salt);
+    }
     return at;
 }
 inline std::size_t encode(const PersonReply& r, std::uint8_t* out, std::size_t capacity) {
@@ -301,13 +321,18 @@ inline DecodeResult decode(const std::uint8_t* in, std::size_t size, Frame& out)
     std::size_t at = kHeaderBytes;
     switch (in[2] & 0x0fU) {
         case static_cast<std::uint8_t>(FrameType::probe):
-            if (size != kProbeBytes) return DecodeResult::bad_length;
+            if (size != kProbeBytes && size != kProbeAskerBytes) return DecodeResult::bad_length;
             f.type = FrameType::probe;
             detail::get(in, at, f.probe.id);
             f.probe.ask = in[at++];
             if (!detail::known_ask(f.probe.ask)) return DecodeResult::bad_field;
             detail::get(in, at, f.probe.heard);
             detail::get(in, at, f.probe.listening);
+            if (size == kProbeAskerBytes) {
+                f.probe.has_asker = true;
+                detail::get(in, at, f.probe.asker);
+                detail::get(in, at, f.probe.asker_salt);
+            }
             break;
         case static_cast<std::uint8_t>(FrameType::person_reply): {
             if (size <= kReplyFixedBytes) return DecodeResult::bad_length;

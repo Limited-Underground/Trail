@@ -37,6 +37,8 @@ internal fun V1HomeScreen(
     directLocationAuthority: ((io.github.nbjelanovic.otprotocol.CompanionDirectBinding) -> V1GroupLocationAuthority?)? = null,
     /** I-250: reads the device name or radio region for the problem report ([V1OnboardingCommand.ReadName], ReadRegion). */
     onReadDeviceSetting: (V1OnboardingCommand) -> Boolean = { false },
+    /** D-295: writes the name people nearby see and Discoverable (after a Block: hide). */
+    onWritePublicProfile: (String, Boolean) -> Boolean = { _, _ -> false },
     deviceContent: @Composable (onSetupComplete: (V1OnboardingScope) -> Unit, onSetUpLater: () -> Unit) -> Unit,
 ) {
     val launchSaver=remember { Saver<V1HomeLaunchState,Any>(
@@ -124,7 +126,11 @@ internal fun V1HomeScreen(
                 directLocationAuthority = directLocationAuthority,
                 publicName = readySession?.configuration?.publicName,
                 discoverable = readySession?.configuration?.publiclyDiscoverable,
-                onOpenGroupTab = { navigation = navigation.select(V1AppDestination.GROUP) })
+                onOpenGroupTab = { navigation = navigation.select(V1AppDestination.GROUP) },
+                // D-295: Discoverable off, keeping the name people nearby see.
+                onHideFromNearby = {
+                    readySession?.configuration?.publicName?.let { onWritePublicProfile(it, false) } ?: false
+                })
         } },
         group = { retainedPages.SaveableStateProvider("group") {
             V1BoardGroupPanel(

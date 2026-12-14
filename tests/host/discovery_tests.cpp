@@ -91,7 +91,7 @@ void shared_vectors() {
     std::ifstream file(DISCOVERY_VECTORS, std::ios::binary);
     CHECK(file.good());
     std::string line;
-    unsigned tokens = 0, bits = 0, filters = 0, frames = 0, names = 0;
+    unsigned tokens = 0, bits = 0, filters = 0, frames = 0, names = 0, contacts = 0, agains = 0;
     while (std::getline(file, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty() || line[0] == '#') continue;
@@ -106,6 +106,35 @@ void shared_vectors() {
             auto other = t; other[9] ^= 1;
             CHECK(!token_matches(k, p, s, other));
             ++tokens;
+        } else if (f[0] == "contact") {
+            // D-296: the same secret from either board's side.
+            ContactSecret got{};
+            CHECK(contact_secret(arr<16>(f[1]), arr<16>(f[2]), got) && got == arr<32>(f[3]));
+            CHECK(!contact_secret(arr<16>(f[1]), ContactHalf{}, got));
+            ++contacts;
+        } else if (f[0] == "again") {
+            const auto secret = arr<32>(f[1]);
+            w::Request request{};
+            request.kind = w::RequestKind::again;
+            request.own = arr<10>(f[2]);
+            request.own_salt = arr<8>(f[3]);
+            request.nonce = arr<8>(f[4]);
+            request.target = arr<10>(f[5]);
+            CHECK(again_tag(secret, request.own, request.own_salt, request.nonce) == request.target);
+            CHECK(again_tag_matches(secret, request));
+            CHECK(again_probe(request.nonce) == (w::ProbeId{request.nonce[0], request.nonce[1], request.nonce[2], request.nonce[3]}));
+            for (std::size_t i = 0; i < 4; ++i) {
+                auto other = request;  // every field and the secret count
+                if (i == 0) other.own[0] ^= 1;
+                if (i == 1) other.own_salt[7] ^= 1;
+                if (i == 2) other.nonce[5] ^= 1;
+                if (i == 3) other.target[9] ^= 1;
+                CHECK(!again_tag_matches(secret, other));
+            }
+            auto wrong = secret;
+            wrong[31] ^= 1;
+            CHECK(!again_tag_matches(wrong, request));
+            ++agains;
         } else if (f[0] == "heard") {
             const auto got = heard_bits(arr<4>(f[1]), arr<10>(f[2]));
             const auto want = split(f[3], ',');
@@ -142,7 +171,7 @@ void shared_vectors() {
             CHECK(false && "unknown vector kind");
         }
     }
-    CHECK(tokens >= 18 && bits == 3 && filters == 1 && frames == 5 && names >= 20);
+    CHECK(tokens >= 18 && bits == 3 && filters == 1 && frames == 6 && names >= 20 && contacts == 3 && agains == 2);
     ++groups;
 }
 
@@ -196,15 +225,36 @@ void strict_decoding() {
     reply.name = name<20>("Ana ");
     CHECK(w::encode(reply, buf.data(), buf.size()) == 0);
 
+    // D-295: a probe with the searcher's token is 46 bytes; 28 stays valid.
+    {
+        w::Probe probe{};
+        probe.has_asker = true;
+        probe.asker[0] = 7;
+        probe.asker_salt[0] = 9;
+        n = w::encode(probe, buf.data(), buf.size());
+        CHECK(n == 46);
+        bytes.assign(buf.begin(), buf.begin() + n);
+        CHECK(w::decode(bytes.data(), bytes.size(), f) == w::DecodeResult::ok && f.probe.has_asker &&
+              f.probe.asker[0] == 7 && f.probe.asker_salt[0] == 9);
+        for (const std::size_t cut : {std::size_t{45}, std::size_t{29}}) {
+            CHECK(w::decode(bytes.data(), cut, f) == w::DecodeResult::bad_length);
+        }
+        CHECK(w::decode(bytes.data(), 28, f) == w::DecodeResult::ok && !f.probe.has_asker);
+    }
+
     w::Request request{};
     request.name = name<13>("Bob");
     n = w::encode(request, buf.data(), buf.size());
     CHECK(n == 44);
     bytes.assign(buf.begin(), buf.begin() + n);
-    for (std::uint8_t kind : {0, 4, 0xff}) {
+    for (std::uint8_t kind : {0, 5, 0xff}) {
         other = bytes; other[3] = kind;
         CHECK(w::decode(other.data(), other.size(), f) == w::DecodeResult::bad_field);
     }
+    // D-295: kind 4 starts a chat again with a contact.
+    other = bytes; other[3] = 4;
+    CHECK(w::decode(other.data(), other.size(), f) == w::DecodeResult::ok);
+    CHECK(f.type == w::FrameType::request && f.request.kind == w::RequestKind::again);
     request.kind = static_cast<w::RequestKind>(9);
     CHECK(w::encode(request, buf.data(), buf.size()) == 0);
 
