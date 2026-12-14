@@ -6,7 +6,7 @@ This repository contains MeshTrail Firmware and MeshTrail App. Keep project file
 
 ## Current phase
 
-Development is active. On 2026-11-11 the owner ended the November 2, 2026 product freeze and its November 3 and November 4 exceptions. Priority: MeshTrail Firmware, then Firmware Loader (separate repository), then MeshTrail App. Work that serves an approved task may proceed without asking. The owner approves each of these first, every time: a device session (the owner is present), pushing to GitHub, merging, anything involving signing keys or credentials, and releases or deployment. Select the exact task/source/evidence, preserve dirty overlays and use a clean isolated topic before mutation. Bounded evidence retains its exact source/setup limits; full product acceptance remains open. Read the human-readable working contract in `CONTRIBUTING.md`, the current handoff in `docs/PROJECT_STATUS.md`, and the dedicated Firmware Project #1 or Android App Project #8 before future work. A board status is not execution permission.
+Development is active. On 2026-11-11 I ended the November 2, 2026 product freeze and its November 3 and November 4 exceptions. Priority: MeshTrail Firmware, then Firmware Loader (separate repository), then MeshTrail App. Work that serves an approved task may proceed without asking. The maintainer approves each of these first, every time: a device session (with the maintainer present), pushing to GitHub, merging, anything involving signing keys or credentials, and releases or deployment. Select the exact task/source/evidence, preserve dirty overlays and use a clean isolated topic before mutation. Bounded evidence retains its exact source/setup limits; full product acceptance remains open. Read the human-readable working contract in `CONTRIBUTING.md`, the current handoff in `docs/PROJECT_STATUS.md`, and the dedicated Firmware Project #1 or Android App Project #8 before future work. A board status is not execution permission.
 
 Wio Tracker work may start; it follows the device playbook from the beginning.
 
@@ -16,7 +16,7 @@ Use `docs/firmware/README.md` for firmware's V1 reading path, `android/README.md
 
 - Use MeshTrail, MeshTrail Firmware and MeshTrail App in current project prose. Use Limited Underground MeshTrail on organization profiles, repository descriptions and other public product entry points. Use Firmware Loader and Display in project prose. Use Limited Underground Business throughout.
 - Never use `®` without documented federal registration for the exact mark and relevant goods or services. Use `™` only where an unregistered trademark symbol is appropriate.
-- New public product or family names require documented preliminary screening and explicit owner approval; obtain professional clearance before permanent hardware marking, packaging, sales, or another hard-to-reverse release.
+- New public product or family names require documented preliminary screening and explicit maintainer approval; obtain professional clearance before permanent hardware marking, packaging, sales, or another hard-to-reverse release.
 - Keep working names out of protocol fields, compatibility identifiers, device IDs, persistent schemas, API contracts, cryptographic material, and board identifiers so branding remains replaceable.
 - Preserve existing `OT-` IDs, OpenTrail historical references, filenames, namespaces, package/application IDs, UUIDs, protocol magic/version fields, schemas, board identifiers and compatibility keys. A prose naming correction does not authorize technical migration.
 
@@ -34,7 +34,7 @@ Use `docs/firmware/README.md` for firmware's V1 reading path, `android/README.md
 10. Do not use public OpenStreetMap tile servers for bulk/offline downloads. Verify provider, license, attribution, and redistribution terms before selecting a map pipeline.
 11. Before implementing or materially changing any firmware target, read and apply `docs/firmware-porting-lessons.md`. Record the applicable preflight results and a reason for each skipped item; do not begin hardware execution while an applicable checklist gate is unresolved.
 12. The in-tree `tools/windows-loader` is a frozen historical predecessor. Current Firmware Loader implementation and acceptance belong to the separate `Firmware-Loader` repository; its older MeshTrail tests do not accept the current Loader. Cross-repository changes require explicit scope and provenance review.
-13. A successful build never authorizes a physical write. Current foundation work excludes device operations. If an owner later grants an exact physical procedure, retain its target/artifact/endpoint/recovery checks and sequential device-write safeguards; never reuse a consumed grant.
+13. A successful build never authorizes a physical write. Current foundation work excludes device operations. If the maintainer later grants an exact physical procedure, retain its target/artifact/endpoint/recovery checks and sequential device-write safeguards; never reuse a consumed grant.
 
 14. For authorized Windows serial operations, use the [documented hardware-access route](docs/HARDWARE_INTEGRATION_RUNBOOK.md#windows-serial-access-from-codex) outside AppContainer through tool approval; retain per-operation physical authorization and never reuse a consumed attempt.
 
@@ -70,11 +70,22 @@ OT task reports to the README, architecture, project status, or backlog.
 - `docs/decisions/`: durable decisions that constrain future work.
 - `docs/testing/` and `tests/hardware/`: detailed validation and hardware evidence.
 - `docs/V1_PROGRESS.json`: the sole weighted V1 completion record.
+- `docs/v1-progress.json`: the published V1 summary the website reads: a date, the overall percentage and one percentage each for Firmware, Firmware Loader and Android app. Keep exactly that shape and those three names; the website refuses anything else.
 
 Update only records whose role and current facts are affected. Put the dated
 result in the progress log and link to detailed evidence rather than copying
 that result across the entry documents. Existing earlier historical progress
 headings remain archival; individual OT headings are enforced from 2026-09-08.
+
+This repository is public. Write its records in the maintainer's own voice, first
+person singular ("I accepted revision 2", "my go-ahead"), or neutrally. Do not
+record who directed or assigned the work: no third-person notes on the owner's or
+maintainer's instructions, approvals, choices or deferrals ("the owner accepted",
+"owner-deferred"), no notes on which AI tool was asked to do what, no private
+workspace paths or references to the maintainer's private records, and no links to
+private task systems. Those stay in the maintainer's private records. Technical uses
+of "owner" (the device or phone owner role, code or component ownership) are
+unaffected.
 
 Run `python tools/check_repository_docs.py --base-ref <relevant-base-revision>` and
 `python tests/host/repository_docs_tests.py` after documentation changes. The
@@ -98,8 +109,8 @@ privacy completeness, source reproducibility or product/device acceptance.
 
 ## Completion and publication gate
 
-- Follow the portable human-readable working contract in [CONTRIBUTING.md](CONTRIBUTING.md#working-contract); the six-section ceremony is retired. On the owner's recovery machine, local parent routing selects the approved firmware/Android checkout; it is not a prerequisite for other clones. Verify the actual checkout before acting. GitHub Projects owns current task scope, status, priority and dependencies; repository records own engineering evidence. Legacy trackers, hosted-checklist approval and historical checkout paths are not execution prerequisites.
-- Once a MeshTrail task is implemented and validated, update the affected repository records only within the accepted scope. Commit, push, open a PR, merge and verify remote main only when the corresponding operation is authorized. The owner's standing decisions authorize, without asking each time: pushing topic branches and opening PRs for work the session has reviewed (D-156), and merging a PR that is reviewed, has every check passing on its current head, is up to date with its base with no conflicts, and whose merge publishes or deploys nothing (D-236). Device sessions, signing keys and credentials, merges that publish or deploy, releases and store uploads still need the owner's go-ahead each time. These decisions live in the workspace `Portfolio/DECISIONS.md` on the owner's machine; where this file and the workspace rules disagree, the workspace rules win. Never push directly to `main`. Use a topic branch and require all configured required checks before an authorized merge. Do not bypass branch protection or disable documentation checks.
+- Follow the portable human-readable working contract in [CONTRIBUTING.md](CONTRIBUTING.md#working-contract); the six-section ceremony is retired. On the maintainer's recovery machine, local parent routing selects the approved firmware/Android checkout; it is not a prerequisite for other clones. Verify the actual checkout before acting. GitHub Projects owns current task scope, status, priority and dependencies; repository records own engineering evidence. Legacy trackers, hosted-checklist approval and historical checkout paths are not execution prerequisites.
+- Once a MeshTrail task is implemented and validated, update the affected repository records only within the accepted scope. Commit, push, open a PR, merge and verify remote main only when the corresponding operation is authorized. The maintainer's standing decisions authorize, without asking each time: pushing topic branches and opening PRs for work the session has reviewed (D-156), and merging a PR that is reviewed, has every check passing on its current head, is up to date with its base with no conflicts, and whose merge publishes or deploys nothing (D-236). Device sessions, signing keys and credentials, merges that publish or deploy, releases and store uploads still need the maintainer's go-ahead each time. These decisions are kept in the maintainer's private records; where this file and those records disagree, the records win. Never push directly to `main`. Use a topic branch and require all configured required checks before an authorized merge. Do not bypass branch protection or disable documentation checks.
 - If accepted evidence changes public project status or V1 progress, identify the corresponding website synchronization. Perform its validation, publication, deployment and live verification only when those operations are explicitly in scope; otherwise report the pending website work.
 - If no public website status changed, say so explicitly in the completion report. If any required push, synchronization, deployment, or verification is blocked, report `implementation complete; publication pending` and identify the remaining step.
 - Do not bundle unrelated or unvalidated dirty-worktree changes merely to satisfy this gate, and never publish private or unsafe material.
