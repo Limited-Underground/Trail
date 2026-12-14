@@ -19,6 +19,7 @@ merging, signing and releases).
 | [Development guide](DEVELOPMENT.md) | Toolchains and repeatable validation |
 | [Backlog](../tasks/BACKLOG.md) | Scoped engineering work and acceptance criteria |
 | [V1 progress](V1_PROGRESS.json) | Canonical milestone evidence and completion |
+| [V1 progress summary](v1-progress.json) | Overall and per-product percentages, read by the website's numbers page |
 | [Progress log](PROGRESS_LOG.md) | Dated engineering history |
 | [Community guide](community/README.md) | Contribution routes and coordination |
 | [iPhone contributor brief](community/IOS_CONTRIBUTOR_BRIEF.md) | Starting scope for an iOS companion |
