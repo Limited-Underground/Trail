@@ -3657,7 +3657,8 @@ class BleCompanionRuntimeTest {
         assertTrue(owner.state.groupRoster.busy)
         f.respond(0x8f, wire.message(8) + ByteArray(12))
         assertContentEquals(wire.message(wire.DISCOVER), f.last().payload, "the tapped action goes at once")
-        assertEquals(1, f.gatt.commands.count { groupFrameCodec.decodeFrame(it, 5)?.payload?.getOrNull(5) == wire.DISCOVER.toByte() })
+        assertEquals(1, f.gatt.commands.mapNotNull { groupFrameCodec.decodeFrame(it, 5) }
+            .count { it.kind == 0x0b && it.payload.getOrNull(5) == wire.DISCOVER.toByte() }, "sent once")
         owner.close()
     }
 
