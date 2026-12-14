@@ -32,42 +32,45 @@ Part of #95. Desk work on top of OT-0438; no board or phone was touched.
   `:app:testDebugUnitTest` 1,268 and `:app:testReleaseUnitTest` 1,026 tests, no failures; `lintDebug` no issues.
 - Bench must show: the step table in PR #440.
 
-### OT-0438 End, Remove from contacts and quiet Block on the board (I-352, D-295)
+### OT-0438 End, Remove from contacts and silent Block on the board (I-352, D-295, D-296)
 
-Part of #100. Desk work; no board or phone was touched.
+Part of #100. Desk work; no board or phone was touched. D-296 corrected D-295 after the first build: Block is fully
+silent, and contacts can always start again, also while not discoverable. This entry describes the corrected build.
 
-- Trusted devices (`direct_trust.hpp`, `ot_trust_v1` in default NVS, erased by a factory reset, about 2.4 KB in
-  PSRAM): a chat both boards committed trusts the device; End keeps the trust; Remove from contacts (OTDC 26
-  `forget`, refused while a chat with that device is on the board) and Block take it away; Unblock does not give it
-  back. The same record holds "Only my contacts can ask to chat" (OTDC 27). Unreadable: nothing trusted,
-  contacts-only on.
+- Trusted devices (`direct_trust.hpp`, `ot_trust_v1` record OTT2 in default NVS, erased by a factory reset, about
+  4.4 KB in PSRAM): a chat both boards committed trusts the device; End keeps the trust; Remove from contacts (OTDC
+  26 `forget`, refused while a chat with that device is on the board) and Block take it away; Unblock takes it away
+  before lifting the block and reports OK only once that is saved. The same record holds "Only my contacts can ask
+  to chat" (OTDC 27). Unreadable: nothing trusted, contacts-only on.
+- Contact secret: each trusted entry keeps this board's random 16-byte half and the other board's, which each board
+  sends once per lease as an ACKed DATA inside the chat's own session (`OTCS`, 32 bytes). Both derive the same
+  secret; nobody else holds it.
 - People nearby asks the catalog and the trust list who is behind a one-time token (`discovery_peer_policy.hpp`):
   a blocked device's requests (any kind) and probes get nothing; probes carry the searcher's own token (46 bytes;
   28-byte probes stay valid). Contacts-only drops first-time requests from devices not trusted, without a reply.
-- Starting again: request kind 4 (`again`), asked through OTDC 21's again byte. The board answers it by itself only
-  for a trusted, unblocked device while its phone is linked and no other start waits, within the 6 per 10 minutes
-  budget; OTDC 25 says `again`. A new chat with exactly the same device replaces the old one (accepted or closed)
-  in one catalog write after both boards commit, the old keys and scope retired first; the code route still never
-  replaces a live chat.
-- Quiet Block: one closed notice (`OTCL`) inside the chat's session when that chat is on the radio with working
-  keys; the keys go once it is ACKed or its attempts end. The other board ACKs it first, then keeps its chat as
-  closed (catalog state, OTDC read state 5): no traffic, no renewal. Not heard: the other chat stays ordinary.
-- Four points D-295 leaves open are built one way and are easy to change: probes carry the searcher's token (so a
-  blocked device never sees the blocker nearby, at the cost that devices holding the searcher's key could tell when
-  it searches); the closed notice at Block (it shows the blocked device that moment only); Unblock sends nothing and
-  does not trust the device again; starting again finds the other person through people nearby, so it works only
-  while their device is discoverable.
-- Tests (each rule's removal makes one fail; checked by mutation): `direct_conversation_owner_tests` 22 (trust
-  through End, Remove and Block, seeding and bounds, failing closed, a closed chat, starting again only for the same
-  device, the policy over the real catalog), `discovery_requests_tests` 19, `discovery_board_tests` 17,
-  `discovery_tests` 11, `companion_direct_owner_tests` 20, `direct_protected_text_tests block-notice` (two boards on
-  real keys: one ACKed notice then nothing on the air for 200 s; and with the blocked board away), OTDC vectors 281
-  with the Kotlin codec (`:protocol:test` 178) and the Windows console simulator codec, the factory reset
-  composition (29 groups).
-- Link Test image `d271-linktest-2956ed5b` 1,128,208 B, built twice byte-identical, 0 warnings; internal static RAM
-  207,997 B against 207,773 B on main (+224 B; the trust list is in PSRAM).
-- Bench must show: End then start again from Contacts, both directions; Remove then the first-time steps; Block
-  with the greyed box and no reply to the blocked board; contacts-only (step table in PR #440).
+- Starting again: OTDC 28 `again` with the contact's key sends a request (kind 4) straight to the contact, its
+  target a tag of the contact secret; no search. The other board answers it by itself, also while it is not
+  discoverable, only for a contact it still trusts and has not blocked, while its phone is linked and no other
+  start waits, within the 6 per 10 minutes budget; OTDC 25 says `again` on both sides (the asking side gets no
+  name). A forged request matches no contact and is dropped before any state or budget is touched. A new chat with
+  exactly the same device replaces the old one in one catalog write after both boards commit, the old keys and
+  scope retired first; the code route still never replaces a live chat.
+- Silent Block: nothing is sent. The blocking board retires the chat and answers the blocked device nothing; the
+  other board keeps its chat and keeps trying, and its phone shows only "Messages aren't getting through". The
+  closed notice, the closed chat state and OTDC read state 5 of the first build are gone.
+- Tests (each rule's removal makes one fail): `direct_conversation_owner_tests` 23 (trust through End, Remove and
+  Block, Unblock with a failing save, a blocked chat across a reboot, the halves following the trust, the policy's
+  again tag over the real catalog), `discovery_requests_tests` 19 (hidden boards answer contacts, forged tags spend
+  nothing), `discovery_board_tests` 17 (OTDC 28 through the codec to a hidden board), `discovery_tests` 11
+  (Python-generated contact secret and again tag vectors), `companion_direct_owner_tests` 20,
+  `direct_protected_text_tests silent-block` (two boards on real keys: both halves exchanged, then after Block board
+  A puts nothing on the air for 320 s while B keeps its chat), OTDC vectors with the Kotlin codec (`:protocol:test`)
+  and the Windows console simulator codec.
+- Link Test image `d271-linktest-c82e6637` 1,130,112 B, built twice byte-identical, 0 warnings; internal static RAM
+  210,813 B against 210,589 B on main 4ba88a83 (+224 B; the trust list is in PSRAM).
+- Bench must show: End then start again from Contacts, both directions and with the other device hidden; Remove
+  then the first-time steps; Block, with the blocked side seeing only "Messages aren't getting through" and no
+  reply to its search or requests; contacts-only (step table in PR #440).
 
 ### OT-0441 The device screen reads its saved values by itself after a reconnect (I-348)
 
