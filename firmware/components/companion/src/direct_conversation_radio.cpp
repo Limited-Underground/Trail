@@ -181,6 +181,12 @@ void DirectConversationRadio::clear_location(std::size_t slot) {
 void DirectConversationRadio::close_live() {
     // D-295: without the live chat a Block's notice cannot go; its keys may go.
     closing_.reset();
+    // A closed notice already taken still closes the chat here.
+    if (peer_closing_) {
+        const auto binding = *peer_closing_;
+        peer_closing_.reset();
+        if (owner_ != nullptr) (void)owner_->peer_closed(binding);
+    }
     drop_text();
     if (queued_ != Queued::none) {
         port_.discard_queued();
@@ -261,6 +267,24 @@ void DirectConversationRadio::service_closing(std::uint64_t now) {
         ++closed_counters_.unanswered;  // its attempts ended without an ACK
         end_closing();
     }
+}
+
+// D-295: mark the chat closed (durable) and leave it. Its queued sends fail.
+void DirectConversationRadio::finish_peer_closed() {
+    if (!peer_closing_) return;
+    const auto binding = *peer_closing_;
+    peer_closing_.reset();
+    if (owner_ == nullptr) return;
+    const auto index = owner_->scope_slot(binding);
+    if (owner_->peer_closed(binding) != DirectResult::ok) return;
+    if (index) {
+        for (auto& out : outbox_)
+            if (out.used && out.slot == *index && out.phase == DirectConfigurationDelivery::queued)
+                out.phase = DirectConfigurationDelivery::failed;
+        for (auto& receipt : receipts_)
+            if (receipt.used && receipt.slot == *index) receipt = {};
+    }
+    if (live_ && live_->binding == binding) close_live();
 }
 
 void DirectConversationRadio::release_slot(std::size_t slot, const DirectBinding* ending) {
@@ -467,18 +491,10 @@ void DirectConversationRadio::take_inbound(std::uint64_t now) {
     }
     if (text->kind == DirectTextSession::Payload::closed) {
         // D-295: the other board closed this exact chat (it blocked this
-        // one). It stays here as closed: no traffic, no renewal.
+        // one). Its ACK goes first; then the chat stays here as closed: no
+        // traffic, no renewal (finish_peer_closed).
         ++closed_counters_.received;
-        const auto binding = live_->binding;
-        const auto slot = live_->slot;
-        if (owner_->peer_closed(binding) == DirectResult::ok) {
-            for (auto& out : outbox_)
-                if (out.used && out.slot == slot && out.phase == DirectConfigurationDelivery::queued)
-                    out.phase = DirectConfigurationDelivery::failed;
-            for (auto& receipt : receipts_)
-                if (receipt.used && receipt.slot == slot) receipt = {};
-            close_live();
-        }
+        peer_closing_ = live_->binding;
         return;
     }
     if (text->kind == DirectTextSession::Payload::name) {
@@ -770,6 +786,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
     }
     // D-295: a Block's closed notice has the radio until it is done.
     if (closing_) {
+        may_send_ = may_send;
         service_closing(now);
         may_send_ = false;
         return;
@@ -842,8 +859,13 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
     send_offer(now);
     if (text_) {
         take_inbound(now);
-        // D-295: a closed notice from the other board ended this chat here.
-        if (!live_ || !text_) {
+        // D-295: a closed notice from the other board: only its ACK goes,
+        // then the chat is closed here.
+        if (peer_closing_) {
+            text_->service(now);
+            if (!text_ || !text_->ack_owed()) {
+                if (queued_ == Queued::none || !text_) finish_peer_closed();
+            }
             may_send_ = false;
             return;
         }
@@ -973,6 +995,8 @@ DirectResult DirectConversationRadio::send(std::size_t slot, std::uint64_t gener
     if (owner_ == nullptr || !owner_->healthy()) return DirectResult::unavailable;
     DirectBinding binding{};
     if (!current(slot, generation, binding)) return DirectResult::stale;
+    // D-295: the other board closed this chat (its notice is being answered).
+    if (peer_closing_ && *peer_closing_ == binding) return DirectResult::stale;
     if (!text_ || !live_ || live_->slot != slot || text_generation_ != generation) return DirectResult::unavailable;
     // IDs with the top bit belong to the board's own frames.
     if (!direct_text_id(id) || bytes == nullptr || size == 0 || size > kDirectConfigurationMaxTextBytes)

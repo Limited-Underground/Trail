@@ -4,6 +4,36 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-13
 
+### OT-0438 End, Remove from contacts and quiet Block on the board (Portfolio I-352, D-295)
+
+Part of #100. Desk work; no board or phone was touched. Plan and owner questions:
+`D:\LimitedUnderground\Build\trl-d271-design\D-295-PLAN.md`.
+
+- Trusted devices (`direct_trust.hpp`, `ot_trust_v1` in default NVS, erased by a factory reset, about 2.4 KB in
+  PSRAM): a chat both boards committed trusts the device; End keeps the trust; Remove from contacts (OTDC 26
+  `forget`, refused while a chat with that device is on the board) and Block take it away; Unblock does not give it
+  back. The same record holds "Only my contacts can ask to chat" (OTDC 27). Unreadable: nothing trusted,
+  contacts-only on.
+- People nearby asks the catalog and the trust list who is behind a one-time token (`discovery_peer_policy.hpp`):
+  a blocked device's requests (any kind) and probes get nothing; probes carry the searcher's own token (46 bytes;
+  28-byte probes stay valid). Contacts-only drops first-time requests from devices not trusted, without a reply.
+- Starting again: request kind 4 (`again`), asked through OTDC 21's again byte. The board answers it by itself only
+  for a trusted, unblocked device while its phone is linked and no other start waits, within the 6 per 10 minutes
+  budget; OTDC 25 says `again`. A new chat with exactly the same device replaces the old one (accepted or closed)
+  in one catalog write after both boards commit, the old keys and scope retired first; the code route still never
+  replaces a live chat.
+- Quiet Block: one closed notice (`OTCL`) inside the chat's session when that chat is on the radio with working
+  keys; the keys go once it is ACKed or its attempts end. The other board ACKs it first, then keeps its chat as
+  closed (catalog state, OTDC read state 5): no traffic, no renewal. Not heard: the other chat stays ordinary.
+- Tests (each rule's removal makes one fail; checked by mutation): `direct_conversation_owner_tests` 22 (trust
+  through End, Remove and Block, seeding and bounds, failing closed, a closed chat, starting again only for the same
+  device, the policy over the real catalog), `discovery_requests_tests` 19, `discovery_board_tests` 17,
+  `discovery_tests` 11, `companion_direct_owner_tests` 20, `direct_protected_text_tests block-notice` (two boards on
+  real keys: one ACKed notice then nothing on the air for 200 s; and with the blocked board away), OTDC vectors 281
+  with the Kotlin codec (`:protocol:test` 178).
+- Bench must show: see the PR's step table (End then start again from Contacts, both directions; Remove then the
+  first-time steps; Block with the greyed box and no reply to the blocked board; contacts-only).
+
 ### OT-0435 Radio SPI no longer panics when internal RAM runs short (Portfolio I-347)
 
 Part of #100. Desk work from the 2026-12-13 bench of main `f964317c` (logs and ELF in

@@ -379,6 +379,7 @@ private:
     void send_name(std::uint64_t now);
     void service_closing(std::uint64_t now);
     void end_closing();
+    void finish_peer_closed();
     void mark_collected(std::uint32_t id);
     Outbound* find_sent(std::size_t slot, const DirectBinding& binding, std::uint32_t id);
     Outbound& outbox_place();
@@ -445,6 +446,9 @@ private:
     };
     std::optional<Closing> closing_;
     ClosedCounters closed_counters_{};
+    // D-295: the other board's closed notice for the live chat, taken; this
+    // board's ACK goes out before the chat is marked closed here.
+    std::optional<DirectBinding> peer_closing_;
     std::uint32_t unanswered_total_{0};
 };
 

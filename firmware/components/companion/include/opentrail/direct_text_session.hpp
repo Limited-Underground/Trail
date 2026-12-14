@@ -151,6 +151,8 @@ public:
     [[nodiscard]] bool receipt_in_flight() const { return receipt_queued_; }
     [[nodiscard]] bool name_in_flight() const { return name_queued_; }
     [[nodiscard]] bool closed_in_flight() const { return closed_queued_; }
+    // An ACK this board owes the other board has not gone to the radio yet.
+    [[nodiscard]] bool ack_owed() const { return pending_ack_.size != 0; }
     // Any DATA (text, location, receipt, name or closed notice) waits for its ACK or its attempt.
     [[nodiscard]] bool data_waiting() const {
         return send_state_ == SendState::queued || location_queued_ || receipt_queued_ || name_queued_ ||
