@@ -34,6 +34,11 @@ sealed interface V1StartAgain {
     data class Connecting(override val name: String) : V1StartAgain
     /** No answer: never more than that (it may be off, away, or not taking it). */
     data class NotReached(override val name: String) : V1StartAgain
+    /**
+     * D-304 review: the two devices have not yet exchanged what starting again needs (the device says
+     * UNAVAILABLE): they must chat once more, nearby.
+     */
+    data class NeedsChat(override val name: String) : V1StartAgain
     data class Started(override val name: String) : V1StartAgain
 }
 
@@ -116,7 +121,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     }
 
     fun dismissAgain() {
-        if (again is V1StartAgain.NotReached || again is V1StartAgain.Started) again = null
+        if (again is V1StartAgain.NotReached || again is V1StartAgain.Started || again is V1StartAgain.NeedsChat) again = null
     }
 
     /** The screen opened: a new search. */
@@ -203,8 +208,17 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
                 }
             }
             is CompanionDirectCommand.Again -> if (again is V1StartAgain.Asking && !againOut) {
-                // STALE: no contact secret with that device yet, or not a contact any more.
-                if (status == CompanionDirectStatus.OK) againOut = true else againEnded(false)
+                // UNAVAILABLE: a contact, but the devices have not exchanged what starting again needs yet.
+                // STALE or anything else: not reached (never more than that).
+                when (status) {
+                    CompanionDirectStatus.OK -> againOut = true
+                    CompanionDirectStatus.UNAVAILABLE -> {
+                        val name = again?.name
+                        againEnded(false)
+                        if (name != null) again = V1StartAgain.NeedsChat(name)
+                    }
+                    else -> againEnded(false)
+                }
             }
             is CompanionDirectCommand.Ask -> {
                 val name = ask?.name ?: return null

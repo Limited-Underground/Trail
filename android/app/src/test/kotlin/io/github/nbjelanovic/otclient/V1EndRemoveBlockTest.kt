@@ -134,6 +134,14 @@ class V1EndRemoveBlockTest {
         assertEquals(V1StartAgain.NotReached("Ana"), h.session.state().people.again)
         assertTrue(h.session.submit(V1DirectAction.DismissStartAgain))
         assertNull(h.session.state().people.again)
+        // UNAVAILABLE: a contact the devices haven't exchanged what starting again needs with yet: its own message.
+        assertTrue(h.session.submit(V1DirectAction.StartAgain(contact, "Ana")))
+        h.answer(plainOf(CompanionDirectOperation.AGAIN, CompanionDirectStatus.UNAVAILABLE))
+        val needs = h.session.state().people.again
+        assertEquals(V1StartAgain.NeedsChat("Ana"), needs)
+        assertTrue(V1ChatOptionsText.againText(needs!!).contains("chat with Ana once more"))
+        assertTrue(h.session.submit(V1DirectAction.DismissStartAgain))
+        assertNull(h.session.state().people.again)
         // Out, but no answer within the request's time: not reached (never more than that).
         assertTrue(h.session.submit(V1DirectAction.StartAgain(contact, "Ana")))
         h.answer(plainOf(CompanionDirectOperation.AGAIN))

@@ -121,6 +121,8 @@ internal object V1ChatOptionsText {
         is V1StartAgain.Asking -> "Asking ${again.name}'s device…"
         is V1StartAgain.Connecting -> "Setting up the chat…"
         is V1StartAgain.Started -> "Chat started with ${again.name}."
+        is V1StartAgain.NeedsChat ->
+            "To start again from Contacts, chat with ${again.name} once more with your devices near each other."
         is V1StartAgain.NotReached ->
             "${again.name}'s device can't be reached right now. It may be away or off."
     }
@@ -257,7 +259,7 @@ internal fun V1ChatOptionsScreen(
             val again = state.people.again
             OutlinedButton(onClick = { onAction(V1DirectAction.StartAgain(contact, personName ?: chat.name)) },
                 enabled = connected && !state.busy && state.people.again.let { it == null ||
-                    it is V1StartAgain.NotReached || it is V1StartAgain.Started },
+                    it is V1StartAgain.NotReached || it is V1StartAgain.Started || it is V1StartAgain.NeedsChat },
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.START_AGAIN) }
             Text(again?.let(V1ChatOptionsText::againText) ?: V1ChatOptionsText.START_AGAIN_HELP,
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -341,7 +343,7 @@ internal fun V1ContactScreen(
                 enabled = connected && !busy && !state.busy,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.START_CHAT) }
             again?.let { Text(V1ChatOptionsText.againText(it), style = MaterialTheme.typography.bodyMedium) }
-            if (again is V1StartAgain.NotReached) {
+            if (again is V1StartAgain.NotReached || again is V1StartAgain.NeedsChat) {
                 TextButton(onClick = { onAction(V1DirectAction.DismissStartAgain); onStartChat() },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.ADD_PERSON_INSTEAD) }
             }

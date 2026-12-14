@@ -16,7 +16,8 @@ build: Block is fully silent, and contacts can always start again; this entry de
   discoverable. Both phones then run begin, review, accept and finish without asking (the asking phone accepts only
   the contact's key, else declines, and runs a start by itself only while it asked). "Asking", "Setting up", then
   the chat opens; no answer, or a contact the device can't start again with, says only that the device can't be
-  reached now, with Add a person instead. A chat that can't connect offers "Start the chat again" in Chat options.
+  reached now, with Add a person instead; a contact the two devices have not yet exchanged what starting again
+  needs with (the device says `unavailable`) says to chat once more with the devices near each other. A chat that can't connect offers "Start the chat again" in Chat options.
   The other phone runs its side from the device's start (`again`) with no card; a first-time start still waits for
   the request cards (S5).
 - The chat window continues: when the device drops a chat by itself and lists the same device under new keys
