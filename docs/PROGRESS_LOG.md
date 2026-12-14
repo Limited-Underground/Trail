@@ -2,6 +2,47 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-14
+
+### OT-0446 The contact secret's halves are kept: the trust record no longer needs room for two copies (I-373)
+
+Part of #100. Desk work from the 2026-12-14 bench on `4ed3c743`; no board or phone touched.
+
+- Cause of "chat once more" after every chat (bench D3 to D5, D8) and of Unblock doing nothing (D11): the trust
+  record (`ot_trust_v1`) was one 2,448-byte blob in default NVS, which on this board is three 4 KB pages (one kept
+  free) shared with the PHY calibration and the BLE bonds. NVS writes a blob's new copy before it drops the old
+  one, so the first write fitted and every later one failed for lack of room: this board's half was never kept
+  (so nothing was sent), the other board's half was never kept, and Unblock, whose trust removal must be saved
+  (D-296), answered "unavailable". The ~200 ms chat passes every 5 s on the bench are likely those failing
+  writes (to be checked at the next bench).
+- Fix: a 16-byte header key and one 76-byte key per used entry; a save writes only the keys that changed (one
+  entry, or the header then one entry, so a power cut between them leaves a valid record). An earlier build's
+  single blob of this layout is read once and replaced at the first save (dropped first when there is no room
+  for both); one of another layout fails closed as before.
+- The board now logs the halves (counts only): `contact secret half sent/received/not acknowledged total`, and
+  warnings for a half not saved or a chat whose device is not on the trust list.
+- Tests: `direct_trust_storage_tests` (new, 5 groups) with an NVS fake that keeps the real space rules (the old
+  blob fails its second write on the bench's NVS; 40 rounds of changes kept and read back; one change writes one
+  key; the earlier blob carried over, also when there is room only after dropping it; foreign keys refused; a full
+  NVS reports failure). `direct_protected_text_tests silent-block` now names both boards, as on the bench, and
+  checks each sent and got one half within the first lease.
+
+### OT-0447 After End the other person's chat goes on by itself; Unblock says when it failed (D-306, I-373)
+
+Part of #95. Desk work; no board or phone touched.
+
+- D-306: when a text in a chat goes unanswered and the other person is a contact (not blocked), the phone starts
+  the chat again by itself (OTDC 28, quiet: no Contacts message, no button, no Accept). Sending is not paused
+  while it runs; the window continues under the new keys and the texts go again. A person who is only away is
+  asked again at most every 10 minutes. The one who ended gets the new chat with the texts and the usual
+  notification.
+- The blocked contact screen now shows the device's notice (for example "Your device didn't unblock it. Try
+  again.") where the person tapped Unblock.
+- Tests in `V1EndRemoveBlockTest`: Unblock sends its command and the row goes once the device says OK (and stays,
+  with the notice, when it does not); an unanswered text restarts a contact's chat by itself with nothing shown,
+  and the window continues with the text; a quiet restart that gets no answer shows nothing and waits 10 minutes;
+  a device that is not a contact is never restarted by itself.
+
 ## 2026-12-13
 
 ### OT-0439 End, Remove from contacts and silent Block on the phone (I-352, D-295, D-296)
