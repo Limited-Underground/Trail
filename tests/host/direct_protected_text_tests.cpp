@@ -2472,6 +2472,19 @@ void radio_bench_air(bool renewal) {
     CHECK(air.until_ready(owner_a, *binding_a, owner_b, *binding_b, 30000));
     // Let both names go (D-287) so only the frames under test are on the air.
     air.run(10000);
+    // I-353: with the chat Ready, each pass checks the keys about 13 times and
+    // each check reads 70 records of the chat's scope. Board A's real storage
+    // serves all of them from its RAM copy: 3 s of passes read no NVS (with 48
+    // copies, 910 of 1,820 reads per pass went to NVS).
+    {
+        const auto before = native->stats();
+        air.run(3000);
+        const auto after = native->stats();
+        std::fprintf(stderr, "I-353: 3 s of a Ready chat on board A: %lu cached reads, %lu NVS reads\n",
+                     static_cast<unsigned long>(after.cache_hits - before.cache_hits),
+                     static_cast<unsigned long>(after.nvs_reads - before.nvs_reads));
+        CHECK(after.cache_hits > before.cache_hits && after.nvs_reads == before.nvs_reads);
+    }
 
     std::uint32_t next_id = 900;
     const Packet note{'o', 'f', 'f', 'l', 'i', 'n', 'e', ' ', '1'};

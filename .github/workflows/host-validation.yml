@@ -127,7 +127,8 @@ jobs:
       # does not re-fetch everything from Maven Central (HTTP 429 rate limits).
       # 'basic' is the open-source (MIT) provider over actions/cache; it also
       # validates the wrapper jar checksum. PRs may write too, so a PR that
-      # changes build files gets a warm cache on its reruns.
+      # changes build files gets a warm cache on its reruns. Only this job
+      # writes this entry; the unit-test job keeps its own (I-329).
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
@@ -146,7 +147,7 @@ jobs:
 
   # I-290 (2026-12-10 audit A-17): the Android unit tests and Debug lint run
   # on every change, beside the V1-Test compile. Before, they ran only on
-  # developers' PCs. Same Gradle download cache as above (I-224, #382).
+  # developers' PCs.
   android-unit:
     name: Android unit tests and lint
     runs-on: ubuntu-24.04
@@ -155,21 +156,56 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Gradle cache
+      # I-329: this job keeps its own download cache. The basic setup-gradle
+      # entry above is keyed only on the build files, so both Android jobs
+      # share one key; the V1-Test job saves it first, without the test
+      # libraries (kotlin-test, Robolectric) or Robolectric's Android jars
+      # (kept in ~/.m2, outside Gradle's folder), and an existing key is never
+      # saved again. This job then fetched those from Maven Central on every
+      # run and failed on HTTP 429. Saved only after a passing run; PRs read
+      # main's entry. Raise v1 if an entry ever goes bad.
+      - name: Restore Android test downloads
+        id: android-unit-downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+            ~/.gradle/wrapper/dists
+            ~/.m2/repository/org/robolectric
+          key: android-unit-downloads-v1-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle.properties', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            android-unit-downloads-v1-${{ runner.os }}-
+
+      # Validates the wrapper jar; its own cache stays off (the step above).
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-provider: basic
-          cache-read-only: false
+          cache-disabled: true
           add-job-summary: on-failure
 
       # --no-build-cache: the cache holds downloads only; tests and lint always run.
+      # The file counts show what this run had to download (0 and 0 on a warm cache).
       - name: Run unit tests and Debug lint
         shell: bash
         working-directory: android
+        env:
+          EXACT_CACHE_HIT: ${{ steps.android-unit-downloads.outputs.cache-hit }}
         run: |
           export JAVA_HOME="${JAVA_HOME_17_X64:?Java 17 is required}"
           export PATH="$JAVA_HOME/bin:$PATH"
+          count() { if [ -d "$1" ]; then find "$1" -type f | wc -l; else echo 0; fi; }
+          gradle_before=$(count ~/.gradle/caches/modules-2/files-2.1)
+          robolectric_before=$(count ~/.m2/repository/org/robolectric)
+          echo "Restored: $gradle_before Gradle dependency files, $robolectric_before Robolectric files (exact cache hit: ${EXACT_CACHE_HIT:-false})"
           bash ./gradlew --no-daemon --no-build-cache :protocol:test :app:testDebugUnitTest :app:lintDebug
+          gradle_new=$(( $(count ~/.gradle/caches/modules-2/files-2.1) - gradle_before ))
+          robolectric_new=$(( $(count ~/.m2/repository/org/robolectric) - robolectric_before ))
+          echo "Downloaded this run: $gradle_new Gradle dependency files, $robolectric_new Robolectric files"
+          if [ "$EXACT_CACHE_HIT" = "true" ] && [ $(( gradle_new + robolectric_new )) -gt 0 ]; then
+            echo "::warning title=Android download cache incomplete::An exact cache hit still downloaded files; raise the cache key version (I-329)."
+          fi
 
   host-tests:
     name: Windows host matrix
