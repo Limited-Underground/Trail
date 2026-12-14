@@ -8,7 +8,7 @@ project.
 ## Before starting
 
 The working contract below governs the contribution guidance on this page;
-feature suggestions do not by themselves start work; the owner sets priorities.
+feature suggestions do not by themselves start work; the maintainer sets priorities.
 
 For questions, use cases and early ideas, start in
 [Discussions](https://github.com/Limited-Underground/Trail/discussions).
@@ -36,15 +36,15 @@ Use full Limited Underground product names in current prose; retain historical
 names and technical identifiers. Optional tool skills must route to these
 portable records without restoring older development or physical permissions.
 
-- **Current rules (owner decision, 2026-11-11).** Development is active. The
+- **Current rules (2026-11-11).** Development is active. The
   November 2 product freeze and its November 3 and November 4 exceptions have
   ended. Priority: MeshTrail Firmware, then Firmware Loader (in its separate
   repository), then MeshTrail App. Work that serves an approved task may
   proceed without asking: host implementation, tests, builds, documentation and
-  pull requests on a topic branch. The owner approves each of these first,
+  pull requests on a topic branch. The maintainer approves each of these first,
   every time:
   - a device session: flashing, resets, installation, or USB/serial/BLE/radio
-    work with a board or phone. The owner is present, and the device, port and
+    work with a board or phone. The maintainer is present, and the device, port and
     firmware are confirmed before writing;
   - pushing to GitHub and merging;
   - anything involving signing keys or credentials;
@@ -59,7 +59,7 @@ portable records without restoring older development or physical permissions.
   source-recovery acceptance then authorized ordinary host-only development.
   It is historical; the current rules above replace it. Its five recorded exceptions were:
   unverified E: delta bytes; incomplete cloud/off-device recovery and passphrase
-  custody verification; the stale saved Codex Trail project path; retained
+  custody verification; the stale saved Trail project path in a development tool; retained
   historical/ignored holdings; and separate device, release, security-operator
   and publication gates. OT-0340 remains open; consult the current handoff for
   current custody and evidence. Select each authorized task through its dedicated
@@ -69,7 +69,7 @@ portable records without restoring older development or physical permissions.
   or whole-portfolio resumption.
 - **One task authority per product.** [MeshTrail Firmware Project #1](https://github.com/orgs/Limited-Underground/projects/1)
   and [MeshTrail App Project #8](https://github.com/orgs/Limited-Underground/projects/8)
-  own their current scope, priority, status, dependencies and recorded owner decisions.
+  own their current scope, priority, status, dependencies and recorded maintainer decisions.
   [Concise architecture](docs/architecture/README.md), [protocol selection](docs/protocol/README.md),
   [detailed architecture](docs/ARCHITECTURE.md), [decisions](docs/decisions/) and
   [backlog](tasks/BACKLOG.md) retain technical constraints and acceptance criteria.
@@ -83,7 +83,7 @@ portable records without restoring older development or physical permissions.
   recovery through routine errors while scope and prerequisites remain valid.
   Stop only affected actions when authority, identity, preservation or scope is
   unresolved. Reuse still-applicable evidence; do not call host success device,
-  field, deployment or owner acceptance.
+  field, deployment or maintainer acceptance.
 - **Preserve first.** Identify the exact checkout, source revision and existing
   working changes before edits. Preserve unrelated and unique work. Before
   permanent deletion or replacement, verify resolved paths and refs and retain
@@ -127,7 +127,7 @@ otherwise record that the next worker is unassigned.
 Update affected task records at material transitions and before yielding. Before
 completion, update the existing current-status handoff, relevant progress entry
 and owning GitHub item; independently read back remote changes or state exactly
-what remains tracking-pending. No owner reminder is required. For interruption,
+what remains tracking-pending. No maintainer reminder is required. For interruption,
 record Interrupted, last success/first failure, exact source, remaining resources,
 blocker and next safe action when possible. A crash may prevent that write; the
 next agent must reconcile actual state before mutation.
@@ -156,7 +156,7 @@ workspace routing and portfolio policy remain local and are not copied here.
 
 ## CI and publication cadence
 
-The owner retired the daily PR and morning CI timing rule on October 22, 2026.
+The maintainer retired the daily PR and morning CI timing rule on October 22, 2026.
 There is no one-PR-per-day limit or required publication window. Batch related
 changes when useful without imposing a time quota. Use focused checks while
 implementing and the complete affected matrix at its final gate; do not rerun
@@ -164,7 +164,7 @@ the full matrix after every small edit. Documentation-only changes avoid
 unrelated matrices, but every configured required check must pass before an
 authorized merge. Never disable a failing check to get unrelated work merged.
 
-At closeout distinguish implementation, validation, owner acceptance and
+At closeout distinguish implementation, validation, maintainer acceptance and
 publication. If implementation is complete but required publication is pending,
 say so and name the remaining operation. Assess affected V1 milestones using
 [V1_PROGRESS.json](docs/V1_PROGRESS.json), the sole weighted completion record;
