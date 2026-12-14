@@ -10,7 +10,14 @@ enum class CompanionDirectOperation(val wire: Int) {
     APPROVAL(16), APPROVE(17), REJECT(18),
     /** D-271 checkpoint 2: people nearby. Names are claims (never authenticated); tokens commit to a key. */
     SEARCH(19), HEARD(20), ASK(21), OUTGOING(22), REQUESTS(23), ANSWER(24), START(25),
+    /** D-295: Remove from contacts (the board forgets the trust) and "Only my contacts can ask to chat". */
+    FORGET(26), CONTACTS_ONLY(27),
+    /** D-296: start a chat again with a contact, with no search, also while either side is not discoverable. */
+    AGAIN(28),
 }
+
+/** D-295 CONTACTS_ONLY: read the setting, or turn it off or on. */
+enum class CompanionContactsOnlyAction(val wire: Int) { READ(0), OFF(1), ON(2) }
 
 /** D-271 SEARCH: start or stop a search for people nearby. */
 enum class CompanionSearchAction(val wire: Int) { START(1), STOP(2) }
@@ -161,6 +168,32 @@ sealed interface CompanionDirectCommand {
     data class Answer(val requestId: UInt, val answer: CompanionRequestAnswer) : CompanionDirectCommand
     /** D-271: read a pairing to start now. OK: [CompanionDirectResult.PairingStart]; BUSY: none. */
     data object ReadStart : CompanionDirectCommand
+    /**
+     * D-295 Remove from contacts: the board no longer trusts [peer]. OK (also when it did not); REFUSED: a chat
+     * with it is still on the board; UNAVAILABLE: not saved.
+     */
+    class Forget(peer: ByteArray) : CompanionDirectCommand {
+        private val key = peer.copyOf()
+        val peer: ByteArray get() = key.copyOf()
+        override fun equals(other: Any?) = other is Forget && key.contentEquals(other.key)
+        override fun hashCode() = key.contentHashCode()
+        override fun toString() = "Forget(redacted)"
+    }
+    /**
+     * D-296: start a chat again with the contact [peer], straight to its device (no search), tagged with the
+     * pair's contact secret; also while either side is not discoverable. Then poll as after [Ask]. OK: the
+     * request is out; STALE: not a contact this board can start again with; REFUSED: no public name; BUSY: no
+     * secure random bytes yet.
+     */
+    class Again(peer: ByteArray) : CompanionDirectCommand {
+        private val key = peer.copyOf()
+        val peer: ByteArray get() = key.copyOf()
+        override fun equals(other: Any?) = other is Again && key.contentEquals(other.key)
+        override fun hashCode() = key.contentHashCode()
+        override fun toString() = "Again(redacted)"
+    }
+    /** D-295: read or set "Only my contacts can ask to chat". OK: [CompanionDirectResult.ContactsOnly]. */
+    data class ContactsOnly(val action: CompanionContactsOnlyAction) : CompanionDirectCommand
 }
 
 sealed interface CompanionDirectResult {
@@ -293,11 +326,24 @@ sealed interface CompanionDirectResult {
      * D-271: a pairing to start now with the other side's claimed [name]. The phone then sends [begin] (BEGIN with
      * this role and code).
      */
-    data class PairingStart(val role: CompanionDirectRole, val code: Int, val remainingMs: UInt, val name: String) :
-        CompanionDirectResult {
+    data class PairingStart(
+        val role: CompanionDirectRole,
+        val code: Int,
+        val remainingMs: UInt,
+        val name: String,
+        /**
+         * D-295: this pairing starts a chat again with a contact; the phone runs it without asking. D-296: the
+         * side that asked gets no [name] (empty); its phone has the contact's name.
+         */
+        val again: Boolean = false,
+    ) : CompanionDirectResult {
         override val status get() = CompanionDirectStatus.OK
         fun begin() = CompanionDirectCommand.Begin(role, code, peopleNearby = true)
-        override fun toString() = "PairingStart(role=$role, remainingMs=$remainingMs, redacted)"
+        override fun toString() = "PairingStart(role=$role, again=$again, remainingMs=$remainingMs, redacted)"
+    }
+    /** D-295: "Only my contacts can ask to chat" as the board holds it. */
+    data class ContactsOnly(val on: Boolean) : CompanionDirectResult {
+        override val status get() = CompanionDirectStatus.OK
     }
 }
 
@@ -353,6 +399,7 @@ object CompanionDirectConfigurationCodec {
     private const val OUTGOING_RESULT = HEADER + 4
     private const val REQUEST_RESULT = HEADER + 28
     private const val START_RESULT = HEADER + 32
+    private const val CONTACTS_ONLY_BYTES = HEADER + 4
     private val magic = "OTDC".encodeToByteArray()
 
     fun encode(command: CompanionDirectCommand): ByteArray? = when (command) {
@@ -426,6 +473,12 @@ object CompanionDirectConfigurationCodec {
                 it[HEADER + 4] = command.answer.wire.toByte()
             }
         CompanionDirectCommand.ReadStart -> header(HEADER, CompanionDirectOperation.START)
+        is CompanionDirectCommand.Again -> command.peer.takeIf { it.size == ID && it.any { b -> b != 0.toByte() } }
+            ?.let { peer -> header(HEADER + ID, CompanionDirectOperation.AGAIN).also { peer.copyInto(it, HEADER) } }
+        is CompanionDirectCommand.Forget -> command.peer.takeIf { it.size == ID && it.any { b -> b != 0.toByte() } }
+            ?.let { peer -> header(HEADER + ID, CompanionDirectOperation.FORGET).also { peer.copyInto(it, HEADER) } }
+        is CompanionDirectCommand.ContactsOnly ->
+            header(CONTACTS_ONLY_BYTES, CompanionDirectOperation.CONTACTS_ONLY).also { it[HEADER] = command.action.wire.toByte() }
     }
 
     fun decodeCommand(bytes: ByteArray): CompanionDirectCommand? {
@@ -491,6 +544,7 @@ object CompanionDirectConfigurationCodec {
                 if (bytes.size != ASK_BYTES) return null
                 val salt = HEADER + PROBE_BYTES
                 val token = salt + SALT_BYTES
+                if (!zero(bytes, token + TOKEN_BYTES, 2)) return null
                 CompanionDirectCommand.Ask(bytes.copyOfRange(HEADER, salt), bytes.copyOfRange(salt, token),
                     bytes.copyOfRange(token, token + TOKEN_BYTES))
             }
@@ -503,6 +557,17 @@ object CompanionDirectConfigurationCodec {
                 CompanionDirectCommand.Answer(le(bytes).getInt(HEADER).toUInt(), answer)
             }
             CompanionDirectOperation.START -> CompanionDirectCommand.ReadStart.takeIf { bytes.size == HEADER }
+            CompanionDirectOperation.AGAIN ->
+                if (bytes.size != HEADER + ID) null
+                else CompanionDirectCommand.Again(bytes.copyOfRange(HEADER, HEADER + ID))
+            CompanionDirectOperation.FORGET ->
+                if (bytes.size != HEADER + ID) null
+                else CompanionDirectCommand.Forget(bytes.copyOfRange(HEADER, HEADER + ID))
+            CompanionDirectOperation.CONTACTS_ONLY -> {
+                if (bytes.size != CONTACTS_ONLY_BYTES) return null
+                CompanionContactsOnlyAction.entries.firstOrNull { it.wire == u8(bytes[HEADER]) }
+                    ?.let { CompanionDirectCommand.ContactsOnly(it) }
+            }
         } ?: return null
         // Canonical form only: the same bytes must come back.
         return command.takeIf { encode(it)?.contentEquals(bytes) == true }
@@ -518,7 +583,8 @@ object CompanionDirectConfigurationCodec {
             val needsBody = op == CompanionDirectOperation.REVIEW || op == CompanionDirectOperation.READ ||
                 op == CompanionDirectOperation.READ_BLOCKED || op == CompanionDirectOperation.APPROVAL || event ||
                 op == CompanionDirectOperation.HEARD || op == CompanionDirectOperation.OUTGOING ||
-                op == CompanionDirectOperation.REQUESTS || op == CompanionDirectOperation.START
+                op == CompanionDirectOperation.REQUESTS || op == CompanionDirectOperation.START ||
+                op == CompanionDirectOperation.CONTACTS_ONLY
             if (status == CompanionDirectStatus.OK && needsBody) return null
             return CompanionDirectResult.Plain(op, status)
         }
@@ -551,6 +617,14 @@ object CompanionDirectConfigurationCodec {
             }
             CompanionDirectOperation.REQUESTS -> readRequest(bytes)
             CompanionDirectOperation.START -> readStart(bytes)
+            CompanionDirectOperation.CONTACTS_ONLY -> {
+                if (bytes.size != CONTACTS_ONLY_BYTES || !zero(bytes, HEADER + 1, 3)) return null
+                when (u8(bytes[HEADER])) {
+                    0 -> CompanionDirectResult.ContactsOnly(false)
+                    1 -> CompanionDirectResult.ContactsOnly(true)
+                    else -> null
+                }
+            }
             else -> null
         }
     }
@@ -582,15 +656,18 @@ object CompanionDirectConfigurationCodec {
         return CompanionDirectResult.Request(index, id, remaining, name)
     }
 
-    // D-271: role, name size, 2 reserved, code, remaining ms, the other side's claimed name 20.
+    // D-271: role, name size, again (D-295), 1 reserved, code, remaining ms, the other side's claimed name 20.
     private fun readStart(bytes: ByteArray): CompanionDirectResult.PairingStart? {
-        if (bytes.size != START_RESULT || !zero(bytes, HEADER + 2, 2)) return null
+        if (bytes.size != START_RESULT || bytes[HEADER + 3] != 0.toByte() || u8(bytes[HEADER + 2]) > 1) return null
         val role = CompanionDirectRole.entries.firstOrNull { it.wire == u8(bytes[HEADER]) } ?: return null
         val code = le(bytes).getInt(HEADER + 4)
         val remaining = le(bytes).getInt(HEADER + 8).toUInt()
         if (code !in CODE_MIN..CODE_MAX || remaining > PAIRING_WINDOW_MS) return null
-        val name = claimedName(bytes, HEADER + 12, u8(bytes[HEADER + 1]), NAME_BYTES, NAME_BYTES) ?: return null
-        return CompanionDirectResult.PairingStart(role, code, remaining, name)
+        val again = bytes[HEADER + 2] == 1.toByte()
+        val nameSize = u8(bytes[HEADER + 1])
+        val name = if (again && nameSize == 0 && zero(bytes, HEADER + 12, NAME_BYTES)) ""
+        else claimedName(bytes, HEADER + 12, nameSize, NAME_BYTES, NAME_BYTES) ?: return null
+        return CompanionDirectResult.PairingStart(role, code, remaining, name, again = again)
     }
 
     /**

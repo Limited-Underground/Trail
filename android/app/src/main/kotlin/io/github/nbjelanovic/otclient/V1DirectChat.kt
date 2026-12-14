@@ -840,6 +840,9 @@ internal class BleDirectSession(
         is CompanionDirectCommand.ReadRequest -> CompanionDirectOperation.REQUESTS
         is CompanionDirectCommand.Answer -> CompanionDirectOperation.ANSWER
         CompanionDirectCommand.ReadStart -> CompanionDirectOperation.START
+        is CompanionDirectCommand.Forget -> CompanionDirectOperation.FORGET
+        is CompanionDirectCommand.Again -> CompanionDirectOperation.AGAIN
+        is CompanionDirectCommand.ContactsOnly -> CompanionDirectOperation.CONTACTS_ONLY
     }
 
     private fun operation(result: CompanionDirectResult): CompanionDirectOperation = when (result) {
@@ -855,5 +858,6 @@ internal class BleDirectSession(
         is CompanionDirectResult.Outgoing -> CompanionDirectOperation.OUTGOING
         is CompanionDirectResult.Request -> CompanionDirectOperation.REQUESTS
         is CompanionDirectResult.PairingStart -> CompanionDirectOperation.START
+        is CompanionDirectResult.ContactsOnly -> CompanionDirectOperation.CONTACTS_ONLY
     }
 }

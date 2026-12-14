@@ -36,6 +36,8 @@ constexpr std::size_t kHeardResultBytes = kHeader + 48;
 constexpr std::size_t kOutgoingResultBytes = kHeader + 4;
 constexpr std::size_t kRequestResultBytes = kHeader + 28;
 constexpr std::size_t kStartResultBytes = kHeader + 32;
+// D-295.
+constexpr std::size_t kContactsOnlyBytes = kHeader + 4;
 constexpr std::uint32_t kRequestWindowMs = 300000;   // D-110: the human wait
 constexpr std::uint32_t kPairingWindowMs = 120000;   // OD-6: the machine exchange
 static_assert(kApprovalResultBytes == kConfigurationPayloadBytes);
@@ -63,7 +65,7 @@ bool binding_valid(const DirectConfigurationBinding& b) { return nonzero(b.peer)
 bool zero(const std::uint8_t* in, std::size_t size) {
     return std::all_of(in, in + size, [](std::uint8_t v) { return v == 0; });
 }
-bool known_op(std::uint8_t value) { return value >= 1 && value <= static_cast<std::uint8_t>(Op::start); }
+bool known_op(std::uint8_t value) { return value >= 1 && value <= static_cast<std::uint8_t>(Op::again); }
 
 // A claimed name: 1..max bytes of well-formed UTF-8 without controls, zero
 // padded to its field. The board applies the stricter discovery name rules.
@@ -219,7 +221,9 @@ std::size_t command_size(const DirectConfigurationCommand& c) {
     case Op::review: case Op::decline: return kHeader;
     case Op::accept: case Op::finish: case Op::end: case Op::block:
         return binding_valid(c.binding) ? kBindingBytes : 0;
-    case Op::unblock: return nonzero(c.binding.peer) && !nonzero(c.binding.scope) ? kPeerBytes : 0;
+    case Op::unblock: case Op::forget: case Op::again:
+        return nonzero(c.binding.peer) && !nonzero(c.binding.scope) ? kPeerBytes : 0;
+    case Op::contacts_only: return c.contacts_only <= 2 ? kContactsOnlyBytes : 0;
     case Op::read: return c.slot < kDirectConfigurationConversations ? kSlotBytes : 0;
     case Op::read_blocked: return c.slot < kDirectConfigurationBlocked ? kSlotBytes : 0;
     case Op::send: return text_valid(c.text) ? kTextHeaderBytes + c.text.size : 0;
@@ -237,7 +241,8 @@ std::size_t command_size(const DirectConfigurationCommand& c) {
     case Op::search: return c.discovery.action == 1 || c.discovery.action == 2 ? kSearchBytes : 0;
     case Op::heard: return c.discovery.index < kDirectConfigurationHeard ? kSlotBytes : 0;
     case Op::requests: return c.discovery.index < kDirectConfigurationRequests ? kSlotBytes : 0;
-    case Op::ask: return any(c.discovery.token.data(), c.discovery.token.size()) ? kAskBytes : 0;
+    case Op::ask:
+        return any(c.discovery.token.data(), c.discovery.token.size()) ? kAskBytes : 0;
     case Op::answer:
         return c.discovery.id != 0 && c.discovery.action >= 1 && c.discovery.action <= 3 ? kAnswerBytes : 0;
     case Op::outgoing: case Op::start: return kHeader;
@@ -286,14 +291,18 @@ std::size_t result_size(const DirectConfigurationResult& r) {
         return r.discovery.index < kDirectConfigurationHeard && any(r.discovery.token.data(), r.discovery.token.size()) &&
                discovery_name_valid(r.discovery, kDirectConfigurationDiscoveryNameBytes) ? kHeardResultBytes : 0;
     case Op::outgoing: return r.discovery.state >= 1 && r.discovery.state <= 3 ? kOutgoingResultBytes : 0;
+    case Op::contacts_only: return r.contacts_only <= 1 ? kContactsOnlyBytes : 0;
     case Op::requests:
         return r.discovery.index < kDirectConfigurationRequests && r.discovery.id != 0 &&
                r.discovery.remaining_ms <= kRequestWindowMs &&
                discovery_name_valid(r.discovery, kDirectConfigurationRequestNameBytes) ? kRequestResultBytes : 0;
     case Op::start:
-        return (r.discovery.role == 1 || r.discovery.role == 2) && r.discovery.code >= 1 &&
+        return (r.discovery.role == 1 || r.discovery.role == 2) && r.discovery.again <= 1 && r.discovery.code >= 1 &&
                r.discovery.code <= 999999 && r.discovery.remaining_ms <= kPairingWindowMs &&
-               discovery_name_valid(r.discovery, kDirectConfigurationDiscoveryNameBytes) ? kStartResultBytes : 0;
+               (discovery_name_valid(r.discovery, kDirectConfigurationDiscoveryNameBytes) ||
+                // D-296: starting again from Contacts, the phone has the name already.
+                (r.discovery.again == 1 && r.discovery.name_size == 0 &&
+                 zero(r.discovery.name.data(), r.discovery.name.size()))) ? kStartResultBytes : 0;
     default: return kHeader;
     }
 }
@@ -319,7 +328,8 @@ ConfigurationEncodeResult encode_direct_configuration_command(const DirectConfig
     auto* body = bytes.data() + kHeader;
     switch (c.operation) {
     case Op::begin: body[0] = c.role; put(body + 1, c.code); break;
-    case Op::unblock: std::copy(c.binding.peer.begin(), c.binding.peer.end(), body); break;
+    case Op::unblock: case Op::forget: case Op::again: std::copy(c.binding.peer.begin(), c.binding.peer.end(), body); break;
+    case Op::contacts_only: body[0] = c.contacts_only; break;
     case Op::read: case Op::read_blocked: body[0] = c.slot; break;
     case Op::send:
         write_text_header(body, c.text);
@@ -353,9 +363,13 @@ ConfigurationDecodeResult<DirectConfigurationCommand> decode_direct_configuratio
         c.role = body[0];
         c.code = get<std::uint32_t>(body + 1);
         break;
-    case Op::unblock:
+    case Op::unblock: case Op::forget: case Op::again:
         if (size != kPeerBytes) return {ConfigurationCodecError::malformed, {}};
         std::copy_n(body, kId, c.binding.peer.begin());
+        break;
+    case Op::contacts_only:
+        if (size != kContactsOnlyBytes || !zero(body + 1, 3)) return {ConfigurationCodecError::malformed, {}};
+        c.contacts_only = body[0];
         break;
     case Op::read: case Op::read_blocked:
         if (size != kSlotBytes) return {ConfigurationCodecError::malformed, {}};
@@ -453,6 +467,7 @@ ConfigurationEncodeResult encode_direct_configuration_result(const DirectConfigu
             std::copy(r.discovery.name.begin(), r.discovery.name.end(), body + 28);
             break;
         case Op::outgoing: body[0] = r.discovery.state; break;
+        case Op::contacts_only: body[0] = r.contacts_only; break;
         case Op::requests:
             body[0] = r.discovery.index;
             body[1] = r.discovery.name_size;
@@ -463,6 +478,7 @@ ConfigurationEncodeResult encode_direct_configuration_result(const DirectConfigu
         case Op::start:
             body[0] = r.discovery.role;
             body[1] = r.discovery.name_size;
+            body[2] = r.discovery.again;
             put(body + 4, r.discovery.code);
             put(body + 8, r.discovery.remaining_ms);
             std::copy(r.discovery.name.begin(), r.discovery.name.end(), body + 12);
@@ -542,6 +558,10 @@ ConfigurationDecodeResult<DirectConfigurationResult> decode_direct_configuration
             if (size != kOutgoingResultBytes || !zero(body + 1, 3)) return {ConfigurationCodecError::malformed, {}};
             r.discovery.state = body[0];
             break;
+        case Op::contacts_only:
+            if (size != kContactsOnlyBytes || !zero(body + 1, 3)) return {ConfigurationCodecError::malformed, {}};
+            r.contacts_only = body[0];
+            break;
         case Op::requests:
             if (size != kRequestResultBytes || !zero(body + 2, 2) || !zero(body + 25, 3))
                 return {ConfigurationCodecError::malformed, {}};
@@ -552,9 +572,10 @@ ConfigurationDecodeResult<DirectConfigurationResult> decode_direct_configuration
             std::copy_n(body + 12, kDirectConfigurationRequestNameBytes, r.discovery.name.begin());
             break;
         case Op::start:
-            if (size != kStartResultBytes || !zero(body + 2, 2)) return {ConfigurationCodecError::malformed, {}};
+            if (size != kStartResultBytes || body[3] != 0) return {ConfigurationCodecError::malformed, {}};
             r.discovery.role = body[0];
             r.discovery.name_size = body[1];
+            r.discovery.again = body[2];
             r.discovery.code = get<std::uint32_t>(body + 4);
             r.discovery.remaining_ms = get<std::uint32_t>(body + 8);
             std::copy_n(body + 12, kDirectConfigurationDiscoveryNameBytes, r.discovery.name.begin());

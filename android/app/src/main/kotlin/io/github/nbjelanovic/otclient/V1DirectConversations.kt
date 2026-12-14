@@ -507,6 +507,8 @@ class V1DirectConversations(
         // D-271 people nearby: not part of the conversation model.
         is CompanionDirectResult.Heard, is CompanionDirectResult.Outgoing, is CompanionDirectResult.Request,
         is CompanionDirectResult.PairingStart -> null
+        // D-295: the board's contacts-only setting, kept by the direct session.
+        is CompanionDirectResult.ContactsOnly -> null
     }
 
     private fun onPlain(result: CompanionDirectResult.Plain): CompanionDirectCommand? {

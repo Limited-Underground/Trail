@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "opentrail/direct_trust.hpp"
 #include "opentrail/persistent_storage_kv.hpp"
 #include "opentrail/selected_enrollment_request_owner.hpp"
 
@@ -126,6 +127,17 @@ public:
     // the exchange has not reviewed a peer yet. A blocked peer ends the attempt.
     DirectResult review(const DeviceNameAuthority&, DirectBinding& out);
 
+    // D-295: the board's trusted devices (End keeps the trust, Remove and
+    // Block take it away). Without one, nothing is trusted beyond the chats.
+    void bind_trust(DirectTrust* trust) { trust_ = trust; }
+    [[nodiscard]] DirectTrust* trust() const { return trust_; }
+    // A device this board finished a chat with and that is not blocked: on
+    // the trust list, or with an accepted chat here.
+    [[nodiscard]] bool trusted(const DirectIdentity& peer) const;
+    // Remove from contacts (OTDC 26): forget the trust. Refused while a chat
+    // with that device is on this board (the phone ends it first).
+    DirectResult forget(const DirectIdentity& peer);
+
     // Read-only views for the protected app. Empty when the catalog is not healthy.
     [[nodiscard]] bool healthy() const { return loaded_ && healthy_; }
     [[nodiscard]] DirectEntry entry(std::size_t slot) const;
@@ -179,6 +191,9 @@ private:
     DirectResult block_reviewed(const DirectBinding&);
     bool finish_retirement(std::size_t slot);
     DirectResult activation_step(std::size_t index, const DirectBinding&);
+    bool has_chat(const DirectIdentity& peer) const;
+    void seed_trust();
+    void remember(const DirectIdentity& peer);
 
     // I-288: an activation between its durable steps (RAM only).
     struct Activation {
@@ -197,6 +212,11 @@ private:
     std::optional<DirectBinding> local_vote_;
     // The empty slot an invitation reserved at begin; accept uses only this one.
     std::optional<std::size_t> reserved_;
+    // D-295 starting again: the chat with the same device that this attempt
+    // replaces when both boards commit (RAM only; nothing is written for the
+    // new chat before then, so the catalog never holds two rows for a peer).
+    std::optional<std::size_t> replacing_;
+    DirectTrust* trust_{nullptr};
     std::array<bool, kConversations + kBlocked> live_{};
     Records records_{};
     std::uint64_t sequence_{};

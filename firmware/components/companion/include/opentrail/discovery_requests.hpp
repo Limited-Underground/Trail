@@ -24,6 +24,31 @@
 // code route in checkpoint 1; this owner holds the exact binding they name.
 // Names here are claims, never shown with a Known/Verified mark (SR-6).
 //
+// D-295: who is asking. The request's own token, under the probe ID of our
+// reply it names, is checked against the board's keys (DiscoveryPeerPolicy).
+// A blocked device's request is dropped without a word, whatever its kind.
+// With contacts-only on, a first-time request from a device this board does
+// not trust is dropped the same way. Any of these drops looks like being out
+// of range.
+//
+// D-296: a request to start again (kind again) does not answer a search: it
+// is sent straight to a contact, tagged with the pair's contact secret
+// (discovery_tokens.hpp), and the board answers it by itself, with no Accept
+// and also while it is not discoverable (discoverable governs strangers
+// only). Only for a contact this board still trusts and has not blocked, and
+// only while its phone is there to run the pairing; otherwise it is dropped.
+// Nobody without the secret can make the tag, so a forged request matches no
+// contact, is dropped before the request budget and tells nothing. The
+// pairing must still reach exactly the contact's key (candidate_matches).
+//
+// D-304: no request to start again works twice. Its nonce carries the
+// asker's counter for that contact (saved by the asker before it goes); this
+// board takes a counter only above the highest it accepted from that contact
+// and saves it before anything else. Copies of that same request are still
+// answered while it is live here (kAgainSeen, RAM only, as long as the
+// request may wait); after that, or after a restart, a copy gets nothing and
+// spends nothing.
+//
 // Time: a monotonic millisecond clock; if it steps back, the owner keeps the
 // latest time it saw, so no deadline, mute or limit restarts (as the
 // discovery owners).
@@ -44,7 +69,49 @@ inline constexpr std::size_t kMutedTokens = 16;
 inline constexpr std::size_t kNewRequestTimes = 8;
 inline constexpr std::size_t kTombstones = 8;
 inline constexpr std::size_t kPendingStarts = 4;
+inline constexpr std::size_t kAgainSeen = 4;  // D-304: requests to start again live here
 inline constexpr char kRequestCodeDomain[] = "MeshTrail request code v1";
+
+// D-295: what this board knows about the device behind a one-time token.
+enum class PeerStanding : std::uint8_t { unknown, trusted, blocked };
+class DiscoveryPeerPolicy {
+public:
+    virtual ~DiscoveryPeerPolicy() = default;
+    [[nodiscard]] virtual PeerStanding standing(const wire::ProbeId& probe, const wire::Salt& salt,
+                                                const wire::Token& token) = 0;
+    // "Only my contacts can ask to chat"; on when it cannot be read.
+    [[nodiscard]] virtual bool contacts_only() = 0;
+    // D-296: the trusted, not blocked contact whose contact secret tags this
+    // request to start again (its target), if any.
+    [[nodiscard]] virtual std::optional<IdentityKey> again_asker(const wire::Request& request) {
+        (void)request;
+        return std::nullopt;
+    }
+    // D-296: the contact secret this board holds with a trusted, not blocked
+    // contact, once both halves are here.
+    [[nodiscard]] virtual std::optional<ContactSecret> contact_secret_for(const IdentityKey& peer) {
+        (void)peer;
+        return std::nullopt;
+    }
+    // D-296: a trusted, not blocked contact (with or without the secret yet).
+    [[nodiscard]] virtual bool is_contact(const IdentityKey& peer) {
+        (void)peer;
+        return false;
+    }
+    // D-304: the next request counter for this contact, saved before the
+    // request goes; nothing when it cannot be saved or is at its limit.
+    [[nodiscard]] virtual std::optional<std::uint32_t> next_again_counter(const IdentityKey& peer) {
+        (void)peer;
+        return std::nullopt;
+    }
+    // D-304: true only for a counter above the highest accepted from this
+    // contact, once it is saved.
+    [[nodiscard]] virtual bool accept_again_counter(const IdentityKey& peer, std::uint32_t counter) {
+        (void)peer;
+        (void)counter;
+        return false;
+    }
+};
 
 struct RequestLimits {
     std::uint64_t request_ms{300000};   // D-110: the human wait, at most 5 minutes
@@ -66,6 +133,7 @@ struct PairingStart {
     wire::Nonce answer_nonce{};         // which answer this start comes from
     wire::Name<wire::kReplyNameMaxBytes> peer_name{};  // a claim, for the phone's card
     std::uint64_t machine_deadline_ms{0};
+    bool again{false};                  // D-295: starting a chat again (the phone runs it without asking)
 };
 
 // The pairing's candidate filter: true only for the identity key behind the
@@ -85,6 +153,7 @@ struct IncomingRequest {
 struct OutgoingRequest {
     wire::Request frame{};              // to send (and send again) until paired or expired
     wire::ProbeId probe{};
+    wire::Token target_token{};         // the target's reply token (frame.target, or for again computed here)
     wire::Salt target_salt{};
     wire::Name<wire::kReplyNameMaxBytes> target_name{};
     std::uint64_t deadline_ms{0};
@@ -96,6 +165,7 @@ enum class RequestResult : std::uint8_t {
     held,           // a new waiting request for the phone
     repeat,         // a request already held, dismissed (Not now, Mute) or answered: nothing new
     answer_again,   // a request already accepted: send stored_answer() again
+    answered,       // D-295: a request to start again, answered now: send stored_answer()
 };
 
 // answered: the pairing reached the answering board's key (confirm_paired).
@@ -113,9 +183,18 @@ public:
     // unless the whole input is a valid name.
     bool set_name(const std::uint8_t* bytes, std::size_t size);
 
+    // D-295: the board's keys (blocked and trusted devices). Without one,
+    // nobody is blocked or trusted here and contacts-only is off.
+    void set_policy(DiscoveryPeerPolicy* policy) { policy_ = policy; }
+
     // Asker. One outgoing request at a time; a new Ask (or a cancel) replaces
-    // it and drops every start it gave that was not taken yet.
+    // it and drops every start it gave that was not taken yet. again (D-295):
+    // a request to start again with a contact.
     [[nodiscard]] std::optional<wire::Request> ask(const wire::PersonReply& picked, std::uint64_t now_ms);
+    // D-296: ask a contact (its identity key and the pair's contact secret)
+    // to start a chat again, without a search.
+    [[nodiscard]] std::optional<wire::Request> ask_again(const IdentityKey& peer, const ContactSecret& secret,
+                                                         std::uint32_t counter, std::uint64_t now_ms);
     [[nodiscard]] OutgoingStatus outgoing_status(std::uint64_t now_ms) const;
     [[nodiscard]] const OutgoingRequest* outgoing(std::uint64_t now_ms) const;
     void cancel_outgoing();
@@ -134,8 +213,10 @@ public:
     // first frame and end, before calling this (slice 3b, Portfolio I-280).
     bool confirm_paired(const PairingStart& start, std::uint64_t now_ms);
 
-    // Target.
-    [[nodiscard]] RequestResult on_request(const wire::Request& request, std::uint64_t now_ms);
+    // Target. may_answer (D-295): this board may answer a request to start
+    // again now (its phone is there and no other start waits for it).
+    [[nodiscard]] RequestResult on_request(const wire::Request& request, std::uint64_t now_ms,
+                                           bool may_answer = false);
     [[nodiscard]] std::optional<wire::Answer> stored_answer(const wire::Request& request, std::uint64_t now_ms) const;
     [[nodiscard]] std::size_t waiting_count(std::uint64_t now_ms) const;
     [[nodiscard]] const IncomingRequest* waiting(std::size_t index, std::uint64_t now_ms) const;
@@ -176,11 +257,21 @@ private:
     bool take_new(std::uint64_t now_ms);
     template <std::size_t N>
     bool fill(std::array<std::uint8_t, N>& out);
+    RequestResult on_again(const wire::Request& request, std::uint64_t now_ms, bool may_answer);
+    std::optional<wire::Answer> answer(const wire::Request& request, const wire::ProbeId& probe, bool again,
+                                       std::uint64_t until_ms, std::uint64_t now_ms);
 
     security::SecureRandomSource& random_;
     DiscoveryResponder& responder_;
     const IdentityKey identity_;
     const RequestLimits limits_;
+    DiscoveryPeerPolicy* policy_{nullptr};
+    struct AgainSeen {
+        wire::Token own{};
+        wire::Nonce nonce{};
+        std::uint64_t until_ms{0};
+    };
+    std::array<AgainSeen, kAgainSeen> again_seen_{};
     wire::Name<wire::kRequestNameMaxBytes> name_{};
     std::array<IncomingRequest, kWaitingRequests> incoming_{};
     std::array<Tombstone, kTombstones> tombstones_{};

@@ -47,8 +47,8 @@ public:
     BoardDiscovery(security::SecureRandomSource& random, const IdentityKey& identity, BoardDiscoveryTiming timing = {},
                    ResponderLimits responder_limits = {}, ProberLimits prober_limits = {},
                    RequestLimits request_limits = {})
-        : timing_(timing), responder_(random, identity, responder_limits), prober_(random, prober_limits),
-          requests_(random, responder_, identity, request_limits) {}
+        : timing_(timing), random_(random), identity_(identity), responder_(random, identity, responder_limits),
+          prober_(random, prober_limits), requests_(random, responder_, identity, request_limits) {}
     BoardDiscovery(const BoardDiscovery&) = delete;
     BoardDiscovery& operator=(const BoardDiscovery&) = delete;
 
@@ -63,6 +63,14 @@ public:
     // the starts, and every frame not yet sent. Replies to others' probes
     // keep working.
     [[nodiscard]] bool discoverable() const { return responder_.discoverable() && responder_.has_name(); }
+    // D-295: the board's blocked and trusted devices and contacts-only.
+    // Probes carrying the token of a blocked device get no reply (D-295).
+    void set_policy(DiscoveryPeerPolicy* policy) {
+        policy_ = policy;
+        requests_.set_policy(policy);
+    }
+    // D-295: the phone is linked now (it can run a pairing). phone_gone clears it.
+    void set_phone_linked(bool linked) { phone_linked_ = linked; }
 
     // A received radio frame. True if it was a discovery frame (consumed,
     // whatever its content); false leaves it to the other owners.
@@ -111,7 +119,13 @@ private:
     void forget_exchanges();
     std::uint64_t seen(std::uint64_t now_ms) const { return now_ms > latest_ms_ ? now_ms : latest_ms_; }
 
+    // D-295: this board's own one-time token in each of its probes.
+    bool add_asker(wire::Probe& probe);
+
     const BoardDiscoveryTiming timing_;
+    security::SecureRandomSource& random_;
+    const IdentityKey identity_;
+    DiscoveryPeerPolicy* policy_{nullptr};
     DiscoveryResponder responder_;
     DiscoveryProber prober_;
     PeerRequestOwner requests_;
@@ -120,6 +134,8 @@ private:
     std::uint64_t search_until_ms_{0}, next_probe_ms_{0}, next_request_ms_{0}, next_answer_ms_{0}, latest_ms_{0};
     // Starts taken from the request owner, waiting for the phone's begin.
     std::array<std::optional<PairingStart>, kPendingStarts + 1> starts_{};
+    bool phone_linked_{false};
+    bool responder_waiting(std::uint64_t now_ms) const;
 };
 
 }  // namespace opentrail::companion::discovery

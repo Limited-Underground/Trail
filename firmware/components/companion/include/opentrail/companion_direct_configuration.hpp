@@ -97,10 +97,29 @@ enum class DirectConfigurationOperation : std::uint8_t {
     // last accepted pairing has not started yet.
     answer = 24,
     // start: no body. ok: a pairing to start now: role (1 starts, 2 joins),
-    // name size, 2 reserved, code u32, remaining ms u32, the other side's
-    // claimed name 20. The phone then sends begin with that role and code.
-    // busy: none.
+    // name size, again 1 (D-295: 1 when this pairing starts a chat again
+    // with a contact; the phone runs it without asking; D-296: the side that
+    // asked gets no name, name size 0), 1 reserved,
+    // code u32, remaining ms u32, the other side's claimed name 20. The phone
+    // then sends begin with that role and code. busy: none.
     start = 25,
+    // D-295 Remove from contacts: peer 32. Plain answer: ok, this board no
+    // longer trusts that device (also when it did not); refused, a chat with
+    // it is still on this board (end it first); unavailable, not saved.
+    forget = 26,
+    // D-295 "Only my contacts can ask to chat": action 1 (0 read, 1 off, 2
+    // on), 3 reserved. ok: on 1 (0 off, 1 on), 3 reserved; unavailable, not
+    // saved or not readable (the board then treats it as on).
+    contacts_only = 27,
+    // D-296 start a chat again with a contact, without a search and also
+    // while either side is not discoverable: peer 32. The request goes
+    // straight to that device, tagged with the pair's contact secret; follow
+    // it with outgoing and start as after ask. Plain answer: ok, the request
+    // is out; unavailable, a contact whose contact secret has not been
+    // exchanged yet (the two must chat once more, nearby); stale, not a
+    // contact here (removed or blocked); refused, no public name; busy, no
+    // secure random bytes yet, or its request counter (D-304) not saved.
+    again = 28,
 };
 
 // Same order as DirectResult.
@@ -185,6 +204,7 @@ struct DirectConfigurationDiscovery {
     std::uint8_t state{0};         // outgoing ok: 1 waiting, 2 answered, 3 no answer
     std::uint8_t role{0};          // start ok: 1 starts, 2 joins
     std::uint32_t code{0};         // start ok
+    std::uint8_t again{0};         // start ok (D-295): 1 starting again with a contact
 };
 
 struct DirectConfigurationCommand {
@@ -192,10 +212,11 @@ struct DirectConfigurationCommand {
     std::uint8_t role{0};          // begin: 1 starts, 2 joins
     std::uint32_t code{0};         // begin
     std::uint8_t slot{0};          // read, read_blocked
-    DirectConfigurationBinding binding{};  // accept, finish, end, block; unblock uses peer only
+    DirectConfigurationBinding binding{};  // accept, finish, end, block; unblock, forget and again use peer only
     DirectConfigurationText text{};        // send; received, delivery, location and collected
     DirectConfigurationApproval approval{};  // approve (attempt, kind, peer, value); reject (attempt)
     DirectConfigurationDiscovery discovery{};  // search, heard, ask, requests, answer
+    std::uint8_t contacts_only{0};  // contacts_only: 0 read, 1 off, 2 on (D-295)
 };
 
 struct DirectConfigurationResult {
@@ -213,6 +234,7 @@ struct DirectConfigurationResult {
     DirectConfigurationLocation location{};  // location ok
     DirectConfigurationApproval approval{};  // approval ok
     DirectConfigurationDiscovery discovery{};  // heard, outgoing, requests, start ok
+    std::uint8_t contacts_only{0};  // contacts_only ok: 0 off, 1 on (D-295)
 };
 
 [[nodiscard]] ConfigurationEncodeResult encode_direct_configuration_command(
