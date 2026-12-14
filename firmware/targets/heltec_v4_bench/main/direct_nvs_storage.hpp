@@ -119,7 +119,12 @@ private:
     std::array<std::uint8_t, kCatalogBytes> verify_{};
     std::array<Scope, kScopeCount> scopes_;
     // I-255: verified copies of recently read tuples (as PairingNvsStorage, I-066).
-    static constexpr std::size_t kCachedTuples = 48;
+    // I-353: a live chat's F5 check reads the same 70 tuples of its scope each
+    // time (7 stores, 10 slots each), about 13 times per main-loop pass. With
+    // 48 the least recently used copy was always the next one needed, so half
+    // of every check went to NVS (about 0.8 s per pass on the board). 80 holds
+    // them with room to spare; each entry is 88 bytes of internal RAM.
+    static constexpr std::size_t kCachedTuples = 80;
     using CachedTuple = std::array<std::uint8_t, board_storage_budget::kTupleBytes>;
     PairingSlotCache<kCachedTuples, sizeof(pairing_key::Key), board_storage_budget::kTupleBytes> cache_{};
     std::uint32_t hits_at_reset_{}, nvs_reads_{}, writes_{}, scans_at_reset_{};
