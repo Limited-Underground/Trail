@@ -4,6 +4,46 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-13
 
+### OT-0430 A group message is never turned away without a word (I-331)
+
+Part of #95. Found with I-330 (2026-12-11 PM rerun); same defect on the group chat's own path. Follows
+OT-0428's approach. Written 2026-12-11/12 (commit `ae761fae` on `fix/i331-group-send`, never opened as a PR;
+that session stopped), brought onto main `3710e24b` on 2026-12-13 by cherry-pick: the code applied without
+conflicts over the D-276 send pause, I-351's send order (chats outside a group only) and the chat options work,
+and was checked against them. Desk work only; no phone or board was touched.
+
+- Cause: `BleCompanionRuntime.submitGroupText` went through `configurationOperation`, which returns false
+  while the board's status is read (about 3 s every 30 s), an action is out or a group confirmation is
+  busy; `BleConfigurationSession.sendGroupText` also returned false while any chat or group poll was out.
+  The group screen kept the text and said nothing (`if (onSend(draft))` had no else).
+- Now a group text tapped while the lane is held, or while another request is out, waits its turn and goes
+  first once the lane is free (the read's end, any answer and the group poll all send it). Quick statuses,
+  Need assistance included, always wait their turn in the order tapped and go before a waiting text (D-276);
+  their chips stay on while a text is on its way. One typed text waits at a time.
+- Every check that still turns a group Send away says why in the group chat (not connected, reconnected,
+  group not on the device, software without group messages, still answering, paused, already trying
+  again, text not sendable, not handed to the device); with no reason from the app the screen says "Not
+  sent. Try again in a moment." The check's name goes to the support log as
+  `Group send refused: <CHECK>`, never the text.
+- The group chat's notice is now kept with the conversation (as chats outside a group keep theirs), so a
+  refusal shows also with no connection. A text that waited and never went (the link closed, or the device
+  didn't take it) left the box when tapped: its notice repeats the text so it can be sent again.
+- Tests: `BleCompanionRuntimeTest` (a group text and Need assistance tapped during a held status read are
+  kept and go once it ends, Need assistance first, each once; a text still waiting when the link drops is
+  named in the chat; with no connection a Send says why; both logged; fails on the old runtime);
+  `V1GroupChatTest` (waits behind a poll, statuses first and in the order tapped, one typed text at a time;
+  every refusal says why and logs its check; a waiting text that never went is named);
+  `V1GroupChatScreenTest` (a refused Send shows a reason and keeps the text; quick statuses stay on while a text is on its way);
+  `MeshTrailOperationLogTest` (only check names enter the log). Gates on 2026-12-13 (main `3710e24b` plus this
+  change): `:protocol:test` 177, `:app:testDebugUnitTest` 1,259 and `:app:testReleaseUnitTest` 1,022 tests, no
+  failures; `lintDebug` no issues.
+- `TrailConnectedDeviceService.kt` is now stored with LF line endings like the other Kotlin sources (it was
+  CRLF; the D-295 app branch makes the same change), and the group log line sits above the I-330 one, below
+  which D-295 adds its lines. Merged with line endings ignored (`git merge -X ignore-cr-at-eol`), the two
+  branches have no conflict in this file; a plain merge still marks it, because both rewrote every line ending.
+- Bench check left: in a group chat, tap Send several times across 30 s or more; each text goes within
+  about 3 s or the chat says why.
+
 ### OT-0442 A chat's main-loop pass no longer waits on NVS (I-353)
 
 Part of #100. Desk work; no board or phone was touched. Report and host probe are in a local folder, not in

@@ -129,15 +129,29 @@ internal class BleConfigurationSession(
         publicPending != null || groups?.busy == true || locationPending != null || groupMessages?.busy == true ||
             groupLocations?.busy == true || direct?.busy == true
 
-    fun groupChatState(): V1GroupChatState = groupMessages?.state() ?: V1GroupChatState(available = groupChat?.available)
+    fun groupChatState(): V1GroupChatState = groupMessages?.state() ?: V1GroupChatState(available = groupChat?.available,
+        notice = groupChat?.notice, noticeGroup = groupChat?.noticeGroup)
 
     /** Group texts can be asked for: the board has a group and its software didn't refuse them. */
     val groupChatPollable: Boolean get() = groupMessages != null && groupMessages.available != false &&
         boardGroupState().groups.any { !it.distrusted }
 
-    fun sendGroupText(groupId: ULong, text: String): Boolean =
-        !closed && !busy && boardGroupState().groups.any { it.groupId == groupId && !it.distrusted } &&
-            groupMessages?.sendText(groupId, text) == true
+    /**
+     * [laneFree] false: the runtime's shared lane is held for a moment (I-331); the text waits its turn. Another request
+     * of this session's (a chat or group poll) makes it wait too. Every refusal says why in the group chat.
+     */
+    fun sendGroupText(groupId: ULong, text: String, laneFree: Boolean = true): Boolean {
+        val messages = groupMessages ?: run { groupChat?.refuse(V1GroupSendGuard.UNAVAILABLE, groupId); return false }
+        if (closed) return messages.refuse(groupId, V1GroupSendGuard.LINK_CHANGED)
+        if (boardGroupState().groups.none { it.groupId == groupId && !it.distrusted }) {
+            return messages.refuse(groupId, V1GroupSendGuard.NO_GROUP)
+        }
+        return messages.sendText(groupId, text, laneFree = laneFree && !busy)
+    }
+
+    /** I-331: a text of the person's waits for the lane; the runtime sends it before any automatic question. */
+    val groupSendWaiting: Boolean get() = !closed && groupMessages?.waiting == true
+    fun sendWaitingGroupText(): Boolean = !closed && !busy && groupMessages?.sendWaiting() == true
 
     fun pollGroupMessages(): Boolean {
         groupMessagesWaiting = false
