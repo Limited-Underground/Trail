@@ -41,6 +41,14 @@
 // contact, is dropped before the request budget and tells nothing. The
 // pairing must still reach exactly the contact's key (candidate_matches).
 //
+// D-304: no request to start again works twice. Its nonce carries the
+// asker's counter for that contact (saved by the asker before it goes); this
+// board takes a counter only above the highest it accepted from that contact
+// and saves it before anything else. Copies of that same request are still
+// answered while it is live here (kAgainSeen, RAM only, as long as the
+// request may wait); after that, or after a restart, a copy gets nothing and
+// spends nothing.
+//
 // Time: a monotonic millisecond clock; if it steps back, the owner keeps the
 // latest time it saw, so no deadline, mute or limit restarts (as the
 // discovery owners).
@@ -61,6 +69,7 @@ inline constexpr std::size_t kMutedTokens = 16;
 inline constexpr std::size_t kNewRequestTimes = 8;
 inline constexpr std::size_t kTombstones = 8;
 inline constexpr std::size_t kPendingStarts = 4;
+inline constexpr std::size_t kAgainSeen = 4;  // D-304: requests to start again live here
 inline constexpr char kRequestCodeDomain[] = "MeshTrail request code v1";
 
 // D-295: what this board knows about the device behind a one-time token.
@@ -83,6 +92,24 @@ public:
     [[nodiscard]] virtual std::optional<ContactSecret> contact_secret_for(const IdentityKey& peer) {
         (void)peer;
         return std::nullopt;
+    }
+    // D-296: a trusted, not blocked contact (with or without the secret yet).
+    [[nodiscard]] virtual bool is_contact(const IdentityKey& peer) {
+        (void)peer;
+        return false;
+    }
+    // D-304: the next request counter for this contact, saved before the
+    // request goes; nothing when it cannot be saved or is at its limit.
+    [[nodiscard]] virtual std::optional<std::uint32_t> next_again_counter(const IdentityKey& peer) {
+        (void)peer;
+        return std::nullopt;
+    }
+    // D-304: true only for a counter above the highest accepted from this
+    // contact, once it is saved.
+    [[nodiscard]] virtual bool accept_again_counter(const IdentityKey& peer, std::uint32_t counter) {
+        (void)peer;
+        (void)counter;
+        return false;
     }
 };
 
@@ -167,7 +194,7 @@ public:
     // D-296: ask a contact (its identity key and the pair's contact secret)
     // to start a chat again, without a search.
     [[nodiscard]] std::optional<wire::Request> ask_again(const IdentityKey& peer, const ContactSecret& secret,
-                                                         std::uint64_t now_ms);
+                                                         std::uint32_t counter, std::uint64_t now_ms);
     [[nodiscard]] OutgoingStatus outgoing_status(std::uint64_t now_ms) const;
     [[nodiscard]] const OutgoingRequest* outgoing(std::uint64_t now_ms) const;
     void cancel_outgoing();
@@ -239,6 +266,12 @@ private:
     const IdentityKey identity_;
     const RequestLimits limits_;
     DiscoveryPeerPolicy* policy_{nullptr};
+    struct AgainSeen {
+        wire::Token own{};
+        wire::Nonce nonce{};
+        std::uint64_t until_ms{0};
+    };
+    std::array<AgainSeen, kAgainSeen> again_seen_{};
     wire::Name<wire::kRequestNameMaxBytes> name_{};
     std::array<IncomingRequest, kWaitingRequests> incoming_{};
     std::array<Tombstone, kTombstones> tombstones_{};

@@ -69,6 +69,23 @@ public:
         return secret;
     }
 
+    bool is_contact(const IdentityKey& peer) override {
+        auto* trust = owner_.trust();
+        return trust != nullptr && owner_.load() && trust->load() && !owner_.blocked(peer) && owner_.trusted(peer) &&
+               trust->contains(peer);
+    }
+
+    std::optional<std::uint32_t> next_again_counter(const IdentityKey& peer) override {
+        auto* trust = owner_.trust();
+        if (!is_contact(peer)) return std::nullopt;
+        return trust->next_sent(peer);
+    }
+
+    bool accept_again_counter(const IdentityKey& peer, std::uint32_t counter) override {
+        auto* trust = owner_.trust();
+        return is_contact(peer) && trust->accept_seen(peer, counter);
+    }
+
     std::optional<IdentityKey> again_asker(const wire::Request& request) override {
         auto* trust = owner_.trust();
         if (trust == nullptr || !owner_.load() || !trust->load()) return std::nullopt;

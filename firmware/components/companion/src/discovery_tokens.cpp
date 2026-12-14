@@ -65,6 +65,10 @@ wire::ProbeId again_probe(const wire::Nonce& nonce) {
     return probe;
 }
 
+std::uint32_t again_counter(const wire::Nonce& nonce) {
+    return (std::uint32_t{nonce[0]} << 24) | (std::uint32_t{nonce[1]} << 16) | (std::uint32_t{nonce[2]} << 8) | nonce[3];
+}
+
 wire::Token again_tag(const ContactSecret& secret, const wire::Token& own, const wire::Salt& salt,
                       const wire::Nonce& nonce) {
     crypto_hash_sha256_state state{};

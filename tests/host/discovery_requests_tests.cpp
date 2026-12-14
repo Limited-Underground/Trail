@@ -465,9 +465,14 @@ void request_code_vector() {
 
 // D-295: a board's blocked and trusted keys, as the chat catalog gives them;
 // D-296: and the contact secret it holds with each contact.
+// D-304: the asking side's request counter (each test's Keys start at 0).
+std::uint32_t counter = 0;
+
 struct Keys final : DiscoveryPeerPolicy {
     std::vector<IdentityKey> blocked, trusted;
     std::vector<std::pair<IdentityKey, ContactSecret>> secrets;
+    std::vector<std::pair<IdentityKey, std::uint32_t>> seen;  // as if saved: kept across a restart
+    unsigned accepted{0};
     bool only_contacts{false};
     unsigned asked{0}, again_asked{0};
     bool is_blocked(const IdentityKey& k) const {
@@ -495,6 +500,20 @@ struct Keys final : DiscoveryPeerPolicy {
         for (const auto& [k, c] : secrets)
             if (k == peer && is_trusted(k)) return c;
         return std::nullopt;
+    }
+    bool is_contact(const IdentityKey& peer) override { return is_trusted(peer); }
+    bool accept_again_counter(const IdentityKey& peer, std::uint32_t n) override {
+        if (!is_trusted(peer)) return false;
+        for (auto& [k, v] : seen) {
+            if (k != peer) continue;
+            if (n <= v) return false;
+            v = n;
+            ++accepted;
+            return true;
+        }
+        seen.emplace_back(peer, n);
+        ++accepted;
+        return n > 0;
     }
 };
 
@@ -528,7 +547,7 @@ void blocked_devices_get_nothing() {
     CHECK(bob.requests.waiting_count(t + 300) == 0 && !bob.requests.take_start(t + 300));
     CHECK(!bob.requests.stored_answer(*request, t + 300));
     // Nor is its request to start again, made with the secret it still holds.
-    request = ana.requests.ask_again(bob.key, secret, t + 400);
+    request = ana.requests.ask_again(bob.key, secret, ++counter, t + 400);
     CHECK(request && request->kind == w::RequestKind::again);
     CHECK(bob.requests.on_request(air(*request).request, t + 500, true) == RequestResult::ignored);
     CHECK(!bob.requests.take_start(t + 500) && !bob.requests.stored_answer(*request, t + 500));
@@ -541,7 +560,7 @@ void blocked_devices_get_nothing() {
     const auto fresh = find(ana, bob, t);
     request = ana.requests.ask(fresh, t + 100);
     CHECK(bob.requests.on_request(air(*request).request, t + 200) == RequestResult::held);
-    request = ana.requests.ask_again(bob.key, secret, t + 300);
+    request = ana.requests.ask_again(bob.key, secret, ++counter, t + 300);
     CHECK(bob.requests.on_request(air(*request).request, t + 400, true) == RequestResult::ignored);
     ++groups;
 }
@@ -583,11 +602,11 @@ void again_is_answered_only_for_contacts_also_while_hidden() {
     // Carol is not Bob's contact: any secret she has is not one Bob holds.
     ContactSecret carols{};
     carols.fill(0x77);
-    auto request = carol.requests.ask_again(bob.key, carols, t + 100);
+    auto request = carol.requests.ask_again(bob.key, carols, ++counter, t + 100);
     CHECK(request && bob.requests.on_request(air(*request).request, t + 200, true) == RequestResult::ignored);
     CHECK(bob.requests.waiting_count(t + 200) == 0 && !bob.requests.take_start(t + 200));
     // Ana, while Bob's phone cannot run the pairing: nothing yet.
-    request = ana.requests.ask_again(bob.key, secret, t + 300);
+    request = ana.requests.ask_again(bob.key, secret, ++counter, t + 300);
     CHECK(request && request->kind == w::RequestKind::again);
     CHECK(bob.requests.on_request(air(*request).request, t + 400, false) == RequestResult::ignored);
     CHECK(!bob.requests.stored_answer(*request, t + 400) && bob.requests.waiting_count(t + 400) == 0);
@@ -623,15 +642,69 @@ void again_is_answered_only_for_contacts_also_while_hidden() {
     CHECK(bob.requests.on_request(air(swapped).request, t + 300, true) == RequestResult::ignored);
     // One at a time: a second request to start again waits while a start does.
     t += 20000;
-    const auto first = ana.requests.ask_again(bob.key, secret, t + 100);
+    const auto first = ana.requests.ask_again(bob.key, secret, ++counter, t + 100);
     CHECK(bob.requests.on_request(air(*first).request, t + 200, true) == RequestResult::answered);
-    const auto second = ana.requests.ask_again(bob.key, secret, t + 300);
+    const auto second = ana.requests.ask_again(bob.key, secret, ++counter, t + 300);
     CHECK(bob.requests.on_request(air(*second).request, t + 400, true) == RequestResult::ignored);
     // Not a contact any more (Remove, Block): its next request gets nothing.
     keys.trusted.clear();
     t += 200000;
-    request = ana.requests.ask_again(bob.key, secret, t + 100);
+    request = ana.requests.ask_again(bob.key, secret, ++counter, t + 100);
     CHECK(bob.requests.on_request(air(*request).request, t + 200, true) == RequestResult::ignored);
+    ++groups;
+}
+
+// D-304: a request to start again never works twice: not after its time, not
+// after a restart, and never with a counter at or below the last one taken.
+// None of these spends the request budget.
+void again_requests_cannot_be_replayed() {
+    scenario = "D-304 no replayed start again";
+    Board ana(1, "Ana"), bob(2, "Bob");
+    Keys ana_keys, keys;
+    const auto secret = pair_up(ana, ana_keys, bob, keys, 0x50);
+    bob.requests.set_policy(&keys);
+    bob.responder.set_discoverable(false);
+    std::uint64_t t = 10000;
+    counter = 10;
+    const auto request = ana.requests.ask_again(bob.key, secret, ++counter, t);
+    CHECK(request && again_counter(request->nonce) == 11);
+    CHECK(bob.requests.on_request(air(*request).request, t + 100, true) == RequestResult::answered);
+    CHECK(bob.requests.take_start(t + 100));
+    // Copies while it is live get the same answer, nothing new.
+    CHECK(bob.requests.on_request(air(*request).request, t + 3100, true) == RequestResult::answer_again);
+    // After its time: a replay gets nothing, and spends no place of the budget.
+    const auto accepted = keys.accepted;
+    CHECK(bob.requests.on_request(air(*request).request, t + 400000, true) == RequestResult::ignored);
+    CHECK(!bob.requests.take_start(t + 400000) && keys.accepted == accepted);
+    // After a restart (RAM gone, the counter kept): nothing.
+    Board bob2(2, "Bob");
+    bob2.requests.set_policy(&keys);
+    CHECK(bob2.requests.on_request(air(*request).request, t + 500, true) == RequestResult::ignored);
+    CHECK(!bob2.requests.take_start(t + 500));
+    // A lower or equal counter, freshly tagged (the real asker's own mistake,
+    // or a stale copy of a later state), gets nothing either.
+    counter = 10;
+    const auto lower = ana.requests.ask_again(bob.key, secret, counter, t + 600);
+    CHECK(bob2.requests.on_request(air(*lower).request, t + 700, true) == RequestResult::ignored);
+    const auto equal = ana.requests.ask_again(bob.key, secret, 11, t + 800);
+    CHECK(bob2.requests.on_request(air(*equal).request, t + 900, true) == RequestResult::ignored);
+    CHECK(!bob2.requests.take_start(t + 900) && keys.accepted == accepted);
+    // None of that spent the budget: six fresh requests are still answered.
+    counter = 11;
+    unsigned answered = 0;
+    for (unsigned i = 0; i < 6; ++i) {
+        const auto fresh = ana.requests.ask_again(bob.key, secret, ++counter, t + 1000 + i * 100);
+        if (bob2.requests.on_request(air(*fresh).request, t + 1050 + i * 100, true) == RequestResult::answered) ++answered;
+        (void)bob2.requests.take_start(t + 1050 + i * 100);
+    }
+    CHECK(answered == 6);
+    // A counter taken while the phone was away still counts for its copies
+    // while live, but not after.
+    const auto waiting = ana.requests.ask_again(bob.key, secret, ++counter, t + 2000);
+    CHECK(bob2.requests.on_request(air(*waiting).request, t + 2100, false) == RequestResult::ignored);
+    const auto seen = keys.accepted;
+    CHECK(bob2.requests.on_request(air(*waiting).request, t + 5100, false) == RequestResult::ignored);
+    CHECK(keys.accepted == seen);  // taken once
     ++groups;
 }
 
@@ -646,12 +719,12 @@ void again_answers_share_the_new_request_budget() {
     for (std::uint8_t i = 0; i < 12; ++i) {
         ContactSecret wrong = secret;
         wrong[i] ^= 1;
-        const auto forged = ana.requests.ask_again(bob.key, wrong, t + i);
+        const auto forged = ana.requests.ask_again(bob.key, wrong, ++counter, t + i);
         CHECK(bob.requests.on_request(air(*forged).request, t + 50 + i, true) == RequestResult::ignored);
     }
     unsigned answered = 0;
     for (unsigned i = 0; i < 10; ++i) {
-        const auto request = ana.requests.ask_again(bob.key, secret, t + 100);  // a fresh salt and nonce each time
+        const auto request = ana.requests.ask_again(bob.key, secret, ++counter, t + 100);  // a fresh salt and nonce each time
         if (bob.requests.on_request(air(*request).request, t + 200, true) == RequestResult::answered) ++answered;
         (void)bob.requests.take_start(t + 200);  // the phone takes each start at once
         t += 20000;
@@ -682,6 +755,7 @@ int main() {
     contacts_only_drops_unknown_first_time_requests();
     again_is_answered_only_for_contacts_also_while_hidden();
     again_answers_share_the_new_request_budget();
+    again_requests_cannot_be_replayed();
     std::cout << "PASS " << groups << " discovery request groups\n";
     return 0;
 }

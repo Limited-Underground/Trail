@@ -16,6 +16,10 @@
 //   The two 16-byte halves the two boards of a chat sent each other inside
 //   that chat's authenticated session (OTCS), in byte order, so both boards
 //   get the same c. Nobody else holds it.
+// Again counter   n = the request nonce's first 4 bytes, big-endian (D-304):
+//   the asker's request counter for that contact, 1 and up; the other 4
+//   bytes are random. The tag covers it, and the target answers only a
+//   counter above the highest it accepted from that contact (saved).
 // Again probe     P = the request nonce's first 4 bytes
 // Again tag       g = SHA-256("MeshTrail again v1" || c || own token || own salt || nonce)[0:10]
 //   Sent as the target of a request to start again (kind again, own token
@@ -51,6 +55,8 @@ inline constexpr unsigned kHeardBitsPerEntry = 4;
 // D-296: nothing (false) while either half is all zero.
 [[nodiscard]] bool contact_secret(const ContactHalf& a, const ContactHalf& b, ContactSecret& out);
 [[nodiscard]] wire::ProbeId again_probe(const wire::Nonce& nonce);
+// D-304: the request counter carried in an again nonce.
+[[nodiscard]] std::uint32_t again_counter(const wire::Nonce& nonce);
 [[nodiscard]] wire::Token again_tag(const ContactSecret& secret, const wire::Token& own, const wire::Salt& salt,
                                     const wire::Nonce& nonce);
 // Constant-time comparison of the recomputed tag with the request's target.

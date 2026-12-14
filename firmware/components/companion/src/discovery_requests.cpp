@@ -69,15 +69,18 @@ std::optional<wire::Request> PeerRequestOwner::ask(const wire::PersonReply& pick
 }
 
 std::optional<wire::Request> PeerRequestOwner::ask_again(const IdentityKey& peer, const ContactSecret& secret,
-                                                         std::uint64_t now_ms) {
+                                                         std::uint32_t counter, std::uint64_t now_ms) {
     now_ms = observe(now_ms);
     outgoing_.reset();
     drop_starts(PairingRole::initiator);
-    if (name_.size == 0 || now_ms == 0 || peer == IdentityKey{} || secret == ContactSecret{}) return std::nullopt;
+    if (name_.size == 0 || now_ms == 0 || peer == IdentityKey{} || secret == ContactSecret{} || counter == 0)
+        return std::nullopt;
     OutgoingRequest out{};
     out.frame.kind = wire::RequestKind::again;
     out.frame.name = name_;
     if (!fill(out.frame.own_salt) || !fill(out.frame.nonce)) return std::nullopt;
+    // D-304: the counter in the nonce's first 4 bytes (the tag covers it).
+    for (unsigned i = 0; i < 4; ++i) out.frame.nonce[i] = static_cast<std::uint8_t>(counter >> (8 * (3 - i)));
     out.probe = again_probe(out.frame.nonce);
     out.frame.own = reply_token(identity_, out.probe, out.frame.own_salt);
     out.frame.target = again_tag(secret, out.frame.own, out.frame.own_salt, out.frame.nonce);
@@ -315,6 +318,17 @@ RequestResult PeerRequestOwner::on_again(const wire::Request& request, std::uint
     const auto probe = again_probe(request.nonce);
     if (!token_matches(*asker, probe, request.own_salt, request.own)) return RequestResult::ignored;
     if (const auto* t = tombstone(request, now_ms)) return t->answered ? RequestResult::answer_again : RequestResult::repeat;
+    // D-304: a new counter is taken (and saved) once; copies of that request
+    // count only while it is live here.
+    auto* live = std::find_if(again_seen_.begin(), again_seen_.end(), [&](const AgainSeen& s) {
+        return s.until_ms > now_ms && s.own == request.own && s.nonce == request.nonce;
+    });
+    if (live == again_seen_.end()) {
+        if (!policy_->accept_again_counter(*asker, again_counter(request.nonce))) return RequestResult::ignored;
+        live = std::min_element(again_seen_.begin(), again_seen_.end(),
+                                [](const AgainSeen& a, const AgainSeen& b) { return a.until_ms < b.until_ms; });
+        *live = AgainSeen{request.own, request.nonce, now_ms + limits_.request_ms};
+    }
     // Answered by this board, no Accept, only when the pairing can run now.
     // Otherwise nothing (the asker repeats). Each answer starts a pairing the
     // phone runs at once, so these count in the same budget as new

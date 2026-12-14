@@ -1303,6 +1303,44 @@ void starting_again_replaces_only_the_same_device() {
     CHECK(f.owner->entry(0).binding == contact(1, 6) && f.owner->entry(1).binding == contact(2));
 }
 
+// D-304: the request counters live with the trust entry: the sent one is
+// saved before use, the seen one only rises, both survive a restart, a new
+// half from the other board starts the seen one again, and a record of an
+// earlier layout fails closed.
+void again_counters_are_saved_and_only_rise() {
+    Fixture f;
+    discovery::ConversationPeerPolicy policy{*f.owner};
+    const auto one = contact(1);
+    CHECK(!f.trust->next_sent(one.peer) && !f.trust->accept_seen(one.peer, 1));  // not trusted
+    f.accept(one);
+    CHECK(f.trust->next_sent(one.peer) == std::optional<std::uint32_t>{1});
+    CHECK(policy.next_again_counter(one.peer) == std::optional<std::uint32_t>{2});
+    CHECK(f.trust->accept_seen(one.peer, 5) && !f.trust->accept_seen(one.peer, 5) &&
+          !f.trust->accept_seen(one.peer, 4) && policy.accept_again_counter(one.peer, 6));
+    f.restart();
+    discovery::ConversationPeerPolicy after{*f.owner};
+    CHECK(f.trust->sent(one.peer) == 2 && f.trust->seen(one.peer) == 6);
+    CHECK(!after.accept_again_counter(one.peer, 6) && after.accept_again_counter(one.peer, 7));
+    // Not saved: the sent counter is not handed out, the seen one not taken.
+    f.trust_store.fail_save = true;
+    CHECK(!f.trust->next_sent(one.peer) && !f.trust->accept_seen(one.peer, 8));
+    f.trust_store.fail_save = false;
+    f.restart();
+    CHECK(f.trust->sent(one.peer) == 2 && f.trust->seen(one.peer) == 7);
+    // A new half from the other board (it made a new entry): seen starts again.
+    DirectTrustHalf half{};
+    half.fill(0x44);
+    CHECK(f.trust->set_theirs(one.peer, half) && f.trust->seen(one.peer) == 0 && f.trust->sent(one.peer) == 2);
+    // Blocked or removed: no counters at all.
+    CHECK(f.owner->block(one) == DirectResult::ok);
+    CHECK(!after.next_again_counter(one.peer) && !after.accept_again_counter(one.peer, 100));
+    // A record of the earlier layout (OTT2) fails closed.
+    f.accept(contact(2));
+    (*f.trust_store.durable)[3] = '2';
+    f.restart();
+    CHECK(!f.trust->healthy() && f.trust->contacts_only() && !f.trust->contains(contact(2).peer));
+}
+
 // D-295: people nearby asks the catalog and the trust list who is behind a
 // one-time token; blocked wins; an unreadable catalog fails closed.
 void people_nearby_reads_the_catalog_and_trust() {
@@ -1399,6 +1437,7 @@ int main() {
         {"trust seeded, bounded, failing closed (D-295)", &trust_is_seeded_bounded_and_fails_closed},
         {"a blocked chat across a reboot, then Unblock (D-296)", &blocked_chat_across_reboot_and_unblock},
         {"contact secret halves follow the trust (D-296)", &contact_secret_halves_follow_the_trust},
+        {"again counters are saved and only rise (D-304)", &again_counters_are_saved_and_only_rise},
         {"starting again replaces only the same device (D-295)", &starting_again_replaces_only_the_same_device},
         {"people nearby reads the catalog and trust (D-295)", &people_nearby_reads_the_catalog_and_trust},
     };
