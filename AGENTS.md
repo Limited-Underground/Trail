@@ -70,6 +70,7 @@ OT task reports to the README, architecture, project status, or backlog.
 - `docs/decisions/`: durable decisions that constrain future work.
 - `docs/testing/` and `tests/hardware/`: detailed validation and hardware evidence.
 - `docs/V1_PROGRESS.json`: the sole weighted V1 completion record.
+- `docs/v1-progress.json`: the published V1 summary the website reads: a date, the overall percentage and one percentage each for Firmware, Firmware Loader and Android app. Keep exactly that shape and those three names; the website refuses anything else.
 
 Update only records whose role and current facts are affected. Put the dated
 result in the progress log and link to detailed evidence rather than copying
