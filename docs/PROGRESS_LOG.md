@@ -4,6 +4,24 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-13
 
+### OT-0440 Android unit-test CI keeps its own download cache (Portfolio I-329)
+
+Part of #95. CI only; no app code, board or phone.
+
+- Cause: the "Android unit tests and lint" job failed about 8 times in 3 days on Maven Central answering HTTP
+  429, while Gradle resolved `kotlin-test` (runs 48798158500, 48830331921) or Robolectric fetched its Android
+  jar (`MavenArtifactFetcher` AssertionError, run 48903860448). Each log shows the setup-gradle cache restored
+  by exact match (`setup-java-Linux-x64-gradle-f3e68470...`) and "Save was skipped". The basic provider keys
+  the entry on the build files only, so the V1-Test and unit-test jobs share one key; the V1-Test job only
+  compiles, saves first, and an existing key is never written again. Its entry lacks the test libraries, and
+  Robolectric's jars sit in `~/.m2`, outside Gradle's folder, so every unit-test run downloaded them. The
+  existing 6 Gradle retries (OT-0382) do not outlast Maven Central's 429 window, and Robolectric has none.
+- Fix: the unit-test job restores and saves its own `actions/cache` entry (`android-unit-downloads-v1-`, the
+  hash of the Android build files): Gradle `modules-2`, the wrapper distribution and
+  `~/.m2/repository/org/robolectric`. setup-gradle stays for wrapper validation with its cache off. An entry is
+  saved only after a passing run; PRs read main's. The V1-Test job is unchanged. The test step prints the files
+  restored and downloaded, and warns if an exact hit still downloads (then raise `v1`). Same tasks as before.
+
 ### OT-0436 Late ACKs and lost renewal frames no longer cost a chat its keys (Portfolio I-335, I-350)
 
 Part of #100. Desk work from the 2026-12-13 afternoon recheck of main `a5684ad4` (logs in
