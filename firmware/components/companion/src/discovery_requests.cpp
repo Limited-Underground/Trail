@@ -45,14 +45,14 @@ bool PeerRequestOwner::set_name(const std::uint8_t* bytes, std::size_t size) {
     return true;
 }
 
-std::optional<wire::Request> PeerRequestOwner::ask(const wire::PersonReply& picked, std::uint64_t now_ms, bool again) {
+std::optional<wire::Request> PeerRequestOwner::ask(const wire::PersonReply& picked, std::uint64_t now_ms) {
     now_ms = observe(now_ms);
     // A new Ask replaces the old one, with every start it gave.
     outgoing_.reset();
     drop_starts(PairingRole::initiator);
     if (name_.size == 0 || now_ms == 0) return std::nullopt;
     OutgoingRequest out{};
-    out.frame.kind = again ? wire::RequestKind::again : wire::RequestKind::chat;
+    out.frame.kind = wire::RequestKind::chat;
     out.frame.target = picked.token;
     out.frame.name = name_;
     if (!fill(out.frame.own_salt) || !fill(out.frame.nonce)) return std::nullopt;
@@ -60,8 +60,31 @@ std::optional<wire::Request> PeerRequestOwner::ask(const wire::PersonReply& pick
     // the target can check our key against it after the handshake.
     out.frame.own = reply_token(identity_, picked.probe, out.frame.own_salt);
     out.probe = picked.probe;
+    out.target_token = picked.token;
     out.target_salt = picked.salt;
     out.target_name = picked.name;
+    out.deadline_ms = now_ms + limits_.request_ms;
+    outgoing_ = out;
+    return out.frame;
+}
+
+std::optional<wire::Request> PeerRequestOwner::ask_again(const IdentityKey& peer, const ContactSecret& secret,
+                                                         std::uint64_t now_ms) {
+    now_ms = observe(now_ms);
+    outgoing_.reset();
+    drop_starts(PairingRole::initiator);
+    if (name_.size == 0 || now_ms == 0 || peer == IdentityKey{} || secret == ContactSecret{}) return std::nullopt;
+    OutgoingRequest out{};
+    out.frame.kind = wire::RequestKind::again;
+    out.frame.name = name_;
+    if (!fill(out.frame.own_salt) || !fill(out.frame.nonce)) return std::nullopt;
+    out.probe = again_probe(out.frame.nonce);
+    out.frame.own = reply_token(identity_, out.probe, out.frame.own_salt);
+    out.frame.target = again_tag(secret, out.frame.own, out.frame.own_salt, out.frame.nonce);
+    // The pairing must reach exactly the contact's key: its token under the
+    // same probe ID and salt, computed here from the key this board holds.
+    out.target_token = reply_token(peer, out.probe, out.frame.own_salt);
+    out.target_salt = out.frame.own_salt;
     out.deadline_ms = now_ms + limits_.request_ms;
     outgoing_ = out;
     return out.frame;
@@ -98,11 +121,13 @@ bool PeerRequestOwner::on_answer(const wire::Answer& answer, std::uint64_t now_m
     start.role = PairingRole::initiator;
     start.code = request_code(frame.own, frame.target, frame.nonce, answer.answer_nonce);
     start.probe = outgoing_->probe;
-    start.peer_token = frame.target;
+    start.peer_token = outgoing_->target_token;
     start.peer_salt = outgoing_->target_salt;
     start.answer_nonce = answer.answer_nonce;
     start.peer_name = outgoing_->target_name;
     start.machine_deadline_ms = now_ms + limits_.machine_ms;
+    // D-296: this phone asked to start again with a contact (no name here).
+    start.again = frame.kind == wire::RequestKind::again;
     return add_start(start, now_ms);
 }
 
@@ -188,9 +213,9 @@ void PeerRequestOwner::bury(const IncomingRequest& r, const wire::Answer* answer
 RequestResult PeerRequestOwner::on_request(const wire::Request& request, std::uint64_t now_ms, bool may_answer) {
     now_ms = observe(now_ms);
     // QR proofs (slice 6) and group joins (checkpoint 3) are not handled yet.
-    const bool again = request.kind == wire::RequestKind::again;
-    if ((request.kind != wire::RequestKind::chat && !again) || now_ms == 0 || !responder_.discoverable())
-        return RequestResult::ignored;
+    if (now_ms == 0) return RequestResult::ignored;
+    if (request.kind == wire::RequestKind::again) return on_again(request, now_ms, may_answer);
+    if (request.kind != wire::RequestKind::chat || !responder_.discoverable()) return RequestResult::ignored;
     const auto* ours = responder_.recent(request.target, now_ms);
     if (ours == nullptr || muted(request.own, now_ms)) return RequestResult::ignored;
     // D-295: who is asking, by the request's own token under our probe ID.
@@ -198,18 +223,6 @@ RequestResult PeerRequestOwner::on_request(const wire::Request& request, std::ui
                                              : PeerStanding::unknown;
     if (standing == PeerStanding::blocked) return RequestResult::ignored;
     if (const auto* t = tombstone(request, now_ms)) return t->answered ? RequestResult::answer_again : RequestResult::repeat;
-    if (again) {
-        // Answered by this board, no Accept: a trusted device only, and only
-        // when the pairing can run now. Otherwise nothing (the asker repeats).
-        // Each answer starts a pairing the phone runs at once, so these count
-        // in the same budget as new first-time requests (6 per 10 minutes).
-        if (standing != PeerStanding::trusted || !may_answer || pending_start(PairingRole::responder, now_ms) ||
-            !take_new(now_ms))
-            return RequestResult::ignored;
-        const auto probe = ours->probe;
-        if (!answer(request, probe, true, now_ms + limits_.request_ms, now_ms)) return RequestResult::ignored;
-        return RequestResult::answered;
-    }
     if (policy_ != nullptr && standing != PeerStanding::trusted && policy_->contacts_only()) return RequestResult::ignored;
     for (const auto& r : incoming_) {
         if (live(r, now_ms) && r.frame.own == request.own && r.frame.nonce == request.nonce) return RequestResult::repeat;
@@ -291,6 +304,25 @@ std::optional<wire::Answer> PeerRequestOwner::answer(const wire::Request& reques
     held.deadline_ms = until_ms;
     bury(held, &answer, now_ms);
     return answer;
+}
+
+// D-296: a request to start again, whether or not this board is discoverable.
+RequestResult PeerRequestOwner::on_again(const wire::Request& request, std::uint64_t now_ms, bool may_answer) {
+    // Only a contact's tag counts; anything else is dropped before any state
+    // or budget is touched.
+    const auto asker = policy_ != nullptr ? policy_->again_asker(request) : std::nullopt;
+    if (!asker || muted(request.own, now_ms)) return RequestResult::ignored;
+    const auto probe = again_probe(request.nonce);
+    if (!token_matches(*asker, probe, request.own_salt, request.own)) return RequestResult::ignored;
+    if (const auto* t = tombstone(request, now_ms)) return t->answered ? RequestResult::answer_again : RequestResult::repeat;
+    // Answered by this board, no Accept, only when the pairing can run now.
+    // Otherwise nothing (the asker repeats). Each answer starts a pairing the
+    // phone runs at once, so these count in the same budget as new
+    // first-time requests (6 per 10 minutes).
+    if (!may_answer || pending_start(PairingRole::responder, now_ms) || !take_new(now_ms))
+        return RequestResult::ignored;
+    if (!answer(request, probe, true, now_ms + limits_.request_ms, now_ms)) return RequestResult::ignored;
+    return RequestResult::answered;
 }
 
 std::optional<wire::Answer> PeerRequestOwner::accept(std::uint32_t id, std::uint64_t now_ms) {

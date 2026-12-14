@@ -1,6 +1,6 @@
 #pragma once
 
-#include "opentrail/direct_closed_frame.hpp"
+#include "opentrail/direct_contact_secret_frame.hpp"
 #include "opentrail/direct_conversation_owner.hpp"
 #include "opentrail/direct_name_frame.hpp"
 #include "opentrail/direct_receipt_frame.hpp"
@@ -60,11 +60,8 @@ public:
 // D-287: and this board's public name (OTNM, this conversation's scope ID),
 // ACKed; an unACKed name ends only itself and never counts as the other board
 // not answering (a board on older firmware refuses the frame and never ACKs it).
-// D-295: and the closed notice (OTCL) the board that blocks this chat sends
-// once. While it closes (begin_closing), the session keeps the lease for that
-// notice only: it takes no DATA from the other board (no ACK, nothing
-// delivered) and sends nothing else, although the owner no longer grants
-// traffic for the chat.
+// D-295: and this board's half of the contact secret (OTCS, this
+// conversation's scope ID), ACKed; an unACKed half ends only itself.
 class DirectTextSession final {
     using Rekey = security_evaluation::F5RekeySession;
     using Node = protocol::v1::selected_packet_detail::Node;
@@ -96,9 +93,9 @@ class DirectTextSession final {
 public:
     enum class Ingress {
         refused, delivered, duplicate, acknowledged, location_acknowledged, receipt_acknowledged, name_acknowledged,
-        closed_acknowledged
+        secret_acknowledged
     };
-    enum class Payload : std::uint8_t { text, location, receipt, name, closed };
+    enum class Payload : std::uint8_t { text, location, receipt, name, secret };
     // unanswered: the last text ended without an ACK; the lease goes on.
     enum class SendState { idle, queued, acknowledged, unanswered, closed };
 
@@ -145,12 +142,9 @@ public:
     // sender with direct_name::own) under a receipt space ID. Refused while any
     // DATA waits.
     bool send_name(std::uint32_t id, const std::uint8_t* name, std::size_t size, std::uint64_t now);
-    // D-295: from now on only the closed notice may go; no DATA is taken.
-    void begin_closing() { closing_ = true; }
-    [[nodiscard]] bool closing() const { return closing_; }
-    // D-295: the closed notice under a receipt space ID, only while closing.
-    // Refused while any DATA waits.
-    bool send_closed(std::uint32_t id, std::uint64_t now);
+    // D-295: this board's half of the contact secret under a receipt space
+    // ID. Refused while any DATA waits.
+    bool send_secret(std::uint32_t id, const direct_contact_secret::Half& half, std::uint64_t now);
     Ingress receive(radio::ByteView frame, std::uint64_t now);
     // text_room false leaves an unread text in place (the phone's inbox is
     // full) while a location frame is still taken.
@@ -161,13 +155,11 @@ public:
     [[nodiscard]] bool location_in_flight() const { return location_queued_; }
     [[nodiscard]] bool receipt_in_flight() const { return receipt_queued_; }
     [[nodiscard]] bool name_in_flight() const { return name_queued_; }
-    [[nodiscard]] bool closed_in_flight() const { return closed_queued_; }
-    // An ACK this board owes the other board has not gone to the radio yet.
-    [[nodiscard]] bool ack_owed() const { return pending_ack_.size != 0; }
-    // Any DATA (text, location, receipt, name or closed notice) waits for its ACK or its attempt.
+    [[nodiscard]] bool secret_in_flight() const { return secret_queued_; }
+    // Any DATA (text, location, receipt, name or secret half) waits for its ACK or its attempt.
     [[nodiscard]] bool data_waiting() const {
         return send_state_ == SendState::queued || location_queued_ || receipt_queued_ || name_queued_ ||
-               closed_queued_;
+               secret_queued_;
     }
     [[nodiscard]] std::uint64_t location_scope() const { return location_scope_; }
     // I-320: true once after each text or receipt that ended without an ACK
@@ -198,10 +190,10 @@ private:
     Frame pending_ack_{}, queued_frame_{};
     std::uint64_t deadline_{}, last_now_{}, data_deadline_{};
     SendState send_state_{SendState::idle};
-    std::uint64_t location_deadline_{}, receipt_deadline_{}, name_deadline_{}, closed_deadline_{};
+    std::uint64_t location_deadline_{}, receipt_deadline_{}, name_deadline_{}, secret_deadline_{};
     const std::uint64_t location_scope_{direct_location_scope_id(binding_.scope)};
     bool unread_{}, closed_{}, location_queued_{}, receipt_queued_{}, name_queued_{}, unanswered_{};
-    bool closing_{}, closed_queued_{};
+    bool secret_queued_{};
 };
 
 }  // namespace opentrail::companion

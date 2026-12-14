@@ -8,6 +8,7 @@
 #include "opentrail/discovery_board.hpp"
 #include "opentrail/discovery_phone_watch.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -801,16 +802,30 @@ void three_people_listed() {
     ++groups;
 }
 
-// D-295: a board's blocked and trusted keys.
+// D-295: a board's blocked and trusted keys; D-296: and its contact secrets.
 struct Keys final : DiscoveryPeerPolicy {
     std::vector<IdentityKey> blocked, trusted;
+    std::vector<std::pair<IdentityKey, ContactSecret>> secrets;
     bool only_contacts{false};
+    bool usable(const IdentityKey& k) const {
+        for (const auto& b : blocked) if (b == k) return false;
+        for (const auto& b : trusted) if (b == k) return true;
+        return false;
+    }
     PeerStanding standing(const w::ProbeId& probe, const w::Salt& salt, const w::Token& token) override {
         for (const auto& k : blocked) if (token_matches(k, probe, salt, token)) return PeerStanding::blocked;
         for (const auto& k : trusted) if (token_matches(k, probe, salt, token)) return PeerStanding::trusted;
         return PeerStanding::unknown;
     }
     bool contacts_only() override { return only_contacts; }
+    std::optional<IdentityKey> again_asker(const w::Request& request) override {
+        for (const auto& [k, c] : secrets) if (usable(k) && again_tag_matches(c, request)) return k;
+        return std::nullopt;
+    }
+    std::optional<ContactSecret> contact_secret_for(const IdentityKey& peer) override {
+        for (const auto& [k, c] : secrets) if (k == peer && usable(k)) return c;
+        return std::nullopt;
+    }
 };
 
 // The heard entry with this name's first letter.
@@ -823,36 +838,44 @@ DirectConfigurationResult heard_named(Board& board, char first, std::uint64_t no
     return DirectConfigurationResult{Op::heard, Status::busy};
 }
 
-DirectConfigurationCommand ask_card(const DirectConfigurationResult& heard, bool again) {
-    DirectConfigurationCommand ask{Op::ask};
-    ask.discovery.probe = heard.discovery.probe;
-    ask.discovery.salt = heard.discovery.salt;
-    ask.discovery.token = heard.discovery.token;
-    ask.discovery.again = again ? 1 : 0;
-    return ask;
+DirectConfigurationCommand again_with(const IdentityKey& peer) {
+    DirectConfigurationCommand again{Op::again};
+    std::copy(peer.begin(), peer.end(), again.binding.peer.begin());
+    return again;
 }
 
-void starting_again_needs_trust_and_the_phone() {
-    scenario = "D-295 starting again through the board";
-    Board ana(1, "Ana"), bob(2, "Bob"), carol(3, "Carol");
-    Keys keys;
-    keys.trusted.push_back(ana.identity);
-    keys.blocked.push_back(carol.identity);
-    bob.discovery.set_policy(&keys);
+// D-296: a contact starts a chat again with no search, also while the other
+// board is not discoverable; strangers and blocked devices still see nothing.
+void starting_again_needs_a_contact_and_the_phone() {
+    scenario = "D-296 starting again through the board";
+    Board ana(1, "Ana"), bob(2, "Bob", false), carol(3, "Carol");
+    Keys ana_keys, bob_keys;
+    ContactHalf one{}, two{};
+    one.fill(0x41);
+    two.fill(0x42);
+    ContactSecret secret{};
+    CHECK(contact_secret(one, two, secret));
+    ana_keys.trusted.push_back(bob.identity);
+    ana_keys.secrets.emplace_back(bob.identity, secret);
+    bob_keys.trusted.push_back(ana.identity);
+    bob_keys.secrets.emplace_back(ana.identity, secret);
+    bob_keys.blocked.push_back(carol.identity);
+    ana.discovery.set_policy(&ana_keys);
+    bob.discovery.set_policy(&bob_keys);
     Air air({&ana, &bob, &carol});
     std::uint64_t t = 10000;
-    CHECK(ana.simple(Op::search, t, 1).status == Status::ok);
-    air.run(t, t + 3000);
-    t += 3000;
-    const auto heard = heard_named(ana, 'B', t);
-    CHECK(heard.status == Status::ok);
-    CHECK(ana.phone(ask_card(heard, true), t).status == Status::ok);
+    CHECK(!bob.discovery.discoverable());
+    // Not a contact on Ana's board (Carol): nothing goes.
+    CHECK(ana.phone(again_with(carol.identity), t).status == Status::stale);
+    CHECK(ana.discovery.queued_frames() == 0);
+    CHECK(ana.phone(again_with(bob.identity), t).status == Status::ok);
     // Bob's phone is not linked: nothing is answered, and no card is held.
     air.run(t, t + 7000);
     t += 7000;
     CHECK(bob.simple(Op::requests, t, 0, 0).status == Status::busy);
     CHECK(bob.simple(Op::start, t).status == Status::busy && ana.simple(Op::start, t).status == Status::busy);
-    // Linked: Ana's next repeat is answered by Bob's board itself.
+    CHECK(ana.simple(Op::outgoing, t).discovery.state == 1);
+    // Linked: Ana's next repeat is answered by Bob's hidden board itself.
     bob.discovery.set_phone_linked(true);
     air.run(t, t + 4000);
     t += 4000;
@@ -860,11 +883,22 @@ void starting_again_needs_trust_and_the_phone() {
     const auto sa = ana.simple(Op::start, t);
     const auto sb = bob.simple(Op::start, t);
     CHECK(sa.status == Status::ok && sb.status == Status::ok && sa.discovery.code == sb.discovery.code);
-    CHECK(sa.discovery.role == 1 && sa.discovery.again == 0 && sb.discovery.role == 2 && sb.discovery.again == 1);
+    CHECK(sa.discovery.role == 1 && sa.discovery.again == 1 && sa.discovery.name_size == 0 &&
+          sb.discovery.role == 2 && sb.discovery.again == 1 && sb.discovery.name_size == 3);
     const auto cb = bob.discovery.claim_start(PairingRole::responder, sb.discovery.code, t);
     CHECK(cb && cb->again && candidate_matches(*cb, ana.identity) && !candidate_matches(*cb, carol.identity));
-    // Carol is blocked: her search never lists Bob (his board stays silent to
-    // her probes, D-295), and Bob's board sends nothing for them.
+    const auto ca = ana.discovery.claim_start(PairingRole::initiator, sa.discovery.code, t);
+    CHECK(ca && candidate_matches(*ca, bob.identity) && !candidate_matches(*ca, carol.identity));
+    // Hidden, Bob is never listed in a search, by Ana or by Carol.
+    t += 20000;
+    CHECK(ana.simple(Op::search, t, 1).status == Status::ok);
+    CHECK(carol.simple(Op::search, t, 1).status == Status::ok);
+    air.run(t, t + 7000);
+    t += 7000;
+    CHECK(heard_named(ana, 'B', t).status == Status::busy && heard_named(carol, 'B', t).status == Status::busy);
+    // Visible again, Carol (blocked) still never lists Bob, and Bob's board
+    // sends nothing for her probes; Ana does list him.
+    bob.discovery.set_profile(reinterpret_cast<const std::uint8_t*>("Bob"), 3, true);
     t += 20000;
     const auto sent_before = air.sent;
     const auto replies_before = bob.discovery.responder().replies_in_window(t);
@@ -877,11 +911,15 @@ void starting_again_needs_trust_and_the_phone() {
     // A phone that goes away can no longer have a chat started again.
     bob.discovery.phone_gone();
     t += 20000;
-    CHECK(ana.simple(Op::search, t, 1).status == Status::ok);
-    air.run(t, t + 3000);
-    t += 3000;
-    const auto again_heard = heard_named(ana, 'B', t);
-    CHECK(again_heard.status == Status::ok && ana.phone(ask_card(again_heard, true), t).status == Status::ok);
+    CHECK(ana.phone(again_with(bob.identity), t).status == Status::ok);
+    air.run(t, t + 7000);
+    t += 7000;
+    CHECK(bob.simple(Op::start, t).status == Status::busy && ana.simple(Op::start, t).status == Status::busy);
+    // Removed from Bob's contacts: Ana's request gets nothing, linked or not.
+    bob.discovery.set_phone_linked(true);
+    bob_keys.trusted.clear();
+    t += 20000;
+    CHECK(ana.phone(again_with(bob.identity), t).status == Status::ok);
     air.run(t, t + 7000);
     t += 7000;
     CHECK(bob.simple(Op::start, t).status == Status::busy && ana.simple(Op::start, t).status == Status::busy);
@@ -907,7 +945,7 @@ int main() {
     a_frame_in_the_radio_goes_only_while_wanted();
     a_second_accept_waits_for_the_first_start();
     three_people_listed();
-    starting_again_needs_trust_and_the_phone();
+    starting_again_needs_a_contact_and_the_phone();
     std::cout << "PASS " << groups << " board discovery groups\n";
     return 0;
 }

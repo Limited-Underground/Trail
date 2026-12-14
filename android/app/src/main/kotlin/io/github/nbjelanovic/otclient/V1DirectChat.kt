@@ -84,8 +84,6 @@ internal object V1DirectChatRules {
         CompanionDirectState.ACCEPTED -> "Setting up a secure connection. This can take up to 2 minutes."
         CompanionDirectState.WAITING_FOR_PEER -> "Waiting for the other device."
         CompanionDirectState.ENDING -> "Ending this chat."
-        // D-295: the other device closed it (it blocked this one); no mention of a block.
-        CompanionDirectState.CLOSED -> "You can't send messages in this chat"
         CompanionDirectState.EMPTY -> "Ended"
     }
 
@@ -843,6 +841,7 @@ internal class BleDirectSession(
         is CompanionDirectCommand.Answer -> CompanionDirectOperation.ANSWER
         CompanionDirectCommand.ReadStart -> CompanionDirectOperation.START
         is CompanionDirectCommand.Forget -> CompanionDirectOperation.FORGET
+        is CompanionDirectCommand.Again -> CompanionDirectOperation.AGAIN
         is CompanionDirectCommand.ContactsOnly -> CompanionDirectOperation.CONTACTS_ONLY
     }
 

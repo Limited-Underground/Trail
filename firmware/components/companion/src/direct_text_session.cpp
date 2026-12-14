@@ -151,18 +151,18 @@ bool DirectTextSession::send_name(std::uint32_t id, const std::uint8_t* name, st
     return true;
 }
 
-bool DirectTextSession::send_closed(std::uint32_t id, std::uint64_t now) {
-    if (!packet_ || closed_ || !closing_ || data_waiting() || !direct_receipt_id(id) || location_scope_ == 0 ||
-        !permitted(now)) return false;
-    std::array<std::uint8_t, direct_closed::frame_bytes> payload{};
-    const auto size = direct_closed::encode(location_scope_, {payload.data(), payload.size()});
+bool DirectTextSession::send_secret(std::uint32_t id, const direct_contact_secret::Half& half, std::uint64_t now) {
+    if (!packet_ || closed_ || data_waiting() || !direct_receipt_id(id) || location_scope_ == 0 || !permitted(now))
+        return false;
+    std::array<std::uint8_t, direct_contact_secret::frame_bytes> payload{};
+    const auto size = direct_contact_secret::encode(location_scope_, half, {payload.data(), payload.size()});
     if (size == 0 || packet::header_bytes + packet::tag_bytes + size > transport_.mtu()) return false;
     // ACKed, so the sender knows it arrived; an unanswered one ends only itself.
     const auto accepted = packet_->node->send(id, {payload.data(), size}, now);
     sodium_memzero(payload.data(), payload.size());
     if (!accepted) return fail();
-    closed_deadline_ = now + std::min<std::uint64_t>(kDeliveryMs, deadline_ - now);
-    closed_queued_ = true;
+    secret_deadline_ = now + std::min<std::uint64_t>(kDeliveryMs, deadline_ - now);
+    secret_queued_ = true;
     return true;
 }
 
@@ -192,14 +192,14 @@ DirectTextSession::Ingress DirectTextSession::receive(radio::ByteView frame, std
             name_queued_ = false;
             return Ingress::name_acknowledged;
         }
-        if (closed_queued_) {
-            closed_queued_ = false;
-            return Ingress::closed_acknowledged;
+        if (secret_queued_) {
+            secret_queued_ = false;
+            return Ingress::secret_acknowledged;
         }
         send_state_ = SendState::acknowledged;
         return Ingress::acknowledged;
     }
-    if (result == Outcome::delivered && permitted(now) && !closing_) {
+    if (result == Outcome::delivered && permitted(now)) {
         unread_ = true;
         return Ingress::delivered;
     }
@@ -207,7 +207,7 @@ DirectTextSession::Ingress DirectTextSession::receive(radio::ByteView frame, std
 }
 
 std::optional<DirectTextSession::Received> DirectTextSession::take_received(std::uint64_t now, bool text_room) {
-    if (!unread_ || !permitted(now) || closing_) return std::nullopt;
+    if (!unread_ || !permitted(now)) return std::nullopt;
     const auto identity = packet_->node->received_identity();
     if (!identity) return std::nullopt;
     const auto plain = packet_->node->last_plain();
@@ -234,11 +234,13 @@ std::optional<DirectTextSession::Received> DirectTextSession::take_received(std:
         result.collected_id = *collected;
         return result;
     }
-    // D-295: the other board closed this chat. Admission checked the scope.
-    if (direct_closed::decode(plain, location_scope_)) {
+    // D-295: the other board's half of the contact secret. Admission checked the scope.
+    if (const auto half = direct_contact_secret::decode(plain, location_scope_)) {
         unread_ = false;
         if (!direct_receipt_id(identity->message_id)) return std::nullopt;
-        result.kind = Payload::closed;
+        result.kind = Payload::secret;
+        std::copy(half->begin(), half->end(), result.bytes.begin());
+        result.size = half->size();
         return result;
     }
     // D-287: the other board's public name, never a text. Admission checked
@@ -281,8 +283,8 @@ void DirectTextSession::service(std::uint64_t now) {
     // D-287: a name without an ACK ends only itself. A board on older firmware
     // refuses it, so this never says the other board stopped answering.
     name_queued_ = false;
-    // D-295: so does the closed notice (the chat closes here either way).
-    closed_queued_ = false;
+    // D-295: so does a secret half (it goes again on the next lease).
+    secret_queued_ = false;
     // I-320: a text or receipt ended without an ACK; the lease goes on.
     if (receipt_queued_) {
         receipt_queued_ = false;
@@ -303,7 +305,7 @@ bool DirectTextSession::frame_eligible(radio::ByteView frame, std::uint64_t now)
             (location_queued_ && now < location_deadline_) ||
             (receipt_queued_ && now < receipt_deadline_) ||
             (name_queued_ && now < name_deadline_) ||
-            (closed_queued_ && now < closed_deadline_)));
+            (secret_queued_ && now < secret_deadline_)));
 }
 
 bool DirectTextSession::permitted(std::uint64_t now) {
@@ -312,9 +314,7 @@ bool DirectTextSession::permitted(std::uint64_t now) {
     if (now >= deadline_) return false;
     const auto state = radio_.status().state;
     if (state == radio::RadioState::fault || state == radio::RadioState::offline) return false;
-    // D-295: a closing chat has no traffic grant any more (it is blocked);
-    // its lease stays only for the closed notice, on the same keys.
-    const auto observed = closing_ ? grant_ : owner_.traffic_grant(binding_);
+    const auto observed = owner_.traffic_grant(binding_);
     if (!observed || observed->slot != grant_->slot || observed->generation != grant_->generation ||
         observed->session != grant_->session ||
         !rekey_.ready_for_scope(binding_.peer, binding_.scope,
@@ -329,16 +329,15 @@ bool DirectTextSession::packet_permitted(void* context, std::uint64_t now) {
 
 bool DirectTextSession::admit_data(void* context, packet::View plaintext) {
     const auto& self = *static_cast<DirectTextSession*>(context);
-    // D-295: a closing chat takes nothing from the other board (no ACK).
-    if (self.closing_ || self.unread_ || self.pending_ack_.size != 0) return false;
+    if (self.unread_ || self.pending_ack_.size != 0) return false;
     if (otxt::decode(plaintext, self.transport_.mtu()).data) return true;
     // I-213: a collected receipt naming exactly this conversation.
     if (direct_receipt::decode(plaintext, self.location_scope_)) return true;
     // D-287: the other board's name for exactly this conversation, within the
     // public-name rules. Anything else is refused here, before any ACK.
     if (direct_name::decode(plaintext, self.location_scope_)) return true;
-    // D-295: the other board closed exactly this conversation.
-    if (direct_closed::decode(plaintext, self.location_scope_)) return true;
+    // D-295: the other board's half of the contact secret for exactly this conversation.
+    if (direct_contact_secret::decode(plaintext, self.location_scope_)) return true;
     // Requirement 7: a direct location frame naming exactly this conversation.
     location::v1::Frame frame{};
     return self.location_scope_ != 0 && location::v1::decode_frame(plaintext.data, plaintext.size, frame) &&
@@ -353,7 +352,7 @@ void DirectTextSession::close() {
     location_queued_ = false;
     receipt_queued_ = false;
     name_queued_ = false;
-    closed_queued_ = false;
+    secret_queued_ = false;
     if (packet_) {
         if (packet_->node) packet_->node->shutdown();
         if (packet_->data_replay.ready()) (void)packet_->data_replay.retire();

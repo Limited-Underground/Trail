@@ -9,11 +9,16 @@
 // "Only my contacts can ask to chat" choice (OTDC 27): first-time requests
 // from devices not trusted here are dropped without a reply.
 //
-// Record "OTT1" in its own small store (default NVS on the board, erased by a
+// D-296: each entry also keeps the two halves of the pair's contact secret
+// (this board's own half, and the half the other board sent inside the chat's
+// session, OTCS). With both, a request to start again is tagged with a secret
+// only the two boards hold; it is answered while not discoverable.
+//
+// Record "OTT2" in its own small store (default NVS on the board, erased by a
 // factory reset): magic 4, flags 1 (bit 0 contacts-only), 3 zero, the next
-// order number u32, 4 zero, then kTrusted entries of identity key 32 and
-// order u32 (an all-zero entry is empty). When the list is full, the oldest
-// entry whose device has no chat on this board goes.
+// order number u32, 4 zero, then kTrusted entries of identity key 32, own
+// half 16, their half 16 and order u32 (an all-zero entry is empty). When the
+// list is full, the oldest entry whose device has no chat on this board goes.
 //
 // A record that cannot be read fails closed: nothing is trusted and
 // contacts-only reads as on; a write then starts a fresh record that keeps
@@ -28,6 +33,7 @@
 namespace opentrail::companion {
 
 using DirectTrustKey = std::array<std::uint8_t, 32>;
+using DirectTrustHalf = std::array<std::uint8_t, 16>;
 
 class DirectTrustStorage {
 public:
@@ -42,7 +48,7 @@ class DirectTrust final {
 public:
     static constexpr std::size_t kTrusted = 32;
     static constexpr std::size_t kHeaderBytes = 16;
-    static constexpr std::size_t kEntryBytes = 36;
+    static constexpr std::size_t kEntryBytes = 68;
     static constexpr std::size_t kRecordBytes = kHeaderBytes + kTrusted * kEntryBytes;
     static constexpr std::uint8_t kContactsOnly = 0x01;
 
@@ -80,6 +86,18 @@ public:
         return static_cast<std::size_t>(
             std::count_if(entries_.begin(), entries_.end(), [](const Entry& e) { return nonzero(e.key); }));
     }
+    // D-296: the halves of the contact secret kept for a trusted key (all zero: none yet).
+    [[nodiscard]] DirectTrustHalf mine(const DirectTrustKey& key) const {
+        const auto* e = find(key);
+        return e != nullptr ? e->mine : DirectTrustHalf{};
+    }
+    [[nodiscard]] DirectTrustHalf theirs(const DirectTrustKey& key) const {
+        const auto* e = find(key);
+        return e != nullptr ? e->theirs : DirectTrustHalf{};
+    }
+    // Keeps a half for a key already trusted (saved at once); false otherwise.
+    bool set_mine(const DirectTrustKey& key, const DirectTrustHalf& half) { return set_half(key, half, true); }
+    bool set_theirs(const DirectTrustKey& key, const DirectTrustHalf& half) { return set_half(key, half, false); }
     // Entry 0..kTrusted-1: a trusted key, or all zero.
     [[nodiscard]] DirectTrustKey key(std::size_t index) const {
         return healthy() && index < kTrusted ? entries_[index].key : DirectTrustKey{};
@@ -106,6 +124,11 @@ public:
         }
         if (place == nullptr) return false;
         if (next_order_ == UINT32_MAX) renumber();
+        // A new entry starts without a contact secret; a refreshed one keeps it.
+        if (place->key != key) {
+            place->mine = {};
+            place->theirs = {};
+        }
         place->key = key;
         place->order = ++next_order_;
         dirty_ = true;
@@ -153,9 +176,28 @@ private:
     using Bytes = std::array<std::uint8_t, kRecordBytes>;
     struct Entry {
         DirectTrustKey key{};
+        DirectTrustHalf mine{}, theirs{};
         std::uint32_t order{0};
     };
-    static constexpr std::array<std::uint8_t, 4> kMagic{'O', 'T', 'T', '1'};
+    const Entry* find(const DirectTrustKey& key) const {
+        if (!healthy() || !nonzero(key)) return nullptr;
+        for (const auto& e : entries_)
+            if (e.key == key) return &e;
+        return nullptr;
+    }
+    bool set_half(const DirectTrustKey& key, const DirectTrustHalf& half, bool own) {
+        if (!nonzero(key) || !writable()) return false;
+        for (auto& e : entries_) {
+            if (e.key != key) continue;
+            auto& slot = own ? e.mine : e.theirs;
+            if (slot == half) return true;
+            slot = half;
+            dirty_ = true;
+            return commit();
+        }
+        return false;
+    }
+    static constexpr std::array<std::uint8_t, 4> kMagic{'O', 'T', 'T', '2'};
 
     static bool nonzero(const DirectTrustKey& key) { return key != DirectTrustKey{}; }
     static void put_u32(std::uint8_t* out, std::uint32_t v) {
@@ -198,7 +240,9 @@ private:
         for (std::size_t i = 0; i < kTrusted; ++i) {
             auto* out = bytes.data() + kHeaderBytes + i * kEntryBytes;
             std::copy(entries_[i].key.begin(), entries_[i].key.end(), out);
-            put_u32(out + 32, entries_[i].order);
+            std::copy(entries_[i].mine.begin(), entries_[i].mine.end(), out + 32);
+            std::copy(entries_[i].theirs.begin(), entries_[i].theirs.end(), out + 48);
+            put_u32(out + 64, entries_[i].order);
         }
     }
     static const std::uint8_t* entry_at(const Bytes& bytes, std::size_t i) {
@@ -213,8 +257,9 @@ private:
         for (std::size_t i = 0; i < kTrusted; ++i) {
             const auto* in = entry_at(bytes, i);
             const bool used = std::any_of(in, in + 32, [](std::uint8_t v) { return v != 0; });
-            const auto order = get_u32(in + 32);
+            const auto order = get_u32(in + 64);
             if (used != (order != 0) || order > next) return false;
+            if (!used && std::any_of(in + 32, in + 64, [](std::uint8_t v) { return v != 0; })) return false;
             for (std::size_t j = 0; used && j < i; ++j)
                 if (std::equal(in, in + 32, entry_at(bytes, j))) return false;
         }
@@ -224,7 +269,9 @@ private:
         for (std::size_t i = 0; i < kTrusted; ++i) {
             const auto* in = entry_at(bytes, i);
             std::copy_n(in, 32, entries_[i].key.begin());
-            entries_[i].order = get_u32(in + 32);
+            std::copy_n(in + 32, 16, entries_[i].mine.begin());
+            std::copy_n(in + 48, 16, entries_[i].theirs.begin());
+            entries_[i].order = get_u32(in + 64);
         }
         flags_ = bytes[4];
         next_order_ = get_u32(bytes.data() + 8);
