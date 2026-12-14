@@ -4,6 +4,34 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-13
 
+### OT-0441 The device screen reads its saved values by itself after a reconnect (I-348)
+
+Part of #95. Desk work from the 2026-12-13 bench logs (in a local folder, not in this repository); no board or
+phone was touched.
+
+- Seen: after a board's `ot_state` was erased and the phone reconnected, setup stopped on "Step 4 of 5 · Your radio
+  region" with Save region greyed and "Your device didn't answer yet." on both phones, twice; the boards had kept
+  US915, and Try again cleared it at once.
+- Cause: board A's log for the 11:18 reconnect has the status read (companion command kind 1), the name read (4),
+  the clock (5), the group read (11) and a run of chat polls (12), then only the 30 s status reads, and no region
+  read (6) until about 110 s later, with Try again. The step asked for the region while the app's lane to the
+  device was held by that start-of-connection work; the app turned the read away without sending it
+  (`BleCompanionRuntime.configurationOperation`, or the session busy with a poll), and the screen had already
+  marked the read as asked (`attemptedRegionRead`), so it showed the Try again row and asked nothing more. The
+  name and profile reads had the same rule.
+- Fix (`BleConfigurationPanel`, `V1SettingsRead`): only a read that went out counts. One turned away is asked again
+  1.5 s later, up to 10 times; one that went out and got no answer (the 6 s timeout) is asked once more. The Try
+  again row shows only after that, and Try again starts these asks over. A value that came back starts the next
+  read's asks over, so a region the person saves (the device's answer clears the revision) is read back by itself
+  instead of stopping on Try again.
+- The file is now stored with LF line endings like the other Kotlin sources (it was CRLF).
+- Tests: `BleConfigurationPanelTest` (new; the real panel with a test controller): the bench (lane held, the
+  read turned away, asked again by itself, step 5 after the answer), turned away every time (Try again after
+  10 asks, then asks at once), an unanswered read asked once more, Save region read back by itself, the read
+  rules. With the old one-ask rule four of the five fail. Gates: `:protocol:test` 177,
+  `:app:testDebugUnitTest` 1,257 and `:app:testReleaseUnitTest` 1,020 tests, no failures; `lintDebug` no issues.
+- Phone check left: erase a board's settings and reconnect; setup moves past "Your radio region" without Try again.
+
 ### OT-0430 A group message is never turned away without a word (I-331)
 
 Part of #95. Found with I-330 (2026-12-11 PM rerun); same defect on the group chat's own path. Follows

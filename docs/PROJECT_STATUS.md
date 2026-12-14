@@ -176,6 +176,11 @@ On a fresh launch, a returning device opens its unfinished setup after the app
 reads the current setup state. The [I-023 progress entry](PROGRESS_LOG.md#ot-0170a-clarify-tester-wording-and-resume-setup-i-023)
 describes the host regressions. Phone acceptance remains open.
 
+The device screen reads its saved name, radio region and profile by itself also right after a reconnect,
+when the app's lane to the device is busy: a read turned away is asked again a moment later, and Try again
+shows only when the device really didn't answer (2026-12-13 bench, I-348; host-tested in a topic, phone
+check pending; [progress entry](PROGRESS_LOG.md#ot-0441-the-device-screen-reads-its-saved-values-by-itself-after-a-reconnect-i-348)).
+
 ## Android reconnect and status refresh
 
 The 2026-12-03 bench recheck found that the app never said the phone's Bluetooth was off
