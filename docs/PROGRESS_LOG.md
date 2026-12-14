@@ -21,6 +21,10 @@ Part of #95. CI only; no app code, board or phone.
   `~/.m2/repository/org/robolectric`. setup-gradle stays for wrapper validation with its cache off. An entry is
   saved only after a passing run; PRs read main's. The V1-Test job is unchanged. The test step prints the files
   restored and downloaded, and warns if an exact hit still downloads (then raise `v1`). Same tasks as before.
+- Result (PR #442, run 49196413371, the unit-test job): attempt 1 found no entry, downloaded 883 Gradle
+  dependency files and 8 Robolectric files, passed and saved the entry; attempt 2 restored it by exact match
+  (883 and 8 files) and downloaded 0 and 0. Both took about 13.5 minutes: the time is the tests and lint, the
+  cache removes the Maven Central dependency, not run time.
 
 ### OT-0436 Late ACKs and lost renewal frames no longer cost a chat its keys (Portfolio I-335, I-350)
 
