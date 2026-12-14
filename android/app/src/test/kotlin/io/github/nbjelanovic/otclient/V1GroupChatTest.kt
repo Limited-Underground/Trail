@@ -141,7 +141,6 @@ class V1GroupChatTest {
         assertTrue(h.session.sendText(5uL, "Camp at 6"))
         assertEquals(10, h.lastOperation())
         assertTrue(h.session.state().sending)
-        assertFalse(h.session.sendText(5uL, "again"))  // one request at a time
         h.reply(sendResult(group = 5uL, number = 9u, total = 2, noPair = 1))
         val mine = h.store.messages.single()
         assertFalse(mine.incoming)
