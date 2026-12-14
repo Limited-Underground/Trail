@@ -3640,6 +3640,28 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun aGroupActionTappedWhileAJoinProgressReadIsOutGoesOnceTheReadIsAnswered() {
+        // I-202, 2026-12-02 bench: a tap landed while the Group tab's 2-second Join Progress read was out and was
+        // refused with "The group request could not start"; nothing reached the board.
+        val wire = GroupRosterResponseFixture
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true)
+        f.name()
+        f.clock()
+        val owner = assertNotNull(f.owner)
+        assertTrue(owner.submitBoardGroupAction(V1BoardGroupAction.JoinProgress))
+        val read = f.last()
+        assertContentEquals(wire.message(8), read.payload)
+        val writes = f.gatt.commands.size
+        assertTrue(owner.submitBoardGroupAction(V1BoardGroupAction.Refresh), "kept, not refused")
+        assertEquals(writes, f.gatt.commands.size, "nothing more is written while the read is out")
+        assertTrue(owner.state.groupRoster.busy)
+        f.respond(0x8f, wire.message(8) + ByteArray(12))
+        assertContentEquals(wire.message(wire.DISCOVER), f.last().payload, "the tapped action goes at once")
+        assertEquals(1, f.gatt.commands.count { groupFrameCodec.decodeFrame(it, 5)?.payload?.getOrNull(5) == wire.DISCOVER.toByte() })
+        owner.close()
+    }
+
+    @Test
     fun groupChatReadsTheGroupsAfterConnectingThenAsksForTextsAndSendsOnce() {
         val wire = GroupRosterResponseFixture
         val received = mutableListOf<V1GroupChatMessage>()
