@@ -240,6 +240,37 @@ class V1GroupChatTest {
         assertEquals("Now", sentText(idle.sent.single().second))
     }
 
+    @Test fun quickStatusesTappedWhileTheLaneIsHeldGoInTheOrderTapped() {
+        // I-331 review: the first status waited as the typed text and the second jumped ahead of it.
+        val help = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
+        val ok = V1QuickStatusComposer.label(CompanionQuickStatus.OK)
+        val h = Harness()
+        assertTrue(h.session.poll())
+        val poll = h.sent.last().first
+        assertTrue(h.session.sendText(5uL, help))
+        assertTrue(h.session.sendText(5uL, ok))
+        assertTrue(h.session.sendText(5uL, "Camp at 6"), "a typed text waits behind the statuses")
+        h.session.receive(poll, CompanionGroupConfigurationCodec.decodeResult(header(11, 5)))
+        listOf(help to 1u, ok to 2u, "Camp at 6" to 3u).forEach { (text, number) ->
+            assertTrue(h.session.sendWaiting())
+            assertEquals(text, sentText(h.sent.last().second))
+            h.reply(sendResult(5uL, number, total = 1, noPair = 0))
+        }
+        assertFalse(h.session.waiting)
+        assertEquals(listOf(help, ok, "Camp at 6"), h.store.messages.map { it.text })
+        // The same with the runtime holding the lane, and nothing else out.
+        val idle = Harness()
+        assertTrue(idle.session.sendText(5uL, help, laneFree = false))
+        assertTrue(idle.session.sendText(5uL, ok, laneFree = false))
+        assertTrue(idle.session.sendText(5uL, "Now"), "the lane is free, but statuses still wait: it goes after them")
+        assertTrue(idle.sent.isEmpty())
+        listOf(help to 1u, ok to 2u, "Now" to 3u).forEach { (text, number) ->
+            assertTrue(idle.session.sendWaiting())
+            assertEquals(text, sentText(idle.sent.last().second))
+            idle.reply(sendResult(5uL, number, total = 1, noPair = 0))
+        }
+    }
+
     @Test fun everyGroupSendTurnedAwaySaysWhyInItsChatAndLogsTheCheck() {
         // I-331: the group chat kept the text and said nothing, and nothing reached any log.
         val h = Harness()

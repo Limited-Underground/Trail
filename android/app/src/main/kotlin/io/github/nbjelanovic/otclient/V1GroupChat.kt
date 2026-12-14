@@ -361,8 +361,9 @@ internal class BleGroupMessageSession(
             return true
         }
         store.notify(null, null)
-        if (busy || !laneFree) {
-            userNext = send
+        // Statuses keep their tap order in statusNext; a typed text never goes ahead of statuses still waiting.
+        if (busy || !laneFree || statusNext.isNotEmpty()) {
+            if (V1SendPause.alwaysSent(text)) statusNext.addLast(send) else userNext = send
             changed()
             return true
         }
