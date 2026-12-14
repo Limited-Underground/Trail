@@ -4,6 +4,36 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-13
 
+### OT-0439 End, Remove from contacts and silent Block on the phone (I-352, D-295, D-296)
+
+Part of #95. Desk work on top of OT-0438; no board or phone was touched. D-296 corrected D-295 after the first
+build: Block is fully silent, and contacts can always start again; this entry describes the corrected build.
+
+- Block is silent: the blocked side's chat stays as it was, its box usable; a text that goes unanswered shows only
+  "Messages aren't getting through" / "Not delivered", as after End. The greyed box of the first build is gone.
+- Contacts > a contact > Start a chat starts the chat again with no search: the phone sends OTDC 28 with the
+  contact's key and the device asks the contact's device straight away, so it works while either device is not
+  discoverable. Both phones then run begin, review, accept and finish without asking (the asking phone accepts only
+  the contact's key, else declines, and runs a start by itself only while it asked). "Asking", "Setting up", then
+  the chat opens; no answer, or a contact the device can't start again with, says only that the device can't be
+  reached now, with Add a person instead; a contact the two devices have not yet exchanged what starting again
+  needs with (the device says `unavailable`) says to chat once more with the devices near each other. A chat that can't connect offers "Start the chat again" in Chat options.
+  The other phone runs its side from the device's start (`again`) with no card; a first-time start still waits for
+  the request cards (S5).
+- The chat window continues: when the device drops a chat by itself and lists the same device under new keys
+  within 10 minutes, its messages and draft move to the new chat; a chat this phone ended or blocked is forgotten
+  as before (a new chat there starts empty).
+- Remove from contacts asks the device first (OTDC 26); the contact, nickname and mutes go only on its ok; refused
+  while a chat is on the device; not connected says so.
+- Settings > Name people nearby see: "Only my contacts can ask to chat" (OTDC 27), read when shown.
+- Right after Block: "Also hide from people nearby?" (Discoverable off, the name kept; contacts can still start a
+  chat again) and "Only let my contacts ask to chat?", one tap each, only for what is still off.
+- End dialog: "To talk again, start a chat from Contacts."
+- Tests: `V1EndRemoveBlockTest` and `V1EndRemoveBlockUiTest` (Robolectric: the blocked side's chat looks ordinary);
+  `V1ChatOptionsUiTest` updated. Gates: `:protocol:test` 178, `:app:testDebugUnitTest` 1,280 and
+  `:app:testReleaseUnitTest` 1,039 tests, no failures; `lintDebug` no issues.
+- Bench must show: the step table in PR #440.
+
 ### OT-0438 End, Remove from contacts and silent Block on the board (I-352, D-295, D-296)
 
 Part of #100. Desk work; no board or phone was touched. D-296 corrected D-295 after the first build: Block is fully

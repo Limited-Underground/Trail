@@ -15,15 +15,25 @@ import io.github.nbjelanovic.otprotocol.MeshTrailPublicName
 /** Where an invitation to talk outside a group stands (A6). The board owns consent; this only mirrors it. */
 sealed interface V1DirectInvite {
     data object None : V1DirectInvite
-    data class Waiting(val role: CompanionDirectRole, val code: Int) : V1DirectInvite {
-        override fun toString() = "Waiting(role=$role, code=redacted)"
+    /**
+     * [again] (D-295): a chat started again with a contact, run without asking the person. [expected]: the hex of
+     * the contact's full key this phone asked (the one who starts); null on the side the device answered by itself
+     * (its device trusts the other one and keeps the pairing to exactly that key).
+     */
+    data class Waiting(
+        val role: CompanionDirectRole,
+        val code: Int,
+        val again: Boolean = false,
+        val expected: String? = null,
+    ) : V1DirectInvite {
+        override fun toString() = "Waiting(role=$role, again=$again, code=redacted)"
     }
     /** Both people compare [checkCode] before either accepts. */
-    data class Review(val binding: CompanionDirectBinding) : V1DirectInvite {
+    data class Review(val binding: CompanionDirectBinding, val again: Boolean = false) : V1DirectInvite {
         val checkCode: String get() = binding.peerCheckCode()
     }
     /** This board said yes; waiting for the other board to confirm. */
-    data class Finishing(val binding: CompanionDirectBinding) : V1DirectInvite
+    data class Finishing(val binding: CompanionDirectBinding, val again: Boolean = false) : V1DirectInvite
     /**
      * [binding]: the chat it is about, when there is one: the chat just started (CONNECTED, I-326) or the chat
      * this device already has with that device (ALREADY, I-325).
@@ -33,6 +43,11 @@ sealed interface V1DirectInvite {
 
 /** Text message ids stay below the board's location id space (top bit set). */
 internal const val TEXT_ID_MAX = 0x7fff_ffffu
+
+/** D-295: how long a chat the device dropped by itself keeps its messages for the same device's new chat. */
+internal const val DIRECT_CARRY_MILLIS = 10L * 60_000L
+
+private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 
 /**
  * D-264 (I-213): a sent text stays on this phone until the other phone says it has it ("collected").
@@ -161,6 +176,13 @@ class V1DirectConversations(
     private var deliveryTurn = 0
     /** A board with no room for another receipt is asked again after [DIRECT_BUSY_RETRY_MILLIS], so other polls still run. */
     private val collectedPause = HashMap<CompanionDirectBinding, Long>()
+    /** D-295: chats this phone asked its device to end or block: their messages go when the device drops them. */
+    private val endedHere = HashSet<CompanionDirectBinding>()
+    /**
+     * D-295: a chat the device dropped by itself (it started again with the same device, under new keys): its
+     * messages wait here, by the other device's key, for the new chat to show ([DIRECT_CARRY_MILLIS]).
+     */
+    private val carried = HashMap<String, Pair<CompanionDirectBinding, Long>>()
 
     val conversations: List<V1DirectConversation> get() = slots.filterNotNull()
 
@@ -185,6 +207,25 @@ class V1DirectConversations(
         return CompanionDirectCommand.Begin(role, code)
     }
 
+    /**
+     * D-295: the device's start of a chat started again (people nearby), run without asking. [expected]: the
+     * contact's key this phone asked, when it is the one who starts; the review must reach exactly that key.
+     */
+    fun startAgain(role: CompanionDirectRole, code: Int, expected: ByteArray?): CompanionDirectCommand? {
+        if (invite is V1DirectInvite.Waiting || invite is V1DirectInvite.Review || invite is V1DirectInvite.Finishing) return null
+        if (code !in CompanionDirectConfigurationCodec.CODE_MIN..CompanionDirectConfigurationCodec.CODE_MAX) return null
+        invite = V1DirectInvite.Waiting(role, code, again = true, expected = expected?.let(::hex))
+        return CompanionDirectCommand.Begin(role, code, peopleNearby = true)
+    }
+
+    /** D-295: true while a chat started again is being set up. */
+    val startingAgain: Boolean get() = when (val i = invite) {
+        is V1DirectInvite.Waiting -> i.again
+        is V1DirectInvite.Review -> i.again
+        is V1DirectInvite.Finishing -> i.again
+        else -> false
+    }
+
     /** Ask the board which peer the authenticated attempt reached. Repeat while it is busy. */
     fun pollReview(): CompanionDirectCommand? = CompanionDirectCommand.Review.takeIf { invite is V1DirectInvite.Waiting }
 
@@ -205,10 +246,11 @@ class V1DirectConversations(
         (0 until CompanionDirectConfigurationCodec.CONVERSATIONS).map { CompanionDirectCommand.Read(it) }
 
     fun end(binding: CompanionDirectBinding): CompanionDirectCommand? =
-        conversation(binding)?.let { CompanionDirectCommand.End(binding) }
+        conversation(binding)?.let { endedHere += binding; CompanionDirectCommand.End(binding) }
 
     fun block(binding: CompanionDirectBinding): CompanionDirectCommand {
         // Blocking is allowed from a pending review too; the board refuses anything it cannot bind.
+        endedHere += binding
         return CompanionDirectCommand.Block(binding)
     }
 
@@ -436,8 +478,21 @@ class V1DirectConversations(
     fun onResult(result: CompanionDirectResult): CompanionDirectCommand? = when (result) {
         is CompanionDirectResult.Plain -> onPlain(result)
         is CompanionDirectResult.Reviewed -> {
-            if (invite is V1DirectInvite.Waiting) invite = V1DirectInvite.Review(result.binding)
-            null
+            val waiting = invite as? V1DirectInvite.Waiting
+            when {
+                waiting == null -> null
+                // D-295: a chat started again is accepted without asking, only for the device asked (the board
+                // keeps the pairing to the trusted key on the side it answered by itself).
+                waiting.again && waiting.expected != null && hex(result.binding.peer) != waiting.expected -> {
+                    invite = V1DirectInvite.Ended(V1DirectOutcome.NOT_CONNECTED)
+                    CompanionDirectCommand.Decline
+                }
+                waiting.again -> {
+                    invite = V1DirectInvite.Review(result.binding, again = true)
+                    CompanionDirectCommand.Accept(result.binding)
+                }
+                else -> { invite = V1DirectInvite.Review(result.binding); null }
+            }
         }
         is CompanionDirectResult.Conversation -> {
             onConversation(result)
@@ -521,7 +576,7 @@ class V1DirectConversations(
                     invite = V1DirectInvite.Ended(if (failed) V1DirectOutcome.NOT_CONNECTED else outcome(status))
                 }
             CompanionDirectOperation.ACCEPT -> (invite as? V1DirectInvite.Review)?.let {
-                invite = if (status == CompanionDirectStatus.OK) V1DirectInvite.Finishing(it.binding) else refusedEnd(status, it.binding)
+                invite = if (status == CompanionDirectStatus.OK) V1DirectInvite.Finishing(it.binding, it.again) else refusedEnd(status, it.binding)
                 if (status == CompanionDirectStatus.OK) return CompanionDirectCommand.Finish(it.binding)
             }
             CompanionDirectOperation.DECLINE ->
@@ -577,12 +632,18 @@ class V1DirectConversations(
     private fun onConversation(result: CompanionDirectResult.Conversation) {
         val previous = slots[result.slot]
         val binding = result.binding
+        val now = nowMillis()
+        carried.entries.removeAll { (_, held) -> (now - held.second !in 0..DIRECT_CARRY_MILLIS).also { old -> if (old) forget(held.first) } }
         if (binding == null) {
             slots[result.slot] = null
-            previous?.let { forget(it.binding) }
+            previous?.let { park(it.binding, now) }
             return
         }
-        if (previous != null && previous.binding != binding) forget(previous.binding)
+        if (previous != null && previous.binding != binding) {
+            if (previous.binding.peer.contentEquals(binding.peer)) park(previous.binding, now) else forget(previous.binding)
+        }
+        // D-295: the same device's chat under new keys (started again): its messages continue here.
+        carried.remove(hex(binding.peer))?.let { (old, _) -> if (old != binding) adopt(old, binding) }
         // D-287: a name outside the public-name rules is not taken; one the board no longer reports (it restarted
         // and the devices have not sent their names again yet) stays.
         val reported = result.peerName?.takeIf {
@@ -593,7 +654,6 @@ class V1DirectConversations(
         // New keys (a restart or rekey): the board no longer answers for texts sent under the old ones.
         // I-335/I-351: the two devices just agreed those keys, so the other one can be reached: a text that never
         // got through under the old keys goes again now (in send order, resendDue), not when its timer says.
-        val now = nowMillis()
         val renewed = result.state == CompanionDirectState.READY && result.generation != 0uL
         messages[binding]?.let { list ->
             for (i in list.indices) {
@@ -611,7 +671,30 @@ class V1DirectConversations(
         }
     }
 
+    /**
+     * D-295: a chat the device no longer lists. One this phone ended or blocked is forgotten. One the device dropped
+     * by itself keeps its messages a while, in case the same device's chat comes back under new keys.
+     */
+    private fun park(binding: CompanionDirectBinding, now: Long) {
+        if (slots.any { it?.binding == binding }) return  // still listed in another slot
+        if (endedHere.remove(binding)) { forget(binding); return }
+        carried.put(hex(binding.peer), binding to now)?.let { (older, _) -> if (older != binding) forget(older) }
+    }
+
+    /** D-295: [old]'s messages and draft move to [new], the same device's chat under new keys. */
+    private fun adopt(old: CompanionDirectBinding, new: CompanionDirectBinding) {
+        // Texts still waiting go again under the new keys as after any key change (D-264, onConversation).
+        messages.remove(old)?.let { list -> messages.getOrPut(new) { mutableListOf() }.addAll(0, list) }
+        drafts.remove(old)?.let { draft -> if (new !in drafts) drafts[new] = draft }
+        seen.remove(old)?.let { ids -> seen.getOrPut(new) { LinkedHashSet() }.addAll(ids) }
+        cursors.remove(old)
+        collected.remove(old)
+        collectedPause.remove(old)
+        endedHere.remove(old)
+    }
+
     private fun forget(binding: CompanionDirectBinding) {
+        endedHere.remove(binding)
         drafts.remove(binding)
         messages.remove(binding)
         cursors.remove(binding)

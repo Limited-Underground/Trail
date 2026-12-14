@@ -250,8 +250,9 @@ End, Remove from contacts and Block follow D-295 and D-296 on the board: End kee
 either person can start the chat again from Contacts without a search, a code or an Accept, also while the other
 device is not discoverable (a request only the two boards' contact secret can make); Remove makes the board forget
 it; Block is silent: the board answers the blocked device nothing anywhere (requests, texts, its searches) and the
-other side's chat stays as it was; a new "Only my contacts can ask to chat" setting (host-tested in a topic, bench
-pending;
+other side's chat stays as it was; a new "Only my contacts can ask to chat" setting; on the phone Start a chat from Contacts
+starts it again by the contact's key, also with either device hidden, and Remove goes through the device
+(host-tested in topics, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0438-end-remove-from-contacts-and-silent-block-on-the-board-i-352-d-295-d-296)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;

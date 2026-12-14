@@ -1,0 +1,348 @@
+package io.github.nbjelanovic.otclient
+
+import io.github.nbjelanovic.otprotocol.CompanionContactsOnlyAction
+import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
+import io.github.nbjelanovic.otprotocol.CompanionDirectCommand
+import io.github.nbjelanovic.otprotocol.CompanionDirectConfigurationCodec
+import io.github.nbjelanovic.otprotocol.CompanionDirectOperation
+import io.github.nbjelanovic.otprotocol.CompanionDirectRole
+import io.github.nbjelanovic.otprotocol.CompanionDirectState
+import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
+import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * D-295 on the phone: a chat started again from Contacts (no code, no Add a person, no Accept, and only for the
+ * contact asked), the other side's start run without a card, Remove asking the device first, contacts-only, the
+ * offer after Block, a closed chat, and messages that continue when the same device's chat comes back.
+ */
+class V1EndRemoveBlockTest {
+    private val peer = ByteArray(32) { (it + 1).toByte() }
+    private val other = ByteArray(32) { (it + 0x61).toByte() }
+    private val scope = ByteArray(32) { (it + 0x41).toByte() }
+    private val scope2 = ByteArray(32) { (it + 0x21).toByte() }
+    private val binding = CompanionDirectBinding(peer, scope)
+
+    private class Harness {
+        var now = 1_000L
+        var elapsed = 10_000L
+        val store = V1DirectChatStore { now }.also { it.elapsedMillis = { elapsed } }
+        val sent = mutableListOf<Pair<UInt, CompanionDirectCommand>>()
+        val removed = mutableListOf<ByteArray>().also { list -> store.contactRemoved = { list += it } }
+        private var next = 1u
+        val session = BleDirectSession(store, { true }, { next++ }, { id, bytes ->
+            sent += id to checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(bytes)); true
+        }, {}, { _, _ -> })
+
+        val last get() = sent.last()
+        fun answer(payload: ByteArray) = assertTrue(session.receive(last.first, payload))
+        fun drainReads(conversations: Map<Int, ByteArray> = emptyMap()) {
+            while (session.waiting) {
+                assertTrue(session.poll())
+                when (val c = last.second) {
+                    is CompanionDirectCommand.Read -> answer(conversations[c.slot] ?: BleDirectSessionTest.readEmpty(c.slot))
+                    is CompanionDirectCommand.ReadBlocked -> answer(BleDirectSessionTest.blocked(c.slot, null))
+                    else -> error("unexpected $c")
+                }
+            }
+        }
+        /** Polls until a command of type T goes out. */
+        inline fun <reified T : CompanionDirectCommand> pollFor(limit: Int = 10): T {
+            repeat(limit) {
+                assertTrue(session.poll())
+                val c = last.second
+                if (c is T) return c
+                answerQuietly(c)
+            }
+            error("no ${T::class.simpleName}")
+        }
+        fun answerQuietly(c: CompanionDirectCommand) = when (c) {
+            is CompanionDirectCommand.Read -> answer(BleDirectSessionTest.readEmpty(c.slot))
+            CompanionDirectCommand.ReadStart -> answer(plainOf(CompanionDirectOperation.START, CompanionDirectStatus.BUSY))
+            else -> answer(plainOf(operationOf(c), CompanionDirectStatus.BUSY))
+        }
+    }
+
+    @Test
+    fun aContactsChatStartsAgainWithNoSearchWithoutAskingAndOnlyForThatContact() {
+        val h = Harness()
+        h.session.connected(); h.drainReads()
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        val contact = h.store.contacts.all().single()
+        assertTrue(h.session.submit(V1DirectAction.StartAgain(contact, "Ana")))
+        // D-296: straight to the contact's device by its key: no search, so it works while either is hidden.
+        assertEquals(CompanionDirectCommand.Again(peer), h.last.second)
+        assertIs<V1StartAgain.Asking>(h.session.state().people.again)
+        assertTrue(h.sent.none { it.second is CompanionDirectCommand.Search })
+        h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        assertIs<V1StartAgain.Asking>(h.session.state().people.again)
+        // The device's start for it (no name: this phone has it): begun at once, as a people-nearby start.
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.ReadStart, h.last.second)
+        h.answer(startAsker())
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.START, 482913, peopleNearby = true), h.last.second)
+        assertIs<V1StartAgain.Connecting>(h.session.state().people.again)
+        h.answer(plainOf(CompanionDirectOperation.BEGIN))
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.Review, h.last.second)
+        h.answer(reviewed(peer, scope))
+        // Accepted without asking: the reviewed key is the contact's.
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.Accept(binding), h.last.second)
+        h.answer(plainOf(CompanionDirectOperation.ACCEPT))
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.Finish(binding), h.last.second)
+        h.answer(plainOf(CompanionDirectOperation.FINISH))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.CONNECTED, binding), h.store.model.invite)
+        assertIs<V1StartAgain.Started>(h.session.state().people.again)
+    }
+
+    @Test
+    fun aStartThatReachesAnotherKeyIsDeclined() {
+        val h = Harness()
+        h.session.connected(); h.drainReads()
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        assertTrue(h.session.submit(V1DirectAction.StartAgain(h.store.contacts.all().single(), "Ana")))
+        h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        h.pollFor<CompanionDirectCommand.ReadStart>(); h.answer(startAsker())
+        assertTrue(h.session.poll()); h.answer(plainOf(CompanionDirectOperation.BEGIN))
+        assertTrue(h.session.poll()); h.answer(reviewed(other, scope))
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.Decline, h.last.second)
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.NOT_CONNECTED), h.store.model.invite)
+        assertIs<V1StartAgain.NotReached>(h.session.state().people.again)
+    }
+
+    @Test
+    fun aContactTheDeviceCantStartAgainWithOrThatDoesNotAnswerIsNotReached() {
+        val h = Harness()
+        h.session.connected(); h.drainReads()
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        val contact = h.store.contacts.all().single()
+        // STALE: the device holds no contact secret with it (or it is not a contact there any more).
+        assertTrue(h.session.submit(V1DirectAction.StartAgain(contact, "Ana")))
+        h.answer(plainOf(CompanionDirectOperation.AGAIN, CompanionDirectStatus.STALE))
+        assertEquals(V1StartAgain.NotReached("Ana"), h.session.state().people.again)
+        assertTrue(h.session.submit(V1DirectAction.DismissStartAgain))
+        assertNull(h.session.state().people.again)
+        // UNAVAILABLE: a contact the devices haven't exchanged what starting again needs with yet: its own message.
+        assertTrue(h.session.submit(V1DirectAction.StartAgain(contact, "Ana")))
+        h.answer(plainOf(CompanionDirectOperation.AGAIN, CompanionDirectStatus.UNAVAILABLE))
+        val needs = h.session.state().people.again
+        assertEquals(V1StartAgain.NeedsChat("Ana"), needs)
+        assertTrue(V1ChatOptionsText.againText(needs!!).contains("chat with Ana once more"))
+        assertTrue(h.session.submit(V1DirectAction.DismissStartAgain))
+        assertNull(h.session.state().people.again)
+        // Out, but no answer within the request's time: not reached (never more than that).
+        assertTrue(h.session.submit(V1DirectAction.StartAgain(contact, "Ana")))
+        h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        h.pollFor<CompanionDirectCommand.ReadOutgoing>()
+        h.answer(outgoing(3))
+        assertEquals(V1StartAgain.NotReached("Ana"), h.session.state().people.again)
+        // A start the device says is this phone's own, while this phone asked nobody: never run by itself.
+        assertTrue(h.session.submit(V1DirectAction.DismissStartAgain))
+        h.store.startReads = true
+        h.pollFor<CompanionDirectCommand.ReadStart>()
+        h.answer(startAsker())
+        repeat(3) { if (h.session.poll()) h.answerQuietly(h.last.second) }
+        assertTrue(h.sent.none { it.second is CompanionDirectCommand.Begin })
+    }
+
+    @Test
+    fun theOtherSidesStartAgainRunsWithoutACardAndAFirstTimeStartWaits() {
+        val h = Harness()
+        h.store.startReads = true
+        h.session.connected(); h.drainReads()
+        assertEquals(DIRECT_IDLE_POLL_MILLIS, h.session.pollDelayMillis())
+        // A first-time start waits for the request cards (S5): nothing is begun.
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.ReadStart, h.last.second)
+        h.answer(start(CompanionDirectRole.JOIN, again = false))
+        assertFalse(h.session.waiting)
+        assertEquals(V1DirectInvite.None, h.store.model.invite)
+        // A start again: begun, reviewed and accepted with no card.
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.ReadStart, h.last.second)
+        h.answer(start(CompanionDirectRole.JOIN, again = true))
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.JOIN, 482913, peopleNearby = true), h.last.second)
+        h.answer(plainOf(CompanionDirectOperation.BEGIN))
+        assertTrue(h.session.poll()); h.answer(reviewed(peer, scope))
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.Accept(binding), h.last.second)
+    }
+
+    @Test
+    fun startReadsAreOffUnlessTheServiceTurnsThemOn() {
+        val h = Harness()
+        h.session.connected(); h.drainReads()
+        assertNull(h.session.pollDelayMillis())
+        assertFalse(h.session.poll())
+        assertTrue(h.sent.none { it.second == CompanionDirectCommand.ReadStart })
+    }
+
+    @Test
+    fun removeAsksTheDeviceFirst() {
+        val h = Harness()
+        h.session.connected(); h.drainReads()
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        assertTrue(h.session.submit(V1DirectAction.RemoveContact(peer)))
+        val forget = assertIs<CompanionDirectCommand.Forget>(h.last.second)
+        assertContentEquals(peer, forget.peer)
+        // Refused while a chat is on the device: the phone keeps the contact.
+        h.answer(plainOf(CompanionDirectOperation.FORGET, CompanionDirectStatus.REFUSED))
+        assertEquals(1, h.store.contacts.all().size)
+        assertEquals("End the chat with this device first.", h.session.state().notice)
+        assertTrue(h.removed.isEmpty())
+        assertTrue(h.session.submit(V1DirectAction.RemoveContact(peer)))
+        h.answer(plainOf(CompanionDirectOperation.FORGET))
+        assertTrue(h.store.contacts.all().isEmpty())
+        assertContentEquals(peer, h.removed.single())
+    }
+
+    @Test
+    fun contactsOnlyIsReadAndSetOnTheDevice() {
+        val h = Harness()
+        h.session.connected(); h.drainReads()
+        assertNull(h.session.state().contactsOnly)
+        assertTrue(h.session.submit(V1DirectAction.ReadContactsOnly))
+        assertEquals(CompanionDirectCommand.ContactsOnly(CompanionContactsOnlyAction.READ), h.last.second)
+        h.answer(contactsOnly(false))
+        assertEquals(false, h.session.state().contactsOnly)
+        assertTrue(h.session.submit(V1DirectAction.SetContactsOnly(true)))
+        assertEquals(CompanionDirectCommand.ContactsOnly(CompanionContactsOnlyAction.ON), h.last.second)
+        h.answer(contactsOnly(true))
+        assertEquals(true, h.session.state().contactsOnly)
+        assertTrue(h.session.submit(V1DirectAction.SetContactsOnly(false)))
+        h.answer(plainOf(CompanionDirectOperation.CONTACTS_ONLY, CompanionDirectStatus.UNAVAILABLE))
+        assertEquals(true, h.session.state().contactsOnly)
+        assertEquals("Your device didn't save that. Try again.", h.session.state().notice)
+    }
+
+    @Test
+    fun blockOffersHidingAndContactsOnlyOnce() {
+        val h = Harness()
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        assertTrue(h.session.submit(V1DirectAction.Block(binding)))
+        h.answer(plainOf(CompanionDirectOperation.BLOCK))
+        assertTrue(h.session.state().afterBlock)
+        assertTrue(h.session.submit(V1DirectAction.DismissAfterBlock))
+        assertFalse(h.session.state().afterBlock)
+    }
+
+    @Test
+    fun aBlockedSidesChatStaysOrdinaryWithItsComposer() {
+        // D-296: Block on the other side changes nothing here: the chat stays as it was, the box stays usable,
+        // and a text that goes unanswered says only that it did not get through.
+        val h = Harness()
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        assertTrue(h.session.state().chats.single().conversation.composerEnabled)
+        assertTrue(h.session.submit(V1DirectAction.Refresh))
+        h.drainReads(mapOf(0 to read(0, CompanionDirectState.ACCEPTED, 0uL, scope)))
+        val chat = h.session.state().chats.single()
+        assertEquals(CompanionDirectState.ACCEPTED, chat.conversation.state)
+        assertTrue(CompanionDirectState.entries.none { it.name == "CLOSED" })
+        assertTrue(listOf(CompanionDirectState.READY, CompanionDirectState.ACCEPTED, CompanionDirectState.ENDING)
+            .none { V1DirectChatRules.stateText(it).contains("block", ignoreCase = true) })
+    }
+
+    @Test
+    fun messagesContinueWhenTheSameDevicesChatComesBackUnderNewKeys() {
+        var now = 1_000L
+        val model = V1DirectConversations({ now }, firstMessageId = 1u)
+        model.onResult(conversation(0, CompanionDirectState.READY, 3uL, peer, scope))
+        model.onResult(received(0, 3uL, 1u, "Hello"))
+        assertEquals(1, model.messages(binding).size)
+        // The device dropped the chat by itself (started again), then lists the same device under new keys.
+        model.onResult(conversation(0, CompanionDirectState.EMPTY, 0uL, null, null))
+        now += 2_000L
+        val renewed = CompanionDirectBinding(peer, scope2)
+        model.onResult(conversation(1, CompanionDirectState.ACCEPTED, 0uL, peer, scope2))
+        assertEquals(listOf("Hello"), model.messages(renewed).map { it.text })
+        // Another device's chat never takes them.
+        val model2 = V1DirectConversations({ now }, firstMessageId = 1u)
+        model2.onResult(conversation(0, CompanionDirectState.READY, 3uL, peer, scope))
+        model2.onResult(received(0, 3uL, 1u, "Hello"))
+        model2.onResult(conversation(0, CompanionDirectState.EMPTY, 0uL, null, null))
+        model2.onResult(conversation(1, CompanionDirectState.ACCEPTED, 0uL, other, scope2))
+        assertTrue(model2.messages(CompanionDirectBinding(other, scope2)).isEmpty())
+        // Too late: the messages are gone.
+        now += DIRECT_CARRY_MILLIS + 1L
+        model2.onResult(conversation(2, CompanionDirectState.ACCEPTED, 0uL, peer, scope2))
+        assertTrue(model2.messages(CompanionDirectBinding(peer, scope2)).isEmpty())
+    }
+
+    @Test
+    fun aChatThisPhoneEndedStartsNewWhenItComesBack() {
+        val model = V1DirectConversations({ 1_000L }, firstMessageId = 1u)
+        model.onResult(conversation(0, CompanionDirectState.READY, 3uL, peer, scope))
+        model.onResult(received(0, 3uL, 1u, "Hello"))
+        assertEquals(CompanionDirectCommand.End(binding), model.end(binding))
+        model.onResult(conversation(0, CompanionDirectState.EMPTY, 0uL, null, null))
+        model.onResult(conversation(0, CompanionDirectState.ACCEPTED, 0uL, peer, scope2))
+        assertTrue(model.messages(CompanionDirectBinding(peer, scope2)).isEmpty())
+        assertTrue(model.messages(binding).isEmpty())
+    }
+
+    // Board results (firmware OTDC v1 layout).
+    private fun reviewed(key: ByteArray, s: ByteArray) =
+        header(8 + 64, CompanionDirectOperation.REVIEW).also { key.copyInto(it, 8); s.copyInto(it, 40) }
+    private fun read(slot: Int, state: CompanionDirectState, generation: ULong, s: ByteArray) =
+        header(8 + 12 + 64, CompanionDirectOperation.READ).also {
+            it[8] = slot.toByte(); it[9] = state.wire.toByte()
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(12, generation.toLong())
+            peer.copyInto(it, 20); s.copyInto(it, 52)
+        }
+    private fun conversation(slot: Int, state: CompanionDirectState, generation: ULong, key: ByteArray?, s: ByteArray?) =
+        checkNotNull(CompanionDirectConfigurationCodec.decodeResult(
+            header(8 + 12 + 64, CompanionDirectOperation.READ).also {
+                it[8] = slot.toByte(); it[9] = state.wire.toByte()
+                ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(12, generation.toLong())
+                key?.copyInto(it, 20); s?.copyInto(it, 52)
+            }))
+    private fun received(slot: Int, generation: ULong, id: UInt, body: String) = checkNotNull(
+        CompanionDirectConfigurationCodec.decodeResult(body.encodeToByteArray().let { bytes ->
+            header(28 + bytes.size, CompanionDirectOperation.RECEIVED).also {
+                it[8] = slot.toByte()
+                ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(12, generation.toLong()).putInt(20, id.toInt())
+                    .putInt(24, 0x1000 + id.toInt())
+                bytes.copyInto(it, 28)
+            }
+        }))
+    private fun start(role: CompanionDirectRole, again: Boolean) = header(8 + 32, CompanionDirectOperation.START).also {
+        it[8] = role.wire.toByte(); it[9] = 3; it[10] = if (again) 1 else 0
+        ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(12, 482913).putInt(16, 60_000)
+        "Ana".encodeToByteArray().copyInto(it, 20)
+    }
+    // D-296: the start the asking side's device gives: again, no name.
+    private fun startAsker() = header(8 + 32, CompanionDirectOperation.START).also {
+        it[8] = CompanionDirectRole.START.wire.toByte(); it[9] = 0; it[10] = 1
+        ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(12, 482913).putInt(16, 60_000)
+    }
+    private fun outgoing(state: Int) = header(12, CompanionDirectOperation.OUTGOING).also { it[8] = state.toByte() }
+    private fun contactsOnly(on: Boolean) = header(12, CompanionDirectOperation.CONTACTS_ONLY).also { it[8] = if (on) 1 else 0 }
+
+    companion object {
+        fun header(size: Int, op: CompanionDirectOperation, status: CompanionDirectStatus = CompanionDirectStatus.OK) =
+            ByteArray(size).also { "OTDC".encodeToByteArray().copyInto(it); it[4] = 1; it[5] = op.wire.toByte(); it[6] = status.wire.toByte() }
+        fun plainOf(op: CompanionDirectOperation, status: CompanionDirectStatus = CompanionDirectStatus.OK) = header(8, op, status)
+        fun operationOf(c: CompanionDirectCommand): CompanionDirectOperation = when (c) {
+            is CompanionDirectCommand.Search -> CompanionDirectOperation.SEARCH
+            is CompanionDirectCommand.ReadHeard -> CompanionDirectOperation.HEARD
+            is CompanionDirectCommand.Ask -> CompanionDirectOperation.ASK
+            is CompanionDirectCommand.Again -> CompanionDirectOperation.AGAIN
+            CompanionDirectCommand.ReadOutgoing -> CompanionDirectOperation.OUTGOING
+            CompanionDirectCommand.ReadStart -> CompanionDirectOperation.START
+            else -> error("unexpected $c")
+        }
+    }
+}
