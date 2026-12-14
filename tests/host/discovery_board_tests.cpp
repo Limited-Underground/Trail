@@ -801,6 +801,93 @@ void three_people_listed() {
     ++groups;
 }
 
+// D-295: a board's blocked and trusted keys.
+struct Keys final : DiscoveryPeerPolicy {
+    std::vector<IdentityKey> blocked, trusted;
+    bool only_contacts{false};
+    PeerStanding standing(const w::ProbeId& probe, const w::Salt& salt, const w::Token& token) override {
+        for (const auto& k : blocked) if (token_matches(k, probe, salt, token)) return PeerStanding::blocked;
+        for (const auto& k : trusted) if (token_matches(k, probe, salt, token)) return PeerStanding::trusted;
+        return PeerStanding::unknown;
+    }
+    bool contacts_only() override { return only_contacts; }
+};
+
+// The heard entry with this name's first letter.
+DirectConfigurationResult heard_named(Board& board, char first, std::uint64_t now) {
+    for (std::uint8_t i = 0; i < 16; ++i) {
+        const auto heard = board.simple(Op::heard, now, 0, i);
+        if (heard.status != Status::ok) break;
+        if (heard.discovery.name[0] == first) return heard;
+    }
+    return DirectConfigurationResult{Op::heard, Status::busy};
+}
+
+DirectConfigurationCommand ask_card(const DirectConfigurationResult& heard, bool again) {
+    DirectConfigurationCommand ask{Op::ask};
+    ask.discovery.probe = heard.discovery.probe;
+    ask.discovery.salt = heard.discovery.salt;
+    ask.discovery.token = heard.discovery.token;
+    ask.discovery.again = again ? 1 : 0;
+    return ask;
+}
+
+void starting_again_needs_trust_and_the_phone() {
+    scenario = "D-295 starting again through the board";
+    Board ana(1, "Ana"), bob(2, "Bob"), carol(3, "Carol");
+    Keys keys;
+    keys.trusted.push_back(ana.identity);
+    keys.blocked.push_back(carol.identity);
+    bob.discovery.set_policy(&keys);
+    Air air({&ana, &bob, &carol});
+    std::uint64_t t = 10000;
+    CHECK(ana.simple(Op::search, t, 1).status == Status::ok);
+    air.run(t, t + 3000);
+    t += 3000;
+    const auto heard = heard_named(ana, 'B', t);
+    CHECK(heard.status == Status::ok);
+    CHECK(ana.phone(ask_card(heard, true), t).status == Status::ok);
+    // Bob's phone is not linked: nothing is answered, and no card is held.
+    air.run(t, t + 7000);
+    t += 7000;
+    CHECK(bob.simple(Op::requests, t, 0, 0).status == Status::busy);
+    CHECK(bob.simple(Op::start, t).status == Status::busy && ana.simple(Op::start, t).status == Status::busy);
+    // Linked: Ana's next repeat is answered by Bob's board itself.
+    bob.discovery.set_phone_linked(true);
+    air.run(t, t + 4000);
+    t += 4000;
+    CHECK(bob.simple(Op::requests, t, 0, 0).status == Status::busy);
+    const auto sa = ana.simple(Op::start, t);
+    const auto sb = bob.simple(Op::start, t);
+    CHECK(sa.status == Status::ok && sb.status == Status::ok && sa.discovery.code == sb.discovery.code);
+    CHECK(sa.discovery.role == 1 && sa.discovery.again == 0 && sb.discovery.role == 2 && sb.discovery.again == 1);
+    const auto cb = bob.discovery.claim_start(PairingRole::responder, sb.discovery.code, t);
+    CHECK(cb && cb->again && candidate_matches(*cb, ana.identity) && !candidate_matches(*cb, carol.identity));
+    // Carol is blocked: her search never lists Bob (his board stays silent to
+    // her probes, D-295), and Bob's board sends nothing for them.
+    t += 20000;
+    const auto sent_before = air.sent;
+    const auto replies_before = bob.discovery.responder().replies_in_window(t);
+    CHECK(carol.simple(Op::search, t, 1).status == Status::ok);
+    air.run(t, t + 7000);
+    t += 7000;
+    CHECK(air.sent > sent_before);  // Carol's probes went
+    CHECK(heard_named(carol, 'B', t).status == Status::busy && heard_named(carol, 'A', t).status == Status::ok);
+    CHECK(bob.discovery.queued_frames() == 0 && bob.discovery.responder().replies_in_window(t) == replies_before);
+    // A phone that goes away can no longer have a chat started again.
+    bob.discovery.phone_gone();
+    t += 20000;
+    CHECK(ana.simple(Op::search, t, 1).status == Status::ok);
+    air.run(t, t + 3000);
+    t += 3000;
+    const auto again_heard = heard_named(ana, 'B', t);
+    CHECK(again_heard.status == Status::ok && ana.phone(ask_card(again_heard, true), t).status == Status::ok);
+    air.run(t, t + 7000);
+    t += 7000;
+    CHECK(bob.simple(Op::start, t).status == Status::busy && ana.simple(Op::start, t).status == Status::busy);
+    ++groups;
+}
+
 }  // namespace
 
 int main() {
@@ -820,6 +907,7 @@ int main() {
     a_frame_in_the_radio_goes_only_while_wanted();
     a_second_accept_waits_for_the_first_start();
     three_people_listed();
+    starting_again_needs_trust_and_the_phone();
     std::cout << "PASS " << groups << " board discovery groups\n";
     return 0;
 }

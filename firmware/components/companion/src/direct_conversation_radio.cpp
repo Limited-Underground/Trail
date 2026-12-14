@@ -84,6 +84,8 @@ DirectClaimStep DirectConversationRadio::claim_step(const DirectIdentity& scope,
 }
 
 bool DirectConversationRadio::quiesce_and_retire(const DirectIdentity& scope, std::uint64_t generation) {
+    // D-295: a Block's closed notice still uses these keys and lanes.
+    if (closing_ && closing_->binding.scope == scope) return false;
     if (claim_ && claim_->scope == scope && claim_->generation == generation) {
         // Stop the borrower and its queued copy before the lanes go.
         drop_text();
@@ -177,6 +179,8 @@ void DirectConversationRadio::clear_location(std::size_t slot) {
 }
 
 void DirectConversationRadio::close_live() {
+    // D-295: without the live chat a Block's notice cannot go; its keys may go.
+    closing_.reset();
     drop_text();
     if (queued_ != Queued::none) {
         port_.discard_queued();
@@ -206,6 +210,57 @@ void DirectConversationRadio::close_live() {
 void DirectConversationRadio::rest_live(std::uint64_t now) {
     if (live_) rest_until_[live_->slot] = now + kSlotRestMs;
     close_live();
+}
+
+// D-295: only the chat on the radio, with a live session on its current keys,
+// can carry the notice; anything else is retired at once, with nothing sent.
+bool DirectConversationRadio::announce_closed(std::size_t slot, const DirectBinding& binding) {
+    if (closing_ || !allowed_ || !live_ || live_->slot != slot || !(live_->binding == binding) || !text_ ||
+        text_generation_ == 0 || text_->send_state() == DirectTextSession::SendState::closed)
+        return false;
+    // Whatever this chat still had queued for the other board goes now.
+    for (auto& out : outbox_)
+        if (out.used && out.slot == slot && out.phase == DirectConfigurationDelivery::queued)
+            out.phase = DirectConfigurationDelivery::failed;
+    for (auto& receipt : receipts_)
+        if (receipt.used && receipt.slot == slot) receipt = {};
+    receipt_out_ = 0;
+    name_out_ = false;
+    text_->begin_closing();
+    closing_ = Closing{binding, port_.now_ms() + kClosedNoticeMs, false};
+    return true;
+}
+
+void DirectConversationRadio::end_closing() {
+    closing_.reset();
+    close_live();
+    // The Block's retirement waited for the notice: finish it now.
+    if (owner_ != nullptr) (void)owner_->finish_pending_retirements();
+}
+
+// D-295: the closing chat's notice goes once its session is free; ACKs the
+// other board owes are still sent and its ACK of the notice is taken, but no
+// DATA from it and no key renewal.
+void DirectConversationRadio::service_closing(std::uint64_t now) {
+    if (!live_ || !text_ || !(live_->binding == closing_->binding) || now >= closing_->until_ms ||
+        text_->send_state() == DirectTextSession::SendState::closed) {
+        if (closing_->sent) ++closed_counters_.unanswered;
+        end_closing();
+        return;
+    }
+    if (!closing_->sent && !text_->data_waiting()) {
+        if (++receipt_sequence_ >= kDirectIdSequenceLimit) receipt_sequence_ = 1;
+        if (!text_->send_closed(kDirectReceiptIdBase | receipt_sequence_, now)) {
+            end_closing();
+            return;
+        }
+        closing_->sent = true;
+    }
+    text_->service(now);
+    if (closing_ && closing_->sent && !text_->closed_in_flight()) {
+        ++closed_counters_.unanswered;  // its attempts ended without an ACK
+        end_closing();
+    }
 }
 
 void DirectConversationRadio::release_slot(std::size_t slot, const DirectBinding* ending) {
@@ -250,6 +305,7 @@ bool DirectConversationRadio::busy() const {
 // when idle, at most every kSwitchMs. Only a conversation whose own verified
 // rekey scope matches the frame takes it; the rekey checks the signature.
 void DirectConversationRadio::route_start(const std::uint8_t* frame, std::uint64_t now) {
+    if (closing_) return;  // D-295: a Block's notice keeps the live chat
     security_evaluation::InvitationKey wanted{};
     std::memcpy(wanted.data(), frame + 28, wanted.size());
     if (rekey_ && rekey_->packet_owner() == wanted) return;
@@ -407,6 +463,22 @@ void DirectConversationRadio::take_inbound(std::uint64_t now) {
     }
     if (text->kind == DirectTextSession::Payload::receipt) {
         mark_collected(text->collected_id);
+        return;
+    }
+    if (text->kind == DirectTextSession::Payload::closed) {
+        // D-295: the other board closed this exact chat (it blocked this
+        // one). It stays here as closed: no traffic, no renewal.
+        ++closed_counters_.received;
+        const auto binding = live_->binding;
+        const auto slot = live_->slot;
+        if (owner_->peer_closed(binding) == DirectResult::ok) {
+            for (auto& out : outbox_)
+                if (out.used && out.slot == slot && out.phase == DirectConfigurationDelivery::queued)
+                    out.phase = DirectConfigurationDelivery::failed;
+            for (auto& receipt : receipts_)
+                if (receipt.used && receipt.slot == slot) receipt = {};
+            close_live();
+        }
         return;
     }
     if (text->kind == DirectTextSession::Payload::name) {
@@ -696,6 +768,12 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         next_retire_ms_ = now + kRetireRetryMs;
         (void)owner_->finish_pending_retirements();
     }
+    // D-295: a Block's closed notice has the radio until it is done.
+    if (closing_) {
+        service_closing(now);
+        may_send_ = false;
+        return;
+    }
     if (live_) {
         const auto entry = owner_->entry(live_->slot);
         if (entry.state != DirectEntryState::accepted || !(entry.binding == live_->binding)) close_live();
@@ -764,6 +842,11 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
     send_offer(now);
     if (text_) {
         take_inbound(now);
+        // D-295: a closed notice from the other board ended this chat here.
+        if (!live_ || !text_) {
+            may_send_ = false;
+            return;
+        }
         send_name(now);
         send_receipt(now);
         text_->service(now);
@@ -806,6 +889,8 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
     if (!allowed_ || owner_ == nullptr || frame == nullptr || size == 0 || size > Rekey::Frame{}.bytes.size())
         return false;
     const auto now = port_.now_ms();
+    // D-295: while a Block's notice goes, no key renewal is answered.
+    if (closing_ && rekey_frame(frame, size)) return true;
     if (rekey_frame(frame, size)) {
         if (offer_frame(frame, size) && big_endian(frame + 8, 8) != kPurpose) return false;
         if (offer_frame(frame, size) && frame[5] == 1) route_start(frame, now);
@@ -846,6 +931,13 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
                 receipt.id == receipt_out_) receipt = {};
         if (receipt_out_ != 0) ++receipt_counters_.sent;
         receipt_out_ = 0;
+        return true;
+    case DirectTextSession::Ingress::closed_acknowledged:
+        // D-295: the other board has the closed notice; the keys can go.
+        if (closing_) {
+            ++closed_counters_.sent;
+            end_closing();
+        }
         return true;
     case DirectTextSession::Ingress::name_acknowledged:
         // D-287: the other board has this board's name for this lease.

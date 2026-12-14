@@ -181,4 +181,29 @@ class CompanionDirectConfigurationTest {
         assertEquals("CompanionDirectBinding(redacted)", binding.toString())
         assertTrue("Meet" !in CompanionDirectText(0, 1uL, 1u, "Meet").toString())
     }
+
+    @Test
+    fun d295RemoveContactsOnlyAgainAndClosed() {
+        val codec = CompanionDirectConfigurationCodec
+        assertContentEquals(row("forget"), codec.encode(CompanionDirectCommand.Forget(peer)))
+        assertEquals(CompanionDirectCommand.Forget(peer), codec.decodeCommand(row("forget")))
+        assertNull(codec.encode(CompanionDirectCommand.Forget(ByteArray(32))))
+        assertContentEquals(row("contacts-only-on"),
+            codec.encode(CompanionDirectCommand.ContactsOnly(CompanionContactsOnlyAction.ON)))
+        assertContentEquals(row("contacts-only-read"),
+            codec.encode(CompanionDirectCommand.ContactsOnly(CompanionContactsOnlyAction.READ)))
+        assertEquals(CompanionDirectResult.ContactsOnly(true), codec.decodeResult(row("contacts-only-ok-on")))
+        assertEquals(CompanionDirectResult.ContactsOnly(false), codec.decodeResult(row("contacts-only-ok-off")))
+        val again = assertIs<CompanionDirectCommand.Ask>(codec.decodeCommand(row("ask-again")))
+        assertTrue(again.again)
+        assertContentEquals(row("ask-again"), codec.encode(again))
+        val start = assertIs<CompanionDirectResult.PairingStart>(codec.decodeResult(row("start-again")))
+        assertTrue(start.again)
+        assertEquals(false, assertIs<CompanionDirectResult.PairingStart>(codec.decodeResult(row("start-ok-starts"))).again)
+        val closed = assertIs<CompanionDirectResult.Conversation>(codec.decodeResult(row("read-closed")))
+        assertEquals(CompanionDirectState.CLOSED, closed.state)
+        assertEquals(binding, closed.binding)
+        assertEquals("Ana", assertIs<CompanionDirectResult.Conversation>(codec.decodeResult(row("read-closed-name"))).peerName)
+        assertEquals("Forget(redacted)", CompanionDirectCommand.Forget(peer).toString())
+    }
 }

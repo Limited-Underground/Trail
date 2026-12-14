@@ -302,10 +302,12 @@ def run(output, cached_component=None, part="all"):
                   [ROOT / "tests/host/f5_pairing_nvs_stubs", f5_target, f5_components / "companion/include", *base,
                    f5_components / "identity/include", f5_components / "delivery/include"],
                   (), " actual F5 pairing NVS host groups")
+            # D-295: also people nearby's view of the catalog and trust (discovery tokens).
             suite("direct_conversation_owner_tests",
                   [f5_components / "companion/src/direct_conversation_owner.cpp",
+                   f5_components / "companion/src/discovery_tokens.cpp",
                    ROOT / "tests/host/direct_conversation_owner_tests.cpp"],
-                  [f5_components / "companion/include", *base], (),
+                  [f5_components / "companion/include", f5_components / "protocol/include", *base], (),
                   " direct-conversation owner scenario groups")
             suite("direct_protected_text_tests",
                   [*common, *f5_sources, f5_components / "companion/src/direct_conversation_owner.cpp",
@@ -328,7 +330,7 @@ def run(output, cached_component=None, part="all"):
                   # I-321/I-322/I-323: restart with a chat open, peer away, End.
                   # I-320/I-322: the peer silent then restarted; the chat stays Ready.
                   # D-287: the chat name exchange, with an older peer.
-                  cases=("", "cut-restart", "cut-leave", "restart-end", "silent-peer", "peer-name"),
+                  cases=("", "cut-restart", "cut-leave", "restart-end", "silent-peer", "peer-name", "block-notice"),
                   defines=("-DOPENTRAIL_HOST_F5_NVS_FIXTURE=1",))
             # F8 member messages: pair links over the kept QR pair keys, the
             # messenger, roster delivery and the lanes (real libsodium).

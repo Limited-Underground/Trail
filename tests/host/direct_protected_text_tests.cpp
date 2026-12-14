@@ -1904,6 +1904,110 @@ void radio_renewal_cut_at_each_pass(bool restart) {
 //   never answers busy for longer; once the peer is back, Need assistance goes.
 // - I-323: End works whatever the radio is doing, and an End that could not
 //   finish is finished by the board after a restart, by itself.
+void radio_block_notice() {
+    f5_test::active_case = "D-295: a chat between A and B";
+    fake::reset();
+    std::optional<Native> native_packets;
+    std::optional<target::DirectNvsStorage> native;
+    native_packets.emplace();
+    native.emplace();
+    CHECK(native_packets->ready() && native->ready());
+    CHECK(native_packets->board_pair_history_absent());
+    auto& scope = *native->scope(0);
+    const pairing_adapter_test::SessionStores stores{&scope.external(Store::journal),
+        &scope.external(Store::binding), &scope.external(Store::boot), &scope.external(Store::completion),
+        &scope, &scope, scope.archive_capacity()};
+    MemoryCatalog catalog_b;
+    Board board_a(InvitationRole::initiator, 1, 100, true, &stores);
+    Board board_b(InvitationRole::responder, 81, 50100, true);
+    Side a(board_a, 31), b(board_b, 131);
+    QueuedRadio queue_a, queue_b;
+    EndlessRandom random_a(5), random_b(6);
+    BoardRadioPort port_a(a, queue_a, &*native, &*native_packets), port_b(b, queue_b, nullptr, nullptr);
+    auto radio_a = std::make_unique<DirectConversationRadio>(port_a, queue_a, random_a);
+    DirectConversationRadio radio_b(port_b, queue_b, random_b);
+    AuthenticatedPairing fixture_a(a, &*native), fixture_b(b, nullptr);
+    RadioPairing pairing_a(fixture_a, &*native), pairing_b(fixture_b, nullptr);
+    auto owner_a = std::make_unique<Owner>(*native, pairing_a, *radio_a);
+    Owner owner_b(catalog_b, pairing_b, radio_b);
+    radio_a->bind(*owner_a);
+    owner_a->set_paced(true);
+    radio_b.bind(owner_b);
+    pairing_a.bind(*radio_a);
+    pairing_b.bind(radio_b);
+    begin(*owner_a, board_a);
+    begin(owner_b, board_b);
+    const auto ticket_a = owner_a->request(), ticket_b = owner_b.request();
+    std::optional<DirectBinding> binding_a, binding_b;
+    Limits limits{};
+    limits.direct_completion = true;
+    const auto result = pairing_adapter_test::drive(board_a, board_b, -1, -1, f5_test::pairing_code,
+        pairing_adapter_test::TailFault::none, limits, false, [&](std::uint64_t) {
+            if (binding_a) return;
+            const auto review_a = pairing_a.reviewed(ticket_a), review_b = pairing_b.reviewed(ticket_b);
+            if (!review_a || !review_b) return;
+            CHECK(owner_a->accept(board_a.authority.value, ticket_a) == DirectResult::ok);
+            CHECK(owner_b.accept(board_b.authority.value, ticket_b) == DirectResult::ok);
+            binding_a = review_a;
+            binding_b = review_b;
+        });
+    CHECK(result.a == Outcome::paired && result.b == Outcome::paired && binding_a && binding_b);
+    CHECK(owner_a->finish(board_a.authority.value, ticket_a) == DirectResult::ok);
+    CHECK(owner_b.finish(board_b.authority.value, ticket_b) == DirectResult::ok);
+    board_a.adapter.reset();
+    (void)board_a.session->close();
+    board_a.session.reset();
+    board_b.adapter.reset();
+    (void)board_b.session->close();
+    board_b.session.reset();
+    const auto slot_a = *owner_a->scope_slot(*binding_a), slot_b = *owner_b.scope_slot(*binding_b);
+    a.now = 200000;
+    b.now = 200000;
+    auto air = std::make_unique<Air>(Air{*radio_a, radio_b, queue_a, queue_b, a, b});
+    CHECK(air->until_ready(*owner_a, *binding_a, owner_b, *binding_b, 30000));
+
+    std::uint32_t next_id = 300;
+    const Packet note{'h', 'i'};
+    const auto got = [](DirectConversationRadio& radio, std::size_t slot, std::uint64_t gen, std::uint32_t sender) {
+        DirectReceivedText in{};
+        std::uint32_t cursor = 0;
+        for (int i = 0; i < 64 && radio.received(slot, gen, cursor, in) == DirectResult::ok; ++i) {
+            if (in.sender_id == sender) return true;
+            cursor = in.message_id;
+        }
+        return false;
+    };
+    {
+        const auto gen_a = generation(*owner_a, *binding_a), gen_b = generation(owner_b, *binding_b);
+        const auto id = next_id++;
+        CHECK(radio_b.send(slot_b, gen_b, id, note.data(), note.size()) == DirectResult::ok);
+        air->run(3000);
+        CHECK(got(*radio_a, slot_a, gen_a, id));
+    }
+
+    f5_test::active_case = "D-295: A blocks; one closed notice inside the chat's session, then nothing";
+    const auto gen_b = generation(owner_b, *binding_b);
+    CHECK(owner_a->block(*binding_a) == DirectResult::ok);
+    CHECK(owner_a->blocked(binding_a->peer) && radio_a->closing());
+    // A's chat is blocked at once: no traffic grant, nothing the phone can send.
+    CHECK(!owner_a->traffic_grant(*binding_a) && owner_a->entry(slot_a).state == DirectEntryState::ending);
+    air->run(6000);
+    CHECK(!radio_a->closing() && owner_a->entry(slot_a).state == DirectEntryState::empty);
+    CHECK(radio_a->closed_counters().sent == 1 && radio_b.closed_counters().received == 1);
+    // B keeps its chat (D-294), closed: no traffic, the read says closed.
+    CHECK(owner_b.entry(slot_b).state == DirectEntryState::closed && owner_b.entry(slot_b).binding == *binding_b);
+    CHECK(!owner_b.traffic_grant(*binding_b) && radio_b.send(slot_b, gen_b, next_id++, note.data(), note.size()) !=
+                                                     DirectResult::ok);
+    // Neither board puts anything on the air for this chat again: B renews no
+    // keys for it, A answers nothing.
+    const auto frames_before = air->frames;
+    air->run(200000);
+    CHECK(air->frames == frames_before);
+    CHECK(!radio_b.live_slot() && owner_b.entry(slot_b).state == DirectEntryState::closed);
+    // B's End still removes it there.
+    CHECK(owner_b.end(*binding_b) == DirectResult::ok && owner_b.entry(slot_b).state == DirectEntryState::empty);
+}
+
 void radio_restart_unreachable_and_end() {
     f5_test::active_case = "I-321: before any chat, no board-pair history";
     fake::reset();
@@ -2581,6 +2685,12 @@ int main(int argc, char** argv) {
     // peer away, End. A case of its own (about 20 s on the host).
     // I-320, I-322 (bench 2026-12-11 PM): the peer silent, then restarted.
     // D-287: the chat name exchange inside the session, with an older peer.
+    // D-295: Block sends one closed notice inside the chat's session.
+    if (argc == 2 && std::strcmp(argv[1], "block-notice") == 0) {
+        direct_text_test::radio_block_notice();
+        std::cout << "PASS 1 direct protected text groups (block-notice)\n";
+        return 0;
+    }
     if (argc == 2 && std::strcmp(argv[1], "peer-name") == 0) {
         direct_text_test::radio_peer_name();
         std::cout << "PASS 1 direct protected text groups (peer-name)\n";

@@ -142,7 +142,7 @@ void shared_vectors() {
             CHECK(false && "unknown vector kind");
         }
     }
-    CHECK(tokens >= 18 && bits == 3 && filters == 1 && frames == 5 && names >= 20);
+    CHECK(tokens >= 18 && bits == 3 && filters == 1 && frames == 6 && names >= 20);
     ++groups;
 }
 
@@ -196,15 +196,36 @@ void strict_decoding() {
     reply.name = name<20>("Ana ");
     CHECK(w::encode(reply, buf.data(), buf.size()) == 0);
 
+    // D-295: a probe with the searcher's token is 46 bytes; 28 stays valid.
+    {
+        w::Probe probe{};
+        probe.has_asker = true;
+        probe.asker[0] = 7;
+        probe.asker_salt[0] = 9;
+        n = w::encode(probe, buf.data(), buf.size());
+        CHECK(n == 46);
+        bytes.assign(buf.begin(), buf.begin() + n);
+        CHECK(w::decode(bytes.data(), bytes.size(), f) == w::DecodeResult::ok && f.probe.has_asker &&
+              f.probe.asker[0] == 7 && f.probe.asker_salt[0] == 9);
+        for (const std::size_t cut : {std::size_t{45}, std::size_t{29}}) {
+            CHECK(w::decode(bytes.data(), cut, f) == w::DecodeResult::bad_length);
+        }
+        CHECK(w::decode(bytes.data(), 28, f) == w::DecodeResult::ok && !f.probe.has_asker);
+    }
+
     w::Request request{};
     request.name = name<13>("Bob");
     n = w::encode(request, buf.data(), buf.size());
     CHECK(n == 44);
     bytes.assign(buf.begin(), buf.begin() + n);
-    for (std::uint8_t kind : {0, 4, 0xff}) {
+    for (std::uint8_t kind : {0, 5, 0xff}) {
         other = bytes; other[3] = kind;
         CHECK(w::decode(other.data(), other.size(), f) == w::DecodeResult::bad_field);
     }
+    // D-295: kind 4 starts a chat again with a contact.
+    other = bytes; other[3] = 4;
+    CHECK(w::decode(other.data(), other.size(), f) == w::DecodeResult::ok);
+    CHECK(f.type == w::FrameType::request && f.request.kind == w::RequestKind::again);
     request.kind = static_cast<w::RequestKind>(9);
     CHECK(w::encode(request, buf.data(), buf.size()) == 0);
 

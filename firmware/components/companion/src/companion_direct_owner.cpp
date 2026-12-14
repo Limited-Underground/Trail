@@ -165,9 +165,13 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
         case DirectEntryState::empty: result.binding = {}; break;
         case DirectEntryState::waiting_for_peer: result.state = State::waiting_for_peer; break;
         case DirectEntryState::ending: result.state = State::ending; break;
-        case DirectEntryState::accepted: {
-            const auto grant = owner_.traffic_grant(entry.binding);
-            result.state = grant ? State::ready : State::accepted;
+        case DirectEntryState::accepted:
+        case DirectEntryState::closed: {
+            const auto grant = entry.state == DirectEntryState::accepted ? owner_.traffic_grant(entry.binding)
+                                                                         : std::nullopt;
+            result.state = entry.state == DirectEntryState::closed ? State::closed
+                         : grant                                    ? State::ready
+                                                                    : State::accepted;
             result.generation = grant ? grant->generation : 0;
             // D-287: the name the other board sent inside this exact chat's session.
             DirectConfigurationPeerName name{};
@@ -190,6 +194,23 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
     case Op::unblock:
         result.status = status(owner_.unblock(command.binding.peer));
         return result;
+    case Op::forget:
+        result.status = status(owner_.forget(command.binding.peer));
+        return result;
+    case Op::contacts_only: {
+        // A set starts a fresh record when the stored one cannot be read.
+        auto* trust = owner_.trust();
+        const bool done = trust != nullptr && (command.contacts_only != 0
+                                                   ? trust->set_contacts_only(command.contacts_only == 2)
+                                                   : trust->load());
+        if (!done) {
+            result.status = Status::unavailable;
+            return result;
+        }
+        result.status = Status::ok;
+        result.contacts_only = trust->contacts_only() ? 1 : 0;
+        return result;
+    }
     case Op::read_blocked:
         if (command.slot >= kDirectConfigurationBlocked) return result;
         result.status = Status::ok;

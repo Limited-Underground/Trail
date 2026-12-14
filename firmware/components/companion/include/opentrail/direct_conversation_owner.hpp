@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "opentrail/direct_trust.hpp"
 #include "opentrail/persistent_storage_kv.hpp"
 #include "opentrail/selected_enrollment_request_owner.hpp"
 
@@ -33,8 +34,11 @@ enum class DirectResult : std::uint8_t {
 };
 
 // What the protected app may read about one conversation slot. Traffic
-// readiness is a separate, live question (traffic_grant).
-enum class DirectEntryState : std::uint8_t { empty, waiting_for_peer, accepted, ending };
+// readiness is a separate, live question (traffic_grant). D-295: closed is a
+// chat the other device closed with an authenticated notice inside the
+// chat's own session (it blocked this device); it stays on this board and
+// phone (D-294) but carries no traffic and renews no keys.
+enum class DirectEntryState : std::uint8_t { empty, waiting_for_peer, accepted, ending, closed };
 struct DirectEntry {
     DirectEntryState state{DirectEntryState::empty};
     DirectBinding binding{};
@@ -86,6 +90,16 @@ public:
     // exact allocator claim, or verify it is absent, including after reboot.
     virtual bool quiesce_and_retire(const DirectIdentity& scope,
                                     std::uint64_t generation) = 0;
+    // D-295 quiet Block: the chat in this slot is now blocked (saved). True
+    // when a closed notice goes to the other board inside that chat's live
+    // session first; quiesce_and_retire then refuses that scope until the
+    // notice is acknowledged or its time ends, and the retirement finishes
+    // later (finish_pending_retirements). False: no live session, retire now.
+    virtual bool announce_closed(std::size_t slot, const DirectBinding& binding) {
+        (void)slot;
+        (void)binding;
+        return false;
+    }
 };
 
 // Instantiate once with an exclusive, serialized catalog backend. Only the
@@ -126,6 +140,21 @@ public:
     // the exchange has not reviewed a peer yet. A blocked peer ends the attempt.
     DirectResult review(const DeviceNameAuthority&, DirectBinding& out);
 
+    // D-295: the board's trusted devices (End keeps the trust, Remove and
+    // Block take it away). Without one, nothing is trusted beyond the chats.
+    void bind_trust(DirectTrust* trust) { trust_ = trust; }
+    [[nodiscard]] DirectTrust* trust() const { return trust_; }
+    // A device this board finished a chat with and that is not blocked: on
+    // the trust list, or with a chat here (accepted or closed).
+    [[nodiscard]] bool trusted(const DirectIdentity& peer) const;
+    // Remove from contacts (OTDC 26): forget the trust. Refused while a chat
+    // with that device is on this board (the phone ends it first).
+    DirectResult forget(const DirectIdentity& peer);
+    // D-295 quiet Block, the other side: the board that blocked this one sent
+    // a closed notice inside exactly this chat's session. The chat stays
+    // (closed) with no traffic; ok also when it is closed already.
+    DirectResult peer_closed(const DirectBinding&);
+
     // Read-only views for the protected app. Empty when the catalog is not healthy.
     [[nodiscard]] bool healthy() const { return loaded_ && healthy_; }
     [[nodiscard]] DirectEntry entry(std::size_t slot) const;
@@ -157,7 +186,7 @@ public:
 
 private:
     enum class State : std::uint8_t {
-        empty, local_accepted, accepted, retiring_end, retiring_block, blocked
+        empty, local_accepted, accepted, retiring_end, retiring_block, blocked, closed
     };
     struct Record {
         DirectBinding binding{};
@@ -179,6 +208,9 @@ private:
     DirectResult block_reviewed(const DirectBinding&);
     bool finish_retirement(std::size_t slot);
     DirectResult activation_step(std::size_t index, const DirectBinding&);
+    bool has_chat(const DirectIdentity& peer) const;
+    void seed_trust();
+    void remember(const DirectIdentity& peer);
 
     // I-288: an activation between its durable steps (RAM only).
     struct Activation {
@@ -197,6 +229,11 @@ private:
     std::optional<DirectBinding> local_vote_;
     // The empty slot an invitation reserved at begin; accept uses only this one.
     std::optional<std::size_t> reserved_;
+    // D-295 starting again: the chat with the same device that this attempt
+    // replaces when both boards commit (RAM only; nothing is written for the
+    // new chat before then, so the catalog never holds two rows for a peer).
+    std::optional<std::size_t> replacing_;
+    DirectTrust* trust_{nullptr};
     std::array<bool, kConversations + kBlocked> live_{};
     Records records_{};
     std::uint64_t sequence_{};

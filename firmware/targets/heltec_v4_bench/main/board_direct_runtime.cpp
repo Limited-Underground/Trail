@@ -9,6 +9,7 @@
 #include "companion_group_runtime.hpp"
 #include "companion_nimble_gatt.hpp"
 #include "direct_nvs_storage.hpp"
+#include "direct_trust_storage.hpp"
 #include "enrollment_identity_nvs_storage.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -19,6 +20,7 @@
 #include "opentrail/companion_direct_owner.hpp"
 #include "opentrail/companion_location_owner.hpp"
 #include "opentrail/discovery_board.hpp"
+#include "opentrail/discovery_peer_policy.hpp"
 #include "opentrail/discovery_phone_watch.hpp"
 #include "companion_public_profile_storage.hpp"
 #include "opentrail/direct_conversation_owner.hpp"
@@ -108,6 +110,11 @@ public:
         bound_.bind(authority);
         bound_.on_change(&report);
     }
+    // D-295: the chat catalog's blocked and trusted devices and contacts-only.
+    void bind_policy(companion::discovery::DiscoveryPeerPolicy& policy) {
+        policy_ = &policy;
+        if (discovery_) discovery_->set_policy(policy_);
+    }
     // Makes the owner when it can and reloads the profile when it changed.
     // Then the phone check, once per main-loop tick (tick) and on every use.
     void prepare(std::uint64_t now_ms) {
@@ -118,6 +125,7 @@ public:
                 companion::discovery::IdentityKey identity{};
                 std::copy(key.begin(), key.end(), identity.begin());
                 discovery_.emplace(random_proxy(), identity);
+                discovery_->set_policy(policy_);
                 bound_.attach(*discovery_);
                 // The new owner needs the profile too.
                 profile_loaded_ = false;
@@ -175,6 +183,7 @@ private:
         if (change == Change::replaced) ESP_LOGI(kTag, "people nearby: another phone session; earlier state forgotten");
     }
     std::optional<companion::discovery::BoardDiscovery> discovery_;
+    companion::discovery::DiscoveryPeerPolicy* policy_{nullptr};
     companion::discovery::PhoneBoundDiscovery bound_;
     std::uint64_t next_key_try_ms_{0};
     std::uint32_t profile_generation_{0};
@@ -625,6 +634,23 @@ companion::ConfigurationDirectBackend& companion_direct_backend(
     static companion::ConfigurationDirectOwner backend{authority, owner, p, &radio, &phone_approvals(),
                                                       &discovery_holder()};
     static LocationSource location;
+    // D-295: trusted devices and contacts-only, bound before the catalog is
+    // read. About 2.4 KB (keys and the record buffer), made once in PSRAM like
+    // the chat radio so internal RAM does not grow (I-347). Identity keys only,
+    // no secrets.
+    static companion::DirectTrust* const trust = [] {
+        using Trust = companion::DirectTrust;
+        void* memory = heap_caps_aligned_alloc(alignof(Trust), sizeof(Trust), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (memory == nullptr) memory = heap_caps_aligned_alloc(alignof(Trust), sizeof(Trust), MALLOC_CAP_8BIT);
+        if (memory == nullptr) {
+            ESP_LOGE(kTag, "no memory for the trusted devices");
+            std::abort();
+        }
+        return new (memory) Trust{targets::heltec_v4_bench::direct_trust_storage()};
+    }();
+    static companion::discovery::ConversationPeerPolicy policy{owner};
+    owner.bind_trust(trust);
+    discovery_holder().bind_policy(policy);
     g_owner = &owner;
     // I-288: a chat renewal takes one durable step per main-loop pass.
     owner.set_paced(true);

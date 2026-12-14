@@ -409,6 +409,58 @@ void end_and_block_retire_an_accepted_conversation() {
     CHECK(f.read(1).state == State::empty && f.read(0, Op::read_blocked).binding.peer == second.peer);
 }
 
+// D-295: Remove from contacts (26), contacts-only (27) and a closed chat in
+// the read, through the real owner and codec.
+struct TrustStore final : DirectTrustStorage {
+    std::optional<std::array<std::uint8_t, DirectTrust::kRecordBytes>> durable;
+    bool fail{false};
+    Load load(std::uint8_t* out, std::size_t) override {
+        if (!durable) return Load::absent;
+        std::copy(durable->begin(), durable->end(), out);
+        return Load::present;
+    }
+    bool save(const std::uint8_t* bytes, std::size_t size) override {
+        if (fail) return false;
+        durable.emplace();
+        std::copy_n(bytes, size, durable->begin());
+        return true;
+    }
+};
+
+void remove_contacts_only_and_closed_chats() {
+    scenario = "D-295 forget, contacts-only, closed";
+    Fixture f;
+    DirectConfigurationCommand only{Op::contacts_only};
+    CHECK(f.run(only).status == Status::unavailable);  // no trust list on this board
+    TrustStore store;
+    DirectTrust trust{store};
+    f.owner.bind_trust(&trust);
+    const auto chat = contact(0x61);
+    f.accepted(chat);
+    DirectConfigurationCommand forget{Op::forget};
+    forget.binding.peer = chat.peer;
+    CHECK(f.run(forget).status == Status::refused);  // the chat is still here
+    // The other device closed it: the read says closed, with no traffic.
+    CHECK(f.owner.peer_closed(chat) == DirectResult::ok);
+    const auto read = f.read(0);
+    CHECK(read.status == Status::ok && read.state == State::closed && read.generation == 0 &&
+          read.binding == wire(chat));
+    CHECK(f.with_binding(Op::end, chat).status == Status::ok && f.read(0).state == State::empty);
+    CHECK(trust.contains(chat.peer));
+    CHECK(f.run(forget).status == Status::ok && !trust.contains(chat.peer));
+    // Read, on, off; an unsaved change is unavailable.
+    CHECK(f.run(only).status == Status::ok && f.run(only).contacts_only == 0);
+    only.contacts_only = 2;
+    auto result = f.run(only);
+    CHECK(result.status == Status::ok && result.contacts_only == 1 && trust.contacts_only());
+    only.contacts_only = 1;
+    store.fail = true;
+    CHECK(f.run(only).status == Status::unavailable);
+    store.fail = false;
+    result = f.run(only);
+    CHECK(result.status == Status::ok && result.contacts_only == 0 && !trust.contacts_only());
+}
+
 void send_waits_for_the_radio_route() {
     scenario = "send waits for the radio route";
     Fixture f;
@@ -867,6 +919,7 @@ int main() {
         another_owner_generation_cannot_read_or_answer,
         discovery_ops_reach_the_discovery_port,
         a_people_nearby_begin_needs_its_start,
+        remove_contacts_only_and_closed_chats,
     };
     for (const auto test : tests) test();
     std::cout << "PASS " << std::size(tests) << " direct configuration backend groups\n";

@@ -24,6 +24,19 @@
 // code route in checkpoint 1; this owner holds the exact binding they name.
 // Names here are claims, never shown with a Known/Verified mark (SR-6).
 //
+// D-295: who is asking. The request's own token, under the probe ID of our
+// reply it names, is checked against the board's keys (DiscoveryPeerPolicy).
+// A blocked device's request is dropped without a word, whatever its kind.
+// With contacts-only on, a first-time request from a device this board does
+// not trust is dropped the same way. A request to start again (kind again)
+// is answered by this board itself, with no Accept, only for a trusted
+// device and only while its phone is there to run the pairing; otherwise it
+// is dropped. Any of these drops looks like being out of range. The token is
+// computed from a public key, so anyone holding a trusted device's key can
+// make this board answer: the answer only starts a pairing that must reach
+// exactly that key (candidate_matches), so it costs one failed attempt and
+// reveals no more than the reply to the search already did.
+//
 // Time: a monotonic millisecond clock; if it steps back, the owner keeps the
 // latest time it saw, so no deadline, mute or limit restarts (as the
 // discovery owners).
@@ -46,6 +59,17 @@ inline constexpr std::size_t kTombstones = 8;
 inline constexpr std::size_t kPendingStarts = 4;
 inline constexpr char kRequestCodeDomain[] = "MeshTrail request code v1";
 
+// D-295: what this board knows about the device behind a one-time token.
+enum class PeerStanding : std::uint8_t { unknown, trusted, blocked };
+class DiscoveryPeerPolicy {
+public:
+    virtual ~DiscoveryPeerPolicy() = default;
+    [[nodiscard]] virtual PeerStanding standing(const wire::ProbeId& probe, const wire::Salt& salt,
+                                                const wire::Token& token) = 0;
+    // "Only my contacts can ask to chat"; on when it cannot be read.
+    [[nodiscard]] virtual bool contacts_only() = 0;
+};
+
 struct RequestLimits {
     std::uint64_t request_ms{300000};   // D-110: the human wait, at most 5 minutes
     std::uint64_t machine_ms{120000};   // OD-6: the pairing after the answer
@@ -66,6 +90,7 @@ struct PairingStart {
     wire::Nonce answer_nonce{};         // which answer this start comes from
     wire::Name<wire::kReplyNameMaxBytes> peer_name{};  // a claim, for the phone's card
     std::uint64_t machine_deadline_ms{0};
+    bool again{false};                  // D-295: starting a chat again (the phone runs it without asking)
 };
 
 // The pairing's candidate filter: true only for the identity key behind the
@@ -96,6 +121,7 @@ enum class RequestResult : std::uint8_t {
     held,           // a new waiting request for the phone
     repeat,         // a request already held, dismissed (Not now, Mute) or answered: nothing new
     answer_again,   // a request already accepted: send stored_answer() again
+    answered,       // D-295: a request to start again, answered now: send stored_answer()
 };
 
 // answered: the pairing reached the answering board's key (confirm_paired).
@@ -113,9 +139,15 @@ public:
     // unless the whole input is a valid name.
     bool set_name(const std::uint8_t* bytes, std::size_t size);
 
+    // D-295: the board's keys (blocked and trusted devices). Without one,
+    // nobody is blocked or trusted here and contacts-only is off.
+    void set_policy(DiscoveryPeerPolicy* policy) { policy_ = policy; }
+
     // Asker. One outgoing request at a time; a new Ask (or a cancel) replaces
-    // it and drops every start it gave that was not taken yet.
-    [[nodiscard]] std::optional<wire::Request> ask(const wire::PersonReply& picked, std::uint64_t now_ms);
+    // it and drops every start it gave that was not taken yet. again (D-295):
+    // a request to start again with a contact.
+    [[nodiscard]] std::optional<wire::Request> ask(const wire::PersonReply& picked, std::uint64_t now_ms,
+                                                   bool again = false);
     [[nodiscard]] OutgoingStatus outgoing_status(std::uint64_t now_ms) const;
     [[nodiscard]] const OutgoingRequest* outgoing(std::uint64_t now_ms) const;
     void cancel_outgoing();
@@ -134,8 +166,10 @@ public:
     // first frame and end, before calling this (slice 3b, Portfolio I-280).
     bool confirm_paired(const PairingStart& start, std::uint64_t now_ms);
 
-    // Target.
-    [[nodiscard]] RequestResult on_request(const wire::Request& request, std::uint64_t now_ms);
+    // Target. may_answer (D-295): this board may answer a request to start
+    // again now (its phone is there and no other start waits for it).
+    [[nodiscard]] RequestResult on_request(const wire::Request& request, std::uint64_t now_ms,
+                                           bool may_answer = false);
     [[nodiscard]] std::optional<wire::Answer> stored_answer(const wire::Request& request, std::uint64_t now_ms) const;
     [[nodiscard]] std::size_t waiting_count(std::uint64_t now_ms) const;
     [[nodiscard]] const IncomingRequest* waiting(std::size_t index, std::uint64_t now_ms) const;
@@ -176,11 +210,14 @@ private:
     bool take_new(std::uint64_t now_ms);
     template <std::size_t N>
     bool fill(std::array<std::uint8_t, N>& out);
+    std::optional<wire::Answer> answer(const wire::Request& request, const wire::ProbeId& probe, bool again,
+                                       std::uint64_t until_ms, std::uint64_t now_ms);
 
     security::SecureRandomSource& random_;
     DiscoveryResponder& responder_;
     const IdentityKey identity_;
     const RequestLimits limits_;
+    DiscoveryPeerPolicy* policy_{nullptr};
     wire::Name<wire::kRequestNameMaxBytes> name_{};
     std::array<IncomingRequest, kWaitingRequests> incoming_{};
     std::array<Tombstone, kTombstones> tombstones_{};

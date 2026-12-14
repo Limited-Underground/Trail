@@ -462,6 +462,152 @@ void request_code_vector() {
     ++groups;
 }
 
+// D-295: a board's blocked and trusted keys, as the chat catalog gives them.
+struct Keys final : DiscoveryPeerPolicy {
+    std::vector<IdentityKey> blocked, trusted;
+    bool only_contacts{false};
+    unsigned asked{0};
+    PeerStanding standing(const w::ProbeId& probe, const w::Salt& salt, const w::Token& token) override {
+        ++asked;
+        for (const auto& k : blocked) if (token_matches(k, probe, salt, token)) return PeerStanding::blocked;
+        for (const auto& k : trusted) if (token_matches(k, probe, salt, token)) return PeerStanding::trusted;
+        return PeerStanding::unknown;
+    }
+    bool contacts_only() override { return only_contacts; }
+};
+
+void blocked_devices_get_nothing() {
+    scenario = "D-295 a blocked device's requests are dropped";
+    Board ana(1, "Ana"), bob(2, "Bob");
+    Keys keys;
+    keys.blocked.push_back(ana.key);
+    keys.trusted.push_back(ana.key);  // blocked wins over trusted
+    bob.requests.set_policy(&keys);
+    std::uint64_t t = 10000;
+    for (const bool again : {false, true}) {
+        const auto picked = find(ana, bob, t);
+        const auto request = ana.requests.ask(picked, t + 100, again);
+        CHECK(request && request->kind == (again ? w::RequestKind::again : w::RequestKind::chat));
+        CHECK(bob.requests.on_request(air(*request).request, t + 200, true) == RequestResult::ignored);
+        CHECK(bob.requests.on_request(air(*request).request, t + 300, true) == RequestResult::ignored);
+        CHECK(bob.requests.waiting_count(t + 300) == 0 && !bob.requests.take_start(t + 300));
+        CHECK(!bob.requests.stored_answer(*request, t + 300));
+        t += 20000;
+    }
+    // Unblocked: the same kind of request is held again for the phone.
+    keys.blocked.clear();
+    keys.trusted.clear();
+    const auto picked = find(ana, bob, t);
+    const auto request = ana.requests.ask(picked, t + 100);
+    CHECK(bob.requests.on_request(air(*request).request, t + 200) == RequestResult::held);
+    ++groups;
+}
+
+void contacts_only_drops_unknown_first_time_requests() {
+    scenario = "D-295 contacts-only";
+    Board ana(1, "Ana"), bob(2, "Bob"), carol(3, "Carol");
+    Keys keys;
+    keys.only_contacts = true;
+    keys.trusted.push_back(carol.key);
+    bob.requests.set_policy(&keys);
+    std::uint64_t t = 10000;
+    auto picked = find(ana, bob, t);
+    auto request = ana.requests.ask(picked, t + 100);
+    CHECK(bob.requests.on_request(air(*request).request, t + 200) == RequestResult::ignored);
+    CHECK(bob.requests.waiting_count(t + 200) == 0 && !bob.requests.take_start(t + 200));
+    t += 20000;
+    picked = find(carol, bob, t);
+    request = carol.requests.ask(picked, t + 100);
+    CHECK(bob.requests.on_request(air(*request).request, t + 200) == RequestResult::held);
+    // Off again: a stranger's request is held for the phone's card.
+    keys.only_contacts = false;
+    t += 20000;
+    picked = find(ana, bob, t);
+    request = ana.requests.ask(picked, t + 100);
+    CHECK(bob.requests.on_request(air(*request).request, t + 200) == RequestResult::held);
+    ++groups;
+}
+
+void again_is_answered_only_for_trusted_devices() {
+    scenario = "D-295 starting again";
+    Board ana(1, "Ana"), bob(2, "Bob"), carol(3, "Carol"), dave(4, "Dave");
+    Keys keys;
+    keys.trusted.push_back(ana.key);
+    bob.requests.set_policy(&keys);
+    std::uint64_t t = 10000;
+    // An untrusted device asking to start again gets nothing, and no card either.
+    auto picked = find(carol, bob, t);
+    auto request = carol.requests.ask(picked, t + 100, true);
+    CHECK(bob.requests.on_request(air(*request).request, t + 200, true) == RequestResult::ignored);
+    CHECK(bob.requests.waiting_count(t + 200) == 0 && !bob.requests.take_start(t + 200));
+    // A trusted device, while the phone cannot run the pairing: nothing yet.
+    t += 20000;
+    picked = find(ana, bob, t);
+    request = ana.requests.ask(picked, t + 100, true);
+    CHECK(bob.requests.on_request(air(*request).request, t + 200, false) == RequestResult::ignored);
+    CHECK(!bob.requests.stored_answer(*request, t + 200) && bob.requests.waiting_count(t + 200) == 0);
+    // Its repeat, once the phone is there: answered at once, no Accept.
+    CHECK(bob.requests.on_request(air(*request).request, t + 3200, true) == RequestResult::answered);
+    const auto answer = bob.requests.stored_answer(*request, t + 3200);
+    CHECK(answer && bob.requests.waiting_count(t + 3200) == 0);
+    CHECK(bob.requests.on_request(air(*request).request, t + 3300, true) == RequestResult::answer_again);
+    CHECK(ana.requests.on_answer(air(*answer).answer, t + 3400));
+    const auto sa = ana.requests.take_start(t + 3400);
+    const auto sb = bob.requests.take_start(t + 3400);
+    CHECK(sa && sb && sa->role == PairingRole::initiator && sb->role == PairingRole::responder);
+    CHECK(sa->code == sb->code && sb->again && !sa->again);
+    // The pairing keeps to exactly the trusted key, on both sides.
+    CHECK(candidate_matches(*sb, ana.key) && !candidate_matches(*sb, carol.key) && !candidate_matches(*sb, dave.key));
+    CHECK(candidate_matches(*sa, bob.key) && !candidate_matches(*sa, carol.key));
+    // Someone holding Ana's public key can make Bob answer: the start it gets
+    // still accepts only Ana's key, so it cannot pair as Ana.
+    t += 20000;
+    picked = find(dave, bob, t);
+    w::Request forged{};
+    forged.kind = w::RequestKind::again;
+    forged.target = picked.token;
+    forged.name = request->name;
+    for (std::uint8_t i = 0; i < 8; ++i) { forged.own_salt[i] = static_cast<std::uint8_t>(0x50 + i); forged.nonce[i] = i; }
+    forged.own = reply_token(ana.key, picked.probe, forged.own_salt);
+    CHECK(bob.requests.on_request(air(forged).request, t + 200, true) == RequestResult::answered);
+    const auto sf = bob.requests.take_start(t + 200);
+    CHECK(sf && sf->again && candidate_matches(*sf, ana.key) && !candidate_matches(*sf, dave.key));
+    // One at a time: a second request to start again waits while a start does.
+    t += 20000;
+    picked = find(ana, bob, t);
+    const auto first = ana.requests.ask(picked, t + 100, true);
+    CHECK(bob.requests.on_request(air(*first).request, t + 200, true) == RequestResult::answered);
+    picked = find(ana, bob, t + 16000);  // replies to new probes go at least 15 s apart
+    const auto second = ana.requests.ask(picked, t + 16100, true);
+    CHECK(bob.requests.on_request(air(*second).request, t + 16200, true) == RequestResult::ignored);
+    // Not trusted any more (Remove, Block): its next request gets nothing.
+    keys.trusted.clear();
+    t += 200000;
+    picked = find(ana, bob, t);
+    request = ana.requests.ask(picked, t + 100, true);
+    CHECK(bob.requests.on_request(air(*request).request, t + 200, true) == RequestResult::ignored);
+    ++groups;
+}
+
+void again_answers_share_the_new_request_budget() {
+    scenario = "D-295 starting again, bounded";
+    Board ana(1, "Ana"), bob(2, "Bob");
+    Keys keys;
+    keys.trusted.push_back(ana.key);
+    bob.requests.set_policy(&keys);
+    std::uint64_t t = 10000;
+    unsigned answered = 0;
+    const auto picked = find(ana, bob, t);  // Bob's token stays recent for 5 minutes
+    for (unsigned i = 0; i < 10; ++i) {
+        const auto request = ana.requests.ask(picked, t + 100, true);  // a fresh salt and nonce each time
+        if (bob.requests.on_request(air(*request).request, t + 200, true) == RequestResult::answered) ++answered;
+        (void)bob.requests.take_start(t + 200);  // the phone takes each start at once
+        t += 20000;
+    }
+    CHECK(answered == 6);  // 6 new requests per 10 minutes, whatever the kind
+    ++groups;
+}
+
 }  // namespace
 
 int main() {
@@ -480,6 +626,10 @@ int main() {
     no_entropy_no_request_and_reset_forgets();
     clock_stepping_back_and_bad_names();
     request_code_vector();
+    blocked_devices_get_nothing();
+    contacts_only_drops_unknown_first_time_requests();
+    again_is_answered_only_for_trusted_devices();
+    again_answers_share_the_new_request_budget();
     std::cout << "PASS " << groups << " discovery request groups\n";
     return 0;
 }
