@@ -1,0 +1,9 @@
+{
+  "updated": "2026-12-13",
+  "overall": 73,
+  "products": [
+    { "name": "Firmware", "percent": 72 },
+    { "name": "Firmware Loader", "percent": 90 },
+    { "name": "Android app", "percent": 56 }
+  ]
+}
