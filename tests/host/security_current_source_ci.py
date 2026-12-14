@@ -315,6 +315,8 @@ def run(output, cached_component=None, part="all"):
                    f5_components / "companion/src/companion_device_name_codec.cpp",
                    f5_components / "companion/src/direct_text_session.cpp",
                    f5_components / "companion/src/direct_conversation_radio.cpp", f5_target / "pairing_nvs_storage.cpp",
+                   # D-296: the contact secret both boards derive (discovery tokens).
+                   f5_components / "companion/src/discovery_tokens.cpp",
                    f5_components / "location/src/v1_location_frame.cpp",
                    # D-287: each phone's read (OTDC 6) through the real backend and codec.
                    f5_components / "companion/src/companion_direct_owner.cpp",
@@ -331,9 +333,9 @@ def run(output, cached_component=None, part="all"):
                   # I-320/I-322: the peer silent then restarted; the chat stays Ready.
                   # D-287: the chat name exchange, with an older peer.
                   # I-335/I-350: bench timing (late ACKs) and lost renewal frames.
-                  # D-295: Block's closed notice, heard and unheard.
+                  # D-296: the contact secret halves, and Block sends nothing.
                   cases=("", "cut-restart", "cut-leave", "restart-end", "silent-peer", "peer-name",
-                         "late-ack", "renewal-loss", "block-notice"),
+                         "late-ack", "renewal-loss", "silent-block"),
                   defines=("-DOPENTRAIL_HOST_F5_NVS_FIXTURE=1",))
             # F8 member messages: pair links over the kept QR pair keys, the
             # messenger, roster delivery and the lanes (real libsodium).

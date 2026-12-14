@@ -183,7 +183,7 @@ class CompanionDirectConfigurationTest {
     }
 
     @Test
-    fun d295RemoveContactsOnlyAgainAndClosed() {
+    fun d295RemoveContactsOnlyAndD296Again() {
         val codec = CompanionDirectConfigurationCodec
         assertContentEquals(row("forget"), codec.encode(CompanionDirectCommand.Forget(peer)))
         assertEquals(CompanionDirectCommand.Forget(peer), codec.decodeCommand(row("forget")))
@@ -194,16 +194,20 @@ class CompanionDirectConfigurationTest {
             codec.encode(CompanionDirectCommand.ContactsOnly(CompanionContactsOnlyAction.READ)))
         assertEquals(CompanionDirectResult.ContactsOnly(true), codec.decodeResult(row("contacts-only-ok-on")))
         assertEquals(CompanionDirectResult.ContactsOnly(false), codec.decodeResult(row("contacts-only-ok-off")))
-        val again = assertIs<CompanionDirectCommand.Ask>(codec.decodeCommand(row("ask-again")))
-        assertTrue(again.again)
-        assertContentEquals(row("ask-again"), codec.encode(again))
+        // D-296: start again with a contact, by its key alone.
+        assertContentEquals(row("again"), codec.encode(CompanionDirectCommand.Again(peer)))
+        assertEquals(CompanionDirectCommand.Again(peer), codec.decodeCommand(row("again")))
+        assertNull(codec.encode(CompanionDirectCommand.Again(ByteArray(32))))
+        assertNull(codec.decodeCommand(row("ask-byte-22")))
         val start = assertIs<CompanionDirectResult.PairingStart>(codec.decodeResult(row("start-again")))
         assertTrue(start.again)
+        val asker = assertIs<CompanionDirectResult.PairingStart>(codec.decodeResult(row("start-again-asker")))
+        assertTrue(asker.again)
+        assertEquals("", asker.name)
+        assertNull(codec.decodeResult(row("start-nameless")))
+        assertNull(codec.decodeResult(row("read-state-5")))
         assertEquals(false, assertIs<CompanionDirectResult.PairingStart>(codec.decodeResult(row("start-ok-starts"))).again)
-        val closed = assertIs<CompanionDirectResult.Conversation>(codec.decodeResult(row("read-closed")))
-        assertEquals(CompanionDirectState.CLOSED, closed.state)
-        assertEquals(binding, closed.binding)
-        assertEquals("Ana", assertIs<CompanionDirectResult.Conversation>(codec.decodeResult(row("read-closed-name"))).peerName)
         assertEquals("Forget(redacted)", CompanionDirectCommand.Forget(peer).toString())
+        assertEquals("Again(redacted)", CompanionDirectCommand.Again(peer).toString())
     }
 }

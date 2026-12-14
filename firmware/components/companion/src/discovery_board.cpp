@@ -243,9 +243,22 @@ DirectConfigurationResult BoardDiscovery::discovery(const DirectConfigurationCom
                 if (reply.probe == d.probe && reply.salt == d.salt && reply.token == d.token) picked = reply;
             }
             if (!picked) { result.status = Status::stale; break; }
-            const auto request = requests_.ask(*picked, now_ms, d.again == 1);
+            const auto request = requests_.ask(*picked, now_ms);
             if (!request) { result.status = responder_.has_name() ? Status::busy : Status::refused; break; }
             // Starts from an earlier request no longer apply.
+            for (auto& s : starts_) if (s && s->role == PairingRole::initiator) s.reset();
+            (void)queue(*request, now_ms);
+            next_request_ms_ = now_ms + timing_.request_every_ms;
+            result.status = Status::ok;
+            break;
+        }
+        case Op::again: {
+            // D-296: straight to a contact, tagged with the pair's contact secret.
+            const auto secret = policy_ != nullptr ? policy_->contact_secret_for(command.binding.peer) : std::nullopt;
+            if (!secret) { result.status = Status::stale; break; }
+            if (!responder_.has_name()) { result.status = Status::refused; break; }
+            const auto request = requests_.ask_again(command.binding.peer, *secret, now_ms);
+            if (!request) { result.status = Status::busy; break; }
             for (auto& s : starts_) if (s && s->role == PairingRole::initiator) s.reset();
             (void)queue(*request, now_ms);
             next_request_ms_ = now_ms + timing_.request_every_ms;

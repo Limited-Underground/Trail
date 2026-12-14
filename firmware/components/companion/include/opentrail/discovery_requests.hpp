@@ -28,14 +28,18 @@
 // reply it names, is checked against the board's keys (DiscoveryPeerPolicy).
 // A blocked device's request is dropped without a word, whatever its kind.
 // With contacts-only on, a first-time request from a device this board does
-// not trust is dropped the same way. A request to start again (kind again)
-// is answered by this board itself, with no Accept, only for a trusted
-// device and only while its phone is there to run the pairing; otherwise it
-// is dropped. Any of these drops looks like being out of range. The token is
-// computed from a public key, so anyone holding a trusted device's key can
-// make this board answer: the answer only starts a pairing that must reach
-// exactly that key (candidate_matches), so it costs one failed attempt and
-// reveals no more than the reply to the search already did.
+// not trust is dropped the same way. Any of these drops looks like being out
+// of range.
+//
+// D-296: a request to start again (kind again) does not answer a search: it
+// is sent straight to a contact, tagged with the pair's contact secret
+// (discovery_tokens.hpp), and the board answers it by itself, with no Accept
+// and also while it is not discoverable (discoverable governs strangers
+// only). Only for a contact this board still trusts and has not blocked, and
+// only while its phone is there to run the pairing; otherwise it is dropped.
+// Nobody without the secret can make the tag, so a forged request matches no
+// contact, is dropped before the request budget and tells nothing. The
+// pairing must still reach exactly the contact's key (candidate_matches).
 //
 // Time: a monotonic millisecond clock; if it steps back, the owner keeps the
 // latest time it saw, so no deadline, mute or limit restarts (as the
@@ -68,6 +72,18 @@ public:
                                                 const wire::Token& token) = 0;
     // "Only my contacts can ask to chat"; on when it cannot be read.
     [[nodiscard]] virtual bool contacts_only() = 0;
+    // D-296: the trusted, not blocked contact whose contact secret tags this
+    // request to start again (its target), if any.
+    [[nodiscard]] virtual std::optional<IdentityKey> again_asker(const wire::Request& request) {
+        (void)request;
+        return std::nullopt;
+    }
+    // D-296: the contact secret this board holds with a trusted, not blocked
+    // contact, once both halves are here.
+    [[nodiscard]] virtual std::optional<ContactSecret> contact_secret_for(const IdentityKey& peer) {
+        (void)peer;
+        return std::nullopt;
+    }
 };
 
 struct RequestLimits {
@@ -110,6 +126,7 @@ struct IncomingRequest {
 struct OutgoingRequest {
     wire::Request frame{};              // to send (and send again) until paired or expired
     wire::ProbeId probe{};
+    wire::Token target_token{};         // the target's reply token (frame.target, or for again computed here)
     wire::Salt target_salt{};
     wire::Name<wire::kReplyNameMaxBytes> target_name{};
     std::uint64_t deadline_ms{0};
@@ -146,8 +163,11 @@ public:
     // Asker. One outgoing request at a time; a new Ask (or a cancel) replaces
     // it and drops every start it gave that was not taken yet. again (D-295):
     // a request to start again with a contact.
-    [[nodiscard]] std::optional<wire::Request> ask(const wire::PersonReply& picked, std::uint64_t now_ms,
-                                                   bool again = false);
+    [[nodiscard]] std::optional<wire::Request> ask(const wire::PersonReply& picked, std::uint64_t now_ms);
+    // D-296: ask a contact (its identity key and the pair's contact secret)
+    // to start a chat again, without a search.
+    [[nodiscard]] std::optional<wire::Request> ask_again(const IdentityKey& peer, const ContactSecret& secret,
+                                                         std::uint64_t now_ms);
     [[nodiscard]] OutgoingStatus outgoing_status(std::uint64_t now_ms) const;
     [[nodiscard]] const OutgoingRequest* outgoing(std::uint64_t now_ms) const;
     void cancel_outgoing();
@@ -210,6 +230,7 @@ private:
     bool take_new(std::uint64_t now_ms);
     template <std::size_t N>
     bool fill(std::array<std::uint8_t, N>& out);
+    RequestResult on_again(const wire::Request& request, std::uint64_t now_ms, bool may_answer);
     std::optional<wire::Answer> answer(const wire::Request& request, const wire::ProbeId& probe, bool again,
                                        std::uint64_t until_ms, std::uint64_t now_ms);
 

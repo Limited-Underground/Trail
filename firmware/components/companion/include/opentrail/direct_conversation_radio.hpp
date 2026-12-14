@@ -36,13 +36,6 @@
 // the phone's read (OTDC 6). A board on older firmware sends none and refuses
 // ours; neither ends anything.
 //
-// D-295 (quiet Block): Block on this board sends the other board one closed
-// notice inside that chat's live session (announce_closed) and nothing after;
-// the chat's keys go once it is acknowledged or kClosedNoticeMs have passed.
-// With no live session for that chat, nothing is sent. A closed notice from
-// the other board marks this board's chat closed (DirectConversationOwner::
-// peer_closed): no traffic, no renewal.
-//
 // Trust is never decided here: the rekey verifies the scope's D-112 record and
 // every frame; the consent owner alone grants traffic; DirectTextSession checks
 // both again for every frame. Frames go out one at a time, only on a poll the
@@ -151,9 +144,9 @@ public:
     // D-287: deliveries of this board's name per lease (each two radio
     // attempts), this far apart, before it waits for the next lease.
     static constexpr std::uint8_t kNameAttempts = 3;
+    // D-296: this board's half of the contact secret goes once per lease too.
+    static constexpr std::uint8_t kSecretAttempts = 3;
     static constexpr std::uint64_t kNameRetryMs = 30000;
-    // D-295: how long a Block waits for its closed notice to be acknowledged.
-    static constexpr std::uint64_t kClosedNoticeMs = 15000;
     // Request location (D-288, D-291 item 3): one request per chat in this
     // window, asked only while the other person shares with this board; the
     // other board answers at most once per window, with a fresh fix that
@@ -178,10 +171,6 @@ public:
     struct NameCounters {
         std::uint32_t sent{0}, received{0}, unanswered{0};
     };
-    // D-295: closed notices the other board ACKed, sent without an ACK, and received.
-    struct ClosedCounters {
-        std::uint32_t sent{0}, unanswered{0}, received{0};
-    };
 
     DirectConversationRadio(DirectRadioPort& port, radio::RadioTransport& radio,
                             security::SecureRandomSource& random)
@@ -200,9 +189,6 @@ public:
     [[nodiscard]] PeerLocation peer_location(std::uint64_t scope_id, std::uint64_t now) const;
     [[nodiscard]] const ReceiptCounters& receipt_counters() const { return receipt_counters_; }
     [[nodiscard]] const NameCounters& name_counters() const { return name_counters_; }
-    [[nodiscard]] const ClosedCounters& closed_counters() const { return closed_counters_; }
-    // D-295: a Block's closed notice is on its way (the chat's keys wait for it).
-    [[nodiscard]] bool closing() const { return closing_.has_value(); }
     // D-287: this board's stored public name (the whole name must pass the
     // public-name rules; it is fitted to 44 bytes). Call at start and after
     // each profile change. False, and no name is sent, when it does not pass.
@@ -227,7 +213,6 @@ public:
     // Activations that finished (their last pass also starts the text session).
     [[nodiscard]] std::uint32_t activations_completed() const { return activations_completed_; }
     bool quiesce_and_retire(const DirectIdentity& scope, std::uint64_t generation) override;
-    bool announce_closed(std::size_t slot, const DirectBinding& binding) override;
     // DirectTextStoragePort (called by the text session).
     Lanes packet_lanes(std::size_t slot, const DirectIdentity& scope, std::uint64_t generation) override;
 
@@ -386,9 +371,8 @@ private:
     void share_location(std::uint64_t now);
     void send_receipt(std::uint64_t now);
     void send_name(std::uint64_t now);
-    void service_closing(std::uint64_t now);
-    void end_closing();
-    void finish_peer_closed();
+    void send_secret(std::uint64_t now);
+    void take_secret(const DirectBinding& binding, const std::uint8_t* half, std::size_t size);
     void mark_collected(std::uint32_t id);
     Outbound* find_sent(std::size_t slot, const DirectBinding& binding, std::uint32_t id);
     Outbound& outbox_place();
@@ -445,21 +429,13 @@ private:
     std::uint8_t name_tries_{0};
     // name_stale_: the name in flight is no longer this board's name.
     bool name_out_{false}, name_done_{false}, name_stale_{false};
+    bool secret_out_{false}, secret_done_{false};
+    std::uint8_t secret_tries_{0};
+    std::uint64_t next_secret_ms_{0};
     bool identity_held_{false}, allowed_{false}, may_send_{false};
     // I-320: the other board left a DATA unanswered on the live keys; renew
     // them beside the live lease until it is heard again or new keys start.
     bool renew_{false};
-    // D-295: a Block's closed notice for the live chat (RAM only).
-    struct Closing {
-        DirectBinding binding{};
-        std::uint64_t until_ms{};
-        bool sent{false};
-    };
-    std::optional<Closing> closing_;
-    ClosedCounters closed_counters_{};
-    // D-295: the other board's closed notice for the live chat, taken; this
-    // board's ACK goes out before the chat is marked closed here.
-    std::optional<DirectBinding> peer_closing_;
     std::uint32_t unanswered_total_{0};
 };
 

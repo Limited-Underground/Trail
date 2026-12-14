@@ -164,6 +164,8 @@ class TrailConnectedDeviceService : Service() {
                 attachDirectChat { chat, message -> notifications.showDirect(chat, message) }
                 // D-271: the phone's contact memory (Known in Add a person), kept on this phone.
                 V1DirectChatStore.process.contacts.attach(AndroidV1ContactStorage(applicationContext))
+                // I-331: a group message turned away is logged by the check's name (never its text).
+                V1GroupChatStore.process.sendRefused = operationLog::recordGroupSendRefused
                 // I-330: a chat message turned away is logged by the check's name (never its text).
                 V1DirectChatStore.process.sendRefused = operationLog::recordChatSendRefused
                 // D-295: once the device forgot a contact (Remove), its nickname and mutes go too.

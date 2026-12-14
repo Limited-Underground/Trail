@@ -237,10 +237,11 @@ internal enum DirectOp : byte
     Collected, Approval, Approve, Reject, Search, Heard, Ask, Outgoing, Requests, Answer, Start,
     // D-295: Remove from contacts (the board forgets the trust) and "Only my contacts can ask to chat".
     Forget, ContactsOnly,
+    // D-296: start a chat again with a contact (Peer only), also while either side is not discoverable.
+    Again,
 }
 internal enum DirectStatus : byte { Ok, Busy, Refused, Blocked, Full, Expired, Stale, Unavailable }
-// Closed (D-295): the other device closed this chat (it blocked this one); it stays, with no traffic.
-internal enum DirectState : byte { Empty, WaitingForPeer, Accepted, Ready, Ending, Closed }
+internal enum DirectState : byte { Empty, WaitingForPeer, Accepted, Ready, Ending }
 internal enum DirectPhase : byte { Queued = 1, Delivered, Failed, Unconfirmed, Collected }
 
 // Binding ops (Accept, Finish, End, Block) use Peer and Scope; Unblock uses Peer only.
@@ -251,12 +252,13 @@ internal enum DirectPhase : byte { Queued = 1, Delivered, Failed, Unconfirmed, C
 // Outgoing ok carries OutgoingState (1 waiting, 2 answered, 3 no answer); Requests ok carries Index,
 // RequestId, RemainingMs and Name; Start ok carries Role, Code, RemainingMs and Name. Name is the
 // claimed name itself (its wire size byte is Name.Length; the field is zero padded).
-// D-295: Ask and Start ok carry Again (1: starting a chat again with a contact); Forget uses Peer only;
-// ContactsOnly uses Action (0 read, 1 off, 2 on) and its ok carries ContactsOnlyOn (0 off, 1 on).
+// D-295: Start ok carries Again (1: starting a chat again with a contact; D-296: the asking side gets
+// no name); Forget and Again use Peer only; ContactsOnly uses Action (0 read, 1 off, 2 on) and its ok
+// carries ContactsOnlyOn (0 off, 1 on).
 internal sealed record DirectCommand(DirectOp Op, byte Role = 0, uint Code = 0, byte Slot = 0,
     byte[]? Peer = null, byte[]? Scope = null, ulong Generation = 0, uint MessageId = 0, byte[]? Text = null,
     byte[]? Attempt = null, byte Kind = 0, byte[]? Value = null, byte Action = 0, byte Index = 0,
-    byte[]? Probe = null, byte[]? Salt = null, byte[]? Token = null, uint RequestId = 0, byte Again = 0);
+    byte[]? Probe = null, byte[]? Salt = null, byte[]? Token = null, uint RequestId = 0);
 internal sealed record DirectResult(DirectOp Op, DirectStatus Status, byte Slot = 0, DirectState State = DirectState.Empty,
     ulong Generation = 0, byte[]? Peer = null, byte[]? Scope = null, uint MessageId = 0, byte[]? Text = null,
     DirectPhase Phase = DirectPhase.Queued, byte PinState = 0, uint AgeSeconds = 0, int LatitudeE4 = 0,
@@ -326,7 +328,7 @@ internal static class DirectRecordCodec
                 body[0] = c.Role;
                 BinaryPrimitives.WriteUInt32LittleEndian(body[1..], c.Code);
                 break;
-            case DirectOp.Unblock or DirectOp.Forget:
+            case DirectOp.Unblock or DirectOp.Forget or DirectOp.Again:
                 c.Peer!.CopyTo(body);
                 break;
             case DirectOp.ContactsOnly:
@@ -363,7 +365,6 @@ internal static class DirectRecordCodec
                 break;
             case DirectOp.Ask:
                 WriteCommitment(body, c.Probe, c.Salt, c.Token);
-                body[CommitmentBytes] = c.Again;
                 break;
             case DirectOp.Answer:
                 BinaryPrimitives.WriteUInt32LittleEndian(body, c.RequestId);
@@ -385,7 +386,7 @@ internal static class DirectRecordCodec
                 if (b.Length != BeginBytes) return null;
                 c = new(op, Role: body[0], Code: BinaryPrimitives.ReadUInt32LittleEndian(body[1..]));
                 break;
-            case DirectOp.Unblock or DirectOp.Forget:
+            case DirectOp.Unblock or DirectOp.Forget or DirectOp.Again:
                 if (b.Length != PeerBytes) return null;
                 c = new(op, Peer: body[..Id].ToArray());
                 break;
@@ -430,9 +431,9 @@ internal static class DirectRecordCodec
                 c = new(op, Index: body[0]);
                 break;
             case DirectOp.Ask:
-                if (b.Length != AskBytes || body[CommitmentBytes + 1] != 0) return null;
+                if (b.Length != AskBytes || !Zero(body.Slice(CommitmentBytes, 2))) return null;
                 c = new(op, Probe: body[..ProbeBytes].ToArray(), Salt: body.Slice(ProbeBytes, SaltBytes).ToArray(),
-                    Token: body.Slice(ProbeBytes + SaltBytes, TokenBytes).ToArray(), Again: body[CommitmentBytes]);
+                    Token: body.Slice(ProbeBytes + SaltBytes, TokenBytes).ToArray());
                 break;
             case DirectOp.Answer:
                 if (b.Length != AnswerBytes || !Zero(body.Slice(5, 3))) return null;
@@ -545,7 +546,7 @@ internal static class DirectRecordCodec
                     break;
                 case DirectOp.Read:
                     if (b.Length < ReadResultBytes || b.Length != ReadResultBytes + body[2] || body[3] != 0 ||
-                        body[1] > (byte)DirectState.Closed) return null;
+                        body[1] > (byte)DirectState.Ending) return null;
                     r = r with
                     {
                         Slot = body[0], State = (DirectState)body[1],
@@ -656,7 +657,7 @@ internal static class DirectRecordCodec
         DirectOp.Begin => c.Role is >= 1 and <= 4 && c.Code is >= 1 and <= 999999 ? BeginBytes : 0,
         DirectOp.Review or DirectOp.Decline => Header,
         DirectOp.Accept or DirectOp.Finish or DirectOp.End or DirectOp.Block => BindingValid(c.Peer, c.Scope) ? BindingBytes : 0,
-        DirectOp.Unblock or DirectOp.Forget => NonZero(c.Peer) && !NonZero(c.Scope) ? PeerBytes : 0,
+        DirectOp.Unblock or DirectOp.Forget or DirectOp.Again => NonZero(c.Peer) && !NonZero(c.Scope) ? PeerBytes : 0,
         DirectOp.ContactsOnly => c.Action <= 2 ? ContactsOnlyBytes : 0,
         DirectOp.Read => c.Slot < Conversations ? SlotBytes : 0,
         DirectOp.ReadBlocked => c.Slot < BlockedSlots ? SlotBytes : 0,
@@ -672,7 +673,7 @@ internal static class DirectRecordCodec
         DirectOp.Search => c.Action is 1 or 2 ? SearchBytes : 0,
         DirectOp.Heard => c.Index < HeardEntries ? SlotBytes : 0,
         DirectOp.Requests => c.Index < RequestEntries ? SlotBytes : 0,
-        DirectOp.Ask => CommitmentValid(c.Probe, c.Salt, c.Token) && c.Again <= 1 ? AskBytes : 0,
+        DirectOp.Ask => CommitmentValid(c.Probe, c.Salt, c.Token) ? AskBytes : 0,
         DirectOp.Answer => c.RequestId != 0 && c.Action is >= 1 and <= 3 ? AnswerBytes : 0,
         DirectOp.Outgoing or DirectOp.Start => Header,
         _ => 0,
@@ -710,7 +711,7 @@ internal static class DirectRecordCodec
                 NameValid(r.Name, RequestNameBytes) ? RequestResultBytes : 0,
             DirectOp.ContactsOnly => r.ContactsOnlyOn <= 1 ? ContactsOnlyBytes : 0,
             DirectOp.Start => r.Role is 1 or 2 && r.Again <= 1 && r.Code is >= 1 and <= 999999 && r.RemainingMs <= PairingWindowMs &&
-                NameValid(r.Name, DiscoveryNameBytes) ? StartResultBytes : 0,
+                (NameValid(r.Name, DiscoveryNameBytes) || (r.Again == 1 && r.Name is { Length: 0 })) ? StartResultBytes : 0,
             _ => Header,
         };
     }
@@ -720,12 +721,12 @@ internal static class DirectRecordCodec
         if (r.Slot >= Conversations) return false;
         // D-287: a name only on an accepted or ready chat (the board took it within the public-name rules).
         if (r.Name is { Length: > 0 } &&
-            (r.State is not (DirectState.Accepted or DirectState.Ready or DirectState.Closed) ||
+            (r.State is not (DirectState.Accepted or DirectState.Ready) ||
              !NameValid(r.Name, PeerNameBytes))) return false;
         return r.State switch
         {
             DirectState.Empty => r.Generation == 0 && !NonZero(r.Peer) && !NonZero(r.Scope),
-            DirectState.WaitingForPeer or DirectState.Accepted or DirectState.Ending or DirectState.Closed =>
+            DirectState.WaitingForPeer or DirectState.Accepted or DirectState.Ending =>
                 r.Generation == 0 && BindingValid(r.Peer, r.Scope),
             DirectState.Ready => r.Generation != 0 && BindingValid(r.Peer, r.Scope),
             _ => false,
@@ -802,7 +803,7 @@ internal static class DirectRecordCodec
 
     private static bool HeaderValid(ReadOnlySpan<byte> b) =>
         b.Length is >= Header and <= ConsoleRecordCodec.MaxPayload && b[..4].SequenceEqual("OTDC"u8) &&
-        b[4] == 1 && b[5] is >= 1 and <= (byte)DirectOp.ContactsOnly && b[7] == 0;
+        b[4] == 1 && b[5] is >= 1 and <= (byte)DirectOp.Again && b[7] == 0;
 
     private static void WriteTextHeader(Span<byte> body, byte slot, ulong generation, uint messageId)
     {

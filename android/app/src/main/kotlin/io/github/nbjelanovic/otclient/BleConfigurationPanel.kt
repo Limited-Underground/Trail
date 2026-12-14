@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.Saver
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -61,12 +62,18 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
     }
     fun submit(command: V1OnboardingCommand): Boolean = binding.submit(scope,command,onboarding)
 
-    // Read each saved value once by itself (the device answers one request at a time). A write
-    // needs a fresh readback first; "Try again" appears only when a read did not answer.
-    var attemptedNameRead by remember(scope) { mutableStateOf(false) }
-    var attemptedRegionRead by remember(scope) { mutableStateOf(false) }
-    var attemptedPublicRead by remember(scope) { mutableStateOf(false) }
-    LaunchedEffect(scope,onboarding,stage,state.busy,state.nameRevision,state.regionRevision,state.publicRevision) {
+    // Read each saved value by itself (the device answers one request at a time). A write
+    // needs a fresh readback first; "Try again" appears only when the reads asked by themselves
+    // did not answer (I-348: a read the app turned away is asked again, see V1SettingsRead).
+    var nameRead by remember(scope) { mutableStateOf(V1SettingsRead()) }
+    var regionRead by remember(scope) { mutableStateOf(V1SettingsRead()) }
+    var publicRead by remember(scope) { mutableStateOf(V1SettingsRead()) }
+    // A value that came back starts the next read's asks over (a saved region is read back by itself).
+    LaunchedEffect(state.nameRevision) { if(state.nameRevision!=null) nameRead=V1SettingsRead() }
+    LaunchedEffect(state.regionRevision) { if(state.regionRevision!=null) regionRead=V1SettingsRead() }
+    LaunchedEffect(state.publicRevision) { if(state.publicRevision!=null) publicRead=V1SettingsRead() }
+    LaunchedEffect(scope,onboarding,stage,state.busy,state.nameRevision,state.regionRevision,state.publicRevision,
+        nameRead,regionRead,publicRead) {
         if(state.busy) return@LaunchedEffect
         val wantsName = !onboarding || stage==V1SetupStage.NAME_DEVICE
         val wantsRegion = state.regionAvailable && V1OnboardingProjection.nameVerified(state) &&
@@ -74,14 +81,17 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
         val wantsPublic = state.publicProfileAvailable &&
             (!onboarding || stage==V1SetupStage.PUBLIC_PROFILE)
         when {
-            wantsName && state.nameRevision==null && !attemptedNameRead -> {
-                attemptedNameRead=true; submit(V1OnboardingCommand.ReadName)
+            wantsName && state.nameRevision==null && nameRead.due -> {
+                if(nameRead.waitFirst) delay(V1SettingsRead.RETRY_MILLIS)
+                nameRead=nameRead.after(submit(V1OnboardingCommand.ReadName))
             }
-            wantsRegion && state.regionRevision==null && !attemptedRegionRead -> {
-                attemptedRegionRead=true; submit(V1OnboardingCommand.ReadRegion)
+            wantsRegion && state.regionRevision==null && regionRead.due -> {
+                if(regionRead.waitFirst) delay(V1SettingsRead.RETRY_MILLIS)
+                regionRead=regionRead.after(submit(V1OnboardingCommand.ReadRegion))
             }
-            wantsPublic && state.publicRevision==null && !attemptedPublicRead -> {
-                attemptedPublicRead=true; submit(V1OnboardingCommand.ReadPublicProfile)
+            wantsPublic && state.publicRevision==null && publicRead.due -> {
+                if(publicRead.waitFirst) delay(V1SettingsRead.RETRY_MILLIS)
+                publicRead=publicRead.after(submit(V1OnboardingCommand.ReadPublicProfile))
             }
         }
     }
@@ -138,9 +148,7 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                         enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
                     Button(onClick={ submit(V1OnboardingCommand.WriteName(name.trim())) },enabled=nameWritable,
                         modifier=Modifier.fillMaxWidth()) { Text("Save and continue") }
-                    RetryRead(state.nameRevision==null && attemptedNameRead && !state.busy) {
-                        submit(V1OnboardingCommand.ReadName)
-                    }
+                    RetryRead(state.nameRevision==null && nameRead.gaveUp && !state.busy) { nameRead=V1SettingsRead() }
                 }
                 V1SetupStage.CONFIRM_RADIO_REGION -> {
                     if(!state.regionAvailable) {
@@ -150,9 +158,7 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                         V1RegionChoices(regionChoice,!state.busy) { regionChoice=it.catalogId }
                         Button(onClick={ regionChoice?.let { submit(V1OnboardingCommand.WriteRegion(it)) } },
                             enabled=regionWritable && regionChoice!=null,modifier=Modifier.fillMaxWidth()) { Text("Save region") }
-                        RetryRead(state.regionRevision==null && attemptedRegionRead && !state.busy) {
-                            submit(V1OnboardingCommand.ReadRegion)
-                        }
+                        RetryRead(state.regionRevision==null && regionRead.gaveUp && !state.busy) { regionRead=V1SettingsRead() }
                     }
                 }
                 else -> {
@@ -174,9 +180,7 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                         VisibilitySwitch(publicVisible,!state.busy) { publicVisible=it;publicEdited=true }
                         Button(onClick={ submit(V1OnboardingCommand.WritePublicProfile(publicName,publicVisible)) },
                             enabled=publicWritable && validPublic(publicName),modifier=Modifier.fillMaxWidth()) { Text("Finish setup") }
-                        RetryRead(state.publicRevision==null && attemptedPublicRead && !state.busy) {
-                            submit(V1OnboardingCommand.ReadPublicProfile)
-                        }
+                        RetryRead(state.publicRevision==null && publicRead.gaveUp && !state.busy) { publicRead=V1SettingsRead() }
                     }
                 }
             }
@@ -193,7 +197,7 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
             OutlinedTextField(value=name,onValueChange={ editor=editor.edit(it) },label={ Text("Your name") },
                 enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
             Button(onClick={ submit(V1OnboardingCommand.WriteName(name.trim())) },enabled=nameWritable) { Text("Save name") }
-            RetryRead(state.nameRevision==null && attemptedNameRead && !state.busy) { submit(V1OnboardingCommand.ReadName) }
+            RetryRead(state.nameRevision==null && nameRead.gaveUp && !state.busy) { nameRead=V1SettingsRead() }
         }
         V1SettingsCard("Name people nearby see") {
             if(state.publicProfileAvailable) {
@@ -205,9 +209,7 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                 VisibilitySwitch(publicVisible,!state.busy) { publicVisible=it;publicEdited=true }
                 Button(onClick={ submit(V1OnboardingCommand.WritePublicProfile(publicText.trim(),publicVisible)) },
                     enabled=publicWritable && validPublic(publicText.trim())) { Text("Save") }
-                RetryRead(state.publicRevision==null && attemptedPublicRead && !state.busy) {
-                    submit(V1OnboardingCommand.ReadPublicProfile)
-                }
+                RetryRead(state.publicRevision==null && publicRead.gaveUp && !state.busy) { publicRead=V1SettingsRead() }
             } else Text("Your device needs an update to change this.")
             // D-295: kept by the device (a device on older firmware has no such setting: not shown).
             val contactsOnly=(controller.state as? TrailAppUiState.BluetoothDevice)?.directChat?.contactsOnly
@@ -221,9 +223,7 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                 V1RegionChoices(regionChoice ?: state.regionSelectionId,!state.busy) { regionChoice=it.catalogId }
                 Button(onClick={ regionChoice?.let { submit(V1OnboardingCommand.WriteRegion(it)) } },
                     enabled=regionWritable && regionChoice!=null) { Text("Save region") }
-                RetryRead(state.regionRevision==null && attemptedRegionRead && !state.busy) {
-                    submit(V1OnboardingCommand.ReadRegion)
-                }
+                RetryRead(state.regionRevision==null && regionRead.gaveUp && !state.busy) { regionRead=V1SettingsRead() }
             } else if(!state.regionAvailable) {
                 Text("Your device needs an update before you can choose its radio region.")
             } else {
@@ -254,6 +254,34 @@ internal fun V1SettingsCard(title: String, content: @Composable ColumnScope.() -
             Text(title,style=MaterialTheme.typography.titleMedium,modifier=Modifier.semantics { heading() })
             content()
         }
+    }
+}
+
+/**
+ * I-348 (2026-12-13 bench, both phones twice): after a board's settings were erased and the phone reconnected, setup
+ * stopped on "Step 4 of 5 · Your radio region" with Save region greyed and "Your device didn't answer yet.", though the
+ * board had kept its region; Try again cleared it at once. The board's log shows no region read until Try again: the
+ * screen asked while the app's lane to the device was held (the status read, the first chat and group polls after a
+ * connection), the app turned the read away without sending it, and the screen counted it as asked.
+ *
+ * Now only a read that went out counts. One turned away is asked again after [RETRY_MILLIS], up to [MAX_REFUSED] times;
+ * one that went out and got no answer is asked once more ([MAX_UNANSWERED]). Try again shows only after that, and
+ * starts these asks over.
+ */
+internal data class V1SettingsRead(val sent: Int = 0, val refused: Int = 0) {
+    /** The screen asks for the value (after [RETRY_MILLIS] when [waitFirst]). */
+    val due: Boolean get() = sent <= MAX_UNANSWERED && refused < MAX_REFUSED
+    /** An earlier ask was turned away or went unanswered: wait a moment first. */
+    val waitFirst: Boolean get() = sent > 0 || refused > 0
+    /** The asks made by themselves are used up: "Your device didn't answer yet." with Try again. */
+    val gaveUp: Boolean get() = !due
+    /** [asked]: the read went out to the device (false: the app turned it away). */
+    fun after(asked: Boolean) = if(asked) copy(sent=sent+1) else copy(refused=refused+1)
+
+    companion object {
+        const val RETRY_MILLIS = 1_500L
+        const val MAX_REFUSED = 10
+        const val MAX_UNANSWERED = 1
     }
 }
 

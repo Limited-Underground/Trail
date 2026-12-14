@@ -11,6 +11,7 @@
 #include "opentrail/companion_direct_owner.hpp"
 #include "opentrail/direct_text_session.hpp"
 #include "opentrail/direct_conversation_radio.hpp"
+#include "opentrail/discovery_peer_policy.hpp"
 
 #include <cstring>
 #include <chrono>
@@ -1062,6 +1063,7 @@ struct Air {
     Side& sb;
     bool b_on{true};
     unsigned frames{0};
+    unsigned a_frames{0};  // D-296: frames board A put on the air
     // I-288: board A's renewal passes (one durable activation step each) and
     // the most flash writes and erases any of them made.
     std::size_t renewal_passes{0}, renewal_max_writes{0}, renewal_activations{0};
@@ -1122,6 +1124,7 @@ struct Air {
             queue.queued.reset();
             from.queue_drained();
             ++frames;
+            if (from_a) ++a_frames;
             if (to && !lost(from_a, frame)) {
                 if (latency_ms == 0) (void)to->on_receive(frame.data(), frame.size());
                 else flying.push_back(InFlight{sa.now + latency_ms, from_a, frame});
@@ -1951,8 +1954,27 @@ void radio_renewal_cut_at_each_pass(bool restart) {
 //   never answers busy for longer; once the peer is back, Need assistance goes.
 // - I-323: End works whatever the radio is doing, and an End that could not
 //   finish is finished by the board after a restart, by itself.
-void radio_block_notice() {
-    f5_test::active_case = "D-295: a chat between A and B";
+// D-296: a memory trust record for each board.
+struct MemoryTrustStore final : DirectTrustStorage {
+    std::optional<std::array<std::uint8_t, DirectTrust::kRecordBytes>> durable;
+    Load load(std::uint8_t* out, std::size_t) override {
+        if (!durable) return Load::absent;
+        std::copy(durable->begin(), durable->end(), out);
+        return Load::present;
+    }
+    bool save(const std::uint8_t* bytes, std::size_t size) override {
+        durable.emplace();
+        std::copy_n(bytes, size, durable->begin());
+        return true;
+    }
+};
+
+// D-295, D-296: inside a live chat the two boards give each other their halves
+// of the contact secret (so a contact can start again without a search), and
+// Block is silent: A sends nothing at all, B's chat stays as it was and B's
+// texts simply go unanswered ("Messages aren't getting through").
+void radio_contact_secret_and_silent_block() {
+    f5_test::active_case = "D-296: a chat between A and B";
     fake::reset();
     std::optional<Native> native_packets;
     std::optional<target::DirectNvsStorage> native;
@@ -1965,6 +1987,8 @@ void radio_block_notice() {
         &scope.external(Store::binding), &scope.external(Store::boot), &scope.external(Store::completion),
         &scope, &scope, scope.archive_capacity()};
     MemoryCatalog catalog_b;
+    MemoryTrustStore trust_store_a, trust_store_b;
+    DirectTrust trust_a(trust_store_a), trust_b(trust_store_b);
     Board board_a(InvitationRole::initiator, 1, 100, true, &stores);
     Board board_b(InvitationRole::responder, 81, 50100, true);
     Side a(board_a, 31), b(board_b, 131);
@@ -1977,6 +2001,8 @@ void radio_block_notice() {
     RadioPairing pairing_a(fixture_a, &*native), pairing_b(fixture_b, nullptr);
     auto owner_a = std::make_unique<Owner>(*native, pairing_a, *radio_a);
     Owner owner_b(catalog_b, pairing_b, radio_b);
+    owner_a->bind_trust(&trust_a);
+    owner_b.bind_trust(&trust_b);
     radio_a->bind(*owner_a);
     owner_a->set_paced(true);
     radio_b.bind(owner_b);
@@ -2008,10 +2034,24 @@ void radio_block_notice() {
     (void)board_b.session->close();
     board_b.session.reset();
     const auto slot_a = *owner_a->scope_slot(*binding_a), slot_b = *owner_b.scope_slot(*binding_b);
+    const auto key_a = binding_b->peer, key_b = binding_a->peer;
+    CHECK(trust_a.contains(key_b) && trust_b.contains(key_a));
+    CHECK(trust_a.mine(key_b) == DirectTrustHalf{} && trust_b.mine(key_a) == DirectTrustHalf{});
     a.now = 200000;
     b.now = 200000;
     auto air = std::make_unique<Air>(Air{*radio_a, radio_b, queue_a, queue_b, a, b});
     CHECK(air->until_ready(*owner_a, *binding_a, owner_b, *binding_b, 30000));
+    air->run(20000);
+
+    f5_test::active_case = "D-296: each board holds both halves, the same contact secret";
+    CHECK(trust_a.mine(key_b) != DirectTrustHalf{} && trust_b.mine(key_a) != DirectTrustHalf{});
+    CHECK(trust_a.mine(key_b) != trust_b.mine(key_a));
+    CHECK(trust_a.theirs(key_b) == trust_b.mine(key_a) && trust_b.theirs(key_a) == trust_a.mine(key_b));
+    {
+        discovery::ConversationPeerPolicy policy_a(*owner_a), policy_b(owner_b);
+        const auto secret_a = policy_a.contact_secret_for(key_b), secret_b = policy_b.contact_secret_for(key_a);
+        CHECK(secret_a && secret_b && *secret_a == *secret_b);
+    }
 
     std::uint32_t next_id = 300;
     const Packet note{'h', 'i'};
@@ -2032,105 +2072,27 @@ void radio_block_notice() {
         CHECK(got(*radio_a, slot_a, gen_a, id));
     }
 
-    f5_test::active_case = "D-295: A blocks; one closed notice inside the chat's session, then nothing";
+    f5_test::active_case = "D-296: A blocks; A puts nothing on the air for B again";
     const auto gen_b = generation(owner_b, *binding_b);
     CHECK(owner_a->block(*binding_a) == DirectResult::ok);
-    CHECK(owner_a->blocked(binding_a->peer) && radio_a->closing());
-    // A's chat is blocked at once: no traffic grant, nothing the phone can send.
-    CHECK(!owner_a->traffic_grant(*binding_a) && owner_a->entry(slot_a).state == DirectEntryState::ending);
-    air->run(6000);
-    CHECK(!radio_a->closing() && owner_a->entry(slot_a).state == DirectEntryState::empty);
-    CHECK(radio_a->closed_counters().sent == 1 && radio_b.closed_counters().received == 1);
-    // B keeps its chat (D-294), closed: no traffic, the read says closed.
-    CHECK(owner_b.entry(slot_b).state == DirectEntryState::closed && owner_b.entry(slot_b).binding == *binding_b);
-    CHECK(!owner_b.traffic_grant(*binding_b) && radio_b.send(slot_b, gen_b, next_id++, note.data(), note.size()) !=
-                                                     DirectResult::ok);
-    // Neither board puts anything on the air for this chat again: B renews no
-    // keys for it, A answers nothing.
-    const auto frames_before = air->frames;
+    CHECK(owner_a->blocked(binding_a->peer) && !owner_a->traffic_grant(*binding_a));
+    const auto a_before = air->a_frames;
+    air->run(1000);
+    CHECK(owner_a->entry(slot_a).state == DirectEntryState::empty && !radio_a->live_slot());
+    CHECK(!trust_a.contains(key_b));
+    // B's chat is untouched: still there, and B may still send. Its text
+    // goes unanswered, as after End.
+    CHECK(owner_b.entry(slot_b).state == DirectEntryState::accepted && owner_b.entry(slot_b).binding == *binding_b);
+    const auto id = next_id++;
+    CHECK(radio_b.send(slot_b, gen_b, id, note.data(), note.size()) == DirectResult::ok);
+    air->run(120000);
+    DirectConfigurationDelivery phase{};
+    CHECK(radio_b.delivery(slot_b, gen_b, id, phase) != DirectResult::ok ||
+          phase != DirectConfigurationDelivery::delivered);
     air->run(200000);
-    CHECK(air->frames == frames_before);
-    CHECK(!radio_b.live_slot() && owner_b.entry(slot_b).state == DirectEntryState::closed);
-    // B's End still removes it there.
-    CHECK(owner_b.end(*binding_b) == DirectResult::ok && owner_b.entry(slot_b).state == DirectEntryState::empty);
-}
-
-// D-295: the blocked board is out of range when A blocks: the notice is not
-// heard, A's keys go after kClosedNoticeMs anyway, and B keeps an ordinary
-// chat (it shows "Messages aren't getting through", as after End).
-void radio_block_notice_unheard() {
-    f5_test::active_case = "D-295: a chat between A and B (B goes away)";
-    fake::reset();
-    std::optional<Native> native_packets;
-    std::optional<target::DirectNvsStorage> native;
-    native_packets.emplace();
-    native.emplace();
-    CHECK(native_packets->ready() && native->ready());
-    CHECK(native_packets->board_pair_history_absent());
-    auto& scope = *native->scope(0);
-    const pairing_adapter_test::SessionStores stores{&scope.external(Store::journal),
-        &scope.external(Store::binding), &scope.external(Store::boot), &scope.external(Store::completion),
-        &scope, &scope, scope.archive_capacity()};
-    MemoryCatalog catalog_b;
-    Board board_a(InvitationRole::initiator, 1, 100, true, &stores);
-    Board board_b(InvitationRole::responder, 81, 50100, true);
-    Side a(board_a, 31), b(board_b, 131);
-    QueuedRadio queue_a, queue_b;
-    EndlessRandom random_a(5), random_b(6);
-    BoardRadioPort port_a(a, queue_a, &*native, &*native_packets), port_b(b, queue_b, nullptr, nullptr);
-    auto radio_a = std::make_unique<DirectConversationRadio>(port_a, queue_a, random_a);
-    DirectConversationRadio radio_b(port_b, queue_b, random_b);
-    AuthenticatedPairing fixture_a(a, &*native), fixture_b(b, nullptr);
-    RadioPairing pairing_a(fixture_a, &*native), pairing_b(fixture_b, nullptr);
-    auto owner_a = std::make_unique<Owner>(*native, pairing_a, *radio_a);
-    Owner owner_b(catalog_b, pairing_b, radio_b);
-    radio_a->bind(*owner_a);
-    owner_a->set_paced(true);
-    radio_b.bind(owner_b);
-    pairing_a.bind(*radio_a);
-    pairing_b.bind(radio_b);
-    begin(*owner_a, board_a);
-    begin(owner_b, board_b);
-    const auto ticket_a = owner_a->request(), ticket_b = owner_b.request();
-    std::optional<DirectBinding> binding_a, binding_b;
-    Limits limits{};
-    limits.direct_completion = true;
-    const auto result = pairing_adapter_test::drive(board_a, board_b, -1, -1, f5_test::pairing_code,
-        pairing_adapter_test::TailFault::none, limits, false, [&](std::uint64_t) {
-            if (binding_a) return;
-            const auto review_a = pairing_a.reviewed(ticket_a), review_b = pairing_b.reviewed(ticket_b);
-            if (!review_a || !review_b) return;
-            CHECK(owner_a->accept(board_a.authority.value, ticket_a) == DirectResult::ok);
-            CHECK(owner_b.accept(board_b.authority.value, ticket_b) == DirectResult::ok);
-            binding_a = review_a;
-            binding_b = review_b;
-        });
-    CHECK(result.a == Outcome::paired && result.b == Outcome::paired && binding_a && binding_b);
-    CHECK(owner_a->finish(board_a.authority.value, ticket_a) == DirectResult::ok);
-    CHECK(owner_b.finish(board_b.authority.value, ticket_b) == DirectResult::ok);
-    board_a.adapter.reset();
-    (void)board_a.session->close();
-    board_a.session.reset();
-    board_b.adapter.reset();
-    (void)board_b.session->close();
-    board_b.session.reset();
-    const auto slot_a = *owner_a->scope_slot(*binding_a), slot_b = *owner_b.scope_slot(*binding_b);
-    a.now = 200000;
-    b.now = 200000;
-    auto air = std::make_unique<Air>(Air{*radio_a, radio_b, queue_a, queue_b, a, b});
-    CHECK(air->until_ready(*owner_a, *binding_a, owner_b, *binding_b, 30000));
-
-    f5_test::active_case = "D-295: A blocks while B is away";
-    air->b_on = false;
-    CHECK(owner_a->block(*binding_a) == DirectResult::ok && radio_a->closing());
-    // The notice's attempts end without an ACK (well within kClosedNoticeMs).
-    air->run(18000);
-    CHECK(!radio_a->closing() && owner_a->entry(slot_a).state == DirectEntryState::empty);
-    CHECK(radio_a->closed_counters().sent == 0 && radio_a->closed_counters().unanswered == 1);
-    CHECK(owner_a->blocked(binding_a->peer));
-    air->b_on = true;
-    air->run(5000);
-    CHECK(radio_b.closed_counters().received == 0 && owner_b.entry(slot_b).state == DirectEntryState::accepted);
+    CHECK(air->a_frames == a_before);  // nothing at all from A: no answer, no notice
+    CHECK(owner_b.entry(slot_b).state == DirectEntryState::accepted && owner_b.entry(slot_b).binding == *binding_b);
+    CHECK(trust_b.contains(key_a) && trust_b.mine(key_a) != DirectTrustHalf{});
 }
 
 
@@ -2655,6 +2617,19 @@ void radio_bench_air(bool renewal) {
     CHECK(air.until_ready(owner_a, *binding_a, owner_b, *binding_b, 30000));
     // Let both names go (D-287) so only the frames under test are on the air.
     air.run(10000);
+    // I-353: with the chat Ready, each pass checks the keys about 13 times and
+    // each check reads 70 records of the chat's scope. Board A's real storage
+    // serves all of them from its RAM copy: 3 s of passes read no NVS (with 48
+    // copies, 910 of 1,820 reads per pass went to NVS).
+    {
+        const auto before = native->stats();
+        air.run(3000);
+        const auto after = native->stats();
+        std::fprintf(stderr, "I-353: 3 s of a Ready chat on board A: %lu cached reads, %lu NVS reads\n",
+                     static_cast<unsigned long>(after.cache_hits - before.cache_hits),
+                     static_cast<unsigned long>(after.nvs_reads - before.nvs_reads));
+        CHECK(after.cache_hits > before.cache_hits && after.nvs_reads == before.nvs_reads);
+    }
 
     std::uint32_t next_id = 900;
     const Packet note{'o', 'f', 'f', 'l', 'i', 'n', 'e', ' ', '1'};
@@ -2990,11 +2965,10 @@ int main(int argc, char** argv) {
         std::cout << "PASS 1 direct protected text groups (" << argv[1] << ")\n";
         return 0;
     }
-    // D-295: Block sends one closed notice inside the chat's session.
-    if (argc == 2 && std::strcmp(argv[1], "block-notice") == 0) {
-        direct_text_test::radio_block_notice();
-        direct_text_test::radio_block_notice_unheard();
-        std::cout << "PASS 2 direct protected text groups (block-notice)\n";
+    // D-296: the contact secret's halves, and Block sends nothing.
+    if (argc == 2 && std::strcmp(argv[1], "silent-block") == 0) {
+        direct_text_test::radio_contact_secret_and_silent_block();
+        std::cout << "PASS 1 direct protected text groups (silent-block)\n";
         return 0;
     }
     if (argc == 2 && std::strcmp(argv[1], "peer-name") == 0) {

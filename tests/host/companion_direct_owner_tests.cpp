@@ -409,8 +409,8 @@ void end_and_block_retire_an_accepted_conversation() {
     CHECK(f.read(1).state == State::empty && f.read(0, Op::read_blocked).binding.peer == second.peer);
 }
 
-// D-295: Remove from contacts (26), contacts-only (27) and a closed chat in
-// the read, through the real owner and codec.
+// D-295: Remove from contacts (26) and contacts-only (27); D-296: starting
+// again (28) belongs to people nearby, through the real owner and codec.
 struct TrustStore final : DirectTrustStorage {
     std::optional<std::array<std::uint8_t, DirectTrust::kRecordBytes>> durable;
     bool fail{false};
@@ -427,8 +427,8 @@ struct TrustStore final : DirectTrustStorage {
     }
 };
 
-void remove_contacts_only_and_closed_chats() {
-    scenario = "D-295 forget, contacts-only, closed";
+void remove_contacts_only_and_start_again() {
+    scenario = "D-295 forget, contacts-only, again";
     Fixture f;
     DirectConfigurationCommand only{Op::contacts_only};
     CHECK(f.run(only).status == Status::unavailable);  // no trust list on this board
@@ -440,11 +440,11 @@ void remove_contacts_only_and_closed_chats() {
     DirectConfigurationCommand forget{Op::forget};
     forget.binding.peer = chat.peer;
     CHECK(f.run(forget).status == Status::refused);  // the chat is still here
-    // The other device closed it: the read says closed, with no traffic.
-    CHECK(f.owner.peer_closed(chat) == DirectResult::ok);
-    const auto read = f.read(0);
-    CHECK(read.status == Status::ok && read.state == State::closed && read.generation == 0 &&
-          read.binding == wire(chat));
+    // Starting again goes to people nearby; without it here, unavailable.
+    DirectConfigurationCommand again{Op::again};
+    again.binding.peer = chat.peer;
+    CHECK(f.run(again).status == Status::unavailable);
+    CHECK(f.read(0).state == State::accepted);
     CHECK(f.with_binding(Op::end, chat).status == Status::ok && f.read(0).state == State::empty);
     CHECK(trust.contains(chat.peer));
     CHECK(f.run(forget).status == Status::ok && !trust.contains(chat.peer));
@@ -919,7 +919,7 @@ int main() {
         another_owner_generation_cannot_read_or_answer,
         discovery_ops_reach_the_discovery_port,
         a_people_nearby_begin_needs_its_start,
-        remove_contacts_only_and_closed_chats,
+        remove_contacts_only_and_start_again,
     };
     for (const auto test : tests) test();
     std::cout << "PASS " << std::size(tests) << " direct configuration backend groups\n";

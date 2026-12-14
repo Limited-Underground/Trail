@@ -942,6 +942,7 @@ internal class BleDirectSession(
         is CompanionDirectCommand.Answer -> CompanionDirectOperation.ANSWER
         CompanionDirectCommand.ReadStart -> CompanionDirectOperation.START
         is CompanionDirectCommand.Forget -> CompanionDirectOperation.FORGET
+        is CompanionDirectCommand.Again -> CompanionDirectOperation.AGAIN
         is CompanionDirectCommand.ContactsOnly -> CompanionDirectOperation.CONTACTS_ONLY
     }
 

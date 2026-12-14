@@ -46,8 +46,10 @@ DirectConfigurationResult ConfigurationDirectOwner::execute(
     if (command.operation == Op::approval || command.operation == Op::approve ||
         command.operation == Op::reject) return approval(authority, command);
     // D-271 checkpoint 2: people nearby belong to the board's discovery owner.
-    if (static_cast<std::uint8_t>(command.operation) >= static_cast<std::uint8_t>(Op::search) &&
-        static_cast<std::uint8_t>(command.operation) <= static_cast<std::uint8_t>(Op::start)) {
+    // D-296: so does starting a chat again with a contact.
+    if ((static_cast<std::uint8_t>(command.operation) >= static_cast<std::uint8_t>(Op::search) &&
+         static_cast<std::uint8_t>(command.operation) <= static_cast<std::uint8_t>(Op::start)) ||
+        command.operation == Op::again) {
         if (discovery_ == nullptr) {
             result.status = Status::unavailable;
             return result;
@@ -165,13 +167,9 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
         case DirectEntryState::empty: result.binding = {}; break;
         case DirectEntryState::waiting_for_peer: result.state = State::waiting_for_peer; break;
         case DirectEntryState::ending: result.state = State::ending; break;
-        case DirectEntryState::accepted:
-        case DirectEntryState::closed: {
-            const auto grant = entry.state == DirectEntryState::accepted ? owner_.traffic_grant(entry.binding)
-                                                                         : std::nullopt;
-            result.state = entry.state == DirectEntryState::closed ? State::closed
-                         : grant                                    ? State::ready
-                                                                    : State::accepted;
+        case DirectEntryState::accepted: {
+            const auto grant = owner_.traffic_grant(entry.binding);
+            result.state = grant ? State::ready : State::accepted;
             result.generation = grant ? grant->generation : 0;
             // D-287: the name the other board sent inside this exact chat's session.
             DirectConfigurationPeerName name{};
@@ -276,7 +274,7 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
         return result;
     case Op::approval: case Op::approve: case Op::reject:
     case Op::search: case Op::heard: case Op::ask: case Op::outgoing: case Op::requests: case Op::answer:
-    case Op::start:
+    case Op::start: case Op::again:
         return result;  // answered in execute()
     }
     return result;

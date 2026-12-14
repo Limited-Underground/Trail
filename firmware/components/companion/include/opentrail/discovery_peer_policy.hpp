@@ -1,4 +1,8 @@
 #pragma once
+// D-296: and which contact's secret tags a request to start again
+// (again_asker: one SHA-256 per trusted entry with a secret), and the secret
+// for starting again with a contact (contact_secret_for).
+//
 // D-295: people nearby asks the board's chat catalog and trust list who is
 // behind a one-time token (DiscoveryPeerPolicy). Blocked first: a device on
 // the block list, or with a Block still being finished, is blocked whatever
@@ -8,6 +12,8 @@
 // Up to kBlocked + kConversations + kTrusted token checks per question (SHA-256
 // each); the callers ask only for requests and probes that passed their own
 // cheaper checks. App task only.
+
+#include <sodium/utils.h>
 
 #include "opentrail/direct_conversation_owner.hpp"
 #include "opentrail/discovery_requests.hpp"
@@ -47,6 +53,34 @@ public:
         if (trust == nullptr) return false;
         (void)trust->load();
         return trust->contacts_only();
+    }
+
+    std::optional<IdentityKey> contact_secret_for(const IdentityKey& peer, ContactSecret& out) {
+        auto* trust = owner_.trust();
+        if (trust == nullptr || !owner_.load() || !trust->load() || owner_.blocked(peer) || !owner_.trusted(peer) ||
+            !trust->contains(peer) || !contact_secret(trust->mine(peer), trust->theirs(peer), out))
+            return std::nullopt;
+        return peer;
+    }
+
+    std::optional<ContactSecret> contact_secret_for(const IdentityKey& peer) override {
+        ContactSecret secret{};
+        if (!contact_secret_for(peer, secret)) return std::nullopt;
+        return secret;
+    }
+
+    std::optional<IdentityKey> again_asker(const wire::Request& request) override {
+        auto* trust = owner_.trust();
+        if (trust == nullptr || !owner_.load() || !trust->load()) return std::nullopt;
+        for (std::size_t i = 0; i < DirectTrust::kTrusted; ++i) {
+            const auto key = trust->key(i);
+            ContactSecret secret{};
+            if (key == IdentityKey{} || !contact_secret_for(key, secret)) continue;
+            const bool match = again_tag_matches(secret, request);
+            sodium_memzero(secret.data(), secret.size());
+            if (match) return key;
+        }
+        return std::nullopt;
     }
 
 private:

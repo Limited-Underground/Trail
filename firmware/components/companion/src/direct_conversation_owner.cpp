@@ -80,7 +80,7 @@ bool DirectConversationOwner::decode(const Bytes& bytes, Records& records,
     std::size_t blocks = 0;
     for (std::size_t i = 0; i < records.size(); ++i) {
         const auto* in = bytes.data() + kHeaderBytes + i * kRecordBytes;
-        if (in[0] > static_cast<std::uint8_t>(State::closed)) return false;
+        if (in[0] > static_cast<std::uint8_t>(State::blocked)) return false;
         auto& record = records[i];
         record.state = static_cast<State>(in[0]);
         std::copy_n(in + 1, record.binding.peer.size(), record.binding.peer.begin());
@@ -211,7 +211,7 @@ void DirectConversationOwner::cancel() {
 bool DirectConversationOwner::has_chat(const DirectIdentity& peer) const {
     const auto index = find(peer);
     return index && *index < kConversations &&
-           (records_[*index].state == State::accepted || records_[*index].state == State::closed);
+           records_[*index].state == State::accepted;
 }
 
 bool DirectConversationOwner::trusted(const DirectIdentity& peer) const {
@@ -231,7 +231,7 @@ void DirectConversationOwner::seed_trust() {
     if (trust_ == nullptr || !trust_->load()) return;
     for (std::size_t slot = 0; slot < kConversations; ++slot) {
         const auto& record = records_[slot];
-        if ((record.state == State::accepted || record.state == State::closed) && !trust_->contains(record.binding.peer))
+        if (record.state == State::accepted && !trust_->contains(record.binding.peer))
             (void)trust_->add(record.binding.peer, [this](const DirectTrustKey& key) { return has_chat(key); }, false);
     }
     (void)trust_->commit();
@@ -246,19 +246,6 @@ DirectResult DirectConversationOwner::forget(const DirectIdentity& peer) {
     return trust_->remove(peer) ? DirectResult::ok : DirectResult::unavailable;
 }
 
-DirectResult DirectConversationOwner::peer_closed(const DirectBinding& binding) {
-    if (!healthy_) return DirectResult::unavailable;
-    const auto index = find(binding.peer);
-    if (!index || *index >= kConversations) return DirectResult::stale;
-    auto& record = records_[*index];
-    if (!(record.binding == binding)) return DirectResult::stale;
-    if (record.state == State::closed) return DirectResult::ok;
-    if (record.state != State::accepted) return DirectResult::stale;
-    live_[*index] = false;
-    if (activation_ && activation_->index == *index) activation_.reset();
-    record.state = State::closed;
-    return save() ? DirectResult::ok : DirectResult::unavailable;
-}
 
 void DirectConversationOwner::observe(const DeviceNameAuthority& current,
                                      std::uint16_t handle) {
@@ -338,7 +325,6 @@ DirectEntry DirectConversationOwner::entry(std::size_t slot) const {
     case State::accepted: return {DirectEntryState::accepted, record.binding};
     case State::retiring_end:
     case State::retiring_block: return {DirectEntryState::ending, record.binding};
-    case State::closed: return {DirectEntryState::closed, record.binding};
     default: return {};
     }
 }
@@ -384,12 +370,10 @@ DirectResult DirectConversationOwner::accept(const DeviceNameAuthority& current,
         // D-295 starting again: this board already has a chat with exactly
         // this device (the handshake proved its key). A people-nearby attempt
         // (a continuation answered for a trusted device, or a request the
-        // person accepted) replaces it, and any attempt replaces a chat the
-        // other device closed. Nothing is written until both boards commit;
-        // finish then retires the old chat and puts the new one in.
-        const bool again = (record.state == State::accepted || record.state == State::closed) &&
-                           !(record.binding == *binding) &&
-                           (record.state == State::closed || pending.people_nearby);
+        // person accepted) replaces it. Nothing is written until both boards
+        // commit; finish then retires the old chat and puts the new one in.
+        const bool again = record.state == State::accepted && !(record.binding == *binding) &&
+                           pending.people_nearby;
         if (again) {
             if (!reserved_ || *existing == *reserved_ || records_[*reserved_].state != State::empty) {
                 cancel();
@@ -454,7 +438,7 @@ DirectResult DirectConversationOwner::finish(const DeviceNameAuthority& current,
     const auto index = find(local_vote_->peer);
     if (replacing_) {
         if (!index || *index != *replacing_ || !reserved_ || records_[*reserved_].state != State::empty ||
-            (records_[*index].state != State::accepted && records_[*index].state != State::closed))
+            records_[*index].state != State::accepted)
             return DirectResult::stale;
     } else if (!index || records_[*index].state != State::local_accepted ||
                !(records_[*index].binding == *local_vote_)) {
@@ -629,7 +613,7 @@ DirectResult DirectConversationOwner::retire(const DirectBinding& binding, State
     if (local_vote_ && *local_vote_ == binding) cancel();
     if (replacing_ && *replacing_ == *index) cancel();
     // D-295: End keeps the trust (either side can start again); Block takes it.
-    if (state == State::retiring_end && (record.state == State::accepted || record.state == State::closed))
+    if (state == State::retiring_end && record.state == State::accepted)
         remember(binding.peer);
     record.state = state;
     if (!save()) {
@@ -638,10 +622,9 @@ DirectResult DirectConversationOwner::retire(const DirectBinding& binding, State
         if (record.generation) (void)packets_.quiesce_and_retire(binding.scope, record.generation);
         return DirectResult::unavailable;
     }
+    // D-296: Block sends nothing. A failed trust removal is harmless while the
+    // device is blocked (blocked always wins) and is retried by Unblock.
     if (state == State::retiring_block && trust_ != nullptr) (void)trust_->remove(binding.peer);
-    // D-295: the block is saved; a closed notice may go first inside the
-    // chat's own session, and the retirement then finishes after it.
-    if (state == State::retiring_block && packets_.announce_closed(*index, binding)) return DirectResult::ok;
     return finish_retirement(*index) ? DirectResult::ok : DirectResult::unavailable;
 }
 
@@ -681,11 +664,11 @@ DirectResult DirectConversationOwner::unblock(const DirectIdentity& peer) {
     if (!healthy_) return DirectResult::unavailable;
     const auto index = find(peer);
     if (!index || records_[*index].state != State::blocked) return DirectResult::stale;
+    // D-296: an unblocked device is a newly discovered one: the trust goes
+    // first, and the block stays unless that removal is saved.
+    if (trust_ != nullptr && !trust_->remove(peer)) return DirectResult::unavailable;
     records_[*index] = {};
-    if (!save()) return DirectResult::unavailable;
-    // D-295: an unblocked device is as if the two never talked.
-    if (trust_ != nullptr) (void)trust_->remove(peer);
-    return DirectResult::ok;
+    return save() ? DirectResult::ok : DirectResult::unavailable;
 }
 
 }  // namespace opentrail::companion

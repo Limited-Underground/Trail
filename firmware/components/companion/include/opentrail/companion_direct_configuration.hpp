@@ -81,12 +81,10 @@ enum class DirectConfigurationOperation : std::uint8_t {
     // heard: index 0-15. ok: index, flags, name size, 1 reserved, probe ID 4,
     // salt 8, token 10, 2 reserved, name 20 (zero padded). busy: no entry.
     heard = 20,
-    // ask: probe ID 4, salt 8, token 10, again 1, 1 reserved, from the card
-    // tapped (a person the current search heard). again (D-295): 0 a
-    // first-time request, 1 starting again with a contact (the other board
-    // answers by itself only if it trusts this one). Plain answer: ok, the
-    // request is out; stale, not a person this search heard; refused, no
-    // public name; busy, no secure random bytes yet.
+    // ask: probe ID 4, salt 8, token 10, 2 reserved, from the card tapped (a
+    // person the current search heard). Plain answer: ok, the request is out;
+    // stale, not a person this search heard; refused, no public name; busy,
+    // no secure random bytes yet.
     ask = 21,
     // outgoing: no body. ok: state (1 waiting, 2 answered: the pairing reached
     // the picked key, 3 no answer), 3 reserved. busy: no request.
@@ -100,7 +98,8 @@ enum class DirectConfigurationOperation : std::uint8_t {
     answer = 24,
     // start: no body. ok: a pairing to start now: role (1 starts, 2 joins),
     // name size, again 1 (D-295: 1 when this pairing starts a chat again
-    // with a trusted device; the phone runs it without asking), 1 reserved,
+    // with a contact; the phone runs it without asking; D-296: the side that
+    // asked gets no name, name size 0), 1 reserved,
     // code u32, remaining ms u32, the other side's claimed name 20. The phone
     // then sends begin with that role and code. busy: none.
     start = 25,
@@ -112,6 +111,14 @@ enum class DirectConfigurationOperation : std::uint8_t {
     // on), 3 reserved. ok: on 1 (0 off, 1 on), 3 reserved; unavailable, not
     // saved or not readable (the board then treats it as on).
     contacts_only = 27,
+    // D-296 start a chat again with a contact, without a search and also
+    // while either side is not discoverable: peer 32. The request goes
+    // straight to that device, tagged with the pair's contact secret; follow
+    // it with outgoing and start as after ask. Plain answer: ok, the request
+    // is out; stale, not a contact this board can start again with (no
+    // contact secret yet, removed or blocked); refused, no public name; busy,
+    // no secure random bytes yet.
+    again = 28,
 };
 
 // Same order as DirectResult.
@@ -119,10 +126,8 @@ enum class DirectConfigurationStatus : std::uint8_t {
     ok = 0, busy = 1, refused = 2, blocked = 3, full = 4, expired = 5, stale = 6, unavailable = 7,
 };
 
-// closed (D-295): the other device closed this chat (it blocked this one);
-// the chat stays, with no traffic.
 enum class DirectConfigurationState : std::uint8_t {
-    empty = 0, waiting_for_peer = 1, accepted = 2, ready = 3, ending = 4, closed = 5,
+    empty = 0, waiting_for_peer = 1, accepted = 2, ready = 3, ending = 4,
 };
 
 // delivered: the other board ACKed it. collected (I-213): the other phone
@@ -198,7 +203,7 @@ struct DirectConfigurationDiscovery {
     std::uint8_t state{0};         // outgoing ok: 1 waiting, 2 answered, 3 no answer
     std::uint8_t role{0};          // start ok: 1 starts, 2 joins
     std::uint32_t code{0};         // start ok
-    std::uint8_t again{0};         // ask, start ok (D-295): 1 starting again with a contact
+    std::uint8_t again{0};         // start ok (D-295): 1 starting again with a contact
 };
 
 struct DirectConfigurationCommand {
@@ -206,7 +211,7 @@ struct DirectConfigurationCommand {
     std::uint8_t role{0};          // begin: 1 starts, 2 joins
     std::uint32_t code{0};         // begin
     std::uint8_t slot{0};          // read, read_blocked
-    DirectConfigurationBinding binding{};  // accept, finish, end, block; unblock and forget use peer only
+    DirectConfigurationBinding binding{};  // accept, finish, end, block; unblock, forget and again use peer only
     DirectConfigurationText text{};        // send; received, delivery, location and collected
     DirectConfigurationApproval approval{};  // approve (attempt, kind, peer, value); reject (attempt)
     DirectConfigurationDiscovery discovery{};  // search, heard, ask, requests, answer
