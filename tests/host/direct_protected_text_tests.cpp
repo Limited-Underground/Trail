@@ -828,7 +828,7 @@ void exercise() {
     // on, and the sender is never told the other board stopped answering.
     f5_test::active_case = "D-287: a name outside the rules is refused before any ACK; only it ends";
     CHECK(text_b.send_name(kDirectReceiptIdBase | 4, stored_hidden, sizeof stored_hidden, b.now));
-    for (int copy = 0; copy < 2; ++copy) {
+    for (int copy = 0; copy < Text::kDeliveryAttempts; ++copy) {
         text_b.service(b.now);
         const auto refused_name = radio_b.launch(text_b, b.now);
         const auto unchanged = fake::changes();
@@ -836,7 +836,7 @@ void exercise() {
         CHECK(!text_a.take_received(a.now) && fake::changes() == unchanged);
         text_a.service(a.now);
         CHECK(!radio_a.queued);  // no ACK
-        b.now += 4000;
+        b.now += Text::kAttemptIntervalMs;
     }
     text_b.service(b.now);
     CHECK(!text_b.name_in_flight() && !text_b.data_waiting() && !text_b.take_unanswered());
@@ -1075,6 +1075,24 @@ struct Air {
     // D-287: board A's Packet-v1 DATA never reaches B (as a board on older
     // firmware refuses a name frame: no ACK). Other frames still go.
     bool drop_a_data{false};
+    // I-335 (bench 2026-12-13): every frame reaches the other board this long
+    // after it went on the air (0: in the same tick). With a chat each board's
+    // loop pass took about a second, so a frame was read about 2 s after it
+    // was queued and a DATA's ACK came back 4.6 to 4.8 s after the DATA.
+    std::uint64_t latency_ms{0};
+    // The next this many copies of board A's Packet-v1 DATA are lost (sent
+    // while B was itself transmitting).
+    unsigned lose_a_data{0};
+    // I-350: the next copies of each F5 handshake kind (index 1 to 7, from
+    // either board) that are lost, and how many were.
+    std::array<unsigned, 8> lose_kind{};
+    unsigned lost_handshake{0};
+    struct InFlight {
+        std::uint64_t due{};
+        bool to_b{};
+        Packet frame;
+    };
+    std::vector<InFlight> flying{};
 
     static bool start_offer(const Packet& frame) {
         return frame.size() > 5 && std::memcmp(frame.data(), "OTF5", 4) == 0 && frame[5] == 1;
@@ -1083,15 +1101,31 @@ struct Air {
         return frame.size() > 4 && frame[0] == 'O' && frame[1] == 'T' && frame[2] == 1 &&
                frame[3] == static_cast<std::uint8_t>(protocol::v1::Type::data);
     }
+    bool lost(bool from_a, const Packet& frame) {
+        if (frame.size() > 5 && std::memcmp(frame.data(), "OTF5", 4) == 0 && frame[5] < lose_kind.size() &&
+            lose_kind[frame[5]] != 0) {
+            --lose_kind[frame[5]];
+            ++lost_handshake;
+            return true;
+        }
+        if (from_a && lose_a_data && packet_data(frame)) {
+            --lose_a_data;
+            return true;
+        }
+        return false;
+    }
     // True when a frame went on the air.
-    static bool hop(DirectConversationRadio& from, QueuedRadio& queue, DirectConversationRadio* to, unsigned& frames) {
+    bool hop(DirectConversationRadio& from, QueuedRadio& queue, DirectConversationRadio* to, bool from_a) {
         if (!queue.queued) return false;
         const auto frame = *queue.queued;
         if (from.launch_allowed()) {
             queue.queued.reset();
             from.queue_drained();
             ++frames;
-            if (to) (void)to->on_receive(frame.data(), frame.size());
+            if (to && !lost(from_a, frame)) {
+                if (latency_ms == 0) (void)to->on_receive(frame.data(), frame.size());
+                else flying.push_back(InFlight{sa.now + latency_ms, from_a, frame});
+            }
             return true;
         }
         queue.queued.reset();
@@ -1099,9 +1133,22 @@ struct Air {
         from.queue_drained();
         return false;
     }
+    void land() {
+        for (std::size_t i = 0; i < flying.size();) {
+            if (flying[i].due > sa.now) {
+                ++i;
+                continue;
+            }
+            const auto in = flying[i];
+            flying.erase(flying.begin() + static_cast<std::ptrdiff_t>(i));
+            if (!in.to_b) (void)a.on_receive(in.frame.data(), in.frame.size());
+            else if (b_on) (void)b.on_receive(in.frame.data(), in.frame.size());
+        }
+    }
     void tick(std::uint64_t step_ms) {
         sa.now += step_ms;
         sb.now += step_ms;
+        land();
         const auto steps = a.activation_steps();
         const auto completed = a.activations_completed();
         const auto writes = fake::sets + fake::erases;
@@ -1121,11 +1168,11 @@ struct Air {
         if (b_on) b.service(true, !qb.queued);
         const bool a_start = qa.queued && start_offer(*qa.queued);
         const bool a_dropped = drop_a_data && qa.queued && packet_data(*qa.queued);
-        if (hop(a, qa, b_on && !a_dropped ? &b : nullptr, frames) && a_start) ++a_starts;
+        if (hop(a, qa, b_on && !a_dropped ? &b : nullptr, true) && a_start) ++a_starts;
         if (b_on && qb.queued && qb.queued->size() > 4 && (*qb.queued)[0] == 'O' && (*qb.queued)[1] == 'T' &&
             (*qb.queued)[2] == 1 && (*qb.queued)[3] == static_cast<std::uint8_t>(protocol::v1::Type::data))
             b_last_data = *qb.queued;
-        if (b_on) hop(b, qb, &a, frames);
+        if (b_on) hop(b, qb, &a, false);
     }
     // Runs until both have the conversation Ready, or the time runs out.
     bool until_ready(DirectConversationOwner& oa, const DirectBinding& ba, DirectConversationOwner& ob,
@@ -2221,13 +2268,14 @@ void radio_restart_unreachable_and_end() {
     CHECK(radio_a->live_slot() == std::optional<std::size_t>{slot_a} && port_a.held);
     texts_both_ways();
 
-    f5_test::active_case = "I-322: B goes away; A gives up its text within 10 s and never holds the lane";
+    f5_test::active_case = "I-322: B goes away; A gives up its text within 13 s and never holds the lane";
     const auto gen_away = generation(*owner_a, *binding_a), gen_b_away = generation(owner_b, *binding_b);
     air->b_on = false;
     const auto first = next_id++, second = next_id++, help = next_id++;
     CHECK(radio_a->send(slot_a, gen_away, first, note.data(), note.size()) == DirectResult::ok);
     // Three minutes away. Whatever A answers, a busy never lasts longer than
-    // the text's own attempts (two, 4 s apart).
+    // the text's own attempts (three since I-335, 4 s apart, then 4 s for the
+    // last one's ACK).
     std::uint64_t busy_run = 0, longest_busy = 0;
     bool second_taken = false;
     for (std::uint64_t spent = 0; spent < 180000; spent += 100) {
@@ -2242,7 +2290,7 @@ void radio_restart_unreachable_and_end() {
     }
     std::fprintf(stderr, "I-322 peer away 180 s: longest busy run=%llu ms\n",
                  static_cast<unsigned long long>(longest_busy));
-    CHECK(longest_busy > 0 && longest_busy <= 10000);
+    CHECK(longest_busy > 0 && longest_busy <= Text::kDeliveryAttempts * Text::kAttemptIntervalMs + 500);
     // I-320: the chat stays Ready on the same keys; A renews them beside it until B answers.
     CHECK(generation(*owner_a, *binding_a) == gen_away && radio_a->renewing_beside_live_keys());
     air->b_on = true;
@@ -2456,11 +2504,11 @@ void radio_silent_peer() {
     CHECK(radio_a.send(slot_a, gen_ready, status, okay.data(), okay.size()) == DirectResult::ok);
     // One text waits for its ACK at a time: busy, never stale, then taken
     // within one text's delivery time (30 s; a renewal offer on the air can
-    // push one of its two attempts back by its 4 s retry interval).
+    // push one of its three attempts back by its 4 s retry interval).
     CHECK(radio_a.send(slot_a, gen_ready, help, assistance.data(), assistance.size()) == DirectResult::busy);
     std::uint64_t waited = 0;
     DirectResult help_answer = DirectResult::busy;
-    while (waited < 15000 && (help_answer = radio_a.send(slot_a, gen_ready, help, assistance.data(),
+    while (waited < 30000 && (help_answer = radio_a.send(slot_a, gen_ready, help, assistance.data(),
                                                          assistance.size())) == DirectResult::busy) {
         air->tick(100);
         waited += 100;
@@ -2533,6 +2581,178 @@ void radio_silent_peer() {
         std::fprintf(stderr, "renewal %d after B's restart: %llu ms\n", round, static_cast<unsigned long long>(took));
         CHECK(took < 30000);
         CHECK(deliver(next_id++, okay, 20000));
+    }
+}
+
+// I-335 and I-350 (bench 2026-12-13, Trail main a5684ad4): two boards side by
+// side with the timing the bench measured. `late-ack`: a frame is read about
+// 2.3 s after it went (a loop pass of about a second on each board), so an
+// ACK comes back 4.6 s after its DATA, and the first copy of a text is lost
+// to the other board transmitting. The text must be delivered, never
+// reported unanswered, and start no key renewal. `renewal-loss`: a renewal
+// beside the live keys whose handshake loses three copies of one frame in a
+// row (each kind in turn), as a board busy for a few seconds misses them. From the CONFIRM on the old keys are gone, so the time each
+// board has no keys (the phone reads "accepted": "Setting up") must stay a
+// few seconds, not the attempt's 60 s.
+void radio_bench_air(bool renewal) {
+    f5_test::active_case = "bench air: pairing over a native scope";
+    fake::reset();
+    std::optional<Native> native_packets;
+    std::optional<target::DirectNvsStorage> native;
+    native_packets.emplace();
+    native.emplace();
+    CHECK(native_packets->ready() && native->ready());
+    auto& scope = *native->scope(0);
+    const pairing_adapter_test::SessionStores stores{&scope.external(Store::journal),
+        &scope.external(Store::binding), &scope.external(Store::boot), &scope.external(Store::completion),
+        &scope, &scope, scope.archive_capacity()};
+    MemoryCatalog catalog_b;
+    Board board_a(InvitationRole::initiator, 1, 100, true, &stores);
+    Board board_b(InvitationRole::responder, 81, 50100, true);
+    Side a(board_a, 31), b(board_b, 131);
+    QueuedRadio queue_a, queue_b;
+    EndlessRandom random_a(7), random_b(8);
+    BoardRadioPort port_a(a, queue_a, &*native, &*native_packets), port_b(b, queue_b, nullptr, nullptr);
+    DirectConversationRadio radio_a(port_a, queue_a, random_a), radio_b(port_b, queue_b, random_b);
+    AuthenticatedPairing fixture_a(a, &*native), fixture_b(b, nullptr);
+    RadioPairing pairing_a(fixture_a, &*native), pairing_b(fixture_b, nullptr);
+    Owner owner_a(*native, pairing_a, radio_a), owner_b(catalog_b, pairing_b, radio_b);
+    radio_a.bind(owner_a);
+    owner_a.set_paced(true);
+    radio_b.bind(owner_b);
+    owner_b.set_paced(true);
+    pairing_a.bind(radio_a);
+    pairing_b.bind(radio_b);
+    begin(owner_a, board_a);
+    begin(owner_b, board_b);
+    const auto ticket_a = owner_a.request(), ticket_b = owner_b.request();
+    std::optional<DirectBinding> binding_a, binding_b;
+    Limits limits{};
+    limits.direct_completion = true;
+    const auto result = pairing_adapter_test::drive(board_a, board_b, -1, -1, f5_test::pairing_code,
+        pairing_adapter_test::TailFault::none, limits, false, [&](std::uint64_t) {
+            if (binding_a) return;
+            const auto review_a = pairing_a.reviewed(ticket_a), review_b = pairing_b.reviewed(ticket_b);
+            if (!review_a || !review_b) return;
+            CHECK(owner_a.accept(board_a.authority.value, ticket_a) == DirectResult::ok);
+            CHECK(owner_b.accept(board_b.authority.value, ticket_b) == DirectResult::ok);
+            binding_a = review_a;
+            binding_b = review_b;
+        });
+    CHECK(result.a == Outcome::paired && result.b == Outcome::paired && binding_a && binding_b);
+    CHECK(owner_a.finish(board_a.authority.value, ticket_a) == DirectResult::ok);
+    CHECK(owner_b.finish(board_b.authority.value, ticket_b) == DirectResult::ok);
+    board_a.adapter.reset();
+    (void)board_a.session->close();
+    board_a.session.reset();
+    board_b.adapter.reset();
+    (void)board_b.session->close();
+    board_b.session.reset();
+    const auto slot_a = *owner_a.scope_slot(*binding_a), slot_b = *owner_b.scope_slot(*binding_b);
+    a.now = 200000;
+    b.now = 200000;
+    Air air{radio_a, radio_b, queue_a, queue_b, a, b};
+    CHECK(air.until_ready(owner_a, *binding_a, owner_b, *binding_b, 30000));
+    // Let both names go (D-287) so only the frames under test are on the air.
+    air.run(10000);
+
+    std::uint32_t next_id = 900;
+    const Packet note{'o', 'f', 'f', 'l', 'i', 'n', 'e', ' ', '1'};
+    const auto got = [](DirectConversationRadio& radio, std::size_t slot, std::uint64_t gen, std::uint32_t sender) {
+        DirectReceivedText in{};
+        std::uint32_t cursor = 0;
+        for (int i = 0; i < 64 && radio.received(slot, gen, cursor, in) == DirectResult::ok; ++i) {
+            if (in.sender_id == sender) return true;
+            cursor = in.message_id;
+        }
+        return false;
+    };
+    const auto phase_of = [&](std::uint64_t gen, std::uint32_t id) {
+        DirectConfigurationDelivery phase{};
+        return radio_a.delivery(slot_a, gen, id, phase) == DirectResult::ok ? phase
+                                                                            : DirectConfigurationDelivery{};
+    };
+
+    if (!renewal) {
+        f5_test::active_case = "I-335: bench timing, first copy lost: the text is delivered, no renewal";
+        air.latency_ms = 2300;
+        for (int round = 0; round < 3; ++round) {
+            const auto gen_a = generation(owner_a, *binding_a), gen_b = generation(owner_b, *binding_b);
+            const auto unanswered = radio_a.unanswered_total();
+            const auto starts = air.a_starts;
+            const auto id = next_id++;
+            air.lose_a_data = 1;
+            CHECK(radio_a.send(slot_a, gen_a, id, note.data(), note.size()) == DirectResult::ok);
+            std::uint64_t took = 0;
+            while (took < 20000 && phase_of(gen_a, id) != DirectConfigurationDelivery::delivered) {
+                air.tick(100);
+                took += 100;
+            }
+            air.run(5000);
+            std::fprintf(stderr, "I-335 round %d: delivered after %llu ms, unanswered %u, renewal offers %u\n",
+                         round, static_cast<unsigned long long>(took),
+                         radio_a.unanswered_total() - unanswered, air.a_starts - starts);
+            CHECK(phase_of(gen_a, id) == DirectConfigurationDelivery::delivered);
+            CHECK(got(radio_b, slot_b, gen_b, id));
+            CHECK(radio_a.unanswered_total() == unanswered && !radio_a.renewing_beside_live_keys());
+            CHECK(air.a_starts == starts && generation(owner_a, *binding_a) == gen_a);
+        }
+
+        f5_test::active_case = "I-335: bench timing, B answers A's text and its own text both ways";
+        const auto gen_a = generation(owner_a, *binding_a), gen_b = generation(owner_b, *binding_b);
+        const auto from_b = next_id++;
+        CHECK(radio_b.send(slot_b, gen_b, from_b, note.data(), note.size()) == DirectResult::ok);
+        air.run(15000);
+        CHECK(got(radio_a, slot_a, gen_a, from_b));
+        DirectConfigurationDelivery phase_b{};
+        CHECK(radio_b.delivery(slot_b, gen_b, from_b, phase_b) == DirectResult::ok &&
+              phase_b == DirectConfigurationDelivery::delivered);
+        CHECK(radio_b.unanswered_total() == 0 && radio_a.unanswered_total() == 0);
+        return;
+    }
+
+    // A text whose every copy B never hears (as when B was busy): the chat
+    // stays Ready and A renews its keys beside the live ones (I-320); B keeps
+    // its keys and answers the renewal.
+    for (unsigned kind = 2; kind <= 7; ++kind) {
+        f5_test::active_case = "I-350: a renewal beside live keys loses three copies of one handshake frame";
+        const auto gen_a = generation(owner_a, *binding_a), gen_b = generation(owner_b, *binding_b);
+        CHECK(gen_a && gen_b);
+        air.drop_a_data = true;
+        CHECK(radio_a.send(slot_a, gen_a, next_id++, note.data(), note.size()) == DirectResult::ok);
+        std::uint64_t waited = 0;
+        while (waited < 30000 && !radio_a.renewing_beside_live_keys()) {
+            air.tick(100);
+            waited += 100;
+        }
+        CHECK(radio_a.renewing_beside_live_keys());
+        air.drop_a_data = false;
+        air.lose_kind = {};
+        air.lose_kind[kind] = 3;
+        air.lost_handshake = 0;
+        // Until both boards have new keys, count the time each has none.
+        std::uint64_t spent = 0, keyless_a = 0, keyless_b = 0;
+        while (spent < 120000 && !(generation(owner_a, *binding_a) > gen_a && generation(owner_b, *binding_b) > gen_b)) {
+            air.tick(100);
+            spent += 100;
+            if (!generation(owner_a, *binding_a)) keyless_a += 100;
+            if (!generation(owner_b, *binding_b)) keyless_b += 100;
+        }
+        std::fprintf(stderr, "I-350 kind %u (%u copies lost): renewed after %llu ms, A without keys %llu ms, "
+                     "B without keys %llu ms\n", kind, air.lost_handshake, static_cast<unsigned long long>(spent),
+                     static_cast<unsigned long long>(keyless_a), static_cast<unsigned long long>(keyless_b));
+        CHECK(air.lost_handshake == 3);
+        CHECK(generation(owner_a, *binding_a) > gen_a && generation(owner_b, *binding_b) > gen_b);
+        // The paced activation alone takes about 13 passes (I-288).
+        CHECK(keyless_a <= 12000 && keyless_b <= 12000);
+        CHECK(spent <= 30000);
+        // The chat carries text again both ways on the new keys.
+        air.run(15000);
+        const auto now_a = generation(owner_a, *binding_a), now_b = generation(owner_b, *binding_b);
+        const auto id = next_id++;
+        CHECK(radio_a.send(slot_a, now_a, id, note.data(), note.size()) == DirectResult::ok);
+        air.run(5000);
+        CHECK(phase_of(now_a, id) == DirectConfigurationDelivery::delivered && got(radio_b, slot_b, now_b, id));
     }
 }
 
@@ -2654,7 +2874,7 @@ void radio_peer_name() {
     CHECK(air.until_ready(owner_a, *binding_a, *owner_b, *binding_b, 30000));
     const auto gen_a = generation(owner_a, *binding_a), gen_b = generation(*owner_b, *binding_b);
     CHECK(gen_a && gen_b);
-    air.run(3 * (8000 + DirectConversationRadio::kNameRetryMs) + 10000);
+    air.run(3 * (Text::kDeliveryAttempts * Text::kAttemptIntervalMs + DirectConversationRadio::kNameRetryMs) + 10000);
     CHECK(radio_a.name_counters().unanswered == DirectConversationRadio::kNameAttempts &&
           radio_a.name_counters().sent == 0 && radio_b->name_counters().received == 0);
     // The chat stays Ready on the same keys; an unanswered name is no sign the
@@ -2764,6 +2984,12 @@ int main(int argc, char** argv) {
     // peer away, End. A case of its own (about 20 s on the host).
     // I-320, I-322 (bench 2026-12-11 PM): the peer silent, then restarted.
     // D-287: the chat name exchange inside the session, with an older peer.
+    // I-335, I-350 (bench 2026-12-13): late ACKs and lost renewal frames.
+    if (argc == 2 && (std::strcmp(argv[1], "late-ack") == 0 || std::strcmp(argv[1], "renewal-loss") == 0)) {
+        direct_text_test::radio_bench_air(std::strcmp(argv[1], "renewal-loss") == 0);
+        std::cout << "PASS 1 direct protected text groups (" << argv[1] << ")\n";
+        return 0;
+    }
     // D-295: Block sends one closed notice inside the chat's session.
     if (argc == 2 && std::strcmp(argv[1], "block-notice") == 0) {
         direct_text_test::radio_block_notice();

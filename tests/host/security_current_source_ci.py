@@ -330,7 +330,10 @@ def run(output, cached_component=None, part="all"):
                   # I-321/I-322/I-323: restart with a chat open, peer away, End.
                   # I-320/I-322: the peer silent then restarted; the chat stays Ready.
                   # D-287: the chat name exchange, with an older peer.
-                  cases=("", "cut-restart", "cut-leave", "restart-end", "silent-peer", "peer-name", "block-notice"),
+                  # I-335/I-350: bench timing (late ACKs) and lost renewal frames.
+                  # D-295: Block's closed notice, heard and unheard.
+                  cases=("", "cut-restart", "cut-leave", "restart-end", "silent-peer", "peer-name",
+                         "late-ack", "renewal-loss", "block-notice"),
                   defines=("-DOPENTRAIL_HOST_F5_NVS_FIXTURE=1",))
             # F8 member messages: pair links over the kept QR pair keys, the
             # messenger, roster delivery and the lanes (real libsodium).

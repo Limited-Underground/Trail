@@ -113,6 +113,17 @@ public:
     };
     static_assert(direct_name::max_name_bytes <= otxt::max_text_bytes);
 
+    // I-335 (bench 2026-12-13): an ACKed DATA (text, receipt, name) goes up to
+    // kDeliveryAttempts times, kAttemptIntervalMs apart, and ends unanswered
+    // kAttemptIntervalMs after the last. With a chat each board's main loop
+    // pass took about a second, so a DATA and its ACK took 2 to 5 s; with two
+    // attempts most "no answer" ends came 0.6 s before the second one's ACK and
+    // each started a key renewal for nothing. A third attempt gives the second
+    // one's ACK 8 s and covers a first copy lost to the other board
+    // transmitting at the same moment. A location frame keeps one attempt.
+    static constexpr std::uint8_t kDeliveryAttempts = 3;
+    static constexpr std::uint32_t kAttemptIntervalMs = 4000;
+
     DirectTextSession(DirectConversationOwner& owner, const DirectBinding& binding,
                       Rekey& rekey, DirectTextStoragePort& storage,
                       radio::RadioTransport& radio)
