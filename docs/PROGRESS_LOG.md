@@ -74,8 +74,8 @@ silent, and contacts can always start again, also while not discoverable. This e
   `direct_protected_text_tests silent-block` (two boards on real keys: both halves exchanged, then after Block board
   A puts nothing on the air for 320 s while B keeps its chat), OTDC vectors with the Kotlin codec (`:protocol:test`)
   and the Windows console simulator codec.
-- Link Test image `d271-linktest-c82e6637` 1,130,112 B, built twice byte-identical, 0 warnings; internal static RAM
-  210,813 B against 210,589 B on main 4ba88a83 (+224 B; the trust list is in PSRAM).
+- Link Test image `d271-linktest-97366200` 1,130,928 B, built twice byte-identical, 0 warnings; internal static RAM
+  210,941 B against 210,589 B on main 4ba88a83 (+352 B; the trust list is in PSRAM).
 - Bench must show: End then start again from Contacts, both directions and with the other device hidden; Remove
   then the first-time steps; Block, with the blocked side seeing only "Messages aren't getting through" and no
   reply to its search or requests; contacts-only (step table in PR #440).
