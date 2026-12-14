@@ -338,11 +338,14 @@ class V1SendPauseTest {
         d.model.onResult(CompanionDirectResult.Plain(CompanionDirectOperation.SEND, CompanionDirectStatus.OK))
         assertTrue(d.model.pause(alice).trying)
         d.delivery(one, CompanionDirectDelivery.UNCONFIRMED)
-        // Now the second one's timer copy goes; before the device answers, Try again adds no copy.
+        // The second one's own minute is up, but the first has not reached the other device: it waits (I-351).
         d.now += 30_000L
-        assertEquals(two, (d.model.resendDue(alice) as CompanionDirectCommand.Send).text.messageId)
+        assertNull(d.model.resendDue(alice), "the newer text never goes before the older one")
         assertFalse(d.model.pause(alice).trying)
-        assertNull(d.model.send(alice, "Two"), "the timer's copy waits for the device")
+        // Try again (D-276) is the person's choice: the newest once; before the device answers it adds no copy.
+        assertEquals(two, (d.model.send(alice, "Two") as CompanionDirectCommand.Send).text.messageId)
+        assertNull(d.model.send(alice, "Two"), "the Try again copy waits for the device")
+        assertNull(d.model.resendDue(alice), "nor does the timer")
         assertTrue(d.model.send(alice, ok) != null, "a quick status still goes")
     }
 
@@ -383,14 +386,13 @@ class V1SendPauseTest {
         var seconds = 0
         while (seconds < 55) {
             d.now += DIRECT_BUSY_RETRY_MILLIS; seconds += 5
-            val copy = assertNotNull(d.model.resendDue(alice) as? CompanionDirectCommand.Send)
-            assertEquals(two, copy.text.messageId, "the busy one is asked again every few seconds")
-            d.busy()
+            // I-351: the busy one waits behind the first, which has not reached the other device either.
+            assertNull(d.model.resendDue(alice), "after $seconds s: nothing goes before the first one's own copy")
             d.model.noteUnanswered(alice)
             assertFalse(d.model.pause(alice).paused, "after $seconds s: a short busy spell says nothing yet")
         }
         d.now += DIRECT_BUSY_RETRY_MILLIS
-        // The first one's D-264 copy is due too; the device refuses it as busy as well.
+        // The first one's D-264 copy is due; the device refuses it as busy as well.
         assertEquals(one, (d.model.resendDue(alice) as CompanionDirectCommand.Send).text.messageId)
         d.busy()
         d.model.noteUnanswered(alice)
@@ -410,7 +412,9 @@ class V1SendPauseTest {
         repeat(12) { tick ->
             d.now += DIRECT_BUSY_RETRY_MILLIS
             d.delivery(one, CompanionDirectDelivery.QUEUED)
-            assertNotNull(d.model.resendDue(alice)); d.busy()
+            // I-351: the second waits behind the first, which the device still has on its way, until the device has
+            // kept that one queued for a whole minute.
+            if (tick < 11) assertNull(d.model.resendDue(alice)) else { assertNotNull(d.model.resendDue(alice)); d.busy() }
             d.model.noteUnanswered(alice)
             assertEquals(tick == 11, d.model.pause(alice).paused, "paused once both waited a minute")
         }

@@ -112,6 +112,39 @@ Part of #100. Desk work from the 2026-12-13 bench of main `f964317c` (logs and E
   levelling off; `direct: chat radio bytes=32144 psram=1` once; then the steps the 2026-12-13 bench did not
   reach.
 
+### OT-0437 Texts held for an unreachable chat arrive in the order they were sent (Portfolio I-351; I-350 traced)
+
+Part of #100. Desk work from the 2026-12-13 afternoon recheck of main `a5684ad4` (logs in
+`D:\LimitedUnderground\Build\trl-d271-cp1-pack\private\2026-12-13-pm\`); no board or phone was touched.
+
+- Cause (I-351, app): each sent text that has not reached the other device has its own D-264 timer (1 minute,
+  then 2, 4 ... up to 30). "offline 1" (16:40:57) went again on its own minute at about 16:42:03, while board
+  B was still starting (board B logged that 77-byte text as `rx other` 2.9 s after its restart), so its next
+  copy was due at 16:44; "offline 2" (16:41:35) was first due at 16:42:35 and went first. The S24 showed
+  "offline 2" at 16:43 and "offline 1" at 16:44.
+- Fix (`V1DirectConversations.resendDue`): a text that has not reached the other device (failed or
+  unconfirmed) goes again only when every older such text has. The oldest goes on its own timer as the slow
+  probe, so the back-off stands while the other device is away and newer texts add no copies. New keys, an
+  acknowledgement or a text from the other device make every held text due at once, and they go oldest first
+  (the board takes one DATA at a time). Quick statuses, Need assistance included (I-322), and texts already at
+  the other device (their copies only ask for the receipt) keep their own timers. A text the device has
+  reported queued for over a minute holds nothing back, so a device that never ends one cannot stall the chat
+  (`BleDirectSessionTest` covers that case). Try again (D-276) still sends
+  the newest unanswered text once, as decided; a new text typed while an older one is held still goes at once.
+- I-350 traced, no app change: after board A's restart the phone read the chat every 6 s while it was not
+  Ready and showed Ready at the first read after the board had keys (board command times: Ready rhythm from
+  25 to 111 s, one read every 6 s from about 113 s, Ready again at 182.8 s right after the board's generation
+  8 at 182.7 s). The board itself reported "accepted" while a key renewal had left it without keys; fixed in
+  firmware (OT-0436).
+- Tests: `V1DirectSendOrderTest` (8: the bench timeline, only the oldest probes and backs off for 10 minutes,
+  a text from the other device and new keys send the held texts in order, a busy answer keeps the older one
+  first, a text kept queued for a minute stops holding the next back, Need assistance and a text already at the
+  other device keep their timers); with the order rule
+  removed three fail, one with the bench's reversal. `V1SendPauseTest`: three cases now expect the newer text
+  to wait behind the older one (the pause still comes after a minute). Gates: `:protocol:test` 177, `:app:testDebugUnitTest` 1,252 and `:app:testReleaseUnitTest` 1,015 tests, no failures; `lintDebug` no issues.
+- Bench must show: with board B held off, two texts sent 30 s apart from the Note20; after B is back, they
+  appear on the S24 in the order sent, within about a minute of the chat being Ready again.
+
 ## 2026-12-11
 
 ### OT-0431 Chat options page and Contacts (Portfolio I-337, I-336)
