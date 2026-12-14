@@ -461,6 +461,8 @@ no longer fails it on every fresh run (I-224, [progress entry](PROGRESS_LOG.md#o
 The Android unit tests (`:protocol:test`, `:app:testDebugUnitTest`) and Debug lint now run in CI on
 every change, in their own job beside the V1-Test compile, and the required host matrix gate needs
 them (I-290, [progress entry](PROGRESS_LOG.md#ot-0423-android-unit-tests-and-debug-lint-run-in-ci-i-290)).
+That job keeps its own download cache, with Robolectric's Android jars, so a run no longer fetches the
+test libraries from Maven Central each time (I-329, [progress entry](PROGRESS_LOG.md#ot-0440-android-unit-test-ci-keeps-its-own-download-cache-i-329)).
 
 ## Development rules
 
