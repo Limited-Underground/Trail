@@ -31,7 +31,7 @@ the app opens (I-141, found in the 2026-11-30 rerun); it is sent once at the nex
 authenticated session. Host-tested, not yet rechecked on devices
 ([progress entry](PROGRESS_LOG.md#ot-0343-save-a-message-while-the-saved-board-is-away)). Part of #116.
 
-The app no longer needs a force-stop to reconnect (owner report, 2026-11-30). After a
+The app no longer needs a force-stop to reconnect (my report, 2026-11-30). After a
 recoverable failure it retries the saved board by itself while it is on screen (5 s, 10 s,
 20 s, then every 30 s) and tries at once when it comes back on screen or Bluetooth is turned
 on; failures that need the person are still shown and not retried. Host-tested, not yet
@@ -119,7 +119,7 @@ The 2026-12-11 rerun found four screen gaps, fixed and host-tested in a topic, n
 second chat with the same device now says "You already have a chat with this device." (I-325), a started
 chat opens by itself (I-326), the Pair two devices card comes into view and its Approve card no longer
 waits for a tab switch (I-327), and a chat's notice no longer shows on a new Start a chat (I-328)
-([progress entry](PROGRESS_LOG.md#ot-0427-chat-start-and-pairing-screens-from-the-checkpoint-1-rerun-portfolio-i-325-to-i-328)).
+([progress entry](PROGRESS_LOG.md#ot-0427-chat-start-and-pairing-screens-from-the-checkpoint-1-rerun-i-325-to-i-328)).
 Part of #95.
 
 The app now targets Android 16 (API 36), which Google Play requires for any upload (I-147,
@@ -133,7 +133,7 @@ window size. Host-tested, not yet on a phone
 D-271 checkpoint 2 on the phone: Messages has **Add a person**. The device searches while the screen is
 open; the list marks people the phone knows (Known, from its contact memory by reply token; no Verified, D-289) and
 warns when another device uses a contact's name (not yet for devices known only from chats by code, which
-have no name: that comes with slices 5 and 6, Portfolio I-284); tapping a person asks them, and the phone shows waiting,
+have no name: that comes with slices 5 and 6, I-284); tapping a person asks them, and the phone shows waiting,
 no answer or accepted. The phone remembers every device it has a chat with, after the chat ends too.
 Starting the chat from an accepted request is the next slice. Host-tested, not yet on a phone
 ([progress entry](PROGRESS_LOG.md#ot-0420-people-nearby-part-5-add-a-person-and-the-phones-contact-memory-d-271-checkpoint-2)).
@@ -147,7 +147,7 @@ phone (D-290), Mute notifications (Need assistance always comes through), Export
 in the warning colour, End chat and Block. Contacts, from the Messages title bar, lists the phone's
 contact memory with blocked devices at the bottom; a contact with no chat can be removed. Names follow
 one order: the nickname, the device's own name, then its Device ID. Host-tested in a topic, not yet on a phone
-([progress entry](PROGRESS_LOG.md#ot-0431-chat-options-page-and-contacts-portfolio-i-337-i-336)).
+([progress entry](PROGRESS_LOG.md#ot-0431-chat-options-page-and-contacts-i-337-i-336)).
 Part of #95.
 
 ## App languages
@@ -232,34 +232,34 @@ statuses, Need assistance included, are never paused. Host-tested in a topic, be
 In chats outside a group a text the other device leaves a minute without an answer now counts too, also
 when the device keeps it queued or refuses it as busy, and quick statuses wait their turn instead of
 being refused while the device is busy (2026-12-11 bench, I-320 and I-322;
-[progress entry](PROGRESS_LOG.md#ot-0426-send-pause-and-quick-statuses-with-a-busy-device-portfolio-i-320-i-322)).
+[progress entry](PROGRESS_LOG.md#ot-0426-send-pause-and-quick-statuses-with-a-busy-device-i-320-i-322)).
 A text or quick status tapped while the app reads the board's status now waits its turn instead of being
 dropped without a word, and any Send still turned away says why in its chat and is logged by check name
 (2026-12-11 PM bench, I-330; host-tested in a topic, bench pending;
-[progress entry](PROGRESS_LOG.md#ot-0428-a-chat-message-is-never-turned-away-without-a-word-portfolio-i-330)).
+[progress entry](PROGRESS_LOG.md#ot-0428-a-chat-message-is-never-turned-away-without-a-word-i-330)).
 Texts held while the other device is away now reach it in the order they were sent: newer ones wait behind
 the oldest, which keeps its slow resend timer, and all follow at once when the other device is heard again
 (2026-12-13 recheck, I-351; host-tested in a topic, bench pending;
-[progress entry](PROGRESS_LOG.md#ot-0437-texts-held-for-an-unreachable-chat-arrive-in-the-order-they-were-sent-portfolio-i-351-i-350-traced)).
+[progress entry](PROGRESS_LOG.md#ot-0437-texts-held-for-an-unreachable-chat-arrive-in-the-order-they-were-sent-i-351-i-350-traced)).
 End, Remove from contacts and Block follow D-295 on the board: End keeps the other device trusted, so either
 person can start the chat again from Contacts without a code or an Accept (the pairing must reach the same device);
 Remove makes the board forget it; Block answers nothing to the blocked device anywhere (requests, texts, its
 searches) and sends one closed notice inside the chat, after which the other phone's text box is greyed; a new
 "Only my contacts can ask to chat" setting; on the phone a closed chat greys its text box, Start a chat from Contacts starts it again and Remove goes through the device (host-tested in topics, bench pending;
-[progress entry](PROGRESS_LOG.md#ot-0438-end-remove-from-contacts-and-quiet-block-on-the-board-portfolio-i-352-d-295)).
+[progress entry](PROGRESS_LOG.md#ot-0438-end-remove-from-contacts-and-quiet-block-on-the-board-i-352-d-295)).
 On the board, a text the other board leaves unanswered no longer ends the chat's keys: the chat stays
 Ready, so a second text (and with it the pause) and quick statuses can go, and the keys are renewed
 beside the live ones. Host-tested in a topic, bench pending
-([progress entry](PROGRESS_LOG.md#ot-0429-a-ready-chat-stays-ready-while-the-other-board-is-silent-portfolio-i-320-i-322)).
+([progress entry](PROGRESS_LOG.md#ot-0429-a-ready-chat-stays-ready-while-the-other-board-is-silent-i-320-i-322)).
 On the 2026-12-13 recheck most "no answer" ends were ACKs that came back 4 to 8 s after the second copy,
 and a key renewal that lost one handshake frame left a board without keys (the phone on "Setting up") for
 about a minute. A DATA now goes three times and each renewal frame goes again until it is answered.
 Host-tested and built in a topic, bench pending
-([progress entry](PROGRESS_LOG.md#ot-0436-late-acks-and-lost-renewal-frames-no-longer-cost-a-chat-its-keys-portfolio-i-335-i-350)).
+([progress entry](PROGRESS_LOG.md#ot-0436-late-acks-and-lost-renewal-frames-no-longer-cost-a-chat-its-keys-i-335-i-350)).
 A chat is named by the other device's own name (D-287): the two boards send their public names inside
 the chat's authenticated session and the board reports it in the chat read; a device on older
 firmware sends none and its chat keeps the Device ID. Host-tested and built in a topic, bench pending
-([progress entry](PROGRESS_LOG.md#ot-0432-a-chat-shows-the-other-devices-own-name-d-287-portfolio-i-336)).
+([progress entry](PROGRESS_LOG.md#ot-0432-a-chat-shows-the-other-devices-own-name-d-287-i-336)).
 
 ## Heltec V4 radio memory (I-347)
 
@@ -270,7 +270,7 @@ ESP-IDF 6.0.2 crashed cleaning up a failed bounce buffer. The bench target now h
 copies every transfer through one DMA block made at start (a failed transfer becomes a radio error, not a
 panic), the chat radio object lives in PSRAM (32 KB of internal RAM back), and every heartbeat logs free
 internal and DMA memory. Host-tested and built in a topic; the bench recheck is pending
-([progress entry](PROGRESS_LOG.md#ot-0435-radio-spi-no-longer-panics-when-internal-ram-runs-short-portfolio-i-347)).
+([progress entry](PROGRESS_LOG.md#ot-0435-radio-spi-no-longer-panics-when-internal-ram-runs-short-i-347)).
 
 ## Heltec V4 factory reset fixes
 
@@ -301,15 +301,15 @@ It reads back signed rosters and retires the group's pair catalog entries after
 durable distrust. Group-qualified enrollment and member traffic follow. Physical
 acceptance remains open. See the [companion contract](security/GROUP_PAIRWISE_V1.md#protected-companion-commands).
 
-V1 F5 uses the product SX1262 transport for first board pairing. The opt-in bench link test demonstrated unauthenticated beacons between two boards. Firmware R2a includes the reviewed pairing and storage changes (PRs #253-#255) and shows the pairing state on the board screen (PR #256). Android R2b starts or joins pairing on the protected BLE configuration lane and displays correlated firmware refusals; it passed full protocol and Android JVM validation. The startup screen shows the firmware version (D-081). The first owner-present two-board pairing session (2026-11-15) reached the review pages, then board A overflowed its main-task stack; link-test builds now use a 24,576-byte main task stack. The November 20 bench session exchanged protected F5 status and F7 typed text between two boards and confirmed recovery after restarting each board separately. I-087 screen verification and the I-080 storage reuse candidate need separate physical evidence.
+V1 F5 uses the product SX1262 transport for first board pairing. The opt-in bench link test demonstrated unauthenticated beacons between two boards. Firmware R2a includes the reviewed pairing and storage changes (PRs #253-#255) and shows the pairing state on the board screen (PR #256). Android R2b starts or joins pairing on the protected BLE configuration lane and displays correlated firmware refusals; it passed full protocol and Android JVM validation. The startup screen shows the firmware version (D-081). The first two-board pairing session I attended (2026-11-15) reached the review pages, then board A overflowed its main-task stack; link-test builds now use a 24,576-byte main task stack. The November 20 bench session exchanged protected F5 status and F7 typed text between two boards and confirmed recovery after restarting each board separately. I-087 screen verification and the I-080 storage reuse candidate need separate physical evidence.
 
-The interim MeshTrail bench uses [profile v2 at 925.100 MHz and 500 kHz](PROGRESS_LOG.md#ot-0005i-move-the-meshtrail-bench-to-9251-mhz) under D-135. Both Link Test boards need the new profile. The candidate awaits owner-present RF validation. V1 frequency hopping is separate under D-133.
+The interim MeshTrail bench uses [profile v2 at 925.100 MHz and 500 kHz](PROGRESS_LOG.md#ot-0005i-move-the-meshtrail-bench-to-9251-mhz) under D-135. Both Link Test boards need the new profile. The candidate awaits RF validation with me present. V1 frequency hopping is separate under D-133.
 
 The second pairing session found that each board allowed only 2 pairing attempts in its lifetime; the capacity is now 32 and every refused start is logged with its reason (I-055). The third session found that the capacity change had broken the pairing storage index from the third attempt (I-058), and that the board started second never received the first board's hello (I-057); both are fixed. The fourth session got through the whole radio exchange, but ran out of the 2-minute window; the window is now 5 minutes (D-110) and storage reads are fast (I-066). The fifth session paired both boards; the remaining 26 s save and slow button polls came from repeated identity reads, now served from a verified RAM copy (I-068, I-069).
 
-The product is renamed Limited Underground MeshTrail (owner decision D-089). The Android app shows the name with the Linked Route home-screen artwork (D-091, D-092). On the board, the startup screen shows the Linked Route symbol and MeshTrail, and the reset question reads "ERASE MESHTRAIL DATA?". The application ID, signing, Bluetooth setup label and storage keys are unchanged.
+The product is renamed Limited Underground MeshTrail (decision D-089). The Android app shows the name with the Linked Route home-screen artwork (D-091, D-092). On the board, the startup screen shows the Linked Route symbol and MeshTrail, and the reset question reads "ERASE MESHTRAIL DATA?". The application ID, signing, Bluetooth setup label and storage keys are unchanged.
 
-Step 1 of the [V1 group design](security/GROUP_PAIRWISE_V1.md#implementation-order), the signed roster with its acceptance and conflict rules, is implemented on the host and covered by `tests/host/group_roster_tests.cpp` (2026-11-13). Its independent review found seven issues, all fixed in the same change. Step 2 (one owner per pair, the binding both identities sign, epochs and interruption rules) followed on 2026-11-13; four versions were rejected in independent review, it was redesigned around a single group state (owner decisions D-072, D-073, D-074), and the fifth review accepted it (PR #249). Step 3a (group frame header, receiving rules and delivery state) followed on the host. Neither uses a selected signature algorithm or key derivation yet, and neither is wired to storage, radio or the app.
+Step 1 of the [V1 group design](security/GROUP_PAIRWISE_V1.md#implementation-order), the signed roster with its acceptance and conflict rules, is implemented on the host and covered by `tests/host/group_roster_tests.cpp` (2026-11-13). Its independent review found seven issues, all fixed in the same change. Step 2 (one owner per pair, the binding both identities sign, epochs and interruption rules) followed on 2026-11-13; four versions were rejected in independent review, it was redesigned around a single group state (decisions D-072, D-073, D-074), and the fifth review accepted it (PR #249). Step 3a (group frame header, receiving rules and delivery state) followed on the host. Neither uses a selected signature algorithm or key derivation yet, and neither is wired to storage, radio or the app.
 
 Step 3b reserves the sender's group message numbers durably against the full group and sender identities, and resumes above the last reserved range after a restart. See [OT-0305 Reserve durable group message numbers on the host](PROGRESS_LOG.md#ot-0305-reserve-durable-group-message-numbers-on-the-host). The [per-pair storage index](PROGRESS_LOG.md#ot-0305-index-durable-group-pair-storage-on-the-host) maps qualified peers to durable slots after the roster commits. The host candidate retains roster watermarks and issues a fresh incarnation when a pair slot is reused. The [durable receive window](PROGRESS_LOG.md#ot-0305-persist-the-group-receive-window-on-the-host) suppresses duplicates across host reopen and refuses delivery on uncertain storage. Step 3c adds the [durable roster owner](PROGRESS_LOG.md#ot-0305-persist-signed-group-rosters-and-apply-pair-changes-after-commit), [indexed pair records](PROGRESS_LOG.md#ot-0305-bind-group-pair-records-to-the-current-roster) and [D-120 board-receipt ACK](PROGRESS_LOG.md#ot-0305-acknowledge-durable-group-board-receipt) on the host. Authenticated Packet-v1 group routing, roster fragmentation and fetch, and target storage and wear verification remain open. Live lane rollback is now refused against the [retained verified image](PROGRESS_LOG.md#ot-0305-refuse-same-epoch-rollback-of-live-group-lanes). The [roster transaction workspace](PROGRESS_LOG.md#ot-0305-bound-the-group-roster-transaction-workspace) is bounded and guards callback reentry. The stock security gate now accepts a fully verified local dependency cache. The D-122 catalog is versioned and bounded to 1,413 serialized bytes. Durable D-074 replies and confirms now follow the [verified history transition](PROGRESS_LOG.md#ot-0305-persist-verified-group-catch-up-before-reply) and fresh owners hydrate validated roster consent and pair epochs before starting.
 
@@ -409,9 +409,9 @@ Debug and V1-Test builds have Settings → Diagnostics (OT-0397, I-242 step 1, b
 
 ## MeshTrail Repeater pre-device work
 
-The seven RadioLib command-header warning sites on the P1-Pro receive path have a source-bound bounds proof and host checks (I-011 closed for this exact candidate). The branch also documents keyless Repeater admission for current MeshTrail frames, a conditional US915 review profile (transmission still refused, I-012), the battery planning target and a receive-only power session kit. No device was touched; the bench power measurement needs a separate owner-approved session. See the [bounds review entry](PROGRESS_LOG.md#ot-0266b-limited-underground-meshtrail-repeater-radiolib-bounds-review-i-011).
+The seven RadioLib command-header warning sites on the P1-Pro receive path have a source-bound bounds proof and host checks (I-011 closed for this exact candidate). The branch also documents keyless Repeater admission for current MeshTrail frames, a conditional US915 review profile (transmission still refused, I-012), the battery planning target and a receive-only power session kit. No device was touched; the bench power measurement needs a separate approved session. See the [bounds review entry](PROGRESS_LOG.md#ot-0266b-limited-underground-meshtrail-repeater-radiolib-bounds-review-i-011).
 
-Relay over protected frames now has a host candidate (2026-12-01): the sender signs the exact Packet-v1 frame and the group with its identity key, and the Repeater checks it with public keys from the admin-signed roster before the existing forwarder queues it. Host tests cover admission, refusals and the forwarder releasing identical bytes; a relay power budget gives airtime and 72-hour cases from documented figures. No target compiles it, nothing transmits, and the relay authority is still the owner's decision. See the [design](protocol/REPEATER_RELAY_ENVELOPE_V1.md) and [progress entry](PROGRESS_LOG.md#ot-0266b-meshtrail-repeater-relay-over-protected-frames-host-candidate). Part of #281.
+Relay over protected frames now has a host candidate (2026-12-01): the sender signs the exact Packet-v1 frame and the group with its identity key, and the Repeater checks it with public keys from the admin-signed roster before the existing forwarder queues it. Host tests cover admission, refusals and the forwarder releasing identical bytes; a relay power budget gives airtime and 72-hour cases from documented figures. No target compiles it, nothing transmits, and the relay authority is still my decision. See the [design](protocol/REPEATER_RELAY_ENVELOPE_V1.md) and [progress entry](PROGRESS_LOG.md#ot-0266b-meshtrail-repeater-relay-over-protected-frames-host-candidate). Part of #281.
 
 ## Wio Tracker L1 Pro radio-off build target
 
@@ -419,20 +419,20 @@ The Seeed Wio Tracker L1 Pro is an nRF52840 board, so the ESP-IDF Heltec applica
 
 The Wio port is recorded in [Firmwright records](firmwright/README.md) (#370). Every pull request now runs the Firmwright checker (`tools/firmwright/fwr.py check`) in the Repository documentation check: typed references resolve, `caused-by` has its `causes` back-reference (D-248), required fields are filled, IDs are unique and never removed, and journal entries are append-only against the PR base ([progress entry](PROGRESS_LOG.md#ot-0372-firmwright-phase-3-linker-and-checker-on-every-pull-request)).
 
-Claude Code sessions in this repository now capture and enforce the Wio records (Firmwright phase 2, #370): flash and bootloader commands are refused without the owner's recorded go-ahead for the session, every build and flash is logged outside Git, and a session that touched the Wio cannot end without a new journal entry ([Capture and enforcement](firmwright/README.md#capture-and-enforcement), [progress entry](PROGRESS_LOG.md#ot-0373-firmwright-phase-2-claude-code-hooks-that-capture-and-enforce-the-records)).
+AI assistant sessions in this repository now capture and enforce the Wio records (Firmwright phase 2, #370): flash and bootloader commands are refused without my recorded go-ahead for the session, every build and flash is logged outside Git, and a session that touched the Wio cannot end without a new journal entry ([Capture and enforcement](firmwright/README.md#capture-and-enforcement), [progress entry](PROGRESS_LOG.md#ot-0373-firmwright-phase-2-agent-hooks-that-capture-and-enforce-the-records)).
 
 ## Heltec V4.3 build targets (board C)
 
 The Heltec V4.3 (PCB print HTIT-WB32LAF V4.3) has a KCT8103L front end with different control pins from the V4.2 boards, so it gets its own build-only targets (I-085, #385). Board C is the assembled V4.3 (D-268). Records: [Firmwright V4.3 journal](firmwright/devices/heltec-v4.3/JOURNAL.md).
 
 - `firmware/targets/heltec_v43_radio_off` (D-142, on main): the shared component sources of the Heltec V4 default build plus a V4.3 board layer that holds the front end unpowered and the SX1262 in reset from the second-stage bootloader on. No Bluetooth, Wi-Fi or radio. The KCT8103L mode table cites Heltec's LNA Guide (W-004).
-- `firmware/targets/heltec_v43_radio_check` (OT-0396, D-266, D-267; on main since `507c459b`): the first image that turns the V4.3 radio on, a bench radio check. Own SX1262 command layer and the front-end sequence from the public research (W-008); radio held off until typed commands; the D-135 bench profile and Link Test beacons of boards A and B. Hard power cap per board and profile (SX1262 setting): −3 dBm on the bench profile (DTS grant 11.9 dBm, worst Heltec sample 10.63 dBm), −6 dBm on the US hopping profile, refused otherwise; first transmit −9 dBm. Host-tested and built (W-009). On board C (2026-12-08, owner present) the `507c459b` image faulted at bench step c4 when it received a 163-byte frame from board A: one SPI transaction over the ESP32-S3's 64-byte non-DMA limit. Nothing was transmitted. The buffer is now read and written in frames of at most 64 bytes (W-010). With the fixed image (`6f868752`) the same session made the first MeshTrail transmit on a V4.3: 11 of 11 beacons at SX1262 −9 dBm completed and were heard by board A, 249 frames received without error, LNA minus bypass 26.6 dB (W-011). Board C runs this image with the radio off; its Meshtastic flash is saved and verified. The 1 dB power steps were not run: board A's RSSI did not follow distance, so it cannot guard them (I-243).
+- `firmware/targets/heltec_v43_radio_check` (OT-0396, D-266, D-267; on main since `507c459b`): the first image that turns the V4.3 radio on, a bench radio check. Own SX1262 command layer and the front-end sequence from the public research (W-008); radio held off until typed commands; the D-135 bench profile and Link Test beacons of boards A and B. Hard power cap per board and profile (SX1262 setting): −3 dBm on the bench profile (DTS grant 11.9 dBm, worst Heltec sample 10.63 dBm), −6 dBm on the US hopping profile, refused otherwise; first transmit −9 dBm. Host-tested and built (W-009). On board C (2026-12-08, with me present) the `507c459b` image faulted at bench step c4 when it received a 163-byte frame from board A: one SPI transaction over the ESP32-S3's 64-byte non-DMA limit. Nothing was transmitted. The buffer is now read and written in frames of at most 64 bytes (W-010). With the fixed image (`6f868752`) the same session made the first MeshTrail transmit on a V4.3: 11 of 11 beacons at SX1262 −9 dBm completed and were heard by board A, 249 frames received without error, LNA minus bypass 26.6 dB (W-011). Board C runs this image with the radio off; its Meshtastic flash is saved and verified. The 1 dB power steps were not run: board A's RSSI did not follow distance, so it cannot guard them (I-243).
 
-Next: measure board C's output independently (board B as the receiver after an RSSI-versus-distance check, or an instrument), then the power steps up to the −3 dBm cap (W-009 c8, U-3). Needs a new owner go-ahead.
+Next: measure board C's output independently (board B as the receiver after an RSSI-versus-distance check, or an instrument), then the power steps up to the −3 dBm cap (W-009 c8, U-3). Needs a new go-ahead from me.
 
 ## MeshTrail Console pre-device work
 
-The Windows simulator's Console link now carries the phone app's group member messages and direct conversation records (companion profile 5), checked against shared fixtures the firmware codec also checks, and the conversation screens show delivery from the Tracker's answers. The link's receive budget no longer drops ordinary chat traffic. No board or panel was used; the link design, its trust policy and the exact boards still need the owner. See the [Console entry](PROGRESS_LOG.md#ot-0262a-meshtrail-console-messages-over-the-local-link). Part of #345.
+The Windows simulator's Console link now carries the phone app's group member messages and direct conversation records (companion profile 5), checked against shared fixtures the firmware codec also checks, and the conversation screens show delivery from the Tracker's answers. The link's receive budget no longer drops ordinary chat traffic. No board or panel was used; the link design, its trust policy and the exact boards still need my decision. See the [Console entry](PROGRESS_LOG.md#ot-0262a-meshtrail-console-messages-over-the-local-link). Part of #345.
 
 ## Capture runner host verification
 
@@ -456,14 +456,14 @@ no longer fails it on every fresh run (I-224, [progress entry](PROGRESS_LOG.md#o
 
 The Android unit tests (`:protocol:test`, `:app:testDebugUnitTest`) and Debug lint now run in CI on
 every change, in their own job beside the V1-Test compile, and the required host matrix gate needs
-them (I-290, [progress entry](PROGRESS_LOG.md#ot-0423-android-unit-tests-and-debug-lint-run-in-ci-portfolio-i-290)).
+them (I-290, [progress entry](PROGRESS_LOG.md#ot-0423-android-unit-tests-and-debug-lint-run-in-ci-i-290)).
 
 ## Development rules
 
-On 2026-11-11 the owner ended the November 2 product freeze and its November 3
+On 2026-11-11 I ended the November 2 product freeze and its November 3
 and November 4 exceptions. Development is active. Device sessions, signing, releases and merges
-that publish or deploy each need the owner's approval first. Two things need
-no approval each time, by standing owner decisions: pushing topic branches and
+that publish or deploy each need my approval first. Two things need
+no approval each time, by my standing decisions: pushing topic branches and
 opening PRs for reviewed work (D-156), and merging a reviewed PR when every
 check passes on its current head, it is up to date with its base with no
 conflicts, and the merge publishes or deploys nothing (D-236). The
@@ -492,7 +492,7 @@ protection, storage limits, 80-byte group texts); nothing is implemented.
 
 ## Target qualification applicability
 
-The owner-approved D1 metadata correction records `HTIT-WB32LAF V4.2`, bounded
+The approved D1 metadata correction records `HTIT-WB32LAF V4.2`, bounded
 `US915` applicability and the existing `OTHP0/v1` layout in the
 [bench target contract](../firmware/targets/heltec_v4_bench/target-contract.json),
 consistent with the [target audit](testing/OT-0101c-TARGET-CONFIGURATION-AUDIT-2026-09-21.md)
@@ -504,7 +504,7 @@ no operational support, certification, installation or RF authority.
 The Firmware owner prepared only the contract's three values, their matching
 host-test expectations and required continuity notes on
 `fix/d1-target-contract-r6-2-20261110`. Nineteen target-admission groups pass.
-Draft review/CI and a separate owner merge decision remain; the Loader inspection
+Draft review/CI and a separate merge decision by me remain; the Loader inspection
 pin is unchanged and any later repin is a separate Loader task. Full concrete
 production-input acceptance remains open on
 [LUF-0008b](https://github.com/Limited-Underground/Firmware-Loader/issues/37);
@@ -536,7 +536,7 @@ People nearby on the radio (I-287, D-282): a discovery frame already waiting in 
 radio (a CAD back-off) now goes out only while the discovery owner still wants it, so
 nothing is sent after Discoverable is turned off or the phone goes; one accepted chat
 request at a time (audit A-9). Host-tested and built in a topic, bench pending
-([progress entry](PROGRESS_LOG.md#ot-0421-people-nearby-a-discovery-frame-waiting-in-the-radio-goes-only-while-still-wanted-portfolio-i-287)).
+([progress entry](PROGRESS_LOG.md#ot-0421-people-nearby-a-discovery-frame-waiting-in-the-radio-goes-only-while-still-wanted-i-287)).
 
 Direct conversations (F9). The first F9 host composition implements the direct consent
 catalog, packet claim admission and retirement. It exercises the existing
@@ -564,18 +564,18 @@ and device validation
 Pair two boards approval (I-324): on the 2026-12-11 bench the phones' approvals never reached the
 board, so each attempt ended at the review on Cancel; the board path is host-tested with approvals
 seconds and half a minute apart, and the board now logs its wait for the phone; the app side is open
-([progress entry](PROGRESS_LOG.md#ot-0425-pair-two-boards-approvals-apart-and-the-board-logs-its-wait-for-the-phone-portfolio-i-324)).
+([progress entry](PROGRESS_LOG.md#ot-0425-pair-two-boards-approvals-apart-and-the-board-logs-its-wait-for-the-phone-i-324)).
 
 Chat renewal (I-288, D-282, the I-255 class): renewing a chat's keys now takes one flash step per
 main-loop pass (retire, catalog save, each step of the packet claim) instead of up to about 20 writes
 and erases in one call, and the board logs each pass's time. Host-tested and built in a topic, bench
-pending ([progress entry](PROGRESS_LOG.md#ot-0422-chat-renewal-takes-one-flash-step-per-main-loop-pass-portfolio-i-288)).
+pending ([progress entry](PROGRESS_LOG.md#ot-0422-chat-renewal-takes-one-flash-step-per-main-loop-pass-i-288)).
 
 Restart with a chat open (I-321, I-323): a board that ever had a chat refused, at boot, to let chats
 use the radio, because the board pair's boot check counted the chats' packet records as its own
 history; End then could not finish. The board pair now asks only about its own history, and an
 unfinished End stays ending and is finished by the board. Host-tested in a topic, bench pending
-([progress entry](PROGRESS_LOG.md#ot-0424-a-restarted-board-opens-its-chats-again-end-always-finishes-portfolio-i-321-i-323-i-322)).
+([progress entry](PROGRESS_LOG.md#ot-0424-a-restarted-board-opens-its-chats-again-end-always-finishes-i-321-i-323-i-322)).
 
 ## F12 host validation
 
@@ -583,7 +583,7 @@ The counter store now checks consistency across committed slots before
 making a new reservation. The deterministic host regression covers refusal
 and checks that the store stays intact. Current companion tests use the new
 source and historical operator tests use their pinned original input.
-The owner bench plan tracks open
+My bench plan tracks open
 target persistence and retirement evidence under issues #204 and #205.
 Final admission remains open under issue #88.
 
@@ -597,8 +597,8 @@ for good. Host-tested, not yet on the boards
 
 For the power cut on the boards (bench row B12), a Link Test only switch,
 `OPENTRAIL_F12_CUT_TEST`, builds a cut image that logs and holds for 8 seconds
-after each send counter or receive floor write (body, then committed), so the
-owner can cut power at that exact state. A production build refuses the switch,
+after each send counter or receive floor write (body, then committed), so I
+can cut power at that exact state. A production build refuses the switch,
 and it needs the Link Test build. `tools/f12_cut_watch.py` beeps at the chosen
 write and checks the log afterwards. Host-tested; not yet run on the boards
 ([progress entry](PROGRESS_LOG.md#ot-0237e-f12-b12-power-cut-hold-at-counter-and-receive-floor-writes)). Part of #88.
@@ -647,7 +647,7 @@ target issuer, physical driver behavior, BLE identity pin or Android acceptance.
 The reviewed local candidate is ready for a separate publication/adoption decision.
 Full OT-0005i, OT-0312 and c/d/e target/production requirements remain open; do not
 release Android authenticated messaging from this host result. OT-0168c custom
-diagnostics remain paused by owner direction. Physical operations, production
+diagnostics remain paused at my direction. Physical operations, production
 activation, signing, source publication and merge require separate authority.
 
 ### Protected quick statuses (F6 and A3)
@@ -659,11 +659,11 @@ board arm allows one status to send and one to receive. A peer-board ACK
 and the receiving phone's status display are separate observations.
 
 See the [F6/A3 progress entry](PROGRESS_LOG.md#ot-0313-send-quick-statuses-between-phones-through-paired-boards)
-and maintainer-local REPORT-4.md for the exact tests and artifacts.
+and a local report (not in this repository) for the exact tests and artifacts.
 The 2026-12-09 bench (S2) failed on the phones: F6 mode kept no conversation history, so a refused
 second status hid the delivered one and a received status vanished when the arm ended (I-257).
 [OT-0402](PROGRESS_LOG.md#ot-0402-f6-quick-statuses-stay-in-the-paired-conversation-i-257) keeps them in
-the saved paired conversation. The two-board, two-phone check still needs the owner.
+the saved paired conversation. The two-board, two-phone check still needs me at the bench.
 
 ## Current recovery handoff
 
@@ -677,11 +677,11 @@ the saved paired conversation. The two-board, two-phone check still needs the ow
 | State | D-163 storage merged in PR #308. The November 20 F5/F7 board observation predates the new schema. Diagnostic attempt 981e43cff4914a948386933fb3edb7fb retains its bounded evidence and consumed grant. |
 | Source | D-163 topic based on 2caff09b92e9f4028537c2d832bcc4ebf05d9c70. Historical diagnostic firmware SHA-256 553ece87073b81ee9045b9704e204a52dcf9d931e274e22952b0411735052283, APK 7b9b25e84a0b3ab07c48ef9f3995174f9f72245e35a3978452ed380e57795d7c, execution manifest b17ca4113cd116d99d716bbaa420ec61d96e9a4f319e88be0a7aa888a16471fc. |
 | Verified | The host adapter checks a fresh store, full active layout, projected capacity and write-space refusal, interrupted schema and claim writes, and factory reset. The prior app adapter refuses sealed media without touching the retained records. Both Heltec Link Test builds passed. |
-| Blocker | Native flash interruption, flash wear, reclaim timing and service-level restoration need owner-present evidence. Live group pair and direct storage owners are future increments. |
+| Blocker | Native flash interruption, flash wear, reclaim timing and service-level restoration need bench evidence with me present. Live group pair and direct storage owners are future increments. |
 | Next action | Use a separately approved bench session to qualify the new storage and its exact restore route. The F7 phone and I-087 display acceptance steps remain under their own gates. |
-| Restrictions | D-156 assigns review and publication of the local bundle to Claude. Physical operations and merges require separate owner authority. |
+| Restrictions | D-156 covers review and publication of the local bundle. Physical operations and merges require my separate approval. |
 | Latest record | [OT-0005i Refuse exhausted enrollment journal prepares](PROGRESS_LOG.md#ot-0005i-refuse-exhausted-enrollment-journal-prepares). See the [D-163 storage record](PROGRESS_LOG.md#ot-0005i-qualify-combined-board-storage-d-163), the [F7 phone record](PROGRESS_LOG.md#ot-0312-integrate-phone-text-with-the-outbox-and-group-command-lane) and the [I-087 record](PROGRESS_LOG.md#ot-0005i-keep-the-meshtrail-board-pairing-result-visible). |
-| Evidence access | Candidate images, host receipts, restore-refusal evidence and source bundle are maintainer-local. Historical diagnostic primary root is Recovery-Records/Trail-G3-Console-Gate-20261102/physical-g3/981e43cff4914a948386933fb3edb7fb and its grant is consumed. |
+| Evidence access | Candidate images, host receipts, restore-refusal evidence and source bundle are kept locally, not in this repository. Historical diagnostic primary root is Recovery-Records/Trail-G3-Console-Gate-20261102/physical-g3/981e43cff4914a948386933fb3edb7fb and its grant is consumed. |
 <!-- current-handoff:end -->
 
 The separate [QR Invite and Join host contract](PROGRESS_LOG.md#ot-0306-add-the-qr-invite-and-join-host-contract)
@@ -699,11 +699,11 @@ Live Invite/Join and RF acceptance remain open.
 | State | F11/A8/A9 host candidate. Historical diagnostic attempt 981e43cff4914a948386933fb3edb7fb retains its accepted exchange and consumed grant. |
 | Source | Topic feat/v1-logging rebased onto main 1270b61faeb94586967e77bbfc8f255108c29e6e, including D-163 storage (#308) and the protected quick-status route (#305). Historical diagnostic firmware SHA-256 553ece87073b81ee9045b9704e204a52dcf9d931e274e22952b0411735052283, APK 7b9b25e84a0b3ab07c48ef9f3995174f9f72245e35a3978452ed380e57795d7c, execution manifest b17ca4113cd116d99d716bbaa420ec61d96e9a4f319e88be0a7aa888a16471fc. |
 | Verified | The topic includes the firmware collector from PR #280 and the Android text export from PR #286. The focused regressions cover authorization, page ordering and deadlines, structured log export and the Android file-save path. |
-| Blocker | Real board readings, retained-bond compatibility, email receipt and cloud link access require an owner-present test. |
-| Next action | Claude reviews the verified bundle under D-156. Arrange one authorized Heltec V4 and Android session. Check status age, reconnect, text attachment and cloud link access with the actual recipient. |
-| Restrictions | Host validation and topic review. Board, signing, merge and release each require owner approval. |
+| Blocker | Real board readings, retained-bond compatibility, email receipt and cloud link access require a test with me present. |
+| Next action | Review the verified bundle under D-156. Arrange one authorized Heltec V4 and Android session. Check status age, reconnect, text attachment and cloud link access with the actual recipient. |
+| Restrictions | Host validation and topic review. Board, signing, merge and release each require my approval. |
 | Latest record | [OT-0341 Connect board readings to the MeshTrail operation log](PROGRESS_LOG.md#ot-0341-connect-board-readings-to-the-meshtrail-operation-log). Previous [I-087 record](PROGRESS_LOG.md#ot-0005i-keep-the-meshtrail-board-pairing-result-visible). |
-| Evidence access | Source and host tests are in the topic. Exact command results and builds are maintainer-local. Historical diagnostic primary root is Recovery-Records/Trail-G3-Console-Gate-20261102/physical-g3/981e43cff4914a948386933fb3edb7fb and its grant is consumed. |
+| Evidence access | Source and host tests are in the topic. Exact command results and builds are kept locally, not in this repository. Historical diagnostic primary root is Recovery-Records/Trail-G3-Console-Gate-20261102/physical-g3/981e43cff4914a948386933fb3edb7fb and its grant is consumed. |
 
 ## F7 paired phone text
 
@@ -718,7 +718,7 @@ pairing result visible through the messaging handoff.
 The November 20 board-only session passed on 3cd0e123 before storage reuse.
 I-080 host checks covered 104 authenticated exchanges across 13 restarts and
 248 simulated claim interruptions. Phone-to-phone acceptance requires both
-provisioned Debug phones, compatible restoration and an owner-approved
+provisioned Debug phones, compatible restoration and an approved
 session. Power loss, wear, the I-087 panel and slow-save timing still need
 their own checks. See the
 [F7 record](PROGRESS_LOG.md#ot-0312-integrate-phone-text-with-the-outbox-and-group-command-lane),
@@ -737,7 +737,7 @@ permission and next-action wording are superseded by the current working contrac
 its recorded evidence and unresolved exceptions remain intact.
 
 **Checked October 25, 2026.** Trail firmware and the Android app share this
-repository. The owner accepted a bounded source-recovery baseline on October 23
+repository. I accepted a bounded source-recovery baseline on October 23
 and permitted ordinary **host-only** development. The five
 [OT-0340 recovery exceptions](testing/OT-0340-TRAIL-SOURCE-RECOVERY-2026-10-23.md)
 remain open. This does not accept device behavior, a release, or publication.
@@ -772,12 +772,12 @@ they do not establish those product gates or change V1 progress credit.
 
 ## Current accepted capabilities
 
-[OT-0300 Android retention/sharing reconciliation](testing/OT-0300-RETENTION-RECONCILIATION-2026-09-23.md) is owner-accepted. Later accepted ownership, group/block, consent and support-export requirements now have explicit policy precedence; historical release-plan approval is not current-candidate admission. No new storage or sharing permission is introduced. [OT-0302 protected settings](testing/OT-0302-PUBLIC-PROFILE-SETTINGS-2026-10-01.md) and [OT-0301 ordered setup completion](testing/OT-0301-SETUP-COMPLETION-2026-10-01.md) are owner-accepted for their validated host scopes. Current protected readbacks verify name, region and public profile before a single setup-to-Messages transition; live connection loss or uncertainty cancels that transition. Physical UI acceptance remains open. Saved region/visibility enable neither RF nor public discovery; no release distribution or V1 credit.
+[OT-0300 Android retention/sharing reconciliation](testing/OT-0300-RETENTION-RECONCILIATION-2026-09-23.md) is accepted. Later accepted ownership, group/block, consent and support-export requirements now have explicit policy precedence; historical release-plan approval is not current-candidate admission. No new storage or sharing permission is introduced. [OT-0302 protected settings](testing/OT-0302-PUBLIC-PROFILE-SETTINGS-2026-10-01.md) and [OT-0301 ordered setup completion](testing/OT-0301-SETUP-COMPLETION-2026-10-01.md) are accepted for their validated host scopes. Current protected readbacks verify name, region and public profile before a single setup-to-Messages transition; live connection loss or uncertainty cancels that transition. Physical UI acceptance remains open. Saved region/visibility enable neither RF nor public discovery; no release distribution or V1 credit.
 
 
-[OT-0303 reset recovery](testing/OT-0303-RESET-RECOVERY-2026-10-01.md) is owner-accepted for its validated host scope. Verified app-reset cleanup has accurate manual Android pairing guidance and an explicit fresh-setup action guarded by the exact live completion state. Receipt/store/runtime fault and isolation models, the affected Android matrix and independent review pass. System-bond removal and real-phone reset/recovery remain physical gates. No firmware, release or V1-credit change.
+[OT-0303 reset recovery](testing/OT-0303-RESET-RECOVERY-2026-10-01.md) is accepted for its validated host scope. Verified app-reset cleanup has accurate manual Android pairing guidance and an explicit fresh-setup action guarded by the exact live completion state. Receipt/store/runtime fault and isolation models, the affected Android matrix and independent review pass. System-bond removal and real-phone reset/recovery remain physical gates. No firmware, release or V1-credit change.
 
-OT-0247d corrected physical trial is owner-accepted. [OT-0238b reconciliation](testing/OT-0238b-PRODUCT-ENROLLMENT-RECONCILIATION-2026-09-23.md) identifies unresolved product bootstrap and retained-identity/exact-epoch semantics before product integration. Durable fresh-session storage already exists and should be reused. The owner accepted the [product design](security/PRODUCT_ENROLLMENT_REKEY_DRAFT_V1.md) on 2026-09-23. [Host identity binding, local review and durable preparation](testing/OT-0238b-LOCAL-PREPARATION-2026-09-23.md) are candidate components. [First-enrollment host composition](testing/OT-0238b-FIRST-ENROLLMENT-2026-09-23.md) now connects provisioned identity, fresh possession, consumed local review, durable invitation/activation and membership gates. [Retained pairing and fresh rekey](testing/OT-0238b-RETAINED-REKEY-2026-09-23.md) now have host composition and interruption coverage. Matching committed peers can start a fresh exact-next-epoch session; uncertain-state repair and physical target adapters remain unfinished. [Trusted screen/button adapter and full display layout](testing/OT-0238b-REVIEW-DEVICE-PORT-2026-09-23.md) now have host coverage; product enrollment activation remains unwired. [Target-boundary reconciliation](testing/OT-0238b-TARGET-INTEGRATION-BOUNDARY-2026-09-23.md) preserves the accepted V1 physical-access limitation; hostile flash rollback protection is not a new V1 gate. [Dormant target identity storage/reset binding](testing/OT-0238b-IDENTITY-NVS-2026-09-23.md) adds exact NVS ownership, uncertain-write refusal and stale-instance invalidation during reset. That initial adapter was dormant. [Retained identity startup and retirement](testing/OT-0238b-RETAINED-IDENTITY-2026-09-24.md) now load an existing identity after reset restoration and before BLE callbacks, and retire loaded identity before containment/reset cleanup. Empty storage never provisions a new identity at boot; absent or corrupt identity leaves enrollment identity unavailable while existing BLE operation continues. No signing or request-activation surface is exposed by this increment. [Leased target display and complete OLED layout](testing/OT-0238b-DISPLAY-LEASE-2026-09-23.md) add serialized review ownership, reset preemption, full-frame rendering and failure concealment. [Target BOOT/reset arbitration](testing/OT-0238b-BOOT-ARBITRATION-2026-09-23.md) now owns checked button/time sampling, reset priority, post-render observations and a fresh-release barrier. Existing normal and contained reset paths use this owner; starting an enrollment review still has no production caller. Trusted request admission, remaining storage composition and product routing remain open. This is not product-ready enrollment. No new device work is required for this host increment.
+OT-0247d corrected physical trial is accepted. [OT-0238b reconciliation](testing/OT-0238b-PRODUCT-ENROLLMENT-RECONCILIATION-2026-09-23.md) identifies unresolved product bootstrap and retained-identity/exact-epoch semantics before product integration. Durable fresh-session storage already exists and should be reused. I accepted the [product design](security/PRODUCT_ENROLLMENT_REKEY_DRAFT_V1.md) on 2026-09-23. [Host identity binding, local review and durable preparation](testing/OT-0238b-LOCAL-PREPARATION-2026-09-23.md) are candidate components. [First-enrollment host composition](testing/OT-0238b-FIRST-ENROLLMENT-2026-09-23.md) now connects provisioned identity, fresh possession, consumed local review, durable invitation/activation and membership gates. [Retained pairing and fresh rekey](testing/OT-0238b-RETAINED-REKEY-2026-09-23.md) now have host composition and interruption coverage. Matching committed peers can start a fresh exact-next-epoch session; uncertain-state repair and physical target adapters remain unfinished. [Trusted screen/button adapter and full display layout](testing/OT-0238b-REVIEW-DEVICE-PORT-2026-09-23.md) now have host coverage; product enrollment activation remains unwired. [Target-boundary reconciliation](testing/OT-0238b-TARGET-INTEGRATION-BOUNDARY-2026-09-23.md) preserves the accepted V1 physical-access limitation; hostile flash rollback protection is not a new V1 gate. [Dormant target identity storage/reset binding](testing/OT-0238b-IDENTITY-NVS-2026-09-23.md) adds exact NVS ownership, uncertain-write refusal and stale-instance invalidation during reset. That initial adapter was dormant. [Retained identity startup and retirement](testing/OT-0238b-RETAINED-IDENTITY-2026-09-24.md) now load an existing identity after reset restoration and before BLE callbacks, and retire loaded identity before containment/reset cleanup. Empty storage never provisions a new identity at boot; absent or corrupt identity leaves enrollment identity unavailable while existing BLE operation continues. No signing or request-activation surface is exposed by this increment. [Leased target display and complete OLED layout](testing/OT-0238b-DISPLAY-LEASE-2026-09-23.md) add serialized review ownership, reset preemption, full-frame rendering and failure concealment. [Target BOOT/reset arbitration](testing/OT-0238b-BOOT-ARBITRATION-2026-09-23.md) now owns checked button/time sampling, reset priority, post-render observations and a fresh-release barrier. Existing normal and contained reset paths use this owner; starting an enrollment review still has no production caller. Trusted request admission, remaining storage composition and product routing remain open. This is not product-ready enrollment. No new device work is required for this host increment.
 
 The [selected phone request boundary](testing/OT-0238b-SELECTED-REQUEST-2026-09-24.md)
 adds a pending-only protected configuration action after confirmed Ready, with
@@ -817,7 +817,7 @@ queued reset events. All 63 current-source suites and both affected build pairs
 pass; advancing-time setup/rekey/both recovery flows each exchange eight statuses.
 SDK I/O and elapsed costs are simulated; production scheduling/latency remain
 unmeasured. Required revision-2 host candidate scope is covered. Separate target lifecycle/security, production selection/binding and physical acceptance remain under their owning tasks.
-OT-0238b revision 2 host candidate is owner-accepted.
+OT-0238b revision 2 host candidate is accepted.
 The [OT-0238c isolated target preparation](testing/OT-0238c-TARGET-PREPARATION-2026-09-30.md)
 passes 108 focused groups, the complete 65-suite matrix, independent review
 and two matching builds. Its actual target caller, sparse NVS and inert USB
@@ -846,7 +846,7 @@ Both exact-unit static profiles and the private capture request are now
 One authorized [physical setup attempt](../tests/hardware/OT-0238c-FIRST-V3-2026-10-01.md)
 captured both originals but stopped before enrollment. Its separately authorized
 October 2 restoration-only continuation verified B's original restoration,
-boot and owner usual-screen acknowledgement, then closed both custody ledgers.
+boot and my usual-screen acknowledgement, then closed both custody ledgers.
 A was already restored and received no device operation in that continuation.
 First enrollment and all remaining lifecycle/production gates remain open.
 No trial replay, V1 credit or public website capability change.
@@ -860,7 +860,7 @@ passed current-bound admission before one authorized
 [v4 physical attempt](../tests/hardware/OT-0238c-FIRST-V4-2026-10-02.md).
 Both candidate writes and guarded boot operations verified, but execution expired
 before a retained first-enrollment checkpoint; authenticated statuses were 0/8.
-Both six-span originals, original boots, handles, owner usual-screen observations
+Both six-span originals, original boots, handles, my usual-screen observations
 and custody/lease release are verified within the common 60-minute ceiling.
 The saved fault is `candidate_case / deadline_expired`; post-return clock checks
 can mask an earlier controller failure, so the earliest failing step is unknown.
@@ -876,7 +876,7 @@ inert admission. It installs/queries only A, retains exact HELLO/BOOTSTATUS
 observations and restores both original custody roles; it never starts enrollment.
 The [authorized startup_A observation](../tests/hardware/OT-0238c-STARTUP-A-2026-10-02.md)
 failed at `hello_A / deadline_expired`, with eight progress markers and no
-accepted HELLO/BOOTSTATUS result. Both originals, boots, final owner ACK and
+accepted HELLO/BOOTSTATUS result. Both originals, boots, my final ACK and
 custody/lease closure are verified; a same-ceiling restoration-only continuation
 finished B's unchanged-original sweep/boot without B writes. The physical cause
 and B's earlier secondary cleanup category remain unknown. Current enumeration
@@ -908,7 +908,7 @@ First/retained/recovery host composition, 344 tests and additive v9 package
 admission pass; unchanged firmware builds are reused. The
 [authorized v9 first case](../tests/hardware/OT-0238c-FIRST-V9-2026-10-03.md)
 passed A startup, then stopped at B's guarded boot transition before enrollment.
-Both originals/readback/boots and closed resources are verified; the final owner
+Both originals/readback/boots and closed resources are verified; my final
 screen ACK is absent and its separate expiry is recorded. The precise B cause
 remains unproven. [Bounded host ROM attribution](testing/OT-0238c-ROM-FAILURE-DIAGNOSTICS-2026-10-03.md)
 now passes 352 tests with unchanged rejection/security/deadline behavior.
@@ -920,14 +920,14 @@ worker comparison demonstrates refusal before an under-budget SDK write.
 Final affected validation and successor package evidence belong to that report.
 The [v10 physical trial](../tests/hardware/OT-0238c-FIRST-V10-2026-10-04.md)
 passed both installations, boots and startup checks, then stopped at A's FINISH
-refusal after the computer checkpoint advanced before the owner's physical
+refusal after the computer checkpoint advanced before my physical
 button gesture. Both originals and final usual screens are independently
 verified and released. The [short-popup and retained-backup correction](testing/OT-0238c-RETAINED-RETRY-2026-10-04.md)
 passes 389 affected tests with independent source review. It reuses the verified
 backup with one fresh guarded equality sweep. The [v11 retry](../tests/hardware/OT-0238c-FIRST-V11-2026-10-04.md)
 passed both startups but expired at the unacknowledged MY ID checkpoint;
 original restoration and resource release are verified, final runtime visual
-ACK absent. Computer-side correction requires Claude review before further
+ACK absent. Computer-side correction requires independent review before further
 device access. The [computer-side popup correction](testing/OT-0238c-POPUP-READINESS-2026-10-04.md)
 adds early native-desktop refusal and a separate one-shot final observation.
 The current wrong-desktop defect is reproduced natively; historical v11 cause
@@ -940,20 +940,20 @@ human-only practice receipt. The 456-test, 14-suite matrix, 25-test postmatrix
 preparation check and 24-test admission-helper correction check pass. The
 initial offline binding and corrected replacement binding each passed two
 independent reviews; actual original pins and physical equality remain unknown.
-The first owner command returned `lock_policy_unavailable` before a popup. The
-owner screenshot showed “Screen saver (None)”; a read-only query found a stale
+My first command returned `lock_policy_unavailable` before a popup. My
+screenshot showed “Screen saver (None)”; a read-only query found a stale
 activation flag but no configured screen-saver executable. The guard falsely
 refused; its narrow correction passed independent source review. A fresh labeled neutral check matched the generated word and position, recorded
-both clicks and clearing, and confirmed owner readability. The separate
+both clicks and clearing, and confirmed readability for me. The separate
 four-checkpoint computer-only practice completed in 85.349 seconds, a lower
 bound only. One separately authorized physical trial failed at
 `finish_A / target_refused` after MY ID for A/B and PEER A; B PEER and
 compare-code were not reached. Physical-button acceptance and exact target
 cause are unknown. Both candidates and original six-span images were restored
 and verified; original boots, handle/lease/journal closure passed independent
-review, and the owner confirmed both usual screens. The shared 120-second
+review, and I confirmed both usual screens. The shared 120-second
 window is unchanged. Prior v12 evidence remains accepted (408 affected host
-tests and Claude's focused 72-test review). No enrollment acceptance or V1
+tests and a focused 72-test independent review). No enrollment acceptance or V1
 credit was earned; website status is unchanged.
 
 The [physical-button confirmation repair](testing/OT-0238c-BUTTON-CONFIRMATION-2026-10-05.md)
@@ -966,14 +966,14 @@ The [current physical first-case attempt](../tests/hardware/OT-0238c-FIRST-2026-
 passed both candidate boots and all six device-button confirmations, but failed
 at `commit_B / deadline_expired` under the shared 120-second enrollment window.
 Checkpoint time alone consumed 102.640 seconds; exact B commit delivery/apply
-remains unknown. Both originals, boots, final owner screen reply and custody
+remains unknown. Both originals, boots, my final screen reply and custody
 release passed independent closure review. OT-0238c stays In Progress; enrollment,
 later lifecycle and production acceptance remain open, with no V1/public credit.
 The [neutral setup readability correction](testing/OT-0238c-READABILITY-2026-10-06.md)
-responds to the owner's hard-to-read labels. Larger probe-only text and grouped
+responds to my report of hard-to-read labels. Larger probe-only text and grouped
 coordinates pass 53 focused tests. The neutral-only 300-second popup/720-second
 launcher correction passes 59 focused tests, 37 preparation checks and independent
-review; the owner completed its actual visible setup and reported easy labels.
+review; I completed its actual visible setup and reported easy labels.
 Firmware, device/practice fonts, attestation and physical deadlines are unchanged.
 The [computer-only timing isolation](testing/OT-0238c-TIMING-ISOLATION-2026-10-06.md)
 passes 12 actual host-controller/USB-client cases and three actual target-code
@@ -994,7 +994,7 @@ review, isolated verification and deliberate inert refusal. Full trial admission
 remains separate. The [reviewed successor launcher binding](testing/OT-0238c-LAUNCH-BINDING-2026-10-08.md)
 passes 35 interactive and 16 template/preclock wrapper tests, source/static
 admission and independent literal/repoint review. The familiar launcher path
-now points to v16; owner instructions and limits are unchanged. Historical
+now points to v16; my instructions and limits are unchanged. Historical
 records and original launcher bytes are preserved. That preparation itself ran
 no native readiness or device test. The subsequent October 8 visible word/position
 check and human-only practice passed, but computer coordination stopped before
@@ -1004,7 +1004,7 @@ It preserves historical checks and requires fresh approval before one current
 readability/ready popup; physical clocks and v16/core inputs remain unchanged.
 Final static, succession, binding, owner-plan and literal-launcher reviews pass,
 with an isolated import-path regression and the familiar CMD repointed to the
-reviewed resume bytes. The October 9 owner-authorized launch then stopped before
+reviewed resume bytes. The October 9 launch I authorized then stopped before
 current readiness or any device action; its original terminal category is UNKNOWN.
 The [historical-readiness correction](testing/OT-0238c-HISTORICAL-READINESS-2026-10-09.md)
 separates pinned historical evidence from current native admission, retains fresh
@@ -1015,18 +1015,18 @@ The subsequent [October 9 physical FIRST case](../tests/hardware/OT-0238c-FIRST-
 passed on both exact V4.2 nodes: six device confirmations, successful COMMIT/READY
 and eight authenticated USB-bridge status transfers. Final READY B retained
 21.138 seconds of the original shared deadline. Both six-span originals, boots,
-closed handles/custody and actual owner screen confirmation pass independent
+closed handles/custody and my actual screen confirmation pass independent
 review. No RF claim follows. Retained/revoke/rekey/recovery and broader Android
 protected-BLE/direct-LoRa acceptance remain separate; full OT-0238c stays In Progress.
 
 The [retained-session preparation](testing/OT-0238c-RETAINED-PREPARATION-2026-10-09.md)
-now binds the exact restart/rekey case through reviewed fixed inputs, fresh owner
+now binds the exact restart/rekey case through reviewed fixed inputs, my fresh
 intent and derived authorization. All 91 affected external host tests and the
 actual pure-template/isolated bootstrap checks pass. The familiar launcher is
 repointed to independently reviewed inert bytes; firmware/core/originals and
 passed practice remain reused. The [October 10 retained attempt](../tests/hardware/OT-0238c-RETAINED-2026-10-10.md)
 passed the initial enrollment and eight statuses, then failed at automatic restart
-before generation 2. Both originals, boots, owner screen confirmation and closed
+before generation 2. Both originals, boots, my screen confirmation and closed
 custody are independently verified. The [computer-only restart correction](testing/OT-0238c-RESTART-DIAGNOSTICS-2026-10-10.md)
 preserves sanitized first-rejection details and passes the affected tests, including
 the isolated permitted rerun of an environment-blocked case. The past physical
@@ -1035,7 +1035,7 @@ is assembled and connected to the familiar launcher without execution. Exact
 runtime succession, 63 affected host cases, collector/static/bootstrap gates and
 independent reviews pass. The [October 11 attempt](../tests/hardware/OT-0238c-CAPTURE-MISMATCH-2026-10-11.md)
 stopped before candidate installation on a retained NVS mismatch. Automatic
-release failed; owner-authorized sequential Button 2 restarts returned both
+release failed; sequential Button 2 restarts I authorized returned both
 usual screens. Automated custody remains unresolved and failed journals are
 preserved. The [computer-only mismatch/release correction](testing/OT-0238c-CAPTURE-MISMATCH-2026-10-11.md)
 passes all 137 affected host tests and independent final-source review.
@@ -1048,7 +1048,7 @@ The dedicated diagnostic controller, launcher and receipt consumer pass 25
 focused host cases and four maintained-session simulations; final independent
 review approved their frozen sources. The [authorized recovery inspection](../tests/hardware/OT-0238c-RECOVERY-INSPECTION-2026-10-11.md)
 now completed with reviewed evidence: both five-span original firmware checks
-and single guarded restarts passed; the owner confirmed usual screens. Current
+and single guarded restarts passed; I confirmed usual screens. Current
 NVS differs on both nodes and is preserved separately; strict freshness stopped
 at A NVS. New diagnostic custody is closed; historical hold/baseline remain
 unchanged and candidate entry blocked. Actual-runtime admission exposed and
@@ -1064,7 +1064,7 @@ and the separately authorized [retained-rekey USB pass](../tests/hardware/OT-023
 Initial enrollment, both guarded restarts, fresh-key activation, 8 + 8 authenticated
 USB statuses, eight actual device confirmations and expected old-epoch refusal
 passed. Both exact current-attempt original sets/settings, original boots,
-handles/custody/leases and fresh owner usual-screen confirmation passed independent
+handles/custody/leases and my fresh usual-screen confirmation passed independent
 closure review with no first or cleanup failures. Historical failed journals and
 holds remain preserved; the prior failure cause is not established by this pass.
 Only this retained-rekey USB case is accepted. RF, Android protected BLE, revoke,
@@ -1073,7 +1073,7 @@ public website capability credit.
 
 2026-10-20: OT-DEV-001 was reflashed with the known-good `heltec_v4_bench` application
 image (SHA-256 `3705d4dc…`) and completed fresh companion enrollment and phone
-connection ([owner-reported note](../tests/hardware/OT-DEV-001-CONNECTION-2026-10-20.md)).
+connection ([my reported note](../tests/hardware/OT-DEV-001-CONNECTION-2026-10-20.md)).
 The OT-0238c retained/rekey USB case passed 2026-10-12; revoke, factory reset/recovery
 and RF acceptance remain open.
 
@@ -1093,7 +1093,7 @@ corrects seven retained confirmation-test namespaces omitted from ordinary
 factory reset. Actual marker/user/bond ports and the shared executor pass 26
 new composition groups; precommit preservation, interrupted cleanup and receipt
 non-authority are covered. All three affected firmware configuration pairs
-rebuild reproducibly. Computer implementation is owner-accepted;
+rebuild reproducibly. Computer implementation is accepted;
 OT-0168c retains separate physical acceptance.
 No production completion, V1 credit or public website status change is claimed.
 
@@ -1140,7 +1140,7 @@ corrects guarded receive rearming and per-byte host reads;97 Python tests and
 the updated composed flow pass. Its baseline sensitivity cases expire after5 or3
 statuses. The [OT-0247c host correction](testing/OT-0247c-RADIO-WORK-CORRECTION-2026-09-21.md)
 now passes all eight deliveries and cleanup in both modeled sensitivity profiles;
-owner acceptance is recorded. [OT-0247d host preparation](testing/OT-0247d-HOST-PREPARATION-2026-09-21.md)
+my acceptance is recorded. [OT-0247d host preparation](testing/OT-0247d-HOST-PREPARATION-2026-09-21.md)
 bound the corrected candidate. The [single physical trial](testing/OT-0247d-PHYSICAL-2026-09-22.md)
 completed activation and seven of eight statuses, then expired in B's sender-side
 RFPOLL. Both original states are restored and normal screens confirmed. Actual
@@ -1148,20 +1148,20 @@ confirmation polling and delayed-completion rearm costs exceed the modeled comma
 path. The [OT-0247e actual-bridge replay](testing/OT-0247e-HOST-REPLAY-2026-09-22.md)
 completes eight deliveries but does not reproduce physical expiry; its synchronous
 serial adapter omits measured empty/partial-read guard work. Quantified residual
-evidence is owner-accepted. The [OT-0247f asynchronous model](testing/OT-0247f-ASYNC-SERIAL-MODEL-2026-09-22.md)
+evidence is accepted. The [OT-0247f asynchronous model](testing/OT-0247f-ASYNC-SERIAL-MODEL-2026-09-22.md)
 now closely matches aggregate reads/guards but still completes eight deliveries.
 Matched activation/status phases remain slower physically; production correction
-and physical acceptance remain open. OT-0247f evidence is owner-accepted. The
+and physical acceptance remain open. OT-0247f evidence is accepted. The
 [OT-0247g correction](testing/OT-0247g-GUARDED-COMPLETION-2026-09-22.md) is implemented
 locally: nine nominal paired replays deliver eight statuses, with measured savings.
 Its report corrects the earlier asynchronous immediate-button model and nominal
 result claim. All 44 final host suites, both affected builds, enrolled reproducibility and
-independent lifecycle review pass; OT-0247g is owner-accepted;
+independent lifecycle review pass; OT-0247g is accepted;
 the [approved corrected-candidate trial](testing/OT-0247d-G-PHYSICAL-2026-09-23.md)
 now physically passes three handshakes, four activations and eight statuses with
 zero faults/receive errors and stopped radios. Both original firmware/state spans
 were independently restored/read back, both reset, custody closed without recovery
-retry, and the owner confirmed normal screens. Owner task acceptance is recorded. Phone
+retry, and I confirmed normal screens. My task acceptance is recorded. Phone
 integration, broader lifecycle and V1 completion remain open; the later
 [retained-rekey USB case](../tests/hardware/OT-0238c-RETAINED-REKEY-2026-10-12.md)
 is accepted separately. No public website
@@ -1256,7 +1256,7 @@ The [independent evaluation endpoints](testing/OT-227-INDEPENDENT-HANDSHAKE-ENDP
   See the [consolidated admission evidence](security/CRYPTO_ADMISSION_BATCH_2026-09-10.md).
 
 [OT-0320a verified support-region projection](testing/OT-0320a-VERIFIED-SUPPORT-REGION-2026-10-01.md)
-is owner-accepted for its validated host-only scope under approved revision 1. The preview uses only this protected Ready session's
+is accepted for its validated host-only scope under approved revision 1. The preview uses only this protected Ready session's
 positive US915 readback and removes it during uncertainty, reset or session loss.
 Focused tests, the final affected Android matrix, three lint variants and exact
 unsigned package inspection pass. Firmware/model remain unavailable; physical
@@ -1265,12 +1265,12 @@ No V1 credit or public website capability change.
 
 ## Optional product planning
 
-The owner accepted the Tracker, Console and Repeater product proposals
+I accepted the Tracker, Console and Repeater product proposals
 OT-0256b, OT-0260b and OT-0264b. Their approved follow-on planning now supplies
 the [Tracker privacy/reporting policy](testing/OT-0257a-TRACKER-POLICY-2026-09-29.md),
 [Console touch flow](testing/OT-0261a-CONSOLE-FLOW-2026-09-29.md) and
 [Repeater security review](testing/OT-0265a-REPEATER-SECURITY-REVIEW-2026-09-29.md).
-These are independently reviewed, owner-accepted proposals, not
+These are independently reviewed, accepted proposals, not
 implemented products. Numeric Tracker limits require measurement and review;
 Console hardware and request adapters remain unselected; current OTSL0/v0
 remains direct-only pending a separate relay-capable contract. Base V1 scope,
@@ -1280,14 +1280,14 @@ The next independently reviewed planning results define
 [Tracker target/power criteria](testing/OT-0257b-TRACKER-TARGET-CRITERIA-2026-09-29.md),
 [Console media/power failure policy](testing/OT-0261b-CONSOLE-STORAGE-POWER-2026-09-29.md)
 and [Repeater scheduling/congestion cases](testing/OT-0265b-REPEATER-SCHEDULING-2026-09-29.md).
-These proposals are now owner-accepted. They provide selection and failure criteria, not
+These proposals are now accepted. They provide selection and failure criteria, not
 selected hardware, measured limits, a storage-content decision or a new radio
 construction. Implementation successors must retain those explicit prerequisites.
 
 The independently reviewed [Repeater deployment profile](testing/OT-0266a-REPEATER-DEPLOYMENT-PROFILE-2026-09-29.md)
 defines required evidence for board/revision, radio/antenna, enclosure, power,
 resources and independent recovery, separating specifications from received-unit
-measurements. Owner review is pending; no candidate or operating limit is selected.
+measurements. My review is pending; no candidate or operating limit is selected.
 
 ## Current GNSS and protected connection investigation
 
@@ -1313,7 +1313,7 @@ causal role of GNSS/display work remain unknown; earlier failures are not
 retrospectively proven to have the same cause.
 
 Original firmware and saved settings were independently restored and verified,
-the controller closed, and the owner confirmed the usual Trail screen. One
+the controller closed, and I confirmed the usual Trail screen. One
 restored-original saved-device reconnect reached Ready and reported clock sync.
 The diagnostic APK remains installed with app data and pairing preserved.
 The [host stack correction](testing/OT-0101e-BLE-STACK-CORRECTION-2026-09-28.md)
@@ -1329,7 +1329,7 @@ now reaches protected Ready and a synchronized, advancing physical clock across
 measured BLE minimum free stack was3996 bytes. Originals/settings and all protected
 spans were independently verified restored, custody closed, and restored-original
 phone Ready/clock sync recovered. GNSS fix loss/recovery and restart acceptance
-remain open; normal-screen owner closure is recorded in the hardware evidence.
+remain open; my normal-screen closure is recorded in the hardware evidence.
 The [remaining-case review](testing/OT-0101e-REMAINING-GNSS-CLOCK-REVIEW-2026-09-28.md)
 finds no new GPS freshness defect. It identifies a checklist mismatch: accepted
 clock state is volatile across device restart and must synchronize after fresh
@@ -1344,7 +1344,7 @@ records a separately authorized Heltec/Note20 trial: baseline, normal phone
 disconnect and visible clock advancement after more than two minutes passed.
 GPS loss was inconclusive; recovery and candidate restart/reconnect were not
 reached. Original firmware/settings were independently verified restored and
-the owner confirmed the usual screen and normal reconnect. The next plan must
+I confirmed the usual screen and normal reconnect. The next plan must
 separate clock/restart from environmental GPS loss/recovery, preserving this
 passed retention evidence. A new physical trial requires separate authorization.
 No V1 credit or public website status changed.
@@ -1354,7 +1354,7 @@ No V1 credit or public website status changed.
 | Pair | Firmware | Android app | Evidence boundary |
 | --- | --- | --- | --- |
 | Original Heltec / Note20 | `ot178-phone-v1`, 586,736 bytes, SHA prefix `43AC6DBC` | V1-Test SHA prefix `CCC4F1EB` | Retained paired control; still needs the newer clock correction. |
-| Second Heltec / S24 Ultra | `ot171-label-v1`, 587,968 bytes, SHA prefix `984E241D` | Diagnostic V1-Test 11,974,618 bytes, SHA prefix `79603E1A` | Trail Bench 2 / US915; original restored/readback verified; saved-device session 22 reached protected Ready and reported clock sync. Owner confirmed the usual Trail screen. |
+| Second Heltec / S24 Ultra | `ot171-label-v1`, 587,968 bytes, SHA prefix `984E241D` | Diagnostic V1-Test 11,974,618 bytes, SHA prefix `79603E1A` | Trail Bench 2 / US915; original restored/readback verified; saved-device session 22 reached protected Ready and reported clock sync. I confirmed the usual Trail screen. |
 
 These are recorded observations, not a fresh live-device inventory. Full hashes,
 setup, and results are in [pairing-flow evidence](testing/OT-171-PAIRING-FLOW-2026-09-08.md)
@@ -1525,7 +1525,7 @@ The [complete-flow read-cost audit](testing/OT-247-END-TO-END-RADIO-AUDIT-2026-0
 quantifies why receiver-only savings are insufficient. The approved
 [complete correction](testing/OT-0247c-RADIO-WORK-CORRECTION-2026-09-21.md) removes
 redundant receiver and already-ready sender polls while retaining final durable
-checks and delayed-completion fallback. Host evidence is owner-accepted;
+checks and delayed-completion fallback. Host evidence is accepted;
 physical activation/status acceptance remains open.
 
 ## Remaining acceptance and decisions
@@ -1544,13 +1544,13 @@ retention and the bounded larger-text check. Test text was cleared and original
 display settings verified; the updated app was retained. Earlier lifecycle/start
 failures and the first display-restoration mismatch remain in linked evidence.
 [OT-0304a](testing/OT-0304a-EXISTING-SERVICE-OBSERVATION-2026-10-01.md) and
-[OT-0304b](testing/OT-0304b-PENDING-START-2026-10-01.md) are owner-accepted for host
+[OT-0304b](testing/OT-0304b-PENDING-START-2026-10-01.md) are accepted for host
 scope. The S24 is untested on this new artifact; public-profile readback was
 unavailable during the Note20 checkpoint.
 
 The [approved original-only physical check](testing/OT-0304-ORIGINAL-READER-PHYSICAL-2026-10-01.md)
 passes table/erased OTA and two exact factory-prefix reads, guarded restart,
-closed custody and separate owner usual-screen confirmation. Factory bytes
+closed custody and my separate usual-screen confirmation. Factory bytes
 identify the older ot178-phone-v1 image. Executing slot/profile and the earlier
 USB refusal cause remain unknown; the earlier failure was not reproduced or
 erased. [Reader diagnostics](testing/OT-0304-READER-DIAGNOSIS-2026-10-01.md) retain
@@ -1565,7 +1565,7 @@ incomplete when the computer-side observation budget expired; post-tap absent
 UI evidence is narrower than a completed phase receipt. Phone Idle, exact original
 restoration, the independent seven-region equality sweep, original restart and
 closed custody are verified. Candidate-screen observation is separate from final
-owner restoration confirmation. That trial changed no product source; its evidence is preserved.
+restoration confirmation by me. That trial changed no product source; its evidence is preserved.
 
 The [automatic phone observation helper](testing/OT-0304-AUTOMATED-PHONE-OBSERVATION-2026-10-01.md)
 now passes host validation against saved actual captures and the unchanged
@@ -1604,4 +1604,4 @@ The [canonical V1 record](V1_PROGRESS.json) owns completion. This batch changes
 accepted evidence and remaining gates, with no score credit or public website
 capability change. Bulk website/IIS synchronization was completed earlier; further
 editorial work follows the accepted cadence. Numeric-keypad work and cold-power
-disassembly remain owner-deferred.
+disassembly stay deferred.

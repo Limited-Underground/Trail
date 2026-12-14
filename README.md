@@ -15,9 +15,9 @@ V1 design; optional maps and later repeater work have separate scope.
 
 ## Current status
 
-**Development is active.** On 2026-11-11 the owner ended the November 2 product
+**Development is active.** On 2026-11-11 I ended the November 2 product
 freeze and its exceptions. Device sessions, pushing, merging, signing and
-releases each need the owner's approval first; see the
+releases each need my approval first; see the
 [working contract](CONTRIBUTING.md#working-contract).
 
 MeshTrail is an experimental project, not a production release. Android and Heltec
@@ -44,7 +44,7 @@ Start with the [working contract](CONTRIBUTING.md#working-contract) and the
 [MeshTrail Firmware Project #1](https://github.com/orgs/Limited-Underground/projects/1)
 and [MeshTrail App Project #8](https://github.com/orgs/Limited-Underground/projects/8)
 own their current task scope, status and dependencies; repository records hold the
-technical evidence. On the owner's recovery machine, use the maintainer-approved checkout;
+technical evidence. On my recovery machine, use the approved checkout;
 historical copies are provenance, not active source. The October 23 bounded
 local recovery acceptance remains historical; OT-0340 retains its exceptions.
 The current working contract controls execution.

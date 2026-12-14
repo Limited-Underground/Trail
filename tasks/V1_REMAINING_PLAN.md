@@ -1,6 +1,6 @@
 # V1 remaining task plan
 
-This is the remaining-work plan for the existing V1 scope, not completion evidence or operational approval. The backlog registers IDs; the dedicated Firmware Project #1 and Android App Project #8 own live task status and recorded owner decisions, as linked from [current status](../docs/PROJECT_STATUS.md). The private hosted checklist is retired as an engineering authority. The [working contract](../CONTRIBUTING.md#working-contract) has the current development rules; they do not waive production or physical prerequisites. Reuse accepted exact-artifact evidence and later task records; dated plan entries do not reopen accepted slices. The [firmware acceptance map](../docs/firmware/V1_ACCEPTANCE.md) supplies the current reading route. Unknown defects require bounded existing-task reconciliation rather than silently expanded scope.
+This is the remaining-work plan for the existing V1 scope, not completion evidence or operational approval. The backlog registers IDs; the dedicated Firmware Project #1 and Android App Project #8 own live task status and recorded decisions, as linked from [current status](../docs/PROJECT_STATUS.md). The private hosted checklist is retired as an engineering authority. The [working contract](../CONTRIBUTING.md#working-contract) has the current development rules; they do not waive production or physical prerequisites. Reuse accepted exact-artifact evidence and later task records; dated plan entries do not reopen accepted slices. The [firmware acceptance map](../docs/firmware/V1_ACCEPTANCE.md) supplies the current reading route. Unknown defects require bounded existing-task reconciliation rather than silently expanded scope.
 
 Optional products and V1.5 are excluded. Each physical or release task must first freeze exact artifacts, criteria, device/host identity and recovery authority.
 
@@ -41,7 +41,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 - Parent milestone: OT-0237a.
 - Scope: Validate the exact frozen enrollment candidate target entropy source, unavailable/failing source and restart behavior using source-bound fault seams and applicable authorized target observations.
 - Exclusions: No V1 scope expansion, plaintext fallback, cached authorization, extended invitation deadline, weakened parser/security gate, optional infrastructure dependency, unrelated changes or progress credit from planning. Hardware, signing and publication require exact separately authorized execution boundaries.
-- Acceptance: No secret/session creation on unavailable or invalid entropy; restart behavior and logging are bounded. Cold-power/brownout evidence remains visibly deferred until owner permits required physical work.
+- Acceptance: No secret/session creation on unavailable or invalid entropy; restart behavior and logging are bounded. Cold-power/brownout evidence remains visibly deferred until I permit the required physical work.
 - Dependencies: OT-0238b.
 
 ## OT-0237c Accept interrupted counter and receive persistence
@@ -137,7 +137,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 - Parent milestone: OT-0089a.
 - Scope: Run approved two-pair field/endurance scenarios with fixed environment, duration/pass criteria and exact supported RF configuration; observe battery, GNSS, clock and link recovery.
 - Exclusions: No V1 scope expansion, plaintext fallback, cached authorization, extended invitation deadline, weakened parser/security gate, optional infrastructure dependency, unrelated changes or progress credit from planning. Hardware, signing and publication require exact separately authorized execution boundaries.
-- Acceptance: Record transmitted/received counts, loss, duplicates, latency, terrain/range context, power and configuration. Claims remain measured and bounded; no rescue or guaranteed-range promise. Required cold-power evidence remains blocked until owner deferral is resolved.
+- Acceptance: Record transmitted/received counts, loss, duplicates, latency, terrain/range context, power and configuration. Claims remain measured and bounded; no rescue or guaranteed-range promise. Required cold-power evidence remains blocked until the deferral is resolved.
 - Dependencies: OT-0330.
 
 ## OT-0089f Reconcile release evidence and operator documentation
@@ -153,14 +153,14 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 - Parent milestone: OT-0089b.
 - Scope: Under explicit operation-specific authorization, publish only accepted source/artifacts through protected review/checks and verify intended remote release identity and approved distribution route.
 - Exclusions: No V1 scope expansion, plaintext fallback, cached authorization, extended invitation deadline, weakened parser/security gate, optional infrastructure dependency, unrelated changes or progress credit from planning. Hardware, signing and publication require exact separately authorized execution boundaries.
-- Acceptance: Required checks/review pass; remote source/artifact hashes match approved manifest; private evidence excluded; owner accepts release. Website synchronization remains separately scoped.
+- Acceptance: Required checks/review pass; remote source/artifact hashes match approved manifest; private evidence excluded; I accept the release. Website synchronization remains separately scoped.
 - Dependencies: OT-0089f.
 
 ## OT-0300 Reconcile Android retention and sharing policy
 
 - Parent milestone: OT-0086a.
 - Scope: Resolve transient-only policy against accepted saved ownership, persistent group/block controls and location sharing. Identify authority and update only conflicting promises before implementation/release.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Exact retention, sharing, cleanup and privacy rules agree with later accepted decisions; no silent waiver.
 - Dependencies: None.
 
@@ -168,7 +168,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0170a.
 - Scope: Bind exact-device match, protected pair, device name, durable region readback, public name/visibility and Messages launch in fixed order.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Interrupt each step and resume earliest incomplete verified step; phone locale never enables transmission.
 - Dependencies: None.
 
@@ -176,7 +176,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0170a.
 - Scope: Complete remaining name/visibility/settings versioned Android commands and firmware handlers with protected readback; preserve accepted twelve-region behavior.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Stale sessions cannot commit or display authoritative values; region selection alone never authorizes TX.
 - Dependencies: OT-0301.
 
@@ -184,7 +184,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0170a.
 - Scope: Bind Android exact-peer bond cleanup to verified firmware reset, saved-owner recovery and ambiguous/cross-pair denial.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Only intended peer cleaned; returning path never initiates bonding or derives Ready from bond alone.
 - Dependencies: OT-0302, OT-0168a.
 
@@ -192,7 +192,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0170a.
 - Scope: Validate normal/large-font onboarding, rotation, resumability, warm restart and fresh name/region/time on supported phones; original-control clock correction is prerequisite.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Complete first-use and normal launch observed; preserved user edits and protected state; no repeated reset for deferred keypad work.
 - Dependencies: OT-0301, OT-0302, OT-0303.
 
@@ -200,7 +200,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0173a.
 - Scope: Integrate versioned Android group commands/events and firmware authenticated membership handlers for one group/person, one admin and six members; reuse accepted host model.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Unauthorized readers and actors denied on actual transport; durable profile respects accepted retention policy.
 - Dependencies: OT-0005h, OT-0300.
 
@@ -208,7 +208,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0173a.
 - Scope: Connect QR, temporary PIN and administrator-opened joining window to versioned firmware enrollment operations and Android approval UI.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Intended invitation confirmed; approve/deny enforced; stale/revoked invitation and seventh member rejected.
 - Dependencies: OT-0305, OT-0238a.
 
@@ -216,7 +216,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0173a.
 - Scope: Bind rename, member removal, invitation revoke, group delete and member leave across Android and firmware.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Actor authority enforced; admin leaves only through accepted confirmed-delete rule; removed member loses access.
 - Dependencies: OT-0306.
 
@@ -224,7 +224,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0173a.
 - Scope: Exercise group restart, interrupted mutation, rollback and wire rejection across app and target.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Retained state cannot restore revoked permission or duplicate membership.
 - Dependencies: OT-0305, OT-0306, OT-0307.
 
@@ -232,7 +232,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0174a.
 - Scope: Implement versioned bounded presence framing, firmware authentication/admission and Android discovery with visibility ON default; freeze freshness/rate/replay bounds.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: OFF immediately stops new presence; stale/replayed presence rejected; no location/group information disclosed.
 - Dependencies: OT-0005h.
 
@@ -240,7 +240,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0174a.
 - Scope: Connect request, accept and decline UI to authenticated versioned firmware consent controls.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: No user content before acceptance; stale/replayed requests never establish consent.
 - Dependencies: OT-0309.
 
@@ -248,7 +248,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0174a.
 - Scope: Bind locally persistent block/unblock policy to actual request admission and restart handling.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Block prevents requests until explicit removal; per-conversation location remains OFF by default.
 - Dependencies: OT-0310, OT-0300.
 
@@ -256,7 +256,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0175a.
 - Scope: Bind Android compose/receive events and firmware versioned group/direct typed-message payloads, size limits and recipient authority.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Oversized, incompatible and unauthorized input rejected without misrouting or cross-recipient disclosure.
 - Dependencies: OT-0308, OT-0311, OT-0005h.
 
@@ -264,7 +264,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0175a.
 - Scope: Complete fixed quick status and editable/reorderable local templates expanded into ordinary bounded typed messages.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Template edits/order retained under approved policy; local templates never establish delivery evidence.
 - Dependencies: OT-0312.
 
@@ -272,7 +272,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0175a.
 - Scope: Integrate versioned firmware queue/priority/TTL/retry/deduplication/restart events with Android state.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Queued requires local-device queue acceptance; Sent radio acceptance; Delivered authenticated recipient ACK; expired/failed never Delivered; no duplicate presentation.
 - Dependencies: OT-0312, OT-0313.
 
@@ -280,7 +280,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0176a.
 - Scope: Bind disclosed location ON-at-join and administrator Required/Optional rule across UI and authenticated target policy.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Optional-to-Required never silently reactivates opted-out member; explicit re-enable or leave required.
 - Dependencies: OT-0308, OT-0300.
 
@@ -288,7 +288,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0176a.
 - Scope: Implement versioned firmware device-location payloads and Android sharing commands/events, direct-chat OFF defaults, accepted precision/retention bounds and GPS/radio loss handling.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Revocation immediately stops intentional sharing; unavailable GPS and lost radio degrade independently; authenticated admission enforced.
 - Dependencies: OT-0311, OT-0315, OT-0101b.
 
@@ -296,7 +296,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0176a.
 - Scope: Implement deliberate coordinate detail, recorded time/age, current/stale/unavailable/disabled states, copy and external-open.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Displayed state and age follow evidence; external actions respect consent/retention; no phone-location substitution or built-in-map requirement.
 - Dependencies: OT-0316.
 
@@ -304,7 +304,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0172a.
 - Scope: Finish Messages/Group/Device portrait bottom navigation and landscape rail/list-detail layout; preserve rotation state.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Destination, selection, drafts, connection ownership and non-destructive work survive rotation on populated UI.
 - Dependencies: OT-0304, OT-0314, OT-0317.
 
@@ -312,7 +312,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0172a.
 - Scope: Physically review complete workflows, text scaling, screen-reader labels, applicable keyboard/switch navigation, contrast, touch targets and recovery copy.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Actual supported-phone workflows pass; successful paths omit developer-service plumbing and fake/test surfaces.
 - Dependencies: OT-0318.
 
@@ -320,7 +320,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0177a.
 - Scope: Physically verify production preview, Save text, Share/Email, typed-note warning and conditional support address; inspect files and grants.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: No automatic sending, unintended secret/private automatic fields or excessive grants; note warning accurately describes unredacted user text.
 - Dependencies: OT-0319, OT-0300.
 
@@ -328,7 +328,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0177a.
 - Scope: Validate V1-Test diagnostics, eviction, Clear and separately enabled user-text channel; inspect production package for absence of test surfaces.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Existing format-3 512-record/64-KiB limits respected; actual export/Clear pass; production contains no test-only UI.
 - Dependencies: OT-0320.
 
@@ -336,7 +336,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0086a.
 - Scope: Freeze two-phone API/device matrix, release identity, signer/custody policy, private source and removal/reinstall route.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: API31 minimum operational BLE boundary retained; supported/test-only/unsupported distinguished; exact candidate prerequisite fields complete.
 - Dependencies: OT-0300, OT-0319, OT-0321.
 
@@ -344,7 +344,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0086a.
 - Scope: Under separate signing authority produce immutable production artifact; bind hash/size, revision/toolchain, signer, variant/version and evidence identity; inspect packaged manifest and contents.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Exact authored/generated permissions and backup rules verified; no instrumentation/debug/private contents or unexpected exported component; reproducibility declaration bound.
 - Dependencies: OT-0322, OT-0101b.
 
@@ -352,7 +352,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0086a.
 - Scope: Under separate installation authority exercise clean install/first start, uninstall/reinstall, removal and no-downgrade on both phones.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: First-release upgrade recorded not applicable without credit; package/service/notification/app data removal verified; only run-created bonds restored; same candidate route used.
 - Dependencies: OT-0323.
 
@@ -360,7 +360,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0086a.
 - Scope: Exercise foreground/background/process recreation/reopen/reboot, Nearby Devices grant/deny/revoke, notification denial, Bluetooth unavailable/off/on, explicit disconnect and failure injection.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Same candidate passes every branch without stale Ready, fake fallback, hidden authority or unbounded retry.
 - Dependencies: OT-0324.
 
@@ -368,7 +368,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0086a.
 - Scope: Freeze duration/pass thresholds and execute battery/thermal/background endurance; inspect logs, notifications, recent tasks, screenshots, crashes, storage, backups and removal.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Every supported matrix branch passes frozen thresholds and reconciled privacy policy on exact candidate.
 - Dependencies: OT-0325, OT-0300.
 
@@ -376,7 +376,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0086a.
 - Scope: Finish installation/support/recovery/removal docs and supply complete candidate-bound OTAR execution evidence evaluator; existing planning validator cannot emit release PASS.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Missing/skipped/mixed/stale/contradictory cases deny; candidate-bound usability/support/privacy/lifecycle/endurance and cleanup all accepted.
 - Dependencies: OT-0324, OT-0325, OT-0326.
 
@@ -384,7 +384,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0089a.
 - Scope: Freeze two phones/two Heltec candidate matrix and evidence set; verify one authorized phone per node and exact signed artifact on both.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: All firmware/security/reset/target and Android release prerequisites accepted; immutable candidate identity reconciled before execution.
 - Dependencies: OT-0327, OT-0168a, OT-0101b, OT-0005h, OT-0005j, OT-0168c, OT-0101f, LUF-0011a.
 
@@ -392,7 +392,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0089a.
 - Scope: Under separate physical authority execute BLE/direct-LoRa/BLE authenticated encrypted typed/quick exchange and replies with exact recipient isolation.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Both directions and replies pass, delivery terms truthful, no duplicate/misroute; server/internet/repeater absent from required path.
 - Dependencies: OT-0328.
 
@@ -400,7 +400,7 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0089a.
 - Scope: Exercise corruption/auth/replay rejection, duplicate suppression, BLE/LoRa interruption, restart and bounded retry/failure on frozen candidate set.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: Every required branch passes with preserved failure history; no mixed candidate evidence; recovery restores only valid authority.
 - Dependencies: OT-0329.
 
@@ -408,6 +408,6 @@ Optional products and V1.5 are excluded. Each physical or release task must firs
 
 - Parent milestone: OT-0089a.
 - Scope: Independently reconcile required evidence, limits and artifact/docs consistency; feed existing OT-0089b final release authorization.
-- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; owner-deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
+- Exclusions: Optional Server, Display, Tracker, Console, Repeater and Gateway; built-in maps; V1.5; phone-location source; public/store distribution; deferred numeric-keypad and cold-power disassembly work. No signing, installation, hardware, publication or distribution authority is granted by registration. Preserve accepted evidence within its exact artifact boundary.
 - Acceptance: All required product and operational cases accepted; unsupported claims absent; no additional publication authority inferred.
 - Dependencies: OT-0330, OT-0304, OT-0308, OT-0311, OT-0314, OT-0317, OT-0319, OT-0321, OT-0327, OT-0089e.
