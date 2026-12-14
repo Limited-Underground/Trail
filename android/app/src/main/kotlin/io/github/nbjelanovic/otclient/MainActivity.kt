@@ -367,6 +367,7 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
                 V1OnboardingCommand.ReadRegion -> controller.readRadioRegion()
                 else -> false
             } },
+            onWritePublicProfile = controller::writePublicProfile,
             additionalDeviceTools = { if (landscape) additionalTools() },
         ) { onSetupComplete, onSetUpLater ->
           if (bluetoothOff) {

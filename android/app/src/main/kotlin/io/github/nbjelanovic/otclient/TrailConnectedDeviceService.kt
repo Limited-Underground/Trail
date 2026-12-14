@@ -166,6 +166,10 @@ class TrailConnectedDeviceService : Service() {
                 V1DirectChatStore.process.contacts.attach(AndroidV1ContactStorage(applicationContext))
                 // I-330: a chat message turned away is logged by the check's name (never its text).
                 V1DirectChatStore.process.sendRefused = operationLog::recordChatSendRefused
+                // D-295: once the device forgot a contact (Remove), its nickname and mutes go too.
+                V1DirectChatStore.process.contactRemoved = { peer -> V1ContactPrefsStore.process(applicationContext).forget(peer) }
+                // D-295: a chat started again from the other side is set up without asking.
+                V1DirectChatStore.process.startReads = true
             }
             val createdController = TrailAppController(
                 localController = CompanionAppController(UnavailableProductionLocalTransport),

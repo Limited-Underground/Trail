@@ -117,6 +117,8 @@ internal fun V1MessagesScreen(
     discoverable: Boolean? = null,
     /** D-285 item 10: a group chat's options button opens the Group tab. */
     onOpenGroupTab: () -> Unit = {},
+    /** D-295: after a Block, "Also hide from people nearby?" turns Discoverable off (false: not sent). */
+    onHideFromNearby: () -> Boolean = { false },
 ) {
     var page by rememberSaveable {
         mutableStateOf(when {
@@ -317,8 +319,13 @@ internal fun V1MessagesScreen(
                     prefs = contactPrefs,
                     onAction = onDirectAction,
                     onStartChat = { page = V1MessagesPage.ADD_PERSON },
-                    onRemove = { V1ContactsRules.remove(row.peer, directChat.chats, contactBook, contactPrefs) },
+                    // D-295: the device forgets the trust first (Remove clears it); this phone follows on its answer.
+                    onRemove = {
+                        V1ContactsRules.canRemove(row.peer, directChat.chats) && connected &&
+                            onDirectAction(V1DirectAction.RemoveContact(row.peer))
+                    },
                     onBack = { page = V1MessagesPage.CONTACTS },
+                    connected = connected,
                 )
             }
         }
@@ -407,6 +414,66 @@ internal fun V1MessagesScreen(
             onContacts = { page = V1MessagesPage.CONTACTS },
         )
     }
+    // D-295: right after a Block, one tap each for the two protections that remain.
+    if (directChat.afterBlock) V1AfterBlockDialog(
+        hide = discoverable == true,
+        contactsOnly = directChat.contactsOnly != true,
+        onHide = onHideFromNearby,
+        onContactsOnly = { onDirectAction(V1DirectAction.SetContactsOnly(true)) },
+        onDone = { onDirectAction(V1DirectAction.DismissAfterBlock) },
+    )
+}
+
+/** D-295: the offer shown right after a Block. Each row is one tap; Done closes it. */
+internal object V1AfterBlockText {
+    const val TITLE = "Device blocked"
+    const val BODY = "It can't start a chat with yours, and your device doesn't answer it."
+    const val HIDE = "Also hide from people nearby?"
+    const val HIDE_HELP = "Nobody nearby can find your device by its name. You can still start chats."
+    const val HIDE_BUTTON = "Hide"
+    const val ONLY_CONTACTS = "Only let my contacts ask to chat?"
+    const val ONLY_CONTACTS_HELP = "Requests from devices you haven't chatted with are ignored. They aren't told."
+    const val ONLY_CONTACTS_BUTTON = "Turn on"
+    const val DONE = "Done"
+}
+
+@Composable
+internal fun V1AfterBlockDialog(
+    hide: Boolean,
+    contactsOnly: Boolean,
+    onHide: () -> Boolean,
+    onContactsOnly: () -> Boolean,
+    onDone: () -> Unit,
+) {
+    // Nothing left to offer: no dialog.
+    if (!hide && !contactsOnly) {
+        LaunchedEffect(Unit) { onDone() }
+        return
+    }
+    var hidden by rememberSaveable { mutableStateOf(false) }
+    var limited by rememberSaveable { mutableStateOf(false) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text(V1AfterBlockText.TITLE) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(V1AfterBlockText.BODY)
+                if (hide) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(V1AfterBlockText.HIDE, style = MaterialTheme.typography.titleSmall)
+                    Text(V1AfterBlockText.HIDE_HELP, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { hidden = onHide() }, enabled = !hidden,
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text(V1AfterBlockText.HIDE_BUTTON) }
+                }
+                if (contactsOnly) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(V1AfterBlockText.ONLY_CONTACTS, style = MaterialTheme.typography.titleSmall)
+                    Text(V1AfterBlockText.ONLY_CONTACTS_HELP, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { limited = onContactsOnly() }, enabled = !limited,
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text(V1AfterBlockText.ONLY_CONTACTS_BUTTON) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDone, modifier = Modifier.heightIn(min = 48.dp)) { Text(V1AfterBlockText.DONE) } },
+    )
 }
 
 @Composable
