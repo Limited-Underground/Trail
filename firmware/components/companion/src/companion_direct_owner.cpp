@@ -46,8 +46,10 @@ DirectConfigurationResult ConfigurationDirectOwner::execute(
     if (command.operation == Op::approval || command.operation == Op::approve ||
         command.operation == Op::reject) return approval(authority, command);
     // D-271 checkpoint 2: people nearby belong to the board's discovery owner.
-    if (static_cast<std::uint8_t>(command.operation) >= static_cast<std::uint8_t>(Op::search) &&
-        static_cast<std::uint8_t>(command.operation) <= static_cast<std::uint8_t>(Op::start)) {
+    // D-296: so does starting a chat again with a contact.
+    if ((static_cast<std::uint8_t>(command.operation) >= static_cast<std::uint8_t>(Op::search) &&
+         static_cast<std::uint8_t>(command.operation) <= static_cast<std::uint8_t>(Op::start)) ||
+        command.operation == Op::again) {
         if (discovery_ == nullptr) {
             result.status = Status::unavailable;
             return result;
@@ -190,6 +192,23 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
     case Op::unblock:
         result.status = status(owner_.unblock(command.binding.peer));
         return result;
+    case Op::forget:
+        result.status = status(owner_.forget(command.binding.peer));
+        return result;
+    case Op::contacts_only: {
+        // A set starts a fresh record when the stored one cannot be read.
+        auto* trust = owner_.trust();
+        const bool done = trust != nullptr && (command.contacts_only != 0
+                                                   ? trust->set_contacts_only(command.contacts_only == 2)
+                                                   : trust->load());
+        if (!done) {
+            result.status = Status::unavailable;
+            return result;
+        }
+        result.status = Status::ok;
+        result.contacts_only = trust->contacts_only() ? 1 : 0;
+        return result;
+    }
     case Op::read_blocked:
         if (command.slot >= kDirectConfigurationBlocked) return result;
         result.status = Status::ok;
@@ -255,7 +274,7 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
         return result;
     case Op::approval: case Op::approve: case Op::reject:
     case Op::search: case Op::heard: case Op::ask: case Op::outgoing: case Op::requests: case Op::answer:
-    case Op::start:
+    case Op::start: case Op::again:
         return result;  // answered in execute()
     }
     return result;

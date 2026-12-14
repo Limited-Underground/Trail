@@ -63,6 +63,7 @@ if(OPENTRAIL_LORA_LINK_TEST)
         # D-286 to D-288: sharing kept by the board (choices in NVS).
         "${OPENTRAIL_COMPONENT_ROOT}/location/src/v1_location_stays_on.cpp"
         "companion_location_sharing_storage.cpp"
+        "direct_trust_storage.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_location_owner.cpp"
         "${OPENTRAIL_PAIRING_NOISE_ADAPTER}/noise_xk_libsodium.c"
         "${OPENTRAIL_COMPONENT_ROOT}/security/src/serialized_secure_random.cpp"

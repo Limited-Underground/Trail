@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
 
@@ -103,7 +104,7 @@ internal object V1ChatOptionsText {
     fun endHelp(who: String?) = "Your device stops this chat." + (who?.let { " $it stays in your contacts." } ?: "")
     const val END_TITLE = "End this chat?"
     fun endText(who: String?) = "Your device stops this chat and forgets its keys." +
-        (who?.let { " $it stays in your contacts." } ?: "") + " To talk again, start a new chat."
+        (who?.let { " $it stays in your contacts." } ?: "") + " To talk again, start a chat from Contacts."
     const val KEEP = "Keep"
     const val BLOCK = "Block this device"
     const val BLOCK_HELP = "Ends the chat and refuses new chats from it."
@@ -113,11 +114,27 @@ internal object V1ChatOptionsText {
     const val BLOCK_CONFIRM = "Block"
 
     const val START_CHAT = "Start a chat"
+    // D-295: starting a chat again with a contact (no code, no Accept).
+    const val START_AGAIN = "Start the chat again"
+    const val START_AGAIN_HELP = "Asks their device to set the chat up again. Your messages stay."
+    fun againText(again: V1StartAgain): String = when (again) {
+        is V1StartAgain.Asking -> "Asking ${again.name}'s device…"
+        is V1StartAgain.Connecting -> "Setting up the chat…"
+        is V1StartAgain.Started -> "Chat started with ${again.name}."
+        is V1StartAgain.NeedsChat ->
+            "To start again from Contacts, chat with ${again.name} once more with your devices near each other."
+        is V1StartAgain.NotReached ->
+            "${again.name}'s device can't be reached right now. It may be away or off."
+    }
+    const val ADD_PERSON_INSTEAD = "Add a person instead"
+    const val CONNECT_TO_REMOVE = "Connect your device to remove this contact."
     const val REMOVE = "Remove from contacts"
-    const val REMOVE_HELP = "Forgets this device on this phone."
-    const val REMOVE_HELP_BLOCKED = "Forgets this device on this phone. It stays blocked."
+    const val REMOVE_HELP = "Your device and this phone forget this device."
+    const val REMOVE_HELP_BLOCKED = "Your device and this phone forget this device. It stays blocked."
     fun removeTitle(name: String?) = if (name != null) "Remove $name from contacts?" else "Remove this device from contacts?"
-    const val REMOVE_TEXT = "This phone forgets this device and its nickname. It comes back if you have a chat with it again."
+    // D-295: as if the two never talked. The other person is not told.
+    const val REMOVE_TEXT = "Your device and this phone forget this device and its nickname, as if you never talked. " +
+        "A new chat needs both of you to accept again. They aren't told."
     const val REMOVE_CONFIRM = "Remove"
     const val BLOCKED = "Blocked"
     const val BLOCKED_BAND = "Blocked. This device can't start a chat with yours."
@@ -236,6 +253,18 @@ internal fun V1ChatOptionsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
+        // D-295: a chat that can't connect (its keys don't work, for example the other side ended it) can be
+        // started again with a contact, without a code or an Accept. The messages stay.
+        if (contact != null && chat.conversation.state == CompanionDirectState.ACCEPTED) {
+            val again = state.people.again
+            OutlinedButton(onClick = { onAction(V1DirectAction.StartAgain(contact, personName ?: chat.name)) },
+                enabled = connected && !state.busy && state.people.again.let { it == null ||
+                    it is V1StartAgain.NotReached || it is V1StartAgain.Started || it is V1StartAgain.NeedsChat },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.START_AGAIN) }
+            Text(again?.let(V1ChatOptionsText::againText) ?: V1ChatOptionsText.START_AGAIN_HELP,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
         // Set apart at the bottom, in the warning colour (D-285 item 9).
         Spacer(Modifier.height(8.dp))
         HorizontalDivider()
@@ -276,14 +305,18 @@ internal fun V1ContactScreen(
     state: V1DirectChatState,
     prefs: V1ContactPrefs,
     onAction: (V1DirectAction) -> Boolean,
+    /** D-271: Add a person (the first-time steps). */
     onStartChat: () -> Unit,
-    /** False when this phone refused (an open chat with that device, D-285 item 8). */
+    /** False when this phone refused (an open chat with that device, D-285 item 8) or the device is not connected. */
     onRemove: () -> Boolean,
     onBack: () -> Unit,
+    /** D-295: the device is connected (Start a chat and Remove need it). */
+    connected: Boolean = true,
 ) {
     // Read here so a nickname, a mute or a removal shows at once.
     val revision = V1ContactsRevision.value.collectAsState().value
     var confirm by rememberSaveable { mutableStateOf(false) }
+    var removeRefused by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
@@ -302,6 +335,18 @@ internal fun V1ContactScreen(
             }
             OutlinedButton(onClick = { onAction(V1DirectAction.Unblock(blocked)) }, enabled = !state.busy,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.UNBLOCK) }
+        } else if (contact != null) {
+            // D-295: a contact's chat starts again without a code or an Accept (the first-time steps).
+            val again = state.people.again
+            val busy = again is V1StartAgain.Asking || again is V1StartAgain.Connecting
+            Button(onClick = { onAction(V1DirectAction.StartAgain(contact, personName ?: deviceId)) },
+                enabled = connected && !busy && !state.busy,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.START_CHAT) }
+            again?.let { Text(V1ChatOptionsText.againText(it), style = MaterialTheme.typography.bodyMedium) }
+            if (again is V1StartAgain.NotReached || again is V1StartAgain.NeedsChat) {
+                TextButton(onClick = { onAction(V1DirectAction.DismissStartAgain); onStartChat() },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.ADD_PERSON_INSTEAD) }
+            }
         } else {
             Button(onClick = onStartChat, modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.START_CHAT) }
         }
@@ -313,11 +358,12 @@ internal fun V1ContactScreen(
                 if (blocked != null) V1ChatOptionsText.REMOVE_HELP_BLOCKED else V1ChatOptionsText.REMOVE_HELP) { confirm = true }
         }
         state.generalNotice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (removeRefused && !connected) Text(V1ChatOptionsText.CONNECT_TO_REMOVE, color = MaterialTheme.colorScheme.error)
     }
     if (confirm) V1ConfirmDialog(V1ChatOptionsText.removeTitle(personName), V1ChatOptionsText.REMOVE_TEXT,
         V1ChatOptionsText.REMOVE_CONFIRM, V1ChatOptionsText.CANCEL, onDismiss = { confirm = false }) {
         confirm = false
-        onRemove()
+        removeRefused = !onRemove()
     }
 }
 

@@ -4,6 +4,9 @@
 #include <cstring>
 #include <limits>
 
+#include <sodium/utils.h>
+
+#include "opentrail/direct_trust.hpp"
 #include "opentrail/enrollment_candidate_session.hpp"
 #include "opentrail/enrollment_identity_store.hpp"
 
@@ -172,6 +175,11 @@ void DirectConversationRadio::drop_text() {
     name_stale_ = false;
     name_tries_ = 0;
     next_name_ms_ = 0;
+    // D-296: and its half of the contact secret.
+    secret_out_ = false;
+    secret_done_ = false;
+    secret_tries_ = 0;
+    next_secret_ms_ = 0;
     text_generation_ = 0;
     // D-286: sharing and pins outlive new keys; only the frame in flight goes.
     position_in_flight_ = false;
@@ -437,6 +445,10 @@ void DirectConversationRadio::take_inbound(std::uint64_t now) {
         mark_collected(text->collected_id);
         return;
     }
+    if (text->kind == DirectTextSession::Payload::secret) {
+        take_secret(live_->binding, text->bytes.data(), text->size);
+        return;
+    }
     if (text->kind == DirectTextSession::Payload::name) {
         // D-287: kept with this conversation; a later name replaces it.
         if (text->size == 0 || text->size > direct_name::max_name_bytes) return;
@@ -640,6 +652,45 @@ void DirectConversationRadio::send_receipt(std::uint64_t now) {
 // text, before receipts and location. While the other board does not answer
 // (I-320) it waits, as receipts do. An unanswered delivery is tried again
 // after kNameRetryMs, at most kNameAttempts times per lease.
+// D-296: this board's half of the pair's contact secret, made once for a
+// trusted device and kept with it (DirectTrust). Only for a device on the
+// trust list; nothing goes while it cannot be saved.
+void DirectConversationRadio::send_secret(std::uint64_t now) {
+    if (!text_ || !live_ || owner_ == nullptr || text_generation_ == 0 || secret_done_ || secret_out_ ||
+        secret_tries_ >= kSecretAttempts || renew_ || now < next_secret_ms_ || text_->data_waiting()) return;
+    auto* trust = owner_->trust();
+    const auto& peer = live_->binding.peer;
+    if (trust == nullptr || !trust->load() || !trust->contains(peer)) return;
+    auto half = trust->mine(peer);
+    if (half == DirectTrustHalf{}) {
+        const auto filled = random_.fill(half.data(), half.size());
+        if (!filled.ok() || filled.bytes_written != half.size() || half == DirectTrustHalf{} ||
+            !trust->set_mine(peer, half)) {
+            sodium_memzero(half.data(), half.size());
+            next_secret_ms_ = now + kNameRetryMs;
+            return;
+        }
+    }
+    if (++receipt_sequence_ >= kDirectIdSequenceLimit) receipt_sequence_ = 1;
+    const bool sent = text_->send_secret(kDirectReceiptIdBase | receipt_sequence_, half, now);
+    sodium_memzero(half.data(), half.size());
+    if (!sent) return;
+    ++secret_tries_;
+    secret_out_ = true;
+}
+
+void DirectConversationRadio::take_secret(const DirectBinding& binding, const std::uint8_t* half,
+                                          std::size_t size) {
+    if (owner_ == nullptr || size != std::tuple_size_v<DirectTrustHalf>) return;
+    auto* trust = owner_->trust();
+    if (trust == nullptr || !trust->load() || !trust->contains(binding.peer)) return;
+    DirectTrustHalf theirs{};
+    std::copy_n(half, theirs.size(), theirs.begin());
+    // A failed save is tried again when the half comes on the next lease.
+    (void)trust->set_theirs(binding.peer, theirs);
+    sodium_memzero(theirs.data(), theirs.size());
+}
+
 void DirectConversationRadio::send_name(std::uint64_t now) {
     if (!text_ || !live_ || text_generation_ == 0 || own_name_.size == 0 || name_done_ || name_out_ ||
         name_tries_ >= kNameAttempts || renew_ || now < next_name_ms_ || text_->data_waiting()) return;
@@ -794,6 +845,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
     if (text_) {
         take_inbound(now);
         send_name(now);
+        send_secret(now);
         send_receipt(now);
         text_->service(now);
         if (text_->send_state() == DirectTextSession::SendState::closed) {
@@ -811,6 +863,10 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
             name_stale_ = false;
             next_name_ms_ = now + kNameRetryMs;
             ++name_counters_.unanswered;
+        }
+        if (secret_out_ && !text_->secret_in_flight()) {
+            secret_out_ = false;
+            next_secret_ms_ = now + kNameRetryMs;
         }
         if (text_->take_unanswered()) {
             // I-320: the other board did not answer this text or receipt. Only
@@ -883,6 +939,11 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
         // Done only when the name it ACKed is still this board's name.
         name_done_ = !name_stale_;
         name_stale_ = false;
+        return true;
+    case DirectTextSession::Ingress::secret_acknowledged:
+        // D-296: the other board has this board's half for this lease.
+        secret_out_ = false;
+        secret_done_ = true;
         return true;
     case DirectTextSession::Ingress::duplicate:
         return true;
