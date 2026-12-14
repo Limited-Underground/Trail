@@ -245,7 +245,7 @@ End, Remove from contacts and Block follow D-295 on the board: End keeps the oth
 person can start the chat again from Contacts without a code or an Accept (the pairing must reach the same device);
 Remove makes the board forget it; Block answers nothing to the blocked device anywhere (requests, texts, its
 searches) and sends one closed notice inside the chat, after which the other phone's text box is greyed; a new
-"Only my contacts can ask to chat" setting (host-tested in a topic, bench pending;
+"Only my contacts can ask to chat" setting; on the phone a closed chat greys its text box, Start a chat from Contacts starts it again and Remove goes through the device (host-tested in topics, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0438-end-remove-from-contacts-and-quiet-block-on-the-board-portfolio-i-352-d-295)).
 On the board, a text the other board leaves unanswered no longer ends the chat's keys: the chat stays
 Ready, so a second text (and with it the pause) and quick statuses can go, and the keys are renewed

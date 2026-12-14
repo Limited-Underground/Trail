@@ -4,6 +4,34 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-13
 
+### OT-0439 End, Remove from contacts and quiet Block on the phone (Portfolio I-352, D-295)
+
+Part of #95. Desk work on top of OT-0438; no board or phone was touched.
+
+- A closed chat (the other device blocked this one; OTDC read state 5) stays with its messages; its text box is
+  greyed with "You can't send messages in this chat", Send and the quick statuses are off, and nothing on screen
+  mentions a block.
+- Contacts > a contact > Start a chat starts the chat again: the device searches, the phone finds the contact by its
+  reply token and asks to start again; both phones then run begin, review, accept and finish without asking (the
+  asking phone accepts only the contact's key, else declines). "Looking for", "Asking", "Setting up", then the chat
+  opens; not found or no answer says only that the device can't be reached now, with Add a person instead. A chat
+  that can't connect (its keys don't work) offers "Start the chat again" in Chat options. The other phone runs its
+  side from the device's start (`again`) with no card; a first-time start still waits for the request cards (S5).
+  The service asks the device for a start every few polls (every 6 s with no chat open).
+- The chat window continues: when the device drops a chat by itself and lists the same device under new keys
+  within 10 minutes, its messages and draft move to the new chat; a chat this phone ended or blocked is forgotten
+  as before (a new chat there starts empty).
+- Remove from contacts asks the device first (OTDC 26); the contact, nickname and mutes go only on its ok; refused
+  while a chat is on the device; not connected says so.
+- Settings > Name people nearby see: "Only my contacts can ask to chat" (OTDC 27), read when shown.
+- Right after Block: "Also hide from people nearby?" (Discoverable off, the name kept) and "Only let my contacts ask
+  to chat?", one tap each, only for what is still off.
+- End dialog: "To talk again, start a chat from Contacts."
+- Tests: `V1EndRemoveBlockTest` (11) and `V1EndRemoveBlockUiTest` (5, Robolectric); `V1ChatOptionsUiTest` updated
+  (Remove asks the device, a contact's Start a chat starts again). Gates: `:protocol:test` 178,
+  `:app:testDebugUnitTest` 1,268 and `:app:testReleaseUnitTest` 1,026 tests, no failures; `lintDebug` no issues.
+- Bench must show: see the board PR's step table.
+
 ### OT-0438 End, Remove from contacts and quiet Block on the board (Portfolio I-352, D-295)
 
 Part of #100. Desk work; no board or phone was touched. Plan and owner questions:
