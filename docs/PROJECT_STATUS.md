@@ -176,6 +176,11 @@ On a fresh launch, a returning device opens its unfinished setup after the app
 reads the current setup state. The [I-023 progress entry](PROGRESS_LOG.md#ot-0170a-clarify-tester-wording-and-resume-setup-i-023)
 describes the host regressions. Phone acceptance remains open.
 
+The device screen reads its saved name, radio region and profile by itself also right after a reconnect,
+when the app's lane to the device is busy: a read turned away is asked again a moment later, and Try again
+shows only when the device really didn't answer (2026-12-13 bench, I-348; host-tested in a topic, phone
+check pending; [progress entry](PROGRESS_LOG.md#ot-0441-the-device-screen-reads-its-saved-values-by-itself-after-a-reconnect-i-348)).
+
 ## Android reconnect and status refresh
 
 The 2026-12-03 bench recheck found that the app never said the phone's Bluetooth was off
@@ -247,6 +252,10 @@ Remove makes the board forget it; Block answers nothing to the blocked device an
 searches) and sends one closed notice inside the chat, after which the other phone's text box is greyed; a new
 "Only my contacts can ask to chat" setting (host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0438-end-remove-from-contacts-and-quiet-block-on-the-board-i-352-d-295)).
+Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
+and any group Send still turned away says why in the group chat and is logged by check name (I-331;
+host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0430-a-group-message-is-never-turned-away-without-a-word-i-331)).
 On the board, a text the other board leaves unanswered no longer ends the chat's keys: the chat stays
 Ready, so a second text (and with it the pause) and quick statuses can go, and the keys are renewed
 beside the live ones. Host-tested in a topic, bench pending
@@ -271,6 +280,16 @@ copies every transfer through one DMA block made at start (a failed transfer bec
 panic), the chat radio object lives in PSRAM (32 KB of internal RAM back), and every heartbeat logs free
 internal and DMA memory. Host-tested and built in a topic; the bench recheck is pending
 ([progress entry](PROGRESS_LOG.md#ot-0435-radio-spi-no-longer-panics-when-internal-ram-runs-short-i-347)).
+
+## Chat main-loop pass (I-353)
+
+With a chat open each main-loop pass took about a second on the 2026-12-13 bench, which made ACKs late
+(I-335). Measured on the host: the F5 check runs about 13 times per pass and reads the same 70 record
+slots of the chat each time, but the chat storage kept RAM copies of only 48, so half of every check went
+to NVS (about 1,570 lookups per pass). The chat storage now keeps 80 copies (+2,816 B internal RAM); no
+check changed, and a Ready chat's passes read no NVS on the host. Host-tested in a topic; the bench reads
+`loop_timing chat_max_ms` and the heap line
+([progress entry](PROGRESS_LOG.md#ot-0442-a-chats-main-loop-pass-no-longer-waits-on-nvs-i-353)).
 
 ## Heltec V4 factory reset fixes
 
@@ -457,6 +476,8 @@ no longer fails it on every fresh run (I-224, [progress entry](PROGRESS_LOG.md#o
 The Android unit tests (`:protocol:test`, `:app:testDebugUnitTest`) and Debug lint now run in CI on
 every change, in their own job beside the V1-Test compile, and the required host matrix gate needs
 them (I-290, [progress entry](PROGRESS_LOG.md#ot-0423-android-unit-tests-and-debug-lint-run-in-ci-i-290)).
+That job keeps its own download cache, with Robolectric's Android jars, so a run no longer fetches the
+test libraries from Maven Central each time (I-329, [progress entry](PROGRESS_LOG.md#ot-0440-android-unit-test-ci-keeps-its-own-download-cache-i-329)).
 
 ## Development rules
 
