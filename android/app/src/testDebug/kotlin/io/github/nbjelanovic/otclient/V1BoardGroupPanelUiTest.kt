@@ -80,7 +80,8 @@ class V1BoardGroupPanelUiTest {
         ui.onNodeWithText("Required").performScrollTo().performClick()
         ui.onNodeWithText("Create group").performScrollTo().performClick()
         ui.runOnIdle {
-            assertEquals(V1BoardGroupAction.Create(2), actions.last())
+            // I-158: the name goes to the device with Create.
+            assertEquals(V1BoardGroupAction.Create(2, "Ridge crew"), actions.last())
             state.value = readState(sampleRoster()).copy(canCreate = true, createdGroup = GROUP)
         }
         ui.runOnIdle { assertEquals("Ridge crew" to true, names.saved[GROUP]) }
@@ -88,7 +89,7 @@ class V1BoardGroupPanelUiTest {
         ui.onNodeWithText("You · Administrator").assertExists()
         ui.onNodeWithText("Member 2").assertExists()
         ui.onNodeWithText("Members (2 of 6)").assertExists()
-        ui.onNodeWithText("Delete group").performScrollTo()
+        ui.onNodeWithText(GROUP_END).performScrollTo()
         ui.onNodeWithText("Group 0000000000000107", substring = true).assertDoesNotExist()
         ui.onNodeWithText("Signed roster", substring = true).assertDoesNotExist()
         ui.onNodeWithText("Stop trusting", substring = true).assertDoesNotExist()
@@ -113,7 +114,8 @@ class V1BoardGroupPanelUiTest {
         val actions = mutableListOf<V1BoardGroupAction>()
         show(state, actions)
         ui.onNodeWithText("Crew").assertExists()
-        ui.onNodeWithText("Administrator").assertExists()
+        // I-158: the administrator by the public name the device keeps in the roster.
+        ui.onNodeWithText("Admin · Administrator").assertExists()
         ui.onNodeWithText("Group rule: location sharing preferred").assertExists()
         ui.onNodeWithText("Invite someone").assertDoesNotExist()
         ui.onNodeWithText("Leave group").performScrollTo().performClick()
@@ -128,13 +130,43 @@ class V1BoardGroupPanelUiTest {
         ui.runOnIdle { assertEquals(listOf<V1BoardGroupAction>(V1BoardGroupAction.StopTrust(group)), actions) }
     }
 
-    @Test fun administratorDeletesFromThisDeviceOnly() {
+    @Test fun administratorEndsTheGroupForEveryone() {
+        // I-158 / D-231: the administrator's device ends the group for every member, after a confirmation.
         names.save(GROUP, "Crew", administrator = true)
-        val state = mutableStateOf(readState(sampleRoster()))
-        show(state, mutableListOf())
-        ui.onNodeWithText("Delete group").performScrollTo().performClick()
-        ui.onNodeWithText("Delete Crew?").assertExists()
-        ui.onNodeWithText("This removes the group from this device only.", substring = true).assertExists()
+        val group = sampleRoster()
+        val state = mutableStateOf(readState(group))
+        val actions = mutableListOf<V1BoardGroupAction>()
+        show(state, actions)
+        ui.onNodeWithText(GROUP_END).performScrollTo().performClick()
+        ui.onNodeWithText("End Crew for everyone?").assertExists()
+        ui.onNodeWithText(GROUP_END_TEXT).assertExists()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.runOnIdle { assertTrue(actions.none { it is V1BoardGroupAction.EndGroup }) }
+        ui.onNodeWithText(GROUP_END).performScrollTo().performClick()
+        ui.onNode(hasText(GROUP_END) and hasAnyAncestor(isDialog())).performClick()
+        ui.runOnIdle {
+            assertEquals(listOf<V1BoardGroupAction>(V1BoardGroupAction.EndGroup(group)),
+                actions.filterIsInstance<V1BoardGroupAction.EndGroup>())
+        }
+    }
+
+    @Test fun anEndedGroupShowsWhoEndedItAndOnlyClear() {
+        // I-158 / D-231 (I-381): an ended group reads as ended on every phone, and Clear frees its place.
+        names.save(GROUP, "Crew", administrator = false)
+        val group = sampleRoster().copy(ended = true)
+        val state = mutableStateOf(readState(group))
+        val actions = mutableListOf<V1BoardGroupAction>()
+        show(state, actions)
+        ui.onNodeWithText(GROUP_ENDED_BY_ADMIN).assertExists()
+        listOf("Leave group", GROUP_END, "Invite someone", "Share my location", "Open group chat").forEach {
+            ui.onNodeWithText(it).assertDoesNotExist()
+        }
+        ui.onNodeWithText("Clear").performScrollTo().performClick()
+        ui.onNode(hasText("Clear") and hasAnyAncestor(isDialog())).performClick()
+        ui.runOnIdle {
+            assertEquals(listOf<V1BoardGroupAction>(V1BoardGroupAction.Forget(group)),
+                actions.filterIsInstance<V1BoardGroupAction.Forget>())
+        }
     }
 
     @Test fun groupWithoutAKnownNameInvitesUnderTheDefaultName() {
@@ -157,7 +189,7 @@ class V1BoardGroupPanelUiTest {
         val actions = mutableListOf<V1BoardGroupAction>()
         show(state, actions)
         ui.onNodeWithText("Removed from this device.").assertExists()
-        listOf("Leave group", "Delete group", "Invite someone", "Share my location").forEach {
+        listOf("Leave group", GROUP_END, "Invite someone", "Share my location").forEach {
             ui.onNodeWithText(it).assertDoesNotExist()
         }
         // I-199 (D-307): Clear frees the removed group's place, after a confirmation; Cancel sends nothing.
@@ -179,7 +211,7 @@ class V1BoardGroupPanelUiTest {
         val state = mutableStateOf(readState(sampleRoster(), busy = true))
         show(state, mutableListOf())
         ui.onNodeWithText("Refresh groups").assertIsNotEnabled()
-        ui.onNodeWithText("Delete group").performScrollTo().assertIsNotEnabled()
+        ui.onNodeWithText(GROUP_END).performScrollTo().assertIsNotEnabled()
         ui.onNodeWithText("Invite someone").performScrollTo().assertIsNotEnabled()
     }
 

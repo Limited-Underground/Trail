@@ -95,7 +95,7 @@ internal fun V1BoardGroupPanel(
     val latestLocationAuthority by rememberUpdatedState(locationAuthority)
     LaunchedEffect(shareAfterJoin, groups, canChange) {
         val id = shareAfterJoin ?: return@LaunchedEffect
-        val group = groups.firstOrNull { it.groupId.toLong() == id && !it.distrusted } ?: return@LaunchedEffect
+        val group = groups.firstOrNull { it.groupId.toLong() == id && it.active } ?: return@LaunchedEffect
         if (!canChange || group.locationRule !in 1..2) return@LaunchedEffect
         // Asked again each second until the device's link can take it; D-286: the device then keeps it on.
         while (true) {
@@ -220,7 +220,7 @@ internal fun V1BoardGroupPanel(
                 onClear = { clearing = group },
                 onOpenChat = onOpenChat?.let { open -> { open(group) } },
             ) {
-                if (!group.distrusted && group.locationRule in 1..2 && locationAuthority != null) {
+                if (group.active && group.locationRule in 1..2 && locationAuthority != null) {
                     // D-286 to D-291: the device keeps this group's sharing until the person turns it off; an admin's
                     // Off clears it and the person turns it on again.
                     val id = group.groupId
@@ -231,7 +231,7 @@ internal fun V1BoardGroupPanel(
                 }
             }
         }
-        if (locations != null && groups.any { !it.distrusted && it.locationRule in 1..2 }) {
+        if (locations != null && groups.any { it.active && it.locationRule in 1..2 }) {
             V1GroupWhereSection(locations)
         }
         if (currentRoster && state.canCreate) V1BoardGroupJoin(canChange) { request ->
@@ -286,37 +286,32 @@ internal fun V1BoardGroupPanel(
                 enabled = canChange && V1GroupNameRules.clean(newName) != null,
                 onClick = {
                     pendingName = V1GroupNameRules.clean(newName)
-                    send(V1BoardGroupAction.Create(rule.wireValue))
+                    // I-158: the device keeps the name in the signed roster, so every member sees it.
+                    send(V1BoardGroupAction.Create(rule.wireValue, pendingName))
                 },
             ) { Text("Create group") }
         }
         GroupScreenVariantContent()
     }
 
-    removing?.takeIf { group -> canChange && !group.distrusted && groups.any { it === group } }?.let { group ->
+    removing?.takeIf { group -> canChange && group.active && groups.any { it === group } }?.let { group ->
         val name = nameOf(group)
-        val delete = known[group.groupId]?.administrator == true
+        // I-158 / D-231: the administrator ends the group for everyone; a member leaves it.
+        val end = known[group.groupId]?.administrator == true
         AlertDialog(
             onDismissRequest = { removing = null },
-            title = { Text(if (delete) "Delete $name?" else "Leave $name?") },
-            text = {
-                V1DialogText(
-                    if (delete) "This removes the group from this device only. The other members keep it until " +
-                        "they leave. You can't undo this."
-                    else "Your device stops using this group and stops sharing your location with it. To come " +
-                        "back, ask the administrator for a new invitation.",
-                )
-            },
+            title = { Text(if (end) "End $name for everyone?" else "Leave $name?") },
+            text = { V1DialogText(if (end) GROUP_END_TEXT else GROUP_LEAVE_TEXT) },
             confirmButton = {
                 TextButton(onClick = {
                     removing = null
-                    send(V1BoardGroupAction.StopTrust(group))
-                }) { Text(if (delete) "Delete group" else "Leave group") }
+                    send(if (end) V1BoardGroupAction.EndGroup(group) else V1BoardGroupAction.StopTrust(group))
+                }) { Text(if (end) GROUP_END else "Leave group") }
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
         )
     }
-    clearing?.takeIf { group -> canChange && group.distrusted && groups.any { it === group } }?.let { group ->
+    clearing?.takeIf { group -> canChange && !group.active && groups.any { it === group } }?.let { group ->
         AlertDialog(
             onDismissRequest = { clearing = null },
             title = { Text("Clear ${nameOf(group)}?") },
@@ -335,6 +330,20 @@ internal fun V1BoardGroupPanel(
 /** I-199 (D-307): what Clear does, in the confirmation. */
 internal const val GROUP_CLEAR_TEXT = "Your device forgets this group and frees its place for another group."
 
+/** I-158 / D-231: the administrator's device ends the group for everyone. */
+internal const val GROUP_END = "End group"
+internal const val GROUP_END_TEXT = "Every member's device is told the group has ended the next time it reaches yours. " +
+    "Messages and location sharing stop for everyone. You can't undo this."
+internal const val GROUP_LEAVE_TEXT = "Your device stops using this group and stops sharing your location with it. To " +
+    "come back, ask the administrator for a new invitation."
+internal const val GROUP_ENDED_NOTICE = "Group ended. Each member's device is told when it next reaches yours."
+/** On the group's card once it has ended: on the administrator's phone, and on a member's. */
+internal const val GROUP_ENDED_BY_YOU = "You ended this group. Members' devices are told when they reach yours. " +
+    "Clear it when you no longer need it."
+internal const val GROUP_ENDED_BY_ADMIN = "The administrator ended this group."
+/** In the group's chat once it has ended. */
+internal const val GROUP_ENDED_CHAT = "The administrator ended this group. Nothing more can be sent."
+
 private class V1GroupNameEntry(val name: String?, val administrator: Boolean?)
 
 private enum class V1BoardGroupLocation(val wireValue: Int, val label: String, val description: String) {
@@ -343,9 +352,10 @@ private enum class V1BoardGroupLocation(val wireValue: Int, val label: String, v
     REQUIRED(2, "Required", "Everyone shares their location to join."),
 }
 
-/** One line per member. The device keeps no public names yet (D-229), so members show as the device lists them. */
+/** One line per member, by the public name the device keeps in the roster (I-158). */
 internal fun groupMemberLine(member: V1BoardGroupMember, thisPhoneAdministers: Boolean?): String = when {
     member.administrator && thisPhoneAdministers == true -> "You · Administrator"
+    member.administrator && member.alias.isNotBlank() -> "${member.alias} · Administrator"
     member.administrator -> "Administrator"
     else -> member.alias
 }
@@ -386,6 +396,12 @@ private fun V1BoardGroupRoster(
                 OutlinedButton(enabled = canChange, onClick = onClear) { Text("Clear") }
                 return@Column
             }
+            if (group.ended) {
+                // I-158 / D-231: ended for everyone; Clear frees its place (and stops telling the members).
+                Text(if (administrator == true) GROUP_ENDED_BY_YOU else GROUP_ENDED_BY_ADMIN)
+                OutlinedButton(enabled = canChange, onClick = onClear) { Text("Clear") }
+                return@Column
+            }
             // I-151: the group's rule, the new-group choice and this device's status are labelled apart.
             Text("Group rule: location sharing ${location.lowercase()}")
             if (onOpenChat != null) Button(onClick = onOpenChat) { Text("Open group chat") }
@@ -409,7 +425,7 @@ private fun V1BoardGroupRoster(
             }
             locationContent()
             OutlinedButton(enabled = canChange, onClick = onRemove) {
-                Text(if (administrator == true) "Delete group" else "Leave group")
+                Text(if (administrator == true) GROUP_END else "Leave group")
             }
         }
     }
@@ -424,7 +440,7 @@ private const val PAIR_WATCH_MS = 30_000L
  * (an unknown state, or groups still being read, keeps them going until the 30 seconds pass).
  */
 internal fun pairWatchDone(groups: List<V1BoardGroupSummary>, groupId: ULong, tag: String): Boolean {
-    val state = groups.firstOrNull { it.groupId == groupId && !it.distrusted }
+    val state = groups.firstOrNull { it.groupId == groupId && it.active }
         ?.members?.firstOrNull { it.senderTag == tag }?.pairState ?: return false
     return state == CompanionGroupPairState.CONNECTED || state == CompanionGroupPairState.FAILED
 }
@@ -442,7 +458,7 @@ private const val JOINED_REFRESH_PAUSE_MS = 3_000L
 internal fun joinedGroupMissing(state: V1BoardGroupState): Boolean {
     val progress = state.joinProgress ?: return false
     return progress.step == CompanionGroupJoinStep.JOINED && !progress.admin &&
-        state.groups.none { it.groupId == progress.groupId && !it.distrusted }
+        state.groups.none { it.groupId == progress.groupId && it.active }
 }
 
 /** What the person should do now, in plain words. The values to compare stay on the device's screen. */

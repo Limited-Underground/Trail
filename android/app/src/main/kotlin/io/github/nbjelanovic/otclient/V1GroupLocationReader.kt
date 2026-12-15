@@ -150,7 +150,7 @@ internal object V1GroupLocationPeers {
         if (base == null) return null
         val used = mutableSetOf<String>()
         val peers = state.locations.mapNotNull { location ->
-            val group = state.groups.firstOrNull { it.groupId == location.groupId && !it.distrusted }
+            val group = state.groups.firstOrNull { it.groupId == location.groupId && it.active }
                 ?: return@mapNotNull null
             if (group.locationRule !in 1..2) return@mapNotNull null
             val member = group.members.firstOrNull { it.senderTag.isNotEmpty() && it.senderTag == location.memberTag }
