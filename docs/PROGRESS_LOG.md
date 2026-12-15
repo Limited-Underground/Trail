@@ -31,8 +31,8 @@ Part of #100. Desk work on top of the board side (OT-0433, OT-0434); no board or
 - Strings for the location controls are in string resources, with drafts in all ten app languages (unreviewed).
 - Google Play: background location and the location service type need the Play Console declarations and a short
   video before release.
-- Local Windows run, JDK 17: `:protocol:test` 181, `:app:testDebugUnitTest` 1,285, `:app:testReleaseUnitTest`
-  1,043, `lintDebug` no issues, V1-Test compile; all passed (the last fix rerun with its UI test classes and lint).
+- Local Windows run, JDK 17: `:protocol:test` 181, `:app:testDebugUnitTest` 1,288, `:app:testReleaseUnitTest`
+  1,046, `lintDebug` no issues, V1-Test compile; all passed after merging main `a8ef4da6`.
 
 ## 2026-12-14
 
