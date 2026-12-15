@@ -74,6 +74,16 @@ public:
     // All inactive rosters block lookup and reserve.
     [[nodiscard]] GroupPairIndexError prune(const identity::roster::RosterState& roster);
 
+    // I-199 / D-307: frees a forgotten group's place. Its pairs were retired
+    // when it was distrusted or left; one still listed refuses (invalid_scope).
+    // high_water is kept, so a recycled slot never reuses an incarnation.
+    // none also when the group holds no place.
+    [[nodiscard]] GroupPairIndexError forget_group(const identity::roster::GroupName& group);
+    // I-199: frees every place whose group is not in `held` (the groups this
+    // board's roster records name) and has no pairs: a Forget cut between its
+    // record erase and forget_group. Nothing is written when none is found.
+    [[nodiscard]] GroupPairIndexError release_unheld(const identity::roster::GroupName* held, std::size_t count);
+
 private:
     struct RosterSnapshot;
     struct Entry {

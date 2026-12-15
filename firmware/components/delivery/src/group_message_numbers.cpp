@@ -14,7 +14,7 @@ using KvError = persistence::PersistentKvBackendError;
 
 constexpr auto& kPartition = persistence::kPersistentKvPartitionLabel;
 constexpr char kNamespace[] = "ot_group_num";
-constexpr const char* kKeys[] = {"g0", "g1", "g2", "g3"};
+constexpr const char* kKeys[] = {"g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7"};
 constexpr std::array<std::uint8_t, 4> kHeader{{'O', 'T', 'N', 1}};
 constexpr std::size_t kAdminOffset = kHeader.size();
 constexpr std::size_t kIdOffset = kAdminOffset + identity::roster::kFingerprintBytes;
@@ -122,6 +122,14 @@ GroupMessageNumberError GroupMessageNumbers::initialize() {
     const auto result = locate(key, through);
     if (result != Error::missing) return result;
     return key != nullptr ? save(key, 0) : Error::capacity;
+}
+
+GroupMessageNumberError GroupMessageNumbers::room() {
+    const char* key = nullptr;
+    std::uint32_t through = 0;
+    const auto result = locate(key, through);
+    if (result != Error::missing) return result;
+    return key != nullptr ? Error::none : Error::capacity;
 }
 
 GroupMessageNumberResult GroupMessageNumbers::next() {

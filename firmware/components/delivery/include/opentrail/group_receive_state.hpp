@@ -38,7 +38,10 @@ struct GroupReceiveGaps {
 // and read only committed bytes. Discard it after any uncertain mutation.
 class GroupReceiveState {
 public:
-    static constexpr std::size_t kRetainedSenders = 4 * kGroupOtherMembers;
+    // I-199 (D-307): a cleared group keeps its senders' histories (a rejoin
+    // must never accept an old number again), so the board holds histories
+    // for twice the four group places.
+    static constexpr std::size_t kRetainedSenders = 8 * kGroupOtherMembers;
     // One record per retained sender in ot_group_rx (keys r00 to r19).
     static constexpr std::size_t kStorageRecordBytes =
         4 + 3 * kGroupMemberIdBytes + sizeof(std::uint64_t) + 4 * sizeof(std::uint32_t) +
@@ -59,6 +62,14 @@ public:
                                                     GroupContent content, const std::uint8_t* plaintext,
                                                     std::size_t size);
     [[nodiscard]] GroupReceiveGaps missing();
+
+    // I-199: how many receive histories `local` could use for `group`: the
+    // free ones plus those it already holds for that group (a rejoin). Read
+    // only. Create and Join check it so a group that could not receive is
+    // never made.
+    [[nodiscard]] static GroupReceiveStateError room(persistence::PersistentKvBackend& backend,
+                                                     const identity::roster::GroupName& group,
+                                                     const GroupMemberId& local, std::size_t& usable);
 
 private:
     using Window = GroupInbox::Window;

@@ -36,8 +36,10 @@ public:
     // arrive"). Texts are typed by people, so one commit per text is cheap.
     // A power cut between the commit and the send still skips one number.
     static constexpr std::uint32_t kLeaseSize = 1;
-    // One record per group in ot_group_num (keys g0 to g3).
-    static constexpr std::size_t kRecords = 4;
+    // One record per group in ot_group_num (keys g0 to g7). I-199 (D-307): a
+    // cleared group keeps its record (a rejoin continues its numbers), so the
+    // board holds records for twice the four group places.
+    static constexpr std::size_t kRecords = 8;
     static constexpr std::size_t kRecordBytes = 4 + identity::roster::kFingerprintBytes + 8 +
         identity::roster::kFingerprintBytes + 4 + 4;
     static_assert(kRecordBytes == 84);
@@ -53,6 +55,10 @@ public:
     // the same sender identity can send again under the same group name.
     [[nodiscard]] GroupMessageNumberError initialize();
     [[nodiscard]] GroupMessageNumberResult next();
+    // I-199: none when this sender already has a record for this group or a
+    // record is free (read only); capacity when every record names another
+    // group. Create and Join check it so a group that could not send is never made.
+    [[nodiscard]] GroupMessageNumberError room();
 
 private:
     [[nodiscard]] GroupMessageNumberError locate(const char*& key, std::uint32_t& through);

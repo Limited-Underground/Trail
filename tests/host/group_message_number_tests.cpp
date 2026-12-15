@@ -29,7 +29,7 @@ void expect(bool condition, const char* description) {
 }
 
 struct Media {
-    std::array<std::vector<std::uint8_t>, 4> records;
+    std::array<std::vector<std::uint8_t>, GroupMessageNumbers::kRecords> records;
     unsigned commits{0};
 };
 
@@ -85,7 +85,7 @@ private:
     static void check_address(const char* partition, const char* space, const char* key) {
         expect(std::strcmp(partition, "ot_state") == 0 &&
                    std::strcmp(space, "ot_group_num") == 0 &&
-                   std::strlen(key) == 2 && key[0] == 'g' && key[1] >= '0' && key[1] <= '3',
+                   std::strlen(key) == 2 && key[0] == 'g' && key[1] >= '0' && key[1] <= '7',
                "checked partition, namespace and bounded group slot");
     }
     static std::size_t index(const char* key) { return static_cast<std::size_t>(key[1] - '0'); }
@@ -191,9 +191,21 @@ void identities_and_bounds() {
     ++fourth_group.group_id;
     GroupMessageNumbers fourth(backend, fourth_group, kSender);
     expect(fourth.initialize() == Error::none, "fourth group fits");
+    // I-199 (D-307): records stay for groups the board no longer holds, so it
+    // keeps eight; room() answers before a group is made.
+    for (std::size_t held = 4; held < GroupMessageNumbers::kRecords; ++held) {
+        ++fourth_group.group_id;
+        GroupMessageNumbers next(backend, fourth_group, kSender);
+        expect(next.room() == Error::none, "a free record is room");
+        expect(next.initialize() == Error::none, "groups fit up to the record count");
+        expect(next.room() == Error::none, "a held record is room");
+    }
+    const auto commits = media.commits;
     ++fourth_group.group_id;
     GroupMessageNumbers fifth(backend, fourth_group, kSender);
-    expect(fifth.initialize() == Error::capacity, "fifth group cannot replace an existing one");
+    expect(fifth.room() == Error::capacity && media.commits == commits, "room is read only and says full");
+    expect(fifth.initialize() == Error::capacity, "one more group cannot replace an existing one");
+    expect(first.room() == Error::none, "a held group still has room when full");
 
     media.records[3] = media.records[0];
     Backend restart(media);

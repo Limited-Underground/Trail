@@ -1,5 +1,6 @@
 #include "opentrail/companion_group_owner.hpp"
 #include "opentrail/group_qr_member_recovery.hpp"
+#include "opentrail/group_message_numbers.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -53,17 +54,27 @@ public:
         return KvError::none;
     }
 
-    KvError erase_key(const char*, const char*, const char*) override {
-        CHECK(false);
-        return KvError::io_failure;
+    // I-199: only Forget erases, and only a roster record.
+    KvError erase_key(const char* partition, const char* name, const char* key) override {
+        CHECK(std::string(partition) == "ot_state" && name_ == name && name_ == "ot_group_rost" &&
+              pending_.empty() && !erasing_);
+        key_ = key;
+        erasing_ = true;
+        ++erases;
+        return KvError::none;
     }
 
     KvError commit(const char* partition, const char* name) override {
-        CHECK(std::string(partition) == "ot_state" && name_ == name && !pending_.empty());
+        CHECK(std::string(partition) == "ot_state" && name_ == name && (!pending_.empty() || erasing_));
         ++commit_attempts;
         const auto fault = commit_attempts == cut_at ? cut : Cut::none;
-        if (fault == Cut::before_commit) return KvError::io_failure;
-        records[key_] = std::move(pending_);
+        if (fault == Cut::before_commit) {
+            erasing_ = false;
+            return KvError::io_failure;
+        }
+        if (erasing_) records.erase(key_);
+        else records[key_] = std::move(pending_);
+        erasing_ = false;
         pending_.clear();
         if (on_commit) on_commit();
         return fault == Cut::after_commit ? KvError::io_failure : KvError::none;
@@ -71,6 +82,7 @@ public:
 
     void reboot() {
         pending_.clear();
+        erasing_ = false;
         cut = Cut::none;
         on_commit = {};
     }
@@ -80,11 +92,13 @@ public:
     std::size_t cut_at{1};
     Cut cut{Cut::none};
     std::function<void()> on_commit;
+    unsigned erases{};
 
 private:
     const std::string name_;
     std::string key_;
     Bytes pending_;
+    bool erasing_{false};
 };
 
 // Deterministic stand-in. The real roster parser and signature/digest contract
@@ -194,6 +208,15 @@ public:
     }
     std::vector<std::uint64_t> wiped;
     bool wipe_ok{true};
+    // I-199: the board's message records have room for one more group.
+    bool group_records_room(const roster::GroupName& group, const roster::Fingerprint& local) noexcept override {
+        room_asks.push_back(group);
+        room_local = local;
+        return room;
+    }
+    bool room{true};
+    std::vector<roster::GroupName> room_asks;
+    roster::Fingerprint room_local{};
     bool successors_ready{true};
     unsigned successor_requests{};
     roster::Roster last_previous{}, last_next{};
@@ -1599,6 +1622,208 @@ void pair_codec_round_trips() {
     CHECK(encode_group_configuration_result(sent, wire.data(), wire.size()).error != ConfigurationCodecError::none);
 }
 
+// ---- I-199 / D-307: Forget a group gone from this board and free its place ----
+
+GroupConfigurationCommand forget_command(const GroupConfigurationScope& scope) {
+    return {Operation::forget_group, 0, scope};
+}
+
+void forget_frees_the_place_of_a_removed_group() {
+    Fixture f;
+    f.platform.ids = {11, 22, 33, 44, 55};
+    std::vector<GroupConfigurationScope> scopes;
+    for (int i = 0; i < 4; ++i) {
+        const auto created = f.create(f.owner);
+        CHECK(created.status == Status::ok);
+        scopes.push_back(created.scope);
+    }
+    const auto ids_used = f.platform.next_id;
+    CHECK(f.create(f.owner).status == Status::refused && f.platform.next_id == ids_used);  // four places, all held
+
+    // Only a group gone from this board is forgotten, and only by its exact scope.
+    const auto writes = f.rosters.commit_attempts + f.catalog.commit_attempts;
+    CHECK(f.execute(f.owner, forget_command(scopes[0])).status == Status::refused);
+    CHECK(f.execute(f.owner, {Operation::stop_trust, 0, scopes[0]}).status == Status::ok);
+    auto wrong = scopes[0];
+    wrong.roster_digest.front() ^= 1;
+    CHECK(f.execute(f.owner, forget_command(wrong)).status == Status::stale);
+    CHECK(f.rosters.erases == 0 && f.rosters.commit_attempts + f.catalog.commit_attempts == writes + 1);
+
+    f.platform.wiped.clear();
+    const auto forgotten = f.execute(f.owner, forget_command(scopes[0]));
+    CHECK(forgotten.status == Status::ok && forgotten.scope == scopes[0]);
+    CHECK(f.platform.wiped == std::vector<std::uint64_t>{11});
+    CHECK(f.rosters.erases == 1 && !f.rosters.records.count("g0") && f.rosters.records.size() == 3);
+    CHECK(f.execute(f.owner, read_roster(0)).status == Status::missing);
+    // A repeat after a lost answer is ok and writes nothing.
+    const auto commits = f.rosters.commit_attempts + f.catalog.commit_attempts;
+    CHECK(f.execute(f.owner, forget_command(scopes[0])).status == Status::ok);
+    CHECK(f.rosters.commit_attempts + f.catalog.commit_attempts == commits && f.rosters.erases == 1);
+
+    // The place is free again, in the roster records and in the pair index, also after a restart.
+    ConfigurationGroupOwner rebooted{f.authority, f.rosters, f.catalog, f.joins, f.crypto, f.platform};
+    const auto created = f.create(rebooted);
+    CHECK(created.status == Status::ok && created.scope.group_id == 55);
+    CHECK(f.execute(rebooted, read_roster(0)).status == Status::ok);
+    for (std::uint8_t slot = 1; slot < 4; ++slot)
+        CHECK(reassemble(f, rebooted, slot, scopes[slot], ReadState::active).size() != 0);
+}
+
+void forget_cut_after_the_erase_frees_the_place_later() {
+    for (const auto cut : {MemoryStore::Cut::before_commit, MemoryStore::Cut::after_commit}) {
+        Fixture f;
+        f.platform.ids = {11, 22, 33, 44, 55};
+        std::vector<GroupConfigurationScope> scopes;
+        for (int i = 0; i < 4; ++i) scopes.push_back(f.create(f.owner).scope);
+        CHECK(f.execute(f.owner, {Operation::stop_trust, 0, scopes[1]}).status == Status::ok);
+        // The roster record is erased; the pair index save is cut.
+        f.catalog.cut_at = f.catalog.commit_attempts + 1;
+        f.catalog.cut = cut;
+        CHECK(f.execute(f.owner, forget_command(scopes[1])).status == Status::uncertain);
+        CHECK(!f.rosters.records.count("g1"));
+        f.catalog.reboot();
+        ConfigurationGroupOwner rebooted{f.authority, f.rosters, f.catalog, f.joins, f.crypto, f.platform};
+        CHECK(f.execute(rebooted, read_roster(1)).status == Status::missing);
+        // The next Create frees the place the cut left, then takes it.
+        const auto created = f.create(rebooted);
+        CHECK(created.status == Status::ok && created.scope.group_id == 55);
+    }
+}
+
+void forget_keeps_message_numbers_and_a_rejoin_continues_them() {
+    Fixture admin;
+    const auto created = admin.create(admin.owner);
+    const auto group = created.scope.group_id;
+    const auto d = issued_descriptor(admin, created.scope);
+    const roster::PublicKey joiner_key{9, 9, 9};
+    std::array<std::uint8_t, roster::kMaximumRosterBytes> v2{};
+    std::size_t v2_size = 0;
+    CHECK(admin.owner.add_qr_join_member(d, joiner_key, "Member 2", v2.data(), v2.size(), v2_size) == Status::ok);
+
+    Fixture joiner;
+    joiner.platform.signer.key = joiner_key;
+    const auto admin_key = admin.platform.signer.key;
+    CHECK(joiner.owner.offer_member_roster(group, admin_key, v2.data(), v2_size));
+    // The joiner sends three texts in the group: numbers 1 to 3, kept in their own store.
+    MemoryStore numbers{"ot_group_num"};
+    const roster::GroupName name{admin_key, group};
+    {
+        opentrail::delivery::GroupMessageNumbers sender(numbers, name, joiner_key);
+        CHECK(sender.initialize() == opentrail::delivery::GroupMessageNumberError::none);
+        for (std::uint32_t expected = 1; expected <= 3; ++expected) CHECK(sender.next().number == expected);
+    }
+    const auto kept = numbers.records;
+
+    const auto scope = joiner.execute(joiner.owner, read_roster(0)).scope;
+    CHECK(joiner.execute(joiner.owner, {Operation::stop_trust, 0, scope}).status == Status::ok);
+    CHECK(joiner.execute(joiner.owner, forget_command(scope)).status == Status::ok);
+    CHECK(joiner.rosters.records.empty());
+    CHECK(numbers.records == kept);  // Forget never touches the message records.
+
+    // Joining the same group again: the roster comes back, and the numbers go on from 4.
+    CHECK(joiner.owner.offer_member_roster(group, admin_key, v2.data(), v2_size));
+    roster::Roster held{};
+    roster::Digest digest{};
+    bool owned = true;
+    CHECK(joiner.owner.messaging_roster(group, held, digest, owned) && held.version == 2);
+    opentrail::delivery::GroupMessageNumbers after(numbers, name, joiner_key);
+    CHECK(after.initialize() == opentrail::delivery::GroupMessageNumberError::none);
+    CHECK(after.next().number == 4);
+}
+
+void a_group_this_board_was_removed_from_shows_removed_and_is_forgotten() {
+    Fixture admin;
+    const auto created = admin.create(admin.owner);
+    const auto group = created.scope.group_id;
+    const auto d = issued_descriptor(admin, created.scope);
+    const roster::PublicKey joiner_key{9, 9, 9};
+    std::array<std::uint8_t, roster::kMaximumRosterBytes> v2{};
+    std::size_t v2_size = 0;
+    CHECK(admin.owner.add_qr_join_member(d, joiner_key, "Member 2", v2.data(), v2.size(), v2_size) == Status::ok);
+    Fixture joiner;
+    joiner.platform.signer.key = joiner_key;
+    CHECK(joiner.owner.offer_member_roster(group, admin.platform.signer.key, v2.data(), v2_size));
+
+    // The admin removes the joiner: roster 3 without it.
+    roster::Roster current{}, next{};
+    CHECK(roster::decode(v2.data(), v2_size, current) == roster::FormatError::none);
+    CHECK(roster::remove_member(current, admin.crypto, joiner_key, next) && roster::sign(next, admin.platform.signer));
+    std::array<std::uint8_t, roster::kMaximumRosterBytes> v3{};
+    const auto v3_size = roster::encode(next, v3.data(), v3.size());
+    CHECK(v3_size != 0);
+    // The owner's radio path checks a member roster in memory first and does
+    // not store one that leaves this board out, so the left state is made
+    // through the durable roster itself (it is kept if it ever arrives).
+    CHECK(!joiner.owner.offer_member_roster(group, admin.platform.signer.key, v3.data(), v3_size));
+    {
+        opentrail::persistence::GroupPairIndex index(joiner.catalog, joiner_key);
+        CHECK(index.reopen() == opentrail::persistence::GroupPairIndexError::none);
+        roster::DurableGroupRoster durable(joiner.rosters, index, joiner.crypto, admin.platform.signer.key, group,
+                                           joiner_key, 2);
+        CHECK(durable.reopen() == roster::DurableRosterError::none);
+        const auto offered = durable.offer(v3.data(), v3_size);
+        CHECK(offered.error == roster::DurableRosterError::none &&
+              offered.outcome == roster::Outcome::accepted_removed_self);
+    }
+
+    // Read Roster reports it removed (it used to refuse, which failed the phone's whole refresh).
+    const auto first = joiner.execute(joiner.owner, read_roster(0));
+    CHECK(first.status == Status::ok && first.fragment.state == ReadState::distrusted);
+    CHECK(first.scope.group_id == group && first.fragment.total_bytes == v3_size);
+    joiner.platform.wiped.clear();
+    CHECK(joiner.execute(joiner.owner, forget_command(first.scope)).status == Status::ok);
+    CHECK(joiner.platform.wiped == std::vector<std::uint64_t>{group});  // its pair keys go too
+    CHECK(joiner.rosters.records.empty() && joiner.execute(joiner.owner, read_roster(0)).status == Status::missing);
+}
+
+void create_and_join_refuse_when_the_message_records_are_full() {
+    Fixture f;
+    f.platform.room = false;
+    const auto refused = f.create(f.owner);
+    CHECK(refused.status == Status::records_full && refused.scope == GroupConfigurationScope{});
+    CHECK(f.rosters.records.empty() && f.catalog.records.empty());
+    CHECK(f.platform.room_asks.size() == 1 && f.platform.room_asks[0].group_id == 11 &&
+          f.platform.room_asks[0].admin == f.platform.signer.key && f.platform.room_local == f.platform.signer.key);
+    f.platform.room = true;
+    CHECK(f.create(f.owner).status == Status::ok);
+
+    JoinPair p;
+    p.joiner.platform.room = false;
+    const auto joined = upload(p.joiner, p.joiner.owner, p.wire);
+    CHECK(joined.status == Status::records_full);
+    CHECK(p.joiner.joins.records.empty() && !p.joiner.owner.pending_join(p.joiner.authority.state.now_ms));
+    CHECK(!p.joiner.platform.room_asks.empty() && p.joiner.platform.room_asks.back().group_id == p.scope.group_id &&
+          p.joiner.platform.room_asks.back().admin == p.admin.platform.signer.key &&
+          p.joiner.platform.room_local == p.joiner.platform.signer.key);
+    p.joiner.platform.room = true;
+    CHECK(upload(p.joiner, p.joiner.owner, p.wire).status == Status::ok);
+}
+
+void forget_and_records_full_codec() {
+    std::array<std::uint8_t, kConfigurationPayloadBytes> out{};
+    GroupConfigurationScope scope{};
+    scope.admin = {1};
+    scope.group_id = 3;
+    scope.roster_digest = {4};
+    const auto encoded = encode_group_configuration_command(forget_command(scope), out.data(), out.size());
+    CHECK(encoded.encoded());
+    const auto decoded = decode_group_configuration_command(out.data(), encoded.encoded_bytes);
+    CHECK(decoded.decoded() && decoded.value.operation == Operation::forget_group && decoded.value.scope == scope);
+    CHECK(!decode_group_configuration_command(out.data(), encoded.encoded_bytes - 1).decoded());
+    CHECK(!encode_group_configuration_command(forget_command({}), out.data(), out.size()).encoded());
+
+    const auto ok = encode_group_configuration_result({Operation::forget_group, Status::ok, scope}, out.data(), out.size());
+    CHECK(ok.encoded() && decode_group_configuration_result(out.data(), ok.encoded_bytes).value.scope == scope);
+    for (const auto operation : {Operation::create, Operation::join}) {
+        const auto full = encode_group_configuration_result({operation, Status::records_full}, out.data(), out.size());
+        CHECK(full.encoded() && full.encoded_bytes == 8);
+        const auto back = decode_group_configuration_result(out.data(), full.encoded_bytes);
+        CHECK(back.decoded() && back.value.operation == operation && back.value.status == Status::records_full);
+    }
+    for (const auto operation : {Operation::forget_group, Operation::stop_trust, Operation::invite})
+        CHECK(!encode_group_configuration_result({operation, Status::records_full}, out.data(), out.size()).encoded());
+}
+
 int main() {
     discover_and_create_confirmed_signed_roster();
     bounded_randomness_and_collision();
@@ -1629,5 +1854,11 @@ int main() {
     end_group_keeps_the_ended_roster();
     accept_member_stores_the_tap();
     pair_codec_round_trips();
-    std::cout << "PASS: 29 concrete companion group owner cases\n";
+    forget_frees_the_place_of_a_removed_group();
+    forget_cut_after_the_erase_frees_the_place_later();
+    forget_keeps_message_numbers_and_a_rejoin_continues_them();
+    a_group_this_board_was_removed_from_shows_removed_and_is_forgotten();
+    create_and_join_refuse_when_the_message_records_are_full();
+    forget_and_records_full_codec();
+    std::cout << "PASS: 35 concrete companion group owner cases\n";
 }

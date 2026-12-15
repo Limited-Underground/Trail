@@ -31,6 +31,14 @@ public:
     // D-179: after Stop Trust is durable, overwrite every kept pair key of that
     // group. False when that could not be confirmed. The default keeps none.
     [[nodiscard]] virtual bool wipe_group_pair_keys(std::uint64_t /*group*/) noexcept { return true; }
+    // I-199: whether this board has a message-number record and enough receive
+    // histories left for `group` (those it already holds for it count).
+    // Create and Join refuse with records_full otherwise. The default (no
+    // messaging) always has room.
+    [[nodiscard]] virtual bool group_records_room(const identity::roster::GroupName& /*group*/,
+                                                  const identity::roster::Fingerprint& /*local*/) noexcept {
+        return true;
+    }
     // F8 step 2e: where this board's QR group join is now. The default has none.
     [[nodiscard]] virtual GroupJoinProgress join_progress() noexcept { return {}; }
     // F8 member messages: Send Group Text, Read Group Messages and Group
@@ -164,6 +172,11 @@ private:
     [[nodiscard]] GroupConfigurationResult read(const GroupConfigurationCommand&, const Slots&);
     [[nodiscard]] GroupConfigurationResult stop_trust(
         const DeviceNameContext&, std::uint64_t admitted_ms, const GroupConfigurationCommand&, const Slots&);
+    [[nodiscard]] GroupConfigurationResult forget_group(
+        const DeviceNameContext&, std::uint64_t admitted_ms, const GroupConfigurationCommand&, const Slots&);
+    // I-199: frees pair index places no roster record names any more (a Forget
+    // cut after its erase). False when the index could not be read or saved.
+    [[nodiscard]] bool release_unheld(const Slots&) noexcept;
     [[nodiscard]] GroupConfigurationResult end_group(
         const DeviceNameContext&, std::uint64_t admitted_ms, const GroupConfigurationCommand&,
         const identity::roster::RosterSigner&, const Slots&);

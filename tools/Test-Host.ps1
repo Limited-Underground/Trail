@@ -405,6 +405,7 @@ $builds = @(
             (Join-Path $projectRoot 'firmware\components\companion\src\companion_direct_configuration.cpp'),
             (Join-Path $projectRoot 'firmware\components\companion\src\companion_public_profile_codec.cpp'),
             (Join-Path $projectRoot 'firmware\components\companion\src\companion_confirmation_codec.cpp'),
+            (Join-Path $projectRoot 'firmware\components\delivery\src\group_message_numbers.cpp'),
             (Join-Path $projectRoot 'tests\host\companion_group_owner_tests.cpp')
         )
     },

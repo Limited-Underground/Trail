@@ -15,6 +15,8 @@ constexpr char kNamespace[] = "ot_group_rx";
 constexpr const char* kKeys[] = {
     "r00", "r01", "r02", "r03", "r04", "r05", "r06", "r07", "r08", "r09",
     "r10", "r11", "r12", "r13", "r14", "r15", "r16", "r17", "r18", "r19",
+    "r20", "r21", "r22", "r23", "r24", "r25", "r26", "r27", "r28", "r29",
+    "r30", "r31", "r32", "r33", "r34", "r35", "r36", "r37", "r38", "r39",
 };
 static_assert(sizeof(kKeys) / sizeof(kKeys[0]) == GroupReceiveState::kRetainedSenders);
 constexpr std::array<std::uint8_t, 4> kMagic{{'O', 'T', 'R', 1}};
@@ -162,6 +164,33 @@ GroupReceiveStateError GroupReceiveState::save(const char* key, const Window& wi
         return Error::storage_failure;
     }
     key_ = key;
+    return Error::none;
+}
+
+GroupReceiveStateError GroupReceiveState::room(persistence::PersistentKvBackend& backend,
+                                               const identity::roster::GroupName& group,
+                                               const GroupMemberId& local, std::size_t& usable) {
+    usable = 0;
+    if (group.group_id == 0 || !nonzero_id(group.admin.data()) || !nonzero_id(local.data()))
+        return Error::invalid_scope;
+    Record record{};
+    for (const char* candidate : kKeys) {
+        std::size_t size = 0;
+        const auto result = backend.read_blob(kPartition, kNamespace, candidate, record.data(), record.size(), size);
+        if (result == KvError::not_found) {
+            ++usable;
+            continue;
+        }
+        if (result == KvError::invalid_argument) return Error::invalid_record;
+        if (result != KvError::none) return Error::storage_failure;
+        if (size != record.size() || !std::equal(kMagic.begin(), kMagic.end(), record.data()) ||
+            get_be(record.data() + kCrc, sizeof(std::uint32_t)) != crc(record.data()))
+            return Error::invalid_record;
+        if (std::equal(group.admin.begin(), group.admin.end(), record.data() + kAdmin) &&
+            group.group_id == get_be(record.data() + kGroup, sizeof(group.group_id)) &&
+            std::equal(local.begin(), local.end(), record.data() + kLocal))
+            ++usable;
+    }
     return Error::none;
 }
 

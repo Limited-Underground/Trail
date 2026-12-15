@@ -89,7 +89,7 @@ private:
     }
 
     static std::size_t slot(const char* key) {
-        expect(std::strlen(key) == 3 && key[0] == 'r' && key[1] >= '0' && key[1] <= '1' &&
+        expect(std::strlen(key) == 3 && key[0] == 'r' && key[1] >= '0' && key[1] <= '3' &&
                    key[2] >= '0' && key[2] <= '9', "receive history uses only its bounded slots");
         return static_cast<std::size_t>((key[1] - '0') * 10 + key[2] - '0');
     }
@@ -236,6 +236,39 @@ void identity_capacity_and_duplicates() {
     refuse(incoming(ambiguous, 2, "b"), Error::invalid_record);
 }
 
+// I-199 (D-307): a cleared group keeps its senders' histories, so Create and
+// Join first ask how many histories a group could use: the free ones plus
+// those already held for it (a rejoin). The question writes nothing.
+void room_counts_free_and_held_histories() {
+    Media media;
+    Backend backend(media);
+    const GroupName held{kGroup.admin, kGroup.group_id};
+    const GroupName fresh{kGroup.admin, kGroup.group_id + 100};
+    std::size_t usable = 0;
+    expect(GroupReceiveState::room(backend, held, kLocal, usable) == Error::none &&
+               usable == GroupReceiveState::kRetainedSenders, "empty media: every history is room");
+    for (std::uint8_t sender = 0; sender < kGroupOtherMembers; ++sender) {
+        GroupReceiveState state(backend, held, kLocal, member(static_cast<std::uint8_t>(10 + sender)));
+        expect(state.initialize() == Error::none, "a group's five senders");
+    }
+    expect(GroupReceiveState::room(backend, held, kLocal, usable) == Error::none &&
+               usable == GroupReceiveState::kRetainedSenders, "a group's own histories count as room");
+    expect(GroupReceiveState::room(backend, fresh, kLocal, usable) == Error::none &&
+               usable == GroupReceiveState::kRetainedSenders - kGroupOtherMembers, "another group's do not");
+    for (std::size_t i = kGroupOtherMembers; i < GroupReceiveState::kRetainedSenders; ++i) {
+        const GroupName group{kGroup.admin, kGroup.group_id + 1 + i / kGroupOtherMembers};
+        GroupReceiveState state(backend, group, kLocal, member(static_cast<std::uint8_t>(10 + i % kGroupOtherMembers)));
+        expect(state.initialize() == Error::none, "fill every history");
+    }
+    const auto before = media.records;
+    expect(GroupReceiveState::room(backend, fresh, kLocal, usable) == Error::none && usable == 0,
+           "full: no room for a new group");
+    expect(GroupReceiveState::room(backend, held, kLocal, usable) == Error::none && usable == kGroupOtherMembers,
+           "full: a rejoined group still has its own");
+    expect(media.records == before, "room writes nothing");
+    expect(GroupReceiveState::room(backend, GroupName{}, kLocal, usable) == Error::invalid_scope, "no group");
+}
+
 void interrupted_updates() {
     for (const auto fault : {Fault::read, Fault::write, Fault::before_commit, Fault::after_commit,
                              Fault::readback, Fault::changed_readback}) {
@@ -306,5 +339,6 @@ int main() {
     identity_capacity_and_duplicates();
     interrupted_updates();
     invalid_history_stays_unavailable();
-    std::cout << "durable group receive state: 5 scenario groups passed\n";
+    room_counts_free_and_held_histories();
+    std::cout << "durable group receive state: 6 scenario groups passed\n";
 }

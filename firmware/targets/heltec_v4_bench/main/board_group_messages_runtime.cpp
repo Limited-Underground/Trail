@@ -10,6 +10,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "opentrail/companion_group_owner.hpp"
+#include "opentrail/group_message_numbers.hpp"
+#include "opentrail/group_receive_state.hpp"
 #include "opentrail/companion_location_owner.hpp"
 #include "sodium/utils.h"
 
@@ -150,6 +152,16 @@ void BoardGroupMessagesRuntime::log_introduced(const Introducer::Counters& befor
              static_cast<unsigned>(after.confirms), static_cast<unsigned>(after.activations),
              static_cast<unsigned>(after.committed), static_cast<unsigned>(after.refused),
              static_cast<unsigned>(after.storage_errors), stack);
+}
+
+bool BoardGroupMessagesRuntime::records_room(const identity::roster::GroupName& group,
+                                             const identity::roster::Fingerprint& local) {
+    if (!numbers_.ready() || !receive_.ready()) return false;
+    delivery::GroupMessageNumbers numbers(numbers_, group, local);
+    std::size_t usable = 0;
+    return numbers.room() == delivery::GroupMessageNumberError::none &&
+           delivery::GroupReceiveState::room(receive_, group, local, usable) == delivery::GroupReceiveStateError::none &&
+           usable >= delivery::kGroupOtherMembers;
 }
 
 bool BoardGroupMessagesRuntime::begin() {
