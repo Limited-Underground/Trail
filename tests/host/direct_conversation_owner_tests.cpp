@@ -1239,8 +1239,32 @@ void block_by_key_from_contacts() {
     // With a chat here: that chat is blocked.
     const auto two = contact(2);
     f.accept(two);
+    CHECK(f.trust->contains(two.peer));
     CHECK(f.owner->block_key(two.peer) == DirectResult::ok);
     CHECK(f.owner->blocked(two.peer) && !f.owner->scope_slot(two));
+    CHECK(!f.owner->trusted(two.peer) && !f.trust->contains(two.peer));
+    // A chat still ending (its End not finished): Block by key turns the End
+    // into a Block instead of answering stale for ever.
+    const auto three = contact(3);
+    f.accept(three);
+    f.pairing.scope_retirement_available = false;
+    CHECK(f.owner->end(three) == DirectResult::unavailable);
+    CHECK(!f.owner->blocked(three.peer) && f.trust->contains(three.peer));
+    CHECK(f.owner->block_key(three.peer) == DirectResult::unavailable);  // the lanes still cannot retire
+    CHECK(f.owner->blocked(three.peer) && !f.trust->contains(three.peer));
+    CHECK(f.owner->block_key(three.peer) == DirectResult::ok);  // asked again: blocked already
+    f.pairing.scope_retirement_available = true;
+    f.restart();
+    CHECK(f.owner->blocked(three.peer) && !f.owner->scope_slot(three));
+    const auto four = contact(4);
+    f.accept(four);
+    f.pairing.scope_retirement_available = false;
+    CHECK(f.owner->end(four) == DirectResult::unavailable);
+    f.pairing.scope_retirement_available = true;
+    CHECK(f.owner->block_key(four.peer) == DirectResult::ok);  // the End finishes as a Block
+    CHECK(f.owner->blocked(four.peer) && !f.owner->scope_slot(four) && !f.trust->contains(four.peer));
+    f.restart();
+    CHECK(f.owner->blocked(four.peer));
     // A full block list.
     const auto blocked_rows = [&] {
         std::size_t n = 0;

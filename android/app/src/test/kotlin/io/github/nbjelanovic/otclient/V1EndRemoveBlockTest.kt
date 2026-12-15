@@ -217,6 +217,10 @@ class V1EndRemoveBlockTest {
         assertContentEquals(peer, assertIs<CompanionDirectCommand.BlockKey>(h.last.second).peer)
         h.answer(plainOf(CompanionDirectOperation.BLOCK_KEY, CompanionDirectStatus.REFUSED))
         assertEquals("Your device doesn't know this device. Start a chat with it first.", h.session.state().notice)
+        // #462 review: the answer belongs to that device's contact page only.
+        assertEquals(h.session.state().notice, h.session.state().noticeForPeer(peer))
+        assertEquals(null, h.session.state().generalNotice)
+        assertEquals(null, h.session.state().noticeForPeer(ByteArray(32) { 0x7f }))
         assertTrue(h.session.submit(V1DirectAction.BlockContact(contact)))
         h.answer(plainOf(CompanionDirectOperation.BLOCK_KEY, CompanionDirectStatus.FULL))
         assertEquals("Your device's block list is full. Unblock a device first.", h.session.state().notice)

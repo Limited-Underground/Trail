@@ -22,6 +22,9 @@ import java.security.SecureRandom
  * each person holds the device button. The board owns consent, keys and delivery (OTDC on profile 5);
  * the phone asks, because the board has no push.
  */
+/** #462 review: a device's key as the notice tag. */
+internal fun peerHex(peer: ByteArray) = peer.joinToString("") { "%02x".format(it) }
+
 internal object V1DirectChatRules {
     /** Codes are six digits so they read out and type easily (the board takes 1..999999). */
     const val CODE_DIGITS = 6
@@ -206,6 +209,8 @@ data class V1DirectChatState(
     val notice: String? = null,
     /** I-328: the chat [notice] is about (a message sent in it); null: about the invitation or the device. */
     val noticeChat: CompanionDirectBinding? = null,
+    /** #462 review: the device [notice] is about (Block or Unblock on its contact page), as hex of its key. */
+    val noticePeer: String? = null,
     /** Requirement 7: the person ticked "Share my location" for the invitation under way. */
     val shareChoice: Boolean = false,
     /**
@@ -224,8 +229,11 @@ data class V1DirectChatState(
 ) {
     fun chat(key: String): V1DirectChatEntry? = chats.firstOrNull { it.key.key == key }
     /** I-328: what the Start a chat and Blocked screens show; a chat's message notice stays in that chat. */
-    val generalNotice: String? get() = notice.takeIf { noticeChat == null }
-    fun noticeFor(chat: CompanionDirectBinding): String? = notice.takeIf { noticeChat == null || noticeChat == chat }
+    val generalNotice: String? get() = notice.takeIf { noticeChat == null && noticePeer == null }
+    fun noticeFor(chat: CompanionDirectBinding): String? =
+        notice.takeIf { noticePeer == null && (noticeChat == null || noticeChat == chat) }
+    /** #462 review: a contact page shows only what its own Block or Unblock answered. */
+    fun noticeForPeer(peer: ByteArray): String? = notice.takeIf { noticePeer != null && noticePeer == peerHex(peer) }
     override fun toString() = "V1DirectChatState(available=$available, chats=${chats.size}, blocked=${blocked.size}, busy=$busy)"
 }
 
@@ -328,6 +336,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     internal var notice: String? = null
     /** I-328: the chat [notice] is about, if any. */
     internal var noticeChat: CompanionDirectBinding? = null
+    /** #462 review: the device [notice] is about (Block or Unblock by key), if any. */
+    internal var noticePeer: String? = null
     /** D-271: a screen wants the board's approval slots read; the open slot, if any. */
     internal var approvalWatch = false
     internal var approval: CompanionDirectResult.ApprovalSlot? = null
@@ -364,6 +374,7 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     internal fun refuse(guard: V1DirectSendGuard, chat: CompanionDirectBinding, notice: String = guard.notice) {
         this.notice = notice
         noticeChat = chat
+        noticePeer = null
         runCatching { sendRefused(guard) }
     }
 
@@ -405,6 +416,7 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
         busy = busy,
         notice = notice,
         noticeChat = noticeChat,
+        noticePeer = noticePeer,
         // I-267: a cancelled attempt's request never makes an Approve card.
         approval = approval.takeIf { approvalWatch && !cancelledSlot(it) },
         boardPairCancel = boardPairCancel,
@@ -903,9 +915,11 @@ internal class BleDirectSession(
                     readAll()
                     readBlocked()
                 }
-                CompanionDirectStatus.REFUSED -> notify("Your device doesn't know this device. Start a chat with it first.")
-                CompanionDirectStatus.FULL -> notify("Your device's block list is full. Unblock a device first.")
-                else -> notify("Your device didn't block it. Try again.")
+                CompanionDirectStatus.REFUSED ->
+                    notify("Your device doesn't know this device. Start a chat with it first.", peer = command.peer)
+                CompanionDirectStatus.FULL ->
+                    notify("Your device's block list is full. Unblock a device first.", peer = command.peer)
+                else -> notify("Your device didn't block it. Try again.", peer = command.peer)
             }
             is CompanionDirectCommand.Unblock -> if (ok) {
                 readBlocked()
@@ -916,7 +930,7 @@ internal class BleDirectSession(
                 V1ContactsRevision.bump()
                 runCatching { store.contactRemoved(command.peer) }
                 store.people.dismissAgain(command.peer)
-            } else notify("Your device didn't unblock it. Try again.")
+            } else notify("Your device didn't unblock it. Try again.", peer = command.peer)
             // A copy sent again by itself says nothing: it goes again later (D-264).
             is CompanionDirectCommand.Send -> if (!ok && user) notify(when (status) {
                 CompanionDirectStatus.BUSY -> "Your device is still sending. MeshTrail will send it in a moment."
@@ -1030,9 +1044,10 @@ internal class BleDirectSession(
     }
 
     /** I-328: a notice tied to the chat it is about ([chat]), or to nothing (the invitation, the device). */
-    private fun notify(text: String?, chat: CompanionDirectBinding? = null) {
+    private fun notify(text: String?, chat: CompanionDirectBinding? = null, peer: ByteArray? = null) {
         store.notice = text
         store.noticeChat = chat.takeIf { text != null }
+        store.noticePeer = peer?.takeIf { text != null }?.let(::peerHex)
     }
 
     private fun chatOf(command: CompanionDirectCommand): CompanionDirectBinding? =

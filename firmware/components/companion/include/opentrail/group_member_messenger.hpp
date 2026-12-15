@@ -141,12 +141,15 @@ public:
     // I-212 positions (GROUP_PAIRWISE_V1.md rules 4 and 6): the first at once,
     // then one per interval while sharing is on and there is a fresh fix (none:
     // nothing goes); one "stopped" when it ends. D-288: every 5 minutes.
-    // D-059 part 3 (kept by D-309, I-338): a member not heard from (no
-    // authentic frame or ACK) for kSilentMs gets no position at all, the first
-    // one included; positions to it go again as soon as it is heard. A
-    // "stopped" still goes (it ends what that member may hold).
+    // D-059 part 3 as amended by D-313 (I-338): a member not heard from (no
+    // authentic frame or ACK) for kSilentMs gets one position per
+    // kSilentCheckInMs only, so two members who were out of range of each
+    // other find each other again by themselves; the full rate comes back as
+    // soon as it is heard. A "stopped" still goes (it ends what that member
+    // may hold).
     static constexpr std::uint64_t kPositionIntervalMs = location::v1::kShareIntervalMs;
     static constexpr std::uint64_t kSilentMs = 600000;
+    static constexpr std::uint64_t kSilentCheckInMs = 1800000;
     // A received position shows as current until kStalePinMs old, as stale
     // until kRemovePinMs, then is dropped (D-288: 2.5 and 4 intervals).
     static constexpr std::uint32_t kStalePinMs = location::v1::kSharedStalePinMs;

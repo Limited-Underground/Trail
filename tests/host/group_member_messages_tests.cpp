@@ -217,6 +217,8 @@ struct World {
     std::uint64_t now{1000};
     unsigned delivered_frames{0};
     bool drop_to_second{false};
+    // Out of range of each other: every board runs, nothing is heard.
+    bool apart{false};
     // One poll on every board, then each frame goes to every other board.
     void step() {
         now += 100;
@@ -224,7 +226,7 @@ struct World {
         for (std::size_t i = 0; i < boards.size(); ++i) {
             for (auto& frame : boards[i]->air.take()) {
                 for (std::size_t j = 0; j < boards.size(); ++j) {
-                    if (i == j || (drop_to_second && j == 1)) continue;
+                    if (apart || i == j || (drop_to_second && j == 1)) continue;
                     if (boards[j]->messenger->on_receive(frame.data(), frame.size(), now)) ++delivered_frames;
                 }
             }
@@ -897,9 +899,9 @@ void test_position_refusals() {
         expect(a.messenger->counters().positions_sent == 0, "old roster position not sent");
         expect(b.port->held && pins(b, w.now) == 0, "member holds none");
     }
-    // D-059 part 3 (D-309, I-338): a member silent for 10 minutes gets no
-    // position at all, also after a long wait; positions go again as soon as
-    // it is heard.
+    // D-059 part 3 as amended by D-313 (I-338): a member silent for 10
+    // minutes gets one position per 30 minutes; the full rate is back as soon
+    // as it is heard.
     {
         Board a(34), b(44);
         a.port->admin = true;
@@ -911,16 +913,79 @@ void test_position_refusals() {
         w.now += Messenger::kSilentMs;
         a.port->sharing = a.port->frame_here(100, 200);
         w.run(20);
-        expect(a.messenger->counters().positions_sent == 0, "a silent member gets no position");
-        for (unsigned i = 0; i < 18000; ++i) w.step();  // half an hour, nobody answers
-        expect(a.messenger->counters().positions_sent == 0, "still none while it stays silent");
+        expect(a.messenger->counters().positions_sent == 1, "the first check-in goes at once");
+        w.run(17400);  // 29 minutes, nobody answers
+        expect(a.messenger->counters().positions_sent == 1, "no more inside 30 minutes");
+        w.run(1200);
+        expect(a.messenger->counters().positions_sent == 2, "the next check-in after 30 minutes");
         // B is back and sends a text: A hears it, and its position goes at once.
         w.boards = {&a, &b};
         expect(say(b, "back", w.now).status == Messenger::Status::ok, "b sends");
         w.run(200);
-        expect(a.messenger->counters().positions_sent >= 1 && pins(b, w.now) == 1, "heard again: position goes");
+        expect(a.messenger->counters().positions_sent >= 3 && pins(b, w.now) == 1, "heard again: position goes");
+        // Full rate again: the next one an interval later, not 30 minutes.
+        const auto heard = a.messenger->counters().positions_sent;
+        w.run(static_cast<unsigned>(Messenger::kPositionIntervalMs / 100) + 200);
+        expect(a.messenger->counters().positions_sent > heard, "full rate once heard");
     }
     std::fprintf(stderr, "  position refusals: ok\n");
+}
+
+// D-313 (I-338): both people walk out of range of each other while sharing
+// and come back. Neither sends a text; positions resume by themselves within
+// 30 minutes, then at the full rate.
+void test_position_mutual_silence_recovers() {
+    Board a(36), b(46);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::required));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    expect(b.port->held, "roster first");
+    a.port->sharing = a.port->frame_here(100, 200);
+    b.port->sharing = b.port->frame_here(300, 400);
+    w.run(40);
+    expect(pins(a, w.now) == 1 && pins(b, w.now) == 1, "each holds the other's position");
+    w.apart = true;
+    w.run(12000);  // 20 minutes apart: both now silent to each other
+    const auto a20 = a.messenger->counters().positions_sent;
+    const auto b20 = b.messenger->counters().positions_sent;
+    w.run(12000);  // 20 more minutes apart
+    expect(a.messenger->counters().positions_sent <= a20 + 1 && b.messenger->counters().positions_sent <= b20 + 1,
+           "while apart, at most one check-in per 30 minutes each");
+    expect(pins(a, w.now) == 0 && pins(b, w.now) == 0, "old pins removed");
+    a.port->sharing = a.port->frame_here(110, 210);
+    b.port->sharing = b.port->frame_here(310, 410);
+    w.apart = false;
+    w.run(18600);  // back in range: within 31 minutes, no text from anyone
+    expect(pins(a, w.now) == 1 && pins(b, w.now) == 1, "back in range: sharing resumes by itself");
+    const auto a_back = a.messenger->counters().positions_sent;
+    const auto b_back = b.messenger->counters().positions_sent;
+    w.run(static_cast<unsigned>(Messenger::kPositionIntervalMs / 100) + 200);
+    expect(a.messenger->counters().positions_sent > a_back && b.messenger->counters().positions_sent > b_back,
+           "full rate once heard");
+    std::fprintf(stderr, "  mutual silence recovers: ok\n");
+}
+
+// D-313 (I-338): a new member, not yet heard from at all, is not treated as
+// silent in its first 10 minutes; only after that does the 30-minute rate
+// apply.
+void test_position_new_member_first_minutes() {
+    Board a(37), b(47);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::required));
+    pair_up(a, b, random_digest());
+    World w{{&a}};  // B is new and never answers
+    a.port->sharing = a.port->frame_here(100, 200);
+    w.run(20);
+    expect(a.messenger->counters().positions_sent == 1, "first position at once");
+    w.run(5400);  // 9 minutes
+    expect(a.messenger->counters().positions_sent > 2, "tries again inside its first 10 minutes");
+    w.run(1200);  // past 10 minutes
+    const auto at11 = a.messenger->counters().positions_sent;
+    w.run(16800);  // to 39 minutes
+    expect(a.messenger->counters().positions_sent <= at11 + 1, "then at most one per 30 minutes");
+    std::fprintf(stderr, "  new member first minutes: ok\n");
 }
 
 // ---- D-286 to D-288: sharing kept by the board ----
@@ -1092,10 +1157,12 @@ int main() {
     test_position_reaches_member();
     test_position_stop_and_age();
     test_position_refusals();
+    test_position_mutual_silence_recovers();
+    test_position_new_member_first_minutes();
     test_position_no_fix_sends_no_stop();
     test_position_kept_choice_follows_the_roster();
     test_position_stop_wins_at_launch();
     test_position_with_texts();
-    std::printf("PASS 19 F8 member message groups\n");
+    std::printf("PASS 21 F8 member message groups\n");
     return 0;
 }

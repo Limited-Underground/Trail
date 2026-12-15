@@ -365,10 +365,10 @@ internal fun V1ContactScreen(
             if (blocked == null) V1WarningRow(V1ChatOptionsText.BLOCK, V1ChatOptionsText.BLOCK_HELP_NO_CHAT,
                 enabled = connected && !state.busy) { confirmBlock = true }
         }
-        if (blocked == null && contact != null) state.notice?.let {
+        // #462 review: only what this device's own Block or Unblock answered, never an earlier, unrelated notice.
+        (contact?.key ?: blocked?.peer)?.let { state.noticeForPeer(it) }?.let {
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         }
-        state.generalNotice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (removeRefused && !connected) Text(V1ChatOptionsText.CONNECT_TO_REMOVE, color = MaterialTheme.colorScheme.error)
     }
     if (confirmBlock && contact != null) V1ConfirmDialog(V1ChatOptionsText.blockTitle(personName),
