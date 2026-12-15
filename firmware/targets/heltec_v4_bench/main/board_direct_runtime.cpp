@@ -520,8 +520,8 @@ bool direct_discovery_on_frame(const std::uint8_t* data, std::size_t size, std::
     return discovery_holder().bound(now_ms).on_frame(data, size, now_ms);
 }
 
-bool direct_discovery_next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size) {
-    return discovery_holder().bound(now_ms).next_frame(now_ms, out, size);
+bool direct_discovery_next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size, bool answers_only) {
+    return discovery_holder().bound(now_ms).next_frame(now_ms, out, size, answers_only);
 }
 
 bool direct_discovery_launch_allowed(std::uint64_t now_ms) { return discovery_holder().launch_allowed(now_ms); }
