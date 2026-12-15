@@ -254,6 +254,9 @@ other side's chat stays as it was; a new "Only my contacts can ask to chat" sett
 starts it again by the contact's key, also with either device hidden, and Remove goes through the device
 (host-tested in topics, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0438-end-remove-from-contacts-and-silent-block-on-the-board-i-352-d-295-d-296)).
+A start-again request starts at most one pairing; one the other device never heard can still be played once later
+(a pairing that cannot succeed), which the security note now states (I-372; host-tested in a topic;
+[progress entry](PROGRESS_LOG.md#ot-0443-the-limit-of-d-304s-replay-protection-stated-and-tested-i-372)).
 The 2026-12-14 bench on `4ed3c743` found the contact secret was never kept (the trust record needed room for two
 copies in the small default NVS), so starting again and Unblock failed; fixed in a topic, with D-306 (after End
 the other person's chat goes on by itself) (host-tested, bench pending;

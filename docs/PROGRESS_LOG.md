@@ -47,6 +47,21 @@ Part of #95. Desk work; no board or phone touched.
   `lintDebug` no issues. Link Test image `d271-linktest-413d917d` built twice byte-identical, 0 warnings; internal
   static RAM 210,973 B against 210,941 B on main (+32 B, the halves' counters).
 
+### OT-0443 The limit of D-304's replay protection, stated and tested (I-372)
+
+Part of #100. Docs and host tests only; no firmware behaviour changed, no board or phone touched.
+
+- Correction to the OT-0438 entry: a captured start-again request does nothing after its time or a restart only if
+  the target heard it. One the target never heard (it was off or out of range) is still new to it, so a copy played
+  later is answered once; that starts a pairing that cannot reach the asker's key and tells the player the target
+  is there (even hidden), once per such request. Any later request the target hears from that contact makes every
+  older one worthless. The security note, `direct_trust.hpp` and `discovery_requests.hpp` now say so.
+- New host tests: counter bits changed after tagging, and a forged higher counter under a wrong secret, take nothing
+  (the accepted counter stays) and spend no budget (six fresh requests are still answered after them); a counter that cannot be saved is not answered and not taken,
+  so the asker's next copy is; the largest counter is taken once and nothing follows it, on the request owner and
+  in the saved trust record (nothing wraps; a new chat after Remove starts both counters again); counter 0 is never
+  sent; an unheard request starts at most one pairing and is worthless after a later heard one.
+
 ### OT-0444 A group action tapped during a background read waits its turn (I-202)
 
 Part of #95. Desk work from the 2026-12-02 bench notes; no board or phone was touched.
