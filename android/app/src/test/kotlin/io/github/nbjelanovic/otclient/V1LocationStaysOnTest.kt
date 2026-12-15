@@ -54,8 +54,10 @@ class V1LocationStaysOnTest {
         // Any answer carries the device's own GPS; a Phone position answer names no scope.
         model.answered(null, reply(CompanionLocationOperation.PHONE_POSITION, CompanionLocationFlags.BOARD_FIX))
         assertFalse(model.phoneWanted)
-        model.answered(null, reply(CompanionLocationOperation.PHONE_POSITION, 0))
+        model.answered(null, reply(CompanionLocationOperation.PHONE_POSITION, CompanionLocationFlags.PHONE_FIX))
         assertTrue(model.phoneWanted)
+        // A Phone position answer says where every shared chat's and group's position now comes from.
+        assertEquals(V1MySharing.PHONE_GPS, model.status(group).sharing)
         model.answered(group, reply(CompanionLocationOperation.SHARE_OFF, 0))
         assertFalse(model.phoneWanted)
     }

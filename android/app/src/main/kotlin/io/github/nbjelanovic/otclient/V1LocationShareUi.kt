@@ -188,8 +188,10 @@ internal fun V1LocationShareControls(share: V1LocationShare, connected: Boolean,
             TextButton(onClick = share::shareOff, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.location_stop_sharing))
             }
-        } else if (status.sharing == V1MySharing.OFF) {
-            OutlinedButton(onClick = share::shareOn, enabled = connected && !share.waiting,
+        } else {
+            // Until the device has answered (UNKNOWN) the button shows but waits: sharing may already be on.
+            OutlinedButton(onClick = share::shareOn,
+                enabled = connected && !share.waiting && status.sharing == V1MySharing.OFF,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.location_share_my_location)) }
         }
         when (V1LocationShareRules.step(status, access)) {

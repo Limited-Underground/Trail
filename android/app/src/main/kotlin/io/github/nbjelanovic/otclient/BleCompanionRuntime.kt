@@ -2699,6 +2699,8 @@ class BleCompanionRuntime(
     /** Reads the chats' and groups' sharing every few seconds while any exist, and keeps the phone GPS in step. */
     private fun scheduleLocation() {
         if (locationTimer != null || closed || state !is BleRuntimeState.Ready) return
+        // Only where this phone can feed its device (the service attached its GPS); screens ask by themselves.
+        if (!locationStaysOn.rounds && !locationStaysOn.phoneWanted) return
         val session = configurationSession ?: return
         val callbackGeneration = generation
         locationTimer = scheduler.schedule(LOCATION_TICK_MILLIS) {

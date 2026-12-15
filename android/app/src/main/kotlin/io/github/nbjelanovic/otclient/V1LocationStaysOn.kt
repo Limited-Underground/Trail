@@ -153,6 +153,9 @@ internal class V1LocationStaysOn(private val nowMs: () -> Long) {
         if (reply == null) return
         val now = nowMs()
         boardFix = reply.flags and CompanionLocationFlags.BOARD_FIX != 0
+        // The fix bits are the device's, not one chat's: every remembered answer takes the latest.
+        val fixBits = CompanionLocationFlags.BOARD_FIX or CompanionLocationFlags.PHONE_FIX
+        for (entry in answers.entries) entry.setValue(entry.value and fixBits.inv() or (reply.flags and fixBits))
         if (key == null) return
         answers[key] = reply.flags
         if (reply.operation == CompanionLocationOperation.REQUEST && reply.status == CompanionLocationStatus.OK) {
