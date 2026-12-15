@@ -5671,9 +5671,9 @@ class V1TextComposerTest {
     }
     @Test fun validationHasVisibleReasonsForEmptyOversizeAndInvalidScalars() {
         assertNotNull(V1TextComposer.refusal(""));assertNotNull(V1TextComposer.refusal("\uD800"))
-        for(n in 89..91) {
+        for(n in 85..87) {
             val text="界".repeat(n/3)+"x".repeat(n%3)
-            if(n<=90) assertNull(V1TextComposer.refusal(text)) else assertNotNull(V1TextComposer.refusal(text))
+            if(n<=86) assertNull(V1TextComposer.refusal(text)) else assertNotNull(V1TextComposer.refusal(text))
         }
         assertNull(V1TextComposer.refusal(" \r\n "))
         for(reason in 1..15) assertTrue(V1TextComposer.reason(reason).isNotBlank())

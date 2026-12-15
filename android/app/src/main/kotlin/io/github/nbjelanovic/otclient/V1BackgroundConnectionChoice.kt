@@ -41,8 +41,11 @@ class AndroidStayDisconnectedChoice(context: Context) : StayDisconnectedChoice {
         AndroidBackgroundConnectionChoice.FILE, Context.MODE_PRIVATE)
     override fun load(): Boolean = runCatching { preferences.getBoolean(KEY, false) }.getOrDefault(false)
     override fun save(on: Boolean) {
-        // Written at once: Disconnect followed by a phone restart must still find it.
-        if (load() != on) preferences.edit().putBoolean(KEY, on).commit()
+        // Written at once: Disconnect followed by a phone restart must still find it. If that write
+        // fails, the choice still holds for as long as the app runs.
+        if (load() != on && !preferences.edit().putBoolean(KEY, on).commit()) {
+            preferences.edit().putBoolean(KEY, on).apply()
+        }
     }
 
     internal companion object {

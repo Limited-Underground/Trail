@@ -26,6 +26,10 @@ Part of #95. Desk work; no board or phone was touched.
 - Host: `BleCompanionRuntimeTest` (quiet reconnect once, error on a second refusal, kept Disconnect across a new
   owner), `ActivityServiceAttachmentTest` (reopened app looks for nothing until Connect device),
   `V1SendPauseTest`, `BleDirectSessionTest`, `V1ConversationRulesTest`, `V1DirectConversationsTest`, UI counter tests.
+- Local Windows run after merging main `32ce22ce`, JDK 17: `:protocol:test` 182, `:app:testDebugUnitTest` 1,323,
+  `:app:testReleaseUnitTest` 1,081, `lintDebug` and `lintRelease` no issues, V1-Test compiles. Fixed on the way: the
+  group Try again test from #450 (now the oldest text), the 86-byte composer check, and the lint error on the
+  kept-Disconnect write.
 - Bench: (1) with a busy board, a refused request reconnects by itself and the chat keeps working; (2) Disconnect,
   reopen the app and restart the phone: it stays disconnected until Connect; (3) two held texts, Try again sends
   the older; (4) an 86-byte text sends, 87 is refused with /86 shown.

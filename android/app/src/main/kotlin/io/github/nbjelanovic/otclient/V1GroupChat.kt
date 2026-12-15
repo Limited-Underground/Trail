@@ -504,7 +504,7 @@ internal class BleGroupMessageSession(
             val next = textNext.firstOrNull() ?: return null
             val pause = V1GroupChatRules.pause(store.messages.filter { it.groupId == next.groupId })
             if (!pause.paused) return textNext.removeFirst()
-            // Paused: the one Try again (the newest unanswered text) still goes; the group's other texts are held
+            // Paused: the one Try again (the oldest unanswered text, D-309) still goes; the group's other texts are held
             // and named in its notice. They are not sent by themselves once the pause lifts.
             val retry = pause.retryText.takeIf { !pause.trying }
             val group = textNext.filter { it.groupId == next.groupId }
