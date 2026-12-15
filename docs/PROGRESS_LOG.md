@@ -4,6 +4,22 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-14
 
+### OT-0438 Bench of End, Remove and Block on `4ed3c743` (I-352, D-295, D-296)
+
+Two Heltec V4 boards and two phones on main `4ed3c743`, Link Test image; logs kept locally.
+
+- Passed: D1 chat by code (texts both ways delivered, each phone showing the other's name); D2 End as built (the
+  other phone kept its chat; its texts went unanswered); D9 silent Block (the blocked phone saw only "Not delivered
+  yet. Trying again."; the blocking board sent nothing); D10 search (the blocked device never listed the blocker).
+  Outside chats the main loop pass stayed at about 33 ms.
+- Failed: D3, D4, D5 and D8, starting again from Contacts: always "chat once more", also after a chat held open for
+  5 minutes, because the contact secret's halves were never kept (cause and fix in OT-0446). D11 Unblock: the row
+  stayed blocked with no message (the same cause; OT-0446, OT-0447). After End, a new chat by code from either
+  phone got "You already have a chat with this device" on the side that kept its chat, so there was no way back
+  (D-306 changes this: OT-0447).
+- Seen: during chats the chat pass took about 200 ms every 5 s (likely the failing trust writes); code pairing
+  logged steps of 1.1 to 1.3 s.
+
 ### OT-0446 The contact secret's halves are kept: the trust record no longer needs room for two copies (I-373)
 
 Part of #100. Desk work from the 2026-12-14 bench on `4ed3c743`; no board or phone touched.
