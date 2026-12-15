@@ -967,15 +967,18 @@ void test_position_mutual_silence_recovers() {
     std::fprintf(stderr, "  mutual silence recovers: ok\n");
 }
 
-// D-313 (I-338): a new member, not yet heard from at all, is not treated as
-// silent in its first 10 minutes; only after that does the 30-minute rate
-// apply.
+// D-313 (I-338): a new member that takes the roster and then never answers
+// again is not treated as silent in its first 10 minutes; only after that
+// does the 30-minute rate apply. (Positions wait for the roster.)
 void test_position_new_member_first_minutes() {
     Board a(37), b(47);
     a.port->admin = true;
     a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::required));
     pair_up(a, b, random_digest());
-    World w{{&a}};  // B is new and never answers
+    World w{{&a, &b}};
+    w.run(40);
+    expect(b.port->held, "the new member has the roster");
+    w.boards = {&a};  // then it never answers
     a.port->sharing = a.port->frame_here(100, 200);
     w.run(20);
     expect(a.messenger->counters().positions_sent == 1, "first position at once");
