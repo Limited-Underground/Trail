@@ -7,7 +7,8 @@ internal const val MAX_GROUP_LOCATION_PEERS = 8
 internal const val MAX_PEER_DISPLAY_ALIAS_CHARS = 40
 internal const val MAX_DEVICE_REPORTED_POSITION_AGE_SECONDS = 604_800L
 internal const val MAX_DEVICE_REPORTED_ACCURACY_METERS = 100_000
-internal const val CURRENT_POSITION_MAX_AGE_SECONDS = 300L
+/** I-343: the board calls a position current below 750 s (2.5 five-minute intervals), so 749 whole seconds at most. */
+internal const val CURRENT_POSITION_MAX_AGE_SECONDS = 749L
 
 /** Identifies the only two presentation inputs accepted by this host build. */
 enum class GroupLocationProvenance {
@@ -86,7 +87,7 @@ class GroupLocationPosition private constructor(
             if (state == GroupPositionState.UNAVAILABLE) return null
             if (ageSeconds !in 0..MAX_DEVICE_REPORTED_POSITION_AGE_SECONDS) return null
             if (state == GroupPositionState.CURRENT && ageSeconds > CURRENT_POSITION_MAX_AGE_SECONDS) return null
-            if (state == GroupPositionState.STALE && ageSeconds <= CURRENT_POSITION_MAX_AGE_SECONDS) return null
+            // I-343: "old" is the device's word and may come early (never "current" late).
             if (accuracyMeters != null && accuracyMeters !in 1..MAX_DEVICE_REPORTED_ACCURACY_METERS) return null
             return GroupLocationPosition(state, coordinate, ageSeconds, accuracyMeters)
         }

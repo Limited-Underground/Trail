@@ -3683,6 +3683,99 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun locationStaysOnReadsTheDeviceAndSendsThePhoneFixOnlyWhileTheDeviceHasNone() {
+        // I-343 (D-286 to D-291): the device keeps sharing; the phone reads each group's state, runs its GPS only
+        // while the device shares and has no fix of its own, and sends Share off even when the lane is busy.
+        val wire = GroupRosterResponseFixture
+        val gps = FakePhoneFix()
+        val wanted = mutableListOf<Boolean>()
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = {}, phoneSource = gps,
+            onPhoneGpsWanted = { wanted += it })
+        f.name(); f.clock()
+        f.facade.connections.last().immediate = true
+        f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS)
+        f.respond(0x8f, wire.message(wire.DISCOVER))
+        for (offset in wire.rosterBytes().indices step 42) f.respond(0x8f, wire.rosterResult(0, offset))
+        for (slot in 1..3) f.respond(0x8f, wire.message(wire.READ_ROSTER, wire.MISSING))
+        // The group allows sharing, so its state is read from the device at once (version 2, State).
+        val first = f.last()
+        assertEquals(CompanionLocationCodec.REQUEST_KIND, first.kind)
+        assertEquals(listOf(2, 9), listOf(first.payload[0].toInt(), first.payload[1].toInt()))
+        assertFalse(gps.running)
+
+        val locationFrames = mutableListOf<ByteArray>()
+        var served: UInt? = null
+        fun serve(flags: Int) {
+            repeat(50) {
+                val frame = f.last()
+                if (frame.exchangeId == served) return
+                served = frame.exchangeId
+                when (frame.kind) {
+                    CompanionGroupConfigurationCodec.REQUEST_KIND ->
+                        f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, frame.payload[5], 5, 0))
+                    CompanionLocationCodec.REQUEST_KIND -> {
+                        locationFrames += frame.payload
+                        val reply = java.nio.ByteBuffer.allocate(28).put(2).put(frame.payload[1]).put(1)
+                            .put(flags.toByte()).put(frame.payload, 4, 16).putLong(0).array()
+                        f.respond(0x8c, reply)
+                    }
+                    else -> return
+                }
+            }
+            error("the phone kept asking")
+        }
+        // The device shares this group and its own GPS has no fix: this phone's GPS starts.
+        serve(CompanionLocationFlags.SHARING)
+        assertTrue(gps.running)
+        assertEquals(listOf(true), wanted)
+        val group = f.runtime.boardGroupState().groups.single()
+        val authority = assertNotNull(f.runtime.groupLocationAuthority(group))
+        assertEquals(V1MySharing.NO_FIX, authority.board.status().sharing)
+        assertTrue(authority.board.status().phoneNeeded)
+
+        // A fix goes to the device at once, as an immediate write with no scope.
+        gps.fix(33.4512, -112.0741, f.now - 10)
+        serve(CompanionLocationFlags.SHARING or CompanionLocationFlags.PHONE_FIX)
+        val phone = f.facade.connections.last().immediateCommands.map { assertNotNull(f.codec.decodeFrame(it, 5)).payload }
+        assertEquals(1, phone.size)
+        assertEquals(listOf(2, 8), listOf(phone.single()[0].toInt(), phone.single()[1].toInt()))
+        assertTrue(phone.single().copyOfRange(2, 28).all { it == 0.toByte() })
+        assertEquals(V1MySharing.PHONE_GPS, authority.board.status().sharing)
+
+        // Half a minute on, the device has its own fix again: the phone's GPS stops.
+        f.now += LOCATION_STATE_EVERY_MS
+        f.scheduler.advanceBy(LOCATION_TICK_MILLIS)
+        serve(CompanionLocationFlags.SHARING or CompanionLocationFlags.BOARD_FIX)
+        assertFalse(gps.running)
+        assertEquals(listOf(true, false), wanted)
+        assertEquals(V1MySharing.DEVICE_GPS, authority.board.status().sharing)
+
+        // Request location is for chats only (D-291); Share off goes and the state shows it at once.
+        var requested: CompanionLocationStatus? = CompanionLocationStatus.OK
+        authority.board.request { requested = it }
+        assertNull(requested)
+        authority.board.shareOff()
+        assertEquals(V1MySharing.OFF, authority.board.status().sharing)
+        serve(0)
+        assertEquals(7, locationFrames.last()[1].toInt())
+        assertEquals(V1MySharing.OFF, authority.board.status().sharing)
+        f.owner?.close()
+        assertFalse(gps.running)
+    }
+
+    private class FakePhoneFix : V1PhoneFixSource {
+        var running = false
+        private var onFix: ((Double, Double, Long) -> Unit)? = null
+        override fun start(onFix: (latitude: Double, longitude: Double, capturedAtMs: Long) -> Unit): Boolean {
+            running = true
+            this.onFix = onFix
+            return true
+        }
+        override fun stop() { running = false; onFix = null }
+        fun fix(latitude: Double, longitude: Double, at: Long) = onFix?.invoke(latitude, longitude, at)
+    }
+
+    @Test
     fun aGroupTextTappedWhileTheBoardStatusIsReadGoesOnceTheReadEnds() {
         // I-331 (the group twin of I-330, 2026-12-11): a group text or quick status tapped while the phone read the
         // board's status (a snapshot about every half minute while a screen is open) was turned away by the runtime,
@@ -4038,7 +4131,8 @@ class BleCompanionRuntimeTest {
         groupChat: ((V1GroupChatMessage) -> Unit)? = null,
         directChat: ((V1DirectChatEntry, V1DirectMessage) -> Unit)? = null,
         directStore: V1DirectChatStore = V1DirectChatStore(),
-        groupStore: V1GroupChatStore = V1GroupChatStore()) {
+        groupStore: V1GroupChatStore = V1GroupChatStore(),
+        phoneSource: V1PhoneFixSource? = null, onPhoneGpsWanted: (Boolean) -> Unit = {}) {
         val facade=TestBluetoothFacade(returningOwnerScanSupported=true,enforceOperationGate=true)
         val scheduler=TestRuntimeScheduler()
         var now=100L
@@ -4058,7 +4152,8 @@ class BleCompanionRuntimeTest {
                     query.nonce,query.peer,21u,22u,99u,100000L))
             }, benchTextRecord=benchTextRecord, directChatStore=directStore, groupChatStore=groupStore).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) }
                 groupChat?.let { runtime.attachGroupChat(it) }
-                directChat?.let { runtime.attachDirectChat(it) } }
+                directChat?.let { runtime.attachDirectChat(it) }
+                phoneSource?.let { runtime.attachPhoneLocation(it, onPhoneGpsWanted) } }
         val controller=if(withController || withSessionOwner) TrailAppController(CompanionAppController(FakeCompanionTransport()),runtime,
             NearbyDevicesPermissionReader { NearbyDevicesPermissionState.GRANTED },RuntimeDeviceAuthorizationClaimClient(runtime),scheduler,
             groupConfirmationAdapter=RuntimeV1GroupConfirmationAdapter(runtime),groupConfirmationClock={now}) else null
@@ -5054,7 +5149,13 @@ class BleCompanionRuntimeTest {
         var writeResult = true
         var throwOnWrite = false
         var onCommand: (() -> Unit)? = null
+        /** A position enters the current ATT write only (D-287 phone positions). */
+        var immediate = false
+        val immediateCommands = mutableListOf<ByteArray>()
         private val operationGate = if(enforceOperationGate) AndroidGattOperationGate() else null
+        override val immediateCommandAvailable: Boolean get() = immediate
+        override fun writeImmediateCommandWithResponse(value: ByteArray): Boolean =
+            immediate && writeCommandWithResponse(value).also { if (it) immediateCommands += value.copyOf() }
 
         override fun start(): Boolean {
             started = true

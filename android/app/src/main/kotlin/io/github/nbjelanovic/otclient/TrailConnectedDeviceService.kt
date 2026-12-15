@@ -19,6 +19,8 @@ class TrailConnectedDeviceService : Service() {
     private val binder = LocalBinder()
     private var owner: ConnectedDeviceSessionOwner? = null
     private var foregroundStarted = false
+    /** D-287: the device shares and has no GPS fix, so this phone's GPS runs for it (location type added). */
+    private var phoneLocationWanted = false
     private var destroyed = false
     private var lastStartId = 0
 
@@ -52,6 +54,8 @@ class TrailConnectedDeviceService : Service() {
             return START_NOT_STICKY
         }
         foregroundStarted = true
+        // D-287: the location type joins once promoted, if this phone's GPS already runs for the device.
+        if (phoneLocationWanted) updateForegroundType()
         // An explicit start can arrive while a foreground-only owner is already bound.
         // Promote the service in that case and keep the same owner.
         val existingOwner = owner
@@ -168,6 +172,11 @@ class TrailConnectedDeviceService : Service() {
                 V1GroupChatStore.process.sendRefused = operationLog::recordGroupSendRefused
                 // I-330: a chat message turned away is logged by the check's name (never its text).
                 V1DirectChatStore.process.sendRefused = operationLog::recordChatSendRefused
+                // D-287: this phone's GPS for the device while it shares and has no fix of its own.
+                attachPhoneLocation(AndroidV1PhoneFixSource(applicationContext)) { wanted ->
+                    phoneLocationWanted = wanted
+                    if (foregroundStarted) updateForegroundType()
+                }
                 // D-295: once the device forgot a contact (Remove), its nickname and mutes go too.
                 V1DirectChatStore.process.contactRemoved = { peer -> V1ContactPrefsStore.process(applicationContext).forget(peer) }
                 // D-295: a chat started again from the other side is set up without asking.
@@ -219,6 +228,32 @@ class TrailConnectedDeviceService : Service() {
         false
     } catch (_: IllegalStateException) {
         false
+    }
+
+    /**
+     * D-287: the location type is added only while this phone's GPS runs for the device and Android allows it (precise
+     * location granted; "Allow all the time" when the app is not on screen). Otherwise the connected-device type alone.
+     */
+    private fun foregroundTypes(): Int {
+        val connected = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        if (!phoneLocationWanted || Build.VERSION.SDK_INT < 29 ||
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return connected
+        return connected or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+    }
+
+    /** Adds or drops the location type on the running foreground service; a refusal keeps the connected-device type. */
+    private fun updateForegroundType() {
+        if (destroyed || !foregroundStarted || Build.VERSION.SDK_INT < 29) return
+        val notification = runCatching { buildNotification() }.getOrNull() ?: return
+        val types = foregroundTypes()
+        try {
+            startForeground(NOTIFICATION_ID, notification, types)
+        } catch (_: RuntimeException) {
+            // Android refused the location type now (for example from the background without "Allow all the time").
+            if (types != ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) runCatching {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            }
+        }
     }
 
     private fun createNotificationChannel() {

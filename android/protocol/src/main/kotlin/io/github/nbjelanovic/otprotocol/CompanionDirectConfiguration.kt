@@ -371,8 +371,9 @@ object CompanionDirectConfigurationCodec {
     private const val READ_RESULT = HEADER + 12 + 2 * ID
     private const val BLOCKED_RESULT = HEADER + 4 + ID
     private const val LOCATION_RESULT = HEADER + 24
-    private const val STALE_SECONDS = 750u
-    private const val REMOVE_SECONDS = 1200u
+    /** The board's pin ages (V1_LOCATION_SHARING.md): current below 750 s (2.5 intervals), gone at 1200 s (4). */
+    const val PIN_STALE_SECONDS = 750u
+    const val PIN_REMOVE_SECONDS = 1200u
     /** D-271 approval slots. */
     const val ATTEMPT_BYTES = 16
     const val APPROVAL_WINDOW_MS = 300_000u
@@ -744,7 +745,7 @@ object CompanionDirectConfigurationCodec {
         val age = buffer.getInt(HEADER + 12).toUInt()
         val latitude = buffer.getInt(HEADER + 16)
         val longitude = buffer.getInt(HEADER + 20)
-        if (slot >= CONVERSATIONS || generation == 0uL || age >= REMOVE_SECONDS || current != (age < STALE_SECONDS) ||
+        if (slot >= CONVERSATIONS || generation == 0uL || age >= PIN_REMOVE_SECONDS || current != (age < PIN_STALE_SECONDS) ||
             latitude !in -900_000..900_000 || longitude !in -1_800_000..1_800_000
         ) return null
         return CompanionDirectResult.Location(slot, generation, current, age, latitude, longitude)

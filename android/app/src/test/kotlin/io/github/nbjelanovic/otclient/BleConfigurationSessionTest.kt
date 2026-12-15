@@ -135,20 +135,30 @@ class BleConfigurationSessionTest {
         f.current=false;f.session.close();assertFalse(f.session.receive(response))
         assertFalse(f.session.readName());assertFalse(f.session.synchronizeTime())
     }
-    @Test fun locationDispatchUsesTheExactSignedRosterAndTheSharedLane() {
+    @Test fun versionTwoCommandsUseTheExactSignedRosterAndTheSharedLane() {
         val f = Fixture(CompanionPublicProfileCodec.PROFILE)
         val group = f.readLocationRoster(1)
         val binding = assertNotNull(f.session.groupLocationBinding(group))
+        val key = binding.audience.key
+        assertEquals(listOf(key), f.session.locationKeys())
         assertNull(f.session.groupLocationBinding(group.copy()))
         assertNull(Fixture(6).session.groupLocationBinding(group))
+        val answers = mutableListOf<Pair<V1LocationKey?, CompanionLocationReply?>>()
+        f.session.onLocationAnswer = { k, reply -> answers += k to reply }
         val outcomes = mutableListOf<CompanionLocationReply?>()
-        assertTrue(f.session.submitGroupLocation(group, binding, CompanionLocationOperation.CONSENT, 0, null, outcomes::add))
+        // Only version 2 operations a scope may carry: no Phone position, no lease, and Request is for chats only.
+        assertFalse(f.session.sendLocation(key, CompanionLocationOperation.PHONE_POSITION, outcomes::add))
+        assertFalse(f.session.sendLocation(key, CompanionLocationOperation.CONSENT, outcomes::add))
+        assertFalse(f.session.sendLocation(key, CompanionLocationOperation.REQUEST, outcomes::add))
+        assertFalse(f.session.sendLocation(V1LocationKey(LocationAudienceKind.GROUP, 99), CompanionLocationOperation.STATE,
+            outcomes::add))
+        assertTrue(f.session.sendLocation(key, CompanionLocationOperation.SHARE_ON, outcomes::add))
         val request = f.sent.last()
         assertEquals(CompanionLocationCodec.REQUEST_KIND, request.kind)
         assertEquals(112, request.payload.size)
         val bytes = ByteBuffer.wrap(request.payload)
-        assertEquals(1, bytes.get(0).toInt())
-        assertEquals(1, bytes.get(1).toInt())
+        assertEquals(2, bytes.get(0).toInt())
+        assertEquals(6, bytes.get(1).toInt())
         assertEquals(1, bytes.get(2).toInt())
         assertEquals(1, bytes.get(3).toInt())
         assertEquals(group.groupId, bytes.getLong(4).toULong())
@@ -157,57 +167,61 @@ class BleConfigurationSessionTest {
         val scope = GroupRosterResponseFixture.scope()
         assertContentEquals(scope.copyOfRange(0, 32), request.payload.copyOfRange(48, 80))
         assertContentEquals(scope.copyOfRange(40, 72), request.payload.copyOfRange(80, 112))
+        assertEquals(0, f.immediateWrites)
         assertEquals(request.exchangeId, f.session.pendingExchange())
         assertFalse(f.session.readName())
-        assertFalse(f.session.submitBoardGroupAction(V1BoardGroupAction.Refresh))
-        assertFalse(f.session.receive(f.locationReply(1, nonce = 8u)))
-        assertFalse(f.session.receive(f.locationReply(1, exchange = request.exchangeId + 1u)))
-        assertFalse(f.session.receive(f.locationReply(1, generation = 2)))
-        assertFalse(f.session.receive(f.locationReply(2, lease = 7)))
+        assertFalse(f.session.sendLocation(key, CompanionLocationOperation.STATE, outcomes::add))
+        assertFalse(f.session.receive(f.locationReply(6, nonce = 8u)))
+        assertFalse(f.session.receive(f.locationReply(6, exchange = request.exchangeId + 1u)))
+        assertFalse(f.session.receive(f.locationReply(6, generation = 2)))
+        assertFalse(f.session.receive(f.locationReply(7)))
+        assertFalse(f.session.receive(f.locationReply(6, lease = 7)))
+        assertFalse(f.session.receive(f.locationReply(6, version = 1)))
         assertTrue(outcomes.isEmpty())
-        assertTrue(f.session.receive(f.locationReply(1)))
+        val flags = CompanionLocationFlags.SHARING or CompanionLocationFlags.BOARD_FIX
+        assertTrue(f.session.receive(f.locationReply(6, flags = flags)))
         assertEquals(CompanionLocationStatus.OK, outcomes.single()?.status)
+        assertEquals(flags, outcomes.single()?.flags)
+        assertEquals(key, answers.single().first)
         assertFalse(f.session.busy)
 
+        // New roster, same group: the same key, a new exact scope.
         val reopened = f.readLocationRoster(1)
-        assertEquals(group, reopened)
         assertNull(f.session.groupLocationBinding(group))
-        assertFalse(f.session.submitGroupLocation(group, binding, CompanionLocationOperation.CONSENT, 0, null, outcomes::add))
         assertNotEquals(binding, f.session.groupLocationBinding(reopened))
+        assertTrue(f.session.sendLocation(key, CompanionLocationOperation.SHARE_OFF, outcomes::add))
+        assertEquals(7, f.sent.last().payload[1].toInt())
+        f.session.lost(f.sent.last().exchangeId)
+        assertNull(outcomes.last())
+        assertEquals(key to null, answers.last())
+        assertFalse(f.session.busy)
     }
 
-    @Test fun startRenewAndDeferredWithdrawalCorrelateExactLeaseAndRetireOnLoss() {
+    @Test fun phonePositionNamesNoScopeAndGoesAsAnImmediateWrite() {
         val f = Fixture(CompanionPublicProfileCodec.PROFILE)
-        val group = f.readLocationRoster(0)
-        val binding = assertNotNull(f.session.groupLocationBinding(group))
+        f.readLocationRoster(0)
+        val answers = mutableListOf<Pair<V1LocationKey?, CompanionLocationReply?>>()
+        f.session.onLocationAnswer = { k, reply -> answers += k to reply }
         val outcomes = mutableListOf<CompanionLocationReply?>()
+        assertFalse(f.session.sendPhonePosition(PhoneLocationFix(1, 1, 30_000, PHONE_FIX_FRESH_MS), outcomes::add))
+        assertFalse(f.session.sendPhonePosition(PhoneLocationFix(1, 1, 0, 10), outcomes::add))
         val fix = PhoneLocationFix(123456, -420001, 30_000, 10)
-        assertTrue(f.session.submitGroupLocation(group, binding, CompanionLocationOperation.START, 0, fix, outcomes::add))
+        assertTrue(f.session.sendPhonePosition(fix, outcomes::add))
         assertEquals(1, f.immediateWrites)
         val encoded = ByteBuffer.wrap(f.sent.last().payload)
+        assertEquals(2, encoded.get(0).toInt())
+        assertEquals(8, encoded.get(1).toInt())
+        assertTrue(f.sent.last().payload.copyOfRange(2, 28).all { it == 0.toByte() })
         assertEquals(30_000L, encoded.getLong(28))
         assertEquals(10, encoded.getInt(36))
         assertEquals(123456, encoded.getInt(40))
         assertEquals(-420001, encoded.getInt(44))
-        assertTrue(f.session.receive(f.locationReply(2, lease = 7)))
-        assertEquals(7uL, outcomes.single()?.lease)
-
-        assertTrue(f.session.submitGroupLocation(group, binding, CompanionLocationOperation.RENEW, 7, null, outcomes::add))
-        assertTrue(f.sent.last().payload.copyOfRange(28, 48).all { it == 0.toByte() })
-        assertEquals(1, f.immediateWrites)
-        assertFalse(f.session.receive(f.locationReply(3, lease = 8)))
-        val renewal = f.locationReply(3, lease = 7)
-        f.session.queueGroupLocationCleanup(group, binding, CompanionLocationOperation.STOP, 7)
-        f.session.queueGroupLocationCleanup(group, binding, CompanionLocationOperation.WITHDRAW)
-        assertFalse(f.session.flushLocationCleanup())
-        f.session.lost(renewal.exchangeId)
-        assertNull(outcomes.last())
-        assertFalse(f.session.receive(renewal))
-        assertTrue(f.session.flushLocationCleanup())
-        assertEquals(5, f.sent.last().payload[1].toInt())
-        assertTrue(f.sent.last().payload.copyOfRange(20, 48).all { it == 0.toByte() })
-        assertTrue(f.session.receive(f.locationReply(5)))
-        assertFalse(f.session.hasLocationCleanup)
+        assertTrue(f.sent.last().payload.copyOfRange(48, 112).all { it == 0.toByte() })
+        // Its reply has ID 0 and generation 0.
+        assertFalse(f.session.receive(f.locationReply(8, flags = CompanionLocationFlags.PHONE_FIX)))
+        assertTrue(f.session.receive(f.locationReply(8, id = 0, generation = 0, flags = CompanionLocationFlags.PHONE_FIX)))
+        assertEquals(CompanionLocationFlags.PHONE_FIX, outcomes.single()?.flags)
+        assertNull(answers.single().first)
         assertFalse(f.session.busy)
     }
 
@@ -237,9 +251,12 @@ class BleConfigurationSessionTest {
         nonce: UInt = context.sessionNonce,
         exchange: UInt = sent.last().exchangeId,
         generation: Long = 1,
+        version: Int = if (operation >= 6) 2 else 1,
+        flags: Int = 0,
+        id: Long = GroupRosterResponseFixture.GROUP_ID.toLong(),
     ): CompanionConfigurationFrame {
-        val payload = ByteBuffer.allocate(28).put(1).put(operation.toByte()).put(1).put(0)
-            .putLong(GroupRosterResponseFixture.GROUP_ID.toLong()).putLong(generation).putLong(lease).array()
+        val payload = ByteBuffer.allocate(28).put(version.toByte()).put(operation.toByte()).put(1).put(flags.toByte())
+            .putLong(id).putLong(generation).putLong(lease).array()
         return CompanionConfigurationFrame(CompanionLocationCodec.RESPONSE_KIND, nonce, exchange, payload, minor)
     }
 

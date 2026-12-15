@@ -71,6 +71,8 @@ internal const val INITIAL_GATT_PROFILE_TIMEOUT_MILLIS = 45_000L
 internal const val NEGOTIATION_STEP_TIMEOUT_MILLIS = 15_000L
 internal const val ACTION_RESULT_TIMEOUT_MILLIS = 10_000L
 internal const val GROUP_CHAT_POLL_MILLIS = 5_000L
+/** Location reads and the phone's fix are looked at this often while the device is connected (D-287). */
+internal const val LOCATION_TICK_MILLIS = 5_000L
 /** I-212: members' positions are read every second group chat poll (10 s; they change once a minute). */
 internal const val GROUP_LOCATION_POLL_TICKS = 2
 private const val F7_TEXT_DELIVERY_TIMEOUT_MILLIS = 30_000L
@@ -570,6 +572,14 @@ class BleCompanionRuntime(
     private var directChatTimer: BleReconnectLease? = null
     private var directChatDue = false
     private var automaticGroupReadPending = false
+    // D-286 to D-291: the device keeps location sharing; the phone reads it and feeds its own fix when needed.
+    private val locationStaysOn = V1LocationStaysOn(confirmationClockMillis)
+    private val locationCommands = linkedMapOf<V1LocationKey, QueuedLocation>()
+    private var locationTimer: BleReconnectLease? = null
+    private var phoneFixSource: V1PhoneFixSource? = null
+    private var onPhoneGpsWanted: (Boolean) -> Unit = {}
+    private var phoneGpsRunning = false
+    private var phoneGpsWanted = false
     private var pumpingAutomaticConfiguration = false
     private var normalProfileConfirmedAfterPromotion = false
     private var activeSessionNonce = 0L
@@ -2574,49 +2584,7 @@ class BleCompanionRuntime(
             return state is BleRuntimeState.Ready && configurationSession === session &&
                 session.groupLocationBinding(group) == binding
         }
-        val board = object : PhoneLocationBoard {
-            override fun laneAvailable(binding: LocationBinding): Boolean =
-                binding == session.groupLocationBinding(group) && current() && !deliveringObserver &&
-                    pendingAction == null && pendingStatusRefresh == null && groupConfirmationSession?.busy != true &&
-                    !session.busy && !session.hasLocationCleanup && gattLease?.immediateCommandAvailable == true
-
-            private fun submit(
-                selected: LocationBinding,
-                operation: CompanionLocationOperation,
-                lease: Long = 0L,
-                fix: PhoneLocationFix? = null,
-                result: (CompanionLocationReply?) -> Unit,
-            ) {
-                if (selected != binding || !current() || !configurationOperation {
-                    it.submitGroupLocation(group, binding, operation, lease, fix, result)
-                }) result(null)
-            }
-
-            override fun consent(binding: LocationBinding, result: (Boolean) -> Unit) =
-                submit(binding, CompanionLocationOperation.CONSENT) { result(it?.status == CompanionLocationStatus.OK) }
-
-            override fun start(binding: LocationBinding, fix: PhoneLocationFix, result: (Long?) -> Unit) =
-                submit(binding, CompanionLocationOperation.START, fix = fix) {
-                    result(it?.takeIf { reply -> reply.status == CompanionLocationStatus.OK }?.lease?.toLong())
-                }
-
-            override fun renew(binding: LocationBinding, lease: Long, fix: PhoneLocationFix?, result: (Boolean) -> Unit) =
-                submit(binding, CompanionLocationOperation.RENEW, lease, fix) {
-                    result(it?.status == CompanionLocationStatus.OK)
-                }
-
-            override fun stop(binding: LocationBinding, lease: Long) =
-                retire(binding, CompanionLocationOperation.STOP, lease)
-
-            override fun withdraw(binding: LocationBinding) = retire(binding, CompanionLocationOperation.WITHDRAW)
-
-            private fun retire(selected: LocationBinding, operation: CompanionLocationOperation, lease: Long = 0L) {
-                if (selected != binding || !current()) return
-                session.queueGroupLocationCleanup(group, binding, operation, lease)
-                pumpAutomaticConfiguration()
-            }
-        }
-        return V1GroupLocationAuthority(binding, board, ::current)
+        return locationAuthority(binding, ::current)
     }
 
     /** Requirement 7: sharing this phone's position in one Ready chat outside a group. */
@@ -2630,40 +2598,121 @@ class BleCompanionRuntime(
             return state is BleRuntimeState.Ready && configurationSession === session &&
                 session.directLocationBinding(chat) == binding
         }
-        val board = object : PhoneLocationBoard {
-            override fun laneAvailable(binding: LocationBinding): Boolean =
-                binding == session.directLocationBinding(chat) && current() && !deliveringObserver &&
-                    pendingAction == null && pendingStatusRefresh == null && groupConfirmationSession?.busy != true &&
-                    !session.busy && !session.hasLocationCleanup && gattLease?.immediateCommandAvailable == true
+        return locationAuthority(binding, ::current)
+    }
 
-            private fun submit(selected: LocationBinding, operation: CompanionLocationOperation, lease: Long = 0L,
-                fix: PhoneLocationFix? = null, result: (CompanionLocationReply?) -> Unit) {
-                if (selected != binding || !current() || !configurationOperation {
-                    it.submitDirectLocation(chat, binding, operation, lease, fix, result)
-                }) result(null)
+    /**
+     * D-286 to D-291: the device keeps each chat's and group's sharing. A tap is kept until the link is free (one per
+     * chat or group; a newer tap replaces an older one), so a busy moment never turns it away.
+     */
+    private fun locationAuthority(binding: LocationBinding, current: () -> Boolean): V1GroupLocationAuthority {
+        val key = binding.audience.key
+        val board = object : LocationScopeBoard {
+            override fun status(): V1LocationScopeStatus =
+                if (current()) locationStaysOn.status(key) else V1LocationScopeStatus.UNKNOWN
+
+            override fun shareOn(result: (CompanionLocationStatus?) -> Unit) =
+                queueLocation(key, CompanionLocationOperation.SHARE_ON, current, result)
+
+            override fun shareOff() {
+                if (!current()) return
+                locationStaysOn.turnedOff(key)
+                updatePhoneGps()
+                queueLocation(key, CompanionLocationOperation.SHARE_OFF, current) {}
             }
 
-            override fun consent(binding: LocationBinding, result: (Boolean) -> Unit) =
-                submit(binding, CompanionLocationOperation.CONSENT) { result(it?.status == CompanionLocationStatus.OK) }
+            override fun request(result: (CompanionLocationStatus?) -> Unit) =
+                if (key.kind != LocationAudienceKind.DIRECT) result(null)
+                else queueLocation(key, CompanionLocationOperation.REQUEST, current, result)
 
-            override fun start(binding: LocationBinding, fix: PhoneLocationFix, result: (Long?) -> Unit) =
-                submit(binding, CompanionLocationOperation.START, fix = fix) {
-                    result(it?.takeIf { reply -> reply.status == CompanionLocationStatus.OK }?.lease?.toLong())
-                }
-
-            override fun renew(binding: LocationBinding, lease: Long, fix: PhoneLocationFix?, result: (Boolean) -> Unit) =
-                submit(binding, CompanionLocationOperation.RENEW, lease, fix) { result(it?.status == CompanionLocationStatus.OK) }
-
-            override fun stop(binding: LocationBinding, lease: Long) = retire(binding, CompanionLocationOperation.STOP, lease)
-            override fun withdraw(binding: LocationBinding) = retire(binding, CompanionLocationOperation.WITHDRAW)
-
-            private fun retire(selected: LocationBinding, operation: CompanionLocationOperation, lease: Long = 0L) {
-                if (selected != binding || !current()) return
-                session.queueDirectLocationCleanup(chat, binding, operation, lease)
+            override fun refresh() {
+                if (!current()) return
+                locationStaysOn.refresh(key)
                 pumpAutomaticConfiguration()
             }
         }
-        return V1GroupLocationAuthority(binding, board, ::current)
+        return V1GroupLocationAuthority(binding, board, current)
+    }
+
+    private class QueuedLocation(val operation: CompanionLocationOperation, val result: (CompanionLocationStatus?) -> Unit)
+
+    private fun queueLocation(key: V1LocationKey, operation: CompanionLocationOperation, current: () -> Boolean,
+        result: (CompanionLocationStatus?) -> Unit) {
+        if (!current()) return result(null)
+        locationCommands.remove(key)?.result?.invoke(null)
+        locationCommands[key] = QueuedLocation(operation, result)
+        pumpAutomaticConfiguration()
+    }
+
+    /** Sends the oldest tap waiting for the lane. False: nothing went (its chat or group is gone). */
+    private fun sendQueuedLocation(session: BleConfigurationSession): Boolean {
+        val (key, queued) = locationCommands.entries.first()
+        locationCommands.remove(key)
+        val sent = session.sendLocation(key, queued.operation) { reply -> queued.result(reply?.status) }
+        if (!sent) queued.result(null)
+        return sent
+    }
+
+    /** The next automatic location command: this phone's fix, or a chat's or group's state. */
+    private fun sendLocationWork(session: BleConfigurationSession): Boolean =
+        when (val work = locationStaysOn.next(session.locationKeys())) {
+            null -> false
+            is V1LocationStaysOn.Work.State -> session.sendLocation(work.key, CompanionLocationOperation.STATE) {}
+            is V1LocationStaysOn.Work.Phone -> gattLease?.immediateCommandAvailable == true &&
+                session.sendPhonePosition(work.fix) {}
+        }
+
+    /**
+     * D-287: this phone's GPS runs only while the device shares something and has said it has no GPS fix of its own.
+     * The service hears the change, so it can add the location type to its foreground service.
+     */
+    private fun updatePhoneGps() {
+        val source = phoneFixSource ?: return
+        val wanted = !closed && state is BleRuntimeState.Ready && locationStaysOn.phoneWanted
+        if (wanted && !phoneGpsRunning) {
+            phoneGpsRunning = runCatching {
+                source.start { latitude, longitude, capturedAtMs ->
+                    requireOwnerThread()
+                    locationStaysOn.phoneFix(latitude, longitude, capturedAtMs)
+                    pumpAutomaticConfiguration()
+                }
+            }.getOrDefault(false)
+        } else if (!wanted && phoneGpsRunning) {
+            phoneGpsRunning = false
+            runCatching { source.stop() }
+        }
+        if (wanted != phoneGpsWanted) {
+            phoneGpsWanted = wanted
+            runCatching { onPhoneGpsWanted(wanted) }
+        }
+    }
+
+    /** Reads the chats' and groups' sharing every few seconds while any exist, and keeps the phone GPS in step. */
+    private fun scheduleLocation() {
+        if (locationTimer != null || closed || state !is BleRuntimeState.Ready) return
+        val session = configurationSession ?: return
+        val callbackGeneration = generation
+        locationTimer = scheduler.schedule(LOCATION_TICK_MILLIS) {
+            requireOwnerThread()
+            locationTimer = null
+            if (accepts(callbackGeneration) && configurationSession === session && state is BleRuntimeState.Ready) {
+                updatePhoneGps()
+                pumpAutomaticConfiguration()
+                scheduleLocation()
+            }
+        }
+    }
+
+    /**
+     * D-287: the phone's GPS for the device when it has no fix of its own. [onGpsWanted] hears when it starts and
+     * stops being needed (the service adds or drops its location type).
+     */
+    internal fun attachPhoneLocation(source: V1PhoneFixSource, onGpsWanted: (Boolean) -> Unit = {}) {
+        requireOwnerThread()
+        check(state == BleRuntimeState.Inactive && phoneFixSource == null)
+        phoneFixSource = source
+        onPhoneGpsWanted = onGpsWanted
+        locationStaysOn.rounds = true
     }
 
     fun boardGroupState(): V1BoardGroupState {
@@ -2686,13 +2735,15 @@ class BleCompanionRuntime(
         if(pumpingAutomaticConfiguration || deliveringObserver || state !is BleRuntimeState.Ready ||
             pendingAction!=null || pendingStatusRefresh!=null || groupConfirmationSession?.busy==true) return
         val session=configurationSession ?: return
-        if (session.busy || (!session.hasLocationCleanup && !session.groupSendWaiting &&
+        if (session.busy || (locationCommands.isEmpty() && !locationStaysOn.due(session.locationKeys()) &&
+                !session.groupSendWaiting &&
                 !automaticNameReadPending && !automaticTimeSyncPending &&
                 !automaticGroupReadPending && !groupChatDue && !session.groupMessagesWaiting &&
                 !(session.groupLocationsPollable && (groupLocationDue || session.groupLocationsWaiting)) &&
                 !(directChatEnabled && (directChatDue || session.directWaiting)))) {
             scheduleGroupChat()
             scheduleDirectChat()
+            scheduleLocation()
             return
         }
         pumpingAutomaticConfiguration=true
@@ -2700,9 +2751,12 @@ class BleCompanionRuntime(
             while(configurationSession===session && state is BleRuntimeState.Ready && pendingAction==null &&
                 pendingStatusRefresh==null && !session.busy && groupConfirmationSession?.busy!=true) {
                 when {
-                    session.flushLocationCleanup() -> Unit
+                    // A location tap (Share off above all) goes before any automatic question.
+                    locationCommands.isNotEmpty() -> if (!sendQueuedLocation(session) && !session.busy) continue
                     // I-331: a group text the person sent while the lane was held goes before any automatic question.
                     session.groupSendWaiting -> if (!session.sendWaitingGroupText() && !session.busy) break
+                    // D-287: this phone's fix while the device has none, and each chat's and group's sharing.
+                    locationStaysOn.due(session.locationKeys()) -> if (!sendLocationWork(session) && !session.busy) continue
                     automaticNameReadPending -> { automaticNameReadPending=false;session.readName() }
                     automaticTimeSyncPending -> { automaticTimeSyncPending=false;session.synchronizeTime() }
                     // Task 5: read the board's groups once per connection so the group chat can show.
@@ -2726,6 +2780,7 @@ class BleCompanionRuntime(
         } finally { pumpingAutomaticConfiguration=false }
         scheduleGroupChat()
         scheduleDirectChat()
+        scheduleLocation()
     }
     private fun configurationOperation(operation: (BleConfigurationSession)->Boolean): Boolean {
         if(deliveringObserver || state !is BleRuntimeState.Ready || pendingAction!=null ||
@@ -2779,6 +2834,12 @@ class BleCompanionRuntime(
                     publish(BleRuntimeState.Ready(current.session.copy(configuration=configuration)))
             })
         val session=checkNotNull(configurationSession)
+        session.onLocationAnswer = { key, reply ->
+            if (accepts(callbackGeneration) && configurationSession === session) {
+                locationStaysOn.answered(key, reply)
+                updatePhoneGps()
+            }
+        }
         automaticNameReadPending=true
         automaticTimeSyncPending=true
         automaticGroupReadPending=groupChatEnabled && info.minorVersion==CompanionPublicProfileCodec.PROFILE
@@ -4219,6 +4280,11 @@ class BleCompanionRuntime(
         directChatDue=false
         directChatTimer?.close()
         directChatTimer=null
+        locationTimer?.close()
+        locationTimer=null
+        locationCommands.values.toList().also { locationCommands.clear() }.forEach { runCatching { it.result(null) } }
+        locationStaysOn.reset()
+        updatePhoneGps()
         configurationSession?.close()
         configurationSession = null
         configurationTimeout?.close()

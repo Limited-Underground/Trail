@@ -1,0 +1,263 @@
+package io.github.nbjelanovic.otclient
+
+import io.github.nbjelanovic.otprotocol.CompanionLocationFlags
+import io.github.nbjelanovic.otprotocol.CompanionLocationOperation
+import io.github.nbjelanovic.otprotocol.CompanionLocationReply
+import io.github.nbjelanovic.otprotocol.CompanionLocationStatus
+import kotlin.math.roundToInt
+
+/** The device takes a phone fix while it is under 15 s old (V1_LOCATION_SHARING.md). */
+internal const val PHONE_FIX_FRESH_MS = 15_000L
+/** While the device shares and has no fix of its own, this phone sends its fix this often. */
+internal const val PHONE_POSITION_EVERY_MS = 5_000L
+/** Every chat's and group's sharing is read again this often; a screen showing one asks sooner. */
+internal const val LOCATION_STATE_EVERY_MS = 30_000L
+/** One Request location at a time: the next may go 60 s later, answered or not (D-288). */
+internal const val LOCATION_REQUEST_AGAIN_MS = 60_000L
+
+/** Labels for the older Group and People screens. Sharing itself is now held by the device (D-286). */
+enum class PhoneLocationState(val label: String) {
+    OFF("Off"),
+    ALLOW_PHONE_LOCATION("Allow phone location"),
+    TURN_ON_PHONE_LOCATION("Turn on phone location"),
+    WAITING_FOR_FIX("Waiting for phone GPS"),
+    SHARING("Sharing"),
+    PAUSED("Paused"),
+}
+
+internal enum class LocationAudienceKind { GROUP, DIRECT }
+
+/** Only a protected roster or active direct-conversation owner supplies this identity. */
+internal data class LocationAudience(
+    val kind: LocationAudienceKind,
+    val scopeId: Long,
+    val generation: Long,
+    private val rosterAuthority: Any? = null,
+) {
+    init { require(scopeId != 0L && generation > 0) }
+    val key: V1LocationKey get() = V1LocationKey(kind, scopeId)
+    override fun toString() = "LocationAudience(redacted)"
+}
+
+internal data class LocationBinding(val audience: LocationAudience, val attachment: Long) {
+    init { require(attachment > 0) }
+    override fun toString() = "LocationBinding(redacted)"
+}
+
+/** One chat or group the device may share with: its kind and scope ID, as the device keeps the choice. */
+internal data class V1LocationKey(val kind: LocationAudienceKind, val scopeId: Long) {
+    override fun toString() = "V1LocationKey($kind, redacted)"
+}
+
+internal class PhoneLocationFix(
+    val latitudeE4: Int,
+    val longitudeE4: Int,
+    val capturedAtMs: Long,
+    val ageMs: Long,
+) {
+    override fun toString() = "PhoneLocationFix(redacted)"
+}
+
+/** Where this phone's sharing in one chat or group stands, from the device's own answer. */
+internal enum class V1MySharing {
+    /** Not read from the device yet. */
+    UNKNOWN,
+    OFF,
+    /** On, and the device's own GPS has a fix. */
+    DEVICE_GPS,
+    /** On, and the device holds this phone's fix (it has none of its own). */
+    PHONE_GPS,
+    /** On, but neither has a fix right now: nothing goes until one does. */
+    NO_FIX,
+}
+
+/** One chat's or group's location state for the screens. */
+internal data class V1LocationScopeStatus(
+    val sharing: V1MySharing,
+    /** Sharing is on and the device's own GPS has no fix, so this phone's position is needed. */
+    val phoneNeeded: Boolean,
+    /** A chat only: the other person shares with this device. */
+    val peerShares: Boolean,
+    /** A chat only: Request location may be tapped now (D-288: they share, none in the last 60 s). */
+    val canRequest: Boolean,
+    /** A chat only: a request went less than 60 s ago. */
+    val requestOut: Boolean,
+) {
+    val on: Boolean get() = sharing == V1MySharing.DEVICE_GPS || sharing == V1MySharing.PHONE_GPS ||
+        sharing == V1MySharing.NO_FIX
+
+    companion object {
+        val UNKNOWN = V1LocationScopeStatus(V1MySharing.UNKNOWN, false, false, false, false)
+    }
+}
+
+/**
+ * The phone's side of location that stays on (D-286 to D-291). The device keeps each choice and sends the
+ * positions; this only (1) remembers the device's last answer for each chat and group, (2) says when to read them
+ * again, (3) feeds the device this phone's fix while the device shares and has no GPS fix of its own, and (4)
+ * applies the 60 s Request location rule on this side as well. Coordinates stay in RAM; nothing is stored.
+ * Called on the runtime's owner thread only.
+ */
+internal class V1LocationStaysOn(private val nowMs: () -> Long) {
+    sealed interface Work {
+        data class State(val key: V1LocationKey) : Work
+        class Phone(val fix: PhoneLocationFix) : Work
+    }
+
+    private class Fix(val latE4: Int, val lonE4: Int, val capturedAt: Long)
+
+    /**
+     * Read every chat's and group's sharing every [LOCATION_STATE_EVERY_MS] by itself. On only where this phone can
+     * feed its device (the connected-device service attaches its GPS); otherwise only a screen's [refresh] asks.
+     */
+    var rounds = false
+
+    private val answers = HashMap<V1LocationKey, Int>()
+    private val asked = LinkedHashSet<V1LocationKey>()
+    private val requestedAt = HashMap<V1LocationKey, Long>()
+    private var lastRound: Long? = null
+    /** The device's own GPS, from its latest answer of any kind; null before one. */
+    private var boardFix: Boolean? = null
+    private var latestFix: Fix? = null
+    private var sentSample = 0L
+    private var sentAt: Long? = null
+
+    /** The device shares at least one chat or group, as last read. */
+    val sharesAny: Boolean get() = answers.values.any { it and CompanionLocationFlags.SHARING != 0 }
+
+    /** This phone's GPS should run: the device shares and has said its own GPS has no fix. */
+    val phoneWanted: Boolean get() = sharesAny && boardFix == false
+
+    fun status(key: V1LocationKey): V1LocationScopeStatus {
+        val flags = answers[key] ?: return V1LocationScopeStatus.UNKNOWN
+        val on = flags and CompanionLocationFlags.SHARING != 0
+        val sharing = when {
+            !on -> V1MySharing.OFF
+            flags and CompanionLocationFlags.BOARD_FIX != 0 -> V1MySharing.DEVICE_GPS
+            flags and CompanionLocationFlags.PHONE_FIX != 0 -> V1MySharing.PHONE_GPS
+            else -> V1MySharing.NO_FIX
+        }
+        val chat = key.kind == LocationAudienceKind.DIRECT
+        val peer = chat && flags and CompanionLocationFlags.PEER_SHARES != 0
+        val now = nowMs()
+        val localOut = requestedAt[key]?.let { now >= it && now - it < LOCATION_REQUEST_AGAIN_MS } == true
+        val out = chat && (localOut || flags and CompanionLocationFlags.REQUEST_OUT != 0)
+        return V1LocationScopeStatus(sharing, on && boardFix == false, peer, peer && !out, out)
+    }
+
+    /** A screen showing this chat or group wants its answer soon. */
+    fun refresh(key: V1LocationKey) { asked.add(key) }
+
+    /** The device answered a command for [key] (null: a Phone position). A missing answer changes nothing. */
+    fun answered(key: V1LocationKey?, reply: CompanionLocationReply?) {
+        if (reply == null) return
+        val now = nowMs()
+        boardFix = reply.flags and CompanionLocationFlags.BOARD_FIX != 0
+        if (key == null) return
+        answers[key] = reply.flags
+        if (reply.operation == CompanionLocationOperation.REQUEST && reply.status == CompanionLocationStatus.OK) {
+            requestedAt[key] = now
+        }
+    }
+
+    /** Turning sharing off acts at once on this side too, before the device's answer. */
+    fun turnedOff(key: V1LocationKey) {
+        val previous = answers[key] ?: return
+        answers[key] = previous and CompanionLocationFlags.SHARING.inv()
+    }
+
+    /** A fix from this phone's GPS. Kept only while fresh, and only while the device needs it. */
+    fun phoneFix(latitude: Double, longitude: Double, capturedAtMs: Long) {
+        if (!phoneWanted || latitude !in -90.0..90.0 || longitude !in -180.0..180.0 ||
+            capturedAtMs <= (latestFix?.capturedAt ?: 0L) || !fresh(capturedAtMs, nowMs())) return
+        latestFix = Fix((latitude * 10_000).roundToInt(), (longitude * 10_000).roundToInt(), capturedAtMs)
+    }
+
+    /** Something is due now for the chats and groups that exist ([scopes]); [next] would return it. */
+    fun due(scopes: Collection<V1LocationKey>): Boolean {
+        val now = nowMs()
+        return phoneDue(now) || asked.any { it in scopes } || scopes.isNotEmpty() && roundDue(now)
+    }
+
+    /**
+     * The next command for the device, given the chats and groups that exist now ([scopes]); null when nothing is due.
+     * A returned item counts as done: a lost answer is not retried before its next turn.
+     */
+    fun next(scopes: Collection<V1LocationKey>): Work? {
+        val now = nowMs()
+        val live = scopes.toSet()
+        answers.keys.retainAll(live)
+        requestedAt.keys.retainAll(live)
+        asked.retainAll(live)
+        if (phoneDue(now)) {
+            val fix = checkNotNull(latestFix)
+            sentSample = fix.capturedAt
+            sentAt = now
+            return Work.Phone(PhoneLocationFix(fix.latE4, fix.lonE4, fix.capturedAt, now - fix.capturedAt))
+        }
+        if (live.isNotEmpty() && roundDue(now)) {
+            lastRound = now
+            asked.addAll(live)
+        }
+        val key = asked.firstOrNull() ?: return null
+        asked.remove(key)
+        return Work.State(key)
+    }
+
+    /** The link to the device ended: nothing is known until it answers again. */
+    fun reset() {
+        answers.clear()
+        asked.clear()
+        requestedAt.clear()
+        lastRound = null
+        boardFix = null
+        latestFix = null
+        sentSample = 0L
+        sentAt = null
+    }
+
+    private fun roundDue(now: Long): Boolean =
+        rounds && lastRound.let { it == null || now < it || now - it >= LOCATION_STATE_EVERY_MS }
+
+    private fun phoneDue(now: Long): Boolean {
+        val fix = latestFix
+        if (fix != null && (!phoneWanted || !fresh(fix.capturedAt, now))) latestFix = null
+        val current = latestFix ?: return false
+        return current.capturedAt > sentSample &&
+            sentAt.let { it == null || now < it || now - it >= PHONE_POSITION_EVERY_MS }
+    }
+
+    private fun fresh(capturedAt: Long, now: Long): Boolean =
+        capturedAt > 0 && now >= capturedAt && now - capturedAt < PHONE_FIX_FRESH_MS
+}
+
+/**
+ * One chat's or group's location sharing on the device, for the screens. Every call is on the owner (main) thread
+ * and belongs to the exact protected attachment it came from. A null result: the device did not answer.
+ */
+internal interface LocationScopeBoard {
+    /** The device's last answer for this chat or group. */
+    fun status(): V1LocationScopeStatus
+    /** D-286: on until the person turns it off; the device keeps it across restarts (D-291). */
+    fun shareOn(result: (CompanionLocationStatus?) -> Unit)
+    /** Off always wins: it waits its turn if the link is busy and is never dropped for that. */
+    fun shareOff()
+    /** A chat only (D-291): ask the other device for a fresh position. */
+    fun request(result: (CompanionLocationStatus?) -> Unit)
+    /** Read this chat's or group's state again soon (a screen shows it). */
+    fun refresh()
+}
+
+/** Opaque access from an Activity to one current verified group roster or Ready chat. */
+class V1GroupLocationAuthority internal constructor(
+    internal val binding: LocationBinding,
+    internal val board: LocationScopeBoard,
+    internal val isCurrent: () -> Boolean,
+)
+
+/** This phone's GPS, for the device when it has no fix of its own. Coordinates never leave the phone otherwise. */
+internal interface V1PhoneFixSource {
+    /** Starts the GPS; [onFix] runs on the owner thread. False: it cannot start now (permission, GPS off). */
+    fun start(onFix: (latitude: Double, longitude: Double, capturedAtMs: Long) -> Unit): Boolean
+    fun stop()
+}

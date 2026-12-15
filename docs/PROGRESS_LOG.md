@@ -2,6 +2,36 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-15
+
+### OT-0443 The app keeps location on through the device (I-343)
+
+Part of #100. Desk work on top of the board side (OT-0433, OT-0434); no board or phone was touched.
+
+- The app moves to the version 2 location commands (`CompanionLocationCodec`: Share on 6, Share off 7, Phone
+  position 8, State 9, Request location 10, reply flags 0x01 to 0x10; body version 2, checked as the board checks
+  it). The version 1 lease, its 5-second renewals and the screen-bound GPS (`V1ForegroundLocation`,
+  `AndroidV1ForegroundLocation`) are gone.
+- Sharing state comes from the device (`V1LocationStaysOn`): the runtime reads State for every Ready chat and every
+  group whose rule allows sharing every 30 s while the connected-device service runs, and every 5 s for the one on
+  screen. Share my location and Stop sharing are one command each; a tap made while the link is busy waits its turn
+  and goes first. Leaving the chat or closing the app changes nothing.
+- Background phone positions (D-287): only while the device shares and its last answer says its own GPS has no fix,
+  the service starts the phone's GPS (`AndroidV1PhoneFixSource`), sends Phone position at most every 5 s as an
+  immediate write, and adds the `location` type to its connected-device foreground service; both stop when the
+  device has its own fix again or nothing is shared. The manifest adds `ACCESS_BACKGROUND_LOCATION` and
+  `FOREGROUND_SERVICE_LOCATION`; the release admission lists follow (D-287 moved them from forbidden).
+- Permissions are asked one at a time and only then: precise location, phone location on, then "Allow all the time"
+  after an explanation of where the position goes; a card line says when Background connection is off.
+- Request location (D-288, D-291): in a chat only, shown while flag 0x08 says the other person shares, again 60 s
+  later (the app's clock and flag 0x10).
+- Pins: a chat pin is current or old by the device's word and its 750/1200 s limits
+  (`CompanionDirectConfigurationCodec.PIN_STALE_SECONDS`, `PIN_REMOVE_SECONDS`), no longer the app's 150/240 s;
+  a group pin is old when the device marks it old.
+- Strings for the location controls are in string resources, with drafts in all ten app languages (unreviewed).
+- Google Play: background location and the location service type need the Play Console declarations and a short
+  video before release.
+
 ## 2026-12-13
 
 ### OT-0439 End, Remove from contacts and silent Block on the phone (I-352, D-295, D-296)

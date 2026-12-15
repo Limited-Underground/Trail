@@ -29,7 +29,7 @@ The invitation offers Share when accepted to the inviter and Share back to the r
 ## Where the position comes from
 
 - **The device's own GPS.** Both bench Heltec V4 boards have the GNSS module (device record). The NMEA reader keeps only the last fix that the receiver marks valid, rounded to 4 decimal places (about 11 m), with the time it arrived. A sentence without a fix clears it. The device uses it while it is under 5 s old.
-- **The phone, when the device has no fix.** The phone sends its own fix to its device (the phone position command below). The device uses it while it is under 15 s old. To keep sending while MeshTrail is closed the phone needs Android's "Allow all the time" location permission and a location-type foreground service; that is the app's part, and Google Play reviews it before release.
+- **The phone, when the device has no fix.** The phone sends its own fix to its device (the phone position command below). The device uses it while it is under 15 s old. To keep sending while MeshTrail is closed the phone needs Android's "Allow all the time" location permission and a location-type foreground service (the app's part, below); Google Play reviews both before release.
 - **Neither:** nothing is sent that round. Sharing stays on; the other person's pin ages as below.
 
 The GNSS module stays powered all the time. Sleeping it between fixes is a battery question for after a current measurement (I-268).
@@ -73,7 +73,7 @@ Coordinates exist only in RAM: the device's last fix, the phone's last fix and e
 
 Profile 5 location command (kind 0x0a) and reply (kind 0x8c), on the existing authenticated owner session, selected configuration session, Ready snapshot, nonce and exchange fence. The 112-byte body: body version, operation, scope kind and slot, then big-endian scope ID, generation, lease and sample (8 bytes each), fix age in ms, latitude and longitude in E4 (4 bytes each), then the 32-byte admin fingerprint and 32-byte roster digest. A group uses slot 0 to 3 and its roster version as generation; a chat uses slot 255, its traffic generation and zero roster fields. The 28-byte reply: body version, operation, status (1 accepted, 2 denied, 3 unavailable), byte 3, scope ID, generation and lease.
 
-**Version 1 (today's app):** operations 1 to 5, Consent, Start, Renew, Stop and Withdraw. Sharing lasts while the app renews a 15-second lease every 5 seconds with a fresh phone fix; only Start and Renew return a lease ID. A lease needs the exact traffic generation, so it ends with new keys. Kept until the app moves to version 2.
+**Version 1 (the app before I-343):** operations 1 to 5, Consent, Start, Renew, Stop and Withdraw. Sharing lasts while the app renews a 15-second lease every 5 seconds with a fresh phone fix; only Start and Renew return a lease ID. A lease needs the exact traffic generation, so it ends with new keys. Kept until the app moves to version 2.
 
 **Version 2 (stays on):** byte 0 is 2, and byte 3 of the reply carries flags: 0x01 this device shares this scope, 0x02 its own GPS has a fresh fix, 0x04 it holds a phone fix under 15 s; with Request location also 0x08 the other person shares with this device and 0x10 a request is outstanding. Version 2 replies have no lease.
 
@@ -86,6 +86,18 @@ Profile 5 location command (kind 0x0a) and reply (kind 0x8c), on the existing au
 | 10 Request location | The exact verified chat scope | Asks the other device for a fresh position (rules above). |
 
 A body version and an operation from the other version are refused.
+
+## The app's part (I-343)
+
+The app sends only version 2 commands and keeps no sharing state of its own: what it shows comes from the device's flags.
+
+- **Reading the state.** While the connected-device service runs, the app reads State for every Ready chat and every group whose rule allows sharing every 30 seconds, and every 5 seconds for the chat or group on screen. It remembers only the flags, in memory.
+- **Share my location / Stop sharing.** One Share on or Share off command. A tap made while the link is busy waits its turn and goes first (one per chat or group; a newer tap replaces it), so a busy moment never turns it away. Leaving the chat, closing the app or a new key changes nothing. The invitation's Share choice turns sharing on once the chat is Ready; a group joined with Share does the same once the group shows.
+- **This phone's fix.** Only while the device shares something and its last answer says its own GPS has no fix (flag 0x02 clear), the service starts the phone's GPS and sends Phone position at most every 5 seconds, as an immediate write, with a fix under 15 s old. It stops as soon as an answer shows the device's own fix or nothing is shared. While it runs the service adds the `location` type to its connected-device foreground service; it drops it when it stops.
+- **Permissions.** Asked one at a time and only while sharing is on and the device has no fix: precise location, then turning on phone location, then "Allow all the time" after an in-app explanation (where the position goes, that nothing goes to the internet, how to stop). If Background connection is off, the card says that the phone can feed its device only while MeshTrail is open.
+- **Request location.** Shown in a chat only when flag 0x08 says the other person shares; it can be tapped again 60 seconds after the last one (the app's clock and flag 0x10 both count). Groups never show it.
+- **Pins.** A chat pin is current or old as the device reports it (OTDC 14) and its age counts on from the read: old from 750 s, gone at 1200 s. A group pin is old when the device marks it old (OTGC 13).
+- No position goes anywhere but the user's own device over Bluetooth; the app stores none and logs none.
 
 ## Direct location on the radio
 

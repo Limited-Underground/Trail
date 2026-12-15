@@ -50,16 +50,16 @@ internal class BleConfigurationSession(
     private class LocationTarget(val group: V1BoardGroupSummary?, val direct: CompanionDirectBinding?, val binding: LocationBinding)
     private fun currentBinding(target: LocationTarget): LocationBinding? =
         target.group?.let { groupLocationBinding(it) } ?: target.direct?.let { directLocationBinding(it) }
+    /** One version 2 location command out; a Phone position names no scope (ID and generation 0). */
     private class LocationPending(
         val exchange: UInt,
-        val target: LocationTarget,
+        val key: V1LocationKey?,
         val operation: CompanionLocationOperation,
-        val lease: ULong,
+        val scopeId: ULong,
+        val generation: ULong,
         val result: (CompanionLocationReply?) -> Unit,
     )
-    private class LocationCleanup(val target: LocationTarget, val operation: CompanionLocationOperation, val lease: Long)
     private var locationPending: LocationPending? = null
-    private val locationCleanup = linkedMapOf<LocationBinding, LocationCleanup>()
     private var namePending: V1NameRequest? = null
     private var timeExchange: UInt? = null
     private var challenge: ULong? = null
@@ -177,21 +177,9 @@ internal class BleConfigurationSession(
         )
     }
 
-    fun submitGroupLocation(
-        group: V1BoardGroupSummary,
-        binding: LocationBinding,
-        operation: CompanionLocationOperation,
-        lease: Long,
-        fix: PhoneLocationFix?,
-        result: (CompanionLocationReply?) -> Unit,
-    ): Boolean {
-        if (locationCleanup.isNotEmpty()) return false
-        return sendLocation(LocationTarget(group, null, binding), operation, lease, fix, result)
-    }
-
     /**
      * Requirement 7: a Ready chat's location audience. Scope id: the first 8 bytes of the chat's
-     * scope (little-endian); generation: its current traffic generation, so new keys need new consent.
+     * scope (little-endian); generation: its current traffic generation.
      */
     fun directLocationBinding(chat: CompanionDirectBinding): LocationBinding? {
         if (closed || !isCurrent()) return null
@@ -204,87 +192,73 @@ internal class BleConfigurationSession(
         return LocationBinding(LocationAudience(LocationAudienceKind.DIRECT, id, generation), context.device)
     }
 
-    fun submitDirectLocation(
-        chat: CompanionDirectBinding,
-        binding: LocationBinding,
-        operation: CompanionLocationOperation,
-        lease: Long,
-        fix: PhoneLocationFix?,
-        result: (CompanionLocationReply?) -> Unit,
-    ): Boolean {
-        if (locationCleanup.isNotEmpty()) return false
-        return sendLocation(LocationTarget(null, chat, binding), operation, lease, fix, result)
-    }
-
-    fun queueDirectLocationCleanup(chat: CompanionDirectBinding, binding: LocationBinding,
-        operation: CompanionLocationOperation, lease: Long = 0L) {
-        if ((operation != CompanionLocationOperation.STOP && operation != CompanionLocationOperation.WITHDRAW) ||
-            directLocationBinding(chat) != binding) return
-        queueCleanup(LocationTarget(null, chat, binding), operation, lease)
-    }
-
-    fun queueGroupLocationCleanup(
-        group: V1BoardGroupSummary,
-        binding: LocationBinding,
-        operation: CompanionLocationOperation,
-        lease: Long = 0L,
-    ) {
-        if ((operation != CompanionLocationOperation.STOP && operation != CompanionLocationOperation.WITHDRAW) ||
-            groupLocationBinding(group) != binding) return
-        queueCleanup(LocationTarget(group, null, binding), operation, lease)
-    }
-
-    private fun queueCleanup(target: LocationTarget, operation: CompanionLocationOperation, lease: Long) {
-        val binding = target.binding
-        // Only the current board's verified groups and Ready chats can contribute cleanup work.
-        locationCleanup.entries.removeAll { currentBinding(it.value.target) != it.key }
-        val previous = locationCleanup[binding]
-        if (previous?.operation == CompanionLocationOperation.WITHDRAW) return
-        if (locationCleanup.size >= CompanionGroupConfigurationCodec.SLOT_COUNT +
-            CompanionDirectConfigurationCodec.CONVERSATIONS && previous == null) return
-        locationCleanup[binding] = LocationCleanup(target, operation, lease)
-    }
-
-    val hasLocationCleanup: Boolean get() = locationCleanup.isNotEmpty()
-
-    fun flushLocationCleanup(): Boolean {
-        while (!busy && locationCleanup.isNotEmpty()) {
-            val next = locationCleanup.entries.first().value
-            locationCleanup.remove(next.target.binding)
-            if (sendLocation(next.target, next.operation, next.lease, null) {}) return true
+    /** Every Ready chat and every verified group whose rule allows sharing: what the device may share with now. */
+    private fun locationTargets(): List<LocationTarget> {
+        if (closed || !isCurrent()) return emptyList()
+        val groupTargets = boardGroupState().groups.filter { !it.distrusted && it.locationRule in 1..2 }
+            .mapNotNull { group -> groupLocationBinding(group)?.let { LocationTarget(group, null, it) } }
+        val chatTargets = direct?.readyBindings().orEmpty().mapNotNull { chat ->
+            directLocationBinding(chat)?.let { LocationTarget(null, chat, it) }
         }
-        return false
+        return groupTargets + chatTargets
     }
+
+    private fun locationTarget(key: V1LocationKey): LocationTarget? =
+        locationTargets().firstOrNull { it.binding.audience.key == key }
+
+    /** The chats and groups whose location state can be read now. */
+    fun locationKeys(): List<V1LocationKey> = locationTargets().map { it.binding.audience.key }
+
+    /**
+     * D-286 to D-291, version 2: Share on, Share off, State or Request location for one chat or group the device
+     * may share with now. Share on and Request name the exact verified scope; the device checks it again.
+     */
+    fun sendLocation(key: V1LocationKey, operation: CompanionLocationOperation,
+        result: (CompanionLocationReply?) -> Unit): Boolean {
+        if (operation == CompanionLocationOperation.PHONE_POSITION || !operation.version2) return false
+        if (operation == CompanionLocationOperation.REQUEST && key.kind != LocationAudienceKind.DIRECT) return false
+        val target = locationTarget(key) ?: return false
+        return sendLocation(target, operation, null, result)
+    }
+
+    /** This phone's fix for every chat and group the device shares while it has no GPS fix of its own. */
+    fun sendPhonePosition(fix: PhoneLocationFix, result: (CompanionLocationReply?) -> Unit): Boolean =
+        sendLocation(null, CompanionLocationOperation.PHONE_POSITION, fix, result)
+
+    /** The runtime hears every location answer (null: none came), including a queued Share off's. */
+    var onLocationAnswer: (V1LocationKey?, CompanionLocationReply?) -> Unit = { _, _ -> }
 
     private fun sendLocation(
-        target: LocationTarget,
+        target: LocationTarget?,
         operation: CompanionLocationOperation,
-        lease: Long,
         fix: PhoneLocationFix?,
         result: (CompanionLocationReply?) -> Unit,
     ): Boolean {
-        if (busy || currentBinding(target) != target.binding) return false
+        if (closed || !isCurrent() || busy) return false
+        if (target != null && currentBinding(target) != target.binding) return false
         if (fix != null && (fix.capturedAtMs <= 0L || fix.ageMs !in 0L until PHONE_FIX_FRESH_MS)) return false
-        val group = target.group
-        val request = if (group != null) {
-            val scope = groups?.locationGroup(group)?.scope ?: return false
-            CompanionLocationRequest(
-                operation = operation, kind = CompanionLocationCodec.GROUP_KIND, slot = group.slot,
-                scopeId = scope.groupId, generation = group.version.toULong(), lease = lease.toULong(),
-                sample = fix?.capturedAtMs?.toULong() ?: 0uL, ageMs = fix?.ageMs?.toInt() ?: 0,
-                latitudeE4 = fix?.latitudeE4 ?: 0, longitudeE4 = fix?.longitudeE4 ?: 0,
-                adminFingerprint = scope.adminFingerprint, rosterDigest = scope.rosterDigest,
+        val group = target?.group
+        val request = when {
+            target == null -> CompanionLocationCodec.phonePosition(
+                checkNotNull(fix).capturedAtMs.toULong(), fix.ageMs.toInt(), fix.latitudeE4, fix.longitudeE4)
+            group != null -> {
+                val scope = groups?.locationGroup(group)?.scope ?: return false
+                CompanionLocationRequest(
+                    operation = operation, kind = CompanionLocationCodec.GROUP_KIND, slot = group.slot,
+                    scopeId = scope.groupId, generation = group.version.toULong(),
+                    adminFingerprint = scope.adminFingerprint, rosterDigest = scope.rosterDigest,
+                )
+            }
+            else -> CompanionLocationRequest(
+                operation = operation, kind = CompanionLocationCodec.DIRECT_KIND, slot = CompanionLocationCodec.DIRECT_SLOT,
+                scopeId = target.binding.audience.scopeId.toULong(), generation = target.binding.audience.generation.toULong(),
             )
-        } else CompanionLocationRequest(
-            operation = operation, kind = CompanionLocationCodec.DIRECT_KIND, slot = CompanionLocationCodec.DIRECT_SLOT,
-            scopeId = target.binding.audience.scopeId.toULong(), generation = target.binding.audience.generation.toULong(),
-            lease = lease.toULong(), sample = fix?.capturedAtMs?.toULong() ?: 0uL, ageMs = fix?.ageMs?.toInt() ?: 0,
-            latitudeE4 = fix?.latitudeE4 ?: 0, longitudeE4 = fix?.longitudeE4 ?: 0,
-        )
+        }
         val payload = CompanionLocationCodec.encode(request) ?: return false
         val exchange = allocate() ?: return false
-        if (currentBinding(target) != target.binding) return false
-        val pending = LocationPending(exchange, target, operation, lease.toULong(), result)
+        if (target != null && currentBinding(target) != target.binding) return false
+        val pending = LocationPending(exchange, target?.binding?.audience?.key, operation, request.scopeId,
+            request.generation, result)
         locationPending = pending
         // Keep the coordinate buffer inside this dispatch. No observer runs between admission and the write.
         val write = if (fix == null) send else sendImmediateLocation
@@ -299,7 +273,8 @@ internal class BleConfigurationSession(
     private fun finishLocation(pending: LocationPending, reply: CompanionLocationReply?) {
         locationPending = null
         update(state.copy(busy = busy))
-        pending.result(reply.takeIf { currentBinding(pending.target) == pending.target.binding })
+        runCatching { onLocationAnswer(pending.key, reply) }
+        pending.result(reply)
     }
 
     fun readRegion(): Boolean = startRegion(CompanionRegionPayload(1))
@@ -374,9 +349,8 @@ internal class BleConfigurationSession(
         if (frame.kind == CompanionLocationCodec.RESPONSE_KIND) {
             val pending = locationPending ?: return false
             if (pending.exchange != frame.exchangeId) return false
-            val target = pending.target
             val reply = CompanionLocationCodec.decodeReply(frame.payload, pending.operation,
-                target.binding.audience.scopeId.toULong(), target.binding.audience.generation.toULong(), pending.lease)
+                pending.scopeId, pending.generation)
             if (reply == null) return false
             finishLocation(pending, reply)
             return true
@@ -514,7 +488,6 @@ internal class BleConfigurationSession(
         direct?.close()
         val pending = locationPending
         locationPending = null
-        locationCleanup.clear()
         state=clearPublic(state).copy(available=false,busy=false,publicProfileAvailable=false,suggestedDeviceName=null)
         regionPending=null;publicPending=null;namePending=null;timeExchange=null;challenge=null
         pending?.result?.invoke(null)
