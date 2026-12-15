@@ -17,8 +17,9 @@
 // D-304: and two request counters for that contact: the last one this board
 // sent (each request to start again takes the next, saved before it goes) and
 // the highest it accepted from the other board (a request is answered only
-// for a higher one, saved before the answer). So a captured request never
-// works again, after its time, a restart or anything else. A counter at
+// for a higher one, saved before the answer). So a request the target heard
+// never works again, after its time, a restart or anything else; one it never
+// heard can still start one pairing (I-372). A counter at
 // UINT32_MAX sends nothing more (Remove and a new chat start it again). A new
 // half from the other board (it made a new entry for this one) starts the
 // accepted counter again at 0.

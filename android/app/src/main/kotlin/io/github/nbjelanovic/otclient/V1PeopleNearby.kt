@@ -77,6 +77,11 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     private var again: V1StartAgain? = null
     /** The device took the request (OTDC 28 answered OK); its state is read from then on. */
     private var againOut = false
+    /**
+     * D-306: a restart this phone started by itself because a text in an existing chat went unanswered (the
+     * other person ended it). It shows nothing anywhere: no Contacts message, and its end leaves no state.
+     */
+    private var againQuiet = false
 
     val isOpen get() = open
     val searching get() = open && elapsedMillis() < searchUntil
@@ -86,6 +91,11 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     val againActive get() = again is V1StartAgain.Asking || again is V1StartAgain.Connecting
     /** D-295: the contact's key, while this phone's request to start again waits for the devices. */
     val againKey: ByteArray? get() = againContact?.key?.takeIf { again is V1StartAgain.Asking || again is V1StartAgain.Connecting }
+    /**
+     * D-306: the contact whose chat this phone is restarting by itself, once the other device answered (the
+     * pairing is under way). Until then a person who is only away is treated as before (D-276 pause).
+     */
+    val quietKey: ByteArray? get() = againContact?.key?.takeIf { againQuiet && again is V1StartAgain.Connecting }
 
     fun state(contacts: List<MeshTrailContact>) = V1PeopleNearbyState(
         open = open,
@@ -93,18 +103,19 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
         people = if (open) MeshTrailPeopleNearby.list(heard.filterNotNull(), contacts) else emptyList(),
         ask = ask,
         notice = notice,
-        again = again,
+        again = again.takeUnless { againQuiet },
     )
 
     /**
      * D-296: start a chat again with [contact]: the device asks the contact's device straight away (OTDC 28), with
      * no search. Null while another request is out.
      */
-    fun startAgain(contact: MeshTrailContact, name: String): CompanionDirectCommand? {
+    fun startAgain(contact: MeshTrailContact, name: String, quiet: Boolean = false): CompanionDirectCommand? {
         if (againActive || ask is V1PersonAsk.Sending || ask is V1PersonAsk.Waiting) return null
         againContact = contact
         again = V1StartAgain.Asking(name)
         againOut = false
+        againQuiet = quiet
         return CompanionDirectCommand.Again(contact.key)
     }
 
@@ -115,9 +126,10 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
 
     fun againEnded(started: Boolean) {
         val name = again?.name ?: return
-        again = if (started) V1StartAgain.Started(name) else V1StartAgain.NotReached(name)
+        again = if (againQuiet) null else if (started) V1StartAgain.Started(name) else V1StartAgain.NotReached(name)
         againContact = null
         againOut = false
+        againQuiet = false
     }
 
     fun dismissAgain() {
@@ -213,7 +225,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
                 when (status) {
                     CompanionDirectStatus.OK -> againOut = true
                     CompanionDirectStatus.UNAVAILABLE -> {
-                        val name = again?.name
+                        val name = again?.name?.takeUnless { againQuiet }
                         againEnded(false)
                         if (name != null) again = V1StartAgain.NeedsChat(name)
                     }

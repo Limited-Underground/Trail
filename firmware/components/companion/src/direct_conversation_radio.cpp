@@ -180,6 +180,7 @@ void DirectConversationRadio::drop_text() {
     secret_done_ = false;
     secret_tries_ = 0;
     next_secret_ms_ = 0;
+    secret_untrusted_noted_ = false;
     text_generation_ = 0;
     // D-286: sharing and pins outlive new keys; only the frame in flight goes.
     position_in_flight_ = false;
@@ -660,13 +661,18 @@ void DirectConversationRadio::send_secret(std::uint64_t now) {
         secret_tries_ >= kSecretAttempts || renew_ || now < next_secret_ms_ || text_->data_waiting()) return;
     auto* trust = owner_->trust();
     const auto& peer = live_->binding.peer;
-    if (trust == nullptr || !trust->load() || !trust->contains(peer)) return;
+    if (trust == nullptr || !trust->load() || !trust->contains(peer)) {
+        if (!secret_untrusted_noted_) ++secret_counters_.not_trusted;
+        secret_untrusted_noted_ = true;
+        return;
+    }
     auto half = trust->mine(peer);
     if (half == DirectTrustHalf{}) {
         const auto filled = random_.fill(half.data(), half.size());
         if (!filled.ok() || filled.bytes_written != half.size() || half == DirectTrustHalf{} ||
             !trust->set_mine(peer, half)) {
             sodium_memzero(half.data(), half.size());
+            ++secret_counters_.unsaved;
             next_secret_ms_ = now + kNameRetryMs;
             return;
         }
@@ -687,7 +693,8 @@ void DirectConversationRadio::take_secret(const DirectBinding& binding, const st
     DirectTrustHalf theirs{};
     std::copy_n(half, theirs.size(), theirs.begin());
     // A failed save is tried again when the half comes on the next lease.
-    (void)trust->set_theirs(binding.peer, theirs);
+    if (trust->set_theirs(binding.peer, theirs)) ++secret_counters_.received;
+    else ++secret_counters_.unsaved;
     sodium_memzero(theirs.data(), theirs.size());
 }
 
@@ -866,6 +873,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         }
         if (secret_out_ && !text_->secret_in_flight()) {
             secret_out_ = false;
+            ++secret_counters_.unanswered;
             next_secret_ms_ = now + kNameRetryMs;
         }
         if (text_->take_unanswered()) {
@@ -942,6 +950,7 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
         return true;
     case DirectTextSession::Ingress::secret_acknowledged:
         // D-296: the other board has this board's half for this lease.
+        if (secret_out_) ++secret_counters_.sent;
         secret_out_ = false;
         secret_done_ = true;
         return true;

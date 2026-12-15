@@ -36,6 +36,80 @@ Part of #100. Desk work on top of the board side (OT-0433, OT-0434); no board or
 
 ## 2026-12-14
 
+### OT-0438 Bench of End, Remove and Block on `4ed3c743` (I-352, D-295, D-296)
+
+Two Heltec V4 boards and two phones on main `4ed3c743`, Link Test image; logs kept locally.
+
+- Passed: D1 chat by code (texts both ways delivered, each phone showing the other's name); D2 End as built (the
+  other phone kept its chat; its texts went unanswered); D9 silent Block (the blocked phone saw only "Not delivered
+  yet. Trying again."; the blocking board sent nothing); D10 search (the blocked device never listed the blocker).
+  Outside chats the main loop pass stayed at about 33 ms.
+- Failed: D3, D4, D5 and D8, starting again from Contacts: always "chat once more", also after a chat held open for
+  5 minutes, because the contact secret's halves were never kept (cause and fix in OT-0446). D11 Unblock: the row
+  stayed blocked with no message (the same cause; OT-0446, OT-0447). After End, a new chat by code from either
+  phone got "You already have a chat with this device" on the side that kept its chat, so there was no way back
+  (D-306 changes this: OT-0447).
+- Seen: during chats the chat pass took about 200 ms every 5 s (likely the failing trust writes); code pairing
+  logged steps of 1.1 to 1.3 s.
+
+### OT-0446 The contact secret's halves are kept: the trust record no longer needs room for two copies (I-373)
+
+Part of #100. Desk work from the 2026-12-14 bench on `4ed3c743`; no board or phone touched.
+
+- Cause of "chat once more" after every chat (bench D3 to D5, D8) and of Unblock doing nothing (D11): the trust
+  record (`ot_trust_v1`) was one 2,448-byte blob in default NVS, which on this board is three 4 KB pages (one kept
+  free) shared with the PHY calibration and the BLE bonds. NVS writes a blob's new copy before it drops the old
+  one, so the first write fitted and every later one failed for lack of room: this board's half was never kept
+  (so nothing was sent), the other board's half was never kept, and Unblock, whose trust removal must be saved
+  (D-296), answered "unavailable". The ~200 ms chat passes every 5 s on the bench are likely those failing
+  writes (to be checked at the next bench).
+- Fix: a 16-byte header key and one 76-byte key per used entry; a save writes only the keys that changed (one
+  entry, or the header then one entry, so a power cut between them leaves a valid record). An earlier build's
+  single blob of this layout is read once and replaced at the first save (dropped first when there is no room
+  for both); one of another layout fails closed as before.
+- The board now logs the halves (counts only): `contact secret half sent/received/not acknowledged total`, and
+  warnings for a half not saved or a chat whose device is not on the trust list.
+- Tests: `direct_trust_storage_tests` (new, 5 groups) with an NVS fake that keeps the real space rules (the old
+  blob fails its second write on the bench's NVS; 40 rounds of changes kept and read back; one change writes one
+  key; the earlier blob carried over, also when there is room only after dropping it; foreign keys refused; a full
+  NVS reports failure). `direct_protected_text_tests silent-block` now names both boards, as on the bench, and
+  checks each sent and got one half within the first lease.
+
+### OT-0447 After End the other person's chat goes on by itself; Unblock says when it failed (D-306, I-373)
+
+Part of #95. Desk work; no board or phone touched.
+
+- D-306: when a text in a chat goes unanswered and the other person is a contact (not blocked), the phone starts
+  the chat again by itself (OTDC 28, quiet: no Contacts message, no button, no Accept). Once the other device has
+  answered (the pairing is under way) sending is not paused; until then a person who is only away gets the usual
+  D-276 pause. The window continues under the new keys and the texts go again. A person who is only away is
+  asked again at most every 10 minutes. The one who ended gets the new chat with the texts and the usual
+  notification.
+- The blocked contact screen now shows the device's notice (for example "Your device didn't unblock it. Try
+  again.") where the person tapped Unblock.
+- Tests in `V1EndRemoveBlockTest`: Unblock sends its command and the row goes once the device says OK (and stays,
+  with the notice, when it does not); an unanswered text restarts a contact's chat by itself with nothing shown,
+  and the window continues with the text; a quiet restart that gets no answer shows nothing and waits 10 minutes;
+  existing pause tests answer the restart request as a device that is off (the pause still comes).
+- Gates: `:protocol:test` 178, `:app:testDebugUnitTest` 1,283 and `:app:testReleaseUnitTest` 1,042, no failures;
+  `lintDebug` no issues. Link Test image `d271-linktest-413d917d` built twice byte-identical, 0 warnings; internal
+  static RAM 210,973 B against 210,941 B on main (+32 B, the halves' counters).
+
+### OT-0443 The limit of D-304's replay protection, stated and tested (I-372)
+
+Part of #100. Docs and host tests only; no firmware behaviour changed, no board or phone touched.
+
+- Correction to the OT-0438 entry: a captured start-again request does nothing after its time or a restart only if
+  the target heard it. One the target never heard (it was off or out of range) is still new to it, so a copy played
+  later is answered once; that starts a pairing that cannot reach the asker's key and tells the player the target
+  is there (even hidden), once per such request. Any later request the target hears from that contact makes every
+  older one worthless. The security note, `direct_trust.hpp` and `discovery_requests.hpp` now say so.
+- New host tests: counter bits changed after tagging, and a forged higher counter under a wrong secret, take nothing
+  (the accepted counter stays) and spend no budget (six fresh requests are still answered after them); a counter that cannot be saved is not answered and not taken,
+  so the asker's next copy is; the largest counter is taken once and nothing follows it, on the request owner and
+  in the saved trust record (nothing wraps; a new chat after Remove starts both counters again); counter 0 is never
+  sent; an unheard request starts at most one pairing and is worthless after a later heard one.
+
 ### OT-0444 A group action tapped during a background read waits its turn (I-202)
 
 Part of #95. Desk work from the 2026-12-02 bench notes; no board or phone was touched.
