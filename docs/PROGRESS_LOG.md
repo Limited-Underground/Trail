@@ -4,6 +4,20 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0454 The app says a leftover half-finished chat is not finished (I-252)
+
+Part of #100 (F9). The app half of I-252; the board half is OT-0399. Desk work; no board or phone was touched.
+
+- Bench 2026-12-09: an attempt that dropped after one phone accepted left a chat reading "Waiting for the other
+  device." Nothing was going to finish it, and the wording gave the person nothing to do.
+- `V1DirectChatRules.stateText(chat, invite)`: a chat in `WAITING_FOR_PEER` reads "Not finished. End it or start
+  again." unless this phone's invitation is checking or finishing exactly that chat (same device and same keys),
+  in which case it still reads "Waiting for the other device." The chat list, the chat screen and Chat options
+  all use it. End chat is on Chat options as before; starting again replaces the leftover on the board (OT-0399).
+- Host: `V1DirectChatScreensTest.aLeftoverHalfFinishedChatSaysWhatToDo` (the rule for each invitation state and
+  each chat state, and the chat screen's line before and during an invitation).
+- Not bench-tested. No protocol, board or stored-data change.
+
 ### OT-0451 The app keeps location on through the device (I-343)
 
 Part of #100. Desk work on top of the board side (OT-0433, OT-0434); no board or phone was touched.

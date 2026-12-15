@@ -90,6 +90,24 @@ internal object V1DirectChatRules {
         CompanionDirectState.EMPTY -> "Ended"
     }
 
+    /** I-252: a chat only this device accepted, with no invitation under way for it: nothing will finish it. */
+    const val NOT_FINISHED = "Not finished. End it or start again."
+
+    /**
+     * I-252: what a chat's state line says. A chat still waiting for the other device says so only while its own
+     * invitation is on this phone ([invite] is checking or finishing exactly this chat); a leftover one (the attempt
+     * dropped, bench 2026-12-09) says what to do instead: End it (Chat options), or start again with that device.
+     */
+    fun stateText(chat: V1DirectChatEntry, invite: V1DirectInvite): String {
+        val state = chat.conversation.state
+        val underWay = when (invite) {
+            is V1DirectInvite.Review -> invite.binding == chat.binding
+            is V1DirectInvite.Finishing -> invite.binding == chat.binding
+            else -> false
+        }
+        return if (state == CompanionDirectState.WAITING_FOR_PEER && !underWay) NOT_FINISHED else stateText(state)
+    }
+
     fun deliveryText(message: V1DirectMessage): String = when (message.delivery) {
         null -> "Sending"
         CompanionDirectDelivery.QUEUED -> "Sent to your device"

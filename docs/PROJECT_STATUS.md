@@ -274,6 +274,9 @@ end), and Unblock takes the device off the phone's contacts (host-tested in a to
 Review follow-ups make a chat replacement and the trust carry-over safe across power cuts, log the default NVS
 space for the trust list's cap, and guard the quiet restart (host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0450-follow-ups-from-the-d-295-to-d-306-reviews-power-cuts-trust-capacity-quiet-restarts-i-373)).
+The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
+bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0454-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;

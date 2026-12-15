@@ -101,6 +101,7 @@ internal fun V1DirectChatCard(
     seen: Map<String, Long>,
     nowMillis: () -> Long,
     name: String = chat.name,
+    invite: V1DirectInvite = V1DirectInvite.None,
     onOpen: () -> Unit,
 ) {
     val last = chat.messages.lastOrNull()
@@ -108,7 +109,7 @@ internal fun V1DirectChatCard(
     val urgent = unread.any { it.text == V1DirectChatRules.assistanceLabel }
     val preview = when {
         last == null -> if (chat.conversation.state == CompanionDirectState.READY) "Chat · no messages yet"
-            else V1DirectChatRules.stateText(chat.conversation.state)
+            else V1DirectChatRules.stateText(chat, invite)
         !last.outgoing -> last.text
         else -> "You: ${last.text}"
     }
@@ -379,7 +380,7 @@ internal fun V1DirectConversationScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // While Connected the title bar is enough (Chat options says "Connected"); otherwise this says why Send is off.
             if (!connected || chat.conversation.state != CompanionDirectState.READY) {
-                Text(if (connected) V1DirectChatRules.stateText(chat.conversation.state)
+                Text(if (connected) V1DirectChatRules.stateText(chat, state.invite)
                     else "Your device isn't connected. Connect it to send messages.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
