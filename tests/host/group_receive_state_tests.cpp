@@ -89,7 +89,7 @@ private:
     }
 
     static std::size_t slot(const char* key) {
-        expect(std::strlen(key) == 3 && key[0] == 'r' && key[1] >= '0' && key[1] <= '1' &&
+        expect(std::strlen(key) == 3 && key[0] == 'r' && key[1] >= '0' && key[1] <= '3' &&
                    key[2] >= '0' && key[2] <= '9', "receive history uses only its bounded slots");
         return static_cast<std::size_t>((key[1] - '0') * 10 + key[2] - '0');
     }
@@ -236,6 +236,46 @@ void identity_capacity_and_duplicates() {
     refuse(incoming(ambiguous, 2, "b"), Error::invalid_record);
 }
 
+// I-199 (D-307): a cleared group keeps its senders' histories. Histories are
+// claimed as members pair, so Create and Join count what every live group (and
+// the new one) could still claim: five each, less those it holds. The census
+// writes nothing.
+void census_counts_what_live_groups_can_still_claim() {
+    Media media;
+    Backend backend(media);
+    auto group = [](std::uint64_t n) { return GroupName{kGroup.admin, kGroup.group_id + n}; };
+    std::size_t free = 0, needed = 0;
+    const GroupName one[] = {group(0)};
+    expect(GroupReceiveState::census(backend, kLocal, one, 1, free, needed) == Error::none &&
+               free == GroupReceiveState::kRetainedSenders && needed == kGroupOtherMembers, "empty media");
+    // Five cleared groups whose members paired: 25 histories kept.
+    for (std::uint64_t g = 1; g <= 5; ++g)
+        for (std::uint8_t sender = 0; sender < kGroupOtherMembers; ++sender) {
+            GroupReceiveState state(backend, group(g), kLocal, member(static_cast<std::uint8_t>(10 + sender)));
+            expect(state.initialize() == Error::none, "cleared groups' histories stay");
+        }
+    // A live group with two paired members so far.
+    for (std::uint8_t sender = 0; sender < 2; ++sender) {
+        GroupReceiveState state(backend, group(20), kLocal, member(static_cast<std::uint8_t>(10 + sender)));
+        expect(state.initialize() == Error::none, "two of the live group's members");
+    }
+    const auto before = media.records;
+    const GroupName live_and_new[] = {group(20), group(21), group(22)};
+    expect(GroupReceiveState::census(backend, kLocal, live_and_new, 3, free, needed) == Error::none &&
+               free == 13 && needed == 3 + 5 + 5, "13 free, 13 still to claim: room");
+    const GroupName one_more[] = {group(20), group(21), group(22), group(23)};
+    expect(GroupReceiveState::census(backend, kLocal, one_more, 4, free, needed) == Error::none &&
+               needed == 18 && free < needed, "one group more: full");
+    const GroupName rejoin[] = {group(20), group(1)};
+    expect(GroupReceiveState::census(backend, kLocal, rejoin, 2, free, needed) == Error::none && needed == 3,
+           "a rejoined group holds all five of its own");
+    expect(media.records == before, "the census writes nothing");
+    const GroupName none[] = {GroupName{}};
+    expect(GroupReceiveState::census(backend, kLocal, none, 1, free, needed) == Error::invalid_scope, "no group");
+    expect(GroupReceiveState::census(backend, GroupMemberId{}, one, 1, free, needed) == Error::invalid_scope,
+           "no local member");
+}
+
 void interrupted_updates() {
     for (const auto fault : {Fault::read, Fault::write, Fault::before_commit, Fault::after_commit,
                              Fault::readback, Fault::changed_readback}) {
@@ -306,5 +346,6 @@ int main() {
     identity_capacity_and_duplicates();
     interrupted_updates();
     invalid_history_stays_unavailable();
-    std::cout << "durable group receive state: 5 scenario groups passed\n";
+    census_counts_what_live_groups_can_still_claim();
+    std::cout << "durable group receive state: 6 scenario groups passed\n";
 }

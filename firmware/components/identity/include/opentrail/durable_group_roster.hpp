@@ -91,6 +91,12 @@ public:
     [[nodiscard]] bool accepted(const PublicKey& peer);
     [[nodiscard]] DurableRosterError keep_current();
     [[nodiscard]] DurableRosterError stop_trusting();
+    // I-199 / D-307: a group gone from this board (distrusted, or left: the
+    // admin removed this board) is forgotten. Its record is erased and read
+    // back absent, then its pair index place is freed (high water kept). The
+    // owner is retired afterwards. Message numbers and receive histories are
+    // separate stores and stay.
+    [[nodiscard]] DurableRosterError forget();
     // The held signed roster while active, or the "group ended" roster while
     // ended (D-231: the admin resends it). 0 otherwise.
     [[nodiscard]] std::size_t copy_signed_roster(std::uint8_t* out, std::size_t capacity);

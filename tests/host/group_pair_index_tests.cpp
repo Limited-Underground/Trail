@@ -409,6 +409,48 @@ void catalog_group_indices() {
 
 }  // namespace
 
+// I-199 / D-307: Forget frees a group's place once its pairs are retired, and
+// a place no roster names any more (a Forget cut after its erase) is freed by
+// release_unheld. The incarnation high water is never lowered.
+void forget_and_release_free_places() {
+    Storage disk;
+    GroupPairIndex index(disk, self);
+    CHECK(index.initialize() == Error::none);
+    Group a(1), b(2), c(3), d(4);
+    for (auto* group : {&a, &b, &c, &d}) {
+        group->add(peer);
+        CHECK(allocated(index, group->state, peer).incarnation != 0);
+    }
+    Group e(5);
+    e.add(peer);
+    CHECK(index.reserve(e.state, peer).error == Error::capacity);
+
+    const GroupName name_a{self, 1};
+    CHECK(index.forget_group(name_a) == Error::invalid_scope);  // its pair is still listed
+    a.state.stop_trusting();
+    CHECK(index.prune(a.state) == Error::none);                 // pairs retired, place kept
+    CHECK(index.reserve(e.state, peer).error == Error::capacity);
+    CHECK(index.forget_group(name_a) == Error::none);
+    const auto saved = disk.durable;
+    CHECK(index.forget_group(name_a) == Error::none && disk.durable == saved);  // nothing left to free
+    CHECK(index.forget_group(GroupName{}) == Error::invalid_scope);
+    const auto taken = allocated(index, e.state, peer);
+    CHECK(taken.incarnation == 5);  // after 1 to 4: never reused
+
+    b.state.stop_trusting();
+    CHECK(index.prune(b.state) == Error::none);
+    Group f(6);
+    f.add(peer);
+    CHECK(index.reserve(f.state, peer).error == Error::capacity);
+    const GroupName held[] = {{self, 3}, {self, 4}, {self, 5}};
+    CHECK(index.release_unheld(held, 3) == Error::none);        // b: no roster, no pairs
+    CHECK(allocated(index, f.state, peer).incarnation == 6);
+    const auto full = disk.durable;
+    CHECK(index.release_unheld(nullptr, 0) == Error::none && disk.durable == full);  // all hold pairs
+    GroupPairIndex reopened(disk, self);
+    for (auto* group : {&c, &d, &e, &f}) CHECK(reopened.find(group->state, peer).location.has_value());
+}
+
 int main() {
     identity_and_restart();
     roster_first();
@@ -417,5 +459,6 @@ int main() {
     invalid_catalog();
     serialized_workspace();
     catalog_group_indices();
-    std::cout << "PASS: 7 group pair index scenario groups\n";
+    forget_and_release_free_places();
+    std::cout << "PASS: 8 group pair index scenario groups\n";
 }
