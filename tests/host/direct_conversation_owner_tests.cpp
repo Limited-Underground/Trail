@@ -1334,6 +1334,26 @@ void again_counters_are_saved_and_only_rise() {
     // Blocked or removed: no counters at all.
     CHECK(f.owner->block(one) == DirectResult::ok);
     CHECK(!after.next_again_counter(one.peer) && !after.accept_again_counter(one.peer, 100));
+    // I-372: at the largest counter nothing more is handed out (and nothing
+    // wraps); the largest seen counter is taken once and nothing follows it.
+    const auto two = contact(3);
+    f.accept(two);
+    auto& rec = *f.trust_store.durable;
+    for (std::size_t i = 0; i < DirectTrust::kTrusted; ++i) {
+        auto* entry = rec.data() + DirectTrust::kHeaderBytes + i * DirectTrust::kEntryBytes;
+        if (std::equal(two.peer.begin(), two.peer.end(), entry)) std::fill(entry + 64, entry + 68, 0xff);
+    }
+    f.restart();
+    CHECK(f.trust->healthy() && f.trust->sent(two.peer) == UINT32_MAX);
+    CHECK(!f.trust->next_sent(two.peer) && f.trust->sent(two.peer) == UINT32_MAX);
+    CHECK(f.trust->accept_seen(two.peer, UINT32_MAX) && !f.trust->accept_seen(two.peer, UINT32_MAX));
+    f.restart();
+    CHECK(f.trust->seen(two.peer) == UINT32_MAX && !f.trust->next_sent(two.peer));
+    // A new chat after Remove starts both counters again.
+    CHECK(f.owner->end(two) == DirectResult::ok && f.owner->forget(two.peer) == DirectResult::ok);
+    f.accept(contact(3, 2));
+    CHECK(f.trust->sent(two.peer) == 0 && f.trust->seen(two.peer) == 0 &&
+          f.trust->next_sent(two.peer) == std::optional<std::uint32_t>{1});
     // A record of the earlier layout (OTT2) fails closed.
     f.accept(contact(2));
     (*f.trust_store.durable)[3] = '2';

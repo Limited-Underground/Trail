@@ -160,10 +160,24 @@ bool BoardDiscovery::on_frame(const std::uint8_t* data, std::size_t size, std::u
     return true;
 }
 
-bool BoardDiscovery::next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size) {
+bool BoardDiscovery::next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size, bool answers_only) {
     size = 0;
     now_ms = seen(now_ms);
     latest_ms_ = now_ms;
+    if (answers_only) {
+        Out* due = nullptr;
+        for (auto& o : outbox_) {
+            if (o.size != 0 && o.not_before_ms <= now_ms &&
+                (o.bytes[2] & 0x0fU) == static_cast<std::uint8_t>(wire::FrameType::answer) &&
+                (due == nullptr || o.not_before_ms < due->not_before_ms)) due = &o;
+        }
+        if (due == nullptr || out == nullptr) return false;
+        std::copy_n(due->bytes.begin(), due->size, out);
+        size = due->size;
+        handed_ = {true, false};
+        *due = {};
+        return true;
+    }
     if (prober_.searching() && now_ms < search_until_ms_ && now_ms >= next_probe_ms_) {
         next_probe_ms_ = now_ms + timing_.probe_every_ms;
         if (auto probe = prober_.next_probe(now_ms); probe && add_asker(*probe)) (void)queue(*probe, now_ms);

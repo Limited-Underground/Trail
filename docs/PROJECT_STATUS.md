@@ -257,6 +257,17 @@ other side's chat stays as it was; a new "Only my contacts can ask to chat" sett
 starts it again by the contact's key, also with either device hidden, and Remove goes through the device
 (host-tested in topics, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0438-end-remove-from-contacts-and-silent-block-on-the-board-i-352-d-295-d-296)).
+A start-again request starts at most one pairing; one the other device never heard can still be played once later
+(a pairing that cannot succeed), which the security note now states (I-372; host-tested in a topic;
+[progress entry](PROGRESS_LOG.md#ot-0443-the-limit-of-d-304s-replay-protection-stated-and-tested-i-372)).
+The 2026-12-14 bench on `4ed3c743` found the contact secret was never kept (the trust record needed room for two
+copies in the small default NVS), so starting again and Unblock failed; fixed in a topic, with D-306 (after End
+the other person's chat goes on by itself) (host-tested, bench pending;
+[board entry](PROGRESS_LOG.md#ot-0446-the-contact-secrets-halves-are-kept-the-trust-record-no-longer-needs-room-for-two-copies-i-373),
+[phone entry](PROGRESS_LOG.md#ot-0447-after-end-the-other-persons-chat-goes-on-by-itself-unblock-says-when-it-failed-d-306-i-373)).
+On the 2026-12-15 bench starting again from Contacts worked; the restart after End did not, because a lost answer
+was never sent again while the answering board's pairing waited; fixed in a topic (host-tested, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0448-a-start-again-answer-still-goes-while-the-answering-boards-pairing-waits-d-306-i-373)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;

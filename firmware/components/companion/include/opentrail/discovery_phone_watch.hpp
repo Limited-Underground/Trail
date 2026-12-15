@@ -91,10 +91,10 @@ public:
         auto* d = current();
         return d != nullptr && d->on_frame(data, size, now_ms);
     }
-    bool next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size) {
+    bool next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size, bool answers_only = false) {
         size = 0;
         auto* d = current();
-        return d != nullptr && d->next_frame(now_ms, out, size);
+        return d != nullptr && d->next_frame(now_ms, out, size, answers_only);
     }
     // I-287: the radio's last check before it transmits a discovery frame
     // that has been waiting in it: the phone first, then the owner's word.
