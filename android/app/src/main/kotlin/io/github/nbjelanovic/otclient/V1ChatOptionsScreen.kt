@@ -335,6 +335,8 @@ internal fun V1ContactScreen(
             }
             OutlinedButton(onClick = { onAction(V1DirectAction.Unblock(blocked)) }, enabled = !state.busy,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.UNBLOCK) }
+            // I-373: a device that could not unblock it says so here, where the person tapped.
+            state.notice?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
         } else if (contact != null) {
             // D-295: a contact's chat starts again without a code or an Accept (the first-time steps).
             val again = state.people.again

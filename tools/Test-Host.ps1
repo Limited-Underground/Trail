@@ -470,6 +470,18 @@ $builds = @(
         )
     },
     @{
+        Name = 'target trust storage with an NVS of the real size (I-373)'
+        Output = Join-Path $buildDirectory 'direct_trust_storage_tests.exe'
+        Arguments = @(
+            '-I', (Join-Path $projectRoot 'firmware\targets\heltec_v4_bench\main'),
+            '-I', (Join-Path $projectRoot 'tests\host\fixtures\trust_nvs')
+        )
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\targets\heltec_v4_bench\main\direct_trust_storage.cpp'),
+            (Join-Path $projectRoot 'tests\host\direct_trust_storage_tests.cpp')
+        )
+    },
+    @{
         Name = 'host device-name transaction owner'
         Output = Join-Path $buildDirectory 'companion_device_name_owner_tests.exe'
         Sources = @(

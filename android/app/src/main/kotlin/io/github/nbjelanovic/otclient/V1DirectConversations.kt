@@ -186,8 +186,18 @@ class V1DirectConversations(
 
     val conversations: List<V1DirectConversation> get() = slots.filterNotNull()
 
+    /**
+     * D-306: true while this phone restarts the chat with that device by itself and the other device has answered
+     * (the other person ended it): sending is not paused meanwhile, and the texts go again once the new chat is there.
+     */
+    var restarting: (ByteArray) -> Boolean = { false }
+
     /** D-276: whether sending in this chat is paused. */
-    fun pause(binding: CompanionDirectBinding) = V1DirectChatPause.of(messages[binding].orEmpty())
+    fun pause(binding: CompanionDirectBinding) =
+        if (restarting(binding.peer)) V1SendPauseState() else V1DirectChatPause.of(messages[binding].orEmpty())
+
+    /** D-306: a sent text in this chat has gone unanswered. */
+    fun unanswered(binding: CompanionDirectBinding) = messages[binding].orEmpty().any(V1DirectChatPause::unanswered)
 
     fun conversation(binding: CompanionDirectBinding) = slots.firstOrNull { it?.binding == binding }
     fun messages(binding: CompanionDirectBinding): List<V1DirectMessage> = messages[binding].orEmpty().toList()
