@@ -101,6 +101,12 @@ unexpected retention, unexpected permission, hidden collection path, or
 unverifiable cleanup denies the release gate. This policy is a promise and test
 boundary; it is not execution evidence.
 
+Screens marked secure (for example the group invitation QR) set `FLAG_SECURE`
+in release builds, which blocks screenshots, screen recording and screen
+reading of them. Debug and other test builds do not set it (D-308, 2026-12-15),
+so a bench operator can capture every screen; release builds are unchanged.
+`V1SecureRequestsTest` checks each build type's rule.
+
 Public evidence is aggregate and privacy-safe. It excludes device and phone
 identifiers, addresses, owner bindings, precise locations, keys, group/channel
 material, pairing secrets, tokens, account details, private paths, and raw logs.

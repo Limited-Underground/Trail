@@ -180,6 +180,9 @@ The device screen reads its saved name, radio region and profile by itself also 
 when the app's lane to the device is busy: a read turned away is asked again a moment later, and Try again
 shows only when the device really didn't answer (2026-12-13 bench, I-348; host-tested in a topic, phone
 check pending; [progress entry](PROGRESS_LOG.md#ot-0441-the-device-screen-reads-its-saved-values-by-itself-after-a-reconnect-i-348)).
+Debug and test builds no longer block screenshots or screen reading on secure screens, so the bench can capture the
+invitation QR; release builds keep blocking them (D-308; host-tested in a topic,
+[progress entry](PROGRESS_LOG.md#ot-0449-debug-builds-never-block-screenshots-or-screen-reading-d-308)).
 
 ## Android reconnect and status refresh
 
