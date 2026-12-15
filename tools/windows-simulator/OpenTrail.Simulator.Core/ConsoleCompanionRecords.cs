@@ -239,6 +239,8 @@ internal enum DirectOp : byte
     Forget, ContactsOnly,
     // D-296: start a chat again with a contact (Peer only), also while either side is not discoverable.
     Again,
+    // D-309 (I-340): Block from Contacts without an open chat, by the device's key (Peer only).
+    BlockKey,
 }
 internal enum DirectStatus : byte { Ok, Busy, Refused, Blocked, Full, Expired, Stale, Unavailable }
 internal enum DirectState : byte { Empty, WaitingForPeer, Accepted, Ready, Ending }
@@ -328,7 +330,7 @@ internal static class DirectRecordCodec
                 body[0] = c.Role;
                 BinaryPrimitives.WriteUInt32LittleEndian(body[1..], c.Code);
                 break;
-            case DirectOp.Unblock or DirectOp.Forget or DirectOp.Again:
+            case DirectOp.Unblock or DirectOp.Forget or DirectOp.Again or DirectOp.BlockKey:
                 c.Peer!.CopyTo(body);
                 break;
             case DirectOp.ContactsOnly:
@@ -386,7 +388,7 @@ internal static class DirectRecordCodec
                 if (b.Length != BeginBytes) return null;
                 c = new(op, Role: body[0], Code: BinaryPrimitives.ReadUInt32LittleEndian(body[1..]));
                 break;
-            case DirectOp.Unblock or DirectOp.Forget or DirectOp.Again:
+            case DirectOp.Unblock or DirectOp.Forget or DirectOp.Again or DirectOp.BlockKey:
                 if (b.Length != PeerBytes) return null;
                 c = new(op, Peer: body[..Id].ToArray());
                 break;
@@ -657,7 +659,7 @@ internal static class DirectRecordCodec
         DirectOp.Begin => c.Role is >= 1 and <= 4 && c.Code is >= 1 and <= 999999 ? BeginBytes : 0,
         DirectOp.Review or DirectOp.Decline => Header,
         DirectOp.Accept or DirectOp.Finish or DirectOp.End or DirectOp.Block => BindingValid(c.Peer, c.Scope) ? BindingBytes : 0,
-        DirectOp.Unblock or DirectOp.Forget or DirectOp.Again => NonZero(c.Peer) && !NonZero(c.Scope) ? PeerBytes : 0,
+        DirectOp.Unblock or DirectOp.Forget or DirectOp.Again or DirectOp.BlockKey => NonZero(c.Peer) && !NonZero(c.Scope) ? PeerBytes : 0,
         DirectOp.ContactsOnly => c.Action <= 2 ? ContactsOnlyBytes : 0,
         DirectOp.Read => c.Slot < Conversations ? SlotBytes : 0,
         DirectOp.ReadBlocked => c.Slot < BlockedSlots ? SlotBytes : 0,
@@ -803,7 +805,7 @@ internal static class DirectRecordCodec
 
     private static bool HeaderValid(ReadOnlySpan<byte> b) =>
         b.Length is >= Header and <= ConsoleRecordCodec.MaxPayload && b[..4].SequenceEqual("OTDC"u8) &&
-        b[4] == 1 && b[5] is >= 1 and <= (byte)DirectOp.Again && b[7] == 0;
+        b[4] == 1 && b[5] is >= 1 and <= (byte)DirectOp.BlockKey && b[7] == 0;
 
     private static void WriteTextHeader(Span<byte> body, byte slot, ulong generation, uint messageId)
     {

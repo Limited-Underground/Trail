@@ -14,6 +14,8 @@ enum class CompanionDirectOperation(val wire: Int) {
     FORGET(26), CONTACTS_ONLY(27),
     /** D-296: start a chat again with a contact, with no search, also while either side is not discoverable. */
     AGAIN(28),
+    /** D-309 (I-340): Block from Contacts without an open chat, by the device's key. */
+    BLOCK_KEY(29),
 }
 
 /** D-295 CONTACTS_ONLY: read the setting, or turn it off or on. */
@@ -191,6 +193,18 @@ sealed interface CompanionDirectCommand {
         override fun equals(other: Any?) = other is Again && key.contentEquals(other.key)
         override fun hashCode() = key.contentHashCode()
         override fun toString() = "Again(redacted)"
+    }
+    /**
+     * D-309 (I-340): block the device [peer] from Contacts, without an open chat. With a chat with it, that chat is
+     * blocked; without one, a contact of the device is. OK (also when blocked already); REFUSED: a device the device
+     * does not know; FULL: the block list is full; UNAVAILABLE: not saved.
+     */
+    class BlockKey(peer: ByteArray) : CompanionDirectCommand {
+        private val key = peer.copyOf()
+        val peer: ByteArray get() = key.copyOf()
+        override fun equals(other: Any?) = other is BlockKey && key.contentEquals(other.key)
+        override fun hashCode() = key.contentHashCode()
+        override fun toString() = "BlockKey(redacted)"
     }
     /** D-295: read or set "Only my contacts can ask to chat". OK: [CompanionDirectResult.ContactsOnly]. */
     data class ContactsOnly(val action: CompanionContactsOnlyAction) : CompanionDirectCommand
@@ -477,6 +491,8 @@ object CompanionDirectConfigurationCodec {
                 it[HEADER + 4] = command.answer.wire.toByte()
             }
         CompanionDirectCommand.ReadStart -> header(HEADER, CompanionDirectOperation.START)
+        is CompanionDirectCommand.BlockKey -> command.peer.takeIf { it.size == ID && it.any { b -> b != 0.toByte() } }
+            ?.let { peer -> header(HEADER + ID, CompanionDirectOperation.BLOCK_KEY).also { peer.copyInto(it, HEADER) } }
         is CompanionDirectCommand.Again -> command.peer.takeIf { it.size == ID && it.any { b -> b != 0.toByte() } }
             ?.let { peer -> header(HEADER + ID, CompanionDirectOperation.AGAIN).also { peer.copyInto(it, HEADER) } }
         is CompanionDirectCommand.Forget -> command.peer.takeIf { it.size == ID && it.any { b -> b != 0.toByte() } }
@@ -561,6 +577,9 @@ object CompanionDirectConfigurationCodec {
                 CompanionDirectCommand.Answer(le(bytes).getInt(HEADER).toUInt(), answer)
             }
             CompanionDirectOperation.START -> CompanionDirectCommand.ReadStart.takeIf { bytes.size == HEADER }
+            CompanionDirectOperation.BLOCK_KEY ->
+                if (bytes.size != HEADER + ID) null
+                else CompanionDirectCommand.BlockKey(bytes.copyOfRange(HEADER, HEADER + ID))
             CompanionDirectOperation.AGAIN ->
                 if (bytes.size != HEADER + ID) null
                 else CompanionDirectCommand.Again(bytes.copyOfRange(HEADER, HEADER + ID))

@@ -207,6 +207,32 @@ class V1EndRemoveBlockTest {
     }
 
     @Test
+    fun blockFromContactsSendsTheKeyAndSaysWhyWhenRefused() {
+        // D-309 (I-340): Block on the contact page, with no open chat.
+        val h = Harness()
+        h.session.connected(); h.drainReads()
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        val contact = h.store.contacts.all().single()
+        assertTrue(h.session.submit(V1DirectAction.BlockContact(contact)))
+        assertContentEquals(peer, assertIs<CompanionDirectCommand.BlockKey>(h.last.second).peer)
+        h.answer(plainOf(CompanionDirectOperation.BLOCK_KEY, CompanionDirectStatus.REFUSED))
+        assertEquals("Your device doesn't know this device. Start a chat with it first.", h.session.state().notice)
+        // #462 review: the answer belongs to that device's contact page only.
+        assertEquals(h.session.state().notice, h.session.state().noticeForPeer(peer))
+        assertEquals(null, h.session.state().generalNotice)
+        assertEquals(null, h.session.state().noticeForPeer(ByteArray(32) { 0x7f }))
+        assertTrue(h.session.submit(V1DirectAction.BlockContact(contact)))
+        h.answer(plainOf(CompanionDirectOperation.BLOCK_KEY, CompanionDirectStatus.FULL))
+        assertEquals("Your device's block list is full. Unblock a device first.", h.session.state().notice)
+        // Blocked: the blocked list is read again (the row shows) and the one-tap offers come.
+        assertTrue(h.session.submit(V1DirectAction.BlockContact(contact)))
+        h.answer(plainOf(CompanionDirectOperation.BLOCK_KEY))
+        assertTrue(h.session.state().afterBlock)
+        h.drainReads(blocked = mapOf(0 to peer))
+        assertContentEquals(peer, h.session.state().blocked.single().peer)
+    }
+
+    @Test
     fun unblockSendsItsCommandAndTheRowUpdates() {
         // I-373 (bench 2026-12-14): Unblock goes to the device, and the blocked row goes once the device says OK.
         val h = Harness()

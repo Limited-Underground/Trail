@@ -120,6 +120,12 @@ enum class DirectConfigurationOperation : std::uint8_t {
     // contact here (removed or blocked); refused, no public name; busy, no
     // secure random bytes yet, or its request counter (D-304) not saved.
     again = 28,
+    // D-309 (I-340) Block from Contacts without an open chat: peer 32. With a
+    // chat with that device it blocks the chat (as block); without one it
+    // blocks a device this board trusts (a contact). Plain answer: ok
+    // (also when blocked already); refused, a device this board does not
+    // know; full, the block list is full; unavailable, not saved.
+    block_key = 29,
 };
 
 // Same order as DirectResult.
@@ -212,7 +218,7 @@ struct DirectConfigurationCommand {
     std::uint8_t role{0};          // begin: 1 starts, 2 joins
     std::uint32_t code{0};         // begin
     std::uint8_t slot{0};          // read, read_blocked
-    DirectConfigurationBinding binding{};  // accept, finish, end, block; unblock, forget and again use peer only
+    DirectConfigurationBinding binding{};  // accept, finish, end, block; unblock, forget, again and block_key use peer only
     DirectConfigurationText text{};        // send; received, delivery, location and collected
     DirectConfigurationApproval approval{};  // approve (attempt, kind, peer, value); reject (attempt)
     DirectConfigurationDiscovery discovery{};  // search, heard, ask, requests, answer

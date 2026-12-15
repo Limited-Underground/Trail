@@ -677,6 +677,52 @@ DirectResult DirectConversationOwner::block_reviewed(const DirectBinding& bindin
     return DirectResult::ok;
 }
 
+DirectResult DirectConversationOwner::block_key(const DirectIdentity& peer) {
+    if (!healthy_) return DirectResult::unavailable;
+    if (!nonzero(peer)) return DirectResult::refused;
+    const auto blocks = std::count_if(records_.begin(), records_.end(), [](const Record& r) {
+        return r.state == State::blocked || r.state == State::retiring_block;
+    });
+    if (const auto index = find(peer)) {
+        auto& record = records_[*index];
+        if (record.state == State::blocked || record.state == State::retiring_block) {
+            // As block: a trust entry left by a failed removal goes now.
+            if (trust_ != nullptr) (void)trust_->remove(peer);
+            return DirectResult::ok;
+        }
+        if (record.state == State::accepted || record.state == State::local_accepted)
+            return block(record.binding);
+        if (record.state == State::retiring_end) {
+            // A chat still ending (block() would answer stale): the End turns
+            // into a Block. Saved first, so a stop before the retirement
+            // finishes leaves it blocked; the retirement is finished here or
+            // at the next start.
+            if (blocks >= static_cast<std::ptrdiff_t>(kBlocked)) return DirectResult::full;
+            record.state = State::retiring_block;
+            if (!save()) return DirectResult::unavailable;
+            if (trust_ != nullptr) (void)trust_->remove(peer);
+            return finish_retirement(*index) ? DirectResult::ok : DirectResult::unavailable;
+        }
+    }
+    // No chat here: only a device this board knows (its trust list).
+    if (trust_ == nullptr || !trust_->load() || !trust_->contains(peer)) return DirectResult::refused;
+    if (blocks >= static_cast<std::ptrdiff_t>(kBlocked)) return DirectResult::full;
+    const auto tombstone = std::find_if(records_.begin() + kConversations, records_.end(),
+                                        [](const Record& entry) { return entry.state == State::empty; });
+    if (tombstone == records_.end()) return DirectResult::full;
+    // A pairing under way with this device (a chat starting again) ends here.
+    if (request_.pending()) {
+        const auto reviewed = pairing_.reviewed(request_.request());
+        if (reviewed && reviewed->peer == peer) cancel();
+    }
+    tombstone->binding.peer = peer;
+    tombstone->state = State::blocked;
+    if (!save()) return DirectResult::unavailable;
+    // As after Block: a failed trust removal is harmless (blocked wins) and is retried by Unblock.
+    (void)trust_->remove(peer);
+    return DirectResult::ok;
+}
+
 DirectResult DirectConversationOwner::end(const DirectBinding& binding) {
     return retire(binding, State::retiring_end);
 }

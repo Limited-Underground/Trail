@@ -112,6 +112,8 @@ internal object V1ChatOptionsText {
     fun blockTitle(name: String?) = if (name != null) "Block $name's device?" else "Block this device?"
     fun blockText(id: String) = "The chat ends, and device $id can't start a new chat with yours. You can unblock it in Contacts."
     const val BLOCK_CONFIRM = "Block"
+    /** D-309 (I-340): Block from Contacts, with no open chat. */
+    fun blockContactText(id: String) = "Device $id can't start a chat with yours. You can unblock it in Contacts."
 
     const val START_CHAT = "Start a chat"
     // D-295: starting a chat again with a contact (no code, no Accept).
@@ -316,6 +318,7 @@ internal fun V1ContactScreen(
     // Read here so a nickname, a mute or a removal shows at once.
     val revision = V1ContactsRevision.value.collectAsState().value
     var confirm by rememberSaveable { mutableStateOf(false) }
+    var confirmBlock by rememberSaveable { mutableStateOf(false) }
     var removeRefused by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -358,9 +361,21 @@ internal fun V1ContactScreen(
             HorizontalDivider()
             V1WarningRow(V1ChatOptionsText.REMOVE,
                 if (blocked != null) V1ChatOptionsText.REMOVE_HELP_BLOCKED else V1ChatOptionsText.REMOVE_HELP) { confirm = true }
+            // D-309 (I-340): Block without an open chat. A later Remove keeps the block.
+            if (blocked == null) V1WarningRow(V1ChatOptionsText.BLOCK, V1ChatOptionsText.BLOCK_HELP_NO_CHAT,
+                enabled = connected && !state.busy) { confirmBlock = true }
         }
-        state.generalNotice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        // #462 review: only what this device's own Block or Unblock answered, never an earlier, unrelated notice.
+        (contact?.key ?: blocked?.peer)?.let { state.noticeForPeer(it) }?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        }
         if (removeRefused && !connected) Text(V1ChatOptionsText.CONNECT_TO_REMOVE, color = MaterialTheme.colorScheme.error)
+    }
+    if (confirmBlock && contact != null) V1ConfirmDialog(V1ChatOptionsText.blockTitle(personName),
+        V1ChatOptionsText.blockContactText(deviceId), V1ChatOptionsText.BLOCK_CONFIRM, V1ChatOptionsText.CANCEL,
+        onDismiss = { confirmBlock = false }) {
+        confirmBlock = false
+        onAction(V1DirectAction.BlockContact(contact))
     }
     if (confirm) V1ConfirmDialog(V1ChatOptionsText.removeTitle(personName), V1ChatOptionsText.REMOVE_TEXT,
         V1ChatOptionsText.REMOVE_CONFIRM, V1ChatOptionsText.CANCEL, onDismiss = { confirm = false }) {
