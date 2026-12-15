@@ -30,6 +30,71 @@ Part of #95. Desk work; no board or phone was touched.
   reopen the app and restart the phone: it stays disconnected until Connect; (3) two held texts, Try again sends
   the older; (4) an 86-byte text sends, 87 is refused with /86 shown.
 
+### OT-0458 The app says a leftover half-finished chat is not finished (I-252)
+
+Part of #100 (F9). The app half of I-252; the board half is OT-0399. Desk work; no board or phone was touched.
+
+- Bench 2026-12-09: an attempt that dropped after one phone accepted left a chat reading "Waiting for the other
+  device." Nothing was going to finish it, and the wording gave the person nothing to do.
+- `V1DirectChatRules.stateText(chat, invite)`: a chat in `WAITING_FOR_PEER` reads "Not finished. End it or start
+  again." unless this phone's invitation is checking or finishing exactly that chat (same device and same keys),
+  in which case it still reads "Waiting for the other device." The chat list, the chat screen and Chat options
+  all use it. End chat is on Chat options as before; starting again replaces the leftover on the board (OT-0399).
+- Host: `V1DirectChatScreensTest.aLeftoverHalfFinishedChatSaysWhatToDo` (the rule for each invitation state and
+  each chat state, and the chat screen's line before and during an invitation).
+- Not bench-tested. No protocol, board or stored-data change.
+
+### OT-0454 A text waiting its turn in a chat outside a group is held if the chat paused meanwhile (D-276)
+
+Part of #95. Desk work; no board or phone was touched.
+
+- Since OT-0445 (I-334) a typed text tapped while an earlier request is out waits its turn. The send pause (D-276)
+  was checked only when the text was typed, so a chat that paused while the text waited (the earlier text got no
+  answer) still sent it when its turn came.
+- Now the pause is checked again when a waiting text's turn comes. If the chat paused meanwhile, the chat's waiting
+  typed texts are held back: they leave the chat (they never left this phone), the chat's notice names them
+  ("Not sent: sending is paused. ... Your message: “...”"), the check is logged as PAUSED, and they are not sent by
+  themselves later, also not once the pause lifts. Quick statuses and a Try again copy still go. Group chats already
+  do this (OT-0445).
+- Host: `BleDirectSessionTest.aTextWaitingWhenItsChatPausesIsHeldBackAndNamed`; `BleDirectSessionTest`,
+  `V1SendPauseTest`, `V1DirectConversationsTest`, `V1DirectChatScreensTest` pass.
+- Bench: with the other device off, send two texts that get no answer while typing a third behind the second; the
+  third is not sent and the chat names it.
+
+### OT-0451 The app keeps location on through the device (I-343)
+
+Part of #100. Desk work on top of the board side (OT-0433, OT-0434); no board or phone was touched.
+
+- The app moves to the version 2 location commands (`CompanionLocationCodec`: Share on 6, Share off 7, Phone
+  position 8, State 9, Request location 10, reply flags 0x01 to 0x10; body version 2, checked as the board checks
+  it). The version 1 lease, its 5-second renewals and the screen-bound GPS (`V1ForegroundLocation`,
+  `AndroidV1ForegroundLocation`) are gone.
+- Sharing state comes from the device (`V1LocationStaysOn`): the runtime reads State for every Ready chat and every
+  group whose rule allows sharing every 30 s while the connected-device service runs, and every 5 s for the one on
+  screen. Share my location and Stop sharing are one command each; a tap made while the link is busy waits its turn
+  and goes first. Leaving the chat or closing the app changes nothing.
+- Background phone positions (D-287): only while the device shares and its last answer says its own GPS has no fix,
+  the service starts the phone's GPS (`AndroidV1PhoneFixSource`), sends Phone position at most every 5 s as an
+  immediate write, and adds the `location` type to its connected-device foreground service; both stop when the
+  device has its own fix again or nothing is shared. The manifest adds `ACCESS_BACKGROUND_LOCATION` and
+  `FOREGROUND_SERVICE_LOCATION`; the release admission lists follow (D-287 moved them from forbidden).
+- Permissions are asked one at a time and only then: precise location, phone location on, then "Allow all the time"
+  after an explanation of where the position goes; a card line says when Background connection is off.
+- Request location (D-288, D-291): in a chat only, shown while flag 0x08 says the other person shares, again 60 s
+  later (the app's clock and flag 0x10).
+- Pins: a chat pin is current or old by the device's word and its 750/1200 s limits
+  (`CompanionDirectConfigurationCodec.PIN_STALE_SECONDS`, `PIN_REMOVE_SECONDS`), no longer the app's 150/240 s;
+  a group pin is old when the device marks it old.
+- Strings for the location controls are in string resources, with drafts in all ten app languages (unreviewed).
+- Google Play: background location and the location service type need the Play Console declarations and a short
+  video before release.
+- Review fixes: the phone GPS and the location service type stop as soon as the last shared chat or group goes,
+  start only for real, and survive phone location off and on; Share off is sent again until the device takes it, a
+  Request never replaces a waiting Share off, and no late answer shows sharing on after Stop; a refused off shows
+  the device's own state.
+- Local Windows run, JDK 17, with the review fixes: `:protocol:test` 182, `:app:testDebugUnitTest` 1,306,
+  `:app:testReleaseUnitTest` 1,064, `lintDebug` no issues, V1-Test compile; all passed.
+
 ### OT-0450 Follow-ups from the D-295 to D-306 reviews: power cuts, trust capacity, quiet restarts (I-373)
 
 Part of #100, Part of #95. Desk work; no board or phone touched. Builds on OT-0453.
@@ -233,6 +298,29 @@ Part of #95. Desk work from the 2026-12-02 bench notes; no board or phone was to
   tapped and at its turn) and `BleCompanionRuntimeTest.aGroupActionTappedWhileAJoinProgressReadIsOutGoesOnceTheReadIsAnswered`
   fail with the old rule.
 - Bench: join by invite code, tapping Join right after the Group tab opens; the join starts at the first tap.
+
+### OT-0445 Send stays on while the app is busy (I-334)
+
+Part of #95. Desk work from the 2026-12-11 evening bench notes; no board or phone was touched.
+
+- Seen: Send was greyed out for a few seconds right after a board restart and twice during repeated Sends; a tap
+  then did nothing. The chat screen turned Send off whenever the person's own earlier request was out or waiting
+  (`state.busy`), and the chat session turned a second typed text away ("Your device is still answering"). Quick
+  statuses already waited their turn (I-322, D-276); the group chat did the same with its "sending" flag.
+- Now: in chats outside a group and in group chats, a typed text tapped while an earlier request is out waits its
+  turn, in tap order, after quick statuses; up to four wait, and one more is turned away and says why. Send and the
+  quick messages stay on; the send pause (D-276) still applies. Texts still waiting when the link closes are kept
+  as not sent (chats outside a group: they go again with the next resend; groups: the notice lists them).
+- Host: `BleDirectSessionTest.textsTypedWhileAnEarlierSendIsOutWaitInOrderUpToTheLimit`,
+  `V1GroupChatTest.textsTypedWhileATextIsOnItsWayWaitInOrderUpToTheLimit` and the two chat screen tests (Send on
+  while busy) fail with the old rule.
+- Phone check: send three texts quickly in a Ready chat and in a group chat; Send never greys, all three arrive in
+  order.
+- Review: texts that never went because the link closed are listed in their own group's notice (each group keeps its
+  own notice), and a group that pauses (D-276) while its typed texts wait keeps them back when their turn comes and
+  names them; the one Try again and quick statuses still go. Held texts are not sent by themselves once the pause
+  lifts; the notice asks the person to send them again. A text taken while another send is out clears its group's
+  old notice. `V1GroupChatTest` covers each.
 
 ## 2026-12-13
 

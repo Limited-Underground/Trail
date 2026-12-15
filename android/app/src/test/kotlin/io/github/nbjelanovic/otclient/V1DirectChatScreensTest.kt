@@ -45,10 +45,12 @@ class V1DirectChatScreensTest {
             }
         }
         statuses.forEach { compose.onNodeWithContentDescription("Send: $it").assertIsEnabled() }
-        compose.onNodeWithContentDescription("Send: On my way").assertIsNotEnabled()
-        compose.onNodeWithText("Send").assertIsNotEnabled()
+        // I-334: typed texts and quick messages stay on too; they wait their turn behind the earlier request.
+        compose.onNodeWithContentDescription("Send: On my way").assertIsEnabled()
+        compose.onNodeWithText("Send").assertIsEnabled()
         compose.onNodeWithContentDescription("Send: Need assistance").performClick()
-        assertEquals(listOf("Need assistance"), sent)
+        compose.onNodeWithText("Send").performClick()
+        assertEquals(listOf("Need assistance", "Hello"), sent)
     }
 
     @Test
@@ -85,5 +87,40 @@ class V1DirectChatScreensTest {
         compose.onNodeWithText(V1SendPause.NOTICE).assertExists()
         compose.onNodeWithText("Send").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Send: Need assistance").assertIsEnabled()
+    }
+
+    @Test
+    fun aLeftoverHalfFinishedChatSaysWhatToDo() {
+        // I-252, bench 2026-12-09: an attempt dropped after this device accepted; the chat stayed, "Waiting for the
+        // other device", and nothing was ever going to finish it.
+        val half = V1DirectChatEntry(V1DirectConversation(0, CompanionDirectState.WAITING_FOR_PEER, 0uL, binding), emptyList())
+        val other = CompanionDirectBinding(ByteArray(32) { (1 + it).toByte() }, ByteArray(32) { (0x61 + it).toByte() })
+        val waiting = V1DirectChatRules.stateText(CompanionDirectState.WAITING_FOR_PEER)
+        assertEquals(V1DirectChatRules.NOT_FINISHED, V1DirectChatRules.stateText(half, V1DirectInvite.None))
+        assertEquals(V1DirectChatRules.NOT_FINISHED,
+            V1DirectChatRules.stateText(half, V1DirectInvite.Ended(V1DirectOutcome.STALE)))
+        // A new attempt with the same device has other keys: the old chat is still a leftover.
+        assertEquals(V1DirectChatRules.NOT_FINISHED, V1DirectChatRules.stateText(half, V1DirectInvite.Finishing(other)))
+        // Its own invitation is still on this phone: it really is waiting.
+        assertEquals(waiting, V1DirectChatRules.stateText(half, V1DirectInvite.Finishing(binding)))
+        assertEquals(waiting, V1DirectChatRules.stateText(half, V1DirectInvite.Review(binding)))
+        // Every other state reads as before.
+        CompanionDirectState.entries.filter { it != CompanionDirectState.WAITING_FOR_PEER }.forEach {
+            val entry = V1DirectChatEntry(V1DirectConversation(0, it, 3uL, binding), emptyList())
+            assertEquals(V1DirectChatRules.stateText(it), V1DirectChatRules.stateText(entry, V1DirectInvite.None))
+        }
+        var state by mutableStateOf(V1DirectChatState(available = true, chats = listOf(half)))
+        compose.setContent {
+            MaterialTheme {
+                V1DirectConversationScreen(half, state, onAction = { true }, onBack = {}, nowMillis = { 0L },
+                    choices = statuses, draft = "", onDraftChange = {})
+            }
+        }
+        compose.onNodeWithText(V1DirectChatRules.NOT_FINISHED).assertExists()
+        compose.onNodeWithText(waiting).assertDoesNotExist()
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+        state = state.copy(invite = V1DirectInvite.Finishing(binding))
+        compose.onNodeWithText(waiting).assertExists()
+        compose.onNodeWithText(V1DirectChatRules.NOT_FINISHED).assertDoesNotExist()
     }
 }

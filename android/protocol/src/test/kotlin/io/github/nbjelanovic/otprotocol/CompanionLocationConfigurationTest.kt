@@ -166,12 +166,94 @@ class CompanionLocationConfigurationTest {
     fun requestAndReplyDoNotDescribePrivateFields() {
         assertEquals("CompanionLocationRequest(operation=START, fields=redacted)", group.toString())
         val parsed = assertNotNull(codec.decodeReply(reply(group, CompanionLocationStatus.OK, 89uL), group))
-        assertEquals("CompanionLocationReply(operation=START, status=OK, fields=redacted)", parsed.toString())
+        assertEquals("CompanionLocationReply(operation=START, status=OK, flags=0, fields=redacted)", parsed.toString())
     }
 
-    private fun reply(request: CompanionLocationRequest, status: CompanionLocationStatus, lease: ULong) =
+    @Test
+    fun versionTwoCommandsUseBodyVersionTwoAndTheBoardsScopeRules() {
+        val on = group.copy(operation = CompanionLocationOperation.SHARE_ON, sample = 0uL, ageMs = 0,
+            latitudeE4 = 0, longitudeE4 = 0)
+        val wire = assertNotNull(codec.encode(on))
+        assertEquals(2, wire[0].toInt())
+        assertEquals(6, wire[1].toInt())
+        assertTrue(codec.validCommand(wire))
+        // The same body with version 1 is refused, and a version 1 operation with version 2.
+        assertFalse(codec.validCommand(wire.copyOf().also { it[0] = 1 }))
+        assertFalse(codec.validCommand(assertNotNull(codec.encode(group)).also { it[0] = 2 }))
+
+        val chat = CompanionLocationRequest(CompanionLocationOperation.SHARE_ON, codec.DIRECT_KIND,
+            codec.DIRECT_SLOT, 0x8877665544332211uL, 7uL)
+        val valid = listOf(
+            chat,
+            chat.copy(operation = CompanionLocationOperation.REQUEST),
+            chat.copy(operation = CompanionLocationOperation.STATE),
+            chat.copy(operation = CompanionLocationOperation.SHARE_OFF),
+            // Off and State name the scope by kind, slot and ID; generation and roster may be zero.
+            chat.copy(operation = CompanionLocationOperation.SHARE_OFF, generation = 0uL),
+            on.copy(operation = CompanionLocationOperation.STATE, generation = 0uL,
+                adminFingerprint = ByteArray(32), rosterDigest = ByteArray(32)),
+            on.copy(operation = CompanionLocationOperation.SHARE_OFF),
+            codec.phonePosition(1uL, 14_999, 900_000, -1_800_000),
+        )
+        valid.forEach { assertTrue(codec.validCommand(assertNotNull(codec.encode(it))), it.operation.name) }
+
+        val invalid = listOf(
+            chat.copy(generation = 0uL),
+            chat.copy(lease = 1uL),
+            chat.copy(sample = 1uL, ageMs = 1, latitudeE4 = 1),
+            chat.copy(scopeId = 0uL, operation = CompanionLocationOperation.STATE),
+            chat.copy(slot = 0, operation = CompanionLocationOperation.SHARE_OFF),
+            on.copy(adminFingerprint = ByteArray(32)),
+            // Request location is for chats only (D-291).
+            on.copy(operation = CompanionLocationOperation.REQUEST),
+            codec.phonePosition(0uL, 0, 0, 0),
+            codec.phonePosition(1uL, 15_000, 0, 0),
+            codec.phonePosition(1uL, 0, 900_001, 0),
+            codec.phonePosition(1uL, 0, 0, 0).copy(scopeId = 1uL),
+            codec.phonePosition(1uL, 0, 0, 0).copy(kind = codec.DIRECT_KIND),
+        )
+        invalid.forEach { assertNull(codec.encode(it), it.operation.name) }
+    }
+
+    @Test
+    fun phonePositionMatchesTheExactWireLayout() {
+        val wire = assertNotNull(codec.encode(codec.phonePosition(0x0102030405060708uL, 1_500, -1, 0x010203)))
+        assertContentEquals(hex("02080000" + "00".repeat(24) + "0102030405060708" + "000005dc" +
+            "ffffffff" + "00010203") + ByteArray(64), wire)
+    }
+
+    @Test
+    fun versionTwoRepliesCarryFlagsAndNoLease() {
+        val chat = CompanionLocationRequest(CompanionLocationOperation.STATE, codec.DIRECT_KIND,
+            codec.DIRECT_SLOT, 0x8877665544332211uL, 7uL)
+        val flags = CompanionLocationFlags.SHARING or CompanionLocationFlags.PEER_SHARES
+        val parsed = assertNotNull(codec.decodeReply(reply(chat, CompanionLocationStatus.OK, 0uL, flags), chat))
+        assertEquals(flags, parsed.flags)
+        assertEquals(0uL, parsed.lease)
+        assertNull(codec.decodeReply(reply(chat, CompanionLocationStatus.OK, 1uL, flags), chat))
+        assertNull(codec.decodeReply(reply(chat, CompanionLocationStatus.OK, 0uL, 0x20), chat))
+        // The reply answers this operation, scope and generation only.
+        assertNull(codec.decodeReply(reply(chat, CompanionLocationStatus.OK, 0uL, flags), CompanionLocationOperation.SHARE_ON,
+            chat.scopeId, chat.generation))
+        assertNull(codec.decodeReply(reply(chat, CompanionLocationStatus.OK, 0uL, flags), chat.operation,
+            chat.scopeId, 8uL))
+        // A version 1 reply byte for a version 2 operation, and flags on a version 1 reply, are refused.
+        assertFalse(codec.validReply(reply(chat, CompanionLocationStatus.OK, 0uL, flags).also { it[0] = 1 }))
+        assertFalse(codec.validReply(reply(group, CompanionLocationStatus.DENIED, 0uL).also { it[3] = 1 }))
+
+        val phone = codec.phonePosition(5uL, 10, 1, 1)
+        val phoneReply = reply(phone, CompanionLocationStatus.OK, 0uL, CompanionLocationFlags.PHONE_FIX)
+        assertEquals(CompanionLocationFlags.PHONE_FIX, assertNotNull(codec.decodeReply(phoneReply, phone)).flags)
+        // A Phone position reply has ID 0; any other version 2 reply has a nonzero ID.
+        assertFalse(codec.validReply(reply(chat.copy(operation = CompanionLocationOperation.PHONE_POSITION),
+            CompanionLocationStatus.OK, 0uL)))
+        assertFalse(codec.validReply(reply(chat.copy(scopeId = 0uL), CompanionLocationStatus.OK, 0uL)))
+    }
+
+    private fun reply(request: CompanionLocationRequest, status: CompanionLocationStatus, lease: ULong, flags: Int = 0) =
         ByteBuffer.allocate(codec.REPLY_BYTES).order(ByteOrder.BIG_ENDIAN)
-            .put(1).put(request.operation.wire.toByte()).put(status.wire.toByte()).put(0)
+            .put(if (request.operation.version2) 2 else 1).put(request.operation.wire.toByte())
+            .put(status.wire.toByte()).put(flags.toByte())
             .putLong(request.scopeId.toLong()).putLong(request.generation.toLong()).putLong(lease.toLong())
             .array()
 

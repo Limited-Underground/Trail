@@ -41,6 +41,7 @@
     "require_hash_manifest": true,
     "require_sbom": true,
     "authored_permissions": [
+      "android.permission.ACCESS_BACKGROUND_LOCATION",
       "android.permission.ACCESS_COARSE_LOCATION",
       "android.permission.ACCESS_FINE_LOCATION",
       "android.permission.BLUETOOTH_CONNECT",
@@ -48,6 +49,7 @@
       "android.permission.CAMERA",
       "android.permission.FOREGROUND_SERVICE",
       "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+      "android.permission.FOREGROUND_SERVICE_LOCATION",
       "android.permission.POST_NOTIFICATIONS",
       "android.permission.RECEIVE_BOOT_COMPLETED",
       "android.permission.USE_FULL_SCREEN_INTENT"
@@ -56,8 +58,6 @@
       "io.github.nbjelanovic.otclient.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
     ],
     "forbidden_permissions": [
-      "android.permission.ACCESS_BACKGROUND_LOCATION",
-      "android.permission.FOREGROUND_SERVICE_LOCATION",
       "android.permission.INTERNET",
       "android.permission.MANAGE_EXTERNAL_STORAGE",
       "android.permission.READ_EXTERNAL_STORAGE",

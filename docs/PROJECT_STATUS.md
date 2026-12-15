@@ -249,6 +249,12 @@ Texts held while the other device is away now reach it in the order they were se
 the oldest, which keeps its slow resend timer, and all follow at once when the other device is heard again
 (2026-12-13 recheck, I-351; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0437-texts-held-for-an-unreachable-chat-arrive-in-the-order-they-were-sent-i-351-i-350-traced)).
+Send stays on while the app is busy: a typed text tapped while an earlier request is out waits its turn, in tap
+order, in chats outside a group and in group chats (2026-12-11 bench, I-334; host-tested in a topic, phone check pending;
+[progress entry](PROGRESS_LOG.md#ot-0445-send-stays-on-while-the-app-is-busy-i-334)).
+In a chat outside a group a waiting text whose chat paused meanwhile is now held back and named, not sent
+(D-276; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0454-a-text-waiting-its-turn-in-a-chat-outside-a-group-is-held-if-the-chat-paused-meanwhile-d-276)).
 End, Remove from contacts and Block follow D-295 and D-296 on the board: End keeps the other device trusted, so
 either person can start the chat again from Contacts without a search, a code or an Accept, also while the other
 device is not discoverable (a request only the two boards' contact secret can make); Remove makes the board forget
@@ -274,6 +280,9 @@ end), and Unblock takes the device off the phone's contacts (host-tested in a to
 Review follow-ups make a chat replacement and the trust carry-over safe across power cuts, log the default NVS
 space for the trust list's cap, and guard the quiet restart (host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0450-follow-ups-from-the-d-295-to-d-306-reviews-power-cuts-trust-capacity-quiet-restarts-i-373)).
+The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
+bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0458-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
@@ -577,9 +586,14 @@ set to Off end it, including a position already queued
 In a chat, Request location asks the other device for a fresh position, only
 when that person shares, once a minute
 ([progress entry](PROGRESS_LOG.md#ot-0434-request-location-in-a-chat-and-the-location-design-rewritten-d-288-i-339)).
-Host-tested and built in a topic; the app part and the bench remain. Today's
-app keeps its 15-second lease commands until it moves to the version 2
-commands. Profile qualification and device acceptance remain open.
+Host-tested and built in a topic. The app part uses the version 2 commands: the
+device's flags say whether sharing is on and where the position comes from, the
+phone feeds its own fix in the background (with "Allow all the time") only
+while the device shares and has no GPS fix, Request location shows while the
+other person shares, and pins age by the device's word
+([progress entry](PROGRESS_LOG.md#ot-0451-the-app-keeps-location-on-through-the-device-i-343)).
+Host-tested in a topic; the bench remains. Profile qualification and device
+acceptance remain open.
 See [the protected phone link](PROGRESS_LOG.md#ot-0316-carry-meshtrail-location-over-the-protected-phone-link),
 [location dispatch](PROGRESS_LOG.md#ot-0316-gate-meshtrail-position-and-stop-frames-on-the-current-lease)
 and [location consent](PROGRESS_LOG.md#ot-0315-check-the-signed-group-rule-before-meshtrail-location-consent).

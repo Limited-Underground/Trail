@@ -357,7 +357,7 @@ def test_plan_baseline_matches_android_source() -> None:
         r'<uses-permission\b[^>]*android:name="([^"]+)"', manifest
     )
     authored_permissions = plan()["artifact_policy"]["authored_permissions"]
-    assert len(source_permissions) == len(set(source_permissions)) == 10
+    assert len(source_permissions) == len(set(source_permissions)) == 12
     assert set(source_permissions) == set(admission.AUTHORED_PERMISSIONS)
     assert authored_permissions == admission.AUTHORED_PERMISSIONS
     # A permission cannot be both authored and forbidden (review of #380: RECEIVE_BOOT_COMPLETED).

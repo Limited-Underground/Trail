@@ -470,6 +470,22 @@ class V1DirectConversations(
     }
 
     /**
+     * OT-0454 (D-276): a typed text that waited its turn while its chat paused. It never left this phone, so it
+     * leaves the chat (its notice names it) and is never sent by itself, also not once the pause lifts.
+     * Returns its text, or null when it is not a new text still waiting (a Try again copy, say).
+     */
+    fun withdraw(binding: CompanionDirectBinding, messageId: UInt): String? {
+        val list = messages[binding] ?: return null
+        val index = list.indexOfFirst { it.outgoing && it.messageId == messageId }
+        if (index < 0 || !waitingNew(list[index])) return null
+        if (lastSend == binding to messageId) lastSend = null
+        return list.removeAt(index).text
+    }
+
+    /** A new text that has not gone to the device yet (a Try again copy has gone before: more than one attempt). */
+    fun waitingNew(message: V1DirectMessage) = message.outgoing && message.delivery == null && message.attempts <= 1
+
+    /**
      * I-322: a quick status that never left this phone (the link closed while it waited its turn). It goes with the
      * next resend once the chat is back; nothing went on air, so it says nothing about the other device.
      */
