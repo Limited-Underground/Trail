@@ -4,6 +4,20 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0460 The historical enrollment evaluation image links again (I-100)
+
+Desk work; no board touched.
+
+- `heltec_v4_enrollment_candidate_eval` failed to link: it builds the bench target's
+  `heltec_v4_factory_reset_storage.cpp`, which calls `retire_pairing_storage_for_reset()` before erasing
+  `ot_state`, but not `pairing_nvs_storage.cpp`, which defines it (the only undefined reference on main
+  `84d0a51d`).
+- This image never opens `ot_state` (its candidate store uses its own `ot238_nvs` partition) and links none of
+  the pairing, group or direct-conversation owners, so `pairing_storage_reset_absent.cpp` defines the function
+  for this image only and returns true.
+- ESP-IDF 6.0.2 build of the target: exit 0, 0 warnings, `ot238c_enrollment_eval.bin` 653,584 B. Python tests
+  that name the target passed. No device use; the image is historical evidence tooling, not a V1 image.
+
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 
 Part of #95. Desk work; no board or phone was touched.
