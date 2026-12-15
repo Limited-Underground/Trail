@@ -25,6 +25,8 @@ GroupMessageHandler g_message_handler = nullptr;
 void* g_message_context = nullptr;
 MemberAcceptedHandler g_accepted_handler = nullptr;
 void* g_accepted_context = nullptr;
+GroupRecordsRoomHandler g_room_handler = nullptr;
+void* g_room_context = nullptr;
 
 class BoardGroupPlatform final : public companion::GroupConfigurationPlatform {
 public:
@@ -108,6 +110,12 @@ public:
     bool local_alias(std::array<char, identity::roster::kMaximumAliasBytes>& out,
                      std::size_t& size) noexcept override {
         return board_public_alias(out, size);
+    }
+
+    companion::GroupRecordsRoom group_records_room(const identity::roster::GroupName* groups, std::size_t count,
+                                                   const identity::roster::Fingerprint& local) noexcept override {
+        return g_room_handler == nullptr ? companion::GroupRecordsRoom::room
+                                         : g_room_handler(g_room_context, groups, count, local);
     }
 
     bool wipe_group_pair_keys(std::uint64_t group) noexcept override {
@@ -283,6 +291,11 @@ bool companion_group_local_key(identity::roster::PublicKey& out) {
 void register_group_message_handler(GroupMessageHandler handler, void* context) {
     g_message_context = context;
     g_message_handler = handler;
+}
+
+void register_group_records_room_handler(GroupRecordsRoomHandler handler, void* context) {
+    g_room_context = context;
+    g_room_handler = handler;
 }
 
 void register_member_accepted_handler(MemberAcceptedHandler handler, void* context) {

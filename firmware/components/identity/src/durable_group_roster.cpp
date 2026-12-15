@@ -420,6 +420,25 @@ DurableRosterError DurableGroupRoster::stop_trusting() {
     return save(key_, next);
 }
 
+DurableRosterError DurableGroupRoster::forget() {
+    if (busy_) return Error::not_ready;
+    const Busy hold(busy_);
+    const auto ready = verify_current();
+    if (ready != Error::none) return ready;
+    if (state_.state() != State::distrusted && state_.state() != State::left) return Error::refused;
+    auto& check = workspace_.readback;
+    ready_ = false;
+    if (backend_.erase_key(kPartition, kNamespace, key_) != KvError::none ||
+        backend_.commit(kPartition, kNamespace) != KvError::none ||
+        read(backend_, key_, check) != Error::missing) {
+        faulted_ = true;
+        return Error::storage_failure;
+    }
+    // A cut before this leaves a place with no roster; the next Create, member
+    // roster or Forget frees it (GroupPairIndex::release_unheld).
+    return index_.forget_group(group_name_) == IndexError::none ? Error::none : Error::index_failure;
+}
+
 DurableRosterError DurableGroupRoster::snapshot(DurableRosterSnapshot& output, std::uint8_t* out,
                                                std::size_t capacity) {
     if (busy_) return Error::not_ready;
@@ -427,7 +446,10 @@ DurableRosterError DurableGroupRoster::snapshot(DurableRosterSnapshot& output, s
     const auto ready = verify_current();
     if (ready != Error::none) return ready;
     const auto trust = state_.state();
-    if ((trust != State::active && trust != State::distrusted && trust != State::ended) || !state_.has_roster()) {
+    // I-199: a left roster (this board removed by its admin) is read too, so the
+    // phone can show it as removed and clear it.
+    if ((trust != State::active && trust != State::distrusted && trust != State::ended &&
+         trust != State::left) || !state_.has_roster()) {
         return Error::refused;
     }
     const auto encoded = encode(state_.roster(), out, capacity);

@@ -101,7 +101,7 @@ DirectNvsStorage* g_direct_owner = nullptr;
 std::array<bool, kScopeCount> g_namespaces{};
 // Roster keys g0 to g3, then the catalog, the join claims, the QR receipts,
 // the pair key records qk0 to qk3, the QR pair lanes q<g><p><lane>, the
-// sender numbers g0 to g3, the receive histories r00 to r19, and (I-159)
+// sender numbers g0 to g7, the receive histories r00 to r39, and (I-159)
 // the introduced pair records p00 to p19 and their lanes p00l0 to p19l3.
 constexpr std::size_t kQrLaneKeys = QrPairKeys::kGroups * QrPairKeys::kPeers * QrLanes::kLanes;
 constexpr std::size_t kLaneKeyBase = Catalog::kMaximumGroups + 3 + QrPairKeys::kGroups;
@@ -110,7 +110,8 @@ constexpr std::size_t kReceiveKeyBase = kNumberKeyBase + Numbers::kRecords;
 constexpr std::size_t kPairRecordKeyBase = kReceiveKeyBase + Receive::kRetainedSenders;
 constexpr std::size_t kPairLaneKeyBase = kPairRecordKeyBase + Catalog::kMaximumPairs;
 constexpr std::size_t kGroupKeys = kPairLaneKeyBase + Catalog::kMaximumPairs * QrLanes::kLanes;
-static_assert(kQrLaneKeys == 80 && kGroupKeys == 215);
+// I-199: 8 sender number records and 40 receive histories (were 4 and 20).
+static_assert(kQrLaneKeys == 80 && kGroupKeys == 239);
 std::array<bool, kGroupKeys> g_group_records{};
 std::size_t g_mount_users = 0;
 bool g_reset_retired = false;
@@ -1208,6 +1209,7 @@ void GroupNvsStorage::retire() {
     Guard guard;
     good_ = false;
     retired_ = true;
+    staged_erase_ = false;
     staged_size_ = 0;
     staged_.fill(0);
     staged_key_.fill(0);
@@ -1245,17 +1247,58 @@ GroupNvsStorage::Error GroupNvsStorage::write_blob(const char* partition_label, 
     if (!group_address(scope, partition_label, namespace_name) || group_record_slot(scope, key) == kGroupKeys ||
         data == nullptr || size != kScopes[scope].record_bytes) return Error::invalid_argument;
     if (!good_ || g_media_uncertain) return Error::io_failure;
-    if (staged_size_ != 0) return fault();
+    if (staged_size_ != 0 || staged_erase_) return fault();
     std::copy_n(data, size, staged_.begin());
     std::copy_n(key, std::strlen(key) + 1, staged_key_.begin());
     staged_size_ = size;
     return Error::none;
 }
 
-GroupNvsStorage::Error GroupNvsStorage::erase_key(const char*, const char*, const char*) {
+GroupNvsStorage::Error GroupNvsStorage::erase_key(const char* partition_label, const char* namespace_name,
+    const char* key) {
     // Distrust is durable group state. Group metadata is erased only by the
-    // existing factory-reset owner after retiring every partition handle.
-    return Error::invalid_argument;
+    // existing factory-reset owner after retiring every partition handle, with
+    // one exception (I-199, D-307): Forget erases one roster record (g0 to g3)
+    // of a group already gone from this board. Message numbers, receive
+    // histories, keys, lanes and the catalog are never erased here.
+    Guard guard;
+    const auto scope = group_scope(store_);
+    if (scope != kRosterScope || !group_address(scope, partition_label, namespace_name) ||
+        group_record_slot(scope, key) == kGroupKeys) return Error::invalid_argument;
+    if (!good_ || g_media_uncertain) return Error::io_failure;
+    if (staged_size_ != 0 || staged_erase_) return fault();
+    std::copy_n(key, std::strlen(key) + 1, staged_key_.begin());
+    staged_erase_ = true;
+    return Error::none;
+}
+
+// I-199: commits the staged roster record erase and reads the key back absent.
+GroupNvsStorage::Error GroupNvsStorage::commit_erase(std::size_t scope) {
+    const auto slot = group_record_slot(scope, staged_key_.data());
+    if (scope != kRosterScope || slot == kGroupKeys || !g_group_records[slot] || handle_ == 0) return fault();
+    std::size_t prior_size = 0;
+    if (nvs_get_blob(handle_, staged_key_.data(), nullptr, &prior_size) != ESP_OK ||
+        !admitted_size(scope, prior_size)) return fault();
+    if (!writable_) {
+        nvs_handle_t writable{};
+        if (!open_writable(scope, writable)) return fault();
+        nvs_close(handle_);
+        handle_ = writable;
+        writable_ = true;
+    }
+    std::size_t size = 0;
+    if (nvs_erase_key(handle_, staged_key_.data()) != ESP_OK || nvs_commit(handle_) != ESP_OK ||
+        nvs_get_blob(handle_, staged_key_.data(), nullptr, &size) != ESP_ERR_NVS_NOT_FOUND) return fault();
+    nvs_stats_t stats{};
+    if (!partition_stats(stats)) {
+        g_media_uncertain = true;
+        return fault();
+    }
+    if (!within_budget(scope, handle_, stats)) return fault();
+    g_group_records[slot] = false;
+    staged_erase_ = false;
+    staged_key_.fill(0);
+    return Error::none;
 }
 
 GroupNvsStorage::Error GroupNvsStorage::commit(const char* partition_label, const char* namespace_name) {
@@ -1263,6 +1306,7 @@ GroupNvsStorage::Error GroupNvsStorage::commit(const char* partition_label, cons
     const auto scope = group_scope(store_);
     if (!group_address(scope, partition_label, namespace_name)) return Error::invalid_argument;
     if (!good_ || g_media_uncertain) return Error::io_failure;
+    if (staged_erase_) return commit_erase(scope);
     if (staged_size_ == 0) return Error::invalid_argument;
 
     const auto slot = group_record_slot(scope, staged_key_.data());
@@ -1311,6 +1355,7 @@ GroupNvsStorage::Error GroupNvsStorage::commit(const char* partition_label, cons
 
 GroupNvsStorage::Error GroupNvsStorage::fault() {
     good_ = false;
+    staged_erase_ = false;
     staged_size_ = 0;
     staged_.fill(0);
     staged_key_.fill(0);
