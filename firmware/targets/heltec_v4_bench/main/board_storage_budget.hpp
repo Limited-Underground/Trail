@@ -104,7 +104,8 @@ inline constexpr std::size_t kGroupNumberEntries =
     delivery::GroupMessageNumbers::kRecords * blob_entries(delivery::GroupMessageNumbers::kRecordBytes) + 1;
 inline constexpr std::size_t kGroupReceiveEntries =
     delivery::GroupReceiveState::kRetainedSenders * blob_entries(delivery::GroupReceiveState::kStorageRecordBytes) + 1;
-static_assert(kGroupNumberEntries == 25 && kGroupReceiveEntries == 301);
+// I-199 (D-307): 8 number records and 40 receive histories (were 4 and 20): +324.
+static_assert(kGroupNumberEntries == 49 && kGroupReceiveEntries == 601);
 inline constexpr std::size_t kMessagingEntries = kQrLaneNamespaceEntries + kGroupNumberEntries + kGroupReceiveEntries;
 inline constexpr std::size_t kStagingEntries = 512;
 inline constexpr std::size_t kResidentEntries = kActiveEntries - kFormatSealEntries + kGroupPairEntries +
@@ -114,11 +115,11 @@ inline constexpr std::size_t kPlanningEntries = kResidentEntries + kReceiptEntri
 static_assert(kPairingTupleCount == 899 && kPairingEntries == 4'495);
 // I-158: roster format 2 records (1,123 bytes) add 5 entries per group, 20 in all.
 static_assert(kJoinClaimEntries == 19 && kActiveEntries == 4'727);
-static_assert(kMessagingEntries == 327);
+static_assert(kMessagingEntries == 651);
 // I-159: introduced pair records in two namespaces (+1) and the QR pair keys
 // and lanes counted on their own (+985): +986.
 static_assert(kQrPairEntries == 985);
-static_assert(kResidentEntries == 12'902 && kPlanningEntries == 13'774);
+static_assert(kResidentEntries == 13'226 && kPlanningEntries == 14'098);
 static_assert(kFormatSealEntries <= kStagingEntries && kPlanningEntries < kLimit);
 
 // used and available are validated native partition statistics. A replacement

@@ -23,7 +23,10 @@ GroupConfigurationScope scope_of(const roster::DurableRosterSnapshot& snapshot) 
 }
 
 GroupConfigurationRosterState state_of(const roster::DurableRosterSnapshot& snapshot) {
-    if (snapshot.state == roster::State::distrusted) return State::distrusted;
+    // I-199: a group this board was removed from by its admin is gone from it
+    // too: the phone shows both as removed and can clear them.
+    if (snapshot.state == roster::State::distrusted || snapshot.state == roster::State::left)
+        return State::distrusted;
     return snapshot.state == roster::State::ended ? State::ended : State::active;
 }
 
@@ -132,6 +135,8 @@ GroupConfigurationResult ConfigurationGroupOwner::execute(
         return read(request, slots);
     case Operation::stop_trust:
         return stored(stop_trust(context, admitted_ms, request, slots));
+    case Operation::forget_group:
+        return stored(forget_group(context, admitted_ms, request, slots));
     case Operation::end_group:
         return stored(end_group(context, admitted_ms, request, *signer, slots));
     case Operation::invite:
@@ -213,6 +218,15 @@ GroupConfigurationResult ConfigurationGroupOwner::create(const DeviceNameContext
         group_id = 0;
     }
     if (group_id == 0) return {operation, Status::refused};
+    // I-199: never a group this board could not send or receive in, and never
+    // at the cost of a live group's records.
+    {
+        roster::GroupName name{};
+        name.group_id = group_id;
+        if (!crypto_.fingerprint(signer.public_key(), name.admin)) return {operation, Status::unavailable};
+        const auto room = records_room(slots, name, name.admin);
+        if (room != Status::ok) return {operation, room};
+    }
 
     auto& candidate = candidate_;
     candidate = {};
@@ -233,6 +247,7 @@ GroupConfigurationResult ConfigurationGroupOwner::create(const DeviceNameContext
     if (!current(context, admitted_ms)) return {operation, Status::refused};
 
     if (commission && index_->initialize() != IndexError::none) return {operation, Status::uncertain};
+    if (!commission && !release_unheld(slots)) return {operation, Status::uncertain};
     if (!current(context, admitted_ms)) return {operation, Status::refused};
     auto& owner = roster_.emplace(rosters_, *index_, crypto_, signer.public_key(), group_id, signer.public_key());
     const auto created = owner.create_owned(roster_bytes_.data(), bytes);
@@ -299,6 +314,79 @@ GroupConfigurationResult ConfigurationGroupOwner::stop_trust(const DeviceNameCon
     // D-179: a group no longer trusted keeps no pair keys.
     if (!platform_.wipe_group_pair_keys(request.scope.group_id)) return {operation, Status::uncertain};
     return {operation, Status::ok, request.scope};
+}
+
+// I-199 / D-307: forget a group gone from this board (distrusted here, or left:
+// its admin removed this board) and free its place. Its pair keys are wiped
+// first (a left group still holds them), then its roster record is erased and
+// read back absent, then its pair index place is freed. The message numbers
+// and receive histories stay, so a later rejoin continues them. A repeat after
+// a lost answer finds no record and frees any place the cut left.
+GroupConfigurationResult ConfigurationGroupOwner::forget_group(const DeviceNameContext& context,
+    std::uint64_t admitted_ms, const GroupConfigurationCommand& request, const Slots& slots) {
+    constexpr auto operation = Operation::forget_group;
+    const auto selected = std::find_if(slots.begin(), slots.end(), [&](const Slot& slot) {
+        roster::Fingerprint admin{};
+        return slot.group_id != 0 && slot.group_id == request.scope.group_id &&
+            crypto_.fingerprint(slot.admin, admin) && admin == request.scope.admin;
+    });
+    if (selected == slots.end()) {
+        if (!current(context, admitted_ms)) return {operation, Status::refused};
+        return release_unheld(slots) ? GroupConfigurationResult{operation, Status::ok, request.scope}
+                                     : GroupConfigurationResult{operation, Status::uncertain};
+    }
+
+    roster::DurableRosterSnapshot before{};
+    const auto opened = load_snapshot(*selected, before);
+    if (opened != Error::none) return {operation, opened == Error::refused ? Status::refused : Status::uncertain};
+    if (scope_of(before) != request.scope) return {operation, Status::stale};
+    if (before.state != roster::State::distrusted && before.state != roster::State::left)
+        return {operation, Status::refused};
+    if (!current(context, admitted_ms)) return {operation, Status::refused};
+
+    // D-179: a group gone from this board keeps no pair keys.
+    if (!platform_.wipe_group_pair_keys(request.scope.group_id)) return {operation, Status::uncertain};
+    const auto forgotten = roster_->forget();
+    roster_.reset();
+    if (forgotten != Error::none) return {operation, mutation_status(forgotten)};
+    return {operation, Status::ok, request.scope};
+}
+
+GroupConfigurationStatus ConfigurationGroupOwner::records_room(const Slots& slots, const roster::GroupName& target,
+                                                              const roster::Fingerprint& local) noexcept {
+    std::array<roster::GroupName, kConfigurationGroupSlots + 1> groups{};
+    std::size_t count = 0;
+    for (const auto& slot : slots) {
+        if (slot.group_id == 0) continue;
+        roster::DurableRosterSnapshot snapshot{};
+        const auto opened = load_snapshot(slot, snapshot);
+        // A group gone from this board (or ended) sends nothing more; one not
+        // readable as such counts as live.
+        if (opened == Error::none && (snapshot.state == roster::State::distrusted ||
+                                      snapshot.state == roster::State::left || snapshot.state == roster::State::ended))
+            continue;
+        if (opened != Error::none && opened != Error::refused) return Status::uncertain;
+        if (!crypto_.fingerprint(slot.admin, groups[count].admin)) return Status::unavailable;
+        groups[count++].group_id = slot.group_id;
+    }
+    groups[count++] = target;
+    switch (platform_.group_records_room(groups.data(), count, local)) {
+    case GroupRecordsRoom::room: return Status::ok;
+    case GroupRecordsRoom::full: return Status::records_full;
+    case GroupRecordsRoom::unavailable: return Status::unavailable;
+    }
+    return Status::uncertain;
+}
+
+bool ConfigurationGroupOwner::release_unheld(const Slots& slots) noexcept {
+    std::array<roster::GroupName, kConfigurationGroupSlots> held{};
+    std::size_t count = 0;
+    for (const auto& slot : slots) {
+        if (slot.group_id == 0) continue;
+        if (!crypto_.fingerprint(slot.admin, held[count].admin)) return false;
+        held[count++].group_id = slot.group_id;
+    }
+    return index_->release_unheld(held.data(), count) == IndexError::none;
 }
 
 // I-158 / D-231: the admin board ends its group for everyone. It signs the
@@ -492,6 +580,12 @@ GroupConfigurationResult ConfigurationGroupOwner::join(const DeviceNameContext& 
     // D-059: at most four groups per board.
     if (std::none_of(slots.begin(), slots.end(), [](const Slot& slot) { return slot.group_id == 0; }))
         return {operation, Status::refused};
+    // I-199: never a group this board could not send or receive in, and never
+    // at the cost of a live group's records.
+    {
+        const auto room = records_room(slots, roster::GroupName{admin, descriptor.group}, local);
+        if (room != Status::ok) return {operation, room};
+    }
 
     persistence::GroupJoinClaims claims(*joins_, local);
     const auto opened = claims.reopen();
@@ -635,6 +729,8 @@ bool ConfigurationGroupOwner::offer_member_roster(std::uint64_t group, const ros
     if (!open_slots(local, true)) return false;
     const auto* slot = slot_for(group);
     if (slot && slot->admin != admin) return false;  // another admin under this group ID
+    // I-199: a place a cut Forget left is freed before a new group takes one.
+    if (!slot && !release_unheld(slots_)) return false;
     if (slot) {
         auto& owner = roster_.emplace(rosters_, *index_, crypto_, slot->admin, group, slot->local,
                                       slot->minimum_version);

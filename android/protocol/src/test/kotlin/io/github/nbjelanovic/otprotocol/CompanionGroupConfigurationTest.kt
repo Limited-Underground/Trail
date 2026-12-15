@@ -42,6 +42,28 @@ class CompanionGroupConfigurationTest {
         assertNull(codec.readRoster(0, 0, scope, CompanionGroupRosterState.ACTIVE))
         assertNull(codec.readRoster(0, 588, scope, CompanionGroupRosterState.ACTIVE))  // past 584 (I-158)
         assertNull(codec.stopTrust(CompanionGroupScope(admin, 0uL, digest)))
+        // I-199 / D-307: Forget a group gone from the device, scoped like Stop Trust.
+        assertContentEquals(hex("4f54474301100000") + wireScope, assertNotNull(codec.forgetGroup(scope)))
+        assertNull(codec.forgetGroup(CompanionGroupScope(admin, 0uL, digest)))
+    }
+
+    @Test
+    fun forgetResultEchoesTheScopeAndRecordsFullIsCreateOrJoinOnly() {
+        val scope = CompanionGroupScope(ByteArray(32) { 0x23 }, 0xf102030405060708uL, ByteArray(32) { 7 })
+        val forgotten = assertNotNull(codec.decodeResult(hex("4f54474301100000") + assertNotNull(codec.forgetGroup(scope))
+            .copyOfRange(8, 8 + 72)))
+        assertEquals(CompanionGroupOperation.FORGET_GROUP, forgotten.operation)
+        assertEquals(CompanionGroupStatus.OK, forgotten.status)
+        assertEquals(scope, forgotten.scope)
+        assertEquals(CompanionGroupStatus.REFUSED, assertNotNull(codec.decodeResult(hex("4f54474301100200"))).status)
+        assertNull(codec.decodeResult(hex("4f54474301100000")))
+        for (operation in listOf("02", "07")) {
+            val full = assertNotNull(codec.decodeResult(hex("4f544743 01${operation}0600".replace(" ", ""))))
+            assertEquals(CompanionGroupStatus.RECORDS_FULL, full.status)
+        }
+        for (operation in listOf("03", "10", "05", "0a", "0e")) {
+            assertNull(codec.decodeResult(hex("4f54474301${operation}0600")), "records_full on $operation")
+        }
     }
 
     @Test

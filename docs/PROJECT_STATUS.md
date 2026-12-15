@@ -382,6 +382,8 @@ The 2026-12-02 bench join stopped at COMPARE CODE; the board review now
 A Join, Create, Invite, Accept, Remove or Refresh tapped while the Group tab reads Join Progress or another
 background read holds the lane now [waits its turn instead of "The group request could not start"](PROGRESS_LOG.md#ot-0444-a-group-action-tapped-during-a-background-read-waits-its-turn-i-202)
 (I-202, host-tested in a topic, bench pending).
+A group removed from the device (or that its administrator removed the device from) now [has Clear, which frees its place](PROGRESS_LOG.md#ot-0452-clear-a-removed-group-and-free-its-place-on-the-device-i-199-d-307)
+for another group; the device keeps its message numbers, so rejoining it stays safe (I-199, D-307; host-tested in a topic, bench pending).
 A paired-device text the other board acknowledged now reads ["Delivered to the device"](PROGRESS_LOG.md#ot-0357-paired-device-texts-say-delivered-to-the-device-i-213)
 (D-247): the other phone may not have it (I-213, open for the direct-message delivery queue).
 A member's group message numbers now [continue right after a restart](PROGRESS_LOG.md#ot-0353-no-false-lost-texts-after-a-member-restart-i-211)

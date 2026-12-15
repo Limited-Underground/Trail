@@ -37,6 +37,11 @@ enum class GroupConfigurationOperation : std::uint8_t {
     // I-159 introduced pairs: this person's one tap accepting a newer member
     // (D-059), and the pair state of every other member of a group.
     accept_member = 14, group_pairs = 15,
+    // I-199 / D-307: a group gone from this board (removed here, or this board
+    // removed by its admin) is forgotten and its place freed. Scope in (as
+    // Read Roster reported it), the same scope out. Message numbers and
+    // receive histories stay, so a rejoin continues them.
+    forget_group = 16,
 };
 inline constexpr std::size_t kConfigurationGroupTextBytes = 80;
 inline constexpr std::size_t kConfigurationSenderAliasBytes = 8;
@@ -64,7 +69,13 @@ struct GroupJoinProgress {
 };
 enum class GroupConfigurationStatus : std::uint8_t {
     ok = 0, unavailable = 1, refused = 2, stale = 3, uncertain = 4, missing = 5,
+    // I-199: Create or Join only. The board has no message-number or receive
+    // records left for another group (they are kept for groups it held before).
+    records_full = 6,
 };
+// I-199: whether the board's message records can serve a set of groups.
+enum class GroupRecordsRoom : std::uint8_t { room, full, unavailable };
+
 enum class GroupConfigurationRosterState : std::uint8_t {
     none = 0, active = 1, distrusted = 2,
     ended = 3,  // I-158 / D-231: the admin ended the group

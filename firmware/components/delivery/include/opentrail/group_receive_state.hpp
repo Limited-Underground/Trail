@@ -38,7 +38,10 @@ struct GroupReceiveGaps {
 // and read only committed bytes. Discard it after any uncertain mutation.
 class GroupReceiveState {
 public:
-    static constexpr std::size_t kRetainedSenders = 4 * kGroupOtherMembers;
+    // I-199 (D-307): a cleared group keeps its senders' histories (a rejoin
+    // must never accept an old number again), so the board holds histories
+    // for twice the four group places.
+    static constexpr std::size_t kRetainedSenders = 8 * kGroupOtherMembers;
     // One record per retained sender in ot_group_rx (keys r00 to r19).
     static constexpr std::size_t kStorageRecordBytes =
         4 + 3 * kGroupMemberIdBytes + sizeof(std::uint64_t) + 4 * sizeof(std::uint32_t) +
@@ -59,6 +62,17 @@ public:
                                                     GroupContent content, const std::uint8_t* plaintext,
                                                     std::size_t size);
     [[nodiscard]] GroupReceiveGaps missing();
+
+    // I-199: read only. For `count` groups (the board's live groups and the
+    // one about to be made), how many histories are free (`free`) and how many
+    // more they could still claim (`needed`): each group may hold one per
+    // other member (kGroupOtherMembers), less those `local` already holds for
+    // it. Histories are claimed as members pair, so Create and Join need
+    // free >= needed: otherwise a live group could find none left.
+    [[nodiscard]] static GroupReceiveStateError census(persistence::PersistentKvBackend& backend,
+                                                       const GroupMemberId& local,
+                                                       const identity::roster::GroupName* groups, std::size_t count,
+                                                       std::size_t& free, std::size_t& needed);
 
 private:
     using Window = GroupInbox::Window;

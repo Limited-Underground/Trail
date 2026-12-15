@@ -13,6 +13,10 @@ import io.github.nbjelanovic.otprotocol.CompanionGroupStatus
 private const val MAX_MEMBERS = 6
 /** Shown when a kept group action no longer fits once its turn comes (I-202); the same words as a refused tap. */
 internal const val GROUP_ACTION_NOT_STARTED = "The group request could not start. Try refreshing again."
+/** I-199 (D-307): Create or Join when the device has no message records left for another group. */
+internal const val GROUP_RECORDS_FULL = "This device has kept records of too many groups. A device reset clears them."
+/** I-199: Create or Join when the device could not check or read its group storage. */
+internal const val GROUP_STORAGE_UNAVAILABLE = "Your device couldn't check its group storage. Restart the device and try again."
 
 /** Runs on the protected configuration owner. A mutation is never repeated. */
 internal class BleGroupRosterSession(
@@ -122,6 +126,7 @@ internal class BleGroupRosterSession(
         }?.summary
         return when (action) {
             is V1BoardGroupAction.StopTrust -> current(action.group)?.let { V1BoardGroupAction.StopTrust(it) }
+            is V1BoardGroupAction.Forget -> current(action.group)?.let { V1BoardGroupAction.Forget(it) }
             is V1BoardGroupAction.Invite -> current(action.group)?.let { action.copy(group = it) }
             is V1BoardGroupAction.AcceptMember -> current(action.group)?.let { group ->
                 group.members.firstOrNull { it.senderTag == action.member.senderTag }
@@ -144,12 +149,15 @@ internal class BleGroupRosterSession(
     private fun prepare(action: V1BoardGroupAction): Prepared? {
         val selected = when (action) {
             is V1BoardGroupAction.StopTrust -> action.group
+            is V1BoardGroupAction.Forget -> action.group
             is V1BoardGroupAction.Invite -> action.group
             is V1BoardGroupAction.AcceptMember -> action.group
             else -> null
         }
+        // I-199: only a group already removed from the device is cleared; every other action needs a current one.
+        val removedOnly = action is V1BoardGroupAction.Forget
         val target = selected?.let { group ->
-            confirmed.firstOrNull { it.summary === group && !it.summary.distrusted } ?: return null
+            confirmed.firstOrNull { it.summary === group && it.summary.distrusted == removedOnly } ?: return null
         }
         if (action is V1BoardGroupAction.Invite &&
             checkNotNull(target).summary.members.size >= MAX_MEMBERS) return null
@@ -174,6 +182,9 @@ internal class BleGroupRosterSession(
             }
             is V1BoardGroupAction.StopTrust ->
                 CompanionGroupOperation.STOP_TRUST to (CompanionGroupConfigurationCodec.stopTrust(checkNotNull(target).scope) ?: return null)
+            is V1BoardGroupAction.Forget ->
+                CompanionGroupOperation.FORGET_GROUP to
+                    (CompanionGroupConfigurationCodec.forgetGroup(checkNotNull(target).scope) ?: return null)
             is V1BoardGroupAction.Invite ->
                 CompanionGroupOperation.INVITE to
                     (CompanionGroupConfigurationCodec.invite(checkNotNull(target).scope, action.label) ?: return null)
@@ -447,6 +458,11 @@ internal class BleGroupRosterSession(
                 if (match?.distrusted != true) return fail()
                 "The group was removed from this device."
             }
+            is V1BoardGroupAction.Forget -> {
+                // I-199: the device read back no group under that scope: its place is free.
+                if (match != null) return fail()
+                "Cleared. Its place on this device is free for another group."
+            }
             is V1BoardGroupAction.Invite -> {
                 if (match == null || match.distrusted || issued == null) return fail()
                 "Invitation ready. It works once, for 3 minutes."
@@ -488,6 +504,16 @@ internal class BleGroupRosterSession(
             intent is V1BoardGroupAction.Invite && status == CompanionGroupStatus.STALE ->
                 "The group changed. Refresh groups and try again."
             intent is V1BoardGroupAction.Invite -> "Couldn't create the invitation. Refresh groups before trying again."
+            // I-199: the device keeps message records for groups it held before, so a later rejoin stays safe.
+            (intent is V1BoardGroupAction.Join || intent is V1BoardGroupAction.Create) &&
+                status == CompanionGroupStatus.RECORDS_FULL -> GROUP_RECORDS_FULL
+            // I-199 review: the device could not check its group storage (not the same as being full).
+            (intent is V1BoardGroupAction.Join || intent is V1BoardGroupAction.Create) &&
+                status == CompanionGroupStatus.UNAVAILABLE -> GROUP_STORAGE_UNAVAILABLE
+            intent is V1BoardGroupAction.Forget && status == CompanionGroupStatus.REFUSED ->
+                "Your device can't clear this group. Refresh groups and try again."
+            intent is V1BoardGroupAction.Forget ->
+                "Couldn't clear the group. Refresh groups and try again. If it still fails, update your device's software."
             intent is V1BoardGroupAction.Join && status == CompanionGroupStatus.STALE ->
                 "This invitation was already used, has expired, or is for a group this device already has. " +
                     "Ask for a new one."
