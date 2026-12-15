@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -61,24 +62,35 @@ class V1DirectStartScreenTest {
         assertEquals(0, toMessages)
     }
 
-    @Test fun aSecondChatWithTheSameDeviceSaysSoAndOpensTheOneThere() {
+    @Test fun aChatStillEndingSaysSoAndOpensTheOneThere() {
         // I-325: not "The other device changed".
-        val existing = chat(started, CompanionDirectState.READY)
+        val existing = chat(started, CompanionDirectState.ENDING)
         state = V1DirectChatState(available = true, invite = V1DirectInvite.Ended(V1DirectOutcome.ALREADY, started),
             chats = listOf(existing))
         render()
-        compose.onNodeWithText("You already have a chat with this device.").assertIsDisplayed()
+        compose.onNodeWithText("Your earlier chat with this device is still ending. Try again in a moment.").assertIsDisplayed()
         compose.onNodeWithText("The other device changed", substring = true).assertDoesNotExist()
         assertTrue("it does not open by itself", opened.isEmpty())
         compose.onNodeWithText("Open chat").performClick()
         assertEquals(listOf(existing.key.key), opened.map { it.key.key })
     }
 
-    @Test fun theReviewSaysSoBeforeAccept() {
+    @Test fun theReviewSaysAcceptingStartsTheChatAgain() {
+        // Bench 2026-12-15: no dead end; the new chat takes the old one's place and its messages stay.
         state = V1DirectChatState(available = true, invite = V1DirectInvite.Review(again),
             chats = listOf(chat(started, CompanionDirectState.READY)))
         render()
-        compose.onNodeWithText("You already have a chat with this device.").assertIsDisplayed()
+        compose.onNodeWithText(V1DirectChatRules.REPLACES_CHAT).assertIsDisplayed()
+        compose.onNodeWithText("Accept").assertIsEnabled()
+    }
+
+    @Test fun theReviewSaysANewEmptyChatWhenTheOldOneIsEnding() {
+        // #457 review: a chat this phone ended is forgotten, so its messages do not carry over.
+        state = V1DirectChatState(available = true, invite = V1DirectInvite.Review(again),
+            chats = listOf(chat(started, CompanionDirectState.ENDING)))
+        render()
+        compose.onNodeWithText(V1DirectChatRules.NEW_CHAT_AFTER_END).assertIsDisplayed()
+        compose.onNodeWithText(V1DirectChatRules.REPLACES_CHAT).assertDoesNotExist()
     }
 
     @Test fun aNoticeAboutAMessageIsNotShownOnANewAttempt() {

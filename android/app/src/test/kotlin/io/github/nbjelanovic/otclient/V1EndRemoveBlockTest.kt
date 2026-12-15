@@ -107,6 +107,76 @@ class V1EndRemoveBlockTest {
         val chat = h.session.state().chats.single()
         assertEquals(renewed, chat.binding)
         assertEquals(listOf("one"), chat.messages.map { it.text })
+        // D-306 review: the unanswered text goes again exactly once under the new keys.
+        val before = h.sent.count { (it.second as? CompanionDirectCommand.Send)?.text?.text == "one" }
+        repeat(30) {
+            if (!h.session.poll()) return@repeat
+            when (val c = h.last.second) {
+                is CompanionDirectCommand.Read -> h.answer(read(c.slot, CompanionDirectState.READY, 4uL, scope2).takeIf { c.slot == 1 }
+                    ?: BleDirectSessionTest.readEmpty(c.slot))
+                is CompanionDirectCommand.Send -> h.answer(plainOf(CompanionDirectOperation.SEND))
+                else -> h.answerQuietly(c)
+            }
+        }
+        assertEquals(before + 1, h.sent.count { (it.second as? CompanionDirectCommand.Send)?.text?.text == "one" })
+    }
+
+    @Test
+    fun noQuietRestartBeforeTheBlockedListIsReadNorForABlockedDevice() {
+        val h = Harness()
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        h.now += DIRECT_NO_ANSWER_MILLIS
+        // As if the blocked list had not been read yet on this connection.
+        h.store.blockedKnown = false
+        repeat(30) { if (h.session.poll()) keepChat(h) }
+        assertTrue(h.sent.none { it.second is CompanionDirectCommand.Again })
+        // Read, with this device on it: still nothing.
+        h.store.blocked[0] = peer
+        h.store.blockedKnown = true
+        repeat(30) { if (h.session.poll()) keepChat(h) }
+        assertTrue(h.sent.none { it.second is CompanionDirectCommand.Again })
+        // Not blocked: now it goes.
+        h.store.blocked[0] = null
+        repeat(30) { if (h.session.poll()) keepChat(h) }
+        assertEquals(1, h.sent.count { it.second is CompanionDirectCommand.Again })
+    }
+
+    @Test
+    fun aTapTakesOverAQuietRestartAndTheLimitHoldsAcrossAReconnect() {
+        val h = Harness()
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        h.now += DIRECT_NO_ANSWER_MILLIS
+        h.pollFor<CompanionDirectCommand.Again>(20)
+        h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        assertNull(h.session.state().people.again)  // quiet
+        // The person taps Start a chat for that contact: the same restart shows now, nothing new is sent.
+        val sent = h.sent.size
+        assertTrue(h.session.submit(V1DirectAction.StartAgain(h.store.contacts.all().single(), "Ana")))
+        assertIs<V1StartAgain.Asking>(h.session.state().people.again)
+        assertEquals(sent, h.sent.size)
+        // It ends unanswered: now it says so (no longer quiet).
+        h.pollFor<CompanionDirectCommand.ReadOutgoing>(20)
+        h.answer(outgoing(3))
+        assertEquals(V1StartAgain.NotReached("Ana"), h.session.state().people.again)
+        assertTrue(h.session.submit(V1DirectAction.DismissStartAgain))
+        // A reconnect does not start the 10 minutes again.
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        repeat(30) { if (h.session.poll()) keepChat(h) }
+        assertEquals(1, h.sent.count { it.second is CompanionDirectCommand.Again })
+    }
+
+    private fun keepChat(h: Harness) {
+        when (val c = h.last.second) {
+            is CompanionDirectCommand.Read -> h.answer(read(c.slot, CompanionDirectState.READY, 3uL, scope).takeIf { c.slot == 0 }
+                ?: BleDirectSessionTest.readEmpty(c.slot))
+            is CompanionDirectCommand.ReadBlocked -> h.answer(BleDirectSessionTest.blocked(c.slot, null))
+            is CompanionDirectCommand.Again -> h.answer(plainOf(CompanionDirectOperation.AGAIN, CompanionDirectStatus.STALE))
+            else -> h.answerQuietly(c)
+        }
     }
 
     @Test
@@ -141,6 +211,7 @@ class V1EndRemoveBlockTest {
         // I-373 (bench 2026-12-14): Unblock goes to the device, and the blocked row goes once the device says OK.
         val h = Harness()
         h.session.connected(); h.drainReads(blocked = mapOf(0 to peer))
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
         val row = h.session.state().blocked.single()
         assertContentEquals(peer, row.peer)
         // The device could not save it: the row stays, and the person is told.
@@ -156,6 +227,11 @@ class V1EndRemoveBlockTest {
         h.answer(plainOf(CompanionDirectOperation.UNBLOCK))
         h.drainReads()
         assertTrue(h.session.state().blocked.isEmpty())
+        // D-296 (bench 2026-12-15): a newly discovered device, not a contact: no Start a chat, no stale "Chat started".
+        // (#457 review: only that device's start-again state is cleared; see aTapTakesOver… for another's.)
+        assertTrue(h.store.contacts.all().none { it.sameKey(peer) })
+        assertContentEquals(peer, h.removed.single())
+        assertNull(h.session.state().people.again)
     }
 
     @Test

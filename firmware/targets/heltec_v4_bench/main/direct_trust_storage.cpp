@@ -24,7 +24,11 @@ using Trust = companion::DirectTrust;
 // header goes first, so a power cut between the two leaves a record that is
 // still valid (an entry's order is never above the header's next order).
 constexpr char kHeaderKey[] = "hdr";
-// The single-blob record of the earlier builds: read once, then erased.
+// The single-blob record of the earlier builds: read once, then replaced.
+// While it is there, a save writes every entry key first and the header key
+// last, and erases the blob only after that: a power cut at any point leaves
+// either the blob (no header yet) or the whole new record, never a valid
+// record with entries missing. No room: the save fails and the blob stays.
 constexpr char kLegacyKey[] = "record_v1";
 
 void entry_key(std::size_t index, char (&key)[4]) {
@@ -66,19 +70,26 @@ public:
         if (bytes == nullptr || size != Trust::kRecordBytes) return false;
         nvs_handle_t handle = 0;
         if (nvs_open(kDirectTrustNvsNamespace, NVS_READWRITE, &handle) != ESP_OK) return false;
-        bool ok = write(handle, bytes);
-        if (!ok && legacy_present(handle)) {
-            // No room beside the earlier single blob: drop it and try again.
-            (void)nvs_erase_key(handle, kLegacyKey);
+        bool ok = false;
+        if (legacy_present(handle) && !header_present(handle)) {
+            ok = migrate(handle, bytes);
+        } else {
+            // The new record is already there (an earlier carry-over whose
+            // blob erase failed): an ordinary save, then the blob goes.
             ok = write(handle, bytes);
+            if (ok && legacy_present(handle)) ok = nvs_erase_key(handle, kLegacyKey) == ESP_OK;
         }
-        if (ok && legacy_present(handle)) ok = nvs_erase_key(handle, kLegacyKey) == ESP_OK;
         ok = nvs_commit(handle) == ESP_OK && ok;
         nvs_close(handle);
         return ok;
     }
 
 private:
+    static bool header_present(nvs_handle_t handle) {
+        std::size_t stored = 0;
+        return nvs_get_blob(handle, kHeaderKey, nullptr, &stored) == ESP_OK;
+    }
+
     static bool legacy_present(nvs_handle_t handle) {
         std::size_t stored = 0;
         return nvs_get_blob(handle, kLegacyKey, nullptr, &stored) == ESP_OK;
@@ -120,6 +131,38 @@ private:
         if (empty) return got == ESP_ERR_NVS_NOT_FOUND || nvs_erase_key(handle, key) == ESP_OK;
         if (got == ESP_OK && std::equal(bytes, bytes + size, stored.begin())) return true;
         return nvs_set_blob(handle, key, bytes, size) == ESP_OK;
+    }
+
+    // Beside the earlier blob: entries first, the header last, then the blob
+    // goes. A failure removes what this save wrote, so the blob stays whole
+    // and alone (it is still the record: there is no header key).
+    static bool migrate(nvs_handle_t handle, const std::uint8_t* bytes) {
+        bool written[Trust::kTrusted]{};
+        bool ok = true;
+        for (std::size_t i = 0; ok && i < Trust::kTrusted; ++i) {
+            char key[4];
+            entry_key(i, key);
+            const auto* entry = bytes + Trust::kHeaderBytes + i * Trust::kEntryBytes;
+            if (zero(entry, Trust::kEntryBytes)) {
+                ok = put(handle, key, entry, Trust::kEntryBytes, true);
+                continue;
+            }
+            ok = put(handle, key, entry, Trust::kEntryBytes, false);
+            written[i] = ok;
+        }
+        if (ok) ok = put(handle, kHeaderKey, bytes, Trust::kHeaderBytes, false);
+        if (!ok) {
+            for (std::size_t i = 0; i < Trust::kTrusted; ++i) {
+                if (!written[i]) continue;
+                char key[4];
+                entry_key(i, key);
+                (void)nvs_erase_key(handle, key);
+            }
+            return false;
+        }
+        // The new record is whole; now the blob goes (a failure here only
+        // leaves it beside the new keys, which are read first).
+        return nvs_erase_key(handle, kLegacyKey) == ESP_OK;
     }
 
     static bool write(nvs_handle_t handle, const std::uint8_t* bytes) {
