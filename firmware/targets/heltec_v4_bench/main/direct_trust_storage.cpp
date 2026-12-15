@@ -71,10 +71,13 @@ public:
         nvs_handle_t handle = 0;
         if (nvs_open(kDirectTrustNvsNamespace, NVS_READWRITE, &handle) != ESP_OK) return false;
         bool ok = false;
-        if (legacy_present(handle)) {
+        if (legacy_present(handle) && !header_present(handle)) {
             ok = migrate(handle, bytes);
         } else {
+            // The new record is already there (an earlier carry-over whose
+            // blob erase failed): an ordinary save, then the blob goes.
             ok = write(handle, bytes);
+            if (ok && legacy_present(handle)) ok = nvs_erase_key(handle, kLegacyKey) == ESP_OK;
         }
         ok = nvs_commit(handle) == ESP_OK && ok;
         nvs_close(handle);
@@ -82,6 +85,11 @@ public:
     }
 
 private:
+    static bool header_present(nvs_handle_t handle) {
+        std::size_t stored = 0;
+        return nvs_get_blob(handle, kHeaderKey, nullptr, &stored) == ESP_OK;
+    }
+
     static bool legacy_present(nvs_handle_t handle) {
         std::size_t stored = 0;
         return nvs_get_blob(handle, kLegacyKey, nullptr, &stored) == ESP_OK;

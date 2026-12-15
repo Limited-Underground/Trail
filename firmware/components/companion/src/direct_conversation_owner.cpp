@@ -386,6 +386,18 @@ DirectResult DirectConversationOwner::accept(const DeviceNameAuthority& current,
                 cancel();
                 return DirectResult::stale;
             }
+            // An earlier replacement of this device whose old keys are not
+            // retired yet: not a second one (the catalog holds at most one
+            // replaced row per device). Busy: try again once it is finished.
+            for (std::size_t slot = 0; slot < kConversations; ++slot) {
+                if (records_[slot].state == State::retiring_replaced && records_[slot].binding.peer == binding->peer) {
+                    (void)finish_retirement(slot);
+                    if (records_[slot].state == State::retiring_replaced) {
+                        cancel();
+                        return DirectResult::busy;
+                    }
+                }
+            }
             const auto end = records_.begin() + kConversations;
             for (auto other = records_.begin(); other != end; ++other) {
                 if (other->state != State::empty && other->binding.scope == binding->scope) {

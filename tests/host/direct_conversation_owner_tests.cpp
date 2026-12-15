@@ -1180,6 +1180,29 @@ void a_replacement_survives_a_stop_before_the_old_keys_go() {
     f.accept(contact(2));
     CHECK(f.owner->scope_slot(contact(2)) == 0u);
 
+    // #458 review: a second replacement while the first one's old keys are
+    // still not retired is refused (busy), so the catalog never holds two
+    // replaced rows for one device and stays readable after a restart.
+    Fixture h;
+    h.accept(contact(4, 1));
+    auto first = h.review(contact(4, 2));
+    CHECK(h.owner->accept(h.authority, first) == DirectResult::ok);
+    h.pairing.peer_vote = true;
+    h.pairing.scope_retirement_available = false;
+    CHECK(h.owner->finish(h.authority, first) == DirectResult::ok && h.owner->retirement_pending());
+    auto second = h.review(contact(4, 3));
+    CHECK(h.owner->accept(h.authority, second) == DirectResult::busy);
+    h.restart();
+    CHECK(h.owner->healthy() && h.owner->scope_slot(contact(4, 2)) == 1u);
+    // Once the old keys can go, the next replacement goes through.
+    h.pairing.scope_retirement_available = true;
+    second = h.review(contact(4, 3));
+    CHECK(h.owner->accept(h.authority, second) == DirectResult::ok);
+    h.pairing.peer_vote = true;
+    CHECK(h.owner->finish(h.authority, second) == DirectResult::ok);
+    h.restart();
+    CHECK(h.owner->healthy() && !h.owner->retirement_pending() && h.owner->scope_slot(contact(4, 3)));
+
     // A blocked device does not replace anything by code: blocked wins.
     Fixture g;
     g.accept(contact(3, 1));

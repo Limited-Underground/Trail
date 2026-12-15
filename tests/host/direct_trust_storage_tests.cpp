@@ -188,6 +188,14 @@ void the_earlier_blob_is_carried_over_once() {
     CHECK(keys.count("record_v1") == 0 && keys.count("hdr") && keys.count("e00") && keys.count("e02"));
     trust.emplace(storage());
     CHECK(trust->load() && trust->mine(key(3)) == half(9) && trust->contains(key(5)) && trust->contacts_only());
+    // #458 review: the blob left beside a whole new record (its erase failed)
+    // is only erased by the next save; the new keys are not touched.
+    keys["record_v1"] = record;
+    const auto stored = keys;
+    CHECK(trust->set_theirs(key(3), half(8)));
+    CHECK(keys.count("record_v1") == 0 && keys.at("e01") == stored.at("e01") && keys.at("e02") == stored.at("e02"));
+    trust.emplace(storage());
+    CHECK(trust->load() && trust->theirs(key(3)) == half(8) && trust->contains(key(4)) && trust->contains(key(5)));
     // A blob of another length (an earlier layout) is unreadable: fails closed.
     reset(kBenchOthers);
     keys["record_v1"] = std::vector<std::uint8_t>(2192, 1);

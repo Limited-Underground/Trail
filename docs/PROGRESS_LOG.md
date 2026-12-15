@@ -6,16 +6,18 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ### OT-0450 Follow-ups from the D-295 to D-306 reviews: power cuts, trust capacity, quiet restarts (I-373)
 
-Part of #100, Part of #95. Desk work; no board or phone touched. Builds on OT-0449.
+Part of #100, Part of #95. Desk work; no board or phone touched. Builds on OT-0453.
 
 - A chat replaced by a new chat with the same device: the swap is saved first (the new chat in, the old row
   marked replaced, with no authority) and the old keys are retired after; a stop in between is finished at the
   next start, so a power cut never leaves a listed chat without keys. A blocked device still cannot replace a chat
-  by code (tested).
+  by code (tested). A second replacement of the same device while the first one's old keys are still not retired
+  is refused as busy, so the catalog never holds two replaced rows for one device.
 - The trust record's carry-over from the earlier single blob writes every entry key first and the header key
   last, and erases the blob only after that. A power cut at any point leaves the blob or the whole new record,
   never a valid record with contacts missing or contacts-only turned off; with no room the save fails and the blob
-  stays (`direct_trust_storage_tests`: a cut after each number of writes, no room twice, then room).
+  stays (`direct_trust_storage_tests`: a cut after each number of writes, no room twice, then room). A blob left
+  beside a whole new record (its erase failed) is only erased by the next save; the new keys are not touched.
 - Capacity: the board now logs the default NVS's used, free and available entries and the number of trusted
   devices at start. Each used trust entry costs about 5 NVS entries (the header 3), so 32 need about 163 of the
   252 usable; with the PHY calibration and bonds already there the real limit may be lower. The cap (or a
@@ -31,7 +33,7 @@ Part of #100, Part of #95. Desk work; no board or phone touched. Builds on OT-04
   `V1DirectConversationsTest`, `V1DirectStartScreenTest`. Android: `:protocol:test` 178, `:app:testDebugUnitTest`
   1,292 and `:app:testReleaseUnitTest` 1,051, no failures; `lintDebug` no issues.
 
-### OT-0449 A chat by code replaces the old chat with the same device; Unblock forgets the contact (I-373, D-296)
+### OT-0453 A chat by code replaces the old chat with the same device; Unblock forgets the contact (I-373, D-296)
 
 Part of #100, Part of #95. Desk work from the 2026-12-15 bench; no board or phone touched.
 
