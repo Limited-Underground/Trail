@@ -34,6 +34,24 @@ Part of #100. Desk work on top of the board side (OT-0433, OT-0434); no board or
 - Local Windows run, JDK 17: `:protocol:test` 181, `:app:testDebugUnitTest` 1,288, `:app:testReleaseUnitTest`
   1,046, `lintDebug` no issues, V1-Test compile; all passed after merging main `a8ef4da6`.
 
+### OT-0448 A start-again answer still goes while the answering board's pairing waits (D-306, I-373)
+
+Part of #100. Desk work from the 2026-12-15 bench on `8dafd3d3`; no board or phone touched.
+
+- Bench: C1 (chat by code; each board logged one contact-secret half sent and one received) and C2 (End, then
+  Start a chat from Contacts: no Accept, the other window continued) passed. R1 (D-306) failed: after A ended, B's
+  phone sent its quiet request to start again; A's board answered once, and A's phone began the pairing at once.
+  B never heard that answer (its own live chat kept its radio busy), and from then on A's board sent no discovery
+  frame at all, because the main loop sends none while a pairing holds the radio. B's copies went unanswered, and
+  A's pairing waited until its phone request ended after five minutes (not endless; then the queued answers went).
+- Fix: while a pairing holds the radio, the board still sends a waiting answer (only answers: no probes, replies
+  or requests of its own). A copy of the request then gets the same answer and both pairings start.
+- Test: `discovery_board_tests` "the answer goes again during the pairing": the first answer is lost, the
+  answering board is in its pairing (answers only), and the asker's next copy brings the answer with the same code;
+  it fails without the rule.
+- Still slow on the asking side: while its live chat renews keys, its request copies go only now and then (about
+  once a minute on the bench), so the restart may take a minute.
+
 ## 2026-12-14
 
 ### OT-0438 Bench of End, Remove and Block on `4ed3c743` (I-352, D-295, D-296)

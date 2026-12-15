@@ -93,16 +93,28 @@ struct Air {
     explicit Air(std::vector<Board*> b) : boards(std::move(b)) {}
     std::vector<Board*> boards;
     unsigned sent{0}, lost{0};
+    // D-306 (bench 2026-12-15): a board whose pairing holds the radio sends
+    // answers only; and the next answer frames that are lost on the way.
+    std::vector<Board*> pairing;
+    unsigned lose_answers{0};
     void run(std::uint64_t from, std::uint64_t to) {
         for (std::uint64_t t = from; t < to; t += 10) {
             std::vector<std::pair<Board*, std::vector<std::uint8_t>>> frames;
             for (auto* b : boards) {
                 std::array<std::uint8_t, w::kMaxFrameBytes> out{};
                 std::size_t size = 0;
-                if (b->discovery.next_frame(t, out.data(), size)) frames.push_back({b, {out.begin(), out.begin() + size}});
+                const bool answers_only = std::find(pairing.begin(), pairing.end(), b) != pairing.end();
+                if (b->discovery.next_frame(t, out.data(), size, answers_only))
+                    frames.push_back({b, {out.begin(), out.begin() + size}});
             }
             sent += static_cast<unsigned>(frames.size());
             if (frames.size() > 1) { lost += static_cast<unsigned>(frames.size()); continue; }
+            if (frames.size() == 1 && (frames[0].second[2] & 0x0fU) == static_cast<std::uint8_t>(w::FrameType::answer) &&
+                lose_answers != 0) {
+                --lose_answers;
+                ++lost;
+                continue;
+            }
             for (auto& [from_board, bytes] : frames) {
                 for (auto* b : boards) if (b != from_board) CHECK(b->discovery.on_frame(bytes.data(), bytes.size(), t));
             }
@@ -950,6 +962,52 @@ void starting_again_needs_a_contact_and_the_phone() {
     ++groups;
 }
 
+// D-306 (bench 2026-12-15): A ended the chat; B's text went unanswered and
+// its phone asked to start again. A's board answered and its phone began the
+// pairing at once, so A's radio belonged to the pairing; B never heard that
+// first answer. A must still answer B's next copy while its pairing waits
+// (answers only), or nothing starts until the pairing's request ends.
+void an_again_answer_still_goes_while_the_pairing_waits() {
+    scenario = "D-306 the answer goes again during the pairing";
+    Board ana(1, "Ana"), bob(2, "Bob", false);
+    Keys ana_keys, bob_keys;
+    ContactHalf one{}, two{};
+    one.fill(0x51);
+    two.fill(0x52);
+    ContactSecret secret{};
+    CHECK(contact_secret(one, two, secret));
+    ana_keys.trusted.push_back(bob.identity);
+    ana_keys.secrets.emplace_back(bob.identity, secret);
+    bob_keys.trusted.push_back(ana.identity);
+    bob_keys.secrets.emplace_back(ana.identity, secret);
+    ana.discovery.set_policy(&ana_keys);
+    bob.discovery.set_policy(&bob_keys);
+    bob.discovery.set_phone_linked(true);
+    Air air({&ana, &bob});
+    air.lose_answers = 1;  // Bob's first answer is not heard by Ana
+    std::uint64_t t = 10000;
+    CHECK(ana.phone(again_with(bob.identity), t).status == Status::ok);
+    air.run(t, t + 2000);
+    t += 2000;
+    // Bob's board answered and gave its phone the start; the phone began, so
+    // Bob's radio now belongs to that pairing.
+    const auto sb = bob.simple(Op::start, t);
+    CHECK(sb.status == Status::ok && sb.discovery.again == 1 && air.lost >= 1);
+    CHECK(bob.discovery.claim_start(PairingRole::responder, sb.discovery.code, t));
+    air.pairing.push_back(&bob);
+    CHECK(ana.simple(Op::start, t).status == Status::busy);  // Ana heard nothing yet
+    // Ana repeats her request; Bob answers it although his pairing holds the radio.
+    air.run(t, t + 8000);
+    t += 8000;
+    const auto sa = ana.simple(Op::start, t);
+    CHECK(sa.status == Status::ok && sa.discovery.role == 1 && sa.discovery.again == 1 &&
+          sa.discovery.code == sb.discovery.code);
+    // Without that rule nothing would come: a board in a pairing sends no
+    // other discovery frame (no probe reply, no request of its own).
+    CHECK(bob.discovery.queued_frames() == 0);
+    ++groups;
+}
+
 }  // namespace
 
 int main() {
@@ -970,6 +1028,7 @@ int main() {
     a_second_accept_waits_for_the_first_start();
     three_people_listed();
     starting_again_needs_a_contact_and_the_phone();
+    an_again_answer_still_goes_while_the_pairing_waits();
     std::cout << "PASS " << groups << " board discovery groups\n";
     return 0;
 }

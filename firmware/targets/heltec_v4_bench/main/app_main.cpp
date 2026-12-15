@@ -928,11 +928,16 @@ extern "C" void app_main() {
                 opentrail::target::heltec_v4_bench::log_direct_location();
             }
             // D-271 checkpoint 2: people nearby. One frame at a time into an
-            // empty queue, never during a pairing, a QR join or a board pair,
-            // and never ahead of another owner's waiting frame or work (a chat
-            // or group message between its retries).
+            // empty queue, never during a QR join or a board pair, and never
+            // ahead of another owner's waiting frame or work (a chat or group
+            // message between its retries). During a pairing only a waiting
+            // answer goes (D-306, bench 2026-12-15): a request to start again
+            // starts this board's pairing at once, and if the asker did not
+            // hear the answer, its copies must still get it, or nothing starts
+            // until the pairing's request ends five minutes later.
             bool discovery_sent = false;
-            if (pairing_size == 0 && tx_allowed && !g_board_pairing.active() && !g_board_messaging.owns_radio() &&
+            const bool discovery_answers_only = g_board_pairing.active();
+            if (pairing_size == 0 && tx_allowed && !g_board_messaging.owns_radio() &&
                 !g_pairing_frame_queued && !g_group_join.active() && !g_join_frame_queued &&
                 !g_group_messages.frame_queued() && !g_group_messages.has_work() &&
                 !direct.frame_queued() && !direct.has_work() &&
@@ -941,7 +946,7 @@ extern "C" void app_main() {
                 std::array<std::uint8_t, opentrail::protocol::discovery::kMaxFrameBytes> discovery_out{};
                 std::size_t discovery_size = 0;
                 if (opentrail::target::heltec_v4_bench::direct_discovery_next_frame(
-                        elapsed_ms, discovery_out.data(), discovery_size)) {
+                        elapsed_ms, discovery_out.data(), discovery_size, discovery_answers_only)) {
                     const bool accepted = g_lora.send({discovery_out.data(), discovery_size}, elapsed_ms).accepted();
                     discovery_sent = accepted;
                     if (accepted) g_discovery_frame_queued = true;
