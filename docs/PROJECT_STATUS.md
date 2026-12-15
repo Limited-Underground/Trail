@@ -252,6 +252,9 @@ the oldest, which keeps its slow resend timer, and all follow at once when the o
 Send stays on while the app is busy: a typed text tapped while an earlier request is out waits its turn, in tap
 order, in chats outside a group and in group chats (2026-12-11 bench, I-334; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0445-send-stays-on-while-the-app-is-busy-i-334)).
+In a chat outside a group a waiting text whose chat paused meanwhile is now held back and named, not sent
+(D-276; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0454-a-text-waiting-its-turn-in-a-chat-outside-a-group-is-held-if-the-chat-paused-meanwhile-d-276)).
 End, Remove from contacts and Block follow D-295 and D-296 on the board: End keeps the other device trusted, so
 either person can start the chat again from Contacts without a search, a code or an Accept, also while the other
 device is not discoverable (a request only the two boards' contact secret can make); Remove makes the board forget

@@ -402,6 +402,41 @@ class BleDirectSessionTest {
     }
 
     @Test
+    fun aTextWaitingWhenItsChatPausesIsHeldBackAndNamed() {
+        // OT-0454 (D-276): the pause is checked again when a waiting text's turn comes, not only when it was typed.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")))
+        h.session.lost(h.last.first)
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "two")))
+        val two = h.last.first
+        // Typed while "two" is out, before the chat paused: both wait their turn.
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "three")))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, V1DirectChatRules.assistanceLabel)))
+        assertFalse(h.session.state().chats.single().pause.paused)
+        // "two" gets no answer from the device either: now the chat is paused.
+        h.session.lost(two)
+        assertTrue(h.session.state().chats.single().pause.paused)
+
+        val before = h.sent.size
+        assertTrue(h.session.poll())
+        assertEquals(V1DirectChatRules.assistanceLabel, assertIs<CompanionDirectCommand.Send>(h.last.second).text.text,
+            "Need assistance still goes")
+        h.answer(plain(CompanionDirectOperation.SEND))
+        h.session.poll()
+        val written = h.sent.drop(before).mapNotNull { (it.second as? CompanionDirectCommand.Send)?.text?.text }
+        assertFalse("three" in written, "held back, not sent")
+        assertTrue(h.store.model.messages(binding).none { it.text == "three" }, "it never left this phone")
+        assertEquals(V1DirectChatRules.unsent(V1DirectSendGuard.PAUSED.notice, listOf("three")),
+            h.session.state().noticeFor(binding))
+        assertEquals(V1DirectSendGuard.PAUSED, h.refused.last(), "logged by name")
+        // Not sent by itself later either.
+        repeat(5) { if (h.session.poll()) h.session.lost(h.last.first) }
+        assertTrue(h.sent.none { (it.second as? CompanionDirectCommand.Send)?.text?.text == "three" })
+    }
+
+    @Test
     fun everySendTurnedAwaySaysWhyInItsChatAndLogsTheCheck() {
         // I-330, 2026-12-11 PM bench: a typed text and Send did nothing, with no notice and nothing in the log.
         val h = Harness()
