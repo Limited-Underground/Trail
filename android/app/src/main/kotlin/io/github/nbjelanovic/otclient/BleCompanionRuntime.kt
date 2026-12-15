@@ -73,6 +73,8 @@ internal const val ACTION_RESULT_TIMEOUT_MILLIS = 10_000L
 internal const val GROUP_CHAT_POLL_MILLIS = 5_000L
 /** Location reads and the phone's fix are looked at this often while the device is connected (D-287). */
 internal const val LOCATION_TICK_MILLIS = 5_000L
+/** A Share off the device did not take goes again this long after (off always wins). */
+internal const val LOCATION_OFF_RETRY_MILLIS = 2_000L
 /** I-212: members' positions are read every second group chat poll (10 s; they change once a minute). */
 internal const val GROUP_LOCATION_POLL_TICKS = 2
 private const val F7_TEXT_DELIVERY_TIMEOUT_MILLIS = 30_000L
@@ -2620,8 +2622,10 @@ class BleCompanionRuntime(
             override fun status(): V1LocationScopeStatus =
                 if (current()) locationStaysOn.status(key) else V1LocationScopeStatus.UNKNOWN
 
-            override fun shareOn(result: (CompanionLocationStatus?) -> Unit) =
+            override fun shareOn(result: (CompanionLocationStatus?) -> Unit) {
+                if (current()) locationStaysOn.turnedOn(key)
                 queueLocation(key, CompanionLocationOperation.SHARE_ON, current, result)
+            }
 
             override fun shareOff() {
                 if (!current()) return
@@ -2643,22 +2647,44 @@ class BleCompanionRuntime(
         return V1GroupLocationAuthority(binding, board, current)
     }
 
-    private class QueuedLocation(val operation: CompanionLocationOperation, val result: (CompanionLocationStatus?) -> Unit)
+    /** [notBefore]: a Share off sent again waits this long, so a failing write never loops. */
+    private class QueuedLocation(val operation: CompanionLocationOperation, val result: (CompanionLocationStatus?) -> Unit,
+        val notBefore: Long = 0L)
 
     private fun queueLocation(key: V1LocationKey, operation: CompanionLocationOperation, current: () -> Boolean,
         result: (CompanionLocationStatus?) -> Unit) {
         if (!current()) return result(null)
-        locationCommands.remove(key)?.result?.invoke(null)
+        // A newer tap replaces an older one; the older one is simply not sent (its screen shows the device's state).
+        locationCommands.remove(key)
         locationCommands[key] = QueuedLocation(operation, result)
         pumpAutomaticConfiguration()
     }
 
-    /** Sends the oldest tap waiting for the lane. False: nothing went (its chat or group is gone). */
+    private fun locationCommandReady(): Boolean {
+        val now = confirmationClockMillis()
+        return locationCommands.values.any { now >= it.notBefore }
+    }
+
+    /**
+     * Sends the oldest tap waiting for the lane. False: nothing went. Share off is never dropped while its chat or group
+     * exists: a refused or unanswered one (or the device's "unavailable") goes again [LOCATION_OFF_RETRY_MILLIS] later.
+     */
     private fun sendQueuedLocation(session: BleConfigurationSession): Boolean {
-        val (key, queued) = locationCommands.entries.first()
+        val now = confirmationClockMillis()
+        val (key, queued) = locationCommands.entries.firstOrNull { now >= it.value.notBefore } ?: return false
         locationCommands.remove(key)
-        val sent = session.sendLocation(key, queued.operation) { reply -> queued.result(reply?.status) }
-        if (!sent) queued.result(null)
+        val off = queued.operation == CompanionLocationOperation.SHARE_OFF
+        fun again() {
+            if (!off || key in locationCommands || key !in session.locationKeys()) return
+            locationCommands[key] = QueuedLocation(queued.operation, queued.result,
+                confirmationClockMillis() + LOCATION_OFF_RETRY_MILLIS)
+        }
+        val sent = session.sendLocation(key, queued.operation) { reply ->
+            // No answer, or the device could not store the off yet ("unavailable"): it goes again. A refusal is final.
+            if (off && (reply == null || reply.status == CompanionLocationStatus.UNAVAILABLE)) again()
+            else queued.result(reply?.status)
+        }
+        if (!sent) { if (off) again() else queued.result(null) }
         return sent
     }
 
@@ -2677,7 +2703,10 @@ class BleCompanionRuntime(
      */
     private fun updatePhoneGps() {
         val source = phoneFixSource ?: return
-        val wanted = !closed && state is BleRuntimeState.Ready && locationStaysOn.phoneWanted
+        // Only the chats and groups that exist now count: one that went away never keeps the GPS on.
+        val session = configurationSession?.takeIf { state is BleRuntimeState.Ready }
+        locationStaysOn.retain(session?.locationKeys().orEmpty())
+        val wanted = !closed && session != null && locationStaysOn.phoneWanted
         if (wanted && !phoneGpsRunning) {
             phoneGpsRunning = runCatching {
                 source.start { latitude, longitude, capturedAtMs ->
@@ -2690,9 +2719,11 @@ class BleCompanionRuntime(
             phoneGpsRunning = false
             runCatching { source.stop() }
         }
-        if (wanted != phoneGpsWanted) {
-            phoneGpsWanted = wanted
-            runCatching { onPhoneGpsWanted(wanted) }
+        // The service adds the location type only while the GPS really runs.
+        val running = wanted && phoneGpsRunning
+        if (running != phoneGpsWanted) {
+            phoneGpsWanted = running
+            runCatching { onPhoneGpsWanted(running) }
         }
     }
 
@@ -2700,7 +2731,7 @@ class BleCompanionRuntime(
     private fun scheduleLocation() {
         if (locationTimer != null || closed || state !is BleRuntimeState.Ready) return
         // Only where this phone can feed its device (the service attached its GPS); screens ask by themselves.
-        if (!locationStaysOn.rounds && !locationStaysOn.phoneWanted) return
+        if (!locationStaysOn.rounds && !locationStaysOn.phoneWanted && locationCommands.isEmpty() && !phoneGpsRunning) return
         val session = configurationSession ?: return
         val callbackGeneration = generation
         locationTimer = scheduler.schedule(LOCATION_TICK_MILLIS) {
@@ -2746,7 +2777,8 @@ class BleCompanionRuntime(
         if(pumpingAutomaticConfiguration || deliveringObserver || state !is BleRuntimeState.Ready ||
             pendingAction!=null || pendingStatusRefresh!=null || groupConfirmationSession?.busy==true) return
         val session=configurationSession ?: return
-        if (session.busy || (locationCommands.isEmpty() && !locationStaysOn.due(session.locationKeys()) &&
+        if (phoneGpsRunning) updatePhoneGps()
+        if (session.busy || (!locationCommandReady() && !locationStaysOn.due(session.locationKeys()) &&
                 !session.groupSendWaiting && !session.groupActionWaiting &&
                 !automaticNameReadPending && !automaticTimeSyncPending &&
                 !automaticGroupReadPending && !groupChatDue && !session.groupMessagesWaiting &&
@@ -2763,7 +2795,7 @@ class BleCompanionRuntime(
                 pendingStatusRefresh==null && !session.busy && groupConfirmationSession?.busy!=true) {
                 when {
                     // A location tap (Share off above all) goes before any automatic question.
-                    locationCommands.isNotEmpty() -> if (!sendQueuedLocation(session) && !session.busy) continue
+                    locationCommandReady() -> if (!sendQueuedLocation(session) && !session.busy) continue
                     // I-331: a group text the person sent while the lane was held goes before any automatic question.
                     session.groupSendWaiting -> if (!session.sendWaitingGroupText() && !session.busy) break
                     // I-202: a group action the person tapped while the lane was held goes next.

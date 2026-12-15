@@ -139,6 +139,33 @@ class V1LocationStaysOnTest {
         assertFalse(model.status(group).canRequest)
     }
 
+    @Test fun aChatOrGroupThatWentAwayNeverKeepsThePhoneGpsOn() {
+        model.answered(group, reply(CompanionLocationOperation.STATE, CompanionLocationFlags.SHARING))
+        assertTrue(model.phoneWanted)
+        model.retain(listOf(chat))
+        assertFalse(model.phoneWanted)
+        assertEquals(V1MySharing.UNKNOWN, model.status(group).sharing)
+    }
+
+    @Test fun aLateAnswerNeverShowsSharingOnAfterStop() {
+        model.answered(chat, reply(CompanionLocationOperation.STATE, CompanionLocationFlags.SHARING))
+        model.turnedOff(chat)
+        // A Share on or State answered before the off went still says "sharing": shown off, no GPS.
+        model.answered(chat, reply(CompanionLocationOperation.SHARE_ON, CompanionLocationFlags.SHARING))
+        model.answered(chat, reply(CompanionLocationOperation.STATE, CompanionLocationFlags.SHARING))
+        assertEquals(V1MySharing.OFF, model.status(chat).sharing)
+        assertFalse(model.phoneWanted)
+        // The device could not store the off yet: still off here.
+        model.answered(chat, reply(CompanionLocationOperation.SHARE_OFF, CompanionLocationFlags.SHARING,
+            CompanionLocationStatus.UNAVAILABLE))
+        assertEquals(V1MySharing.OFF, model.status(chat).sharing)
+        model.answered(chat, reply(CompanionLocationOperation.SHARE_OFF, 0))
+        // Taken; a new Share on counts as the device says.
+        model.turnedOn(chat)
+        model.answered(chat, reply(CompanionLocationOperation.SHARE_ON, CompanionLocationFlags.SHARING))
+        assertEquals(V1MySharing.NO_FIX, model.status(chat).sharing)
+    }
+
     @Test fun aLostLinkForgetsEverythingTheDeviceSaid() {
         model.answered(chat, reply(CompanionLocationOperation.STATE, CompanionLocationFlags.SHARING))
         model.phoneFix(1.0, 1.0, now - 1)

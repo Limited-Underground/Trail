@@ -33,6 +33,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.nbjelanovic.otprotocol.CompanionLocationStatus
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 
 /** What the phone itself allows, for the step it still needs while the device has no GPS fix (D-287). */
@@ -104,11 +107,16 @@ internal class V1LocationShare internal constructor(private val authority: () ->
     fun read() { status = current()?.board?.status() ?: V1LocationScopeStatus.UNKNOWN }
     fun refresh() { current()?.board?.refresh() }
 
+    /** Each tap's number: an answer to an older tap (a Share on that Stop replaced) changes nothing on screen. */
+    private var tap = 0
+
     fun shareOn() {
         val board = current()?.board ?: run { message = R.string.location_share_failed; return }
         message = null
         waiting = true
+        val mine = ++tap
         board.shareOn { result ->
+            if (mine != tap) return@shareOn
             waiting = false
             message = V1LocationShareRules.shareResult(result)
             read()
@@ -116,7 +124,9 @@ internal class V1LocationShare internal constructor(private val authority: () ->
     }
 
     fun shareOff() {
+        tap++
         message = null
+        waiting = false
         current()?.board?.shareOff()
         read()
     }
@@ -125,7 +135,9 @@ internal class V1LocationShare internal constructor(private val authority: () ->
         val board = current()?.board ?: run { message = R.string.location_request_failed; return }
         message = null
         waiting = true
+        val mine = ++tap
         board.request { result ->
+            if (mine != tap) return@request
             waiting = false
             read()
             message = V1LocationShareRules.requestResult(result, status)
@@ -133,17 +145,23 @@ internal class V1LocationShare internal constructor(private val authority: () ->
     }
 }
 
-/** Polls the device's answer each second (and asks it again every 5 s) while the controls are on screen. */
+/**
+ * Polls the device's answer each second (and asks it again every 5 s) while the controls are on screen and the app is
+ * started; in the background the service's own 30 s reads are enough.
+ */
 @Composable
 internal fun rememberV1LocationShare(key: Any, authority: () -> V1GroupLocationAuthority?): V1LocationShare {
     val latest by rememberUpdatedState(authority)
     val share = remember(key) { V1LocationShare { latest() } }
-    LaunchedEffect(share) {
-        var tick = 0
-        while (true) {
-            if (tick++ % 5 == 0) share.refresh()
-            share.read()
-            delay(1_000)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(share, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var tick = 0
+            while (true) {
+                if (tick++ % 5 == 0) share.refresh()
+                share.read()
+                delay(1_000)
+            }
         }
     }
     return share

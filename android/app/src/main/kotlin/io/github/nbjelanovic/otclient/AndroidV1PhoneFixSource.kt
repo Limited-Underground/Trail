@@ -27,15 +27,15 @@ internal class AndroidV1PhoneFixSource(context: Context) : V1PhoneFixSource {
         if (listener != null) return true
         val manager = gps ?: return false
         if (app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return false
-        val enabled = runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
-        if (!enabled) return false
         val next = object : LocationListener {
             override fun onLocationChanged(location: Location) {
                 if (listener !== this || location.provider != LocationManager.GPS_PROVIDER) return
                 onFix(location.latitude, location.longitude, location.elapsedRealtimeNanos / 1_000_000)
             }
 
-            override fun onProviderDisabled(provider: String) { if (listener === this) stop() }
+            // Location turned off and on again: the request stays registered and fixes come again; nothing to stop.
+            override fun onProviderDisabled(provider: String) = Unit
+            override fun onProviderEnabled(provider: String) = Unit
 
             @Deprecated("Required by the location listener on older Android versions")
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit

@@ -113,6 +113,8 @@ internal class V1LocationStaysOn(private val nowMs: () -> Long) {
     var rounds = false
 
     private val answers = HashMap<V1LocationKey, Int>()
+    /** Turned off on this phone and not yet confirmed by the device: no late answer may show it on again. */
+    private val offPending = HashSet<V1LocationKey>()
     private val asked = LinkedHashSet<V1LocationKey>()
     private val requestedAt = HashMap<V1LocationKey, Long>()
     private var lastRound: Long? = null
@@ -122,8 +124,21 @@ internal class V1LocationStaysOn(private val nowMs: () -> Long) {
     private var sentSample = 0L
     private var sentAt: Long? = null
 
-    /** The device shares at least one chat or group, as last read. */
+    /** The device shares at least one chat or group that exists now, as last read ([retain] keeps it current). */
     val sharesAny: Boolean get() = answers.values.any { it and CompanionLocationFlags.SHARING != 0 }
+
+    /**
+     * Forgets every chat and group that is gone (ended, blocked, left, rule set to Off). Called before the phone GPS is
+     * decided on, so a scope that went away never keeps the GPS or the location service type running (D-287).
+     */
+    fun retain(scopes: Collection<V1LocationKey>) {
+        val live = scopes as? Set<V1LocationKey> ?: scopes.toSet()
+        answers.keys.retainAll(live)
+        offPending.retainAll(live)
+        requestedAt.keys.retainAll(live)
+        asked.retainAll(live)
+        if (!phoneWanted) latestFix = null
+    }
 
     /** This phone's GPS should run: the device shares and has said its own GPS has no fix. */
     val phoneWanted: Boolean get() = sharesAny && boardFix == false
@@ -157,7 +172,16 @@ internal class V1LocationStaysOn(private val nowMs: () -> Long) {
         val fixBits = CompanionLocationFlags.BOARD_FIX or CompanionLocationFlags.PHONE_FIX
         for (entry in answers.entries) entry.setValue(entry.value and fixBits.inv() or (reply.flags and fixBits))
         if (key == null) return
-        answers[key] = reply.flags
+        var flags = reply.flags
+        if (key in offPending) {
+            // A Share on or State answered before the Share off went: it must not show sharing on again.
+            if (reply.operation == CompanionLocationOperation.SHARE_OFF && reply.status == CompanionLocationStatus.OK) {
+                offPending.remove(key)
+            } else {
+                flags = flags and CompanionLocationFlags.SHARING.inv()
+            }
+        }
+        answers[key] = flags
         if (reply.operation == CompanionLocationOperation.REQUEST && reply.status == CompanionLocationStatus.OK) {
             requestedAt[key] = now
         }
@@ -165,9 +189,13 @@ internal class V1LocationStaysOn(private val nowMs: () -> Long) {
 
     /** Turning sharing off acts at once on this side too, before the device's answer. */
     fun turnedOff(key: V1LocationKey) {
+        offPending.add(key)
         val previous = answers[key] ?: return
         answers[key] = previous and CompanionLocationFlags.SHARING.inv()
     }
+
+    /** Share on tapped again: the device's next answer counts as it is. */
+    fun turnedOn(key: V1LocationKey) { offPending.remove(key) }
 
     /** A fix from this phone's GPS. Kept only while fresh, and only while the device needs it. */
     fun phoneFix(latitude: Double, longitude: Double, capturedAtMs: Long) {
@@ -189,9 +217,7 @@ internal class V1LocationStaysOn(private val nowMs: () -> Long) {
     fun next(scopes: Collection<V1LocationKey>): Work? {
         val now = nowMs()
         val live = scopes.toSet()
-        answers.keys.retainAll(live)
-        requestedAt.keys.retainAll(live)
-        asked.retainAll(live)
+        retain(live)
         if (phoneDue(now)) {
             val fix = checkNotNull(latestFix)
             sentSample = fix.capturedAt
@@ -210,6 +236,7 @@ internal class V1LocationStaysOn(private val nowMs: () -> Long) {
     /** The link to the device ended: nothing is known until it answers again. */
     fun reset() {
         answers.clear()
+        offPending.clear()
         asked.clear()
         requestedAt.clear()
         lastRound = null

@@ -3786,10 +3786,123 @@ class BleCompanionRuntimeTest {
         assertFalse(gps.running)
     }
 
+    /** A connected group that shares location, its first State asked; [serve] answers location and group frames. */
+    private class SharingGroup(gps: FakePhoneFix, wanted: MutableList<Boolean>) {
+        val wire = GroupRosterResponseFixture
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = {}, phoneSource = gps,
+            onPhoneGpsWanted = { wanted += it })
+        val locationFrames = mutableListOf<ByteArray>()
+        private var served: UInt? = null
+        /** Location replies by operation; a missing entry answers OK with [flags]. */
+        var statusFor: (Int) -> Int = { 1 }
+
+        init {
+            f.name(); f.clock()
+            f.facade.connections.last().immediate = true
+            f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS)
+            f.respond(0x8f, wire.message(wire.DISCOVER))
+            for (offset in wire.rosterBytes().indices step 42) f.respond(0x8f, wire.rosterResult(0, offset))
+            for (slot in 1..3) f.respond(0x8f, wire.message(wire.READ_ROSTER, wire.MISSING))
+        }
+
+        fun serve(flags: Int) {
+            repeat(50) {
+                val frame = f.last()
+                if (frame.exchangeId == served) return
+                served = frame.exchangeId
+                when (frame.kind) {
+                    CompanionGroupConfigurationCodec.REQUEST_KIND ->
+                        f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, frame.payload[5], 5, 0))
+                    CompanionLocationCodec.REQUEST_KIND -> {
+                        locationFrames += frame.payload
+                        val reply = java.nio.ByteBuffer.allocate(28).put(2).put(frame.payload[1])
+                            .put(statusFor(frame.payload[1].toInt()).toByte())
+                            .put(flags.toByte()).put(frame.payload, 4, 16).putLong(0).array()
+                        f.respond(0x8c, reply)
+                    }
+                    else -> return
+                }
+            }
+            error("the phone kept asking")
+        }
+
+        /** The device's groups read again, now without this group (left, removed or its rule set to Off). */
+        fun groupGone() {
+            assertTrue(f.runtime.submitBoardGroupAction(V1BoardGroupAction.Refresh))
+            f.respond(0x8f, wire.message(wire.DISCOVER))
+            repeat(4) { f.respond(0x8f, wire.message(wire.READ_ROSTER, wire.MISSING)) }
+            assertTrue(f.runtime.boardGroupState().groups.isEmpty())
+        }
+    }
+
+    @Test
+    fun thePhoneGpsStopsAsSoonAsTheLastSharedGroupGoes() {
+        // Review of #454 (D-287): a scope that went away must never keep the GPS or the location service type on.
+        val gps = FakePhoneFix()
+        val wanted = mutableListOf<Boolean>()
+        val g = SharingGroup(gps, wanted)
+        g.serve(CompanionLocationFlags.SHARING)
+        assertTrue(gps.running)
+        assertEquals(listOf(true), wanted)
+        g.groupGone()
+        // No fix and no location answer arrive: the next tick alone stops it.
+        g.f.scheduler.advanceBy(LOCATION_TICK_MILLIS)
+        assertFalse(gps.running)
+        assertEquals(listOf(true, false), wanted)
+        g.f.owner?.close()
+    }
+
+    @Test
+    fun theLocationTypeIsAskedForOnlyWhenThePhoneGpsReallyStarted() {
+        val gps = FakePhoneFix().apply { startResult = false }
+        val wanted = mutableListOf<Boolean>()
+        val g = SharingGroup(gps, wanted)
+        g.serve(CompanionLocationFlags.SHARING)
+        assertFalse(gps.running)
+        assertTrue(wanted.isEmpty(), "no location type while the GPS could not start")
+        // Allowed later (permission granted): the next tick starts it, and only then is the type added.
+        gps.startResult = true
+        g.f.scheduler.advanceBy(LOCATION_TICK_MILLIS)
+        assertTrue(gps.running)
+        assertEquals(listOf(true), wanted)
+        g.f.owner?.close()
+    }
+
+    @Test
+    fun shareOffIsSentAgainUntilTheDeviceTakesItAndNoLateAnswerShowsSharingOn() {
+        val gps = FakePhoneFix()
+        val g = SharingGroup(gps, mutableListOf())
+        g.serve(CompanionLocationFlags.SHARING or CompanionLocationFlags.BOARD_FIX)
+        val group = g.f.runtime.boardGroupState().groups.single()
+        val board = assertNotNull(g.f.runtime.groupLocationAuthority(group)).board
+        assertEquals(V1MySharing.DEVICE_GPS, board.status().sharing)
+        // The device cannot store the off yet: it is sent again 2 s later, until it says OK.
+        g.statusFor = { op -> if (op == 7) 3 else 1 }
+        board.shareOff()
+        g.serve(CompanionLocationFlags.SHARING or CompanionLocationFlags.BOARD_FIX)
+        val offs = { g.locationFrames.count { it[1].toInt() == 7 } }
+        assertEquals(1, offs())
+        // A late answer that still says "sharing" never shows it on again.
+        assertEquals(V1MySharing.OFF, board.status().sharing)
+        g.f.now += LOCATION_OFF_RETRY_MILLIS
+        g.f.scheduler.advanceBy(LOCATION_TICK_MILLIS)
+        g.statusFor = { 1 }
+        g.serve(CompanionLocationFlags.BOARD_FIX)
+        assertEquals(2, offs())
+        assertEquals(V1MySharing.OFF, board.status().sharing)
+        g.f.now += LOCATION_OFF_RETRY_MILLIS
+        g.f.scheduler.advanceBy(LOCATION_TICK_MILLIS)
+        g.serve(CompanionLocationFlags.BOARD_FIX)
+        assertEquals(2, offs(), "taken: not sent again")
+        g.f.owner?.close()
+    }
+
     private class FakePhoneFix : V1PhoneFixSource {
         var running = false
+        var startResult = true
         private var onFix: ((Double, Double, Long) -> Unit)? = null
         override fun start(onFix: (latitude: Double, longitude: Double, capturedAtMs: Long) -> Unit): Boolean {
+            if (!startResult) return false
             running = true
             this.onFix = onFix
             return true
