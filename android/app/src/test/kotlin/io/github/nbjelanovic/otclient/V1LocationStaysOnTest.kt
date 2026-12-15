@@ -166,6 +166,19 @@ class V1LocationStaysOnTest {
         assertEquals(V1MySharing.NO_FIX, model.status(chat).sharing)
     }
 
+    @Test fun aRefusedStopShowsWhatTheDeviceSaysAndReadsItAgain() {
+        model.answered(chat, reply(CompanionLocationOperation.STATE, CompanionLocationFlags.SHARING))
+        model.next(scopes); model.next(scopes)
+        model.turnedOff(chat)
+        model.answered(chat, reply(CompanionLocationOperation.SHARE_OFF, CompanionLocationFlags.SHARING,
+            CompanionLocationStatus.DENIED))
+        // The device's word, not a masked "off", and its state is asked again at once.
+        assertEquals(V1MySharing.NO_FIX, model.status(chat).sharing)
+        assertEquals(V1LocationStaysOn.Work.State(chat), model.next(scopes))
+        model.answered(chat, reply(CompanionLocationOperation.STATE, CompanionLocationFlags.SHARING))
+        assertEquals(V1MySharing.NO_FIX, model.status(chat).sharing)
+    }
+
     @Test fun aLostLinkForgetsEverythingTheDeviceSaid() {
         model.answered(chat, reply(CompanionLocationOperation.STATE, CompanionLocationFlags.SHARING))
         model.phoneFix(1.0, 1.0, now - 1)

@@ -3884,13 +3884,13 @@ class BleCompanionRuntimeTest {
         assertEquals(1, offs())
         // A late answer that still says "sharing" never shows it on again.
         assertEquals(V1MySharing.OFF, board.status().sharing)
-        g.f.now += LOCATION_OFF_RETRY_MILLIS
+        g.f.now += LOCATION_OFF_RETRY_MS
         g.f.scheduler.advanceBy(LOCATION_TICK_MILLIS)
         g.statusFor = { 1 }
         g.serve(CompanionLocationFlags.BOARD_FIX)
         assertEquals(2, offs())
         assertEquals(V1MySharing.OFF, board.status().sharing)
-        g.f.now += LOCATION_OFF_RETRY_MILLIS
+        g.f.now += LOCATION_OFF_RETRY_MS
         g.f.scheduler.advanceBy(LOCATION_TICK_MILLIS)
         g.serve(CompanionLocationFlags.BOARD_FIX)
         assertEquals(2, offs(), "taken: not sent again")

@@ -14,6 +14,8 @@ internal const val PHONE_POSITION_EVERY_MS = 5_000L
 internal const val LOCATION_STATE_EVERY_MS = 30_000L
 /** One Request location at a time: the next may go 60 s later, answered or not (D-288). */
 internal const val LOCATION_REQUEST_AGAIN_MS = 60_000L
+/** A Share off the device did not take goes again this long after (off always wins). */
+internal const val LOCATION_OFF_RETRY_MS = 2_000L
 
 /** Labels for the older Group and People screens. Sharing itself is now held by the device (D-286). */
 enum class PhoneLocationState(val label: String) {
@@ -174,9 +176,13 @@ internal class V1LocationStaysOn(private val nowMs: () -> Long) {
         if (key == null) return
         var flags = reply.flags
         if (key in offPending) {
-            // A Share on or State answered before the Share off went: it must not show sharing on again.
-            if (reply.operation == CompanionLocationOperation.SHARE_OFF && reply.status == CompanionLocationStatus.OK) {
+            // A Share on or State answered before the Share off went: it must not show sharing on again. The device's
+            // final word on the off (taken, or refused) ends the wait; a refused off shows what the device says, and
+            // the state is read again. Only "unavailable" keeps the off waiting (it goes again).
+            if (reply.operation == CompanionLocationOperation.SHARE_OFF &&
+                reply.status != CompanionLocationStatus.UNAVAILABLE) {
                 offPending.remove(key)
+                if (reply.status != CompanionLocationStatus.OK) asked.add(key)
             } else {
                 flags = flags and CompanionLocationFlags.SHARING.inv()
             }
@@ -290,4 +296,49 @@ internal interface V1PhoneFixSource {
     /** Starts the GPS; [onFix] runs on the owner thread. False: it cannot start now (permission, GPS off). */
     fun start(onFix: (latitude: Double, longitude: Double, capturedAtMs: Long) -> Unit): Boolean
     fun stop()
+}
+
+/**
+ * The location taps waiting for the lane, one per chat or group (D-286: a busy moment never turns one away). Off always
+ * wins: only a new Share on replaces a waiting Share off, and a Request never replaces a waiting Share on or off (it is
+ * answered "not sent" instead). A Share off that got no answer, or the device's "unavailable", waits
+ * [LOCATION_OFF_RETRY_MS] and goes again, unless the person tapped Share on meanwhile.
+ */
+internal class V1LocationTaps(private val nowMs: () -> Long) {
+    class Tap(val operation: CompanionLocationOperation, val result: (CompanionLocationStatus?) -> Unit,
+        val notBefore: Long = 0L)
+
+    private val taps = linkedMapOf<V1LocationKey, Tap>()
+
+    val isEmpty: Boolean get() = taps.isEmpty()
+
+    fun queue(key: V1LocationKey, operation: CompanionLocationOperation, result: (CompanionLocationStatus?) -> Unit) {
+        val waiting = taps[key]
+        if (waiting != null && operation == CompanionLocationOperation.REQUEST &&
+            waiting.operation != CompanionLocationOperation.REQUEST) return result(null)
+        // A newer tap replaces an older one; the older one is simply not sent (its screen shows the device's state).
+        taps.remove(key)
+        taps[key] = Tap(operation, result)
+    }
+
+    fun ready(): Boolean { val now = nowMs(); return taps.values.any { now >= it.notBefore } }
+
+    /** The oldest tap whose time has come, taken off the queue. */
+    fun take(): Pair<V1LocationKey, Tap>? {
+        val now = nowMs()
+        val (key, tap) = taps.entries.firstOrNull { now >= it.value.notBefore } ?: return null
+        taps.remove(key)
+        return key to tap
+    }
+
+    /** A Share off the device did not take goes again later; a Share on tapped since wins, a Request gives way. */
+    fun again(key: V1LocationKey, off: Tap) {
+        val waiting = taps[key]
+        if (waiting?.operation == CompanionLocationOperation.SHARE_ON || waiting?.operation == CompanionLocationOperation.SHARE_OFF) return
+        taps.remove(key)?.result?.invoke(null)
+        taps[key] = Tap(off.operation, off.result, nowMs() + LOCATION_OFF_RETRY_MS)
+    }
+
+    /** The link ended: every waiting tap is answered "not sent". */
+    fun clear() { taps.values.toList().also { taps.clear() }.forEach { runCatching { it.result(null) } } }
 }
