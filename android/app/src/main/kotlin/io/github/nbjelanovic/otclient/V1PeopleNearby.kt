@@ -82,6 +82,8 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
      * other person ended it). It shows nothing anywhere: no Contacts message, and its end leaves no state.
      */
     private var againQuiet = false
+    /** The contact the shown start-again state is about (kept after it ended, until it is dismissed). */
+    private var againShownKey: ByteArray? = null
 
     val isOpen get() = open
     val searching get() = open && elapsedMillis() < searchUntil
@@ -116,6 +118,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
         again = V1StartAgain.Asking(name)
         againOut = false
         againQuiet = quiet
+        againShownKey = contact.key
         return CompanionDirectCommand.Again(contact.key)
     }
 
@@ -130,6 +133,26 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
         againContact = null
         againOut = false
         againQuiet = false
+    }
+
+    /**
+     * D-306 review: a person's tap on Start a chat while this phone restarts a chat by itself. For that same
+     * contact the restart simply shows from now on (true: nothing more to send). For another contact the quiet
+     * restart gives way (it ends with nothing shown) and the tap goes on as usual (false).
+     */
+    fun takeOver(contact: MeshTrailContact): Boolean {
+        if (!againQuiet || !againActive) return false
+        if (againContact?.sameKey(contact.key) == true) {
+            againQuiet = false
+            return true
+        }
+        againEnded(false)
+        return false
+    }
+
+    /** Clears the start-again state only when it is about [key] (Unblock of that device). */
+    fun dismissAgain(key: ByteArray) {
+        if (againShownKey?.contentEquals(key) == true) dismissAgain()
     }
 
     fun dismissAgain() {

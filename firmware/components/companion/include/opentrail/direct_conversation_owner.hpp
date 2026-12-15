@@ -169,7 +169,11 @@ public:
 
 private:
     enum class State : std::uint8_t {
-        empty, local_accepted, accepted, retiring_end, retiring_block, blocked
+        empty, local_accepted, accepted, retiring_end, retiring_block, blocked,
+        // A chat replaced by a new chat with the same device: no authority
+        // (find skips it); its keys and scope are retired after the swap is
+        // saved, and a stop before that is finished at the next start.
+        retiring_replaced
     };
     struct Record {
         DirectBinding binding{};

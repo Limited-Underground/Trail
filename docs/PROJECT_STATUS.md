@@ -268,6 +268,12 @@ the other person's chat goes on by itself) (host-tested, bench pending;
 On the 2026-12-15 bench starting again from Contacts worked; the restart after End did not, because a lost answer
 was never sent again while the answering board's pairing waited; fixed in a topic (host-tested, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0448-a-start-again-answer-still-goes-while-the-answering-boards-pairing-waits-d-306-i-373)).
+After that bench, a new chat by code with a device whose chat the other side ended replaces the old chat (no dead
+end), and Unblock takes the device off the phone's contacts (host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0453-a-chat-by-code-replaces-the-old-chat-with-the-same-device-unblock-forgets-the-contact-i-373-d-296)).
+Review follow-ups make a chat replacement and the trust carry-over safe across power cuts, log the default NVS
+space for the trust list's cap, and guard the quiet restart (host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0450-follow-ups-from-the-d-295-to-d-306-reviews-power-cuts-trust-capacity-quiet-restarts-i-373)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;

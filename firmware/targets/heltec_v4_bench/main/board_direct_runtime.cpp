@@ -10,6 +10,7 @@
 #include "companion_nimble_gatt.hpp"
 #include "direct_nvs_storage.hpp"
 #include "direct_trust_storage.hpp"
+#include "nvs.h"
 #include "enrollment_identity_nvs_storage.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -663,6 +664,19 @@ companion::ConfigurationDirectBackend& companion_direct_backend(
         }
         return new (memory) Trust{targets::heltec_v4_bench::direct_trust_storage()};
     }();
+    // I-373 follow-up: how much of the small, shared default NVS is free, to
+    // set how many contacts the trust list can hold (each used entry costs
+    // about 5 NVS entries, the header 3).
+    {
+        nvs_stats_t stats{};
+        if (nvs_get_stats(nullptr, &stats) == ESP_OK) {
+            (void)trust->load();
+            ESP_LOGI(kTag, "default NVS entries used=%u free=%u available=%u total=%u; trusted devices=%u",
+                     static_cast<unsigned>(stats.used_entries), static_cast<unsigned>(stats.free_entries),
+                     static_cast<unsigned>(stats.available_entries), static_cast<unsigned>(stats.total_entries),
+                     static_cast<unsigned>(trust->size()));
+        }
+    }
     static companion::discovery::ConversationPeerPolicy policy{owner};
     owner.bind_trust(trust);
     discovery_holder().bind_policy(policy);

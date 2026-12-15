@@ -118,18 +118,27 @@ class V1DirectConversationsTest {
     }
 
     @Test
-    fun aSecondChatWithTheSameDeviceSaysSoAndNamesTheChatAlreadyThere() {
-        // I-325, 2026-12-11 bench: the device refuses a second chat with a device it already chats with ("stale").
+    fun aChatStillEndingSaysSoAndNamesTheChat() {
+        // I-325; since the 2026-12-15 bench the device replaces a chat it still has, and "stale" for a second chat
+        // with the same device means its earlier chat is still ending.
         val again = CompanionDirectBinding(ByteArray(32) { (1 + it).toByte() }, ByteArray(32) { (0x70 + it).toByte() })
         val model = V1DirectConversations()
-        model.onResult(read(3, CompanionDirectState.READY, alice, 4uL))
+        model.onResult(read(3, CompanionDirectState.ENDING, alice, 0uL))
         model.start(CompanionDirectRole.START, 123456)
         model.onResult(CompanionDirectResult.Reviewed(again))
         model.accept()
         assertNull(model.onResult(plain(CompanionDirectOperation.ACCEPT, CompanionDirectStatus.STALE)))
         assertEquals(V1DirectInvite.Ended(V1DirectOutcome.ALREADY, alice), model.invite)
-        assertEquals("You already have a chat with this device.", V1DirectChatRules.outcomeText(V1DirectOutcome.ALREADY))
-        assertTrue(model.conversation(alice)!!.composerEnabled, "the first chat keeps working")
+        assertEquals("Your earlier chat with this device is still ending. Try again in a moment.",
+            V1DirectChatRules.outcomeText(V1DirectOutcome.ALREADY))
+        // A ready chat with that device refused as "stale" (an older device) keeps stale's own meaning.
+        val ready = V1DirectConversations()
+        ready.onResult(read(3, CompanionDirectState.READY, alice, 4uL))
+        ready.start(CompanionDirectRole.START, 123456)
+        ready.onResult(CompanionDirectResult.Reviewed(again))
+        ready.accept()
+        ready.onResult(plain(CompanionDirectOperation.ACCEPT, CompanionDirectStatus.STALE))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.STALE), ready.invite)
 
         // The same answer at Finish (the other device refused it) says the same.
         model.clearOutcome()
