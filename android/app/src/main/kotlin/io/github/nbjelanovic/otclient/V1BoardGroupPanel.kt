@@ -90,14 +90,20 @@ internal fun V1BoardGroupPanel(
             namesChanged++
         }
     }
+    val latestLocationAuthority by rememberUpdatedState(locationAuthority)
     LaunchedEffect(shareAfterJoin, groups, canChange) {
         val id = shareAfterJoin ?: return@LaunchedEffect
         val group = groups.firstOrNull { it.groupId.toLong() == id && !it.distrusted } ?: return@LaunchedEffect
-        val authority = locationAuthority?.invoke(group)?.takeIf { it.isCurrent() } ?: return@LaunchedEffect
-        if (canChange && group.locationRule in 1..2) {
-            // D-286: the device keeps it on from here until the person turns it off.
-            shareAfterJoin = null
-            authority.board.shareOn {}
+        if (!canChange || group.locationRule !in 1..2) return@LaunchedEffect
+        // Asked again each second until the device's link can take it; D-286: the device then keeps it on.
+        while (true) {
+            val authority = latestLocationAuthority?.invoke(group)?.takeIf { it.isCurrent() }
+            if (authority != null) {
+                shareAfterJoin = null
+                authority.board.shareOn {}
+                break
+            }
+            delay(1_000)
         }
     }
 
