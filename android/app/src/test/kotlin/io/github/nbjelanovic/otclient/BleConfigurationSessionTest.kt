@@ -159,7 +159,11 @@ class BleConfigurationSessionTest {
         assertContentEquals(scope.copyOfRange(40, 72), request.payload.copyOfRange(80, 112))
         assertEquals(request.exchangeId, f.session.pendingExchange())
         assertFalse(f.session.readName())
-        assertFalse(f.session.submitBoardGroupAction(V1BoardGroupAction.Refresh))
+        // I-202: a tapped group action waits for the shared lane instead of being refused; nothing more is written.
+        val writes = f.sent.size
+        assertTrue(f.session.submitBoardGroupAction(V1BoardGroupAction.Refresh))
+        assertTrue(f.session.groupActionWaiting)
+        assertEquals(writes, f.sent.size)
         assertFalse(f.session.receive(f.locationReply(1, nonce = 8u)))
         assertFalse(f.session.receive(f.locationReply(1, exchange = request.exchangeId + 1u)))
         assertFalse(f.session.receive(f.locationReply(1, generation = 2)))
@@ -169,7 +173,7 @@ class BleConfigurationSessionTest {
         assertEquals(CompanionLocationStatus.OK, outcomes.single()?.status)
         assertFalse(f.session.busy)
 
-        val reopened = f.readLocationRoster(1)
+        val reopened = f.readLocationRoster(1, kept = true)
         assertEquals(group, reopened)
         assertNull(f.session.groupLocationBinding(group))
         assertFalse(f.session.submitGroupLocation(group, binding, CompanionLocationOperation.CONSENT, 0, null, outcomes::add))
@@ -211,14 +215,15 @@ class BleConfigurationSessionTest {
         assertFalse(f.session.busy)
     }
 
-    private fun Fixture.readLocationRoster(slot: Int): V1BoardGroupSummary {
+    /** [kept]: the Refresh was tapped while the lane was held and waits (I-202); it is sent here. */
+    private fun Fixture.readLocationRoster(slot: Int, kept: Boolean = false): V1BoardGroupSummary {
         val wire = GroupRosterResponseFixture
         fun receive(payload: ByteArray) {
             assertTrue(session.receive(CompanionConfigurationFrame(
                 CompanionGroupConfigurationCodec.RESPONSE_KIND, context.sessionNonce, sent.last().exchangeId, payload, minor,
             )))
         }
-        assertTrue(session.submitBoardGroupAction(V1BoardGroupAction.Refresh))
+        assertTrue(if (kept) session.sendWaitingGroupAction() else session.submitBoardGroupAction(V1BoardGroupAction.Refresh))
         receive(wire.message(wire.DISCOVER))
         repeat(4) { index ->
             if (index == slot) {

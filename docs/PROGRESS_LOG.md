@@ -4,6 +4,25 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-14
 
+### OT-0444 A group action tapped during a background read waits its turn (I-202)
+
+Part of #95. Desk work from the 2026-12-02 bench notes; no board or phone was touched.
+
+- Seen: Join showed "The group request could not start. Try refreshing again." and no Join reached board B. The
+  Group tab asks the device for Join Progress every 2 s during a join, and the group chat and location polls use
+  the same lane; a tapped action that found any of them out was refused (`BleGroupRosterSession.submit` and
+  `BleConfigurationSession.submitBoardGroupAction` both returned false while busy, and the runtime while the status
+  read held the lane).
+- Now: a tapped group action (Join, Create, Invite, Accept, Remove, Refresh) that finds only a background read out,
+  or the lane held, is checked at once, kept and sent as soon as the lane is free; the Group tab shows "Waiting
+  for your device." meanwhile. One waits at a time; a tap that could never go is still refused at once; nothing
+  waits behind a change of the person's own. Pair-state reads stop for it and are read again after it. A kept
+  action that no longer fits when its turn comes says "The group request could not start".
+- Host: `BleGroupInviteJoinSessionTest` (Join during a Join Progress read, also when the read is lost; checks when
+  tapped and at its turn) and `BleCompanionRuntimeTest.aGroupActionTappedWhileAJoinProgressReadIsOutGoesOnceTheReadIsAnswered`
+  fail with the old rule.
+- Bench: join by invite code, tapping Join right after the Group tab opens; the join starts at the first tap.
+
 ### OT-0445 Send stays on while the app is busy (I-334)
 
 Part of #95. Desk work from the 2026-12-11 evening bench notes; no board or phone was touched.

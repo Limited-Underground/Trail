@@ -11,6 +11,8 @@ import io.github.nbjelanovic.otprotocol.CompanionGroupScope
 import io.github.nbjelanovic.otprotocol.CompanionGroupStatus
 
 private const val MAX_MEMBERS = 6
+/** Shown when a kept group action no longer fits once its turn comes (I-202); the same words as a refused tap. */
+internal const val GROUP_ACTION_NOT_STARTED = "The group request could not start. Try refreshing again."
 
 /** Runs on the protected configuration owner. A mutation is never repeated. */
 internal class BleGroupRosterSession(
@@ -30,6 +32,8 @@ internal class BleGroupRosterSession(
     internal class Group(val scope: CompanionGroupScope, val summary: V1BoardGroupSummary)
 
     private var pending: Pending? = null
+    /** I-202: the person's tapped action, kept while a background read holds the lane. */
+    private var waiting: V1BoardGroupAction? = null
     private var intent: V1BoardGroupAction? = null
     private var expectedScope: CompanionGroupScope? = null
     private var confirmed = emptyList<Group>()
@@ -55,48 +59,30 @@ internal class BleGroupRosterSession(
             it.summary === selected && !selected.distrusted && selected.locationRule in 1..2
         }
 
-    fun submit(action: V1BoardGroupAction): Boolean {
-        if (busy || !isCurrent()) return false
-        if (action == V1BoardGroupAction.JoinProgress) return askJoinProgress()
-        if (action == V1BoardGroupAction.PairStates) return askPairStates()
-        val selected = when (action) {
-            is V1BoardGroupAction.StopTrust -> action.group
-            is V1BoardGroupAction.Invite -> action.group
-            is V1BoardGroupAction.AcceptMember -> action.group
-            else -> null
+    /**
+     * I-202 (2026-12-02 bench): a Join tapped while the Group tab's own 2-second Join Progress read (or another
+     * background question) was out was refused with "The group request could not start". A tapped action that finds
+     * only a background read out, or [laneFree] false, is now checked, kept and sent once the lane is free
+     * ([sendWaiting]). One waits at a time; the read-only questions themselves are still skipped while busy.
+     */
+    fun submit(action: V1BoardGroupAction, laneFree: Boolean = true): Boolean {
+        if (!isCurrent()) return false
+        val readOnly = action == V1BoardGroupAction.JoinProgress || action == V1BoardGroupAction.PairStates
+        if (readOnly) {
+            if (busy || waiting != null || !laneFree) return false
+            return if (action == V1BoardGroupAction.JoinProgress) askJoinProgress() else askPairStates()
         }
-        val target = selected?.let { group ->
-            confirmed.firstOrNull { it.summary === group && !it.summary.distrusted } ?: return false
+        if (waiting != null) return false
+        if (busy || !laneFree) {
+            // A change of the person's own is out: its answer changes the groups, so nothing waits behind it.
+            if (busy && !backgroundRead()) return false
+            prepare(action) ?: return false
+            waiting = action
+            state = state.copy(busy = true, notice = null)
+            changed()
+            return true
         }
-        if (action is V1BoardGroupAction.Invite &&
-            checkNotNull(target).summary.members.size >= MAX_MEMBERS) return false
-        val review = (action as? V1BoardGroupAction.Join)?.let { join ->
-            if (!state.available || !state.canCreate) return false
-            CompanionGroupConfigurationCodec.decodeInvite(join.invite) ?: return false
-        }
-        val (operation, payload) = when (action) {
-            V1BoardGroupAction.JoinProgress, V1BoardGroupAction.PairStates -> return false
-            is V1BoardGroupAction.AcceptMember -> {
-                val member = checkNotNull(target).summary.members.firstOrNull {
-                    it == action.member && !it.administrator && it.senderTag.length == 16
-                } ?: return false
-                CompanionGroupOperation.ACCEPT_MEMBER to
-                    (CompanionGroupConfigurationCodec.acceptMember(target.scope.groupId, tagBytes(member.senderTag)) ?: return false)
-            }
-            V1BoardGroupAction.Refresh ->
-                CompanionGroupOperation.DISCOVER to CompanionGroupConfigurationCodec.discover()
-            is V1BoardGroupAction.Create -> {
-                if (!state.canCreate) return false
-                CompanionGroupOperation.CREATE to (CompanionGroupConfigurationCodec.create(action.locationRule) ?: return false)
-            }
-            is V1BoardGroupAction.StopTrust ->
-                CompanionGroupOperation.STOP_TRUST to (CompanionGroupConfigurationCodec.stopTrust(checkNotNull(target).scope) ?: return false)
-            is V1BoardGroupAction.Invite ->
-                CompanionGroupOperation.INVITE to
-                    (CompanionGroupConfigurationCodec.invite(checkNotNull(target).scope, action.label) ?: return false)
-            is V1BoardGroupAction.Join ->
-                CompanionGroupOperation.JOIN to (CompanionGroupConfigurationCodec.joinPage(action.invite, 0) ?: return false)
-        }
+        val (operation, payload, target, review) = prepare(action) ?: return false
         if (action is V1BoardGroupAction.Join) {
             joinUpload = InviteBytes(null, action.invite)
             joinReview = review
@@ -107,6 +93,94 @@ internal class BleGroupRosterSession(
         state = state.copy(busy = true, canCreate = false, groups = emptyList(), notice = null, invite = null,
             createdGroup = null)
         return request(operation, payload, announce = true)
+    }
+
+    /** I-202: a person's tapped action is kept until the lane is free. */
+    val actionWaiting get() = waiting != null
+
+    /** I-202: sends the kept action. False when it can't go now; one that no longer fits says so. */
+    fun sendWaiting(): Boolean {
+        val action = waiting ?: return false
+        if (busy || !isCurrent()) return false
+        waiting = null
+        state = state.copy(busy = false)
+        if (submit(rebind(action))) return true
+        if (!busy) {
+            state = state.copy(notice = GROUP_ACTION_NOT_STARTED)
+            changed()
+        }
+        return false
+    }
+
+    /**
+     * A pair-state read (I-159) replaces the shown groups with copies that differ only in the members' pair states.
+     * A kept action follows the same group: same slot, group and roster version, so never a different roster.
+     */
+    private fun rebind(action: V1BoardGroupAction): V1BoardGroupAction {
+        fun current(group: V1BoardGroupSummary) = confirmed.firstOrNull {
+            it.summary.slot == group.slot && it.summary.groupId == group.groupId && it.summary.version == group.version
+        }?.summary
+        return when (action) {
+            is V1BoardGroupAction.StopTrust -> current(action.group)?.let { V1BoardGroupAction.StopTrust(it) }
+            is V1BoardGroupAction.Invite -> current(action.group)?.let { action.copy(group = it) }
+            is V1BoardGroupAction.AcceptMember -> current(action.group)?.let { group ->
+                group.members.firstOrNull { it.senderTag == action.member.senderTag }
+                    ?.let { V1BoardGroupAction.AcceptMember(group, it) }
+            }
+            else -> null
+        } ?: action
+    }
+
+    private fun backgroundRead() = intent == V1BoardGroupAction.JoinProgress || intent == V1BoardGroupAction.PairStates
+
+    private data class Prepared(
+        val operation: CompanionGroupOperation,
+        val payload: ByteArray,
+        val target: Group?,
+        val review: CompanionGroupInvite?,
+    )
+
+    /** The checks a tapped action must pass, and what it sends. Null when it can't go. */
+    private fun prepare(action: V1BoardGroupAction): Prepared? {
+        val selected = when (action) {
+            is V1BoardGroupAction.StopTrust -> action.group
+            is V1BoardGroupAction.Invite -> action.group
+            is V1BoardGroupAction.AcceptMember -> action.group
+            else -> null
+        }
+        val target = selected?.let { group ->
+            confirmed.firstOrNull { it.summary === group && !it.summary.distrusted } ?: return null
+        }
+        if (action is V1BoardGroupAction.Invite &&
+            checkNotNull(target).summary.members.size >= MAX_MEMBERS) return null
+        val review = (action as? V1BoardGroupAction.Join)?.let { join ->
+            if (!state.available || !state.canCreate) return null
+            CompanionGroupConfigurationCodec.decodeInvite(join.invite) ?: return null
+        }
+        val (operation, payload) = when (action) {
+            V1BoardGroupAction.JoinProgress, V1BoardGroupAction.PairStates -> return null
+            is V1BoardGroupAction.AcceptMember -> {
+                val member = checkNotNull(target).summary.members.firstOrNull {
+                    it == action.member && !it.administrator && it.senderTag.length == 16
+                } ?: return null
+                CompanionGroupOperation.ACCEPT_MEMBER to
+                    (CompanionGroupConfigurationCodec.acceptMember(target.scope.groupId, tagBytes(member.senderTag)) ?: return null)
+            }
+            V1BoardGroupAction.Refresh ->
+                CompanionGroupOperation.DISCOVER to CompanionGroupConfigurationCodec.discover()
+            is V1BoardGroupAction.Create -> {
+                if (!state.canCreate) return null
+                CompanionGroupOperation.CREATE to (CompanionGroupConfigurationCodec.create(action.locationRule) ?: return null)
+            }
+            is V1BoardGroupAction.StopTrust ->
+                CompanionGroupOperation.STOP_TRUST to (CompanionGroupConfigurationCodec.stopTrust(checkNotNull(target).scope) ?: return null)
+            is V1BoardGroupAction.Invite ->
+                CompanionGroupOperation.INVITE to
+                    (CompanionGroupConfigurationCodec.invite(checkNotNull(target).scope, action.label) ?: return null)
+            is V1BoardGroupAction.Join ->
+                CompanionGroupOperation.JOIN to (CompanionGroupConfigurationCodec.joinPage(action.invite, 0) ?: return null)
+        }
+        return Prepared(operation, payload, target, review)
     }
 
     fun receive(exchange: UInt, payload: ByteArray): Boolean {
@@ -236,11 +310,13 @@ internal class BleGroupRosterSession(
             state = state.copy(groups = confirmed.map { it.summary })
             changed()
         }
-        askPairs()
+        // I-202: a tapped action goes before the remaining reads; the roster read after it asks for them again.
+        if (waiting != null) pairsQueue.clear() else askPairs()
     }
 
     fun close() {
         pairsQueue.clear()
+        waiting = null
         clearTransaction()
         confirmed = emptyList()
         state = V1BoardGroupState()

@@ -165,8 +165,16 @@ internal class BleConfigurationSession(
         return if (locations.isEmpty()) state else state.copy(locations = locations)
     }
 
-    fun submitBoardGroupAction(action: V1BoardGroupAction): Boolean =
-        !closed && !busy && groups?.submit(action) == true
+    /**
+     * [laneFree] false: the runtime's shared lane is held for a moment. I-202: a tapped group action that finds the
+     * lane or this session busy with a background question waits its turn; the read-only questions are skipped.
+     */
+    fun submitBoardGroupAction(action: V1BoardGroupAction, laneFree: Boolean = true): Boolean =
+        !closed && groups?.submit(action, laneFree = laneFree && !busy) == true
+
+    /** I-202: a tapped group action waits for the lane; the runtime sends it as soon as the lane is free. */
+    val groupActionWaiting: Boolean get() = !closed && groups?.actionWaiting == true
+    fun sendWaitingGroupAction(): Boolean = !closed && !busy && groups?.sendWaiting() == true
 
     fun groupLocationBinding(group: V1BoardGroupSummary): LocationBinding? {
         if (closed || !isCurrent()) return null
