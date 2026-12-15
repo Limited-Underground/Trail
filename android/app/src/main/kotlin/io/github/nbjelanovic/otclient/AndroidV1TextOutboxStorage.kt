@@ -218,7 +218,7 @@ internal object V1TextOutboxSnapshotCodec {
             snapshot.received.size > V1_TEXT_RECEIVED_LIMIT) return false
         var lastReceivedId = 0L
         for (entry in snapshot.received) {
-            if (entry.id <= lastReceivedId || entry.atMillis < 0 || V1TextComposer.refusal(entry.text) != null) return false
+            if (entry.id <= lastReceivedId || entry.atMillis < 0 || !V1TextComposer.readable(entry.text)) return false
             if (entry.status == 0) {
                 if (entry.messageId == 0u || entry.counter == 0uL) return false
             } else {
@@ -236,7 +236,7 @@ internal object V1TextOutboxSnapshotCodec {
         var hasActiveEntry = false
         for (entry in snapshot.entries) {
             if (entry.id <= lastId || entry.atMillis < 0 || entry.attempts !in 0..V1_TEXT_OUTBOX_MAX_ATTEMPTS ||
-                V1TextComposer.refusal(entry.text) != null) return false
+                !V1TextComposer.readable(entry.text)) return false
             when (entry.state) {
                 V1TextOutboxPhase.WAITING -> {
                     if (entry.attempts == V1_TEXT_OUTBOX_MAX_ATTEMPTS) return false

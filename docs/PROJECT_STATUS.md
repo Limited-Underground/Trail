@@ -401,6 +401,10 @@ background read holds the lane now [waits its turn instead of "The group request
 (I-202, host-tested in a topic, bench pending).
 A group removed from the device (or that its administrator removed the device from) now [has Clear, which frees its place](PROGRESS_LOG.md#ot-0452-clear-a-removed-group-and-free-its-place-on-the-device-i-199-d-307)
 for another group; the device keeps its message numbers, so rejoining it stays safe (I-199, D-307; host-tested in a topic, bench pending).
+D-309 app choices are [in a topic](PROGRESS_LOG.md#ot-0455-app-choices-from-d-309-quiet-reconnect-disconnect-kept-try-again-oldest-first-86-byte-texts-i-270-i-249-i-354-i-030):
+a connection the board refuses after dropping a slow request reconnects quietly once (I-270); Disconnect lasts until Connect,
+also after reopening the app or a phone restart (I-249); Try again sends the oldest unanswered text (I-354); one-to-one
+texts stop at 86 bytes (I-030). Host-tested, bench pending.
 A paired-device text the other board acknowledged now reads ["Delivered to the device"](PROGRESS_LOG.md#ot-0357-paired-device-texts-say-delivered-to-the-device-i-213)
 (D-247): the other phone may not have it (I-213, open for the direct-message delivery queue).
 A member's group message numbers now [continue right after a restart](PROGRESS_LOG.md#ot-0353-no-false-lost-texts-after-a-member-restart-i-211)

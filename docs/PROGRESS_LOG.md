@@ -4,6 +4,40 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
+
+Part of #95. Desk work; no board or phone was touched.
+
+- I-270: after the board drops a phone request it could not serve within 5 s, it refuses the rest of that
+  connection, and the app showed "insufficient authorization" (`AUTHORIZATION_UNAVAILABLE`) with no retry. Now a
+  working (Ready) connection refused that way reconnects quietly once on a new connection (the Reconnecting state,
+  no error); its requests start again there (status and chat reads, waiting texts). A refusal while the new
+  connection starts, or another within 2 minutes, shows the error as before. The board rule is unchanged.
+- I-249: Device > Disconnect (and the other stop buttons that share it: Stop reconnecting, Cancel connection,
+  Stop scan, Cancel request) is now kept in the app's private storage. Until the person taps Connect device,
+  Connect, Scan, Try again or chooses a device, nothing looks for the saved device: not on the same screen, not
+  when the app is reopened, not after a phone restart. A disconnect the app makes itself (permission withdrawn,
+  a mode change) is not kept.
+- I-354: Try again sends the oldest unanswered text (amends D-276's "newest"), in chats outside a group, in
+  groups and for paired-device texts, so held texts keep their order.
+- I-030: the one-to-one text limit is 86 UTF-8 bytes: the Heltec V4's 154-byte radio frame less 60 Packet-v1
+  bytes and the 8-byte text envelope (corrects D-024's 90). The counter shows /86; the wire codecs still read up to
+  90, matching the board.
+- Host: `BleCompanionRuntimeTest` (quiet reconnect once, error on a second refusal, kept Disconnect across a new
+  owner), `ActivityServiceAttachmentTest` (reopened app looks for nothing until Connect device),
+  `V1SendPauseTest`, `BleDirectSessionTest`, `V1ConversationRulesTest`, `V1DirectConversationsTest`, UI counter tests.
+- Local Windows run after merging main `32ce22ce`, JDK 17: `:protocol:test` 182, `:app:testDebugUnitTest` 1,323,
+  `:app:testReleaseUnitTest` 1,081, `lintDebug` and `lintRelease` no issues, V1-Test compiles. Fixed on the way: the
+  group Try again test from #450 (now the oldest text), the 86-byte composer check, and the lint error on the
+  kept-Disconnect write.
+- CI on #463 then failed the release admission test: the kept-Disconnect flag opened the private store a second
+  time. The file now opens `v1-background-connection` in one place with both keys spelled out, and the admission
+  test admits the second boolean (`stay-disconnected`) with its reason. After merging main `f79bf7b2`: `:protocol:test`
+  182, Debug 1,325, Release 1,082, both lints no issues, V1-Test compiles; `Test-Host.ps1 -Shard Python` passes.
+- Bench: (1) with a busy board, a refused request reconnects by itself and the chat keeps working; (2) Disconnect,
+  reopen the app and restart the phone: it stays disconnected until Connect; (3) two held texts, Try again sends
+  the older; (4) an 86-byte text sends, 87 is refused with /86 shown.
+
 ### OT-0456 A group member silent for 10 minutes gets one position per 30 minutes (D-309, D-313, I-338)
 
 Part of #100. Desk work; no board or phone touched.

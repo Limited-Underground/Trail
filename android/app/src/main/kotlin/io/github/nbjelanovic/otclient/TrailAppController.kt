@@ -310,7 +310,8 @@ class TrailAppController(
         if (mode == TrailConnectionMode.BLUETOOTH_DEVICE && canMutate()) {
             clearFactoryResetConfirmation()
             releaseAuthorization(DeviceAuthorizationUiState.None)
-            bluetoothRuntime.disconnect()
+            // D-309 (I-249): the person's Disconnect is remembered until they ask to connect.
+            bluetoothRuntime.disconnectAndStay()
         }
     }
 

@@ -313,9 +313,10 @@ class V1GroupChatTest {
             h.store.delivery(null, 5uL, number)
         }
         refusedWith(V1GroupSendGuard.PAUSED, "Three")
-        assertTrue(h.session.sendText(5uL, "Two"), "Try again")
+        refusedWith(V1GroupSendGuard.PAUSED, "Two")
+        assertTrue(h.session.sendText(5uL, "One"), "Try again: the oldest (D-309)")
         h.reply(sendResult(5uL, 3u, total = 2, noPair = 0))
-        refusedWith(V1GroupSendGuard.TRYING, "Two")
+        refusedWith(V1GroupSendGuard.TRYING, "One")
         // A write that never left the phone keeps the text in the box and says so.
         h.writes = false
         refusedWith(V1GroupSendGuard.WRITE_FAILED, V1QuickStatusComposer.label(CompanionQuickStatus.OK))
@@ -383,19 +384,19 @@ class V1GroupChatTest {
     }
 
     @Test fun theTryAgainTextStillGoesWhileTheRestOfItsGroupIsHeld() {
-        // #450 review (D-276): while paused only Try again (the newest unanswered text) goes; a queued copy of it is
+        // #450 review (D-276): while paused only Try again (the oldest unanswered text, D-309) goes; a queued copy of it is
         // not held with the others, even when other texts were queued before it.
         val h = Harness()
         assertTrue(h.session.sendText(5uL, "a", laneFree = false))
-        assertTrue(h.session.sendText(5uL, "Two", laneFree = false))
+        assertTrue(h.session.sendText(5uL, "One", laneFree = false))
         assertTrue(h.session.sendText(5uL, "b", laneFree = false))
         listOf("One" to 1u, "Two" to 2u).forEach { (text, number) ->
             h.store.sent(5uL, text, CompanionGroupDelivery(5uL, number, 2, 0))
             h.store.delivery(null, 5uL, number)
         }
-        assertEquals("Two", h.store.messages.filter { it.groupId == 5uL }.let { V1GroupChatRules.pause(it).retryText })
+        assertEquals("One", h.store.messages.filter { it.groupId == 5uL }.let { V1GroupChatRules.pause(it).retryText })
         assertTrue(h.session.sendWaiting())
-        assertEquals(listOf("Two"), h.sent.map { sentText(it.second) })
+        assertEquals(listOf("One"), h.sent.map { sentText(it.second) })
         assertFalse(h.session.waiting)
         assertEquals(V1GroupSendGuard.PAUSED.notice + " Your messages: “a”, “b”",
             V1GroupChatRules.notice(h.session.state(), 5uL, false))

@@ -466,13 +466,14 @@ class BleDirectSessionTest {
         h.session.lost(h.last.first)
         assertTrue(h.session.state().chats.single().pause.paused)
         refusedWith(V1DirectSendGuard.PAUSED, "four")
-        // Try again sends the newest unanswered text once (also after its last copy got no answer from the device);
-        // while that copy waits for the other device, another tap says so.
-        assertTrue(h.session.submit(V1DirectAction.Send(binding, "three")))
-        assertEquals("three", assertIs<CompanionDirectCommand.Send>(h.last.second).text.text)
+        // Try again sends the oldest unanswered text once (D-309; also after its last copy got no answer from the
+        // device); while that copy waits for the other device, another tap says so.
+        refusedWith(V1DirectSendGuard.PAUSED, "three")
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")))
+        assertEquals("one", assertIs<CompanionDirectCommand.Send>(h.last.second).text.text)
         h.answer(plain(CompanionDirectOperation.SEND))
         assertTrue(h.session.state().chats.single().pause.trying)
-        refusedWith(V1DirectSendGuard.TRYING, "three")
+        refusedWith(V1DirectSendGuard.TRYING, "one")
         // Need assistance still goes while paused (D-276).
         assertTrue(h.session.submit(V1DirectAction.Send(binding, V1DirectChatRules.assistanceLabel)))
         // The link changed under the tap.

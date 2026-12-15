@@ -18,8 +18,9 @@ internal const val V1_SEND_PAUSE_TAG = "v1-send-pause"
  * D-276: the sender-side pause. After the last [THRESHOLD] finished messages to one person or group went
  * unanswered, with nothing heard from them since, the app stops adding messages to that chat. Any
  * acknowledgement or any message heard from them lifts it, also a late one for an older message (each
- * model then clears the unanswered mark on the messages sent before it); Try again sends the newest
- * unanswered message once; quick statuses (Need assistance and the other three) are never paused. The
+ * model then clears the unanswered mark on the messages sent before it); Try again sends the oldest
+ * unanswered message once (D-309), so held messages keep their order; quick statuses (Need assistance
+ * and the other three) are never paused. The
  * pause is read from the chat's own history, so it lasts exactly as long as that history does.
  * Research and reasons: Portfolio/requirements/MESHTRAIL-SEND-PAUSE.md.
  */

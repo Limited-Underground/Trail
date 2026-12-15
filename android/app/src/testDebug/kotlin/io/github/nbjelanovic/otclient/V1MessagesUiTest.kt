@@ -131,12 +131,12 @@ class V1MessagesUiTest {
         val sent = mutableListOf<String>()
         ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {}, initiallyOpen = true,
             textMessages = V1TextState(V1QuickStatusRecipient()), onSubmitText = { _, text -> sent += text; true }) } }
-        ui.onNodeWithText("0/90").assertExists()
+        ui.onNodeWithText("0/86").assertExists()
         ui.onNodeWithText("Message").performTextInput("Hello")
-        ui.onNodeWithText("5/90").assertExists()
+        ui.onNodeWithText("5/86").assertExists()
         ui.onNodeWithText("Send").performClick()
         ui.runOnIdle { assertEquals(listOf("Hello"), sent) }
-        ui.onNodeWithText("0/90").assertExists()
+        ui.onNodeWithText("0/86").assertExists()
     }
 
     @Test fun oneTapOnAQuickMessageChipSendsIt() {

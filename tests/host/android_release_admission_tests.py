@@ -461,8 +461,11 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     background = production_by_path[background_path]
     assert background.count("getSharedPreferences(") == 1
     assert 'getSharedPreferences("v1-background-connection", Context.MODE_PRIVATE)' in background
-    assert re.findall(r'getBoolean\("([^"\n]+)"', background) == ["on"]
-    assert re.findall(r'putBoolean\("([^"\n]+)"', background) == ["on"]
+    # D-309 (I-249) adds one more boolean to the same store: the person tapped
+    # Disconnect and has not asked to connect since. Still one store, opened once.
+    assert re.findall(r'getBoolean\("([^"\n]+)"', background) == ["stay-disconnected", "on"]
+    assert re.findall(r'putBoolean\("([^"\n]+)"', background) == ["stay-disconnected", "on"]
+    assert "KEY" not in background.replace("KEY_ON", "")
     for forbidden in ("getString(", "putString(", "getStringSet(", "putStringSet(",
                       "getLong(", "putLong(", "getInt(", "putInt(", "getFloat(", "putFloat("):
         assert forbidden not in background

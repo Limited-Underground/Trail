@@ -50,11 +50,11 @@ internal object V1DirectChatRules {
     fun refusal(text: String): String? = when {
         text.isBlank() -> "Enter a message before sending."
         text.any { it.isISOControl() && it != '\n' } -> "This message contains text MeshTrail can't read."
-        text.encodeToByteArray().size > CompanionDirectConfigurationCodec.MAX_TEXT_BYTES -> "Shorten your message before sending."
+        text.encodeToByteArray().size > CompanionDirectConfigurationCodec.SEND_TEXT_BYTES -> "Shorten your message before sending."
         else -> null
     }
 
-    fun counter(text: String) = "${text.encodeToByteArray().size}/${CompanionDirectConfigurationCodec.MAX_TEXT_BYTES}"
+    fun counter(text: String) = "${text.encodeToByteArray().size}/${CompanionDirectConfigurationCodec.SEND_TEXT_BYTES}"
 
     /** I-330: shown when a Send was turned away and no reason came with it (the app between screens, say). */
     const val NOT_SENT = "Not sent. Try again in a moment."

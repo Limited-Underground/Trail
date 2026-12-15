@@ -20,11 +20,44 @@ object NoSavedBackgroundConnection : BackgroundConnectionChoice {
     override fun save(on: Boolean) = Unit
 }
 
+/**
+ * D-309 (I-249): the person tapped Disconnect and has not asked to connect since. While it is set the app
+ * does not look for the saved device by itself: not when it is reopened, not after a phone restart.
+ */
+interface StayDisconnectedChoice {
+    fun load(): Boolean
+    fun save(on: Boolean)
+}
+
+/** Nothing kept (tests and composition that keep nothing). */
+object NoSavedStayDisconnected : StayDisconnectedChoice {
+    override fun load() = false
+    override fun save(on: Boolean) = Unit
+}
+
+// The one private store of this file, opened in one place. The store and its two keys are spelled out:
+// the release admission test admits exactly this file and these keys.
+private fun connectionChoiceStore(context: Context) =
+    context.applicationContext.getSharedPreferences("v1-background-connection", Context.MODE_PRIVATE)
+
+/** One more flag in the same private store as the background choice; no device, message or location data. */
+class AndroidStayDisconnectedChoice(context: Context) : StayDisconnectedChoice {
+    private val preferences = connectionChoiceStore(context)
+    override fun load(): Boolean =
+        runCatching { preferences.getBoolean("stay-disconnected", false) }.getOrDefault(false)
+    override fun save(on: Boolean) {
+        // Written at once: Disconnect followed by a phone restart must still find it. If that write
+        // fails, the choice still holds for as long as the app runs.
+        if (load() != on) {
+            val edit = preferences.edit().putBoolean("stay-disconnected", on)
+            if (!edit.commit()) edit.apply()
+        }
+    }
+}
+
 /** One flag in the app's private storage; no device, message or location data. */
 class AndroidBackgroundConnectionChoice(context: Context) : BackgroundConnectionChoice {
-    // The store and key are spelled out: the release admission test admits exactly this file and key.
-    private val preferences =
-        context.applicationContext.getSharedPreferences("v1-background-connection", Context.MODE_PRIVATE)
+    private val preferences = connectionChoiceStore(context)
     override fun load(): Boolean = runCatching { preferences.getBoolean("on", false) }.getOrDefault(false)
     override fun save(on: Boolean) {
         if (load() != on) preferences.edit().putBoolean("on", on).apply()
