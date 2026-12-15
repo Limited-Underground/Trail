@@ -40,6 +40,10 @@ internal object V1DirectChatRules {
     /** "123 456": easier to read out. */
     fun showCode(code: Int) = code.toString().padStart(CODE_DIGITS, '0').chunked(3).joinToString(" ")
 
+    /** OT-0454: a notice that names the texts it is about, like the group chat's. */
+    fun unsent(reason: String, texts: List<String>): String =
+        reason + (if (texts.size == 1) " Your message: " else " Your messages: ") + texts.joinToString(", ") { "“$it”" }
+
     fun refusal(text: String): String? = when {
         text.isBlank() -> "Enter a message before sending."
         text.any { it.isISOControl() && it != '\n' } -> "This message contains text MeshTrail can't read."
@@ -622,8 +626,12 @@ internal class BleDirectSession(
         val cancelWatch = store.boardPairCancelActive()
         if (closed || busy || !isCurrent() || (store.available == false && !store.approvalWatch && !cancelWatch)) return false
         statusNext.removeFirstOrNull()?.let { return request(it, user = true) }
-        userNext?.let { userNext = null; return request(it, user = true) }
-        textNext.removeFirstOrNull()?.let { return request(it, user = true) }
+        userNext?.let { waiting ->
+            userNext = null
+            if (waiting !is CompanionDirectCommand.Send || pausedChat(waiting) == null) return request(waiting, user = true)
+            hold(listOf(waiting))
+        }
+        nextTypedText()?.let { return request(it, user = true) }
         queue.removeFirstOrNull()?.let { return request(it, user = false) }
         // I-267: a cancelled attempt's open request is answered Reject, again after each read that still shows it.
         if (cancelWatch) store.approval?.takeIf { it.kind == CompanionApprovalKind.BOARD_PAIR }
@@ -920,6 +928,40 @@ internal class BleDirectSession(
         // A board without location in chats stays silent: don't ask it again on this link.
         if (request.command is CompanionDirectCommand.PollLocation) locationFailures++
         finish(request)
+    }
+
+    /**
+     * OT-0454 (D-276): a typed text goes when its turn comes only if its chat is not paused by then. If the chat
+     * paused while it waited, it is held back with the chat's other waiting texts and its notice names them; they
+     * are not sent by themselves. Quick statuses and a Try again copy still go.
+     */
+    private fun nextTypedText(): CompanionDirectCommand.Send? {
+        while (true) {
+            val next = textNext.firstOrNull() ?: return null
+            if (pausedChat(next) == null) return textNext.removeFirst()
+            val held = textNext.filter { it.text.slot == next.text.slot && pausedChat(it) != null }
+            textNext.removeAll { send -> held.any { it === send } }
+            hold(held)
+        }
+    }
+
+    /** The chat of a new typed text that its chat's pause now holds back, or null when it may go. */
+    private fun pausedChat(send: CompanionDirectCommand.Send): CompanionDirectBinding? {
+        if (V1SendPause.alwaysSent(send.text.text)) return null
+        val model = store.model
+        val chat = model.conversations.firstOrNull { it.slot == send.text.slot } ?: return null
+        val message = model.messages(chat.binding).firstOrNull { it.outgoing && it.messageId == send.text.messageId }
+            ?: return null
+        if (!model.waitingNew(message)) return null
+        return chat.binding.takeIf { model.pause(it).paused }
+    }
+
+    private fun hold(sends: List<CompanionDirectCommand.Send>) {
+        val binding = sends.firstNotNullOfOrNull { pausedChat(it) } ?: return
+        val texts = sends.mapNotNull { store.model.withdraw(binding, it.text.messageId) }
+        if (texts.isEmpty()) return
+        store.refuse(V1DirectSendGuard.PAUSED, binding, V1DirectChatRules.unsent(V1DirectSendGuard.PAUSED.notice, texts))
+        changed()
     }
 
     fun close() {
