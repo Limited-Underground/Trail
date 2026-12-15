@@ -497,3 +497,48 @@ The owner decides how the capture is guaranteed for the next Wio session;
 no Wio code until then (L-37). Then the Bluetooth part of #344 step 2.
 
 ### Later findings
+
+## W-006: Pre-mortem row R-23 from lesson L-43 (Heltec V4.2 RAM panics, I-347)
+
+- date: 2026-12-15 (first attempted 2026-12-13 in the I-347 session and reverted there)
+- stage: 3 (pre-mortem)
+- author: Claude (I-347 firmware session, OT-0435)
+- hardware: none (records only)
+- go-ahead: none needed (no hardware)
+- commits: none (this entry's own commit)
+- issue: #344
+- refs: I-347, L-43, R-23
+
+### Goal
+
+Carry lesson L-43 into this device's pre-mortem, as the lesson template asks
+for a lesson that can be checked before hardware.
+
+### Done
+
+1. On 2026-12-13 the I-347 session (Trail PR #437, merged) added this row in
+   its worktree, then reverted it with `git checkout` before committing, to
+   keep that PR to the Heltec V4.2 fix; nothing of this device changed then.
+   The journal gate still saw the edit, so the row is added now on its own.
+2. Added R-23: free RAM running short under load (static RAM growth,
+   a library allocating per SPI transfer) makes a driver allocation fail.
+   Prevention: heartbeat memory counts, a static RAM comparison with the last
+   good image at each build, no per-transfer allocation in a driver, a
+   15-minute soak before a feature bench.
+
+### Commands
+
+Worktree `D:\LimitedUnderground\Build\worktrees\trl-i347-dma`, branch
+`docs/i347-premortem-l43` from `origin/main` `3f19918d`.
+
+    python -B tools/check_repository_docs.py --base-ref origin/main
+    python -B tests/host/repository_docs_tests.py
+    python -B tests/host/firmwright_tests.py
+
+### Results
+
+The three checks passed. No firmware, build or board touched.
+
+### Dead ends
+
+None.
