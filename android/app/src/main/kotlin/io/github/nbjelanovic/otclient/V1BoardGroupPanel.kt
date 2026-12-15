@@ -75,6 +75,8 @@ internal fun V1BoardGroupPanel(
     var shareAfterJoin by rememberSaveable { mutableStateOf<Long?>(null) }
     // A confirmation never moves to a different attachment or roster snapshot.
     var removing by remember(state, connected) { mutableStateOf<V1BoardGroupSummary?>(null) }
+    // I-199 (D-307): a removed group's Clear asks first, on the same terms.
+    var clearing by remember(state, connected) { mutableStateOf<V1BoardGroupSummary?>(null) }
     var actionDidNotStart by remember(state, connected) { mutableStateOf(false) }
     fun send(action: V1BoardGroupAction) {
         actionDidNotStart = !onAction(action)
@@ -215,6 +217,7 @@ internal fun V1BoardGroupPanel(
                     if (!actionDidNotStart) watchPair = group.groupId to member.senderTag
                 },
                 onRemove = { removing = group },
+                onClear = { clearing = group },
                 onOpenChat = onOpenChat?.let { open -> { open(group) } },
             ) {
                 if (!group.distrusted && group.locationRule in 1..2 && locationAuthority != null) {
@@ -313,7 +316,24 @@ internal fun V1BoardGroupPanel(
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
         )
     }
+    clearing?.takeIf { group -> canChange && group.distrusted && groups.any { it === group } }?.let { group ->
+        AlertDialog(
+            onDismissRequest = { clearing = null },
+            title = { Text("Clear ${nameOf(group)}?") },
+            text = { V1DialogText(GROUP_CLEAR_TEXT) },
+            confirmButton = {
+                TextButton(onClick = {
+                    clearing = null
+                    send(V1BoardGroupAction.Forget(group))
+                }) { Text("Clear") }
+            },
+            dismissButton = { TextButton(onClick = { clearing = null }) { Text("Cancel") } },
+        )
+    }
 }
+
+/** I-199 (D-307): what Clear does, in the confirmation. */
+internal const val GROUP_CLEAR_TEXT = "Your device forgets this group and frees its place for another group."
 
 private class V1GroupNameEntry(val name: String?, val administrator: Boolean?)
 
@@ -352,6 +372,7 @@ private fun V1BoardGroupRoster(
     onInvite: () -> Unit,
     onAccept: (V1BoardGroupMember) -> Unit,
     onRemove: () -> Unit,
+    onClear: () -> Unit,
     onOpenChat: (() -> Unit)?,
     locationContent: @Composable () -> Unit,
 ) {
@@ -361,6 +382,8 @@ private fun V1BoardGroupRoster(
             Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
             if (group.distrusted) {
                 Text("Removed from this device.")
+                // I-199 (D-307): its place on the device is freed for another group.
+                OutlinedButton(enabled = canChange, onClick = onClear) { Text("Clear") }
                 return@Column
             }
             // I-151: the group's rule, the new-group choice and this device's status are labelled apart.

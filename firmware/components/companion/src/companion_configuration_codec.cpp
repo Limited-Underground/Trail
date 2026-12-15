@@ -405,7 +405,8 @@ std::size_t group_command_size(GroupConfigurationOperation operation, std::uint1
     case GroupConfigurationOperation::discover: return kGroupHeaderBytes;
     case GroupConfigurationOperation::create: return kGroupHeaderBytes + 1;
     case GroupConfigurationOperation::stop_trust:
-    case GroupConfigurationOperation::end_group: return kGroupScopedBytes;
+    case GroupConfigurationOperation::end_group:
+    case GroupConfigurationOperation::forget_group: return kGroupScopedBytes;
     case GroupConfigurationOperation::read_roster:
         return kGroupReadCommandBytes + (offset == 0 ? 0 : kGroupScopeBytes);
     case GroupConfigurationOperation::invite:
@@ -481,11 +482,14 @@ bool group_command_valid(const GroupConfigurationCommand& command) {
     const auto max_rule = command.operation == GroupConfigurationOperation::create ? 2 : 0;
     return command.location_rule <= max_rule &&
         (command.operation == GroupConfigurationOperation::stop_trust ||
-         command.operation == GroupConfigurationOperation::end_group ?
+         command.operation == GroupConfigurationOperation::end_group ||
+         command.operation == GroupConfigurationOperation::forget_group ?
             group_scope_valid(command.scope) : command.scope == GroupConfigurationScope{});
 }
 
 std::size_t group_result_header_size(GroupConfigurationOperation operation, GroupConfigurationStatus status) {
+    if (status == GroupConfigurationStatus::records_full)
+        return operation == GroupConfigurationOperation::create ? kGroupHeaderBytes : 0;
     if (group_command_size(operation, 0) == 0 || status > GroupConfigurationStatus::missing ||
         (status == GroupConfigurationStatus::missing && operation != GroupConfigurationOperation::read_roster))
         return 0;
@@ -661,7 +665,10 @@ bool invite_result_status_valid(GroupConfigurationStatus status) {
 }
 
 std::size_t invite_result_size(const GroupConfigurationResult& r) {
-    if (!invite_result_status_valid(r.status) || r.fragment.slot != 0 || r.fragment.offset != 0 ||
+    // I-199: a Join the board refuses because its message records are full.
+    const bool full = r.status == GroupConfigurationStatus::records_full &&
+        r.operation == GroupConfigurationOperation::join;
+    if ((!invite_result_status_valid(r.status) && !full) || r.fragment.slot != 0 || r.fragment.offset != 0 ||
         r.fragment.total_bytes != 0 || r.fragment.size != 0 ||
         r.fragment.state != GroupConfigurationRosterState::none) return 0;
     const auto& page = r.invite;
@@ -1167,7 +1174,8 @@ ConfigurationEncodeResult encode_group_configuration_command(const GroupConfigur
         }
     }
     if (command.operation == GroupConfigurationOperation::stop_trust ||
-        command.operation == GroupConfigurationOperation::end_group)
+        command.operation == GroupConfigurationOperation::end_group ||
+        command.operation == GroupConfigurationOperation::forget_group)
         write_group_scope(command.scope, bytes.data() + kGroupHeaderBytes);
     if (command.operation == GroupConfigurationOperation::read_roster) {
         const auto& position = command.read;
@@ -1204,7 +1212,8 @@ ConfigurationDecodeResult<GroupConfigurationCommand> decode_group_configuration_
     }
     if (command.operation == GroupConfigurationOperation::create) command.location_rule = b[kGroupHeaderBytes];
     if (command.operation == GroupConfigurationOperation::stop_trust ||
-        command.operation == GroupConfigurationOperation::end_group)
+        command.operation == GroupConfigurationOperation::end_group ||
+        command.operation == GroupConfigurationOperation::forget_group)
         command.scope = read_group_scope(b + kGroupHeaderBytes);
     if (command.operation == GroupConfigurationOperation::read_roster && command.read.offset != 0)
         command.scope = read_group_scope(b + kGroupReadCommandBytes);

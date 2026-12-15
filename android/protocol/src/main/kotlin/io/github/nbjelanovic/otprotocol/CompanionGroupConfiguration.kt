@@ -18,6 +18,11 @@ enum class CompanionGroupOperation(val wire: Int) {
     READ_GROUP_LOCATIONS(13),
     /** I-159: this person's one tap accepting a newer member (D-059), and each member's pair state. */
     ACCEPT_MEMBER(14), GROUP_PAIRS(15),
+    /**
+     * I-199 / D-307: the board forgets a group gone from it (removed here, or this board removed by its admin) and
+     * frees its place. Scope in (as Read Roster reported it), the same scope out.
+     */
+    FORGET_GROUP(16),
 }
 
 /** I-159: whether this board has a pair with another member of a group (Group Pairs). */
@@ -148,6 +153,8 @@ class CompanionGroupInvite(
 
 enum class CompanionGroupStatus(val wire: Int) {
     OK(0), UNAVAILABLE(1), REFUSED(2), STALE(3), UNCERTAIN(4), MISSING(5),
+    /** I-199: Create or Join only. The board has no message records left for another group. */
+    RECORDS_FULL(6),
 }
 
 enum class CompanionGroupRosterState(val wire: Int) {
@@ -469,6 +476,14 @@ object CompanionGroupConfigurationCodec {
         }
     }
 
+    /** I-199 / D-307: forget a group gone from this board and free its place. */
+    fun forgetGroup(scope: CompanionGroupScope): ByteArray? {
+        if (!scope.valid()) return null
+        return command(HEADER_BYTES + SCOPE_BYTES, CompanionGroupOperation.FORGET_GROUP).also {
+            writeScope(it, HEADER_BYTES, scope)
+        }
+    }
+
     fun stopTrust(scope: CompanionGroupScope): ByteArray? {
         if (!scope.valid()) return null
         return command(HEADER_BYTES + SCOPE_BYTES, CompanionGroupOperation.STOP_TRUST).also {
@@ -651,7 +666,7 @@ object CompanionGroupConfigurationCodec {
             CompanionGroupOperation.CREATE -> bytes.size > HEADER_BYTES && u8(bytes[HEADER_BYTES]) in 0..2 && (bytes.size == HEADER_BYTES + 1 ||
                 bytes.size > HEADER_BYTES + 2 && u8(bytes[HEADER_BYTES + 1]) in 1..MAX_INVITE_LABEL_BYTES &&
                 bytes.size == HEADER_BYTES + 2 + u8(bytes[HEADER_BYTES + 1]))
-            CompanionGroupOperation.STOP_TRUST, CompanionGroupOperation.END_GROUP ->
+            CompanionGroupOperation.STOP_TRUST, CompanionGroupOperation.END_GROUP, CompanionGroupOperation.FORGET_GROUP ->
                 bytes.size == HEADER_BYTES + SCOPE_BYTES && readScope(bytes, HEADER_BYTES) != null
             CompanionGroupOperation.READ_ROSTER -> {
                 if (bytes.size < READ_COMMAND_BYTES) return false
@@ -669,6 +684,8 @@ object CompanionGroupConfigurationCodec {
     fun decodeResult(bytes: ByteArray): CompanionGroupResult? {
         val operation = operation(bytes) ?: return null
         val status = CompanionGroupStatus.entries.firstOrNull { it.wire == u8(bytes[6]) } ?: return null
+        if (status == CompanionGroupStatus.RECORDS_FULL && operation != CompanionGroupOperation.CREATE &&
+            operation != CompanionGroupOperation.JOIN) return null
         if (operation == CompanionGroupOperation.JOIN_PROGRESS) return decodeJoinProgress(status, bytes)
         if (operation == CompanionGroupOperation.READ_GROUP_LOCATIONS) return decodeLocationResult(status, bytes)
         if (operation == CompanionGroupOperation.ACCEPT_MEMBER || operation == CompanionGroupOperation.GROUP_PAIRS)
