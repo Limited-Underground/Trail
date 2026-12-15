@@ -276,8 +276,8 @@ space for the trust list's cap, and guard the quiet restart (host-tested in a to
 [progress entry](PROGRESS_LOG.md#ot-0450-follow-ups-from-the-d-295-to-d-306-reviews-power-cuts-trust-capacity-quiet-restarts-i-373)).
 D-309: a board sends no positions to a group member silent for 10 minutes and resumes when it hears them, and a
 contact can be blocked from Contacts without an open chat (host-tested in a topic, bench pending;
-[positions](PROGRESS_LOG.md#ot-0454-no-positions-to-a-group-member-silent-for-10-minutes-d-309-i-338),
-[block](PROGRESS_LOG.md#ot-0455-block-from-contacts-without-an-open-chat-d-309-i-340)).
+[positions](PROGRESS_LOG.md#ot-0456-no-positions-to-a-group-member-silent-for-10-minutes-d-309-i-338),
+[block](PROGRESS_LOG.md#ot-0457-block-from-contacts-without-an-open-chat-d-309-i-340)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
@@ -577,9 +577,14 @@ set to Off end it, including a position already queued
 In a chat, Request location asks the other device for a fresh position, only
 when that person shares, once a minute
 ([progress entry](PROGRESS_LOG.md#ot-0434-request-location-in-a-chat-and-the-location-design-rewritten-d-288-i-339)).
-Host-tested and built in a topic; the app part and the bench remain. Today's
-app keeps its 15-second lease commands until it moves to the version 2
-commands. Profile qualification and device acceptance remain open.
+Host-tested and built in a topic. The app part uses the version 2 commands: the
+device's flags say whether sharing is on and where the position comes from, the
+phone feeds its own fix in the background (with "Allow all the time") only
+while the device shares and has no GPS fix, Request location shows while the
+other person shares, and pins age by the device's word
+([progress entry](PROGRESS_LOG.md#ot-0451-the-app-keeps-location-on-through-the-device-i-343)).
+Host-tested in a topic; the bench remains. Profile qualification and device
+acceptance remain open.
 See [the protected phone link](PROGRESS_LOG.md#ot-0316-carry-meshtrail-location-over-the-protected-phone-link),
 [location dispatch](PROGRESS_LOG.md#ot-0316-gate-meshtrail-position-and-stop-frames-on-the-current-lease)
 and [location consent](PROGRESS_LOG.md#ot-0315-check-the-signed-group-rule-before-meshtrail-location-consent).

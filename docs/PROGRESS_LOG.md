@@ -4,7 +4,7 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
-### OT-0454 No positions to a group member silent for 10 minutes (D-309, I-338)
+### OT-0456 No positions to a group member silent for 10 minutes (D-309, I-338)
 
 Part of #100. Desk work; no board or phone touched.
 
@@ -17,7 +17,7 @@ Part of #100. Desk work; no board or phone touched.
 - Test: `group_member_messages_tests` (19): a silent member gets no position for half an hour; after it sends a
   text, the position goes at once.
 
-### OT-0455 Block from Contacts without an open chat (D-309, I-340)
+### OT-0457 Block from Contacts without an open chat (D-309, I-340)
 
 Part of #100, Part of #95. Desk work; no board or phone touched.
 
@@ -31,6 +31,40 @@ Part of #100, Part of #95. Desk work; no board or phone touched.
   gone, already blocked ok, a later Remove keeps the block, with a chat the chat is blocked, a full list),
   `companion_direct_owner_tests` 20 (through the codec), OTDC 29 vectors in C++, Kotlin and C#,
   `V1EndRemoveBlockTest`, `V1ChatOptionsUiTest`. Not yet run: the Android gates (stopped when the work moved; see the branch note).
+
+### OT-0451 The app keeps location on through the device (I-343)
+
+Part of #100. Desk work on top of the board side (OT-0433, OT-0434); no board or phone was touched.
+
+- The app moves to the version 2 location commands (`CompanionLocationCodec`: Share on 6, Share off 7, Phone
+  position 8, State 9, Request location 10, reply flags 0x01 to 0x10; body version 2, checked as the board checks
+  it). The version 1 lease, its 5-second renewals and the screen-bound GPS (`V1ForegroundLocation`,
+  `AndroidV1ForegroundLocation`) are gone.
+- Sharing state comes from the device (`V1LocationStaysOn`): the runtime reads State for every Ready chat and every
+  group whose rule allows sharing every 30 s while the connected-device service runs, and every 5 s for the one on
+  screen. Share my location and Stop sharing are one command each; a tap made while the link is busy waits its turn
+  and goes first. Leaving the chat or closing the app changes nothing.
+- Background phone positions (D-287): only while the device shares and its last answer says its own GPS has no fix,
+  the service starts the phone's GPS (`AndroidV1PhoneFixSource`), sends Phone position at most every 5 s as an
+  immediate write, and adds the `location` type to its connected-device foreground service; both stop when the
+  device has its own fix again or nothing is shared. The manifest adds `ACCESS_BACKGROUND_LOCATION` and
+  `FOREGROUND_SERVICE_LOCATION`; the release admission lists follow (D-287 moved them from forbidden).
+- Permissions are asked one at a time and only then: precise location, phone location on, then "Allow all the time"
+  after an explanation of where the position goes; a card line says when Background connection is off.
+- Request location (D-288, D-291): in a chat only, shown while flag 0x08 says the other person shares, again 60 s
+  later (the app's clock and flag 0x10).
+- Pins: a chat pin is current or old by the device's word and its 750/1200 s limits
+  (`CompanionDirectConfigurationCodec.PIN_STALE_SECONDS`, `PIN_REMOVE_SECONDS`), no longer the app's 150/240 s;
+  a group pin is old when the device marks it old.
+- Strings for the location controls are in string resources, with drafts in all ten app languages (unreviewed).
+- Google Play: background location and the location service type need the Play Console declarations and a short
+  video before release.
+- Review fixes: the phone GPS and the location service type stop as soon as the last shared chat or group goes,
+  start only for real, and survive phone location off and on; Share off is sent again until the device takes it, a
+  Request never replaces a waiting Share off, and no late answer shows sharing on after Stop; a refused off shows
+  the device's own state.
+- Local Windows run, JDK 17, with the review fixes: `:protocol:test` 182, `:app:testDebugUnitTest` 1,306,
+  `:app:testReleaseUnitTest` 1,064, `lintDebug` no issues, V1-Test compile; all passed.
 
 ### OT-0450 Follow-ups from the D-295 to D-306 reviews: power cuts, trust capacity, quiet restarts (I-373)
 

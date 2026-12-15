@@ -23,6 +23,11 @@
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- D-287 (I-343): while the device shares and has no GPS fix, the phone keeps sending its position to its own
+         device when MeshTrail is closed. Asked only then, after an in-app explanation; the location type is added to
+         the connected-device service only while that runs. Positions go only to the device over Bluetooth. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
     <application
         android:allowBackup="false"
@@ -54,7 +59,7 @@
         <service
             android:name=".TrailConnectedDeviceService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|location" />
         <!-- D-257: the one start without a visible app; it starts nothing unless the saved switch is On. -->
         <receiver
             android:name=".V1BackgroundConnectionBootReceiver"

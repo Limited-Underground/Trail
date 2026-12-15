@@ -3,7 +3,6 @@ package io.github.nbjelanovic.otclient
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
-import android.location.LocationManager
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -11,6 +10,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
+import io.github.nbjelanovic.otprotocol.CompanionLocationStatus
 import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
 import io.github.nbjelanovic.otprotocol.MeshTrailDeviceId
@@ -126,11 +128,9 @@ class V1ChatOptionsUiTest {
         ui.onNodeWithText("At the trailhead now.").assertExists()
     }
 
-    @Test fun openingChatOptionsKeepsSharingOn() {
-        // I-337 interim rule: sharing covers the chat and its Chat options; leaving both still withdraws consent.
-        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
-        shadowOf(app.getSystemService(LocationManager::class.java)).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
-        val board = CountingBoard()
+    @Test fun sharingStaysOnAfterTheChatAndItsOptionsClose() {
+        // D-286: the device keeps sharing until the person turns it off; leaving the chat changes nothing.
+        val board = FakeBoard()
         val authority = V1GroupLocationAuthority(LocationBinding(LocationAudience(LocationAudienceKind.DIRECT, 7, 1), 9),
             board) { true }
         val ana = chat(10)
@@ -142,21 +142,46 @@ class V1ChatOptionsUiTest {
             }
         }
         ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        ui.onNodeWithText("Your location: not shared").performScrollTo()
         ui.onNodeWithText("Share my location").performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(1_100)
+        ui.onNodeWithText("Your location: shared every 5 minutes from your device's GPS").assertExists()
         ui.onNodeWithText("Stop sharing").assertExists()
-        ui.onNodeWithText("Your location: ${PhoneLocationState.WAITING_FOR_FIX.label}").assertExists()
+        ui.runOnIdle { assertEquals(1, board.ons) }
 
         ui.onNodeWithText("Back").performScrollTo().performClick()
         ui.onNodeWithText("You share your location").assertExists()
-        ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
-        ui.onNodeWithText("Stop sharing").performScrollTo()
-        ui.runOnIdle { assertEquals(0, board.withdrawals) }
-
-        // Back to the chat, then to Messages: the chat and its options are both closed, so sharing stops.
-        ui.onNodeWithText("Back").performScrollTo().performClick()
         ui.onNodeWithText("Back").performClick()
         ui.onNodeWithText("Messages").assertExists()
-        ui.runOnIdle { assertEquals(1, board.withdrawals) }
+        ui.runOnIdle { assertEquals(0, board.offs) }
+    }
+
+    @Test fun requestLocationShowsOnlyWhileTheyShareAndOncePerMinute() {
+        val board = FakeBoard().apply {
+            status = V1LocationScopeStatus(V1MySharing.OFF, phoneNeeded = false, peerShares = false, canRequest = false,
+                requestOut = false)
+        }
+        val authority = V1GroupLocationAuthority(LocationBinding(LocationAudience(LocationAudienceKind.DIRECT, 7, 1), 9),
+            board) { true }
+        val ana = chat(10)
+        ui.setContent {
+            Shown(MemoryV1ContactBook(listOf(contact(10, "Ana")))) {
+                V1MessagesScreen("Device connected", {}, nowMillis = { 2_000L }, openRequest = 1, openTarget = ana.key.key,
+                    directChat = V1DirectChatState(available = true, chats = listOf(ana)),
+                    onDirectAction = { actions += it; true }, connected = true, directLocationAuthority = { authority })
+            }
+        }
+        ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        ui.onNodeWithText("Your location: not shared").performScrollTo()
+        ui.onNodeWithText("Request location").assertDoesNotExist()
+
+        board.status = board.status.copy(peerShares = true, canRequest = true)
+        ui.mainClock.advanceTimeBy(1_100)
+        ui.onNodeWithText("Request location").performScrollTo().assertIsEnabled().performClick()
+        ui.mainClock.advanceTimeBy(1_100)
+        ui.onNodeWithText("Asked for their location. You can ask again in a minute.").assertExists()
+        ui.onNodeWithText("Request location").assertIsNotEnabled()
+        ui.runOnIdle { assertEquals(1, board.requests) }
     }
 
     @Test fun aMutedChatStillPostsNeedAssistance() {
@@ -313,13 +338,26 @@ class V1ChatOptionsUiTest {
         ui.runOnIdle { assertEquals(1, groupTab) }
     }
 
-    private class CountingBoard : PhoneLocationBoard {
-        var withdrawals = 0
-        override fun laneAvailable(binding: LocationBinding) = true
-        override fun consent(binding: LocationBinding, result: (Boolean) -> Unit) = result(true)
-        override fun withdraw(binding: LocationBinding) { withdrawals++ }
-        override fun start(binding: LocationBinding, fix: PhoneLocationFix, result: (Long?) -> Unit) = result(1L)
-        override fun renew(binding: LocationBinding, lease: Long, fix: PhoneLocationFix?, result: (Boolean) -> Unit) = result(true)
-        override fun stop(binding: LocationBinding, lease: Long) = Unit
+    private class FakeBoard : LocationScopeBoard {
+        var status = V1LocationScopeStatus.UNKNOWN.copy(sharing = V1MySharing.OFF)
+        var ons = 0
+        var offs = 0
+        var requests = 0
+        override fun status() = status
+        override fun shareOn(result: (CompanionLocationStatus?) -> Unit) {
+            ons++
+            status = status.copy(sharing = V1MySharing.DEVICE_GPS)
+            result(CompanionLocationStatus.OK)
+        }
+        override fun shareOff() {
+            offs++
+            status = status.copy(sharing = V1MySharing.OFF)
+        }
+        override fun request(result: (CompanionLocationStatus?) -> Unit) {
+            requests++
+            status = status.copy(canRequest = false, requestOut = true)
+            result(CompanionLocationStatus.OK)
+        }
+        override fun refresh() = Unit
     }
 }

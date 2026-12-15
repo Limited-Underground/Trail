@@ -2,15 +2,8 @@
 
 package io.github.nbjelanovic.otclient
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
-import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,7 +24,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -43,13 +35,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
 import io.github.nbjelanovic.otprotocol.CompanionGroupInvite
 import io.github.nbjelanovic.otprotocol.CompanionGroupJoinStep
@@ -89,55 +78,6 @@ internal fun V1BoardGroupPanel(
     // I-199 (D-307): a removed group's Clear asks first, on the same terms.
     var clearing by remember(state, connected) { mutableStateOf<V1BoardGroupSummary?>(null) }
     var actionDidNotStart by remember(state, connected) { mutableStateOf(false) }
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var location by remember(context, lifecycleOwner) { mutableStateOf<BoardGroupLocationSelection?>(null) }
-    var permissionRequest by remember { mutableStateOf<BoardGroupLocationSelection?>(null) }
-    var locationRefused by remember { mutableStateOf<V1BoardGroupSummary?>(null) }
-    val permissionLauncher = if (locationAuthority != null) {
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            val requested = permissionRequest
-            permissionRequest = null
-            if (requested != null && location === requested && requested.authority.isCurrent()) {
-                requested.adapter.refresh()
-            }
-        }
-    } else null
-
-    val selection = location
-    val selected = selection?.takeIf { current ->
-        groups.any { it === current.group } && current.authority.isCurrent()
-    }
-    LaunchedEffect(selection, selected) {
-        if (selection != null && selected == null && location === selection) {
-            location = null
-            permissionRequest = null
-            selection.adapter.close()
-        }
-    }
-    DisposableEffect(context, lifecycleOwner) {
-        onDispose {
-            location?.adapter?.close()
-            location = null
-            permissionRequest = null
-        }
-    }
-
-    fun selectLocation(group: V1BoardGroupSummary) {
-        if (!canChange || location != null || group.distrusted || group.locationRule !in 1..2 ||
-            groups.none { it === group }
-        ) return
-        val authority = locationAuthority?.invoke(group)?.takeIf { it.isCurrent() }
-        if (authority == null) {
-            locationRefused = group
-            return
-        }
-        locationRefused = null
-        val picked = BoardGroupLocationSelection(group, authority, context, lifecycleOwner)
-        location = picked
-        picked.adapter.chooseShare()
-    }
-
     fun send(action: V1BoardGroupAction) {
         actionDidNotStart = !onAction(action)
     }
@@ -152,12 +92,20 @@ internal fun V1BoardGroupPanel(
             namesChanged++
         }
     }
-    LaunchedEffect(shareAfterJoin, groups, canChange, selection) {
+    val latestLocationAuthority by rememberUpdatedState(locationAuthority)
+    LaunchedEffect(shareAfterJoin, groups, canChange) {
         val id = shareAfterJoin ?: return@LaunchedEffect
         val group = groups.firstOrNull { it.groupId.toLong() == id && !it.distrusted } ?: return@LaunchedEffect
-        if (canChange && selection == null) {
-            shareAfterJoin = null
-            selectLocation(group)
+        if (!canChange || group.locationRule !in 1..2) return@LaunchedEffect
+        // Asked again each second until the device's link can take it; D-286: the device then keeps it on.
+        while (true) {
+            val authority = latestLocationAuthority?.invoke(group)?.takeIf { it.isCurrent() }
+            if (authority != null) {
+                shareAfterJoin = null
+                authority.board.shareOn {}
+                break
+            }
+            delay(1_000)
         }
     }
 
@@ -272,46 +220,14 @@ internal fun V1BoardGroupPanel(
                 onClear = { clearing = group },
                 onOpenChat = onOpenChat?.let { open -> { open(group) } },
             ) {
-                if (!group.distrusted && group.locationRule in 1..2) {
-                    if (selected != null && selected.group === group) {
-                        BoardGroupLocationControls(
-                            state = selected.state,
-                            canRequestPermission = permissionLauncher != null && permissionRequest == null,
-                            onShare = selected.adapter::chooseShare,
-                            onResume = selected.adapter::resumeSharing,
-                            onPermission = {
-                                if (permissionLauncher != null && permissionRequest == null &&
-                                    location === selected && selected.authority.isCurrent()
-                                ) {
-                                    selected.adapter.askPermission { permissions ->
-                                        permissionRequest = selected
-                                        permissionLauncher.launch(permissions)
-                                    }
-                                }
-                            },
-                            onSettings = {
-                                if (location === selected && selected.authority.isCurrent()) {
-                                    try {
-                                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                                    } catch (_: ActivityNotFoundException) {
-                                        selected.settingsUnavailable = true
-                                    }
-                                }
-                            },
-                            settingsUnavailable = selected.settingsUnavailable,
-                            onStop = {
-                                selected.adapter.stopSharing()
-                                selected.adapter.close()
-                                if (location === selected) location = null
-                                if (permissionRequest === selected) permissionRequest = null
-                            },
-                        )
-                    } else if (locationAuthority != null && selection == null) {
-                        if (locationRefused === group) Text("Location sharing is unavailable for this group.")
-                        OutlinedButton(onClick = { selectLocation(group) }, enabled = canChange) {
-                            Text("Share my location")
-                        }
+                if (!group.distrusted && group.locationRule in 1..2 && locationAuthority != null) {
+                    // D-286 to D-291: the device keeps this group's sharing until the person turns it off; an admin's
+                    // Off clears it and the person turns it on again.
+                    val id = group.groupId
+                    val share = rememberV1LocationShare(id) {
+                        groups.firstOrNull { it.groupId == id }?.let { locationAuthority(it) }
                     }
+                    V1LocationShareControls(share, connected = currentRoster, chat = false)
                 }
             }
         }
@@ -420,59 +336,6 @@ internal fun V1BoardGroupPanel(
 internal const val GROUP_CLEAR_TEXT = "Your device forgets this group and frees its place for another group."
 
 private class V1GroupNameEntry(val name: String?, val administrator: Boolean?)
-
-private class BoardGroupLocationSelection(
-    val group: V1BoardGroupSummary,
-    val authority: V1GroupLocationAuthority,
-    context: Context,
-    lifecycleOwner: LifecycleOwner,
-) {
-    var state by mutableStateOf(PhoneLocationState.OFF)
-        private set
-    var settingsUnavailable by mutableStateOf(false)
-
-    val adapter = AndroidV1ForegroundLocation(
-        context,
-        lifecycleOwner,
-        boardBinding = { authority.binding.takeIf { authority.isCurrent() } },
-        board = authority.board,
-        onStateChanged = { state = it },
-    )
-}
-
-@Composable
-private fun BoardGroupLocationControls(
-    state: PhoneLocationState,
-    canRequestPermission: Boolean,
-    onShare: () -> Unit,
-    onResume: () -> Unit,
-    onPermission: () -> Unit,
-    onSettings: () -> Unit,
-    settingsUnavailable: Boolean,
-    onStop: () -> Unit,
-) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        when (state) {
-            PhoneLocationState.OFF -> OutlinedButton(onClick = onShare) { Text("Share my location") }
-            PhoneLocationState.ALLOW_PHONE_LOCATION ->
-                OutlinedButton(onClick = onPermission, enabled = canRequestPermission) { Text(state.label) }
-            PhoneLocationState.TURN_ON_PHONE_LOCATION ->
-                OutlinedButton(onClick = onSettings) { Text(state.label) }
-            PhoneLocationState.PAUSED -> OutlinedButton(onClick = onResume) { Text("Resume sharing") }
-            else -> Unit
-        }
-        TextButton(onClick = onStop) { Text("Stop sharing") }
-    }
-    when {
-        settingsUnavailable && state == PhoneLocationState.TURN_ON_PHONE_LOCATION ->
-            Text("Open phone settings to turn on location.")
-        state == PhoneLocationState.PAUSED || state == PhoneLocationState.WAITING_FOR_FIX ||
-            state == PhoneLocationState.SHARING -> Text(state.label)
-    }
-}
 
 private enum class V1BoardGroupLocation(val wireValue: Int, val label: String, val description: String) {
     OFF(0, "Off", "Nobody shares their location."),
