@@ -4,6 +4,33 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0450 Follow-ups from the D-295 to D-306 reviews: power cuts, trust capacity, quiet restarts (I-373)
+
+Part of #100, Part of #95. Desk work; no board or phone touched. Builds on OT-0449.
+
+- A chat replaced by a new chat with the same device: the swap is saved first (the new chat in, the old row
+  marked replaced, with no authority) and the old keys are retired after; a stop in between is finished at the
+  next start, so a power cut never leaves a listed chat without keys. A blocked device still cannot replace a chat
+  by code (tested).
+- The trust record's carry-over from the earlier single blob writes every entry key first and the header key
+  last, and erases the blob only after that. A power cut at any point leaves the blob or the whole new record,
+  never a valid record with contacts missing or contacts-only turned off; with no room the save fails and the blob
+  stays (`direct_trust_storage_tests`: a cut after each number of writes, no room twice, then room).
+- Capacity: the board now logs the default NVS's used, free and available entries and the number of trusted
+  devices at start. Each used trust entry costs about 5 NVS entries (the header 3), so 32 need about 163 of the
+  252 usable; with the PHY calibration and bonds already there the real limit may be lower. The cap (or a
+  partition of its own) is set from the next bench's numbers.
+- Quiet restarts (D-306): none before this connection's blocked list is read, none for a blocked device, the 10
+  minutes hold across reconnects, and a tap on Start a chat takes over a quiet restart of that contact (it shows
+  from then on; one for another contact gives way). The unanswered text goes again exactly once after a restart.
+- Phone wording: "You already have a chat with this device. Accepting starts it again; your messages stay." only
+  for a chat that carries over; for a chat that is ending (this phone ended it) the review says a new, empty chat
+  starts. A "stale" answer means "your earlier chat is still ending" only for an ending chat. Unblock clears only
+  that device's start-again message.
+- Tests: `direct_conversation_owner_tests` 25, `direct_trust_storage_tests` 7, `V1EndRemoveBlockTest`,
+  `V1DirectConversationsTest`, `V1DirectStartScreenTest`. Android: `:protocol:test` 178, `:app:testDebugUnitTest`
+  1,292 and `:app:testReleaseUnitTest` 1,051, no failures; `lintDebug` no issues.
+
 ### OT-0449 A chat by code replaces the old chat with the same device; Unblock forgets the contact (I-373, D-296)
 
 Part of #100, Part of #95. Desk work from the 2026-12-15 bench; no board or phone touched.

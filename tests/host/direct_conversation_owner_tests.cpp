@@ -1149,6 +1149,46 @@ void trust_is_seeded_bounded_and_fails_closed() {
     CHECK(f.trust->contacts_only());
 }
 
+// #457 review: a replacement saves the swap first and retires the old keys
+// after. A stop between the two (here: the retirement is not available)
+// leaves the new chat listed and the old one marked replaced, with no
+// authority; the next start retires it. A blocked device never replaces a
+// chat by the code route either.
+void a_replacement_survives_a_stop_before_the_old_keys_go() {
+    Fixture f;
+    const auto old_chat = contact(1, 1);
+    const auto new_chat = contact(1, 2);
+    f.accept(old_chat);
+    auto request = f.review(new_chat);
+    CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);
+    f.pairing.peer_vote = true;
+    f.pairing.scope_retirement_available = false;
+    CHECK(f.owner->finish(f.authority, request) == DirectResult::ok);
+    CHECK(f.owner->entry(0).state == DirectEntryState::empty);  // the old row has no authority
+    CHECK(f.owner->scope_slot(new_chat) == 1u && !f.owner->scope_slot(old_chat));
+    CHECK(f.owner->trusted(new_chat.peer) && !f.owner->blocked(new_chat.peer));
+    CHECK(f.owner->retirement_pending());
+    // A power cut now: the next start still lists the new chat and retires the old keys.
+    f.restart();
+    CHECK(f.owner->scope_slot(new_chat) == 1u && f.owner->retirement_pending());
+    f.pairing.scope_retirement_available = true;
+    f.restart();
+    CHECK(!f.owner->retirement_pending());
+    CHECK(f.pairing.retired_scope && f.pairing.retired_scope->first == 0 && f.pairing.retired_scope->second == old_chat);
+    CHECK(f.owner->scope_slot(new_chat) == 1u && f.owner->entry(0).state == DirectEntryState::empty);
+    // The freed slot is used again.
+    f.accept(contact(2));
+    CHECK(f.owner->scope_slot(contact(2)) == 0u);
+
+    // A blocked device does not replace anything by code: blocked wins.
+    Fixture g;
+    g.accept(contact(3, 1));
+    CHECK(g.owner->block(contact(3, 1)) == DirectResult::ok);
+    const auto code = g.review(contact(3, 2));
+    CHECK(g.owner->accept(g.authority, code) == DirectResult::blocked);
+    CHECK(g.owner->blocked(contact(3).peer) && !g.owner->scope_slot(contact(3, 2)));
+}
+
 // D-296: Block is silent and only local. The blocked chat is gone from this
 // board's list across a reboot, its device is blocked and untrusted, and no
 // contact secret is left to start again with; Unblock makes it a newly
@@ -1477,6 +1517,7 @@ int main() {
         {"trust seeded, bounded, failing closed (D-295)", &trust_is_seeded_bounded_and_fails_closed},
         {"a blocked chat across a reboot, then Unblock (D-296)", &blocked_chat_across_reboot_and_unblock},
         {"contact secret halves follow the trust (D-296)", &contact_secret_halves_follow_the_trust},
+        {"a replacement survives a stop before the old keys go", &a_replacement_survives_a_stop_before_the_old_keys_go},
         {"again counters are saved and only rise (D-304)", &again_counters_are_saved_and_only_rise},
         {"starting again replaces only the same device (D-295)", &starting_again_replaces_only_the_same_device},
         {"people nearby reads the catalog and trust (D-295)", &people_nearby_reads_the_catalog_and_trust},

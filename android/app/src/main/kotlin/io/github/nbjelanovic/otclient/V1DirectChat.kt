@@ -82,6 +82,8 @@ internal object V1DirectChatRules {
 
     /** Bench 2026-12-15: a new chat with a device this phone already has a chat with takes that chat's place. */
     const val REPLACES_CHAT = "You already have a chat with this device. Accepting starts it again; your messages stay."
+    /** #457 review: the chat with that device is ending (this phone ended it): its messages do not carry over. */
+    const val NEW_CHAT_AFTER_END = "Your earlier chat with this device is ending. Accepting starts a new, empty chat."
 
     fun stateText(state: CompanionDirectState): String = when (state) {
         CompanionDirectState.READY -> "Connected"
@@ -112,7 +114,7 @@ internal object V1DirectChatRules {
             "Your device couldn't start a chat. A device paired with another device by \"Pair two boards\" can't start chats."
         V1DirectOutcome.UNAVAILABLE -> "Your device isn't ready for chats. Check it is connected and try again."
         V1DirectOutcome.NOT_CONNECTED -> "The devices couldn't connect. Keep them close and start again with a new code."
-        V1DirectOutcome.ALREADY -> "You already have a chat with this device."
+        V1DirectOutcome.ALREADY -> "Your earlier chat with this device is still ending. Try again in a moment."
     }
 
     internal val assistanceLabel = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
@@ -307,6 +309,13 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     internal var boardPairCancel: V1BoardPairCancel? = null
     /** D-271: Add a person; and the phone's contact memory (stored once a service attaches its storage). */
     internal val people = V1PeopleNearby { elapsedMillis() }
+    /**
+     * D-306: when this phone last restarted the chat with each device by itself (by the device's key). Kept by the
+     * store, so the 10-minute limit holds across reconnects.
+     */
+    internal val autoRestarted = HashMap<String, Long>()
+    /** D-306 review: the device's blocked list has been read on this connection (no restart before that). */
+    internal var blockedKnown = false
     init {
         // D-306: no send pause while this phone restarts that chat by itself.
         model.restarting = { key -> people.quietKey?.contentEquals(key) == true }
@@ -435,8 +444,6 @@ internal class BleDirectSession(
     private var approvalTick = 0
     private var peopleTurn = 0
     private var startTurn = 0
-    /** D-306: when this phone last restarted the chat with each device by itself (by the device's key). */
-    private val autoRestarted = HashMap<String, Long>()
 
     val busy get() = pending != null
     val pendingExchange get() = pending?.exchange
@@ -468,6 +475,7 @@ internal class BleDirectSession(
         store.people.linkChanged()
         store.shareChoice = false
         store.available = null
+        store.blockedKnown = false
         locationFailures = 0
         queue.clear()
         readAll()
@@ -554,7 +562,12 @@ internal class BleDirectSession(
                 else store.people.search()
             is V1DirectAction.AskPerson -> store.people.ask(action.person)
             V1DirectAction.DismissAsk -> { store.people.dismissAnswer(); changed(); return true }
-            is V1DirectAction.StartAgain -> if (store.available != true) null else store.people.startAgain(action.contact, action.name)
+            is V1DirectAction.StartAgain -> {
+                // D-306 review: a tap takes over a restart this phone runs by itself: the same contact's shows
+                // from now on; another contact's quiet one gives way.
+                if (store.people.takeOver(action.contact)) { changed(); return true }
+                if (store.available != true) null else store.people.startAgain(action.contact, action.name)
+            }
             V1DirectAction.DismissStartAgain -> { store.people.dismissAgain(); changed(); return true }
             is V1DirectAction.RemoveContact -> CompanionDirectCommand.Forget(action.peer)
             is V1DirectAction.SetContactsOnly ->
@@ -631,17 +644,17 @@ internal class BleDirectSession(
      * under the new keys. A person only away is asked again at most every [DIRECT_AUTO_RESTART_MILLIS].
      */
     private fun autoRestart(chats: List<V1DirectConversation>, idle: Boolean): CompanionDirectCommand? {
-        if (!idle || store.available != true || store.people.againActive) return null
+        if (!idle || store.available != true || !store.blockedKnown || store.people.againActive) return null
         val now = store.elapsedMillis()
         for (chat in chats) {
             if (!store.model.unanswered(chat.binding)) continue
             val contact = store.contacts.all().firstOrNull { it.sameKey(chat.binding.peer) } ?: continue
             if (store.blocked.any { it?.contentEquals(chat.binding.peer) == true }) continue
             val id = contact.key.joinToString("") { "%02x".format(it) }
-            val last = autoRestarted[id]
+            val last = store.autoRestarted[id]
             if (last != null && now - last in 0 until DIRECT_AUTO_RESTART_MILLIS) continue
             val command = store.people.startAgain(contact, store.peerName(chat) ?: "", quiet = true) ?: return null
-            autoRestarted[id] = now
+            store.autoRestarted[id] = now
             return command
         }
         return null
@@ -723,7 +736,10 @@ internal class BleDirectSession(
                     })
                 }
             }
-            result is CompanionDirectResult.BlockedPeer -> store.blocked[result.slot] = result.peer
+            result is CompanionDirectResult.BlockedPeer -> {
+                store.blocked[result.slot] = result.peer
+                if (result.slot == CompanionDirectConfigurationCodec.BLOCKED - 1) store.blockedKnown = true
+            }
             result is CompanionDirectResult.Location -> {
                 val chat = model.conversations.firstOrNull { it.slot == result.slot && it.generation == result.generation }
                 locationFailures = 0
@@ -843,7 +859,7 @@ internal class BleDirectSession(
                 store.contacts.remove(command.peer)
                 V1ContactsRevision.bump()
                 runCatching { store.contactRemoved(command.peer) }
-                store.people.dismissAgain()
+                store.people.dismissAgain(command.peer)
             } else notify("Your device didn't unblock it. Try again.")
             // A copy sent again by itself says nothing: it goes again later (D-264).
             is CompanionDirectCommand.Send -> if (!ok && user) notify(when (status) {

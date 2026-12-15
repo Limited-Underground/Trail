@@ -261,9 +261,13 @@ private fun ReviewCard(invite: V1DirectInvite.Review, state: V1DirectChatState, 
         Text("This is the other device's ID. The chat is named by it. Accept to start the chat; the other person accepts on their phone too.")
         // Bench 2026-12-15: a chat with that device is already here (the other person ended or removed theirs). The
         // new chat takes its place once both accept, and its messages stay (no dead end).
-        if (state.chats.any { it.binding != invite.binding && it.binding.peer.contentEquals(invite.binding.peer) &&
-                it.conversation.state != CompanionDirectState.WAITING_FOR_PEER }) {
-            Text(V1DirectChatRules.REPLACES_CHAT)
+        // #457 review: true in every case. A chat ending (this phone ended it) is forgotten, so nothing carries over.
+        val existing = state.chats.firstOrNull { it.binding != invite.binding &&
+            it.binding.peer.contentEquals(invite.binding.peer) &&
+            it.conversation.state != CompanionDirectState.WAITING_FOR_PEER }
+        if (existing != null) {
+            Text(if (existing.conversation.state == CompanionDirectState.ENDING) V1DirectChatRules.NEW_CHAT_AFTER_END
+                else V1DirectChatRules.REPLACES_CHAT)
         }
         ShareChoice("Share my location in this chat", state, onAction)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
