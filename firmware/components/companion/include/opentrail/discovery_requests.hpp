@@ -41,7 +41,7 @@
 // contact, is dropped before the request budget and tells nothing. The
 // pairing must still reach exactly the contact's key (candidate_matches).
 //
-// D-304: no request to start again is answered twice. Its nonce carries the
+// D-304: no request to start again takes effect twice. Its nonce carries the
 // asker's counter for that contact (saved by the asker before it goes); this
 // board takes a counter only above the highest it accepted from that contact
 // and saves it before anything else. Copies of that same request are still

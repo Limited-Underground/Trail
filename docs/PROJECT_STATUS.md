@@ -254,7 +254,7 @@ other side's chat stays as it was; a new "Only my contacts can ask to chat" sett
 starts it again by the contact's key, also with either device hidden, and Remove goes through the device
 (host-tested in topics, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0438-end-remove-from-contacts-and-silent-block-on-the-board-i-352-d-295-d-296)).
-A start-again request is answered at most once; one the other device never heard can still be played once later
+A start-again request starts at most one pairing; one the other device never heard can still be played once later
 (a pairing that cannot succeed), which the security note now states (I-372; host-tested in a topic;
 [progress entry](PROGRESS_LOG.md#ot-0443-the-limit-of-d-304s-replay-protection-stated-and-tested-i-372)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
@@ -365,6 +365,9 @@ every member with resend (D-231) follows F8; host-tested, bench and app screens 
 The 2026-12-02 bench join stopped at COMPARE CODE; the board review now
 [waits for the button owner between pages](PROGRESS_LOG.md#ot-0306-group-join-no-longer-cancels-at-compare-code-i-201)
 (I-201, host-tested). Bench steps G4-G9 recheck it.
+A Join, Create, Invite, Accept, Remove or Refresh tapped while the Group tab reads Join Progress or another
+background read holds the lane now [waits its turn instead of "The group request could not start"](PROGRESS_LOG.md#ot-0444-a-group-action-tapped-during-a-background-read-waits-its-turn-i-202)
+(I-202, host-tested in a topic, bench pending).
 A paired-device text the other board acknowledged now reads ["Delivered to the device"](PROGRESS_LOG.md#ot-0357-paired-device-texts-say-delivered-to-the-device-i-213)
 (D-247): the other phone may not have it (I-213, open for the direct-message delivery queue).
 A member's group message numbers now [continue right after a restart](PROGRESS_LOG.md#ot-0353-no-false-lost-texts-after-a-member-restart-i-211)

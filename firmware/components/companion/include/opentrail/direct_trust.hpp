@@ -19,7 +19,7 @@
 // the highest it accepted from the other board (a request is answered only
 // for a higher one, saved before the answer). So a request the target heard
 // never works again, after its time, a restart or anything else; one it never
-// heard is answered once at most (I-372). A counter at
+// heard can still start one pairing (I-372). A counter at
 // UINT32_MAX sends nothing more (Remove and a new chat start it again). A new
 // half from the other board (it made a new entry for this one) starts the
 // accepted counter again at 0.

@@ -14,10 +14,29 @@ Part of #100. Docs and host tests only; no firmware behaviour changed, no board 
   is there (even hidden), once per such request. Any later request the target hears from that contact makes every
   older one worthless. The security note, `direct_trust.hpp` and `discovery_requests.hpp` now say so.
 - New host tests: counter bits changed after tagging, and a forged higher counter under a wrong secret, take nothing
-  (the accepted counter stays) and spend no budget; a counter that cannot be saved is not answered and not taken,
+  (the accepted counter stays) and spend no budget (six fresh requests are still answered after them); a counter that cannot be saved is not answered and not taken,
   so the asker's next copy is; the largest counter is taken once and nothing follows it, on the request owner and
   in the saved trust record (nothing wraps; a new chat after Remove starts both counters again); counter 0 is never
-  sent; an unheard request is answered once at most and is worthless after a later heard one.
+  sent; an unheard request starts at most one pairing and is worthless after a later heard one.
+
+### OT-0444 A group action tapped during a background read waits its turn (I-202)
+
+Part of #95. Desk work from the 2026-12-02 bench notes; no board or phone was touched.
+
+- Seen: Join showed "The group request could not start. Try refreshing again." and no Join reached board B. The
+  Group tab asks the device for Join Progress every 2 s during a join, and the group chat and location polls use
+  the same lane; a tapped action that found any of them out was refused (`BleGroupRosterSession.submit` and
+  `BleConfigurationSession.submitBoardGroupAction` both returned false while busy, and the runtime while the status
+  read held the lane).
+- Now: a tapped group action (Join, Create, Invite, Accept, Remove, Refresh) that finds only a background read out,
+  or the lane held, is checked at once, kept and sent as soon as the lane is free; the Group tab shows "Waiting
+  for your device." meanwhile. One waits at a time; a tap that could never go is still refused at once; nothing
+  waits behind a change of the person's own. Pair-state reads stop for it and are read again after it. A kept
+  action that no longer fits when its turn comes says "The group request could not start".
+- Host: `BleGroupInviteJoinSessionTest` (Join during a Join Progress read, also when the read is lost; checks when
+  tapped and at its turn) and `BleCompanionRuntimeTest.aGroupActionTappedWhileAJoinProgressReadIsOutGoesOnceTheReadIsAnswered`
+  fail with the old rule.
+- Bench: join by invite code, tapping Join right after the Group tab opens; the join starts at the first tap.
 
 ## 2026-12-13
 

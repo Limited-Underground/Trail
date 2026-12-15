@@ -749,7 +749,7 @@ void again_counter_limits() {
     std::uint64_t t = 10000;
     counter = 40;
     // Counter bits changed after tagging: the tag no longer matches, so the
-    // request names no contact; nothing is taken and no budget is spent.
+    // request names no contact and nothing is taken (the budget is checked below).
     const auto real = ana.requests.ask_again(bob.key, secret, ++counter, t);
     for (unsigned byte = 0; byte < 4; ++byte) {
         auto bent = air(*real).request;
@@ -772,6 +772,17 @@ void again_counter_limits() {
     keys.fail_save = false;
     CHECK(bob.requests.on_request(air(*pending).request, t + 3050, true) == RequestResult::answered);
     CHECK(seen_of(keys, ana.key) == 42 && bob.requests.take_start(t + 3050));
+    // None of the refused ones above spent the budget: five more fresh
+    // requests are answered in the same 10 minutes (six in all with that one).
+    unsigned answered = 0;
+    for (unsigned i = 0; i < 5; ++i) {
+        const auto fresh = ana.requests.ask_again(bob.key, secret, ++counter, t + 3100 + i * 100);
+        if (bob.requests.on_request(air(*fresh).request, t + 3150 + i * 100, true) == RequestResult::answered) ++answered;
+        (void)bob.requests.take_start(t + 3150 + i * 100);
+    }
+    CHECK(answered == 5);
+    const auto seventh = ana.requests.ask_again(bob.key, secret, ++counter, t + 3700);
+    CHECK(bob.requests.on_request(air(*seventh).request, t + 3750, true) == RequestResult::ignored);
     // The largest counter is taken once; nothing can follow it.
     Board bob2(2, "Bob");
     bob2.requests.set_policy(&keys);

@@ -248,7 +248,7 @@ internal fun V1BoardGroupPanel(
             else -> null
         }
         notice?.let { Text(it) }
-        if (actionDidNotStart) Text("The group request could not start. Try refreshing again.")
+        if (actionDidNotStart) Text(GROUP_ACTION_NOT_STARTED)
         OutlinedButton(onClick = { send(V1BoardGroupAction.Refresh) }, enabled = canRead) {
             Text("Refresh groups")
         }
