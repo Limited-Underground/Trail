@@ -249,6 +249,9 @@ Texts held while the other device is away now reach it in the order they were se
 the oldest, which keeps its slow resend timer, and all follow at once when the other device is heard again
 (2026-12-13 recheck, I-351; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0437-texts-held-for-an-unreachable-chat-arrive-in-the-order-they-were-sent-i-351-i-350-traced)).
+Send stays on while the app is busy: a typed text tapped while an earlier request is out waits its turn, in tap
+order, in chats outside a group and in group chats (2026-12-11 bench, I-334; host-tested in a topic, phone check pending;
+[progress entry](PROGRESS_LOG.md#ot-0445-send-stays-on-while-the-app-is-busy-i-334)).
 End, Remove from contacts and Block follow D-295 and D-296 on the board: End keeps the other device trusted, so
 either person can start the chat again from Contacts without a search, a code or an Accept, also while the other
 device is not discoverable (a request only the two boards' contact secret can make); Remove makes the board forget

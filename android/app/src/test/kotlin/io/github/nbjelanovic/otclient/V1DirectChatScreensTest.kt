@@ -45,10 +45,12 @@ class V1DirectChatScreensTest {
             }
         }
         statuses.forEach { compose.onNodeWithContentDescription("Send: $it").assertIsEnabled() }
-        compose.onNodeWithContentDescription("Send: On my way").assertIsNotEnabled()
-        compose.onNodeWithText("Send").assertIsNotEnabled()
+        // I-334: typed texts and quick messages stay on too; they wait their turn behind the earlier request.
+        compose.onNodeWithContentDescription("Send: On my way").assertIsEnabled()
+        compose.onNodeWithText("Send").assertIsEnabled()
         compose.onNodeWithContentDescription("Send: Need assistance").performClick()
-        assertEquals(listOf("Need assistance"), sent)
+        compose.onNodeWithText("Send").performClick()
+        assertEquals(listOf("Need assistance", "Hello"), sent)
     }
 
     @Test

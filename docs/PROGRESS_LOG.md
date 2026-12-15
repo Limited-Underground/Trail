@@ -256,6 +256,29 @@ Part of #95. Desk work from the 2026-12-02 bench notes; no board or phone was to
   fail with the old rule.
 - Bench: join by invite code, tapping Join right after the Group tab opens; the join starts at the first tap.
 
+### OT-0445 Send stays on while the app is busy (I-334)
+
+Part of #95. Desk work from the 2026-12-11 evening bench notes; no board or phone was touched.
+
+- Seen: Send was greyed out for a few seconds right after a board restart and twice during repeated Sends; a tap
+  then did nothing. The chat screen turned Send off whenever the person's own earlier request was out or waiting
+  (`state.busy`), and the chat session turned a second typed text away ("Your device is still answering"). Quick
+  statuses already waited their turn (I-322, D-276); the group chat did the same with its "sending" flag.
+- Now: in chats outside a group and in group chats, a typed text tapped while an earlier request is out waits its
+  turn, in tap order, after quick statuses; up to four wait, and one more is turned away and says why. Send and the
+  quick messages stay on; the send pause (D-276) still applies. Texts still waiting when the link closes are kept
+  as not sent (chats outside a group: they go again with the next resend; groups: the notice lists them).
+- Host: `BleDirectSessionTest.textsTypedWhileAnEarlierSendIsOutWaitInOrderUpToTheLimit`,
+  `V1GroupChatTest.textsTypedWhileATextIsOnItsWayWaitInOrderUpToTheLimit` and the two chat screen tests (Send on
+  while busy) fail with the old rule.
+- Phone check: send three texts quickly in a Ready chat and in a group chat; Send never greys, all three arrive in
+  order.
+- Review: texts that never went because the link closed are listed in their own group's notice (each group keeps its
+  own notice), and a group that pauses (D-276) while its typed texts wait keeps them back when their turn comes and
+  names them; the one Try again and quick statuses still go. Held texts are not sent by themselves once the pause
+  lifts; the notice asks the person to send them again. A text taken while another send is out clears its group's
+  old notice. `V1GroupChatTest` covers each.
+
 ## 2026-12-13
 
 ### OT-0439 End, Remove from contacts and silent Block on the phone (I-352, D-295, D-296)

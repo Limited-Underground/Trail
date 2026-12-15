@@ -130,7 +130,8 @@ internal class BleConfigurationSession(
             groupLocations?.busy == true || direct?.busy == true
 
     fun groupChatState(): V1GroupChatState = groupMessages?.state() ?: V1GroupChatState(available = groupChat?.available,
-        notice = groupChat?.notice, noticeGroup = groupChat?.noticeGroup)
+        notice = groupChat?.notice, noticeGroup = groupChat?.noticeGroup,
+        notices = groupChat?.noticesByGroup.orEmpty())
 
     /** Group texts can be asked for: the board has a group and its software didn't refuse them. */
     val groupChatPollable: Boolean get() = groupMessages != null && groupMessages.available != false &&
