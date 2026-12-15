@@ -94,12 +94,15 @@ class ConnectedDeviceManifestPolicyTest {
                 "android.permission.CAMERA",
                 "android.permission.ACCESS_FINE_LOCATION",
                 "android.permission.ACCESS_COARSE_LOCATION",
+                // D-287 (I-343): the phone feeds its device's location sharing while MeshTrail is closed.
+                "android.permission.ACCESS_BACKGROUND_LOCATION",
+                "android.permission.FOREGROUND_SERVICE_LOCATION",
             ),
             permissions,
         )
         assertTrue(manifest.contains("android:name=\".TrailConnectedDeviceService\""))
         assertTrue(manifest.contains("android:exported=\"false\""))
-        assertTrue(manifest.contains("android:foregroundServiceType=\"connectedDevice\""))
+        assertTrue(manifest.contains("android:foregroundServiceType=\"connectedDevice|location\""))
         // D-257: exactly one manifest receiver, not exported, for BOOT_COMPLETED only.
         val receivers = Regex("""<receiver\b[\s\S]*?</receiver>""").findAll(manifest).map { it.value }.toList()
         assertEquals(1, receivers.size)
@@ -108,8 +111,7 @@ class ConnectedDeviceManifestPolicyTest {
         assertTrue(boot.contains("android:exported=\"false\""))
         assertEquals(listOf("android.intent.action.BOOT_COMPLETED"),
             Regex("<action android:name=\"([^\"]+)\"").findAll(boot).map { it.groupValues[1] }.toList())
-        listOf("ACCESS_BACKGROUND_LOCATION", "FOREGROUND_SERVICE_LOCATION",
-            "INTERNET", "STORAGE", "MANAGE_EXTERNAL_STORAGE").forEach {
+        listOf("INTERNET", "STORAGE", "MANAGE_EXTERNAL_STORAGE").forEach {
             assertFalse(manifest.contains(it))
         }
     }
@@ -136,6 +138,9 @@ class ConnectedDeviceManifestPolicyTest {
         assertFalse(source.contains("startScan()"))
         assertFalse(source.contains("FakeCompanionTransport"))
         assertTrue(source.contains("FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE"))
+        // D-287 (I-343): the location type joins only while this phone's GPS runs for the device.
+        assertTrue(source.contains("FOREGROUND_SERVICE_TYPE_LOCATION"))
+        assertTrue(source.contains("if (!phoneLocationWanted ||"))
         val permissionGate = source.indexOf("if (!nearbyPermissionsGranted())")
         val promotionGate = source.indexOf("if (!promoteToForeground())")
         val startedOwner = source.indexOf("activateOwner(requireReturningBond = false)")

@@ -63,7 +63,8 @@ class GroupLocationPresentationTest {
                 1,
             ),
         )
-        assertNull(
+        // I-343: the device may call a position old before 12.5 minutes; it never calls one current after.
+        assertNotNull(
             GroupLocationPosition.available(
                 GroupPositionState.STALE,
                 point,
@@ -250,8 +251,6 @@ class GroupLocationPresentationTest {
             assertFalse(development.contains(it))
             assertFalse(build.contains(it))
         }
-        assertFalse(manifest.contains("android.permission.ACCESS_BACKGROUND_LOCATION"))
-        assertFalse(manifest.contains("android.permission.FOREGROUND_SERVICE_LOCATION"))
         assertFalse(manifest.contains("android.permission.INTERNET"))
     }
 

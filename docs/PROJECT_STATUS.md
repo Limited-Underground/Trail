@@ -579,9 +579,14 @@ set to Off end it, including a position already queued
 In a chat, Request location asks the other device for a fresh position, only
 when that person shares, once a minute
 ([progress entry](PROGRESS_LOG.md#ot-0434-request-location-in-a-chat-and-the-location-design-rewritten-d-288-i-339)).
-Host-tested and built in a topic; the app part and the bench remain. Today's
-app keeps its 15-second lease commands until it moves to the version 2
-commands. Profile qualification and device acceptance remain open.
+Host-tested and built in a topic. The app part uses the version 2 commands: the
+device's flags say whether sharing is on and where the position comes from, the
+phone feeds its own fix in the background (with "Allow all the time") only
+while the device shares and has no GPS fix, Request location shows while the
+other person shares, and pins age by the device's word
+([progress entry](PROGRESS_LOG.md#ot-0451-the-app-keeps-location-on-through-the-device-i-343)).
+Host-tested in a topic; the bench remains. Profile qualification and device
+acceptance remain open.
 See [the protected phone link](PROGRESS_LOG.md#ot-0316-carry-meshtrail-location-over-the-protected-phone-link),
 [location dispatch](PROGRESS_LOG.md#ot-0316-gate-meshtrail-position-and-stop-frames-on-the-current-lease)
 and [location consent](PROGRESS_LOG.md#ot-0315-check-the-signed-group-rule-before-meshtrail-location-consent).

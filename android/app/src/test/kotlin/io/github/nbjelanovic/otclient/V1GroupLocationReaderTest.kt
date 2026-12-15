@@ -99,6 +99,11 @@ class V1GroupLocationReaderTest {
         assertEquals(75L, first.ageSeconds)
         assertEquals(33.4512, checkNotNull(first.coordinate).latitudeDegrees(), 1e-9)
         assertEquals("Location received 1 min ago", V1GroupLocationRules.line(first, null))
+        // I-343: current or old is the device's word (old from 12.5 minutes, not the app's old 5).
+        assertEquals(GroupPositionState.STALE, snapshot.peers[1].position.state)
+        val older = state.copy(locations = listOf(V1GroupMemberLocation(7uL, "0101010101010101", false, 1, 1, 700)))
+        assertEquals(GroupPositionState.CURRENT,
+            checkNotNull(V1GroupLocationPeers.snapshot(older, base)).peers.single().position.state)
         // Not connected: no section.
         assertEquals(null, V1GroupLocationPeers.snapshot(state, null))
         // A group whose rule is off lists nobody.

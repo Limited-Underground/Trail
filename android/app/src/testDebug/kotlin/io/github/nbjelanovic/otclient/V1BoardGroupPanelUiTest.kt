@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
 import io.github.nbjelanovic.otprotocol.CompanionGroupJoinStep
+import io.github.nbjelanovic.otprotocol.CompanionLocationStatus
 import io.github.nbjelanovic.otprotocol.CompanionPositionSharingState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
@@ -230,12 +231,36 @@ class V1BoardGroupPanelUiTest {
             // After the Join, only read-only Join Progress questions follow (F8 step 2e).
             assertTrue(actions.dropWhile { it !is V1BoardGroupAction.Join }.drop(1)
                 .all { it == V1BoardGroupAction.JoinProgress || it == V1BoardGroupAction.Refresh })
-            // The joined group shows: sharing starts by itself. This test has no device link,
-            // so the panel says sharing is unavailable instead of starting it.
+            // The joined group shows. With no device link yet the share choice waits (D-286: the device keeps it).
             val id = assertNotNullGroup(bytes)
             reviewState.value = readState(sampleRoster().copy(groupId = id)).copy(canCreate = true)
         }
-        ui.onNodeWithText("Location sharing is unavailable for this group.").performScrollTo()
+        ui.onNodeWithText("Your location: checking with your device…").performScrollTo()
+        ui.onNodeWithText("Share my location").assertIsNotEnabled()
+        // The device's link is there: sharing is turned on in the device by itself, once.
+        ui.runOnIdle {
+            linkAuthority = V1GroupLocationAuthority(LocationBinding(LocationAudience(LocationAudienceKind.GROUP, 9, 4), 1),
+                board) { true }
+            reviewState.value = reviewState.value.copy()
+        }
+        ui.mainClock.advanceTimeBy(2_100)
+        ui.runOnIdle { assertEquals(1, board.ons) }
+        ui.onNodeWithText("Stop sharing").performScrollTo()
+    }
+
+    private var linkAuthority: V1GroupLocationAuthority? = null
+    private val board = object : LocationScopeBoard {
+        var status = V1LocationScopeStatus.UNKNOWN.copy(sharing = V1MySharing.OFF)
+        var ons = 0
+        override fun status() = status
+        override fun shareOn(result: (CompanionLocationStatus?) -> Unit) {
+            ons++
+            status = status.copy(sharing = V1MySharing.DEVICE_GPS)
+            result(CompanionLocationStatus.OK)
+        }
+        override fun shareOff() { status = status.copy(sharing = V1MySharing.OFF) }
+        override fun request(result: (CompanionLocationStatus?) -> Unit) = result(null)
+        override fun refresh() = Unit
     }
 
     @Test fun requiredRuleNeedsAgreementAndAPhoneFixAndCancelNeverJoins() {
@@ -324,7 +349,7 @@ class V1BoardGroupPanelUiTest {
     private fun review(rule: Int): Pair<ByteArray, MutableList<V1BoardGroupAction>> {
         val invite = sampleInvite(rule)
         val actions = mutableListOf<V1BoardGroupAction>()
-        show(reviewState, actions, authority = { null })
+        show(reviewState, actions, authority = { linkAuthority })
         ui.onNodeWithText("Invite code").performScrollTo().performTextInput(V1InviteCodeText.encode(invite))
         ui.onNodeWithText("Review invitation").performScrollTo().performClick()
         ui.onNodeWithText("Join Crew?").assertExists()

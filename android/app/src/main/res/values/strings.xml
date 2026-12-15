@@ -33,4 +33,32 @@
     <string name="look_light_body">Easier to read in bright sun.</string>
     <string name="look_continue">Continue</string>
     <string name="look_change_later">You can change this later in Settings.</string>
+    <!-- I-343: location that stays on (D-286 to D-291). -->
+    <string name="location_mine_unknown">Your location: checking with your device…</string>
+    <string name="location_mine_off">Your location: not shared</string>
+    <string name="location_mine_device_gps">Your location: shared every 5 minutes from your device\'s GPS</string>
+    <string name="location_mine_phone_gps">Your location: shared every 5 minutes from this phone\'s GPS</string>
+    <string name="location_mine_no_fix">Your location: sharing is on, waiting for a GPS fix</string>
+    <string name="location_share_my_location">Share my location</string>
+    <string name="location_stop_sharing">Stop sharing</string>
+    <string name="location_stays_on_note">Sharing stays on until you turn it off, also while MeshTrail is closed and after your device restarts.</string>
+    <string name="location_phone_sends">Your device has no GPS fix right now, so this phone sends its position to your device.</string>
+    <string name="location_allow_phone">Allow phone location</string>
+    <string name="location_turn_on_phone_gps">Turn on phone location</string>
+    <string name="location_open_settings">Open phone settings to turn on location.</string>
+    <string name="location_allow_all_the_time">Allow all the time</string>
+    <string name="location_all_the_time_title">Keep sharing while MeshTrail is closed</string>
+    <string name="location_all_the_time_body">Your device has no GPS fix, so MeshTrail sends this phone\'s position to your device while you share. To keep doing that while MeshTrail is closed or your phone is locked, Android needs location access set to “Allow all the time”.\n\nYour position goes only to your own device over Bluetooth, and only while you share. MeshTrail never sends it to the internet. You can stop sharing, or change this in Android settings, at any time.</string>
+    <string name="location_all_the_time_continue">Continue</string>
+    <string name="location_not_now">Not now</string>
+    <string name="location_all_the_time_in_settings">In Android settings, open Permissions, then Location, and choose “Allow all the time”.</string>
+    <string name="location_open_app_settings">Open app settings</string>
+    <string name="location_needs_background_connection">To send this phone\'s position while MeshTrail is closed, turn on Background connection on the Device tab.</string>
+    <string name="location_request">Request location</string>
+    <string name="location_request_sent">Asked for their location. You can ask again in a minute.</string>
+    <string name="location_request_too_soon">You asked less than a minute ago. Try again in a moment.</string>
+    <string name="location_request_not_sharing">They aren\'t sharing their location with you.</string>
+    <string name="location_request_failed">Couldn\'t ask now. Try again.</string>
+    <string name="location_share_refused">Your device can\'t share your location here right now.</string>
+    <string name="location_share_failed">Couldn\'t reach your device. Try again.</string>
 </resources>
