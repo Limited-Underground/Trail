@@ -219,7 +219,7 @@ internal fun V1ChatOptionsScreen(
         TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
         Text(V1ChatOptionsText.TITLE, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
         V1PersonHeader(personName, id, contact, blocked = false,
-            state = if (connected) V1DirectChatRules.stateText(chat.conversation.state) else V1ChatOptionsText.NOT_CONNECTED)
+            state = if (connected) V1DirectChatRules.stateText(chat, state.invite) else V1ChatOptionsText.NOT_CONNECTED)
 
         V1OptionsHeading(V1ChatOptionsText.LOCATION)
         if (chat.conversation.composerEnabled) V1DirectLocationCard(chat, sharing, connected, nowMillis)
