@@ -80,7 +80,7 @@ bool DirectConversationOwner::decode(const Bytes& bytes, Records& records,
     std::size_t blocks = 0;
     for (std::size_t i = 0; i < records.size(); ++i) {
         const auto* in = bytes.data() + kHeaderBytes + i * kRecordBytes;
-        if (in[0] > static_cast<std::uint8_t>(State::blocked)) return false;
+        if (in[0] > static_cast<std::uint8_t>(State::retiring_replaced)) return false;
         auto& record = records[i];
         record.state = static_cast<State>(in[0]);
         std::copy_n(in + 1, record.binding.peer.size(), record.binding.peer.begin());
@@ -105,8 +105,10 @@ bool DirectConversationOwner::decode(const Bytes& bytes, Records& records,
         if (record.state == State::blocked || record.state == State::retiring_block) ++blocks;
         for (std::size_t previous = 0; previous < i; ++previous) {
             const auto& other = records[previous];
+            // A replaced row and the chat that replaced it share the peer (never the scope).
+            const bool replacement = (other.state == State::retiring_replaced) != (record.state == State::retiring_replaced);
             if (other.state != State::empty &&
-                (other.binding.peer == record.binding.peer ||
+                ((other.binding.peer == record.binding.peer && !replacement) ||
                  (nonzero(record.binding.scope) && other.binding.scope == record.binding.scope))) {
                 return false;
             }
@@ -157,7 +159,8 @@ bool DirectConversationOwner::retirement_pending() const {
     if (!healthy()) return false;
     for (std::size_t slot = 0; slot < kConversations; ++slot) {
         const auto state = records_[slot].state;
-        if (state == State::retiring_end || state == State::retiring_block) return true;
+        if (state == State::retiring_end || state == State::retiring_block || state == State::retiring_replaced)
+            return true;
     }
     return false;
 }
@@ -167,7 +170,8 @@ bool DirectConversationOwner::finish_pending_retirements() {
     bool finished = true;
     for (std::size_t slot = 0; slot < kConversations; ++slot) {
         const auto state = records_[slot].state;
-        if ((state == State::retiring_end || state == State::retiring_block) && !finish_retirement(slot))
+        if ((state == State::retiring_end || state == State::retiring_block || state == State::retiring_replaced) &&
+            !finish_retirement(slot))
             finished = false;
         if (!healthy_) return false;
     }
@@ -189,7 +193,8 @@ bool DirectConversationOwner::save() {
 
 std::optional<std::size_t> DirectConversationOwner::find(const DirectIdentity& peer) const {
     for (std::size_t i = 0; i < records_.size(); ++i) {
-        if (records_[i].state != State::empty && records_[i].binding.peer == peer) return i;
+        if (records_[i].state != State::empty && records_[i].state != State::retiring_replaced &&
+            records_[i].binding.peer == peer) return i;
     }
     return std::nullopt;
 }
@@ -368,16 +373,30 @@ DirectResult DirectConversationOwner::accept(const DeviceNameAuthority& current,
     if (existing && !blocked(binding->peer)) {
         const auto& record = records_[*existing];
         // D-295 starting again: this board already has a chat with exactly
-        // this device (the handshake proved its key). A people-nearby attempt
-        // (a continuation answered for a trusted device, or a request the
-        // person accepted) replaces it. Nothing is written until both boards
+        // this device (the handshake proved its key). A new chat with it
+        // replaces the old one: a people-nearby attempt (a continuation
+        // answered for a trusted device, or a request the person accepted)
+        // and, since the 2026-12-15 bench, a chat by code too: the other
+        // device ended or removed its side, and both people asked for a new
+        // chat (D-306: no dead end). Nothing is written until both boards
         // commit; finish then retires the old chat and puts the new one in.
-        const bool again = record.state == State::accepted && !(record.binding == *binding) &&
-                           pending.people_nearby;
+        const bool again = record.state == State::accepted && !(record.binding == *binding);
         if (again) {
             if (!reserved_ || *existing == *reserved_ || records_[*reserved_].state != State::empty) {
                 cancel();
                 return DirectResult::stale;
+            }
+            // An earlier replacement of this device whose old keys are not
+            // retired yet: not a second one (the catalog holds at most one
+            // replaced row per device). Busy: try again once it is finished.
+            for (std::size_t slot = 0; slot < kConversations; ++slot) {
+                if (records_[slot].state == State::retiring_replaced && records_[slot].binding.peer == binding->peer) {
+                    (void)finish_retirement(slot);
+                    if (records_[slot].state == State::retiring_replaced) {
+                        cancel();
+                        return DirectResult::busy;
+                    }
+                }
             }
             const auto end = records_.begin() + kConversations;
             for (auto other = records_.begin(); other != end; ++other) {
@@ -452,26 +471,32 @@ DirectResult DirectConversationOwner::finish(const DeviceNameAuthority& current,
         cancel();
         return DirectResult::refused;
     }
+    std::optional<std::size_t> replaced;
     if (replacing_) {
-        // Retire the old chat's keys and scope first (both may be done
-        // again), then one catalog write swaps the rows: the catalog never
-        // holds two rows for a peer, and a stop before the write leaves the
-        // old chat listed (keyless) rather than a half-made new one.
+        // One catalog write swaps the rows first: the new chat goes in and
+        // the old one is marked replaced (no authority, find skips it). Its
+        // keys and scope are retired after that write; a stop before the
+        // retirement is finished at the next start (finish_pending_retirements),
+        // so a power cut never leaves a listed chat without keys.
         const auto old = *replacing_;
-        auto& previous = records_[old];
         live_[old] = false;
         if (activation_ && activation_->index == old) activation_.reset();
-        if ((previous.generation && !packets_.quiesce_and_retire(previous.binding.scope, previous.generation)) ||
-            !pairing_.retire_scope(old, previous.binding)) {
+        const auto previous = records_[old];
+        records_[old].state = State::retiring_replaced;
+        records_[*reserved_] = {*local_vote_, 0, 0, State::accepted};
+        if (!save()) {
+            records_[old] = previous;
+            records_[*reserved_] = {};
             cancel();
             return DirectResult::unavailable;
         }
-        previous = {};
-        records_[*reserved_] = {*local_vote_, 0, 0, State::accepted};
+        replaced = old;
     } else {
         records_[*index].state = State::accepted;
+        if (!save()) { cancel(); return DirectResult::unavailable; }
     }
-    if (!save()) { cancel(); return DirectResult::unavailable; }
+    // The swap is saved; the old keys go now when they can (else at the next start).
+    if (replaced) (void)finish_retirement(*replaced);
     remember(local_vote_->peer);
     request_.cancel_exact(pending);
     local_vote_.reset();

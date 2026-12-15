@@ -36,7 +36,7 @@ sealed interface V1DirectInvite {
     data class Finishing(val binding: CompanionDirectBinding, val again: Boolean = false) : V1DirectInvite
     /**
      * [binding]: the chat it is about, when there is one: the chat just started (CONNECTED, I-326) or the chat
-     * this device already has with that device (ALREADY, I-325).
+     * with that device this device is still ending (ALREADY, I-325).
      */
     data class Ended(val outcome: V1DirectOutcome, val binding: CompanionDirectBinding? = null) : V1DirectInvite
 }
@@ -98,7 +98,8 @@ enum class V1DirectSendGuard(val notice: String) {
 
 /**
  * NOT_CONNECTED: the device's attempt to reach the other device ended (a refused review or finish).
- * ALREADY (I-325): this device already has a chat with that device, which the device never replaces.
+ * ALREADY (I-325): this device's earlier chat with that device is still ending, so the device refused the new one
+ * for now. A chat it still has (accepted or ready) is replaced once both boards commit (bench 2026-12-15).
  */
 enum class V1DirectOutcome { CONNECTED, DECLINED, BLOCKED, FULL, EXPIRED, STALE, REFUSED, UNAVAILABLE, NOT_CONNECTED, ALREADY }
 
@@ -724,12 +725,13 @@ class V1DirectConversations(
     }
 
     /**
-     * I-325: the device answers "stale" when it already has a live chat with the device just found: it never
-     * replaces one (the person ends it first). That is said as it is, with the chat to open; other stale
-     * answers keep their meaning.
+     * I-325: the device answers "stale" while its earlier chat with the device just found is still ending (a chat
+     * it still has, accepted or ready, is replaced once both boards commit, bench 2026-12-15). That is said as it
+     * is, with that chat to open; other stale answers keep their meaning.
      */
     private fun refusedEnd(status: CompanionDirectStatus, reviewed: CompanionDirectBinding): V1DirectInvite.Ended {
-        val existing = if (status == CompanionDirectStatus.STALE) liveChatWith(reviewed) else null
+        val existing = if (status == CompanionDirectStatus.STALE)
+            liveChatWith(reviewed)?.takeIf { it.state == CompanionDirectState.ENDING } else null
         return if (existing != null) V1DirectInvite.Ended(V1DirectOutcome.ALREADY, existing.binding)
             else V1DirectInvite.Ended(outcome(status))
     }
