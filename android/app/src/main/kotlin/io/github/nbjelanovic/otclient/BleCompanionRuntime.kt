@@ -2569,9 +2569,18 @@ class BleCompanionRuntime(
 
     fun readPublicProfile(): Boolean { requireOwnerThread(); return configurationOperation { it.readPublicProfile() } }
 
+    /**
+     * I-202 (2026-12-02 bench): a Join tapped while the board's status was being read, an action was out or a
+     * background question held the lane was refused ("The group request could not start"). A tapped group action now
+     * waits its turn and goes first once the lane is free (the refresh's end and each answer pump it).
+     */
     fun submitBoardGroupAction(action: V1BoardGroupAction): Boolean {
         requireOwnerThread()
-        return configurationOperation { it.submitBoardGroupAction(action) }
+        val session = configurationSession?.takeIf { state is BleRuntimeState.Ready && !deliveringObserver }
+            ?: return false
+        val laneHeld = pendingAction != null || pendingStatusRefresh != null || groupConfirmationSession?.busy == true
+        if (!laneHeld) return configurationOperation { it.submitBoardGroupAction(action) }
+        return session.submitBoardGroupAction(action, laneFree = false)
     }
 
     internal fun groupLocationAuthority(group: V1BoardGroupSummary): V1GroupLocationAuthority? {
@@ -2736,7 +2745,7 @@ class BleCompanionRuntime(
             pendingAction!=null || pendingStatusRefresh!=null || groupConfirmationSession?.busy==true) return
         val session=configurationSession ?: return
         if (session.busy || (locationCommands.isEmpty() && !locationStaysOn.due(session.locationKeys()) &&
-                !session.groupSendWaiting &&
+                !session.groupSendWaiting && !session.groupActionWaiting &&
                 !automaticNameReadPending && !automaticTimeSyncPending &&
                 !automaticGroupReadPending && !groupChatDue && !session.groupMessagesWaiting &&
                 !(session.groupLocationsPollable && (groupLocationDue || session.groupLocationsWaiting)) &&
@@ -2755,6 +2764,8 @@ class BleCompanionRuntime(
                     locationCommands.isNotEmpty() -> if (!sendQueuedLocation(session) && !session.busy) continue
                     // I-331: a group text the person sent while the lane was held goes before any automatic question.
                     session.groupSendWaiting -> if (!session.sendWaitingGroupText() && !session.busy) break
+                    // I-202: a group action the person tapped while the lane was held goes next.
+                    session.groupActionWaiting -> if (!session.sendWaitingGroupAction() && !session.busy) break
                     // D-287: this phone's fix while the device has none, and each chat's and group's sharing.
                     locationStaysOn.due(session.locationKeys()) -> if (!sendLocationWork(session) && !session.busy) continue
                     automaticNameReadPending -> { automaticNameReadPending=false;session.readName() }
@@ -3323,7 +3334,8 @@ class BleCompanionRuntime(
                 if (frame.kind == CompanionGroupConfigurationCodec.RESPONSE_KIND ||
                     frame.kind == CompanionLocationCodec.RESPONSE_KIND ||
                     frame.kind == CompanionDirectConfigurationCodec.RESPONSE_KIND ||
-                    configurationSession?.groupSendWaiting == true) pumpAutomaticConfiguration()
+                    configurationSession?.groupSendWaiting == true ||
+                    configurationSession?.groupActionWaiting == true) pumpAutomaticConfiguration()
                 return
             }
             // Unsolicited or stale operation results cannot mutate current work.

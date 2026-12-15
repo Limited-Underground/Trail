@@ -187,6 +187,68 @@ class BleGroupInviteJoinSessionTest {
     }
 
     @Test
+    fun aJoinTappedWhileAJoinProgressReadIsOutIsSentOnceTheReadIsAnswered() {
+        // I-202, 2026-12-02 bench: Join showed "The group request could not start" and never reached board B; the
+        // Group tab's own 2-second Join Progress read was out when the person tapped.
+        val h = Harness()
+        h.emptyRoster()
+        val invite = descriptor()
+        assertTrue(h.session.submit(V1BoardGroupAction.JoinProgress))
+        val read = h.last
+        assertTrue(h.session.submit(V1BoardGroupAction.Join(invite)), "kept, not refused")
+        assertEquals(read, h.last, "nothing more is written while the read is out")
+        assertTrue(h.session.actionWaiting)
+        assertTrue(h.session.state.busy, "the Group tab says it is waiting for the device")
+        assertFalse(h.session.submit(V1BoardGroupAction.JoinProgress), "background reads wait behind the tap")
+        assertFalse(h.session.submit(V1BoardGroupAction.Refresh), "one tapped action waits at a time")
+        h.deliver(wire.message(JOIN_PROGRESS) + ByteArray(12))
+        assertTrue(h.session.sendWaiting())
+        assertFalse(h.session.actionWaiting)
+        h.expect(wire.message(JOIN) + le16(0) + le16(invite.size) + invite.copyOfRange(0, 96))
+        h.deliver(wire.message(JOIN) + le16(0) + le16(invite.size))
+        h.deliver(wire.message(JOIN) + le16(96) + le16(invite.size) + wire.scope() + inviteId)
+        (0..3).forEach(h::missing)
+        assertTrue(assertNotNull(h.session.state.notice).contains("accepted the invitation to Crew"))
+
+        // A read lost on the way frees the lane the same way.
+        val lost = Harness()
+        lost.emptyRoster()
+        assertTrue(lost.session.submit(V1BoardGroupAction.JoinProgress))
+        assertTrue(lost.session.submit(V1BoardGroupAction.Join(invite)))
+        lost.session.lost(lost.last.exchange)
+        assertTrue(lost.session.sendWaiting())
+        lost.expect(wire.message(JOIN) + le16(0) + le16(invite.size) + invite.copyOfRange(0, 96))
+    }
+
+    @Test
+    fun aKeptActionIsCheckedWhenTappedAndAgainWhenItsTurnComes() {
+        val h = Harness()
+        // A tap that could never go is still refused at once, also while a read is out.
+        assertTrue(h.session.submit(V1BoardGroupAction.JoinProgress))
+        assertFalse(h.session.submit(V1BoardGroupAction.Join(descriptor())), "needs a confirmed refresh first")
+        h.deliver(wire.message(JOIN_PROGRESS) + ByteArray(12))
+        h.emptyRoster()
+        assertTrue(h.session.submit(V1BoardGroupAction.JoinProgress))
+        assertFalse(h.session.submit(V1BoardGroupAction.Join(byteArrayOf(1, 2, 3))))
+        assertFalse(h.session.actionWaiting)
+        h.deliver(wire.message(JOIN_PROGRESS) + ByteArray(12))
+        // A change of the person's own is out: nothing waits behind it (its answer changes the groups).
+        assertTrue(h.session.submit(V1BoardGroupAction.Refresh))
+        assertFalse(h.session.submit(V1BoardGroupAction.Join(descriptor())))
+        assertFalse(h.session.actionWaiting)
+        h.deliver(wire.message(wire.DISCOVER))
+        (0..3).forEach(h::missing)
+        // The runtime's lane held (the board's status read): the tap waits; closing the link drops it.
+        assertTrue(h.session.submit(V1BoardGroupAction.Refresh, laneFree = false))
+        assertTrue(h.session.actionWaiting)
+        val writes = h.sent.size
+        h.session.close()
+        assertFalse(h.session.actionWaiting)
+        assertFalse(h.session.sendWaiting())
+        assertEquals(writes, h.sent.size)
+    }
+
+    @Test
     fun everyJoinStepHasPlainWords() {
         for (step in CompanionGroupJoinStep.entries) for (admin in listOf(false, true)) {
             val text = joinProgressText(V1BoardGroupJoinProgress(step, admin, 7uL))
