@@ -662,6 +662,7 @@ zero. The table lists the bytes after that header.
 | Stop Trust | 3 | Qualified group and current roster digest | Same qualified group and digest |
 | Read Roster | 4 | Slot, state, offset and continuation scope | Slot, state, offset, total, scope and roster fragment |
 | End Group | 9 | Qualified group and current roster digest (admin board only) | Same group and the ended roster's digest |
+| Forget Group | 16 | Qualified group and roster digest of a group gone from this board (I-199) | Same qualified group and digest |
 
 A qualified result body contains the full 32-byte admin fingerprint, the nonzero
 8-byte little-endian group ID and the full 32-byte roster digest. Read Roster
@@ -671,9 +672,10 @@ ended roster's scope, or with the scope it ended (a lost answer), returns the
 ended roster's scope. Ops 10 to 13 are F8 member messages and locations, 14
 and 15 introduced pairs (I-159; see
 [Introduced pairs on the board](#introduced-pairs-on-the-board-i-159)). Nonzero
-status values are 1 unavailable, 2 refused, 3 stale, 4 uncertain and 5 missing.
-They carry no body. Only Read Roster, the member message operations and Accept
-Member can report missing. Discover returns
+status values are 1 unavailable, 2 refused, 3 stale, 4 uncertain, 5 missing and
+6 records full. They carry no body. Only Read Roster, the member message
+operations and Accept Member can report missing; only Create and Join report
+records full (I-199). Discover returns
 success when the retained enrollment identity and both protected group stores
 are available. Active board enrollment keeps its exclusive identity owner.
 
@@ -706,6 +708,32 @@ and other groups keep their pairs. The current attachment may recover its latest
 exact cached result without repeating the mutation. After uncertainty or a
 disconnect, read back before retrying. The app's protected lease and original
 five-second admission window are checked before durable mutation.
+
+**Forget Group (I-199, D-307).** A group gone from this board, distrusted here or
+left (its admin removed this board), keeps one of the four slots until the person
+clears it. Read Roster reports a left group as distrusted (2), so the phone shows
+both as removed; it used to refuse a left roster, which failed the whole group
+refresh. Forget Group takes that group's exact scope as Read Roster reported it
+and refuses an active or ended group. The board then:
+
+1. wipes the group's pair keys again (a left group still holds them);
+2. erases that roster record (`ot_group_rost` key `g0` to `g3`), commits it and
+   reads the key back absent. This is the only group key the Heltec store erases;
+   every other group namespace still refuses erase, and factory reset remains the
+   only full erase;
+3. frees the group's pair index place (its pairs were retired at distrust or
+   leave). `high_water` is kept, so an incarnation is never reused.
+
+A cut between steps 2 and 3 leaves a place that no roster names. The next Create,
+member roster or Forget frees it before taking a place. A repeat after a lost
+answer finds no record and returns success. The group's sender numbers
+(`ot_group_num`) and receive histories (`ot_group_rx`) are kept, so a rejoin of
+the same group continues its numbers and never accepts an old number again. The
+board therefore keeps 8 number records and 40 receive histories (twice the four
+places). Create and Join first check that the group would have a number record
+(held or free) and at least five usable receive histories; otherwise they return
+records full and write nothing ("This device has kept records of too many groups.
+A device reset clears them.").
 
 ### Invite and Join (F8, QR route)
 
@@ -1131,6 +1159,9 @@ Operation 9 is kept for I-158.
   entries) were designed in step 3a and are now counted, each with its
   namespace.
 - The modeled total rises by 327 to 12,768 of 16,128 (12,788 with the I-158 roster records).
+- I-199 (D-307): `ot_group_num` holds 8 records (48 entries) and `ot_group_rx`
+  40 (600 entries), +324. The planning total is 14,098 of 16,128 (2,029 entries
+  to spare at the planning limit).
 - Factory reset erases the whole partition, these namespaces included.
 
 **Host tests.**
@@ -1149,8 +1180,9 @@ Operation 9 is kept for I-158.
 - the 16-byte group ACK;
 - group positions and statuses;
 - a removed member's notice;
-- reclaiming `ot_group_num` and `ot_group_rx` records after Stop Trust (both
-  hold a fixed number of records and never free one);
+- reclaiming `ot_group_num` and `ot_group_rx` records (both hold a fixed number
+  of records and never free one; I-199 keeps them for cleared groups, so a rejoin
+  stays safe, and refuses a new group once they are full);
 - board acceptance.
 
 ## Introduced pairs on the board (I-159)
