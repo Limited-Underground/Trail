@@ -357,7 +357,10 @@ object CompanionDirectConfigurationCodec {
     const val RESPONSE_KIND = 0x90
     const val CONVERSATIONS = 8
     const val BLOCKED = 16
+    /** What a text record may hold on the wire (the board's codec, D-024's 90). */
     const val MAX_TEXT_BYTES = 90
+    /** D-309 (I-030): what the app lets a person send in one text, 86 bytes, so it fits one radio frame. */
+    const val SEND_TEXT_BYTES = OtxtPayloadCodec.SEND_TEXT_UTF8_BYTES
     const val MAX_PAYLOAD_BYTES = 128
     const val CODE_MIN = 1
     const val CODE_MAX = 999_999

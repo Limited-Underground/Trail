@@ -272,7 +272,7 @@ class V1DirectConversations(
     fun send(binding: CompanionDirectBinding, text: String, refused: (V1DirectSendGuard) -> Unit = {}): CompanionDirectCommand? {
         fun no(guard: V1DirectSendGuard): CompanionDirectCommand? { refused(guard); return null }
         val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return no(V1DirectSendGuard.CHAT_NOT_READY)
-        // D-276: while paused only Need assistance and one Try again (the newest unanswered text) go.
+        // D-276: while paused only Need assistance and one Try again (the oldest unanswered text, D-309) go.
         val pause = pause(binding)
         if (pause.paused && !V1SendPause.alwaysSent(text)) {
             if (text != pause.retryText) return no(V1DirectSendGuard.PAUSED)
@@ -280,10 +280,14 @@ class V1DirectConversations(
             // Try again sends that same message again with its id (D-264), so the other phone shows it once,
             // also after its resend window ended. Never while a copy of it waits for the device's answer.
             val list = messages[binding] ?: return no(V1DirectSendGuard.PAUSED)
-            val index = list.indexOfLast { V1DirectChatPause.unanswered(it) }
+            val index = list.indexOfFirst { V1DirectChatPause.unanswered(it) }
             if (index < 0) return no(V1DirectSendGuard.PAUSED)
             if (lastSend == binding to list[index].messageId) return no(V1DirectSendGuard.TRYING)
             return resend(conversation, binding, list, index, nowMillis()) ?: no(V1DirectSendGuard.NOT_ENCODABLE)
+        }
+        // D-309 (I-030): a new text fits one radio frame (86 bytes); the wire would take up to 90.
+        if (text.encodeToByteArray().size > CompanionDirectConfigurationCodec.SEND_TEXT_BYTES) {
+            return no(V1DirectSendGuard.NOT_ENCODABLE)
         }
         val id = nextMessageId
         val command = CompanionDirectCommand.Send(CompanionDirectText(conversation.slot, conversation.generation, id, text))
@@ -777,6 +781,7 @@ internal object V1DirectChatPause {
         })
         if (!paused) return V1SendPauseState()
         val trying = messages.any { unanswered(it) && it.delivery == CompanionDirectDelivery.QUEUED }
-        return V1SendPauseState(true, trying, messages.lastOrNull(::unanswered)?.text)
+        // D-309 (I-354): Try again sends the oldest unanswered text, so held texts keep their order.
+        return V1SendPauseState(true, trying, messages.firstOrNull(::unanswered)?.text)
     }
 }

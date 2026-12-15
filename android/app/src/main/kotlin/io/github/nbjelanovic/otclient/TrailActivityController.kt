@@ -17,6 +17,8 @@ class TrailActivityController(
     private val threadVerifier: BleRuntimeThreadVerifier = CreationThreadBleRuntimeVerifier(),
     private val bluetoothRetryRefusalObserver: (BluetoothRecoveryRefusal) -> Unit = {},
     private val backgroundChoice: BackgroundConnectionChoice = NoSavedBackgroundConnection,
+    /** D-309 (I-249): Device > Disconnect, remembered until the person asks to connect. */
+    private val stayDisconnected: StayDisconnectedChoice = NoSavedStayDisconnected,
 ) : TrailUiController, TrailLifecycleController {
     override var state: TrailAppUiState = TrailAppUiState.ChooseMode
         private set
@@ -45,7 +47,8 @@ class TrailActivityController(
     private var bindingRoute = BindingRoute.EXPLICIT_START
     private val bindingIsAttachment get() = bindingRoute != BindingRoute.EXPLICIT_START
     private var returningOwnerAttempted = false
-    private var returningOwnerSuppressed = false
+    // D-309 (I-249): after the person's Disconnect, opening the app again doesn't look for the device.
+    private var returningOwnerSuppressed = runCatching { stayDisconnected.load() }.getOrDefault(false)
     private var returningOwnerFromModeChoice = false
     private var retiringPendingAttachment = false
     private var bindingSubmissionInFlight = false
@@ -85,7 +88,9 @@ class TrailActivityController(
         if (!canMutate()) return
         if (mode == TrailConnectionMode.BLUETOOTH_DEVICE && permissionRequestInFlight) return
         releaseLocalSession()
+        // Connect device is the person asking to connect; D-309 (I-249): a kept Disconnect ends here.
         returningOwnerSuppressed = false
+        runCatching { stayDisconnected.save(false) }
         mode = TrailConnectionMode.BLUETOOTH_DEVICE
         permissionRequestInFlight = false
         permissionState = permissionReader.current()
@@ -238,6 +243,9 @@ class TrailActivityController(
         serviceLaunchSubmitted = true
         // I-208: Connect starts the connection with background connection on; I-223 remembers that.
         saveBackgroundChoice(true)
+        // D-309 (I-249): Connect is the person asking to connect again.
+        returningOwnerSuppressed = false
+        runCatching { stayDisconnected.save(false) }
         bindToRequestedService()
     }
 
@@ -416,6 +424,8 @@ class TrailActivityController(
         returningOwnerSuppressed = true
         // D-258: after Disconnect a phone restart must not reconnect by itself (D-257).
         saveBackgroundChoice(false)
+        // D-309 (I-249): nor does reopening the app, until the person asks to connect.
+        runCatching { stayDisconnected.save(true) }
         it.disconnect()
     }
     override fun submitText(recipient: V1QuickStatusRecipient, text: String): Boolean {

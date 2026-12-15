@@ -150,8 +150,9 @@ internal object V1GroupChatRules {
         val newestSent = messages.lastOrNull { !it.incoming }
         val trying = newestSent != null && outcome(newestSent) == V1SendPause.Outcome.OPEN &&
             newestSent.delivery?.total != 0 && !V1SendPause.alwaysSent(newestSent.text)
+        // D-309 (I-354): Try again sends the oldest unanswered text, so held texts keep their order.
         return V1SendPauseState(true, trying,
-            messages.lastOrNull { !it.incoming && outcome(it) == V1SendPause.Outcome.UNANSWERED }?.text)
+            messages.firstOrNull { !it.incoming && outcome(it) == V1SendPause.Outcome.UNANSWERED }?.text)
     }
 
     fun unanswered(message: V1GroupChatMessage) = outcome(message) == V1SendPause.Outcome.UNANSWERED
@@ -344,7 +345,7 @@ internal class BleGroupMessageSession(
         if (closed || !isCurrent()) return refuse(groupId, V1GroupSendGuard.LINK_CHANGED)
         if (store.available == false) return refuse(groupId, V1GroupSendGuard.UNAVAILABLE)
         V1GroupChatRules.refusal(text)?.let { return refuse(groupId, V1GroupSendGuard.INVALID_TEXT, it) }
-        // D-276: while paused only quick statuses and one Try again (the newest unanswered text) go.
+        // D-276: while paused only quick statuses and one Try again (the oldest unanswered text, D-309) go.
         val pause = V1GroupChatRules.pause(store.messages.filter { it.groupId == groupId })
         if (pause.paused && !V1SendPause.alwaysSent(text)) {
             if (text != pause.retryText) return refuse(groupId, V1GroupSendGuard.PAUSED)

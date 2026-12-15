@@ -43,9 +43,14 @@ object V1TextComposer {
     fun refusal(text: String): String? = when {
         text.isEmpty() -> "Enter a message before sending."
         text.any { it.isSurrogate() } && !validScalars(text) -> "This message contains text MeshTrail can't read."
-        OtxtPayloadCodec.encode(text) == null -> "Shorten your message before sending."
+        OtxtPayloadCodec.encode(text, OtxtPayloadCodec.RADIO_FRAME_BYTES) == null -> "Shorten your message before sending."
         else -> null
     }
+    /**
+     * A text the format can hold (up to 90 bytes): received texts and saved history. Only new texts keep to
+     * the 86-byte send limit ([refusal], D-309), so older or received ones still load and show.
+     */
+    fun readable(text: String): Boolean = text.isNotEmpty() && OtxtPayloadCodec.encode(text) != null
     private fun validScalars(text: String): Boolean = try {
         Charsets.UTF_8.newEncoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
             .encode(java.nio.CharBuffer.wrap(text)); true

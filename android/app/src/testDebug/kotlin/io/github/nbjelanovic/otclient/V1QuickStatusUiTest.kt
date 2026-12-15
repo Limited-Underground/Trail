@@ -123,7 +123,7 @@ class V1QuickStatusUiTest {
         chip(tooLong).assertIsNotEnabled()
         ui.onNodeWithText("Message").performTextInput("界".repeat(30)+"x")
         ui.onNodeWithText("Send").assertIsNotEnabled()
-        ui.onNodeWithText("91/90").assertExists()
+        ui.onNodeWithText("91/86").assertExists()
         ui.onAllNodesWithText("Shorten your message before sending.").assertCountEquals(1)
         ui.runOnIdle { assertEquals(0,calls);assertEquals(tooLong,prefs.getString("template-0",null)) }
     }

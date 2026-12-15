@@ -153,6 +153,8 @@ class TrailConnectedDeviceService : Service() {
                 groupChatStore = V1GroupChatStore.process,
                 // Task 6: chats outside a group outlive this owner the same way.
                 directChatStore = V1DirectChatStore.process,
+                // D-309 (I-249): Device > Disconnect lasts until the person asks to connect.
+                stayDisconnected = AndroidStayDisconnectedChoice(applicationContext),
             ).apply {
                 // Task 3 (D-221 Q-8): one notification per newly received message or status.
                 val notifications = AndroidV1MessageNotifications(applicationContext)

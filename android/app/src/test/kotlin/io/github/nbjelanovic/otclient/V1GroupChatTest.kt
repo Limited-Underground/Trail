@@ -290,9 +290,10 @@ class V1GroupChatTest {
             h.store.delivery(null, 5uL, number)
         }
         refusedWith(V1GroupSendGuard.PAUSED, "Three")
-        assertTrue(h.session.sendText(5uL, "Two"), "Try again")
+        refusedWith(V1GroupSendGuard.PAUSED, "Two")
+        assertTrue(h.session.sendText(5uL, "One"), "Try again: the oldest (D-309)")
         h.reply(sendResult(5uL, 3u, total = 2, noPair = 0))
-        refusedWith(V1GroupSendGuard.TRYING, "Two")
+        refusedWith(V1GroupSendGuard.TRYING, "One")
         // A write that never left the phone keeps the text in the box and says so.
         h.writes = false
         refusedWith(V1GroupSendGuard.WRITE_FAILED, V1QuickStatusComposer.label(CompanionQuickStatus.OK))

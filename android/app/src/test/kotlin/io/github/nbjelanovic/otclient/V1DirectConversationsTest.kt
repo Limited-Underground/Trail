@@ -252,6 +252,10 @@ class V1DirectConversationsTest {
         val model = V1DirectConversations()
         model.onResult(read(0, CompanionDirectState.READY, alice, 8uL))
         assertNull(model.send(alice, "x".repeat(91)))
+        // D-309 (I-030): 86 bytes fit one radio frame; 87 is refused although the wire would take 90.
+        assertNull(model.send(alice, "x".repeat(87)))
         assertTrue(model.messages(alice).isEmpty())
+        assertNotNull(model.send(alice, "x".repeat(86)))
+        assertEquals(1, model.messages(alice).size)
     }
 }

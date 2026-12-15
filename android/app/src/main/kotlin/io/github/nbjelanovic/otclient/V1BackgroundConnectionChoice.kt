@@ -20,6 +20,36 @@ object NoSavedBackgroundConnection : BackgroundConnectionChoice {
     override fun save(on: Boolean) = Unit
 }
 
+/**
+ * D-309 (I-249): the person tapped Disconnect and has not asked to connect since. While it is set the app
+ * does not look for the saved device by itself: not when it is reopened, not after a phone restart.
+ */
+interface StayDisconnectedChoice {
+    fun load(): Boolean
+    fun save(on: Boolean)
+}
+
+/** Nothing kept (tests and composition that keep nothing). */
+object NoSavedStayDisconnected : StayDisconnectedChoice {
+    override fun load() = false
+    override fun save(on: Boolean) = Unit
+}
+
+/** One more flag in the same private store as the background choice; no device, message or location data. */
+class AndroidStayDisconnectedChoice(context: Context) : StayDisconnectedChoice {
+    private val preferences = context.applicationContext.getSharedPreferences(
+        AndroidBackgroundConnectionChoice.FILE, Context.MODE_PRIVATE)
+    override fun load(): Boolean = runCatching { preferences.getBoolean(KEY, false) }.getOrDefault(false)
+    override fun save(on: Boolean) {
+        // Written at once: Disconnect followed by a phone restart must still find it.
+        if (load() != on) preferences.edit().putBoolean(KEY, on).commit()
+    }
+
+    internal companion object {
+        const val KEY = "stay-disconnected"
+    }
+}
+
 /** One flag in the app's private storage; no device, message or location data. */
 class AndroidBackgroundConnectionChoice(context: Context) : BackgroundConnectionChoice {
     // The store and key are spelled out: the release admission test admits exactly this file and key.

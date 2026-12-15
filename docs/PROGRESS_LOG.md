@@ -4,6 +4,32 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
+
+Part of #95. Desk work; no board or phone was touched.
+
+- I-270: after the board drops a phone request it could not serve within 5 s, it refuses the rest of that
+  connection, and the app showed "insufficient authorization" (`AUTHORIZATION_UNAVAILABLE`) with no retry. Now a
+  working (Ready) connection refused that way reconnects quietly once on a new connection (the Reconnecting state,
+  no error); its requests start again there (status and chat reads, waiting texts). A refusal while the new
+  connection starts, or another within 2 minutes, shows the error as before. The board rule is unchanged.
+- I-249: Device > Disconnect (and the other stop buttons that share it: Stop reconnecting, Cancel connection,
+  Stop scan, Cancel request) is now kept in the app's private storage. Until the person taps Connect device,
+  Connect, Scan, Try again or chooses a device, nothing looks for the saved device: not on the same screen, not
+  when the app is reopened, not after a phone restart. A disconnect the app makes itself (permission withdrawn,
+  a mode change) is not kept.
+- I-354: Try again sends the oldest unanswered text (amends D-276's "newest"), in chats outside a group, in
+  groups and for paired-device texts, so held texts keep their order.
+- I-030: the one-to-one text limit is 86 UTF-8 bytes: the Heltec V4's 154-byte radio frame less 60 Packet-v1
+  bytes and the 8-byte text envelope (corrects D-024's 90). The counter shows /86; the wire codecs still read up to
+  90, matching the board.
+- Host: `BleCompanionRuntimeTest` (quiet reconnect once, error on a second refusal, kept Disconnect across a new
+  owner), `ActivityServiceAttachmentTest` (reopened app looks for nothing until Connect device),
+  `V1SendPauseTest`, `BleDirectSessionTest`, `V1ConversationRulesTest`, `V1DirectConversationsTest`, UI counter tests.
+- Bench: (1) with a busy board, a refused request reconnects by itself and the chat keeps working; (2) Disconnect,
+  reopen the app and restart the phone: it stays disconnected until Connect; (3) two held texts, Try again sends
+  the older; (4) an 86-byte text sends, 87 is refused with /86 shown.
+
 ### OT-0450 Follow-ups from the D-295 to D-306 reviews: power cuts, trust capacity, quiet restarts (I-373)
 
 Part of #100, Part of #95. Desk work; no board or phone touched. Builds on OT-0453.
