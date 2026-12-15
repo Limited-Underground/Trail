@@ -2040,6 +2040,9 @@ void radio_contact_secret_and_silent_block() {
     a.now = 200000;
     b.now = 200000;
     auto air = std::make_unique<Air>(Air{*radio_a, radio_b, queue_a, queue_b, a, b});
+    // I-373 (bench 2026-12-14): both boards also have a public name, as on the bench.
+    CHECK(radio_a->set_own_name(reinterpret_cast<const std::uint8_t*>("Ana"), 3));
+    CHECK(radio_b.set_own_name(reinterpret_cast<const std::uint8_t*>("camp b"), 6));
     CHECK(air->until_ready(*owner_a, *binding_a, owner_b, *binding_b, 30000));
     air->run(20000);
 
@@ -2047,6 +2050,11 @@ void radio_contact_secret_and_silent_block() {
     CHECK(trust_a.mine(key_b) != DirectTrustHalf{} && trust_b.mine(key_a) != DirectTrustHalf{});
     CHECK(trust_a.mine(key_b) != trust_b.mine(key_a));
     CHECK(trust_a.theirs(key_b) == trust_b.mine(key_a) && trust_b.theirs(key_a) == trust_a.mine(key_b));
+    // I-373: within the first lease, after the names, each board sent its half once and got the other's.
+    CHECK(radio_a->secret_counters().sent == 1 && radio_a->secret_counters().received == 1);
+    CHECK(radio_b.secret_counters().sent == 1 && radio_b.secret_counters().received == 1);
+    CHECK(radio_a->secret_counters().unsaved == 0 && radio_a->secret_counters().not_trusted == 0);
+    CHECK(radio_a->name_counters().sent == 1 && radio_b.name_counters().sent == 1);
     {
         discovery::ConversationPeerPolicy policy_a(*owner_a), policy_b(owner_b);
         const auto secret_a = policy_a.contact_secret_for(key_b), secret_b = policy_b.contact_secret_for(key_a);

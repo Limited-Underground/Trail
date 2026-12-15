@@ -41,13 +41,15 @@
 // contact, is dropped before the request budget and tells nothing. The
 // pairing must still reach exactly the contact's key (candidate_matches).
 //
-// D-304: no request to start again works twice. Its nonce carries the
+// D-304: no request to start again takes effect twice. Its nonce carries the
 // asker's counter for that contact (saved by the asker before it goes); this
 // board takes a counter only above the highest it accepted from that contact
 // and saves it before anything else. Copies of that same request are still
 // answered while it is live here (kAgainSeen, RAM only, as long as the
 // request may wait); after that, or after a restart, a copy gets nothing and
-// spends nothing.
+// spends nothing. I-372: a request this board never heard is new to it, so a
+// copy played later is answered once (a pairing that cannot reach the asker's
+// key); any later request it hears from that contact makes it worthless.
 //
 // Time: a monotonic millisecond clock; if it steps back, the owner keeps the
 // latest time it saw, so no deadline, mute or limit restarts (as the

@@ -171,6 +171,13 @@ public:
     struct NameCounters {
         std::uint32_t sent{0}, received{0}, unanswered{0};
     };
+    // I-373: the contact secret's halves (counts only, never the bytes).
+    // unsaved: a half (this board's new one, or the other board's) that the
+    // trust record could not keep; not_trusted: a lease whose device is not on
+    // the trust list, so no half goes.
+    struct SecretCounters {
+        std::uint32_t sent{0}, received{0}, unanswered{0}, unsaved{0}, not_trusted{0};
+    };
 
     DirectConversationRadio(DirectRadioPort& port, radio::RadioTransport& radio,
                             security::SecureRandomSource& random)
@@ -189,6 +196,7 @@ public:
     [[nodiscard]] PeerLocation peer_location(std::uint64_t scope_id, std::uint64_t now) const;
     [[nodiscard]] const ReceiptCounters& receipt_counters() const { return receipt_counters_; }
     [[nodiscard]] const NameCounters& name_counters() const { return name_counters_; }
+    [[nodiscard]] const SecretCounters& secret_counters() const { return secret_counters_; }
     // D-287: this board's stored public name (the whole name must pass the
     // public-name rules; it is fitted to 44 bytes). Call at start and after
     // each profile change. False, and no name is sent, when it does not pass.
@@ -425,6 +433,8 @@ private:
     direct_name::Name own_name_{};
     std::array<PeerName, DirectConversationOwner::kConversations> peer_names_{};
     NameCounters name_counters_{};
+    SecretCounters secret_counters_{};
+    bool secret_untrusted_noted_{false};  // counted once per lease
     std::uint64_t next_name_ms_{0};
     std::uint8_t name_tries_{0};
     // name_stale_: the name in flight is no longer this board's name.

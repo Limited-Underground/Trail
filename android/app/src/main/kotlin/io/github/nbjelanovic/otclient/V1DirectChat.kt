@@ -304,6 +304,10 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     internal var boardPairCancel: V1BoardPairCancel? = null
     /** D-271: Add a person; and the phone's contact memory (stored once a service attaches its storage). */
     internal val people = V1PeopleNearby { elapsedMillis() }
+    init {
+        // D-306: no send pause while this phone restarts that chat by itself.
+        model.restarting = { key -> people.quietKey?.contentEquals(key) == true }
+    }
     internal val contacts = V1ContactMemory(nowMillis)
     /** I-330: hears the check that turned a Send away (the service writes its name to the support log). */
     internal var sendRefused: (V1DirectSendGuard) -> Unit = {}
@@ -387,6 +391,13 @@ internal const val DIRECT_READ_EVERY_TICKS = 10
 internal const val DIRECT_IDLE_POLL_MILLIS = 6_000L
 /** D-295: among the automatic reads, the device's start is asked every this many polls. */
 internal const val DIRECT_START_EVERY_POLLS = 3
+
+/**
+ * D-306: a chat whose texts go unanswered is restarted by this phone by itself (the other person may have ended
+ * it; as long as each is the other's contact the chat simply goes on), at most this often per device, so a person
+ * who is only away costs little airtime.
+ */
+internal const val DIRECT_AUTO_RESTART_MILLIS = 10L * 60_000L
 /** Unanswered or refused location polls in a row before this link stops asking (an older board). */
 internal const val DIRECT_LOCATION_FAILURES_BEFORE_OFF = 3
 
@@ -421,6 +432,8 @@ internal class BleDirectSession(
     private var approvalTick = 0
     private var peopleTurn = 0
     private var startTurn = 0
+    /** D-306: when this phone last restarted the chat with each device by itself (by the device's key). */
+    private val autoRestarted = HashMap<String, Long>()
 
     val busy get() = pending != null
     val pendingExchange get() = pending?.exchange
@@ -592,6 +605,8 @@ internal class BleDirectSession(
         // D-276 (I-320): texts left a minute without an answer count toward the send pause. I-330: the screen hears of
         // a new pause at once, so it never shows Send while the send path is paused.
         if (ready.map { model.noteUnanswered(it.binding) }.any { it }) changed()
+        // D-306: a contact's chat whose texts go unanswered is restarted by itself (no Accept, no button).
+        autoRestart(chats, idle)?.let { return request(it, user = false) }
         // Requirement 7: the other person's position, now and then (the board keeps the latest only).
         if (locationSupported && ticks % V1DirectChatRules.LOCATION_EVERY_TICKS == 0) {
             val chat = ready[locationTurn++ % ready.size]
@@ -605,6 +620,28 @@ internal class BleDirectSession(
         val received = model.pollReceived(ready[receiveTurn++ % ready.size].binding)
         val next = if (ticks % 2 == 1) delivery ?: received else received ?: delivery
         return next?.let { request(it, user = false) } ?: false
+    }
+
+    /**
+     * D-306: when the other person ended the chat, this phone's texts go unanswered; if they are a contact, the
+     * chat starts again by itself (OTDC 28, quiet: nothing shows), the window continues and the texts go again
+     * under the new keys. A person only away is asked again at most every [DIRECT_AUTO_RESTART_MILLIS].
+     */
+    private fun autoRestart(chats: List<V1DirectConversation>, idle: Boolean): CompanionDirectCommand? {
+        if (!idle || store.available != true || store.people.againActive) return null
+        val now = store.elapsedMillis()
+        for (chat in chats) {
+            if (!store.model.unanswered(chat.binding)) continue
+            val contact = store.contacts.all().firstOrNull { it.sameKey(chat.binding.peer) } ?: continue
+            if (store.blocked.any { it?.contentEquals(chat.binding.peer) == true }) continue
+            val id = contact.key.joinToString("") { "%02x".format(it) }
+            val last = autoRestarted[id]
+            if (last != null && now - last in 0 until DIRECT_AUTO_RESTART_MILLIS) continue
+            val command = store.people.startAgain(contact, store.peerName(chat) ?: "", quiet = true) ?: return null
+            autoRestarted[id] = now
+            return command
+        }
+        return null
     }
 
     /** True when the reply belonged to this session. */

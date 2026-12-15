@@ -3917,6 +3917,8 @@ class BleCompanionRuntimeTest {
             } ?: result(8, CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)
             is CompanionDirectCommand.PollLocation -> result(8, CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
             is CompanionDirectCommand.Collected -> result(8, CompanionDirectOperation.COLLECTED)
+            // D-306: a chat whose text went unanswered is restarted by itself; this board knows no contact secret.
+            is CompanionDirectCommand.Again -> result(8, CompanionDirectOperation.AGAIN, CompanionDirectStatus.STALE)
             else -> error("unexpected $c")
         }
         // Answer the newest request once: chat requests by board A, status reads unless held.

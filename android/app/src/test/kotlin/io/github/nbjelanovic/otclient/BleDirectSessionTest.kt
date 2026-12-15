@@ -308,6 +308,11 @@ class BleDirectSessionTest {
             is CompanionDirectCommand.PollReceived -> plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)
             is CompanionDirectCommand.PollLocation -> plain(CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
             is CompanionDirectCommand.Read -> if (c.slot == 0) readResult(0, CompanionDirectState.READY, 3uL) else readEmpty(c.slot)
+            // D-306: the chat is a contact's (remembered when Ready), so its unanswered text asks to restart it;
+            // the other device is off, so the request goes unanswered and the pause comes as before.
+            is CompanionDirectCommand.Again -> plain(CompanionDirectOperation.AGAIN)
+            CompanionDirectCommand.ReadOutgoing -> plain(CompanionDirectOperation.OUTGOING, CompanionDirectStatus.BUSY)
+            CompanionDirectCommand.ReadStart -> plain(CompanionDirectOperation.START, CompanionDirectStatus.BUSY)
             else -> error("unexpected $c")
         }
         // One poll a second (the runtime's timer), plus the follow-ups it asks for at once.

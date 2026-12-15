@@ -520,8 +520,8 @@ bool direct_discovery_on_frame(const std::uint8_t* data, std::size_t size, std::
     return discovery_holder().bound(now_ms).on_frame(data, size, now_ms);
 }
 
-bool direct_discovery_next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size) {
-    return discovery_holder().bound(now_ms).next_frame(now_ms, out, size);
+bool direct_discovery_next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size, bool answers_only) {
+    return discovery_holder().bound(now_ms).next_frame(now_ms, out, size, answers_only);
 }
 
 bool direct_discovery_launch_allowed(std::uint64_t now_ms) { return discovery_holder().launch_allowed(now_ms); }
@@ -612,6 +612,21 @@ void log_direct_location() {
     if (names.unanswered != last_names.unanswered)
         ESP_LOGI(kTag, "chat name not acknowledged total=%u", static_cast<unsigned>(names.unanswered));
     last_names = names;
+    // I-373: the contact secret's halves, counts only (never the bytes).
+    static companion::DirectConversationRadio::SecretCounters last_secret{};
+    const auto secret = direct_radio().secret_counters();
+    if (secret.sent != last_secret.sent)
+        ESP_LOGI(kTag, "contact secret half sent total=%u", static_cast<unsigned>(secret.sent));
+    if (secret.received != last_secret.received)
+        ESP_LOGI(kTag, "contact secret half received total=%u", static_cast<unsigned>(secret.received));
+    if (secret.unanswered != last_secret.unanswered)
+        ESP_LOGI(kTag, "contact secret half not acknowledged total=%u", static_cast<unsigned>(secret.unanswered));
+    if (secret.unsaved != last_secret.unsaved)
+        ESP_LOGW(kTag, "contact secret half not saved total=%u", static_cast<unsigned>(secret.unsaved));
+    if (secret.not_trusted != last_secret.not_trusted)
+        ESP_LOGW(kTag, "contact secret: device not on the trust list total=%u",
+                 static_cast<unsigned>(secret.not_trusted));
+    last_secret = secret;
     // I-320: an unanswered text leaves the chat Ready; keys renew beside it.
     static std::uint32_t last_unanswered = 0;
     static bool last_renewing = false;
