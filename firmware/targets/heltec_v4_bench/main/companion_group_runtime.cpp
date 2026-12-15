@@ -112,9 +112,10 @@ public:
         return board_public_alias(out, size);
     }
 
-    bool group_records_room(const identity::roster::GroupName& group,
-                            const identity::roster::Fingerprint& local) noexcept override {
-        return g_room_handler == nullptr || g_room_handler(g_room_context, group, local);
+    companion::GroupRecordsRoom group_records_room(const identity::roster::GroupName* groups, std::size_t count,
+                                                   const identity::roster::Fingerprint& local) noexcept override {
+        return g_room_handler == nullptr ? companion::GroupRecordsRoom::room
+                                         : g_room_handler(g_room_context, groups, count, local);
     }
 
     bool wipe_group_pair_keys(std::uint64_t group) noexcept override {

@@ -57,10 +57,12 @@ public:
     void close();
     // OTGC 10 to 13 (the phone's group chat and group locations).
     [[nodiscard]] companion::GroupConfigurationResult command(const companion::GroupConfigurationCommand&);
-    // I-199: a number record for `group` (held or free) and at least five
-    // receive histories it could use. Read only; false when the stores are not
-    // ready or cannot be read.
-    [[nodiscard]] bool records_room(const identity::roster::GroupName& group, const identity::roster::Fingerprint& local);
+    // I-199: room when the free number records and receive histories cover
+    // everything `groups` could still claim (a number record each, up to five
+    // histories each, less what they hold). Read only; unavailable when the
+    // stores are not ready or cannot be read.
+    [[nodiscard]] companion::GroupRecordsRoom records_room(const identity::roster::GroupName* groups, std::size_t count,
+                                                           const identity::roster::Fingerprint& local);
 
 private:
     class Air final : public radio::RadioTransport {

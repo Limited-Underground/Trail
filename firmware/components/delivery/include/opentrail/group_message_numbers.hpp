@@ -55,10 +55,15 @@ public:
     // the same sender identity can send again under the same group name.
     [[nodiscard]] GroupMessageNumberError initialize();
     [[nodiscard]] GroupMessageNumberResult next();
-    // I-199: none when this sender already has a record for this group or a
-    // record is free (read only); capacity when every record names another
-    // group. Create and Join check it so a group that could not send is never made.
-    [[nodiscard]] GroupMessageNumberError room();
+    // I-199: read only. For `count` groups (the board's live groups and the
+    // one about to be made), how many of them have no record for `sender` yet
+    // (`missing`) and how many records are free (`free`). Records are claimed
+    // on a group's first send, so Create and Join need free >= missing:
+    // otherwise a live group that has not sent yet could find none left.
+    [[nodiscard]] static GroupMessageNumberError census(persistence::PersistentKvBackend& backend,
+                                                        const identity::roster::Fingerprint& sender,
+                                                        const identity::roster::GroupName* groups, std::size_t count,
+                                                        std::size_t& free, std::size_t& missing);
 
 private:
     [[nodiscard]] GroupMessageNumberError locate(const char*& key, std::uint32_t& through);

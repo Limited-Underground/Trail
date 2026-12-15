@@ -191,21 +191,15 @@ void identities_and_bounds() {
     ++fourth_group.group_id;
     GroupMessageNumbers fourth(backend, fourth_group, kSender);
     expect(fourth.initialize() == Error::none, "fourth group fits");
-    // I-199 (D-307): records stay for groups the board no longer holds, so it
-    // keeps eight; room() answers before a group is made.
+    // I-199 (D-307): records stay for groups the board no longer holds, so it keeps eight.
     for (std::size_t held = 4; held < GroupMessageNumbers::kRecords; ++held) {
         ++fourth_group.group_id;
         GroupMessageNumbers next(backend, fourth_group, kSender);
-        expect(next.room() == Error::none, "a free record is room");
         expect(next.initialize() == Error::none, "groups fit up to the record count");
-        expect(next.room() == Error::none, "a held record is room");
     }
-    const auto commits = media.commits;
     ++fourth_group.group_id;
     GroupMessageNumbers fifth(backend, fourth_group, kSender);
-    expect(fifth.room() == Error::capacity && media.commits == commits, "room is read only and says full");
     expect(fifth.initialize() == Error::capacity, "one more group cannot replace an existing one");
-    expect(first.room() == Error::none, "a held group still has room when full");
 
     media.records[3] = media.records[0];
     Backend restart(media);
@@ -216,6 +210,44 @@ void identities_and_bounds() {
     GroupMessageNumbers invalid_sender(backend, kGroup, Fingerprint{});
     refuse(invalid_group, Error::invalid_scope);
     refuse(invalid_sender, Error::invalid_scope);
+}
+
+// I-199 review: records are claimed on a group's first send, so Create and
+// Join count every live group that has none yet, not only the new one.
+void census_counts_live_groups_that_have_not_sent() {
+    Media media;
+    Backend backend(media);
+    auto group = [](std::uint64_t id) { return GroupName{kGroup.admin, id}; };
+    std::size_t free = 0, missing = 0;
+    expect(GroupMessageNumbers::census(backend, kSender, nullptr, 0, free, missing) == Error::none &&
+               free == GroupMessageNumbers::kRecords && missing == 0, "empty media: every record free");
+    // Five groups that sent and were then cleared keep their records.
+    for (std::uint64_t id = 1; id <= 5; ++id) {
+        GroupMessageNumbers cleared(backend, group(id), kSender);
+        expect(cleared.initialize() == Error::none, "a cleared group's record stays");
+    }
+    // Three live groups that have not sent yet, and the one about to be made.
+    const GroupName wanted[] = {group(10), group(11), group(12), group(13)};
+    const auto commits = media.commits;
+    expect(GroupMessageNumbers::census(backend, kSender, wanted, 4, free, missing) == Error::none &&
+               free == 3 && missing == 4 && media.commits == commits, "three free, four still to claim: full");
+    expect(GroupMessageNumbers::census(backend, kSender, wanted, 3, free, missing) == Error::none &&
+               free == 3 && missing == 3, "without the new group, the live ones still fit");
+    // A live group that already sent holds its record; a rejoined cleared group has its own.
+    GroupMessageNumbers sent(backend, group(10), kSender);
+    expect(sent.initialize() == Error::none, "a live group's first send claims its record");
+    const GroupName rejoin[] = {group(10), group(11), group(1)};
+    expect(GroupMessageNumbers::census(backend, kSender, rejoin, 3, free, missing) == Error::none &&
+               free == 2 && missing == 1, "held records need nothing more");
+    // Another sender's records are not this sender's.
+    Fingerprint other = kSender;
+    other[0] ^= 1;
+    expect(GroupMessageNumbers::census(backend, other, rejoin, 3, free, missing) == Error::none && missing == 3,
+           "per sender");
+    expect(GroupMessageNumbers::census(backend, Fingerprint{}, rejoin, 3, free, missing) == Error::invalid_scope,
+           "no sender");
+    const GroupName none[] = {GroupName{}};
+    expect(GroupMessageNumbers::census(backend, kSender, none, 1, free, missing) == Error::invalid_scope, "no group");
 }
 
 void faults() {
@@ -289,7 +321,8 @@ int main() {
     batch_and_restart();
     restart_leaves_no_gap();
     identities_and_bounds();
+    census_counts_live_groups_that_have_not_sent();
     faults();
     exhaustion_and_corruption();
-    std::cout << "group message numbers: 5 scenario groups passed\n";
+    std::cout << "group message numbers: 6 scenario groups passed\n";
 }

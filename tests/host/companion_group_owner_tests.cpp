@@ -209,12 +209,13 @@ public:
     std::vector<std::uint64_t> wiped;
     bool wipe_ok{true};
     // I-199: the board's message records have room for one more group.
-    bool group_records_room(const roster::GroupName& group, const roster::Fingerprint& local) noexcept override {
-        room_asks.push_back(group);
+    GroupRecordsRoom group_records_room(const roster::GroupName* groups, std::size_t count,
+                                        const roster::Fingerprint& local) noexcept override {
+        room_asks.assign(groups, groups + count);
         room_local = local;
         return room;
     }
-    bool room{true};
+    GroupRecordsRoom room{GroupRecordsRoom::room};
     std::vector<roster::GroupName> room_asks;
     roster::Fingerprint room_local{};
     bool successors_ready{true};
@@ -1778,25 +1779,48 @@ void a_group_this_board_was_removed_from_shows_removed_and_is_forgotten() {
 
 void create_and_join_refuse_when_the_message_records_are_full() {
     Fixture f;
-    f.platform.room = false;
+    f.platform.room = GroupRecordsRoom::full;
     const auto refused = f.create(f.owner);
     CHECK(refused.status == Status::records_full && refused.scope == GroupConfigurationScope{});
     CHECK(f.rosters.records.empty() && f.catalog.records.empty());
     CHECK(f.platform.room_asks.size() == 1 && f.platform.room_asks[0].group_id == 11 &&
           f.platform.room_asks[0].admin == f.platform.signer.key && f.platform.room_local == f.platform.signer.key);
-    f.platform.room = true;
+    // Stores the board could not read: a storage fault of its own, nothing written.
+    f.platform.room = GroupRecordsRoom::unavailable;
+    CHECK(f.create(f.owner).status == Status::unavailable && f.rosters.records.empty());
+    f.platform.room = GroupRecordsRoom::room;
     CHECK(f.create(f.owner).status == Status::ok);
 
     JoinPair p;
-    p.joiner.platform.room = false;
+    p.joiner.platform.room = GroupRecordsRoom::full;
     const auto joined = upload(p.joiner, p.joiner.owner, p.wire);
     CHECK(joined.status == Status::records_full);
     CHECK(p.joiner.joins.records.empty() && !p.joiner.owner.pending_join(p.joiner.authority.state.now_ms));
-    CHECK(!p.joiner.platform.room_asks.empty() && p.joiner.platform.room_asks.back().group_id == p.scope.group_id &&
-          p.joiner.platform.room_asks.back().admin == p.admin.platform.signer.key &&
+    CHECK(p.joiner.platform.room_asks.size() == 1 && p.joiner.platform.room_asks[0].group_id == p.scope.group_id &&
+          p.joiner.platform.room_asks[0].admin == p.admin.platform.signer.key &&
           p.joiner.platform.room_local == p.joiner.platform.signer.key);
-    p.joiner.platform.room = true;
+    p.joiner.platform.room = GroupRecordsRoom::unavailable;
+    CHECK(upload(p.joiner, p.joiner.owner, p.wire).status == Status::unavailable && p.joiner.joins.records.empty());
+    p.joiner.platform.room = GroupRecordsRoom::room;
     CHECK(upload(p.joiner, p.joiner.owner, p.wire).status == Status::ok);
+}
+
+// I-199 review: records are claimed lazily (a group's first send, a member's
+// pairing), so Create and Join ask for the board's live groups too, not only
+// the new one. Groups gone from the board (removed, left, ended) are left out.
+void the_records_check_counts_every_live_group() {
+    Fixture f;
+    f.platform.ids = {11, 22, 33, 44};
+    const auto a = f.create(f.owner);
+    const auto b = f.create(f.owner);
+    const auto c = f.create(f.owner);
+    CHECK(a.status == Status::ok && b.status == Status::ok && c.status == Status::ok);
+    CHECK(f.execute(f.owner, {Operation::stop_trust, 0, b.scope}).status == Status::ok);
+    CHECK(f.create(f.owner).status == Status::ok);
+    const auto& asked = f.platform.room_asks;
+    CHECK(asked.size() == 3);
+    CHECK(asked[0].group_id == 11 && asked[1].group_id == 33 && asked[2].group_id == 44);  // 22 removed: left out
+    for (const auto& name : asked) CHECK(name.admin == f.platform.signer.key);
 }
 
 void forget_and_records_full_codec() {
@@ -1859,6 +1883,7 @@ int main() {
     forget_keeps_message_numbers_and_a_rejoin_continues_them();
     a_group_this_board_was_removed_from_shows_removed_and_is_forgotten();
     create_and_join_refuse_when_the_message_records_are_full();
+    the_records_check_counts_every_live_group();
     forget_and_records_full_codec();
-    std::cout << "PASS: 35 concrete companion group owner cases\n";
+    std::cout << "PASS: 36 concrete companion group owner cases\n";
 }

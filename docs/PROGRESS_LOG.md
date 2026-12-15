@@ -38,8 +38,10 @@ Part of #95. Desk work; no board or phone was touched.
   (no current board path stores such a roster; the handling is defensive).
 - Message numbers and receive histories stay, so a rejoin continues its numbers and never accepts an old number
   again. The board keeps 8 number records and 40 receive histories (were 4 and 20): +324 NVS entries, planning
-  total 14,098 of 16,128. Create and Join refuse with the new status 6 (records full) when the group would have no
-  number record or fewer than five receive histories, and write nothing.
+  total 14,098 of 16,128. Records are claimed lazily (a group's first send, a member's pairing), so Create and Join
+  count every live group with the new one: the free number records must cover each group still without one, and the
+  free histories five per group less those it holds. Otherwise they refuse with the new status 6 (records full) and
+  write nothing; stores the board cannot read give unavailable, with its own wording.
 - App: the removed row gets Clear with a confirmation; records full reads "This device has kept records of too many
   groups. A device reset clears them."
 - Host: `companion_group_owner_tests` (35 cases; six new: Forget frees the place, a cut after the erase, numbers

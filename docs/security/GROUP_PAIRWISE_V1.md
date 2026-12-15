@@ -730,10 +730,13 @@ answer finds no record and returns success. The group's sender numbers
 (`ot_group_num`) and receive histories (`ot_group_rx`) are kept, so a rejoin of
 the same group continues its numbers and never accepts an old number again. The
 board therefore keeps 8 number records and 40 receive histories (twice the four
-places). Create and Join first check that the group would have a number record
-(held or free) and at least five usable receive histories; otherwise they return
-records full and write nothing ("This device has kept records of too many groups.
-A device reset clears them.").
+places). Records are claimed lazily (a group's first send, a member's pairing),
+so Create and Join count the board's live groups together with the new one: the
+free number records must cover every one of them still without a record, and the
+free receive histories five per group less those it already holds. Otherwise they
+return records full and write nothing ("This device has kept records of too many
+groups. A device reset clears them."). Stores the board cannot read give
+unavailable ("Your device couldn't check its group storage.").
 
 ### Invite and Join (F8, QR route)
 

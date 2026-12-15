@@ -124,12 +124,42 @@ GroupMessageNumberError GroupMessageNumbers::initialize() {
     return key != nullptr ? save(key, 0) : Error::capacity;
 }
 
-GroupMessageNumberError GroupMessageNumbers::room() {
-    const char* key = nullptr;
-    std::uint32_t through = 0;
-    const auto result = locate(key, through);
-    if (result != Error::missing) return result;
-    return key != nullptr ? Error::none : Error::capacity;
+GroupMessageNumberError GroupMessageNumbers::census(persistence::PersistentKvBackend& backend,
+                                                   const identity::roster::Fingerprint& sender,
+                                                   const identity::roster::GroupName* groups, std::size_t count,
+                                                   std::size_t& free, std::size_t& missing) {
+    free = 0;
+    missing = 0;
+    if (is_zero(sender) || (count != 0 && groups == nullptr)) return Error::invalid_scope;
+    std::array<bool, kRecords> named{};  // per group: a record for this sender exists
+    if (count > named.size()) return Error::invalid_scope;
+    for (const char* candidate : kKeys) {
+        Record record{};
+        std::size_t size = 0;
+        const auto result = backend.read_blob(kPartition, kNamespace, candidate, record.data(), record.size(), size);
+        if (result == KvError::not_found) {
+            ++free;
+            continue;
+        }
+        if (result == KvError::invalid_argument) return Error::invalid_record;
+        if (result != KvError::none) return Error::storage_failure;
+        if (size != record.size() || !std::equal(kHeader.begin(), kHeader.end(), record.data()) ||
+            decode_u32(record.data() + kChecksumOffset) != checksum(record))
+            return Error::invalid_record;
+        if (!std::equal(sender.begin(), sender.end(), record.data() + kSenderOffset)) continue;
+        for (std::size_t i = 0; i < count; ++i) {
+            std::array<std::uint8_t, sizeof(std::uint64_t)> id{};
+            encode_be(id.data(), id.size(), groups[i].group_id);
+            if (std::equal(groups[i].admin.begin(), groups[i].admin.end(), record.data() + kAdminOffset) &&
+                std::equal(id.begin(), id.end(), record.data() + kIdOffset))
+                named[i] = true;
+        }
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        if (groups[i].group_id == 0 || is_zero(groups[i].admin)) return Error::invalid_scope;
+        if (!named[i]) ++missing;
+    }
+    return Error::none;
 }
 
 GroupMessageNumberResult GroupMessageNumbers::next() {

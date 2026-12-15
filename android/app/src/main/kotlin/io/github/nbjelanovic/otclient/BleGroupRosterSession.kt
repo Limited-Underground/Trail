@@ -15,6 +15,8 @@ private const val MAX_MEMBERS = 6
 internal const val GROUP_ACTION_NOT_STARTED = "The group request could not start. Try refreshing again."
 /** I-199 (D-307): Create or Join when the device has no message records left for another group. */
 internal const val GROUP_RECORDS_FULL = "This device has kept records of too many groups. A device reset clears them."
+/** I-199: Create or Join when the device could not check or read its group storage. */
+internal const val GROUP_STORAGE_UNAVAILABLE = "Your device couldn't check its group storage. Restart the device and try again."
 
 /** Runs on the protected configuration owner. A mutation is never repeated. */
 internal class BleGroupRosterSession(
@@ -505,6 +507,9 @@ internal class BleGroupRosterSession(
             // I-199: the device keeps message records for groups it held before, so a later rejoin stays safe.
             (intent is V1BoardGroupAction.Join || intent is V1BoardGroupAction.Create) &&
                 status == CompanionGroupStatus.RECORDS_FULL -> GROUP_RECORDS_FULL
+            // I-199 review: the device could not check its group storage (not the same as being full).
+            (intent is V1BoardGroupAction.Join || intent is V1BoardGroupAction.Create) &&
+                status == CompanionGroupStatus.UNAVAILABLE -> GROUP_STORAGE_UNAVAILABLE
             intent is V1BoardGroupAction.Forget && status == CompanionGroupStatus.REFUSED ->
                 "Your device can't clear this group. Refresh groups and try again."
             intent is V1BoardGroupAction.Forget ->

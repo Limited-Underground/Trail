@@ -154,14 +154,21 @@ void BoardGroupMessagesRuntime::log_introduced(const Introducer::Counters& befor
              static_cast<unsigned>(after.storage_errors), stack);
 }
 
-bool BoardGroupMessagesRuntime::records_room(const identity::roster::GroupName& group,
-                                             const identity::roster::Fingerprint& local) {
-    if (!numbers_.ready() || !receive_.ready()) return false;
-    delivery::GroupMessageNumbers numbers(numbers_, group, local);
-    std::size_t usable = 0;
-    return numbers.room() == delivery::GroupMessageNumberError::none &&
-           delivery::GroupReceiveState::room(receive_, group, local, usable) == delivery::GroupReceiveStateError::none &&
-           usable >= delivery::kGroupOtherMembers;
+companion::GroupRecordsRoom BoardGroupMessagesRuntime::records_room(const identity::roster::GroupName* groups,
+                                                                    std::size_t count,
+                                                                    const identity::roster::Fingerprint& local) {
+    using Room = companion::GroupRecordsRoom;
+    if (!numbers_.ready() || !receive_.ready()) return Room::unavailable;
+    std::size_t free_numbers = 0, missing_numbers = 0, free_histories = 0, needed_histories = 0;
+    if (delivery::GroupMessageNumbers::census(numbers_, local, groups, count, free_numbers, missing_numbers) !=
+            delivery::GroupMessageNumberError::none ||
+        delivery::GroupReceiveState::census(receive_, local, groups, count, free_histories, needed_histories) !=
+            delivery::GroupReceiveStateError::none)
+        return Room::unavailable;
+    ESP_LOGI(kTag, "records room groups=%u numbers free=%u missing=%u histories free=%u needed=%u",
+             static_cast<unsigned>(count), static_cast<unsigned>(free_numbers), static_cast<unsigned>(missing_numbers),
+             static_cast<unsigned>(free_histories), static_cast<unsigned>(needed_histories));
+    return free_numbers >= missing_numbers && free_histories >= needed_histories ? Room::room : Room::full;
 }
 
 bool BoardGroupMessagesRuntime::begin() {

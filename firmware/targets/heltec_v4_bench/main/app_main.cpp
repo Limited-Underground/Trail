@@ -641,9 +641,9 @@ extern "C" void app_main() {
     opentrail::target::heltec_v4_bench::register_group_message_handler(&group_message_command, nullptr);
     // I-199: Create and Join first ask whether the message records have room.
     opentrail::target::heltec_v4_bench::register_group_records_room_handler(
-        [](void*, const opentrail::identity::roster::GroupName& group,
+        [](void*, const opentrail::identity::roster::GroupName* groups, std::size_t count,
            const opentrail::identity::roster::Fingerprint& local) {
-            return g_group_messages.records_room(group, local);
+            return g_group_messages.records_room(groups, count, local);
         },
         nullptr);
     const bool lora_started = g_lora.start();

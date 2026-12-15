@@ -49,11 +49,13 @@ void register_group_message_handler(GroupMessageHandler handler, void* context);
 // member's acceptance (OTGC 14), a new roster or a group's end.
 using MemberAcceptedHandler = void (*)(void*, std::uint64_t group);
 void register_member_accepted_handler(MemberAcceptedHandler handler, void* context);
-// I-199: whether the board's message-number and receive records have room for
-// a group (Create and Join ask before making one). Without a handler (no
-// messaging in this build) there is always room.
-using GroupRecordsRoomHandler = bool (*)(void*, const identity::roster::GroupName& group,
-                                         const identity::roster::Fingerprint& local);
+// I-199: whether the board's message-number and receive records can serve
+// `groups` (its live groups and the one about to be made). Create and Join ask
+// before making one. Without a handler (no messaging in this build) there is
+// always room.
+using GroupRecordsRoomHandler = companion::GroupRecordsRoom (*)(void*, const identity::roster::GroupName* groups,
+                                                                std::size_t count,
+                                                                const identity::roster::Fingerprint& local);
 void register_group_records_room_handler(GroupRecordsRoomHandler handler, void* context);
 // Signs an introduced-pair start or binding with the board identity (the
 // identity owner refuses any other input); false while first pairing holds it.

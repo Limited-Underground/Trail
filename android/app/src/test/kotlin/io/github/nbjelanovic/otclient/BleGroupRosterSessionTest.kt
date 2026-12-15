@@ -152,6 +152,12 @@ class BleGroupRosterSessionTest {
         h.deliver(wire.message(wire.CREATE, status = wire.RECORDS_FULL))
         assertEquals("This device has kept records of too many groups. A device reset clears them.",
             h.session.state.notice)
+        // A device that could not check its storage says so, not that it is full.
+        h.emptyRoster()
+        assertTrue(h.session.submit(V1BoardGroupAction.Create(locationRule = 1)))
+        h.deliver(wire.message(wire.CREATE, status = 1))
+        assertEquals("Your device couldn't check its group storage. Restart the device and try again.",
+            h.session.state.notice)
     }
 
     @Test
