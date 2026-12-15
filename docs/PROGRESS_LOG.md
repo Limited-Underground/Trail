@@ -42,7 +42,9 @@ Part of #95. Desk work from the 2026-12-11 evening bench notes; no board or phon
   order.
 - Review: texts that never went because the link closed are listed in their own group's notice (each group keeps its
   own notice), and a group that pauses (D-276) while its typed texts wait keeps them back when their turn comes and
-  names them; quick statuses still go. `V1GroupChatTest` covers both.
+  names them; the one Try again and quick statuses still go. Held texts are not sent by themselves once the pause
+  lifts; the notice asks the person to send them again. A text taken while another send is out clears its group's
+  old notice. `V1GroupChatTest` covers each.
 
 ## 2026-12-13
 

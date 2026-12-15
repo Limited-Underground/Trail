@@ -6,6 +6,7 @@ import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -379,6 +380,60 @@ class V1GroupChatTest {
         assertEquals(V1GroupSendGuard.PAUSED.notice + " Your messages: “a”, “b”",
             V1GroupChatRules.notice(h.session.state(), 5uL, false))
         assertEquals(listOf(V1GroupSendGuard.PAUSED), h.refused)
+    }
+
+    @Test fun theTryAgainTextStillGoesWhileTheRestOfItsGroupIsHeld() {
+        // #450 review (D-276): while paused only Try again (the newest unanswered text) goes; a queued copy of it is
+        // not held with the others, even when other texts were queued before it.
+        val h = Harness()
+        assertTrue(h.session.sendText(5uL, "a", laneFree = false))
+        assertTrue(h.session.sendText(5uL, "Two", laneFree = false))
+        assertTrue(h.session.sendText(5uL, "b", laneFree = false))
+        listOf("One" to 1u, "Two" to 2u).forEach { (text, number) ->
+            h.store.sent(5uL, text, CompanionGroupDelivery(5uL, number, 2, 0))
+            h.store.delivery(null, 5uL, number)
+        }
+        assertEquals("Two", h.store.messages.filter { it.groupId == 5uL }.let { V1GroupChatRules.pause(it).retryText })
+        assertTrue(h.session.sendWaiting())
+        assertEquals(listOf("Two"), h.sent.map { sentText(it.second) })
+        assertFalse(h.session.waiting)
+        assertEquals(V1GroupSendGuard.PAUSED.notice + " Your messages: “a”, “b”",
+            V1GroupChatRules.notice(h.session.state(), 5uL, false))
+    }
+
+    @Test fun aHeldTextCanBeSentAgainOnceThePauseLifts() {
+        // #450 review: held texts are not sent by themselves when the pause lifts; the notice asks the person to send
+        // them again, and sending one clears the notice.
+        val h = Harness()
+        assertTrue(h.session.sendText(5uL, "a", laneFree = false))
+        listOf("One" to 1u, "Two" to 2u).forEach { (text, number) ->
+            h.store.sent(5uL, text, CompanionGroupDelivery(5uL, number, 2, 0))
+            h.store.delivery(null, 5uL, number)
+        }
+        assertFalse(h.session.sendWaiting())
+        assertTrue(h.sent.isEmpty())
+        assertTrue(V1GroupChatRules.notice(h.session.state(), 5uL, false)!!.endsWith("Your message: “a”"))
+        // Anything heard from the group lifts the pause; nothing goes by itself.
+        h.store.restarted(4u)
+        assertNotNull(h.store.received(4u, 1u, 5uL, "0102030405060708", 1u, "Back in range", 0, false))
+        assertFalse(V1GroupChatRules.pause(h.store.messages.filter { it.groupId == 5uL }).paused)
+        assertFalse(h.session.waiting)
+        assertTrue(h.sent.isEmpty())
+        // Sent again by the person: it goes, and the old notice goes with it.
+        assertTrue(h.session.sendText(5uL, "a"))
+        assertEquals(listOf("a"), h.sent.map { sentText(it.second) })
+        assertNull(V1GroupChatRules.notice(h.session.state(), 5uL, false))
+    }
+
+    @Test fun aTextTakenBehindAPendingSendClearsItsGroupsOldNotice() {
+        // #450 review: the notice still listed a text the person had just sent again while another send was out.
+        val h = Harness()
+        h.store.refuse(V1GroupSendGuard.PAUSED, 5uL, V1GroupChatRules.unsent(V1GroupSendGuard.PAUSED.notice, listOf("X")))
+        h.store.refuse(V1GroupSendGuard.LINK_CLOSED, 6uL, "other group")
+        assertTrue(h.session.sendText(5uL, "first"))
+        assertTrue(h.session.sendText(5uL, "X"), "waits behind the send that is out")
+        assertNull(V1GroupChatRules.notice(h.session.state(), 5uL, false))
+        assertEquals("other group", V1GroupChatRules.notice(h.session.state(), 6uL, false))
     }
 
     @Test fun aWaitingTextThatNeverWentIsNamedInTheNotice() {

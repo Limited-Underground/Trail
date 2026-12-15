@@ -372,6 +372,9 @@ internal class BleGroupMessageSession(
             if (V1SendPause.alwaysSent(text)) statusNext.addLast(send)
             else if (textNext.size < V1_TEXTS_WAITING_MAX) textNext.addLast(send)
             else return refuse(groupId, V1GroupSendGuard.REQUEST_OUT)
+            // #450 review: the text was taken, so an older notice of this group (say, one listing it as not sent)
+            // goes, as it does when a text goes at once.
+            store.notify(groupId, null)
             changed()
             return true
         }
@@ -499,11 +502,20 @@ internal class BleGroupMessageSession(
         while (true) {
             val next = textNext.firstOrNull() ?: return null
             val pause = V1GroupChatRules.pause(store.messages.filter { it.groupId == next.groupId })
-            if (!pause.paused || (next.text == pause.retryText && !pause.trying)) return textNext.removeFirst()
-            val held = textNext.filter { it.groupId == next.groupId }
-            textNext.removeAll { it.groupId == next.groupId }
-            refuse(next.groupId, V1GroupSendGuard.PAUSED,
+            if (!pause.paused) return textNext.removeFirst()
+            // Paused: the one Try again (the newest unanswered text) still goes; the group's other texts are held
+            // and named in its notice. They are not sent by themselves once the pause lifts.
+            val retry = pause.retryText.takeIf { !pause.trying }
+            val group = textNext.filter { it.groupId == next.groupId }
+            val goes = group.firstOrNull { it.text == retry }
+            val held = group.filter { it !== goes }
+            textNext.removeAll { it.groupId == next.groupId && it !== goes }
+            if (held.isNotEmpty()) refuse(next.groupId, V1GroupSendGuard.PAUSED,
                 V1GroupChatRules.unsent(V1GroupSendGuard.PAUSED.notice, held.map { it.text }))
+            if (goes != null) {
+                textNext.remove(goes)
+                return goes
+            }
         }
     }
 
