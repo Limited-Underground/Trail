@@ -4,6 +4,22 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0454 A text waiting its turn in a chat outside a group is held if the chat paused meanwhile (D-276)
+
+Part of #95. Desk work; no board or phone was touched.
+
+- Since OT-0445 (I-334) a typed text tapped while an earlier request is out waits its turn. The send pause (D-276)
+  was checked only when the text was typed, so a chat that paused while the text waited (the earlier text got no
+  answer) still sent it when its turn came.
+- Now the pause is checked again when a waiting text's turn comes. If the chat paused meanwhile, the chat's waiting
+  typed texts are held back: they leave the chat (they never left this phone), the chat's notice names them
+  ("Not sent: sending is paused. ... Your message: “...”"), the check is logged as PAUSED, and they are not sent by
+  themselves later, also not once the pause lifts. Quick statuses and a Try again copy still go. Group chats already
+  do this (OT-0445).
+- Host: `BleDirectSessionTest.aTextWaitingWhenItsChatPausesIsHeldBackAndNamed`; `BleDirectSessionTest`,
+  `V1SendPauseTest`, `V1DirectConversationsTest`, `V1DirectChatScreensTest` pass.
+- Bench: with the other device off, send two texts that get no answer while typing a third behind the second; the
+  third is not sent and the chat names it.
 ### OT-0451 The app keeps location on through the device (I-343)
 
 Part of #100. Desk work on top of the board side (OT-0433, OT-0434); no board or phone was touched.
