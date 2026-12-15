@@ -50,6 +50,8 @@ data class V1GroupChatState(
     val sending: Boolean = false,
     val notice: String? = null,
     val noticeGroup: ULong? = null,
+    /** #450 review: every group's own notice; [notice] is the newest of them. */
+    val notices: Map<ULong, String> = emptyMap(),
 ) {
     internal fun conversation(groupId: ULong) = messages.filter { it.groupId == groupId }
     /** D-276: whether sending to this group is paused. */
@@ -95,7 +97,8 @@ internal object V1GroupChatRules {
 
     /** I-331: what the group chat says under its messages: the app's reason, or a short one after a Send turned away. */
     fun notice(state: V1GroupChatState, groupId: ULong, sendRefused: Boolean): String? =
-        state.notice?.takeIf { state.noticeGroup == groupId } ?: V1DirectChatRules.NOT_SENT.takeIf { sendRefused }
+        (state.notices[groupId] ?: state.notice?.takeIf { state.noticeGroup == groupId })
+            ?: V1DirectChatRules.NOT_SENT.takeIf { sendRefused }
 
     /**
      * I-331: a text that waited its turn left the box when it was tapped. If it then can't go, the notice repeats it so
@@ -204,16 +207,22 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
      * I-331: the group chat's notice, kept with the conversation (as chats outside a group keep theirs), so a Send
      * turned away says why also while no connection is ready, and a text that waited and never went is not forgotten.
      */
-    var notice: String? = null
-        private set
-    var noticeGroup: ULong? = null
-        private set
+    private val notices = linkedMapOf<ULong, String>()
+    /** #450 review: each group keeps its own notice, so a text that never went is only ever listed in its own group. */
+    val noticesByGroup: Map<ULong, String> get() = notices.toMap()
+    /** The newest notice and its group. */
+    val notice: String? get() = notices.values.lastOrNull()
+    val noticeGroup: ULong? get() = notices.keys.lastOrNull()
     /** I-331: hears the check that turned a group Send away (the service writes its name to the support log). */
     internal var sendRefused: (V1GroupSendGuard) -> Unit = {}
 
+    /** [groupId] null clears every group's notice; [text] null clears that group's. */
     internal fun notify(groupId: ULong?, text: String?) {
-        notice = text
-        noticeGroup = groupId.takeIf { text != null }
+        when {
+            groupId == null -> notices.clear()
+            text == null -> notices.remove(groupId)
+            else -> { notices.remove(groupId); notices[groupId] = text }
+        }
     }
 
     /** I-331: a group Send turned away says why in its group chat, and the check is logged by name. */
@@ -306,8 +315,11 @@ internal class BleGroupMessageSession(
     private var pending: Pending? = null
     /** I-331: a text the person tapped while it couldn't go at once; it left the box and goes before any poll. */
     private class Waiting(val groupId: ULong, val text: String, val payload: ByteArray)
-    /** I-331: the person's text waiting for the shared lane. One waits at a time. */
-    private var userNext: Waiting? = null
+    /**
+     * I-331: the person's texts waiting for the shared lane, in tap order. I-334: up to [V1_TEXTS_WAITING_MAX] wait,
+     * also behind a text still on its way, so Send never greys out while the app is busy.
+     */
+    private val textNext = ArrayDeque<Waiting>()
     /** I-331 (D-276): quick statuses tapped while an earlier text of the person's waits or is out; they go first. */
     private val statusNext = ArrayDeque<Waiting>()
     private var closed = false
@@ -323,11 +335,11 @@ internal class BleGroupMessageSession(
     val pendingExchange get() = pending?.exchange
     val available get() = store.available
     /** I-331: a text of the person's waits for the lane; the runtime sends it as soon as the lane is free. */
-    val waiting get() = !closed && (userNext != null || statusNext.isNotEmpty())
+    val waiting get() = !closed && (textNext.isNotEmpty() || statusNext.isNotEmpty())
 
     fun state() = V1GroupChatState(store.available, store.messages,
         sending = pending?.operation == CompanionGroupOperation.SEND_GROUP_TEXT || waiting,
-        notice = store.notice, noticeGroup = store.noticeGroup)
+        notice = store.notice, noticeGroup = store.noticeGroup, notices = store.noticesByGroup)
 
     /** I-331: a group Send turned away says why in its chat, and the check is logged by name. */
     fun refuse(groupId: ULong, guard: V1GroupSendGuard, notice: String = guard.notice): Boolean {
@@ -338,7 +350,8 @@ internal class BleGroupMessageSession(
 
     /**
      * [laneFree] false: another request holds the shared lane (I-331); the text waits its turn and goes out first
-     * when the lane is free. Only one typed text waits at a time; quick statuses always wait their turn (D-276).
+     * when the lane is free. Up to [V1_TEXTS_WAITING_MAX] typed texts wait (I-334); quick statuses always wait
+     * their turn (D-276).
      */
     fun sendText(groupId: ULong, text: String, laneFree: Boolean = true): Boolean {
         if (closed || !isCurrent()) return refuse(groupId, V1GroupSendGuard.LINK_CHANGED)
@@ -353,27 +366,37 @@ internal class BleGroupMessageSession(
         val payload = CompanionGroupConfigurationCodec.sendGroupText(groupId, text)
             ?: return refuse(groupId, V1GroupSendGuard.NOT_ENCODABLE)
         val send = Waiting(groupId, text, payload)
-        if (userNext != null || pending?.operation == CompanionGroupOperation.SEND_GROUP_TEXT) {
+        if (textNext.isNotEmpty() || pending?.operation == CompanionGroupOperation.SEND_GROUP_TEXT) {
             // I-322 (D-276): a quick status is never turned away; it waits its turn and goes first.
-            if (!V1SendPause.alwaysSent(text)) return refuse(groupId, V1GroupSendGuard.REQUEST_OUT)
-            statusNext.addLast(send)
+            // I-334: a typed text waits its turn too, after the texts typed before it.
+            if (V1SendPause.alwaysSent(text)) statusNext.addLast(send)
+            else if (textNext.size < V1_TEXTS_WAITING_MAX) textNext.addLast(send)
+            else return refuse(groupId, V1GroupSendGuard.REQUEST_OUT)
+            // #450 review: the text was taken, so an older notice of this group (say, one listing it as not sent)
+            // goes, as it does when a text goes at once.
+            store.notify(groupId, null)
             changed()
             return true
         }
-        store.notify(null, null)
+        store.notify(groupId, null)
         // Statuses keep their tap order in statusNext; a typed text never goes ahead of statuses still waiting.
         if (busy || !laneFree || statusNext.isNotEmpty()) {
-            if (V1SendPause.alwaysSent(text)) statusNext.addLast(send) else userNext = send
+            if (V1SendPause.alwaysSent(text)) statusNext.addLast(send) else textNext.addLast(send)
             changed()
             return true
         }
         return request(Pending(0u, CompanionGroupOperation.SEND_GROUP_TEXT, groupId, text = text), payload)
     }
 
-    /** I-331: sends the person's waiting text, quick statuses first. False when none could go now. */
+    /**
+     * I-331: sends the person's waiting text, quick statuses first. False when none could go now.
+     * #450 review: the D-276 pause is checked again when a typed text's turn comes. A group that paused while its texts
+     * waited (texts sent before them went unanswered) keeps them back: they are listed in that group's notice, as the
+     * pause allows only quick statuses and one Try again.
+     */
     fun sendWaiting(): Boolean {
         if (closed || busy || !isCurrent()) return false
-        val next = statusNext.removeFirstOrNull() ?: userNext?.also { userNext = null } ?: return false
+        val next = statusNext.removeFirstOrNull() ?: nextTypedText() ?: return false
         return request(Pending(0u, CompanionGroupOperation.SEND_GROUP_TEXT, next.groupId, text = next.text,
             waited = true), next.payload)
     }
@@ -465,13 +488,35 @@ internal class BleGroupMessageSession(
         pending = null
         // I-331: texts still waiting for the lane never left this phone, and they left the box when tapped: the
         // notice repeats them so the person can send them again once the device is back.
-        val typed = userNext
-        val lost = statusNext.toList() + listOfNotNull(typed)
+        val lost = statusNext.toList() + textNext
         statusNext.clear()
-        userNext = null
-        val first = lost.firstOrNull() ?: return
-        store.refuse(V1GroupSendGuard.LINK_CLOSED, (typed ?: first).groupId,
-            V1GroupChatRules.unsent(V1GroupSendGuard.LINK_CLOSED.notice, lost.map { it.text }))
+        textNext.clear()
+        // #450 review: one notice per group, listing only the texts meant for it.
+        lost.groupBy { it.groupId }.forEach { (groupId, texts) ->
+            store.refuse(V1GroupSendGuard.LINK_CLOSED, groupId,
+                V1GroupChatRules.unsent(V1GroupSendGuard.LINK_CLOSED.notice, texts.map { it.text }))
+        }
+    }
+
+    private fun nextTypedText(): Waiting? {
+        while (true) {
+            val next = textNext.firstOrNull() ?: return null
+            val pause = V1GroupChatRules.pause(store.messages.filter { it.groupId == next.groupId })
+            if (!pause.paused) return textNext.removeFirst()
+            // Paused: the one Try again (the newest unanswered text) still goes; the group's other texts are held
+            // and named in its notice. They are not sent by themselves once the pause lifts.
+            val retry = pause.retryText.takeIf { !pause.trying }
+            val group = textNext.filter { it.groupId == next.groupId }
+            val goes = group.firstOrNull { it.text == retry }
+            val held = group.filter { it !== goes }
+            textNext.removeAll { it.groupId == next.groupId && it !== goes }
+            if (held.isNotEmpty()) refuse(next.groupId, V1GroupSendGuard.PAUSED,
+                V1GroupChatRules.unsent(V1GroupSendGuard.PAUSED.notice, held.map { it.text }))
+            if (goes != null) {
+                textNext.remove(goes)
+                return goes
+            }
+        }
     }
 
     private fun finish(request: Pending) {
