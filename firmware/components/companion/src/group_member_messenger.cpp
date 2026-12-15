@@ -624,8 +624,11 @@ bool GroupMemberMessenger::position_due(std::size_t pair, const GroupMemberView&
         return true;
     }
     if (state.position_at == 0) return true;
+    // D-313 (amends D-309, I-338): a member silent for kSilentMs gets one
+    // check-in per kSilentCheckInMs; the full rate is back once it is heard
+    // (heard_at moves on its next authentic frame or ACK).
     const bool silent = since(state.heard_at) >= kSilentMs;
-    const auto gap = silent ? kSilentMs : state.position_live ? kPositionIntervalMs : kRetryMs;
+    const auto gap = silent ? kSilentCheckInMs : state.position_live ? kPositionIntervalMs : kRetryMs;
     return since(state.position_at) >= gap;
 }
 

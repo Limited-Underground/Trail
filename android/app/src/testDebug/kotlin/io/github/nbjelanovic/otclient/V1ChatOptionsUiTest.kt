@@ -238,6 +238,11 @@ class V1ChatOptionsUiTest {
         ui.onNodeWithText("Jovana").performClick()
         ui.onNodeWithText(V1ChatOptionsText.CONTACT_TITLE).assertExists()
         ui.onNodeWithText(V1ChatOptionsText.START_CHAT).assertExists()
+        // D-309 (I-340): Block is offered without an open chat, with a confirmation.
+        ui.onNodeWithText(V1ChatOptionsText.BLOCK).performScrollTo().performClick()
+        ui.onNodeWithText("Block Jovana's device?").assertExists()
+        dialogButton(V1ChatOptionsText.BLOCK_CONFIRM).performClick()
+        ui.runOnIdle { assertTrue((actions.last() as V1DirectAction.BlockContact).contact.sameKey(key(20))) }
         ui.onNodeWithText(V1ChatOptionsText.REMOVE).performScrollTo().performClick()
         ui.onNodeWithText("Remove Jovana from contacts?").assertExists()
         dialogButton(V1ChatOptionsText.REMOVE_CONFIRM).performClick()
@@ -279,6 +284,30 @@ class V1ChatOptionsUiTest {
         ui.onNodeWithText(V1ChatOptionsText.againText(V1StartAgain.NotReached("Luka"))).assertExists()
         ui.onNodeWithText(V1ChatOptionsText.ADD_PERSON_INSTEAD).performClick()
         ui.onNodeWithText(V1PeopleNearbyText.INTRO).assertExists()
+    }
+
+    @Test fun aContactPageShowsOnlyItsOwnBlockNotice() {
+        // #462 review: an earlier, unrelated notice (another chat, the start screen) stays off this page.
+        val book = MemoryV1ContactBook(listOf(contact(20, "Jovana")))
+        val earlier = "Your device is still sending. MeshTrail will send it in a moment."
+        val refused = "Your device doesn't know this device. Start a chat with it first."
+        var state by mutableStateOf(V1DirectChatState(available = true, notice = earlier))
+        ui.setContent {
+            Shown(book) {
+                V1MessagesScreen("Device connected", {}, nowMillis = { 2_000L }, directChat = state,
+                    onDirectAction = { actions += it; true }, connected = true)
+            }
+        }
+        ui.onNodeWithContentDescription(V1ContactsText.TITLE).performClick()
+        ui.onNodeWithText("Jovana").performClick()
+        ui.onNodeWithText(V1ChatOptionsText.CONTACT_TITLE).assertExists()
+        ui.onNodeWithText(earlier).assertDoesNotExist()
+        // Another device's Block answer is not this page's either.
+        state = state.copy(notice = refused, noticePeer = peerHex(key(30)))
+        ui.onNodeWithText(refused).assertDoesNotExist()
+        // This device's own Block answer is.
+        state = state.copy(notice = refused, noticePeer = peerHex(key(20)))
+        ui.onNodeWithText(refused).performScrollTo().assertExists()
     }
 
     @Test fun aNicknameShowsInsteadOfTheDeviceName() {

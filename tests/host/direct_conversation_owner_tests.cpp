@@ -1212,6 +1212,79 @@ void a_replacement_survives_a_stop_before_the_old_keys_go() {
     CHECK(g.owner->blocked(contact(3).peer) && !g.owner->scope_slot(contact(3, 2)));
 }
 
+// D-309 (I-340): Block from Contacts by the device's key: with a chat it
+// blocks that chat; without one it writes the block tombstone for a contact
+// (and takes its trust); refused for an unknown key; a later Remove keeps it.
+void block_by_key_from_contacts() {
+    Fixture f;
+    DirectIdentity stranger{};
+    stranger[0] = 0x77;
+    CHECK(f.owner->block_key(stranger) == DirectResult::refused);  // not known here
+    CHECK(f.owner->block_key(DirectIdentity{}) == DirectResult::refused);
+    CHECK(!f.owner->blocked(stranger));
+    // A contact with no chat (it ended): blocked by key, trust gone.
+    const auto one = contact(1);
+    f.accept(one);
+    CHECK(f.owner->end(one) == DirectResult::ok && f.trust->contains(one.peer));
+    CHECK(f.owner->block_key(one.peer) == DirectResult::ok);
+    CHECK(f.owner->blocked(one.peer) && !f.owner->trusted(one.peer) && !f.trust->contains(one.peer));
+    CHECK(f.owner->block_key(one.peer) == DirectResult::ok);  // already blocked
+    // A trust entry left by an earlier failed removal goes with a repeated Block.
+    CHECK(f.trust->add(one.peer) && f.trust->contains(one.peer));
+    CHECK(f.owner->block_key(one.peer) == DirectResult::ok && !f.trust->contains(one.peer));
+    f.restart();
+    CHECK(f.owner->blocked(one.peer));
+    // Remove from contacts afterwards keeps the block.
+    CHECK(f.owner->forget(one.peer) == DirectResult::ok && f.owner->blocked(one.peer));
+    // With a chat here: that chat is blocked.
+    const auto two = contact(2);
+    f.accept(two);
+    CHECK(f.trust->contains(two.peer));
+    CHECK(f.owner->block_key(two.peer) == DirectResult::ok);
+    CHECK(f.owner->blocked(two.peer) && !f.owner->scope_slot(two));
+    CHECK(!f.owner->trusted(two.peer) && !f.trust->contains(two.peer));
+    // A chat still ending (its End not finished): Block by key turns the End
+    // into a Block instead of answering stale for ever.
+    const auto three = contact(3);
+    f.accept(three);
+    f.pairing.scope_retirement_available = false;
+    CHECK(f.owner->end(three) == DirectResult::unavailable);
+    CHECK(!f.owner->blocked(three.peer) && f.trust->contains(three.peer));
+    CHECK(f.owner->block_key(three.peer) == DirectResult::unavailable);  // the lanes still cannot retire
+    CHECK(f.owner->blocked(three.peer) && !f.trust->contains(three.peer));
+    CHECK(f.owner->block_key(three.peer) == DirectResult::ok);  // asked again: blocked already
+    f.pairing.scope_retirement_available = true;
+    f.restart();
+    CHECK(f.owner->blocked(three.peer) && !f.owner->scope_slot(three));
+    const auto four = contact(4);
+    f.accept(four);
+    f.pairing.scope_retirement_available = false;
+    CHECK(f.owner->end(four) == DirectResult::unavailable);
+    f.pairing.scope_retirement_available = true;
+    CHECK(f.owner->block_key(four.peer) == DirectResult::ok);  // the End finishes as a Block
+    CHECK(f.owner->blocked(four.peer) && !f.owner->scope_slot(four) && !f.trust->contains(four.peer));
+    f.restart();
+    CHECK(f.owner->blocked(four.peer));
+    // A full block list.
+    const auto blocked_rows = [&] {
+        std::size_t n = 0;
+        for (std::size_t row = 0; row < DirectConversationOwner::kBlocked; ++row)
+            if (f.owner->blocked_peer(row) != DirectIdentity{}) ++n;
+        return n;
+    };
+    for (std::uint8_t i = 0; blocked_rows() < DirectConversationOwner::kBlocked; ++i) {
+        DirectTrustKey key{};
+        key[0] = 0xa0;
+        key[1] = i;
+        CHECK(f.trust->add(key));
+        CHECK(f.owner->block_key(key) == DirectResult::ok);
+    }
+    DirectTrustKey last{};
+    last[0] = 0xb0;
+    CHECK(f.trust->add(last));
+    CHECK(f.owner->block_key(last) == DirectResult::full && !f.owner->blocked(last));
+}
+
 // D-296: Block is silent and only local. The blocked chat is gone from this
 // board's list across a reboot, its device is blocked and untrusted, and no
 // contact secret is left to start again with; Unblock makes it a newly
@@ -1541,6 +1614,7 @@ int main() {
         {"a blocked chat across a reboot, then Unblock (D-296)", &blocked_chat_across_reboot_and_unblock},
         {"contact secret halves follow the trust (D-296)", &contact_secret_halves_follow_the_trust},
         {"a replacement survives a stop before the old keys go", &a_replacement_survives_a_stop_before_the_old_keys_go},
+        {"block by key from Contacts (D-309)", &block_by_key_from_contacts},
         {"again counters are saved and only rise (D-304)", &again_counters_are_saved_and_only_rise},
         {"starting again replaces only the same device (D-295)", &starting_again_replaces_only_the_same_device},
         {"people nearby reads the catalog and trust (D-295)", &people_nearby_reads_the_catalog_and_trust},

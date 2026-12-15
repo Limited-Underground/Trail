@@ -4,6 +4,51 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0456 A group member silent for 10 minutes gets one position per 30 minutes (D-309, D-313, I-338)
+
+Part of #100. Desk work; no board or phone touched.
+
+- D-059 part 3, kept by D-309 and amended by D-313: a board sends a group member it has not heard from (no
+  authentic frame or ACK) for 10 minutes one position per 30 minutes only, and the full 5-minute rate again as
+  soon as it hears that member. Two people who walk out of range of each other and come back resume sharing
+  within 30 minutes by themselves, with no text needed. Before, a silent member got one position per 10 minutes.
+  A "stopped" still goes. A new member is not silent in its first 10 minutes (its clock starts when the pair is
+  seen). The pin timers were already scaled to the 5-minute interval (stale after 12.5 minutes, removed after 20;
+  `v1_location_stays_on.hpp`).
+- Tests: `group_member_messages_tests` (21): a silent member gets the first check-in at once, none more inside
+  30 minutes and the next after it, then the full rate once heard; both members out of range for 40 minutes
+  (at most one check-in per 30 minutes each, old pins removed) and back in range with no text: both hold the
+  other's position again within 31 minutes, then the full rate; a new member that never answers is tried again
+  inside its first 10 minutes, then at most once per 30 minutes.
+
+### OT-0457 Block from Contacts without an open chat (D-309, I-340)
+
+Part of #100, Part of #95. Desk work; no board or phone touched.
+
+- Board: new OTDC 29 `block_key` (the device's key). With a chat with that device it blocks the chat as before;
+  without one it writes the same block tombstone for a device the board trusts (a contact) and takes the trust
+  away. Refused for a key the board does not know; ok when blocked already; full when the block list is. A later
+  Remove from contacts keeps the block.
+- Phone: the contact page offers "Block this device" ("Refuses new chats from it.") with a confirmation; after
+  OK the blocked list is read again and the one-tap offers after Block come; refused and full say why.
+- Tests: `direct_conversation_owner_tests` 26 (unknown key refused, a contact without a chat blocked and its trust
+  gone, already blocked ok, a later Remove keeps the block, with a chat the chat is blocked, a full list),
+  `companion_direct_owner_tests` 20 (through the codec), OTDC 29 vectors in C++, Kotlin and C#,
+  `V1EndRemoveBlockTest`, `V1ChatOptionsUiTest`.
+- Review fixes: blocking a device by key also ends a pairing under way with it, and blocking a device that is
+  already blocked removes a trust entry left by an earlier failed removal (tested).
+- #462 review: block by key on a chat still ending (its End not finished) turns the End into a Block, saved
+  first, instead of answering stale for ever; if the lanes still cannot retire it answers unavailable with the
+  device already blocked, and a repeat answers ok (tested, with the with-chat case now checking the trust is
+  gone). The contact page shows only the answer to this device's own Block or Unblock, never an earlier,
+  unrelated notice (`noticePeer`; `V1ChatOptionsUiTest.aContactPageShowsOnlyItsOwnBlockNotice`).
+- Gates for OT-0456 and OT-0457: on `d24daac2` the host matrix native and Python parts passed. After the #462
+  review, on `74f8ce7b`: Android `:protocol:test :app:testDebugUnitTest :app:lintDebug :app:compileV1TestKotlin`
+  passed; native current-source security part passed (owner 26, F8 member messages 21). Link Test image (D-271
+  recipe, ESP-IDF 6.0.2) from `fdc6c58a` (same firmware source as `74f8ce7b`, which changed one test) built twice
+  byte-identical, 1,136,928 B, SHA-256 `4510777835e0b5604d245317eefdf8218e17d73772525c059dea62f1eaba78a2`,
+  0 warnings. Not bench-tested.
+
 ### OT-0458 The app says a leftover half-finished chat is not finished (I-252)
 
 Part of #100 (F9). The app half of I-252; the board half is OT-0399. Desk work; no board or phone was touched.

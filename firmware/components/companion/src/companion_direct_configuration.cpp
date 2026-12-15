@@ -65,7 +65,7 @@ bool binding_valid(const DirectConfigurationBinding& b) { return nonzero(b.peer)
 bool zero(const std::uint8_t* in, std::size_t size) {
     return std::all_of(in, in + size, [](std::uint8_t v) { return v == 0; });
 }
-bool known_op(std::uint8_t value) { return value >= 1 && value <= static_cast<std::uint8_t>(Op::again); }
+bool known_op(std::uint8_t value) { return value >= 1 && value <= static_cast<std::uint8_t>(Op::block_key); }
 
 // A claimed name: 1..max bytes of well-formed UTF-8 without controls, zero
 // padded to its field. The board applies the stricter discovery name rules.
@@ -221,7 +221,7 @@ std::size_t command_size(const DirectConfigurationCommand& c) {
     case Op::review: case Op::decline: return kHeader;
     case Op::accept: case Op::finish: case Op::end: case Op::block:
         return binding_valid(c.binding) ? kBindingBytes : 0;
-    case Op::unblock: case Op::forget: case Op::again:
+    case Op::unblock: case Op::forget: case Op::again: case Op::block_key:
         return nonzero(c.binding.peer) && !nonzero(c.binding.scope) ? kPeerBytes : 0;
     case Op::contacts_only: return c.contacts_only <= 2 ? kContactsOnlyBytes : 0;
     case Op::read: return c.slot < kDirectConfigurationConversations ? kSlotBytes : 0;
@@ -328,7 +328,7 @@ ConfigurationEncodeResult encode_direct_configuration_command(const DirectConfig
     auto* body = bytes.data() + kHeader;
     switch (c.operation) {
     case Op::begin: body[0] = c.role; put(body + 1, c.code); break;
-    case Op::unblock: case Op::forget: case Op::again: std::copy(c.binding.peer.begin(), c.binding.peer.end(), body); break;
+    case Op::unblock: case Op::forget: case Op::again: case Op::block_key: std::copy(c.binding.peer.begin(), c.binding.peer.end(), body); break;
     case Op::contacts_only: body[0] = c.contacts_only; break;
     case Op::read: case Op::read_blocked: body[0] = c.slot; break;
     case Op::send:
@@ -363,7 +363,7 @@ ConfigurationDecodeResult<DirectConfigurationCommand> decode_direct_configuratio
         c.role = body[0];
         c.code = get<std::uint32_t>(body + 1);
         break;
-    case Op::unblock: case Op::forget: case Op::again:
+    case Op::unblock: case Op::forget: case Op::again: case Op::block_key:
         if (size != kPeerBytes) return {ConfigurationCodecError::malformed, {}};
         std::copy_n(body, kId, c.binding.peer.begin());
         break;
