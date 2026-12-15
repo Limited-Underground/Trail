@@ -3191,11 +3191,12 @@ class BleCompanionRuntimeTest {
 
 
     @Test fun textComposerUsesActualCompletedOtyBindingAndByteBoundaries() {
-        for(n in 89..91) for(text in listOf("x".repeat(n),"界".repeat(n/3)+"x".repeat(n%3),"🚲".repeat(n/4)+"x".repeat(n%4))) {
+        // D-309 (I-030): 86 bytes, what one radio frame carries.
+        for(n in 85..87) for(text in listOf("x".repeat(n),"界".repeat(n/3)+"x".repeat(n%3),"🚲".repeat(n/4)+"x".repeat(n%4))) {
             val f=fixedStatusFixture();val recipient=assertNotNull(f.runtime.textState().recipient);val before=f.gatt.commands.size
-            assertEquals(n<=90,f.runtime.submitText(recipient,text))
-            assertEquals(before+if(n<=90)1 else 0,f.gatt.commands.size)
-            if(n<=90) {
+            assertEquals(n<=86,f.runtime.submitText(recipient,text))
+            assertEquals(before+if(n<=86)1 else 0,f.gatt.commands.size)
+            if(n<=86) {
                 val r=textWire(f);assertEquals(text,r.text);assertEquals(2u,r.epoch)
                 assertEquals(17u,r.reference.nonce);assertEquals(0x05060708u,r.reference.authorityExchange)
                 assertEquals(3uL,r.reference.generation);assertEquals(1uL,r.operation)
@@ -4821,6 +4822,91 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun aRefusedWorkingConnectionReconnectsQuietlyOnceThenShowsTheError() {
+        // D-309 (I-270): the board dropped a slow request and refuses the rest of this connection.
+        val f = SavedBoardFixture()
+        f.connect(f.findBoard(), sessionNonce = 17)
+        val first = f.facade.connections.last()
+        first.emit(BleGattEvent.Failed(BleGattFailure.AUTHORIZATION_REJECTED))
+        assertIs<BleRuntimeState.Reconnecting>(f.runtime.state, "no error shown")
+        assertTrue(first.closed)
+        f.scheduler.advanceBy(1_000L)
+        assertEquals(2, f.facade.connections.size, "a new connection")
+        assertEquals(BleConnectionPurpose.EXISTING_OWNER, f.facade.connections.last().purpose)
+        f.connect(f.facade.connections.last(), sessionNonce = 23)
+        assertEquals(23, assertIs<BleRuntimeState.Ready>(f.runtime.state).session.sessionNonce)
+
+        // Refused again soon after: the error shows as before, and the app doesn't keep trying.
+        f.nowMillis += AUTHORIZATION_RECONNECT_WINDOW_MILLIS - 1
+        f.facade.connections.last().emit(BleGattEvent.Failed(BleGattFailure.AUTHORIZATION_REJECTED))
+        val failed = assertIs<BleRuntimeState.Failed>(f.runtime.state)
+        assertEquals(BleRuntimeFailure.AUTHORIZATION_UNAVAILABLE, failed.reason)
+        assertEquals(BleConnectionDiagnostic.GATT_AUTHORIZATION_REJECTED, failed.connectionDiagnostic)
+        f.assertNotRetried("second refusal")
+    }
+
+    @Test
+    fun aRefusalWhileTheNewConnectionStartsShowsTheErrorAndALaterOneReconnectsAgain() {
+        // D-309 (I-270): only a working connection is reconnected, once.
+        val f = SavedBoardFixture()
+        f.connect(f.findBoard(), sessionNonce = 17)
+        f.facade.connections.last().emit(BleGattEvent.Failed(BleGattFailure.AUTHORIZATION_REJECTED))
+        f.scheduler.advanceBy(1_000L)
+        val second = f.facade.connections.last()
+        second.emit(BleGattEvent.ProfileReady)
+        second.emit(BleGattEvent.Failed(BleGattFailure.AUTHORIZATION_REJECTED))
+        assertEquals(BleRuntimeFailure.AUTHORIZATION_UNAVAILABLE, assertIs<BleRuntimeState.Failed>(f.runtime.state).reason)
+        f.assertNotRetried("refused while connecting")
+
+        // Long after, a working connection refused again gets its own quiet reconnect.
+        val g = SavedBoardFixture()
+        g.connect(g.findBoard(), sessionNonce = 17)
+        g.facade.connections.last().emit(BleGattEvent.Failed(BleGattFailure.AUTHORIZATION_REJECTED))
+        g.scheduler.advanceBy(1_000L)
+        g.connect(g.facade.connections.last(), sessionNonce = 23)
+        g.nowMillis += AUTHORIZATION_RECONNECT_WINDOW_MILLIS
+        g.facade.connections.last().emit(BleGattEvent.Failed(BleGattFailure.AUTHORIZATION_REJECTED))
+        assertIs<BleRuntimeState.Reconnecting>(g.runtime.state)
+    }
+
+    @Test
+    fun disconnectIsRememberedUntilThePersonAsksToConnect() {
+        // D-309 (I-249)
+        val kept = KeptStayDisconnected()
+        val f = SavedBoardFixture(stayDisconnected = kept)
+        f.connect(f.findBoard(), sessionNonce = 17)
+        f.runtime.disconnectAndStay()
+        assertTrue(kept.on)
+        assertIs<BleRuntimeState.Idle>(f.runtime.state)
+        f.assertNotRetried("disconnected")
+        // The app leaves the screen and comes back.
+        f.runtime.setStatusRefreshForeground(false)
+        f.runtime.onLifecycleStop()
+        f.runtime.onLifecycleStart()
+        f.runtime.setStatusRefreshForeground(true)
+        assertIs<BleRuntimeState.Idle>(f.runtime.state)
+        assertEquals(1, f.facade.returningOwnerScans.size)
+        f.assertNotRetried("reopened")
+
+        // A new owner (the app reopened after it stopped, or a phone restart) reads the kept choice.
+        val reopened = SavedBoardFixture(stayDisconnected = kept)
+        assertIs<BleRuntimeState.Idle>(reopened.runtime.state)
+        assertTrue(reopened.facade.returningOwnerScans.isEmpty())
+        reopened.assertNotRetried("new owner")
+
+        // Connect is the person asking: it is forgotten, and the next start looks for the device again.
+        reopened.runtime.requestScan()
+        assertFalse(kept.on)
+        val later = SavedBoardFixture(stayDisconnected = kept)
+        assertEquals(1, later.facade.returningOwnerScans.size)
+
+        // A plain disconnect (the app itself letting go) is not remembered.
+        later.connect(later.findBoard(), sessionNonce = 19)
+        later.runtime.disconnect()
+        assertFalse(kept.on)
+    }
+
+    @Test
     fun savedBoardReconnectFailureAfterLinkDropRetriesAndReconnects() {
         val f = SavedBoardFixture()
         f.connect(f.findBoard(), sessionNonce = 17)
@@ -5031,10 +5117,21 @@ class BleCompanionRuntimeTest {
         }
     }
 
-    private class SavedBoardFixture(savedRecipient: Boolean = false, watchBluetooth: Boolean = false) {
+    private class KeptStayDisconnected(var on: Boolean = false) : StayDisconnectedChoice {
+        override fun load() = on
+        override fun save(on: Boolean) { this.on = on }
+    }
+
+    private class SavedBoardFixture(
+        savedRecipient: Boolean = false,
+        watchBluetooth: Boolean = false,
+        stayDisconnected: StayDisconnectedChoice = NoSavedStayDisconnected,
+    ) {
         val facade = TestBluetoothFacade(returningOwnerScanSupported = true).also { it.watchBluetooth = watchBluetooth }
         val scheduler = TestRuntimeScheduler()
-        val runtime = BleCompanionRuntime(facade, scheduler, savedBoardAutoRetry = true).also { runtime ->
+        var nowMillis = 1_000L
+        val runtime = BleCompanionRuntime(facade, scheduler, confirmationClockMillis = { nowMillis },
+            savedBoardAutoRetry = true, stayDisconnected = stayDisconnected).also { runtime ->
             if (savedRecipient) runtime.attachTextOutbox(SavedRecipientOutbox())
             runtime.onLifecycleStart()
             // An app screen observes the owner.
@@ -5574,9 +5671,9 @@ class V1TextComposerTest {
     }
     @Test fun validationHasVisibleReasonsForEmptyOversizeAndInvalidScalars() {
         assertNotNull(V1TextComposer.refusal(""));assertNotNull(V1TextComposer.refusal("\uD800"))
-        for(n in 89..91) {
+        for(n in 85..87) {
             val text="界".repeat(n/3)+"x".repeat(n%3)
-            if(n<=90) assertNull(V1TextComposer.refusal(text)) else assertNotNull(V1TextComposer.refusal(text))
+            if(n<=86) assertNull(V1TextComposer.refusal(text)) else assertNotNull(V1TextComposer.refusal(text))
         }
         assertNull(V1TextComposer.refusal(" \r\n "))
         for(reason in 1..15) assertTrue(V1TextComposer.reason(reason).isNotBlank())

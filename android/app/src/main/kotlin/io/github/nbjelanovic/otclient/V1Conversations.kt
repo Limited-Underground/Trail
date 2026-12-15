@@ -62,9 +62,9 @@ internal object V1ConversationRules {
         return at.format(DateTimeFormatter.ofPattern("d MMM", locale)) + " " + time
     }
 
-    /** Space used, counted the way the device counts it (UTF-8 bytes), e.g. "42/90". */
+    /** Space used, counted the way the device counts it (UTF-8 bytes), e.g. "42/86" (D-309). */
     fun counter(text: String): String =
-        "${text.toByteArray(Charsets.UTF_8).size}/${OtxtPayloadCodec.MAX_TEXT_UTF8_BYTES}"
+        "${text.toByteArray(Charsets.UTF_8).size}/${OtxtPayloadCodec.SEND_TEXT_UTF8_BYTES}"
 }
 
 /** Which received message the person last saw. Only a number, kept apart from the message text. */

@@ -11,6 +11,13 @@ object OtxtPayloadCodec {
     const val MAX_TEXT_UTF8_BYTES = 90
     const val MAX_FRAME_BYTES = 158
     private const val PACKET_OVERHEAD_BYTES = 60
+    /** The Heltec V4 radio frame (154 bytes, Packet-v1 host profile): what one radio frame really carries. */
+    const val RADIO_FRAME_BYTES = 154
+    /**
+     * D-309 (I-030): the one-to-one text limit, 86 UTF-8 bytes: the radio frame less the 60 Packet-v1 bytes
+     * and the 8-byte OTXT envelope. Texts up to [MAX_TEXT_UTF8_BYTES] are still read; the app sends at most this.
+     */
+    const val SEND_TEXT_UTF8_BYTES = RADIO_FRAME_BYTES - PACKET_OVERHEAD_BYTES - ENVELOPE_BYTES
     private val magic = byteArrayOf(0x4f, 0x54, 0x58, 0x54)
 
     /** [maximumFrameBytes] is the admitted whole Packet frame budget, including its header/tag. */

@@ -91,7 +91,9 @@ internal class V1TextOutbox(
         val trying = entries.any {
             it.id == probeId && (it.state == V1TextOutboxPhase.WAITING || it.state == V1TextOutboxPhase.IN_FLIGHT)
         }
-        return V1SendPauseState(true, trying, entries.lastOrNull { it.state == V1TextOutboxPhase.UNCONFIRMED }?.text)
+        // D-309 (I-354): Try again sends the oldest unanswered text, so held texts keep their order.
+        return V1SendPauseState(true, trying,
+            entries.firstOrNull { it.id > from && it.state == V1TextOutboxPhase.UNCONFIRMED }?.text)
     }
 
     /**
@@ -139,7 +141,7 @@ internal class V1TextOutbox(
 
     fun enqueue(recipient: V1QuickStatusRecipient, text: String): Boolean {
         if (recipient !== this.recipient || V1TextComposer.refusal(text) != null) return false
-        // D-276: while paused only Try again (the newest unanswered text, once at a time) is taken.
+        // D-276: while paused only Try again (the oldest unanswered text, D-309; once at a time) is taken.
         val pause = pause
         val probe = pause.paused
         if (probe && (pause.trying || text != pause.retryText)) return false
@@ -168,7 +170,7 @@ internal class V1TextOutbox(
      * A re-delivery of the same radio message is kept once. Returns true when the text is in the history.
      */
     fun receive(digest: String, messageId: UInt, counter: ULong, text: String): Boolean {
-        if (unavailable || V1TextComposer.refusal(text) != null || !bindRecipient(digest)) return false
+        if (unavailable || !V1TextComposer.readable(text) || !bindRecipient(digest)) return false
         if (received.any { it.messageId == messageId && it.counter == counter }) return true
         return keep(V1ReceivedTextEntry(nextId() ?: return false, messageId, counter, text, wallClockMillis()))
     }

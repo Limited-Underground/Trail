@@ -129,9 +129,9 @@ class V1TextOutboxTest {
         assertTrue(outbox.bindRecipient(RECIPIENT))
         val recipient = assertNotNull(outbox.recipient)
         assertFalse(outbox.enqueue(recipient, ""))
-        assertFalse(outbox.enqueue(recipient, "é".repeat(46)))
+        assertFalse(outbox.enqueue(recipient, "é".repeat(44)), "88 bytes: over the 86-byte send limit (D-309)")
         assertTrue(outbox.entries.isEmpty())
-        val atLimit = "é".repeat(45)
+        val atLimit = "é".repeat(43)
         assertTrue(outbox.enqueue(recipient, atLimit))
         assertEquals(atLimit, assertNotNull(storage.snapshot).entries.single().text)
     }

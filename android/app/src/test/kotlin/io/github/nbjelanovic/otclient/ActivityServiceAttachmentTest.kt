@@ -712,6 +712,43 @@ class ActivityServiceAttachmentTest {
         service.owner.close()
     }
 
+    private class KeptDisconnect(var on: Boolean = false) : StayDisconnectedChoice {
+        override fun load() = on
+        override fun save(on: Boolean) { this.on = on }
+    }
+
+    /** D-309 (I-249): after Disconnect, opening the app again doesn't look for the device until Connect device. */
+    @Test
+    fun disconnectIsKeptWhenTheAppIsOpenedAgain() {
+        val kept = KeptDisconnect()
+        val service = ServiceGraph(stayDisconnected = kept)
+        val connector = Connector(service).apply { allowReturningOwner = true }
+        val activity = service.activity(connector, stayDisconnected = kept)
+        service.enableReturningOwnerBond()
+        activity.onLifecycleStart()
+        assertIs<BleRuntimeState.FindingReturningOwner>(bluetooth(activity).runtimeState)
+        activity.disconnectBluetoothDevice()
+        assertTrue(kept.on)
+        activity.close()
+        service.owner.close()
+
+        // A new process (the app reopened, or a phone restart): nothing looks for the device.
+        val again = ServiceGraph(stayDisconnected = kept)
+        val reconnector = Connector(again).apply { allowReturningOwner = true }
+        val reopened = again.activity(reconnector, stayDisconnected = kept)
+        again.enableReturningOwnerBond()
+        reopened.onLifecycleStart()
+        assertEquals(0, reconnector.returningOwnerBindings)
+        assertTrue(again.facade.returningOwnerScans.isEmpty())
+        assertEquals(0, again.starts)
+
+        // Connect device is the person asking: the kept Disconnect ends.
+        reopened.chooseBluetoothDeviceMode()
+        assertFalse(kept.on)
+        reopened.close()
+        again.owner.close()
+    }
+
     private class SavedChoice(var on: Boolean = false) : BackgroundConnectionChoice {
         var saves = 0
         override fun load() = on
@@ -1411,9 +1448,11 @@ class ActivityServiceAttachmentTest {
         val facade: Facade = Facade(),
         outbox: V1TextOutboxStorage? = null,
         savedBoardAutoRetry: Boolean = false,
+        stayDisconnected: StayDisconnectedChoice = NoSavedStayDisconnected,
     ) {
         val scheduler = Scheduler()
-        val runtime = BleCompanionRuntime(facade, scheduler, savedBoardAutoRetry = savedBoardAutoRetry)
+        val runtime = BleCompanionRuntime(facade, scheduler, savedBoardAutoRetry = savedBoardAutoRetry,
+            stayDisconnected = stayDisconnected)
             .also { runtime -> outbox?.let(runtime::attachTextOutbox) }
         val authorization = Authorization()
         val controller = TrailAppController(
@@ -1437,12 +1476,14 @@ class ActivityServiceAttachmentTest {
             connector: Connector = Connector(this),
             localController: CompanionAppController? = CompanionAppController(FakeCompanionTransport()),
             backgroundChoice: BackgroundConnectionChoice = NoSavedBackgroundConnection,
+            stayDisconnected: StayDisconnectedChoice = NoSavedStayDisconnected,
         ): TrailActivityController {
             connectors += connector
             return TrailActivityController(
                 localController, permissions,
                 NotificationPermissionReader { notificationState }, connector, scheduler,
                 backgroundChoice = backgroundChoice,
+                stayDisconnected = stayDisconnected,
             )
         }
 

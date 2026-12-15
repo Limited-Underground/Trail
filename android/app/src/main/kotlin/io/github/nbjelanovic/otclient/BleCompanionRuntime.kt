@@ -70,6 +70,11 @@ internal val SAVED_BOARD_RETRY_DELAYS_MILLIS = longArrayOf(5_000L, 10_000L, 20_0
 internal const val INITIAL_GATT_PROFILE_TIMEOUT_MILLIS = 45_000L
 internal const val NEGOTIATION_STEP_TIMEOUT_MILLIS = 15_000L
 internal const val ACTION_RESULT_TIMEOUT_MILLIS = 10_000L
+/**
+ * D-309 (I-270): after the board drops a slow request it refuses the rest of that connection. The app
+ * reconnects quietly once on a new connection; a second refusal within this time shows the error.
+ */
+internal const val AUTHORIZATION_RECONNECT_WINDOW_MILLIS = 120_000L
 internal const val GROUP_CHAT_POLL_MILLIS = 5_000L
 /** Location reads and the phone's fix are looked at this often while the device is connected (D-287). */
 internal const val LOCATION_TICK_MILLIS = 5_000L
@@ -512,6 +517,8 @@ class BleCompanionRuntime(
     private val groupChatStore: V1GroupChatStore = V1GroupChatStore(),
     /** Task 6: chats outside a group; the service passes [V1DirectChatStore.process], like the group chat. */
     private val directChatStore: V1DirectChatStore = V1DirectChatStore(),
+    /** D-309 (I-249): kept across app and phone restarts; the service passes the app's private store. */
+    private val stayDisconnected: StayDisconnectedChoice = NoSavedStayDisconnected,
 ) : AutoCloseable {
     private val benchTextPins = F7BenchPins.decode(benchTextRecord)
     private val benchQuickStatus = benchTextPins?.quickStatus == true
@@ -544,6 +551,8 @@ class BleCompanionRuntime(
     private var operationTimeoutLease: BleReconnectLease? = null
     private var selected: BleDiscoveredCompanion? = null
     private var reconnectAttempt = 0
+    /** D-309 (I-270): when the last quiet reconnect after an authorization refusal began (clock ms), or null. */
+    private var authorizationReconnectAt: Long? = null
     private var periodicReconnect = false
     private var lifecycleAuthorizationFailure: BleRuntimeFailure? = null
     private var negotiatedMtu = 0
@@ -779,6 +788,8 @@ class BleCompanionRuntime(
     // retry runs the same bonded D0 scan and protected claim as opening the app.
     private var savedBoardSeen = false
     private var savedBoardRetryStopped = false
+    /** D-309 (I-249): Device > Disconnect; nothing connects by itself until the person asks to connect. */
+    private var personDisconnected = runCatching { stayDisconnected.load() }.getOrDefault(false)
     private var savedBoardRetryEligible = false
     private var savedBoardRetryStep = 0
     private var savedBoardRetryLease: BleReconnectLease? = null
@@ -871,6 +882,14 @@ class BleCompanionRuntime(
             return
         }
         val remembered = selected
+        // The app's Connect may have ended a kept Disconnect while this owner was stopped.
+        if (personDisconnected) personDisconnected = runCatching { stayDisconnected.load() }.getOrDefault(true)
+        if (remembered == null && personDisconnected) {
+            // D-309 (I-249): the person disconnected; reopening the app doesn't undo that.
+            val preflight = facade.preflight()
+            publish(if (preflight.isReady) BleRuntimeState.Idle else BleRuntimeState.Blocked(preflight.blocker!!))
+            return
+        }
         if (remembered == null) {
             if (!beginReturningOwnerDiscovery()) {
                 val preflight = facade.preflight()
@@ -992,6 +1011,7 @@ class BleCompanionRuntime(
             // Try again is the person's action: start the saved-board backoff afresh.
             savedBoardRetryStopped = false
             savedBoardRetryStep = 0
+            personAskedToConnect()
         }
         return recoverBlockedDiscovery(explicit = true)
     }
@@ -1016,7 +1036,7 @@ class BleCompanionRuntime(
             reconnectAttempt = 0
             invalidateAndRelease()
             val mayFindSavedBoard = retryDiscoveryRoute == DiscoveryRoute.RETURNING_OWNER &&
-                !facade.requiresFreshSetupAfterVerifiedReset()
+                !facade.requiresFreshSetupAfterVerifiedReset() && !personDisconnected
             if (!mayFindSavedBoard || !beginReturningOwnerDiscovery()) {
                 // Recheck if lease creation raced a platform state or permission change.
                 facade.preflight().blocker?.let { return publishRecoveryBlock(it) }
@@ -1062,6 +1082,7 @@ class BleCompanionRuntime(
         // An explicit user action resets the saved-board backoff and any earlier stop.
         savedBoardRetryStopped = false
         savedBoardRetryStep = 0
+        personAskedToConnect()
         lifecycleAuthorizationFailure = null
         val resetTarget = factoryResetVerificationTarget ?: facade.loadPendingFactoryResetReceipt()?.let { receipt ->
             if (receipt == 0uL) null else FactoryResetVerificationTarget(receipt, companion = null)
@@ -1211,6 +1232,7 @@ class BleCompanionRuntime(
             state !is BleRuntimeState.AwaitingAuthorization
         ) return false
         claim.started = true
+        personAskedToConnect()
         selected = claim.companion
         reconnectAttempt = 0
         beginConnection(
@@ -1241,6 +1263,26 @@ class BleCompanionRuntime(
             return
         }
         disconnectNow()
+    }
+
+    /**
+     * D-309 (I-249): the person's Device > Disconnect. Like [disconnect], and remembered: the app stays
+     * disconnected, also when reopened or after a phone restart, until the person asks to connect
+     * ([requestScan], [retryDiscovery] or choosing a device).
+     */
+    @Synchronized
+    fun disconnectAndStay() {
+        requireOwnerThread()
+        if (deliveringObserver || closed) return
+        personDisconnected = true
+        runCatching { stayDisconnected.save(true) }
+        disconnectNow()
+    }
+
+    private fun personAskedToConnect() {
+        if (!personDisconnected) return
+        personDisconnected = false
+        runCatching { stayDisconnected.save(false) }
     }
 
     private fun disconnectNow() {
@@ -1342,7 +1384,7 @@ class BleCompanionRuntime(
     }
 
     private fun savedBoardRetryAllowed(next: BleRuntimeState): Boolean {
-        if (!savedBoardAutoRetry || closed || !lifecycleActive || savedBoardRetryStopped ||
+        if (!savedBoardAutoRetry || closed || !lifecycleActive || savedBoardRetryStopped || personDisconnected ||
             retryDiscoveryRoute != DiscoveryRoute.RETURNING_OWNER || authorizationClaim != null ||
             factoryResetVerificationTarget != null || lifecycleAuthorizationFailure != null
         ) return false
@@ -2353,6 +2395,20 @@ class BleCompanionRuntime(
             is BleGattEvent.RemoteSignalRead -> Unit
             is BleGattEvent.Failed -> {
                 val claimOwnsFailure = authorizationClaimOwnsFailure()
+                val quietReconnect = !claimOwnsFailure && event.failure == BleGattFailure.AUTHORIZATION_REJECTED &&
+                    quietAuthorizationReconnect()
+                if (quietReconnect) {
+                    // D-309 (I-270): the board dropped a request it couldn't serve in time and refuses this
+                    // connection now. Reconnect once on a new connection; its requests start again there.
+                    handleConnectionFailure(
+                        companion,
+                        BleRuntimeFailure.AUTHORIZATION_UNAVAILABLE,
+                        transient = true,
+                        connectionDiagnostic = event.failure.connectionDiagnostic(),
+                    )
+                    pumpAutomaticConfiguration()
+                    return
+                }
                 handleConnectionFailure(
                     companion,
                     if (claimOwnsFailure) {
@@ -2391,6 +2447,19 @@ class BleCompanionRuntime(
             }
         }
         pumpAutomaticConfiguration()
+    }
+
+    /**
+     * D-309 (I-270): only a working connection (Ready) is reconnected quietly, and only once: a refusal on
+     * the new connection, or another within [AUTHORIZATION_RECONNECT_WINDOW_MILLIS], shows the error.
+     */
+    private fun quietAuthorizationReconnect(): Boolean {
+        if (state !is BleRuntimeState.Ready || maximumReconnectAttempts == 0 || !lifecycleActive) return false
+        val now = confirmationClockMillis()
+        val last = authorizationReconnectAt
+        if (last != null && now >= last && now - last < AUTHORIZATION_RECONNECT_WINDOW_MILLIS) return false
+        authorizationReconnectAt = now
+        return true
     }
 
     private fun authorizationClaimOwnsFailure(): Boolean {

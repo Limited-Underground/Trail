@@ -50,9 +50,24 @@ class V1ConversationRulesTest {
     }
 
     @Test fun theCounterCountsWhatTheDeviceCounts() {
-        assertEquals("0/90", V1ConversationRules.counter(""))
-        assertEquals("5/90", V1ConversationRules.counter("Hello"))
-        assertEquals("6/90", V1ConversationRules.counter("界界"))
+        assertEquals("0/86", V1ConversationRules.counter(""))
+        assertEquals("5/86", V1ConversationRules.counter("Hello"))
+        assertEquals("6/86", V1ConversationRules.counter("界界"))
+    }
+
+    @Test fun oneToOneTextsStopAt86BytesSoTheyFitOneRadioFrame() {
+        // D-309 (I-030): 154-byte radio frame - 60 Packet-v1 bytes - 8 envelope bytes.
+        for (text in listOf("x".repeat(86), "界".repeat(28) + "xx", "🚲".repeat(21) + "xx")) {
+            assertEquals(86, text.encodeToByteArray().size)
+            assertNull(V1TextComposer.refusal(text))
+            assertNull(V1DirectChatRules.refusal(text))
+            assertEquals("86/86", V1DirectChatRules.counter(text))
+        }
+        for (text in listOf("x".repeat(87), "界".repeat(29), "🚲".repeat(21) + "xxx")) {
+            assertEquals(87, text.encodeToByteArray().size)
+            assertEquals("Shorten your message before sending.", V1TextComposer.refusal(text))
+            assertEquals("Shorten your message before sending.", V1DirectChatRules.refusal(text))
+        }
     }
 
     @Test fun notificationsKeepTheTextOffTheLockScreen() {

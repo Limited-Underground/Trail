@@ -52,7 +52,8 @@ class V1SendPauseTest {
         assertTrue(outbox.enqueue(recipient, "Three"))
         outbox.finishAttempt(assertNotNull(outbox.beginAttempt()).id, V1TextOutboxResult.UNCONFIRMED)
 
-        assertEquals(V1SendPauseState(paused = true, trying = false, retryText = "Two"), outbox.pause)
+        // D-309 (I-354): Try again is the oldest unanswered text.
+        assertEquals(V1SendPauseState(paused = true, trying = false, retryText = "One"), outbox.pause)
         assertNull(outbox.nextDelayMillis(), "the saved third text waits while paused")
         assertNull(outbox.beginAttempt())
         assertFalse(outbox.enqueue(recipient, "Four"), "new texts are not taken while paused")
@@ -70,24 +71,25 @@ class V1SendPauseTest {
     }
 
     @Test
-    fun pairedTryAgainSendsTheNewestUnansweredTextOnceAndAnAckLiftsThePause() {
+    fun pairedTryAgainSendsTheOldestUnansweredTextOnceAndAnAckLiftsThePause() {
         val outbox = pairedOutbox()
         val recipient = assertNotNull(outbox.recipient)
         sendPaired(outbox, "One", V1TextOutboxResult.UNCONFIRMED)
         assertTrue(outbox.enqueue(recipient, "Two"))
         assertTrue(outbox.enqueue(recipient, "Waiting"), "typed before the pause")
         outbox.finishAttempt(assertNotNull(outbox.beginAttempt()).id, V1TextOutboxResult.UNCONFIRMED)
-        assertFalse(outbox.enqueue(recipient, "One"), "only the newest unanswered text is Try again")
-        assertTrue(outbox.enqueue(recipient, "Two"))
+        // D-309 (I-354): Try again sends the oldest unanswered text, so held texts keep their order.
+        assertFalse(outbox.enqueue(recipient, "Two"), "only the oldest unanswered text is Try again")
+        assertTrue(outbox.enqueue(recipient, "One"))
         assertTrue(outbox.pause.trying)
-        assertFalse(outbox.enqueue(recipient, "Two"), "one Try again at a time")
+        assertFalse(outbox.enqueue(recipient, "One"), "one Try again at a time")
 
         val probe = assertNotNull(outbox.beginAttempt())
-        assertEquals("Two", probe.text, "Try again goes ahead of the held text")
+        assertEquals("One", probe.text, "Try again goes ahead of the held text")
         outbox.finishAttempt(probe.id, V1TextOutboxResult.UNCONFIRMED)
-        assertEquals(V1SendPauseState(paused = true, trying = false, retryText = "Two"), outbox.pause)
+        assertEquals(V1SendPauseState(paused = true, trying = false, retryText = "One"), outbox.pause)
 
-        assertTrue(outbox.enqueue(recipient, "Two"))
+        assertTrue(outbox.enqueue(recipient, "One"))
         val second = assertNotNull(outbox.beginAttempt())
         outbox.finishAttempt(second.id, V1TextOutboxResult.SENT)
         assertFalse(outbox.pause.paused, "an acknowledgement lifts the pause")
@@ -116,17 +118,17 @@ class V1SendPauseTest {
         val outbox = pairedOutbox(storage)
         sendPaired(outbox, "One", V1TextOutboxResult.UNCONFIRMED)
         sendPaired(outbox, "Two", V1TextOutboxResult.UNCONFIRMED)
-        assertTrue(outbox.enqueue(assertNotNull(outbox.recipient), "Two"))
+        assertTrue(outbox.enqueue(assertNotNull(outbox.recipient), "One"))
         assertTrue(outbox.pause.trying)
 
         // The Try again text was never written to the device: after a restart it waits like any other.
         val restarted = V1TextOutbox(storage) { 0L }
         assertTrue(restarted.bindRecipient(RECIPIENT))
-        assertEquals(V1SendPauseState(paused = true, trying = false, retryText = "Two"), restarted.pause)
+        assertEquals(V1SendPauseState(paused = true, trying = false, retryText = "One"), restarted.pause)
         assertNull(restarted.beginAttempt())
-        assertTrue(restarted.enqueue(assertNotNull(restarted.recipient), "Two"))
+        assertTrue(restarted.enqueue(assertNotNull(restarted.recipient), "One"))
         assertEquals(3, restarted.entries.size, "the waiting copy is used, not a second one")
-        assertEquals("Two", assertNotNull(restarted.beginAttempt()).text)
+        assertEquals("One", assertNotNull(restarted.beginAttempt()).text)
     }
 
     @Test
@@ -135,7 +137,7 @@ class V1SendPauseTest {
         val outbox = pairedOutbox(storage)
         sendPaired(outbox, "One", V1TextOutboxResult.UNCONFIRMED)
         sendPaired(outbox, "Two", V1TextOutboxResult.UNCONFIRMED)
-        assertTrue(outbox.enqueue(assertNotNull(outbox.recipient), "Two"))
+        assertTrue(outbox.enqueue(assertNotNull(outbox.recipient), "One"))
         assertTrue(outbox.pause.trying)
 
         assertTrue(outbox.bindRecipient(OTHER_RECIPIENT))
@@ -145,7 +147,7 @@ class V1SendPauseTest {
         val restarted = V1TextOutbox(storage) { 0L }
         assertTrue(restarted.bindRecipient(OTHER_RECIPIENT))
         assertFalse(restarted.pause.paused)
-        assertEquals(listOf("One", "Two", "Two", "Hello"), restarted.entries.map { it.text }, "the earlier history stays shown")
+        assertEquals(listOf("One", "Two", "One", "Hello"), restarted.entries.map { it.text }, "the earlier history stays shown")
     }
 
     @Test
@@ -162,7 +164,7 @@ class V1SendPauseTest {
         assertFalse(V1TextOutbox(storage) { 0L }.pause.paused, "kept across a restart")
         sendPaired(outbox, "Three", V1TextOutboxResult.UNCONFIRMED)
         sendPaired(outbox, "Four", V1TextOutboxResult.UNCONFIRMED)
-        assertEquals("Four", outbox.pause.retryText, "later silence pauses again")
+        assertEquals("Three", outbox.pause.retryText, "later silence pauses again; the oldest since the lift")
     }
 
     // ---- Group chat ----
@@ -178,7 +180,8 @@ class V1SendPauseTest {
         assertFalse(h.pause().paused, "nobody connected: nothing went on air")
         h.sent("Five", total = 2, failed = 2)
         h.sent("Six", total = 2, delivered = 0, final = true)
-        assertEquals(V1SendPauseState(paused = true, trying = false, retryText = "Six"), h.pause())
+        // D-309 (I-354): the oldest message no member acknowledged.
+        assertEquals(V1SendPauseState(paused = true, trying = false, retryText = "Five"), h.pause())
         assertEquals(h.pause(), V1GroupChatState(messages = h.store.messages).pause(GROUP), "the screen reads the same")
         assertFalse(V1GroupChatState(messages = h.store.messages).pause(OTHER_GROUP).paused, "per group")
     }
@@ -189,19 +192,19 @@ class V1SendPauseTest {
         h.sent("One", total = 2, delivered = 0, final = true)
         h.sent("Two", total = 2, delivered = 0, final = true)
         assertFalse(h.session.sendText(GROUP, "On my way"))
-        assertFalse(h.session.sendText(GROUP, "One"), "only the newest unanswered text")
+        assertFalse(h.session.sendText(GROUP, "Two"), "only the oldest unanswered text (D-309)")
         assertTrue(h.session.sendText(OTHER_GROUP, "On my way"), "another group is not paused")
         h.session.lost(h.exchange)
         assertTrue(h.session.sendText(GROUP, help), "Need assistance is never paused")
         h.session.lost(h.exchange)
         assertTrue(h.session.sendText(GROUP, ok), "nor any other quick status")
         h.session.lost(h.exchange)
-        assertTrue(h.session.sendText(GROUP, "Two"), "Try again")
+        assertTrue(h.session.sendText(GROUP, "One"), "Try again")
         h.session.lost(h.exchange)
 
-        h.sent("Two", total = 2, delivered = 0, final = false)
+        h.sent("One", total = 2, delivered = 0, final = false)
         assertTrue(h.pause().trying)
-        assertFalse(h.session.sendText(GROUP, "Two"), "one Try again at a time")
+        assertFalse(h.session.sendText(GROUP, "One"), "one Try again at a time")
         assertTrue(h.session.sendText(GROUP, help), "Need assistance still goes while trying")
         h.session.lost(h.exchange)
 
@@ -252,19 +255,20 @@ class V1SendPauseTest {
         assertFalse(d.model.pause(alice).paused)
         val two = d.send("Two")
         d.delivery(two, CompanionDirectDelivery.FAILED)
-        assertEquals(V1SendPauseState(paused = true, trying = false, retryText = "Two"), d.model.pause(alice))
+        assertEquals(V1SendPauseState(paused = true, trying = false, retryText = "One"), d.model.pause(alice))
         assertEquals(d.model.pause(alice), V1DirectChatPause.of(d.model.messages(alice)), "the screen reads the same")
 
         assertNull(d.model.send(alice, "On my way"))
-        assertNull(d.model.send(alice, "One"))
-        val retry = assertNotNull(d.model.send(alice, "Two") as? CompanionDirectCommand.Send)
-        assertEquals(two, retry.text.messageId, "same id: the other phone shows it once (D-264)")
+        // D-309 (I-354): Try again is the oldest unanswered text.
+        assertNull(d.model.send(alice, "Two"))
+        val retry = assertNotNull(d.model.send(alice, "One") as? CompanionDirectCommand.Send)
+        assertEquals(one, retry.text.messageId, "same id: the other phone shows it once (D-264)")
         assertEquals(2, d.model.messages(alice).count { it.outgoing }, "no new message")
         d.model.onResult(CompanionDirectResult.Plain(CompanionDirectOperation.SEND, CompanionDirectStatus.OK))
         assertTrue(d.model.pause(alice).trying)
-        assertNull(d.model.send(alice, "Two"), "one Try again at a time")
+        assertNull(d.model.send(alice, "One"), "one Try again at a time")
 
-        d.delivery(two, CompanionDirectDelivery.DELIVERED)
+        d.delivery(one, CompanionDirectDelivery.DELIVERED)
         assertFalse(d.model.pause(alice).paused, "its acknowledgement lifts the pause")
     }
 
@@ -303,25 +307,26 @@ class V1SendPauseTest {
     @Test
     fun directChatTryAgainAfterTheResendWindowKeepsTheIdAndGoesOnce() {
         val d = DirectHarness()
-        d.delivery(d.send("One"), CompanionDirectDelivery.UNCONFIRMED)
+        val one = d.send("One")
+        d.delivery(one, CompanionDirectDelivery.UNCONFIRMED)
         val two = d.send("Two")
         d.delivery(two, CompanionDirectDelivery.UNCONFIRMED)
         d.now += DIRECT_RESEND_WINDOW_MILLIS
         assertNull(d.model.resendDue(alice))
         assertTrue(d.model.messages(alice).all { !it.outgoing || it.gaveUp })
-        assertEquals("Two", d.model.pause(alice).retryText)
+        assertEquals("One", d.model.pause(alice).retryText, "the oldest (D-309)")
 
-        val retry = assertNotNull(d.model.send(alice, "Two") as? CompanionDirectCommand.Send)
-        assertEquals(two, retry.text.messageId)
-        assertNull(d.model.send(alice, "Two"), "not again while the first copy waits for the device")
+        val retry = assertNotNull(d.model.send(alice, "One") as? CompanionDirectCommand.Send)
+        assertEquals(one, retry.text.messageId)
+        assertNull(d.model.send(alice, "One"), "not again while the first copy waits for the device")
         assertEquals(2, d.model.messages(alice).count { it.outgoing }, "never a new message")
         d.model.onResult(CompanionDirectResult.Plain(CompanionDirectOperation.SEND, CompanionDirectStatus.OK))
         assertTrue(d.model.pause(alice).trying)
-        assertNull(d.model.send(alice, "Two"))
+        assertNull(d.model.send(alice, "One"))
         assertNull(d.model.resendDue(alice), "the resend timer adds no copy")
-        d.delivery(two, CompanionDirectDelivery.UNCONFIRMED)
+        d.delivery(one, CompanionDirectDelivery.UNCONFIRMED)
         assertFalse(d.model.pause(alice).trying)
-        assertEquals(two, (d.model.send(alice, "Two") as CompanionDirectCommand.Send).text.messageId)
+        assertEquals(one, (d.model.send(alice, "One") as CompanionDirectCommand.Send).text.messageId)
     }
 
     @Test
@@ -342,9 +347,10 @@ class V1SendPauseTest {
         d.now += 30_000L
         assertNull(d.model.resendDue(alice), "the newer text never goes before the older one")
         assertFalse(d.model.pause(alice).trying)
-        // Try again (D-276) is the person's choice: the newest once; before the device answers it adds no copy.
-        assertEquals(two, (d.model.send(alice, "Two") as CompanionDirectCommand.Send).text.messageId)
-        assertNull(d.model.send(alice, "Two"), "the Try again copy waits for the device")
+        // Try again (D-276) is the person's choice: the oldest once (D-309); before the device answers it adds no copy.
+        assertNull(d.model.send(alice, "Two"), "the newer text is not Try again")
+        assertEquals(one, (d.model.send(alice, "One") as CompanionDirectCommand.Send).text.messageId)
+        assertNull(d.model.send(alice, "One"), "the Try again copy waits for the device")
         assertNull(d.model.resendDue(alice), "nor does the timer")
         assertTrue(d.model.send(alice, ok) != null, "a quick status still goes")
     }
@@ -396,7 +402,7 @@ class V1SendPauseTest {
         assertEquals(one, (d.model.resendDue(alice) as CompanionDirectCommand.Send).text.messageId)
         d.busy()
         d.model.noteUnanswered(alice)
-        assertEquals(V1SendPauseState(paused = true, trying = false, retryText = "Two"), d.model.pause(alice))
+        assertEquals(V1SendPauseState(paused = true, trying = false, retryText = "One"), d.model.pause(alice))
         assertNull(d.model.send(alice, "On my way"))
         assertNotNull(d.model.send(alice, help), "Need assistance still goes")
     }
@@ -419,7 +425,7 @@ class V1SendPauseTest {
             assertEquals(tick == 11, d.model.pause(alice).paused, "paused once both waited a minute")
         }
         // The device still calls the first one queued: it is still trying, so Try again has nothing to add.
-        assertEquals(V1SendPauseState(paused = true, trying = true, retryText = "Two"), d.model.pause(alice))
+        assertEquals(V1SendPauseState(paused = true, trying = true, retryText = "One"), d.model.pause(alice))
         assertEquals(CompanionDirectDelivery.QUEUED, d.model.messages(alice).first().delivery, "shown as the device says")
         // A late acknowledgement still lifts it, and the minute of the one still held back starts again.
         d.delivery(one, CompanionDirectDelivery.DELIVERED)
