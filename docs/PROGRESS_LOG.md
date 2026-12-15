@@ -4,7 +4,7 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
-### OT-0454 The app says a leftover half-finished chat is not finished (I-252)
+### OT-0458 The app says a leftover half-finished chat is not finished (I-252)
 
 Part of #100 (F9). The app half of I-252; the board half is OT-0399. Desk work; no board or phone was touched.
 
