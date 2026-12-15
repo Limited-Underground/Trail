@@ -4,7 +4,7 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
-### OT-0446 Clear a removed group and free its place on the device (I-199, D-307)
+### OT-0452 Clear a removed group and free its place on the device (I-199, D-307)
 
 Part of #95. Desk work; no board or phone was touched.
 
