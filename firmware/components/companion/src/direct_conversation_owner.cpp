@@ -682,7 +682,11 @@ DirectResult DirectConversationOwner::block_key(const DirectIdentity& peer) {
     if (!nonzero(peer)) return DirectResult::refused;
     if (const auto index = find(peer)) {
         const auto& record = records_[*index];
-        if (record.state == State::blocked || record.state == State::retiring_block) return DirectResult::ok;
+        if (record.state == State::blocked || record.state == State::retiring_block) {
+            // As block: a trust entry left by a failed removal goes now.
+            if (trust_ != nullptr) (void)trust_->remove(peer);
+            return DirectResult::ok;
+        }
         if (record.state == State::accepted || record.state == State::local_accepted ||
             record.state == State::retiring_end)
             return block(record.binding);
@@ -696,6 +700,11 @@ DirectResult DirectConversationOwner::block_key(const DirectIdentity& peer) {
     const auto tombstone = std::find_if(records_.begin() + kConversations, records_.end(),
                                         [](const Record& entry) { return entry.state == State::empty; });
     if (tombstone == records_.end()) return DirectResult::full;
+    // A pairing under way with this device (a chat starting again) ends here.
+    if (request_.pending()) {
+        const auto reviewed = pairing_.reviewed(request_.request());
+        if (reviewed && reviewed->peer == peer) cancel();
+    }
     tombstone->binding.peer = peer;
     tombstone->state = State::blocked;
     if (!save()) return DirectResult::unavailable;
