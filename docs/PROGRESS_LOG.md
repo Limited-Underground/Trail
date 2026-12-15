@@ -21,6 +21,9 @@ Part of #95. Desk work from the 2026-12-11 evening bench notes; no board or phon
   while busy) fail with the old rule.
 - Phone check: send three texts quickly in a Ready chat and in a group chat; Send never greys, all three arrive in
   order.
+- Review: texts that never went because the link closed are listed in their own group's notice (each group keeps its
+  own notice), and a group that pauses (D-276) while its typed texts wait keeps them back when their turn comes and
+  names them; quick statuses still go. `V1GroupChatTest` covers both.
 
 ## 2026-12-13
 

@@ -329,6 +329,58 @@ class V1GroupChatTest {
         assertTrue(h.sent.none { sentText(it.second) == "Three" || sentText(it.second) == "hello" })
     }
 
+    @Test fun textsLostWhenTheLinkClosesAreNamedOnlyInTheirOwnGroup() {
+        // #450 review: texts waiting for two groups were all listed in one group's notice, so the person could send
+        // one again into the wrong group.
+        val h = Harness()
+        assertTrue(h.session.sendText(5uL, "Camp at 6", laneFree = false))
+        assertTrue(h.session.sendText(6uL, "Bring water", laneFree = false))
+        assertTrue(h.session.sendText(5uL, "Late start", laneFree = false))
+        h.session.close()
+        val state = BleGroupMessageSession(h.store, { true }, { 1u }, { _, _ -> true }, {}).state()
+        assertEquals(V1GroupSendGuard.LINK_CLOSED.notice + " Your messages: “Camp at 6”, “Late start”",
+            V1GroupChatRules.notice(state, 5uL, false))
+        assertEquals(V1GroupSendGuard.LINK_CLOSED.notice + " Your message: “Bring water”",
+            V1GroupChatRules.notice(state, 6uL, false))
+        // A Send in one group clears only that group's notice.
+        val next = Harness(h.store)
+        assertTrue(next.session.sendText(5uL, "Again"))
+        val after = next.session.state()
+        assertNull(V1GroupChatRules.notice(after, 5uL, false))
+        assertEquals(V1GroupSendGuard.LINK_CLOSED.notice + " Your message: “Bring water”",
+            V1GroupChatRules.notice(after, 6uL, false))
+    }
+
+    @Test fun typedTextsWaitingWhenTheGroupPausesAreHeldBackAndNamed() {
+        // #450 review (D-276): texts that waited their turn were sent without the pause being checked again, so up to
+        // four could go after the group paused. The pause is checked when each one's turn comes.
+        val h = Harness()
+        val help = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
+        assertTrue(h.session.sendText(5uL, "a", laneFree = false))
+        assertTrue(h.session.sendText(5uL, "b", laneFree = false))
+        assertTrue(h.session.sendText(6uL, "c", laneFree = false))
+        assertTrue(h.session.sendText(5uL, help, laneFree = false))
+        // While they waited, two earlier texts to group 5 went unanswered: group 5 is paused.
+        listOf("One" to 1u, "Two" to 2u).forEach { (text, number) ->
+            h.store.sent(5uL, text, CompanionGroupDelivery(5uL, number, 2, 0))
+            h.store.delivery(null, 5uL, number)
+        }
+        assertTrue(h.store.messages.filter { it.groupId == 5uL }.let { V1GroupChatRules.pause(it).paused })
+        // Need assistance still goes (D-276).
+        assertTrue(h.session.sendWaiting())
+        assertEquals(help, sentText(h.sent.last().second))
+        h.reply(sendResult(5uL, 3u, total = 2, noPair = 0))
+        // Group 5's typed texts are held back and named in its notice; group 6's goes.
+        assertTrue(h.session.sendWaiting())
+        assertEquals("c", sentText(h.sent.last().second))
+        h.reply(sendResult(6uL, 1u, total = 1, noPair = 0))
+        assertFalse(h.session.waiting)
+        assertEquals(listOf(help, "c"), h.sent.map { sentText(it.second) })
+        assertEquals(V1GroupSendGuard.PAUSED.notice + " Your messages: “a”, “b”",
+            V1GroupChatRules.notice(h.session.state(), 5uL, false))
+        assertEquals(listOf(V1GroupSendGuard.PAUSED), h.refused)
+    }
+
     @Test fun aWaitingTextThatNeverWentIsNamedInTheNotice() {
         // I-331: a text that waited for the lane left the box when tapped. If the link closes first, or the device
         // won't take it when its turn comes, the notice repeats it so the person can send it again.

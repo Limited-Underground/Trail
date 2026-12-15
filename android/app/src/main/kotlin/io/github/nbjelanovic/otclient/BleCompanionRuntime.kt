@@ -628,7 +628,8 @@ class BleCompanionRuntime(
         val session = configurationSession
         return if (state is BleRuntimeState.Ready && session != null) session.groupChatState()
         else V1GroupChatState(groupChatStore.available, groupChatStore.messages,
-            notice = groupChatStore.notice, noticeGroup = groupChatStore.noticeGroup)
+            notice = groupChatStore.notice, noticeGroup = groupChatStore.noticeGroup,
+            notices = groupChatStore.noticesByGroup)
     }
 
     /** Turns chats outside a group on for the connections that follow (task 6). */
