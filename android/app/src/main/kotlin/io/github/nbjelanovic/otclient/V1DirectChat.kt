@@ -80,6 +80,9 @@ internal object V1DirectChatRules {
 
     fun tag(peer: ByteArray) = peer.copyOfRange(0, 6).joinToString("") { "%02x".format(it) }
 
+    /** Bench 2026-12-15: a new chat with a device this phone already has a chat with takes that chat's place. */
+    const val REPLACES_CHAT = "You already have a chat with this device. Accepting starts it again; your messages stay."
+
     fun stateText(state: CompanionDirectState): String = when (state) {
         CompanionDirectState.READY -> "Connected"
         CompanionDirectState.ACCEPTED -> "Setting up a secure connection. This can take up to 2 minutes."
@@ -832,7 +835,16 @@ internal class BleDirectSession(
                     readBlocked()
                 } else notify("Your device didn't block it. Try again.")
             }
-            is CompanionDirectCommand.Unblock -> if (ok) readBlocked() else notify("Your device didn't unblock it. Try again.")
+            is CompanionDirectCommand.Unblock -> if (ok) {
+                readBlocked()
+                // D-296: an unblocked device is a newly discovered one, not a contact: its device no longer trusts
+                // it, so Start a chat from Contacts could only fail (bench 2026-12-15 showed a stale "Chat
+                // started"). The phone forgets it too; a new chat takes the first-time steps.
+                store.contacts.remove(command.peer)
+                V1ContactsRevision.bump()
+                runCatching { store.contactRemoved(command.peer) }
+                store.people.dismissAgain()
+            } else notify("Your device didn't unblock it. Try again.")
             // A copy sent again by itself says nothing: it goes again later (D-264).
             is CompanionDirectCommand.Send -> if (!ok && user) notify(when (status) {
                 CompanionDirectStatus.BUSY -> "Your device is still sending. MeshTrail will send it in a moment."

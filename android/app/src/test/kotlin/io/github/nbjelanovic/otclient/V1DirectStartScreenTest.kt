@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -74,11 +75,13 @@ class V1DirectStartScreenTest {
         assertEquals(listOf(existing.key.key), opened.map { it.key.key })
     }
 
-    @Test fun theReviewSaysSoBeforeAccept() {
+    @Test fun theReviewSaysAcceptingStartsTheChatAgain() {
+        // Bench 2026-12-15: no dead end; the new chat takes the old one's place and its messages stay.
         state = V1DirectChatState(available = true, invite = V1DirectInvite.Review(again),
             chats = listOf(chat(started, CompanionDirectState.READY)))
         render()
-        compose.onNodeWithText("You already have a chat with this device.").assertIsDisplayed()
+        compose.onNodeWithText(V1DirectChatRules.REPLACES_CHAT).assertIsDisplayed()
+        compose.onNodeWithText("Accept").assertIsEnabled()
     }
 
     @Test fun aNoticeAboutAMessageIsNotShownOnANewAttempt() {

@@ -368,12 +368,14 @@ DirectResult DirectConversationOwner::accept(const DeviceNameAuthority& current,
     if (existing && !blocked(binding->peer)) {
         const auto& record = records_[*existing];
         // D-295 starting again: this board already has a chat with exactly
-        // this device (the handshake proved its key). A people-nearby attempt
-        // (a continuation answered for a trusted device, or a request the
-        // person accepted) replaces it. Nothing is written until both boards
+        // this device (the handshake proved its key). A new chat with it
+        // replaces the old one: a people-nearby attempt (a continuation
+        // answered for a trusted device, or a request the person accepted)
+        // and, since the 2026-12-15 bench, a chat by code too: the other
+        // device ended or removed its side, and both people asked for a new
+        // chat (D-306: no dead end). Nothing is written until both boards
         // commit; finish then retires the old chat and puts the new one in.
-        const bool again = record.state == State::accepted && !(record.binding == *binding) &&
-                           pending.people_nearby;
+        const bool again = record.state == State::accepted && !(record.binding == *binding);
         if (again) {
             if (!reserved_ || *existing == *reserved_ || records_[*reserved_].state != State::empty) {
                 cancel();

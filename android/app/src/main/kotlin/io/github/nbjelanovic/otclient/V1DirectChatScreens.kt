@@ -259,10 +259,11 @@ private fun ReviewCard(invite: V1DirectInvite.Review, state: V1DirectChatState, 
     DirectCard("Your devices found each other") {
         Text("Other device: ${invite.checkCode}", style = MaterialTheme.typography.titleLarge)
         Text("This is the other device's ID. The chat is named by it. Accept to start the chat; the other person accepts on their phone too.")
-        // I-325: the device keeps the chat it already has with that device and refuses a second one.
+        // Bench 2026-12-15: a chat with that device is already here (the other person ended or removed theirs). The
+        // new chat takes its place once both accept, and its messages stay (no dead end).
         if (state.chats.any { it.binding != invite.binding && it.binding.peer.contentEquals(invite.binding.peer) &&
                 it.conversation.state != CompanionDirectState.WAITING_FOR_PEER }) {
-            Text(V1DirectChatRules.outcomeText(V1DirectOutcome.ALREADY), color = MaterialTheme.colorScheme.error)
+            Text(V1DirectChatRules.REPLACES_CHAT)
         }
         ShareChoice("Share my location in this chat", state, onAction)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
