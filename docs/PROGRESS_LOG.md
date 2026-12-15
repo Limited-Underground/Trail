@@ -4,7 +4,7 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
-### OT-0443 The app keeps location on through the device (I-343)
+### OT-0451 The app keeps location on through the device (I-343)
 
 Part of #100. Desk work on top of the board side (OT-0433, OT-0434); no board or phone was touched.
 

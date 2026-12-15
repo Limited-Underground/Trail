@@ -556,7 +556,7 @@ device's flags say whether sharing is on and where the position comes from, the
 phone feeds its own fix in the background (with "Allow all the time") only
 while the device shares and has no GPS fix, Request location shows while the
 other person shares, and pins age by the device's word
-([progress entry](PROGRESS_LOG.md#ot-0443-the-app-keeps-location-on-through-the-device-i-343)).
+([progress entry](PROGRESS_LOG.md#ot-0451-the-app-keeps-location-on-through-the-device-i-343)).
 Host-tested in a topic; the bench remains. Profile qualification and device
 acceptance remain open.
 See [the protected phone link](PROGRESS_LOG.md#ot-0316-carry-meshtrail-location-over-the-protected-phone-link),
