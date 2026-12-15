@@ -284,6 +284,9 @@ D-309: a board sends no positions to a group member silent for 10 minutes and re
 contact can be blocked from Contacts without an open chat (host-tested in a topic, bench pending;
 [positions](PROGRESS_LOG.md#ot-0456-no-positions-to-a-group-member-silent-for-10-minutes-d-309-i-338),
 [block](PROGRESS_LOG.md#ot-0457-block-from-contacts-without-an-open-chat-d-309-i-340)).
+The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
+bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0458-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;

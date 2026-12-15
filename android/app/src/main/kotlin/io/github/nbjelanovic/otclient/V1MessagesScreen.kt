@@ -549,7 +549,7 @@ private fun V1ConversationList(
             V1GroupConversationCard(entry, groupChat.conversation(entry.groupId), groupSeen, nowMillis) { onOpenGroup(entry) }
         }
         directChat.chats.forEach { chat ->
-            V1DirectChatCard(chat, directSeen, nowMillis, name = directName(chat)) { onOpenDirect(chat) }
+            V1DirectChatCard(chat, directSeen, nowMillis, name = directName(chat), invite = directChat.invite) { onOpenDirect(chat) }
         }
         // D-271: Add a person (people nearby); the code route (task 6, D-230) stays beside it until chats start
         // from people nearby (D-272 item 7: then Debug builds only).
