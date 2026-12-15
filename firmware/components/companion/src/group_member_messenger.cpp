@@ -623,9 +623,11 @@ bool GroupMemberMessenger::position_due(std::size_t pair, const GroupMemberView&
         frame = loc::Frame{{loc::ScopeKind::group, state.group, view.version, view.digest}, loc::Event::stop, {}, 0};
         return true;
     }
+    // D-059 part 3 (D-309): nothing to a member silent for kSilentMs; it goes
+    // again once that member is heard (heard_at moves on its next frame).
+    if (since(state.heard_at) >= kSilentMs) return false;
     if (state.position_at == 0) return true;
-    const bool silent = since(state.heard_at) >= kSilentMs;
-    const auto gap = silent ? kSilentMs : state.position_live ? kPositionIntervalMs : kRetryMs;
+    const auto gap = state.position_live ? kPositionIntervalMs : kRetryMs;
     return since(state.position_at) >= gap;
 }
 

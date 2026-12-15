@@ -897,7 +897,9 @@ void test_position_refusals() {
         expect(a.messenger->counters().positions_sent == 0, "old roster position not sent");
         expect(b.port->held && pins(b, w.now) == 0, "member holds none");
     }
-    // A member that never answers gets a few tries, then one per silent period.
+    // D-059 part 3 (D-309, I-338): a member silent for 10 minutes gets no
+    // position at all, also after a long wait; positions go again as soon as
+    // it is heard.
     {
         Board a(34), b(44);
         a.port->admin = true;
@@ -909,11 +911,14 @@ void test_position_refusals() {
         w.now += Messenger::kSilentMs;
         a.port->sharing = a.port->frame_here(100, 200);
         w.run(20);
-        const auto first = a.messenger->counters().positions_sent;
-        expect(first == 1, "first try at once");
-        for (unsigned i = 0; i < 3000; ++i) w.step();  // five minutes, nobody answers
-        const auto later = a.messenger->counters().positions_sent;
-        expect(later <= first + 1, "a silent member is not sent to every interval");
+        expect(a.messenger->counters().positions_sent == 0, "a silent member gets no position");
+        for (unsigned i = 0; i < 18000; ++i) w.step();  // half an hour, nobody answers
+        expect(a.messenger->counters().positions_sent == 0, "still none while it stays silent");
+        // B is back and sends a text: A hears it, and its position goes at once.
+        w.boards = {&a, &b};
+        expect(say(b, "back", w.now).status == Messenger::Status::ok, "b sends");
+        w.run(200);
+        expect(a.messenger->counters().positions_sent >= 1 && pins(b, w.now) == 1, "heard again: position goes");
     }
     std::fprintf(stderr, "  position refusals: ok\n");
 }

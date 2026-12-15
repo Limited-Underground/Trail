@@ -195,6 +195,9 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
     case Op::forget:
         result.status = status(owner_.forget(command.binding.peer));
         return result;
+    case Op::block_key:
+        result.status = status(owner_.block_key(command.binding.peer));
+        return result;
     case Op::contacts_only: {
         // A set starts a fresh record when the stored one cannot be read.
         auto* trust = owner_.trust();

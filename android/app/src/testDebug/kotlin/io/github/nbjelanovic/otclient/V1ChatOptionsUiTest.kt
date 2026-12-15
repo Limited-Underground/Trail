@@ -213,6 +213,11 @@ class V1ChatOptionsUiTest {
         ui.onNodeWithText("Jovana").performClick()
         ui.onNodeWithText(V1ChatOptionsText.CONTACT_TITLE).assertExists()
         ui.onNodeWithText(V1ChatOptionsText.START_CHAT).assertExists()
+        // D-309 (I-340): Block is offered without an open chat, with a confirmation.
+        ui.onNodeWithText(V1ChatOptionsText.BLOCK).performScrollTo().performClick()
+        ui.onNodeWithText("Block Jovana's device?").assertExists()
+        dialogButton(V1ChatOptionsText.BLOCK_CONFIRM).performClick()
+        ui.runOnIdle { assertTrue((actions.last() as V1DirectAction.BlockContact).contact.sameKey(key(20))) }
         ui.onNodeWithText(V1ChatOptionsText.REMOVE).performScrollTo().performClick()
         ui.onNodeWithText("Remove Jovana from contacts?").assertExists()
         dialogButton(V1ChatOptionsText.REMOVE_CONFIRM).performClick()

@@ -238,6 +238,8 @@ sealed interface V1DirectAction {
     data class End(val binding: CompanionDirectBinding) : V1DirectAction
     data class Block(val binding: CompanionDirectBinding) : V1DirectAction
     data class Unblock(val peer: V1DirectBlockedPeer) : V1DirectAction
+    /** D-309 (I-340): Block from Contacts, without an open chat (by the device's key). */
+    data class BlockContact(val contact: MeshTrailContact) : V1DirectAction
     data object Refresh : V1DirectAction
     /**
      * Requirement 7: "Share when accepted" (the one who starts) or "Share back" (the one who enters the
@@ -540,6 +542,7 @@ internal class BleDirectSession(
             is V1DirectAction.End -> model.end(action.binding)
             is V1DirectAction.Block -> model.conversation(action.binding)?.let { model.block(action.binding) }
             is V1DirectAction.Unblock -> CompanionDirectCommand.Unblock(action.peer.peer)
+            is V1DirectAction.BlockContact -> CompanionDirectCommand.BlockKey(action.contact.key)
             V1DirectAction.Refresh -> { readAll(); readBlocked(); changed(); return true }
             is V1DirectAction.ShareWhenStarted -> {
                 val invite = model.invite
@@ -851,6 +854,17 @@ internal class BleDirectSession(
                     readBlocked()
                 } else notify("Your device didn't block it. Try again.")
             }
+            is CompanionDirectCommand.BlockKey -> when (status) {
+                CompanionDirectStatus.OK -> {
+                    // D-295: one tap each to hide from people nearby and to take only contacts' requests.
+                    store.afterBlock = true
+                    readAll()
+                    readBlocked()
+                }
+                CompanionDirectStatus.REFUSED -> notify("Your device doesn't know this device. Start a chat with it first.")
+                CompanionDirectStatus.FULL -> notify("Your device's block list is full. Unblock a device first.")
+                else -> notify("Your device didn't block it. Try again.")
+            }
             is CompanionDirectCommand.Unblock -> if (ok) {
                 readBlocked()
                 // D-296: an unblocked device is a newly discovered one, not a contact: its device no longer trusts
@@ -986,6 +1000,7 @@ internal class BleDirectSession(
         is CompanionDirectCommand.Read -> CompanionDirectOperation.READ
         is CompanionDirectCommand.End -> CompanionDirectOperation.END
         is CompanionDirectCommand.Block -> CompanionDirectOperation.BLOCK
+        is CompanionDirectCommand.BlockKey -> CompanionDirectOperation.BLOCK_KEY
         is CompanionDirectCommand.Unblock -> CompanionDirectOperation.UNBLOCK
         is CompanionDirectCommand.ReadBlocked -> CompanionDirectOperation.READ_BLOCKED
         is CompanionDirectCommand.Send -> CompanionDirectOperation.SEND

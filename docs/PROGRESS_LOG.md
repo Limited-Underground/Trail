@@ -4,6 +4,34 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0454 No positions to a group member silent for 10 minutes (D-309, I-338)
+
+Part of #100. Desk work; no board or phone touched.
+
+- D-059 part 3, kept by D-309: a board sends no position to a group member it has not heard from (no authentic
+  frame or ACK) for 10 minutes, the first one included, and sends again as soon as it hears that member. Before,
+  it sent one position per 10 minutes to a silent member. A "stopped" still goes. The pin timers were already
+  scaled to the 5-minute interval (stale after 12.5 minutes, removed after 20; `v1_location_stays_on.hpp`).
+- Note: if two members are each silent to the other, neither sends positions until a text, a status or a roster
+  frame is heard from one of them.
+- Test: `group_member_messages_tests` (19): a silent member gets no position for half an hour; after it sends a
+  text, the position goes at once.
+
+### OT-0455 Block from Contacts without an open chat (D-309, I-340)
+
+Part of #100, Part of #95. Desk work; no board or phone touched.
+
+- Board: new OTDC 29 `block_key` (the device's key). With a chat with that device it blocks the chat as before;
+  without one it writes the same block tombstone for a device the board trusts (a contact) and takes the trust
+  away. Refused for a key the board does not know; ok when blocked already; full when the block list is. A later
+  Remove from contacts keeps the block.
+- Phone: the contact page offers "Block this device" ("Refuses new chats from it.") with a confirmation; after
+  OK the blocked list is read again and the one-tap offers after Block come; refused and full say why.
+- Tests: `direct_conversation_owner_tests` 26 (unknown key refused, a contact without a chat blocked and its trust
+  gone, already blocked ok, a later Remove keeps the block, with a chat the chat is blocked, a full list),
+  `companion_direct_owner_tests` 20 (through the codec), OTDC 29 vectors in C++, Kotlin and C#,
+  `V1EndRemoveBlockTest`, `V1ChatOptionsUiTest`. Not yet run: the Android gates (stopped when the work moved; see the branch note).
+
 ### OT-0450 Follow-ups from the D-295 to D-306 reviews: power cuts, trust capacity, quiet restarts (I-373)
 
 Part of #100, Part of #95. Desk work; no board or phone touched. Builds on OT-0453.

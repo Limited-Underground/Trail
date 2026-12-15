@@ -448,6 +448,12 @@ void remove_contacts_only_and_start_again() {
     CHECK(f.with_binding(Op::end, chat).status == Status::ok && f.read(0).state == State::empty);
     CHECK(trust.contains(chat.peer));
     CHECK(f.run(forget).status == Status::ok && !trust.contains(chat.peer));
+    // D-309 (I-340): Block by key through the codec: refused once removed (unknown), ok for a contact.
+    DirectConfigurationCommand block_key{Op::block_key};
+    block_key.binding.peer = chat.peer;
+    CHECK(f.run(block_key).status == Status::refused);
+    CHECK(trust.add(chat.peer));
+    CHECK(f.run(block_key).status == Status::ok && f.owner.blocked(chat.peer));
     // Read, on, off; an unsaved change is unavailable.
     CHECK(f.run(only).status == Status::ok && f.run(only).contacts_only == 0);
     only.contacts_only = 2;

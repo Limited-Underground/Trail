@@ -165,6 +165,12 @@ public:
     DirectResult end(const DirectBinding&);
     // Also blocks the reviewed peer of a pending invitation before consent.
     DirectResult block(const DirectBinding&);
+    // D-309 (I-340): Block from Contacts, by the device's key alone. With a
+    // chat here it blocks that chat (as block); without one it writes the
+    // same block tombstone for a device this board trusts (a contact) and
+    // takes the trust away. Refused for a key this board does not know; ok
+    // when it is blocked already; full when the block list is.
+    DirectResult block_key(const DirectIdentity& peer);
     DirectResult unblock(const DirectIdentity&);
 
 private:

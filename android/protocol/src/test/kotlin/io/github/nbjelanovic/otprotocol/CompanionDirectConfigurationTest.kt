@@ -209,5 +209,11 @@ class CompanionDirectConfigurationTest {
         assertEquals(false, assertIs<CompanionDirectResult.PairingStart>(codec.decodeResult(row("start-ok-starts"))).again)
         assertEquals("Forget(redacted)", CompanionDirectCommand.Forget(peer).toString())
         assertEquals("Again(redacted)", CompanionDirectCommand.Again(peer).toString())
+        // D-309 (I-340): block by key.
+        assertContentEquals(row("block-key"), codec.encode(CompanionDirectCommand.BlockKey(peer)))
+        assertEquals(CompanionDirectCommand.BlockKey(peer), codec.decodeCommand(row("block-key")))
+        assertNull(codec.encode(CompanionDirectCommand.BlockKey(ByteArray(32))))
+        assertNull(codec.decodeCommand(row("block-key-binding")))
+        assertEquals("BlockKey(redacted)", CompanionDirectCommand.BlockKey(peer).toString())
     }
 }
