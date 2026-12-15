@@ -48,7 +48,9 @@ companion::DirectConversationRadio& direct_radio();
 // it can, reloads a changed profile and checks the phone.
 void direct_discovery_tick(std::uint64_t now_ms);
 bool direct_discovery_on_frame(const std::uint8_t* data, std::size_t size, std::uint64_t now_ms);
-bool direct_discovery_next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size);
+// answers_only: while a pairing holds the radio (D-306), only a waiting answer.
+bool direct_discovery_next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size,
+                                 bool answers_only = false);
 // I-287: true only while the discovery frame last given to the radio is still
 // wanted (Discoverable on for a reply or request frame, the same phone
 // session, the same search for a probe). The radio asks just before it sends.

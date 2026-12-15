@@ -265,6 +265,9 @@ copies in the small default NVS), so starting again and Unblock failed; fixed in
 the other person's chat goes on by itself) (host-tested, bench pending;
 [board entry](PROGRESS_LOG.md#ot-0446-the-contact-secrets-halves-are-kept-the-trust-record-no-longer-needs-room-for-two-copies-i-373),
 [phone entry](PROGRESS_LOG.md#ot-0447-after-end-the-other-persons-chat-goes-on-by-itself-unblock-says-when-it-failed-d-306-i-373)).
+On the 2026-12-15 bench starting again from Contacts worked; the restart after End did not, because a lost answer
+was never sent again while the answering board's pairing waited; fixed in a topic (host-tested, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0448-a-start-again-answer-still-goes-while-the-answering-boards-pairing-waits-d-306-i-373)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
