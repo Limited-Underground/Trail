@@ -78,9 +78,12 @@ SUPPORT_POLICY = {
     "safety_boundary": "supplemental_not_guaranteed_rescue",
 }
 
-# F10/A7 (D-155): precise phone GPS only while the app is in front, asked only
-# when the user turns location sharing on. Background location stays forbidden.
+# F10/A7: precise phone GPS, asked only when sharing is on and the device has no
+# GPS fix of its own. D-287 (I-343): the phone keeps feeding its device while
+# MeshTrail is closed, so "Allow all the time" and the location service type are
+# allowed; both are asked or used only then, and positions go only to the device.
 AUTHORED_PERMISSIONS = [
+    "android.permission.ACCESS_BACKGROUND_LOCATION",
     "android.permission.ACCESS_COARSE_LOCATION",
     "android.permission.ACCESS_FINE_LOCATION",
     "android.permission.BLUETOOTH_CONNECT",
@@ -88,6 +91,7 @@ AUTHORED_PERMISSIONS = [
     "android.permission.CAMERA",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+    "android.permission.FOREGROUND_SERVICE_LOCATION",
     "android.permission.POST_NOTIFICATIONS",
     # D-257: restore the saved Background connection switch after a phone restart.
     "android.permission.RECEIVE_BOOT_COMPLETED",
@@ -98,8 +102,6 @@ GENERATED_PERMISSIONS = [
     "io.github.nbjelanovic.otclient.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
 ]
 FORBIDDEN_PERMISSIONS = [
-    "android.permission.ACCESS_BACKGROUND_LOCATION",
-    "android.permission.FOREGROUND_SERVICE_LOCATION",
     "android.permission.INTERNET",
     "android.permission.MANAGE_EXTERNAL_STORAGE",
     "android.permission.READ_EXTERNAL_STORAGE",

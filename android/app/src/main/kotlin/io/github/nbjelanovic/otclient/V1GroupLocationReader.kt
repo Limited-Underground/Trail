@@ -161,8 +161,10 @@ internal object V1GroupLocationPeers {
             val coordinate = GroupLocationCoordinate.create(location.latitudeE4 * 1000, location.longitudeE4 * 1000)
                 ?: return@mapNotNull null
             val age = location.ageSeconds
-            // The line shows the age ("2 min ago"); the board drops a position after 4 minutes.
-            val state = if (age > CURRENT_POSITION_MAX_AGE_SECONDS) GroupPositionState.STALE else GroupPositionState.CURRENT
+            // The line shows the age ("2 min ago"). I-343: current or old is the board's word (old from 12.5 min);
+            // the board drops a position at 20 min.
+            val state = if (location.stale || age > CURRENT_POSITION_MAX_AGE_SECONDS) GroupPositionState.STALE
+                else GroupPositionState.CURRENT
             val position = GroupLocationPosition.available(state, coordinate, age, null)
             position?.let { GroupLocationPeer.create(shown, it) }
         }.take(MAX_GROUP_LOCATION_PEERS)

@@ -28,9 +28,6 @@ internal object V1DirectChatRules {
     const val CODE_MIN = 100_000
     const val CODE_MAX = 999_999
     const val HISTORY_LIMIT = 200
-    /** Design (V1_LOCATION_SHARING.md): a received position is stale at 150 s and removed by 240 s. */
-    const val STALE_PIN_SECONDS = 150L
-    const val REMOVE_PIN_SECONDS = 240L
     /** Ask a Ready chat for the other person's position every this many polls (about 9 s). */
     const val LOCATION_EVERY_TICKS = 3
 
@@ -131,10 +128,15 @@ class V1DirectPeerLocation internal constructor(
     private val readAtMillis: Long,
     /** The traffic generation it was read under: new keys hide it at once. */
     internal val generation: ULong = 0uL,
+    /** The board's own word when it was read: current (true) or old. */
+    private val currentAtRead: Boolean = true,
 ) {
+    /** The board's age when read, counted on from then until the next read replaces it. */
     fun ageSeconds(nowMillis: Long): Long = ageSecondsAtRead + ((nowMillis - readAtMillis).coerceAtLeast(0L) / 1_000L)
-    fun stale(nowMillis: Long) = ageSeconds(nowMillis) >= V1DirectChatRules.STALE_PIN_SECONDS
-    fun gone(nowMillis: Long) = ageSeconds(nowMillis) >= V1DirectChatRules.REMOVE_PIN_SECONDS
+    /** I-343: the board's ages (current below 750 s, removed at 1200 s), not the app's own (the old 150/240 s). */
+    fun stale(nowMillis: Long) = !currentAtRead ||
+        ageSeconds(nowMillis) >= CompanionDirectConfigurationCodec.PIN_STALE_SECONDS.toLong()
+    fun gone(nowMillis: Long) = ageSeconds(nowMillis) >= CompanionDirectConfigurationCodec.PIN_REMOVE_SECONDS.toLong()
     internal fun coordinate() = GroupLocationCoordinate.create(latitudeE4 * 1_000, longitudeE4 * 1_000)
     override fun toString() = "V1DirectPeerLocation(redacted)"
 }
@@ -744,7 +746,7 @@ internal class BleDirectSession(
                 val chat = model.conversations.firstOrNull { it.slot == result.slot && it.generation == result.generation }
                 locationFailures = 0
                 if (chat != null) store.peerLocations[chat.binding] = V1DirectPeerLocation(result.latitudeE4,
-                    result.longitudeE4, result.ageSeconds.toLong(), store.nowMillis(), result.generation)
+                    result.longitudeE4, result.ageSeconds.toLong(), store.nowMillis(), result.generation, result.current)
             }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.PollLocation -> {
                 val chat = model.conversations.firstOrNull { it.slot == command.slot }
@@ -874,6 +876,10 @@ internal class BleDirectSession(
     /** A Ready chat by its binding, for its location audience. */
     fun readyConversation(binding: CompanionDirectBinding): V1DirectConversation? =
         store.model.conversation(binding)?.takeIf { it.composerEnabled }
+
+    /** Every Ready chat, for the location state the device keeps per chat (D-286). */
+    fun readyBindings(): List<CompanionDirectBinding> =
+        store.model.conversations.filter { it.composerEnabled }.map { it.binding }
 
     fun lost(exchange: UInt) {
         val request = pending ?: return
