@@ -4,6 +4,28 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0461 One step makes a new worktree buildable (I-103)
+
+Part of #77. Desk work; no board or phone touched.
+
+- I-103 (2026-11-23, #307 review): a new worktree could not build the Heltec V4 Link Test or run Gradle
+  without hand setup. Two pinned components are not in Git (libsodium under
+  `tests/benchmarks/crypto/esp_idf/espressif_libsodium_1_0_22/managed_components`, RadioLib under the bench
+  target's `managed_components`), and there was no `android/local.properties` or `ANDROID_HOME`.
+- `tools/Initialize-Worktree.ps1`: copies both components from another checkout of the repository on the PC
+  (every other worktree is tried, or `-From <checkout>`), only a copy that matches the committed
+  `dependencies.lock` hash and, for libsodium, the committed `source-manifest.sha256` (733 files, size and
+  SHA-256 each); then writes `android/local.properties` from `-AndroidSdk`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`
+  or the standard Android Studio place. It downloads nothing and replaces nothing that is there; a folder that
+  is not the pinned component is reported, not touched. `-Check` only reports (exit 1 while something is missing).
+- Limit: RadioLib has no committed file inventory, so its check is the component manager's `.component_hash`
+  marker against the lock, not every file.
+- Build notes updated: the bench target's README (clean checkout) and the Android source/build guide.
+- Proved in a new worktree prepared only by the script (main `84d0a51d`): `-Check` listed the three missing
+  items, the run copied and wrote them, a second run reported all present; then, with `ANDROID_HOME` unset,
+  `gradlew --offline :app:compileDebugKotlin` passed, and the Link Test image built offline with ESP-IDF 6.0.2
+  (`-DOPENTRAIL_LORA_LINK_TEST=ON`, 1,136,928 B; a build check, not a bench image).
+
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 
 Part of #95. Desk work; no board or phone was touched.

@@ -288,6 +288,9 @@ pending;
 The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0458-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
+A new worktree or clone is made buildable in one step: `tools/Initialize-Worktree.ps1` copies the two pinned
+components Git does not carry, after checking them, and writes the Android SDK location (I-103;
+[progress entry](PROGRESS_LOG.md#ot-0461-one-step-makes-a-new-worktree-buildable-i-103)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
