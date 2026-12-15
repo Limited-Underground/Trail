@@ -4,6 +4,39 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0460 Chats outside a group are kept on the phone across an app restart (I-236)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-236 (2026-12-07, from the I-213 fix): chats outside a group kept their history, and the sent texts the other
+  phone had not collected yet (D-264), only in app memory. A stopped app (force stop, Android, a phone restart)
+  lost the history and never sent those texts again.
+- `V1DirectConversations` now keeps, per chat: the newest 200 messages with time, delivery and resend state, the
+  other phone's ids already shown, the receipts its device has not taken yet, the place reached in the device's
+  received texts, and the next message id. It writes only when something kept changed; a failed write is tried
+  again at the next change. The two timers of a running app (when the device took a copy, since when it holds
+  one back) are not kept.
+- On the phone: `AndroidV1DirectChatStorage`, one file `v1-direct-chats.bin` in the not-backed-up folder, AES-GCM
+  under its own Android Keystore key, the same form as the paired-device outbox. A file that can no longer be
+  read is replaced (the history is lost, new texts are kept again). The release admission test admits exactly
+  this file with the outbox's rules.
+- After a restart: the history shows once the device lists the chat. A text the device never answered for goes
+  again with its id; one the device had taken is asked about, and counts as unanswered after a minute (I-320);
+  one that reached the other device keeps asking for its receipt. New texts continue the id sequence. A text
+  that comes again from the other phone is still shown once.
+- Chats the device no longer lists after a restart, judged once it has reported all eight places: one ended or
+  blocked on this phone is forgotten; the same device's chat under new keys takes the messages over (D-295); any
+  other waits 10 minutes for that, then goes.
+- Not covered: typed drafts; the group chat history (still in app memory).
+- Host: `V1DirectSavedChatsTest` (12 cases, every save and load through the codec),
+  `V1DirectChatSnapshotCodecTest` (round trip, largest size, refusals, damaged bytes, no text in descriptions).
+  Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,342,
+  `:app:testReleaseUnitTest` 1,099, `lintDebug` and `lintRelease` no issues, V1-Test compiles; the release
+  admission test passes.
+- Bench: (1) send a text with the other board off, force-stop MeshTrail, open it, turn the other board on: the
+  text arrives once and reads Delivered; (2) force-stop and reopen with a chat that has history both ways: the
+  history is back, in order; (3) End chat, force-stop, reopen: the chat and its messages are gone.
+
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 
 Part of #95. Desk work; no board or phone was touched.

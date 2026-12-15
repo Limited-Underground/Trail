@@ -321,7 +321,10 @@ sealed interface V1DirectAction {
     data object DismissAfterBlock : V1DirectAction
 }
 
-/** Process memory, like the group chat: chats survive reconnects and a new service owner, not an app restart. */
+/**
+ * Process memory, like the group chat: chats survive reconnects and a new service owner. Across an app restart the
+ * messages come back from the phone once the service attaches their storage (I-236, [V1DirectConversations.attach]).
+ */
 class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long = System::currentTimeMillis) {
     /** I-267: the clock of the pairing window (the runtime's monotonic clock); tests set their own. */
     internal var elapsedMillis: () -> Long = { System.nanoTime() / 1_000_000L }

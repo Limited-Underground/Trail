@@ -1,0 +1,278 @@
+package io.github.nbjelanovic.otclient
+
+import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
+import io.github.nbjelanovic.otprotocol.CompanionDirectCommand
+import io.github.nbjelanovic.otprotocol.CompanionDirectConfigurationCodec
+import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
+import io.github.nbjelanovic.otprotocol.CompanionDirectResult
+import io.github.nbjelanovic.otprotocol.CompanionDirectState
+import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
+import io.github.nbjelanovic.otprotocol.CompanionDirectText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * I-236: chats outside a group are kept on the phone. After the app was stopped the history is back, and a sent
+ * text the other phone had not collected goes again with its id (D-264).
+ */
+class V1DirectSavedChatsTest {
+    private fun binding(seed: Int) =
+        CompanionDirectBinding(ByteArray(32) { (seed + it).toByte() }, ByteArray(32) { (seed + 0x40 + it).toByte() })
+    private val alice = binding(1)
+    private val bob = binding(9)
+    private var now = 1_000_000L
+
+    /** Keeps the encoded bytes, as the phone's file does, so every save and load goes through the codec. */
+    private class Disk : V1DirectChatStorage {
+        var bytes: ByteArray? = V1DirectChatSnapshotCodec.encode(V1DirectChatSnapshot())
+        var saves = 0
+        var failing = false
+        override fun load() = bytes?.let(V1DirectChatSnapshotCodec::decode)
+        override fun save(snapshot: V1DirectChatSnapshot): Boolean {
+            if (failing) return false
+            bytes = V1DirectChatSnapshotCodec.encode(snapshot) ?: return false
+            saves++
+            return true
+        }
+    }
+
+    private fun app(disk: Disk, firstId: UInt = 7u) = V1DirectConversations({ now }, firstId).also { it.attach(disk) }
+    private fun listed(m: V1DirectConversations, slot: Int, b: CompanionDirectBinding?, generation: ULong = 8uL) =
+        m.onResult(CompanionDirectResult.Conversation(slot, if (b == null) CompanionDirectState.EMPTY else CompanionDirectState.READY,
+            if (b == null) 0uL else generation, b))
+    /** The device reports all its places: [chats] by place, the rest empty. */
+    private fun read(m: V1DirectConversations, vararg chats: Pair<Int, CompanionDirectBinding>, generation: ULong = 8uL) {
+        for (slot in 0 until CompanionDirectConfigurationCodec.CONVERSATIONS) {
+            listed(m, slot, chats.firstOrNull { it.first == slot }?.second, generation)
+        }
+    }
+    private fun received(serial: UInt, sender: UInt, text: String, slot: Int = 0) =
+        CompanionDirectResult.Received(CompanionDirectText(slot, 8uL, serial, text), sender)
+    private fun delivery(id: UInt, phase: CompanionDirectDelivery, generation: ULong = 8uL) =
+        CompanionDirectResult.Delivery(0, generation, id, phase)
+    private fun send(m: V1DirectConversations, b: CompanionDirectBinding, text: String) =
+        (m.send(b, text) as CompanionDirectCommand.Send).text.messageId
+
+    @Test
+    fun historyIsBackAfterTheAppWasStopped() {
+        val disk = Disk()
+        val first = app(disk)
+        read(first, 0 to alice)
+        val id = send(first, alice, "hello")
+        first.sendAnswered(alice, id, CompanionDirectStatus.OK)
+        first.onResult(delivery(id, CompanionDirectDelivery.DELIVERED))
+        first.onResult(delivery(id, CompanionDirectDelivery.COLLECTED))
+        first.onResult(received(1u, 55u, "hi back"))
+        now += 60_000
+
+        val second = app(disk, firstId = 900u)
+        assertTrue(second.conversations.isEmpty(), "chats show once the device lists them")
+        read(second, 0 to alice)
+        val history = second.messages(alice)
+        assertEquals(listOf("hello", "hi back"), history.map { it.text })
+        assertEquals(listOf(true, false), history.map { it.outgoing })
+        assertEquals(CompanionDirectDelivery.COLLECTED, history[0].delivery)
+        assertEquals("Delivered", V1DirectChatRules.deliveryText(history[0]))
+        assertNull(second.resendDue(alice), "a collected text never goes again")
+    }
+
+    @Test
+    fun aTextNotCollectedYetGoesAgainWithItsIdAfterARestart() {
+        val disk = Disk()
+        val first = app(disk)
+        read(first, 0 to alice)
+        val id = send(first, alice, "are you there")
+        first.sendAnswered(alice, id, CompanionDirectStatus.OK)
+        first.onResult(delivery(id, CompanionDirectDelivery.DELIVERED))
+        assertTrue(first.messages(alice).single().retrying)
+
+        // The app is stopped for a while; the device restarted too (new keys).
+        now += DIRECT_RESEND_FIRST_MILLIS
+        val second = app(disk, firstId = 900u)
+        assertNull(second.resendDue(alice), "nothing goes before the chat is Ready")
+        read(second, 0 to alice, generation = 9uL)
+        val again = second.resendDue(alice) as CompanionDirectCommand.Send
+        assertEquals(id, again.text.messageId, "the same id, so the other phone shows it once")
+        assertEquals("are you there", again.text.text)
+        assertEquals(9uL, again.text.generation)
+        second.sendAnswered(alice, id, CompanionDirectStatus.OK)
+        second.onResult(delivery(id, CompanionDirectDelivery.COLLECTED, 9uL))
+        assertFalse(second.messages(alice).single().retrying)
+
+        // The receipt is kept too.
+        val third = app(disk)
+        read(third, 0 to alice, generation = 9uL)
+        assertEquals(CompanionDirectDelivery.COLLECTED, third.messages(alice).single().delivery)
+    }
+
+    @Test
+    fun aTextTheDeviceNeverAnsweredForGoesAgain() {
+        val disk = Disk()
+        val first = app(disk)
+        read(first, 0 to alice)
+        val unanswered = send(first, alice, "one")  // stopped before the device answered the send
+
+        val second = app(disk, firstId = 900u)
+        read(second, 0 to alice)
+        val again = second.resendDue(alice) as CompanionDirectCommand.Send
+        assertEquals(unanswered, again.text.messageId)
+        second.sendAnswered(alice, unanswered, CompanionDirectStatus.OK)
+        assertEquals(CompanionDirectDelivery.QUEUED, second.messages(alice).single().delivery)
+        assertEquals(1, second.messages(alice).single().attempts)
+    }
+
+    @Test
+    fun aTextTheDeviceHadTakenIsAskedAboutAndFreesTheOrderAfterAMinute() {
+        val disk = Disk()
+        val first = app(disk)
+        read(first, 0 to alice)
+        val id = send(first, alice, "one")
+        first.sendAnswered(alice, id, CompanionDirectStatus.OK)
+
+        val second = app(disk)
+        read(second, 0 to alice)
+        assertEquals(CompanionDirectCommand.PollDelivery(0, 8uL, id), second.pollDelivery(alice))
+        now += DIRECT_NO_ANSWER_MILLIS
+        assertTrue(second.noteUnanswered(alice), "left without an answer it counts toward the pause (I-320)")
+    }
+
+    @Test
+    fun newTextsNeverReuseAKeptId() {
+        val disk = Disk()
+        val first = app(disk, firstId = 7u)
+        read(first, 0 to alice)
+        assertEquals(7u, send(first, alice, "one"))
+        assertEquals(8u, send(first, alice, "two"))
+
+        val second = app(disk, firstId = 7u)
+        read(second, 0 to alice)
+        assertEquals(9u, send(second, alice, "three"))
+        assertEquals(listOf(7u, 8u, 9u), second.messages(alice).map { it.messageId })
+    }
+
+    @Test
+    fun aReceivedTextIsShownOnceAndItsReceiptStillGoes() {
+        val disk = Disk()
+        val first = app(disk)
+        read(first, 0 to alice)
+        first.onResult(received(1u, 55u, "ping"))
+        assertEquals(CompanionDirectCommand.Collected(0, 8uL, 55u), first.pollCollected(alice))
+
+        val second = app(disk)
+        read(second, 0 to alice)
+        assertEquals(CompanionDirectCommand.PollReceived(0, 8uL, 1u), second.pollReceived(alice), "the place in the device's texts is kept")
+        assertEquals(CompanionDirectCommand.Collected(0, 8uL, 55u), second.pollCollected(alice), "the receipt the device had not taken")
+        // The other phone sends it again (it has no receipt yet): still shown once.
+        second.onResult(received(2u, 55u, "ping"))
+        assertEquals(listOf("ping"), second.messages(alice).map { it.text })
+    }
+
+    @Test
+    fun aChatEndedOnThisPhoneIsForgottenAlsoAcrossARestart() {
+        val disk = Disk()
+        val first = app(disk)
+        read(first, 0 to alice, 1 to bob)
+        send(first, alice, "bye")
+        send(first, bob, "stay")
+        assertNotNull(first.end(alice))
+
+        // Stopped before the device dropped the chat; the device has dropped it meanwhile.
+        val second = app(disk)
+        read(second, 1 to bob)
+        assertTrue(second.messages(alice).isEmpty())
+        assertEquals(listOf("stay"), second.messages(bob).map { it.text })
+        // And it does not come back with a new chat with the same device.
+        val aliceAgain = CompanionDirectBinding(alice.peer, ByteArray(32) { 0x77 })
+        listed(second, 0, aliceAgain)
+        assertTrue(second.messages(aliceAgain).isEmpty())
+        val third = app(disk)
+        read(third, 0 to aliceAgain, 1 to bob)
+        assertTrue(third.messages(aliceAgain).isEmpty())
+    }
+
+    @Test
+    fun aChatStartedAgainWhileTheAppWasStoppedKeepsItsMessages() {
+        val disk = Disk()
+        val first = app(disk)
+        read(first, 0 to alice)
+        val id = send(first, alice, "before")
+        first.sendAnswered(alice, id, CompanionDirectStatus.OK)
+        first.onResult(delivery(id, CompanionDirectDelivery.DELIVERED))
+
+        // The same device's chat under new keys (D-295), in another place.
+        val aliceAgain = CompanionDirectBinding(alice.peer, ByteArray(32) { 0x77 })
+        val second = app(disk)
+        read(second, 3 to aliceAgain, generation = 2uL)
+        assertEquals(listOf("before"), second.messages(aliceAgain).map { it.text })
+        assertTrue(second.messages(alice).isEmpty())
+    }
+
+    @Test
+    fun aChatTheDeviceNoLongerListsWaitsTenMinutesThenGoes() {
+        val disk = Disk()
+        val first = app(disk)
+        read(first, 0 to alice)
+        send(first, alice, "kept")
+
+        val second = app(disk)
+        // Not judged before every place has been reported.
+        for (slot in 0 until CompanionDirectConfigurationCodec.CONVERSATIONS - 1) listed(second, slot, null)
+        assertEquals(listOf("kept"), second.messages(alice).map { it.text })
+        listed(second, CompanionDirectConfigurationCodec.CONVERSATIONS - 1, null)
+        assertEquals(listOf("kept"), second.messages(alice).map { it.text }, "waits for the same device's new chat (D-295)")
+        now += DIRECT_CARRY_MILLIS + 1
+        listed(second, 0, null)
+        assertTrue(second.messages(alice).isEmpty())
+        assertTrue(V1DirectChatSnapshotCodec.decode(disk.bytes!!)!!.chats.isEmpty(), "and leaves the phone's file")
+    }
+
+    @Test
+    fun onlyChangesAreWrittenAndAFailedWriteIsTriedAgain() {
+        val disk = Disk()
+        val m = app(disk)
+        read(m, 0 to alice)
+        assertEquals(0, disk.saves, "nothing to keep yet")
+        val id = send(m, alice, "one")
+        assertEquals(1, disk.saves)
+        repeat(5) { m.pollReceived(alice); m.pollDelivery(alice); listed(m, 0, alice) }
+        assertEquals(1, disk.saves, "polls and unchanged reads write nothing")
+
+        disk.failing = true
+        m.sendAnswered(alice, id, CompanionDirectStatus.OK)
+        disk.failing = false
+        listed(m, 0, alice)
+        assertEquals(2, disk.saves)
+        assertEquals(CompanionDirectDelivery.QUEUED, V1DirectChatSnapshotCodec.decode(disk.bytes!!)!!.chats.single().messages.single().delivery)
+    }
+
+    @Test
+    fun anUnreadableFileStartsEmptyAndIsReplaced() {
+        val disk = Disk().apply { bytes = byteArrayOf(9, 9, 9, 9, 9, 9, 9) }
+        val m = app(disk)
+        read(m, 0 to alice)
+        send(m, alice, "fresh")
+        assertEquals(listOf("fresh"), V1DirectChatSnapshotCodec.decode(disk.bytes!!)!!.chats.single().messages.map { it.text })
+    }
+
+    @Test
+    fun chatsAlreadyInMemoryAreNotReplacedByTheFile() {
+        val disk = Disk()
+        val first = app(disk)
+        read(first, 0 to alice)
+        send(first, alice, "old")
+
+        val running = V1DirectConversations({ now }, 500u)
+        read(running, 0 to alice)
+        send(running, alice, "new")
+        running.attach(disk)
+        assertEquals(listOf("new"), running.messages(alice).map { it.text })
+        assertEquals(listOf("new"), V1DirectChatSnapshotCodec.decode(disk.bytes!!)!!.chats.single().messages.map { it.text })
+        running.attach(Disk())  // only the first storage counts
+        send(running, alice, "more")
+        assertEquals(2, V1DirectChatSnapshotCodec.decode(disk.bytes!!)!!.chats.single().messages.size)
+    }
+}
