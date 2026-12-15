@@ -1229,6 +1229,9 @@ void block_by_key_from_contacts() {
     CHECK(f.owner->block_key(one.peer) == DirectResult::ok);
     CHECK(f.owner->blocked(one.peer) && !f.owner->trusted(one.peer) && !f.trust->contains(one.peer));
     CHECK(f.owner->block_key(one.peer) == DirectResult::ok);  // already blocked
+    // A trust entry left by an earlier failed removal goes with a repeated Block.
+    CHECK(f.trust->add(one.peer) && f.trust->contains(one.peer));
+    CHECK(f.owner->block_key(one.peer) == DirectResult::ok && !f.trust->contains(one.peer));
     f.restart();
     CHECK(f.owner->blocked(one.peer));
     // Remove from contacts afterwards keeps the block.

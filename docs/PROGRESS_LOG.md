@@ -30,7 +30,14 @@ Part of #100, Part of #95. Desk work; no board or phone touched.
 - Tests: `direct_conversation_owner_tests` 26 (unknown key refused, a contact without a chat blocked and its trust
   gone, already blocked ok, a later Remove keeps the block, with a chat the chat is blocked, a full list),
   `companion_direct_owner_tests` 20 (through the codec), OTDC 29 vectors in C++, Kotlin and C#,
-  `V1EndRemoveBlockTest`, `V1ChatOptionsUiTest`. Not yet run: the Android gates (stopped when the work moved; see the branch note).
+  `V1EndRemoveBlockTest`, `V1ChatOptionsUiTest`.
+- Review fixes: blocking a device by key also ends a pairing under way with it, and blocking a device that is
+  already blocked removes a trust entry left by an earlier failed removal (tested).
+- Gates for OT-0456 and OT-0457 on `d24daac2`: Android `:protocol:test :app:testDebugUnitTest :app:lintDebug
+  :app:compileV1TestKotlin` passed; host matrix native and Python parts passed; native current-source security
+  part passed. Link Test image (D-271 recipe, ESP-IDF 6.0.2) built twice byte-identical, 1,136,864 B, SHA-256
+  `f5c6c7f60838bbd4d51b709169045efd2a2f2332750f02867926755b6787ec23`, 0 warnings (later commits change tests and
+  records only). Not bench-tested.
 
 ### OT-0451 The app keeps location on through the device (I-343)
 
