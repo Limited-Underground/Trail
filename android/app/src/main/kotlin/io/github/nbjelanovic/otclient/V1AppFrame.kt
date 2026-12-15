@@ -74,20 +74,27 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-/** Counts overlapping secure screens per activity so one ending does not drop another's. Main thread only. */
+/**
+ * Counts overlapping secure screens per activity so one ending does not drop another's. Main thread only.
+ *
+ * D-308: debug (test) builds never block screenshots or screen reading, so the bench operator can see every screen,
+ * the invitation QR included. Release builds set FLAG_SECURE exactly as before. The counting is the same in both.
+ */
 internal object V1SecureRequests {
+    /** True in release builds: secure screens block screenshots and screen reading. */
+    val blocksCapture: Boolean = !BuildConfig.DEBUG
     private val counts = java.util.WeakHashMap<Activity, Int>()
 
-    fun acquire(activity: Activity) {
+    fun acquire(activity: Activity, block: Boolean = blocksCapture) {
         counts[activity] = (counts[activity] ?: 0) + 1
-        activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (block) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
-    fun release(activity: Activity) {
+    fun release(activity: Activity, block: Boolean = blocksCapture) {
         val count = ((counts[activity] ?: 1) - 1).coerceAtLeast(0)
         if (count == 0) {
             counts.remove(activity)
-            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (block) activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             counts[activity] = count
         }
