@@ -141,6 +141,7 @@ class V1EndRemoveBlockTest {
         // I-373 (bench 2026-12-14): Unblock goes to the device, and the blocked row goes once the device says OK.
         val h = Harness()
         h.session.connected(); h.drainReads(blocked = mapOf(0 to peer))
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
         val row = h.session.state().blocked.single()
         assertContentEquals(peer, row.peer)
         // The device could not save it: the row stays, and the person is told.
@@ -156,6 +157,10 @@ class V1EndRemoveBlockTest {
         h.answer(plainOf(CompanionDirectOperation.UNBLOCK))
         h.drainReads()
         assertTrue(h.session.state().blocked.isEmpty())
+        // D-296 (bench 2026-12-15): a newly discovered device, not a contact: no Start a chat, no stale "Chat started".
+        assertTrue(h.store.contacts.all().none { it.sameKey(peer) })
+        assertContentEquals(peer, h.removed.single())
+        assertNull(h.session.state().people.again)
     }
 
     @Test

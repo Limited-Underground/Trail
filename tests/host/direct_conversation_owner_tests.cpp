@@ -784,16 +784,18 @@ void leftover_half_chat_is_replaced_by_a_new_attempt() {
         CHECK(f.owner->entry(1).state == DirectEntryState::waiting_for_peer);
     }
     {
-        // A live chat with the peer is not replaced: the person ends it first.
+        // A live chat with the peer is replaced only once both boards commit
+        // (bench 2026-12-15: the other side ended or removed it; no dead end).
+        // Until then it stays exactly as it was.
         Fixture f;
         const auto live = contact(1);
         f.accept(live);
         const auto request = f.review(contact(1, 2));
         const auto commits = f.storage.commits;
-        CHECK(f.owner->accept(f.authority, request) == DirectResult::stale);
+        CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);
         CHECK(f.storage.commits == commits && !f.pairing.retired_scope);
         CHECK(f.owner->scope_slot(live) == 0u && f.owner->entry(0).state == DirectEntryState::accepted);
-        CHECK(f.owner->finish(f.authority, request) != DirectResult::ok);
+        CHECK(f.owner->finish(f.authority, request) == DirectResult::busy);  // the other board has not committed
     }
     {
         // A blocked peer stays blocked; a leftover with another peer stays.
@@ -1239,13 +1241,8 @@ void starting_again_replaces_only_the_same_device() {
     const auto old_generation = f.owner->send_generation(old_chat);
     CHECK(old_generation != 0);
 
-    // The code route never replaces a live chat (unchanged).
-    auto request = f.review(new_chat);
-    CHECK(f.owner->accept(f.authority, request) == DirectResult::stale);
-    CHECK(f.owner->entry(0).binding == old_chat && f.owner->entry(1).state == DirectEntryState::empty);
-
     // From people nearby: nothing is written before both boards commit.
-    request = f.review(new_chat, true);
+    auto request = f.review(new_chat, true);
     const auto commits = f.storage.commits;
     CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);
     CHECK(f.storage.commits == commits && f.pairing.votes >= 1);
@@ -1253,6 +1250,17 @@ void starting_again_replaces_only_the_same_device() {
     CHECK(f.owner->finish(f.authority, request) == DirectResult::busy);  // the other board has not committed
     CHECK(f.owner->traffic_grant(old_chat));
     // A restart before the commit leaves the old chat as it was.
+    f.restart();
+    CHECK(f.owner->entry(0).state == DirectEntryState::accepted && f.owner->entry(0).binding == old_chat);
+    CHECK(f.owner->entry(1).state == DirectEntryState::empty);
+    // Since the 2026-12-15 bench a chat by code with the same device replaces it
+    // too (the other side ended or removed its chat): again nothing is written
+    // before both boards commit, and a restart there leaves the old chat.
+    request = f.review(new_chat);
+    const auto before = f.storage.commits;
+    CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);
+    CHECK(f.storage.commits == before);
+    CHECK(f.owner->finish(f.authority, request) == DirectResult::busy);
     f.restart();
     CHECK(f.owner->entry(0).state == DirectEntryState::accepted && f.owner->entry(0).binding == old_chat);
     CHECK(f.owner->entry(1).state == DirectEntryState::empty);
@@ -1301,6 +1309,18 @@ void starting_again_replaces_only_the_same_device() {
     f.pairing.peer_vote = true;
     CHECK(f.owner->finish(f.authority, request) == DirectResult::ok);
     CHECK(f.owner->entry(0).binding == contact(1, 6) && f.owner->entry(1).binding == contact(2));
+    // A chat by code with the same device replaces its chat once both commit (bench 2026-12-15: no dead end).
+    request = f.review(contact(1, 7));
+    CHECK(f.owner->accept(f.authority, request) == DirectResult::ok);
+    f.pairing.peer_vote = true;
+    CHECK(f.owner->finish(f.authority, request) == DirectResult::ok);
+    CHECK(f.owner->entry(1).binding == contact(2) && f.owner->trusted(contact(1).peer));
+    bool replaced = false;
+    for (std::size_t slot = 0; slot < DirectConversationOwner::kConversations; ++slot) {
+        CHECK(!(f.owner->entry(slot).binding == contact(1, 6)));
+        replaced = replaced || f.owner->entry(slot).binding == contact(1, 7);
+    }
+    CHECK(replaced);
 }
 
 // D-304: the request counters live with the trust entry: the sent one is

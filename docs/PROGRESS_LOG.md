@@ -4,6 +4,27 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0449 A chat by code replaces the old chat with the same device; Unblock forgets the contact (I-373, D-296)
+
+Part of #100, Part of #95. Desk work from the 2026-12-15 bench; no board or phone touched.
+
+- A new chat by code with a device this board still had a chat with (the other side had ended or removed it)
+  ended in "You already have a chat with this device" and "The code ran out of time". Now any new chat with exactly
+  the same device (the handshake proved its key) replaces the old one once both boards commit, by code as from
+  people nearby; the phone's review says "Accepting starts it again; your messages stay."
+  `direct_conversation_owner_tests` covers the code route (nothing written before both commit; a restart there
+  keeps the old chat; the replacement after both commit); `V1DirectStartScreenTest` the review's words.
+- After Unblock the phone showed "Chat started" from an earlier restart and offered Start a chat for a device its
+  board no longer trusts (D-296: an unblocked device is a newly discovered one). Now Unblock also takes the device
+  off the phone's contacts and clears that message; `V1EndRemoveBlockTest` checks it.
+- Not changed: the send pause (D-276) needs two unanswered texts; the bench sent one text per case, so each showed
+  "Not delivered yet. Trying again." as designed. A restart after End can take up to about a minute (the asking
+  board's request copies go between its own chat's renewals); the person sees "Not delivered yet. Trying again."
+  meanwhile, and the texts go once the chat is back. Loop time during pairing (steps of 1.1 to 1.3 s) and stopping
+  key renewal on a chat whose other side is gone are left to follow-ups.
+- Gates: `direct_conversation_owner_tests` 24 and `companion_direct_owner_tests` 20 pass; `:protocol:test` 178,
+  `:app:testDebugUnitTest` 1,286 and `:app:testReleaseUnitTest` 1,045, no failures; `lintDebug` no issues.
+
 ### OT-0448 A start-again answer still goes while the answering board's pairing waits (D-306, I-373)
 
 Part of #100. Desk work from the 2026-12-15 bench on `8dafd3d3`; no board or phone touched.
