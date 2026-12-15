@@ -22,6 +22,7 @@ Part of #95. Desk work; no board or phone touched.
   `lintDebug` and `lintRelease` no issues, V1-Test compiles.
 - Phone check: start Pair two devices on both phones a little apart; both show the note under their
   countdowns.
+
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 
 Part of #95. Desk work; no board or phone was touched.
