@@ -73,6 +73,9 @@ enum class GroupConfigurationStatus : std::uint8_t {
     // records left for another group (they are kept for groups it held before).
     records_full = 6,
 };
+// I-199: whether the board's message records can serve a set of groups.
+enum class GroupRecordsRoom : std::uint8_t { room, full, unavailable };
+
 enum class GroupConfigurationRosterState : std::uint8_t {
     none = 0, active = 1, distrusted = 2,
     ended = 3,  // I-158 / D-231: the admin ended the group

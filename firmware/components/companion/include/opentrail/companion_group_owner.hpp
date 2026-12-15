@@ -11,9 +11,6 @@
 
 namespace opentrail::companion {
 
-// I-199: whether the board's message records can serve a set of groups.
-enum class GroupRecordsRoom : std::uint8_t { room, full, unavailable };
-
 class GroupConfigurationPlatform {
 public:
     virtual ~GroupConfigurationPlatform() = default;
