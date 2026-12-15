@@ -2,6 +2,20 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-15
+
+### OT-0449 Debug builds never block screenshots or screen reading (D-308)
+
+Part of #95. Desk work; no phone was touched.
+
+- Owner decision D-308 (2026-12-15): debug (test) builds must never block screenshots or screen reading, so the
+  bench operator can see every screen, the group invitation QR included. Release builds keep `FLAG_SECURE` as now.
+- `V1SecureRequests` sets and clears `FLAG_SECURE` only when `BuildConfig.DEBUG` is false; the per-activity counting
+  is unchanged. Debug and V1-Test builds (both debuggable) no longer set it.
+- Host: `V1SecureRequestsTest` runs in both the Debug and the Release unit tests: each build type checks its own
+  rule, the release rule keeps the flag until the last secure screen ends, and the debug rule never sets it.
+- Recorded in the Android private-pilot operational policy (release unchanged).
+
 ## 2026-12-14
 
 ### OT-0438 Bench of End, Remove and Block on `4ed3c743` (I-352, D-295, D-296)
