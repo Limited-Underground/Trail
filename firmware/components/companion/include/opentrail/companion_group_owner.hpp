@@ -31,6 +31,17 @@ public:
     // D-179: after Stop Trust is durable, overwrite every kept pair key of that
     // group. False when that could not be confirmed. The default keeps none.
     [[nodiscard]] virtual bool wipe_group_pair_keys(std::uint64_t /*group*/) noexcept { return true; }
+    // I-199: whether the board's message-number records and receive histories
+    // can serve every one of `groups` (its live groups and the one about to be
+    // made) with `local` as sender: each needs a number record and up to five
+    // histories, and records are claimed only later (first send, pairing).
+    // full: Create and Join refuse with records_full. unavailable: the stores
+    // could not be read. The default (no messaging) always has room.
+    [[nodiscard]] virtual GroupRecordsRoom group_records_room(const identity::roster::GroupName* /*groups*/,
+                                                              std::size_t /*count*/,
+                                                              const identity::roster::Fingerprint& /*local*/) noexcept {
+        return GroupRecordsRoom::room;
+    }
     // F8 step 2e: where this board's QR group join is now. The default has none.
     [[nodiscard]] virtual GroupJoinProgress join_progress() noexcept { return {}; }
     // F8 member messages: Send Group Text, Read Group Messages and Group
@@ -164,6 +175,15 @@ private:
     [[nodiscard]] GroupConfigurationResult read(const GroupConfigurationCommand&, const Slots&);
     [[nodiscard]] GroupConfigurationResult stop_trust(
         const DeviceNameContext&, std::uint64_t admitted_ms, const GroupConfigurationCommand&, const Slots&);
+    [[nodiscard]] GroupConfigurationResult forget_group(
+        const DeviceNameContext&, std::uint64_t admitted_ms, const GroupConfigurationCommand&, const Slots&);
+    // I-199: frees pair index places no roster record names any more (a Forget
+    // cut after its erase). False when the index could not be read or saved.
+    [[nodiscard]] bool release_unheld(const Slots&) noexcept;
+    // I-199: ok when the message records can serve the board's live groups and
+    // `target`; records_full, unavailable (stores not readable) or uncertain.
+    [[nodiscard]] GroupConfigurationStatus records_room(const Slots&, const identity::roster::GroupName& target,
+                                                        const identity::roster::Fingerprint& local) noexcept;
     [[nodiscard]] GroupConfigurationResult end_group(
         const DeviceNameContext&, std::uint64_t admitted_ms, const GroupConfigurationCommand&,
         const identity::roster::RosterSigner&, const Slots&);

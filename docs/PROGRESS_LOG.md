@@ -82,6 +82,35 @@ Part of #95. Desk work; no phone was touched.
   rule, the release rule keeps the flag until the last secure screen ends, and the debug rule never sets it.
 - Recorded in the Android private-pilot operational policy (release unchanged).
 
+### OT-0452 Clear a removed group and free its place on the device (I-199, D-307)
+
+Part of #95. Desk work; no board or phone was touched.
+
+- Seen (2026-12-02 bench, G2): a group removed from the device stayed on the Group tab as "Removed from this device."
+  with no button and kept one of the device's four group places; board A's places filled with removed groups and a
+  join could not be checked. On the board a removed (distrusted) group keeps its roster record and pair index place
+  for good, and the Heltec group store refused every erase.
+- Board: new group operation 16, Forget Group, for a group gone from the device. It wipes the group's pair keys,
+  erases its roster record (the only group key the Heltec store erases; factory reset stays the only full erase),
+  reads the key back absent and frees its pair index place, keeping the incarnation high water. A cut after the erase
+  leaves a place no roster names; the next Create, member roster or Forget frees it. A group this board's admin
+  removed it from (left) is read as removed too; Read Roster used to refuse it, which failed the whole refresh
+  (no current board path stores such a roster; the handling is defensive).
+- Message numbers and receive histories stay, so a rejoin continues its numbers and never accepts an old number
+  again. The board keeps 8 number records and 40 receive histories (were 4 and 20): +324 NVS entries, planning
+  total 14,098 of 16,128. Records are claimed lazily (a group's first send, a member's pairing), so Create and Join
+  count every live group with the new one: the free number records must cover each group still without one, and the
+  free histories five per group less those it holds. Otherwise they refuse with the new status 6 (records full) and
+  write nothing; stores the board cannot read give unavailable, with its own wording.
+- App: the removed row gets Clear with a confirmation; records full reads "This device has kept records of too many
+  groups. A device reset clears them."
+- Host: `companion_group_owner_tests` (35 cases; six new: Forget frees the place, a cut after the erase, numbers
+  kept and continued after a rejoin, a left group, records full on Create and Join, the codec), `group_pair_index_tests`,
+  `group_message_number_tests`, `group_receive_state_tests`, `board_storage_budget_tests`, `f5_pairing_nvs_tests`
+  (the roster-key erase and every other store refusing erase). Android: protocol codec, roster session (Clear and
+  records full), Group tab Clear with confirmation.
+- Bench steps are in the PR.
+
 ## 2026-12-14
 
 ### OT-0438 Bench of End, Remove and Block on `4ed3c743` (I-352, D-295, D-296)

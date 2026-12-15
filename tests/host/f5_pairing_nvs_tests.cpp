@@ -1728,7 +1728,9 @@ int main(int argc,char** argv) {
   CHECK(roster.commit(kPartition,kRoster)==GroupError::none);
   CHECK(roster.read_blob(kPartition,kRoster,"g0",readback.data(),readback.size(),size)==GroupError::none &&
         size==roster_blob.size() && readback==roster_blob);
-  CHECK(roster.erase_key(kPartition,kRoster,"g0")==GroupError::invalid_argument);
+  // I-199: only a roster record key is ever erased by a group store.
+  CHECK(roster.erase_key(kPartition,kRoster,"g4")==GroupError::invalid_argument);
+  CHECK(catalog.erase_key(kPartition,kCatalog,"catalog")==GroupError::invalid_argument);
   CatalogBytes catalog_blob{};
   catalog_blob.fill(0x37);
   CHECK(catalog.write_blob(kPartition,kCatalog,"catalog",catalog_blob.data(),catalog_blob.size())==GroupError::none);
@@ -1768,6 +1770,41 @@ int main(int argc,char** argv) {
   fake::media.erase({kRoster,"g0"});
   CHECK(roster.read_blob(kPartition,kRoster,"g0",readback.data(),readback.size(),size)==GroupError::io_failure);
   CHECK(!roster.ready() && pairing.ready() && fake::changes()==0);
+  ++groups;
+ }
+ // I-199 (D-307): Forget erases one roster record (g0 to g3), committed and read
+ // back absent. No other group store erases anything.
+ {
+  fake::reset();
+  Storage pairing; CHECK(pairing.ready());
+  GroupStore roster(GroupStore::Store::roster), catalog(GroupStore::Store::catalog),
+             numbers(GroupStore::Store::numbers), receive(GroupStore::Store::receive);
+  CHECK(roster.ready() && catalog.ready() && numbers.ready() && receive.ready());
+  RosterBytes blob{};
+  blob.fill(0x44);
+  CHECK(roster.write_blob(kPartition,kRoster,"g1",blob.data(),blob.size())==GroupError::none);
+  CHECK(roster.commit(kPartition,kRoster)==GroupError::none);
+  CHECK(catalog.erase_key(kPartition,kCatalog,"catalog")==GroupError::invalid_argument);
+  CHECK(numbers.erase_key(kPartition,"ot_group_num","g0")==GroupError::invalid_argument);
+  CHECK(receive.erase_key(kPartition,"ot_group_rx","r00")==GroupError::invalid_argument);
+  CHECK(roster.erase_key(kPartition,kRoster,"g4")==GroupError::invalid_argument);
+  CHECK(roster.erase_key(kPartition,kCatalog,"g1")==GroupError::invalid_argument);
+  const auto erases=fake::erases;
+  CHECK(roster.erase_key(kPartition,kRoster,"g1")==GroupError::none && fake::erases==erases);  // staged only
+  CHECK(roster.commit(kPartition,kRoster)==GroupError::none && fake::erases==erases+1);
+  CHECK(!fake::media.count({kRoster,"g1"}));
+  RosterBytes readback{};
+  std::size_t size=1;
+  CHECK(roster.read_blob(kPartition,kRoster,"g1",readback.data(),readback.size(),size)==GroupError::not_found);
+  // The freed key takes a new record, and the store stays open.
+  CHECK(roster.write_blob(kPartition,kRoster,"g1",blob.data(),blob.size())==GroupError::none);
+  CHECK(roster.commit(kPartition,kRoster)==GroupError::none);
+  CHECK(roster.read_blob(kPartition,kRoster,"g1",readback.data(),readback.size(),size)==GroupError::none &&
+        readback==blob);
+  // A key with no record has nothing to forget: the owner closes.
+  CHECK(roster.erase_key(kPartition,kRoster,"g2")==GroupError::none);
+  CHECK(roster.commit(kPartition,kRoster)==GroupError::io_failure && !roster.ready());
+  CHECK(fake::media.count({kRoster,"g1"}) && catalog.ready() && pairing.ready());
   ++groups;
  }
  // Reject foreign empty namespaces and malformed records before creating
@@ -1838,9 +1875,9 @@ int main(int argc,char** argv) {
   fake::refused("q004",lane_bytes,"ot_group_lane");
   fake::refused("q00",lane_bytes,"ot_group_lane");
   fake::refused("q000",lane_bytes+1,"ot_group_lane");
-  fake::refused("g4",number_bytes,"ot_group_num");
+  fake::refused("g8",number_bytes,"ot_group_num");
   fake::refused("g0",number_bytes-1,"ot_group_num");
-  fake::refused("r20",receive_bytes,"ot_group_rx");
+  fake::refused("r40",receive_bytes,"ot_group_rx");
   fake::refused("r0",receive_bytes,"ot_group_rx");
   fake::refused("r00",receive_bytes,"ot_group_rx",7);
   ++groups;

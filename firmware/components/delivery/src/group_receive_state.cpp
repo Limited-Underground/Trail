@@ -15,6 +15,8 @@ constexpr char kNamespace[] = "ot_group_rx";
 constexpr const char* kKeys[] = {
     "r00", "r01", "r02", "r03", "r04", "r05", "r06", "r07", "r08", "r09",
     "r10", "r11", "r12", "r13", "r14", "r15", "r16", "r17", "r18", "r19",
+    "r20", "r21", "r22", "r23", "r24", "r25", "r26", "r27", "r28", "r29",
+    "r30", "r31", "r32", "r33", "r34", "r35", "r36", "r37", "r38", "r39",
 };
 static_assert(sizeof(kKeys) / sizeof(kKeys[0]) == GroupReceiveState::kRetainedSenders);
 constexpr std::array<std::uint8_t, 4> kMagic{{'O', 'T', 'R', 1}};
@@ -162,6 +164,42 @@ GroupReceiveStateError GroupReceiveState::save(const char* key, const Window& wi
         return Error::storage_failure;
     }
     key_ = key;
+    return Error::none;
+}
+
+GroupReceiveStateError GroupReceiveState::census(persistence::PersistentKvBackend& backend,
+                                                 const GroupMemberId& local,
+                                                 const identity::roster::GroupName* groups, std::size_t count,
+                                                 std::size_t& free, std::size_t& needed) {
+    free = 0;
+    needed = 0;
+    if (!nonzero_id(local.data()) || (count != 0 && groups == nullptr) || count > kRetainedSenders)
+        return Error::invalid_scope;
+    std::array<std::size_t, kRetainedSenders> held{};  // per group: histories `local` already holds
+    Record record{};
+    for (const char* candidate : kKeys) {
+        std::size_t size = 0;
+        const auto result = backend.read_blob(kPartition, kNamespace, candidate, record.data(), record.size(), size);
+        if (result == KvError::not_found) {
+            ++free;
+            continue;
+        }
+        if (result == KvError::invalid_argument) return Error::invalid_record;
+        if (result != KvError::none) return Error::storage_failure;
+        if (size != record.size() || !std::equal(kMagic.begin(), kMagic.end(), record.data()) ||
+            get_be(record.data() + kCrc, sizeof(std::uint32_t)) != crc(record.data()))
+            return Error::invalid_record;
+        if (!std::equal(local.begin(), local.end(), record.data() + kLocal)) continue;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (std::equal(groups[i].admin.begin(), groups[i].admin.end(), record.data() + kAdmin) &&
+                groups[i].group_id == get_be(record.data() + kGroup, sizeof(groups[i].group_id)))
+                ++held[i];
+        }
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        if (groups[i].group_id == 0 || !nonzero_id(groups[i].admin.data())) return Error::invalid_scope;
+        needed += held[i] >= kGroupOtherMembers ? 0 : kGroupOtherMembers - held[i];
+    }
     return Error::none;
 }
 

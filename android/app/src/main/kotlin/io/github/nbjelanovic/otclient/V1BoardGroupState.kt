@@ -64,6 +64,8 @@ sealed interface V1BoardGroupAction {
     data object JoinProgress : V1BoardGroupAction
     data class Create(val locationRule: Int) : V1BoardGroupAction
     data class StopTrust(val group: V1BoardGroupSummary) : V1BoardGroupAction
+    /** I-199 / D-307: the device forgets a group already removed from it and frees its place. */
+    data class Forget(val group: V1BoardGroupSummary) : V1BoardGroupAction
     /** Admin board issues (or repeats) the live invite; [label] is what the joiner sees. */
     data class Invite(val group: V1BoardGroupSummary, val label: String) : V1BoardGroupAction
     /** I-159: this person's one tap accepting a newer [member] of [group] (D-059). */

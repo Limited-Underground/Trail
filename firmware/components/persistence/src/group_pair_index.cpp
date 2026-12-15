@@ -328,6 +328,40 @@ GroupPairIndexResult GroupPairIndex::find_or_reserve(const roster::RosterState& 
                                        vacant->incarnation}};
 }
 
+GroupPairIndexError GroupPairIndex::forget_group(const roster::GroupName& name) {
+    if (busy_) return Error::storage_failure;
+    const Busy hold(busy_);
+    if (name.group_id == 0 || name.admin == roster::Fingerprint{}) return Error::invalid_scope;
+    auto& catalog = workspace_.catalog;
+    const auto loaded = load(catalog);
+    if (loaded != Error::none) return loaded;
+    auto* group = catalog.group_for(name);
+    if (!group) return Error::none;
+    if (catalog.pair_count(name) != 0) return Error::invalid_scope;
+    *group = GroupWatermark{};
+    return save(catalog);
+}
+
+GroupPairIndexError GroupPairIndex::release_unheld(const roster::GroupName* held, std::size_t count) {
+    if (busy_) return Error::storage_failure;
+    const Busy hold(busy_);
+    if (count != 0 && !held) return Error::invalid_scope;
+    auto& catalog = workspace_.catalog;
+    const auto loaded = load(catalog);
+    if (loaded != Error::none) return loaded;
+    bool changed = false;
+    for (auto& group : catalog.groups) {
+        if (group.version == 0) continue;
+        if (std::any_of(held, held + count, [&group](const roster::GroupName& name) {
+                return same_group(name, group.group);
+            })) continue;
+        if (catalog.pair_count(group.group) != 0) continue;
+        group = GroupWatermark{};
+        changed = true;
+    }
+    return changed ? save(catalog) : Error::none;
+}
+
 GroupPairIndexError GroupPairIndex::prune(const roster::RosterState& state) {
     if (busy_) return Error::storage_failure;
     const Busy hold(busy_);

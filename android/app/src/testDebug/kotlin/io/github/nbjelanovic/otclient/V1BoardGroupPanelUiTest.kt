@@ -149,13 +149,27 @@ class V1BoardGroupPanelUiTest {
         }
     }
 
-    @Test fun removedGroupShowsNoActions() {
+    @Test fun removedGroupShowsOnlyClearWhichAsksFirst() {
         names.save(GROUP, "Crew", administrator = false)
-        val state = mutableStateOf(readState(sampleRoster(distrusted = true)))
-        show(state, mutableListOf())
+        val group = sampleRoster(distrusted = true)
+        val state = mutableStateOf(readState(group))
+        val actions = mutableListOf<V1BoardGroupAction>()
+        show(state, actions)
         ui.onNodeWithText("Removed from this device.").assertExists()
         listOf("Leave group", "Delete group", "Invite someone", "Share my location").forEach {
             ui.onNodeWithText(it).assertDoesNotExist()
+        }
+        // I-199 (D-307): Clear frees the removed group's place, after a confirmation; Cancel sends nothing.
+        ui.onNodeWithText("Clear").performScrollTo().performClick()
+        ui.onNodeWithText("Clear Crew?").assertExists()
+        ui.onNodeWithText(GROUP_CLEAR_TEXT).assertExists()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.runOnIdle { assertTrue(actions.none { it is V1BoardGroupAction.Forget }) }
+        ui.onNodeWithText("Clear").performScrollTo().performClick()
+        ui.onNode(hasText("Clear") and hasAnyAncestor(isDialog())).performClick()
+        ui.runOnIdle {
+            assertEquals(listOf<V1BoardGroupAction>(V1BoardGroupAction.Forget(group)),
+                actions.filterIsInstance<V1BoardGroupAction.Forget>())
         }
     }
 

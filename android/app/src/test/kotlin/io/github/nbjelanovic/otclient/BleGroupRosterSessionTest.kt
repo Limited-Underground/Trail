@@ -102,6 +102,65 @@ class BleGroupRosterSessionTest {
     }
 
     @Test
+    fun clearForgetsARemovedGroupAndReadsItsPlaceBackFree() {
+        // I-199 / D-307: a group removed from the device holds one of its four places until it is cleared.
+        val h = Harness()
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        val active = h.session.state.groups.single()
+        assertFalse(h.session.submit(V1BoardGroupAction.Forget(active)), "only a removed group is cleared")
+        h.refresh()
+        h.roster(0, state = wire.DISTRUSTED)
+        (1..3).forEach(h::missing)
+        val removed = h.session.state.groups.single()
+        assertTrue(removed.distrusted)
+        assertTrue(h.session.submit(V1BoardGroupAction.Forget(removed)))
+        h.expect(wire.message(wire.FORGET_GROUP) + wire.scope())
+        h.deliver(wire.message(wire.FORGET_GROUP) + wire.scope())
+        (0..3).forEach(h::missing)
+        assertTrue(h.session.state.groups.isEmpty() && h.session.state.canCreate)
+        assertEquals("Cleared. Its place on this device is free for another group.", h.session.state.notice)
+    }
+
+    @Test
+    fun clearThatStillReadsTheGroupBackOrIsRefusedSaysSo() {
+        val h = Harness()
+        h.refresh()
+        h.roster(0, state = wire.DISTRUSTED)
+        (1..3).forEach(h::missing)
+        assertTrue(h.session.submit(V1BoardGroupAction.Forget(h.session.state.groups.single())))
+        h.deliver(wire.message(wire.FORGET_GROUP) + wire.scope())
+        h.roster(0, state = wire.DISTRUSTED)
+        (1..3).forEach(h::missing)
+        assertTrue(assertNotNull(h.session.state.notice).startsWith("Couldn't clear the group"))
+
+        h.refresh()
+        h.roster(0, state = wire.DISTRUSTED)
+        (1..3).forEach(h::missing)
+        assertTrue(h.session.submit(V1BoardGroupAction.Forget(h.session.state.groups.single())))
+        h.deliver(wire.message(wire.FORGET_GROUP, status = 2))
+        assertEquals("Your device can't clear this group. Refresh groups and try again.", h.session.state.notice)
+    }
+
+    @Test
+    fun createWithTheDeviceRecordsFullSaysWhyInPlainWords() {
+        // I-199: the device keeps message records for groups it held before; when none is left it refuses.
+        val h = Harness()
+        h.emptyRoster()
+        assertTrue(h.session.submit(V1BoardGroupAction.Create(locationRule = 1)))
+        h.deliver(wire.message(wire.CREATE, status = wire.RECORDS_FULL))
+        assertEquals("This device has kept records of too many groups. A device reset clears them.",
+            h.session.state.notice)
+        // A device that could not check its storage says so, not that it is full.
+        h.emptyRoster()
+        assertTrue(h.session.submit(V1BoardGroupAction.Create(locationRule = 1)))
+        h.deliver(wire.message(wire.CREATE, status = 1))
+        assertEquals("Your device couldn't check its group storage. Restart the device and try again.",
+            h.session.state.notice)
+    }
+
+    @Test
     fun createReceiptCannotClaimSuccessWithoutTheExpectedSignedRoster() {
         val h = Harness()
         h.emptyRoster()
@@ -300,6 +359,8 @@ internal object GroupRosterResponseFixture {
     const val CREATE = 2
     const val STOP_TRUST = 3
     const val READ_ROSTER = 4
+    const val FORGET_GROUP = 16
+    const val RECORDS_FULL = 6
     const val UNCERTAIN = 4
     const val MISSING = 5
     const val ACTIVE = 1
