@@ -14,6 +14,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -547,10 +548,14 @@ class BleDirectSessionTest {
         val pin = h.session.state().chats.single().peerLocation!!
         assertEquals(20L, pin.ageSeconds(h.now))
         assertFalse(pin.stale(h.now))
+        // I-343: the device's ages, current below 750 s and gone at 1200 s (no longer 150 and 240 s).
         h.now += 130_000
+        assertFalse(pin.stale(h.now))
+        h.now += 600_000
         assertTrue(pin.stale(h.now))
-        h.now += 100_000
-        assertNull(h.session.state().chats.single().peerLocation, "gone by 240 s")
+        assertNotNull(h.session.state().chats.single().peerLocation)
+        h.now += 450_000
+        assertNull(h.session.state().chats.single().peerLocation, "gone by 1200 s")
     }
 
     @Test

@@ -84,6 +84,7 @@ failed evidence is retained as failure history rather than silently discarded.
   exported test/debug component, debug-only dependency, test runner, private
   path, credential, or unexpected permission.
 - The exact authored permission set is
+  `android.permission.ACCESS_BACKGROUND_LOCATION`,
   `android.permission.ACCESS_COARSE_LOCATION`,
   `android.permission.ACCESS_FINE_LOCATION`,
   `android.permission.BLUETOOTH_CONNECT`,
@@ -91,13 +92,19 @@ failed evidence is retained as failure history rather than silently discarded.
   `android.permission.CAMERA`,
   `android.permission.FOREGROUND_SERVICE`,
   `android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE`,
+  `android.permission.FOREGROUND_SERVICE_LOCATION`,
   `android.permission.POST_NOTIFICATIONS`,
   `android.permission.RECEIVE_BOOT_COMPLETED`, and
   `android.permission.USE_FULL_SCREEN_INTENT`.
-  The two location permissions serve F10/A7 location sharing (D-155): phone
-  GPS only while the app is in front, asked only when the user turns sharing
-  on. `ACCESS_BACKGROUND_LOCATION` and `FOREGROUND_SERVICE_LOCATION` stay
-  forbidden. CAMERA (D-170) scans a group invite QR with ZXing. It is
+  The location permissions serve F10/A7 location sharing. Sharing stays on in
+  the device until the person turns it off (D-286); the device uses its own
+  GPS, and only when it has no fix does the phone send its position to the
+  device, also while MeshTrail is closed (D-287, I-343). Precise location and
+  then "Allow all the time" are asked only then, the second after an in-app
+  explanation, and the connected-device service adds the location type only
+  while that runs. Positions go only to the user's own device over Bluetooth.
+  Google Play reviews background location and the location service type
+  before release (Play Console declaration and a short video). CAMERA (D-170) scans a group invite QR with ZXing. It is
   requested only when the person taps Scan invitation, and the camera is not
   a required feature. RECEIVE_BOOT_COMPLETED (D-257) restores the background
   connection after a phone restart, only when the person's saved switch is On.
