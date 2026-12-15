@@ -280,9 +280,10 @@ end), and Unblock takes the device off the phone's contacts (host-tested in a to
 Review follow-ups make a chat replacement and the trust carry-over safe across power cuts, log the default NVS
 space for the trust list's cap, and guard the quiet restart (host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0450-follow-ups-from-the-d-295-to-d-306-reviews-power-cuts-trust-capacity-quiet-restarts-i-373)).
-D-309: a board sends no positions to a group member silent for 10 minutes and resumes when it hears them, and a
-contact can be blocked from Contacts without an open chat (host-tested in a topic, bench pending;
-[positions](PROGRESS_LOG.md#ot-0456-no-positions-to-a-group-member-silent-for-10-minutes-d-309-i-338),
+D-309 and D-313: a board sends a group member silent for 10 minutes one position per 30 minutes and the full rate
+once it hears them, and a contact can be blocked from Contacts without an open chat (host-tested in a topic, bench
+pending;
+[positions](PROGRESS_LOG.md#ot-0456-a-group-member-silent-for-10-minutes-gets-one-position-per-30-minutes-d-309-d-313-i-338),
 [block](PROGRESS_LOG.md#ot-0457-block-from-contacts-without-an-open-chat-d-309-i-340)).
 The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
 bench pending;

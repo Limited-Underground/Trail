@@ -1098,8 +1098,8 @@ position to each member it has a pair with: the first at once, then one every
 60 s, and one "stopped" when the lease ends. Positions wait while a roster
 piece or a text is waiting for that member. A position is sent only under the
 exact roster the phone consented under, and only while the rule is not off.
-A member not heard from with the current roster for 10 minutes gets no
-position until it is heard again (rule 6; D-309, I-338). A receiver takes a position
+A member not heard from with the current roster for 10 minutes gets one
+position per 30 minutes until it is heard again (rule 6; D-309, D-313, I-338). A receiver takes a position
 only from a member of its current roster naming that roster (or an older
 version), refuses it when the rule is off, and keeps the latest per member in
 memory only. Members have pairs only with the admin in V1, so a member sees the
