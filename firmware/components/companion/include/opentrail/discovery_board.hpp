@@ -76,7 +76,13 @@ public:
     // whatever its content); false leaves it to the other owners.
     bool on_frame(const std::uint8_t* data, std::size_t size, std::uint64_t now_ms);
     // The next frame due now, if any (out holds at least wire::kMaxFrameBytes).
-    [[nodiscard]] bool next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size);
+    // answers_only (D-306, bench 2026-12-15): while a pairing holds the radio,
+    // only a waiting answer may go. A request to start again starts the
+    // answering board's pairing at once, so the asker's copies must still
+    // get that answer if the first was not heard; otherwise both sides wait
+    // until the pairing's request ends (5 minutes) and nothing starts.
+    [[nodiscard]] bool next_frame(std::uint64_t now_ms, std::uint8_t* out, std::size_t& size,
+                                  bool answers_only = false);
     // I-287: the frame next_frame last gave the radio may still wait there (a
     // CAD back-off). It may go only while it is still wanted: whatever drops
     // the outbox's frames (Discoverable off, the phone gone, a new or stopped
