@@ -30,6 +30,10 @@ Part of #95. Desk work; no board or phone was touched.
   `:app:testReleaseUnitTest` 1,081, `lintDebug` and `lintRelease` no issues, V1-Test compiles. Fixed on the way: the
   group Try again test from #450 (now the oldest text), the 86-byte composer check, and the lint error on the
   kept-Disconnect write.
+- CI on #463 then failed the release admission test: the kept-Disconnect flag opened the private store a second
+  time. The file now opens `v1-background-connection` in one place with both keys spelled out, and the admission
+  test admits the second boolean (`stay-disconnected`) with its reason. After merging main `f79bf7b2`: `:protocol:test`
+  182, Debug 1,325, Release 1,082, both lints no issues, V1-Test compiles; `Test-Host.ps1 -Shard Python` passes.
 - Bench: (1) with a busy board, a refused request reconnects by itself and the chat keeps working; (2) Disconnect,
   reopen the app and restart the phone: it stays disconnected until Connect; (3) two held texts, Try again sends
   the older; (4) an 86-byte text sends, 87 is refused with /86 shown.
