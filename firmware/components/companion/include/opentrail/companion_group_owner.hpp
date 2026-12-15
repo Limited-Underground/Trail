@@ -141,13 +141,16 @@ public:
                                                    std::size_t& size) noexcept;
 
     // F8 member messages, app task only, outside any phone command.
-    // The active signed roster this board holds for `group`, decoded, with
-    // its digest; `owned` is true when this board is its admin.
+    // The signed roster this board holds for `group`, decoded, with its
+    // digest; `owned` is true when this board is its admin. An active roster,
+    // or (I-158, D-231) a "group ended" one, which sets `ended`: the admin
+    // still delivers it to the members, and nothing else goes.
     [[nodiscard]] bool messaging_roster(std::uint64_t group, identity::roster::Roster& out,
-                                        identity::roster::Digest& digest, bool& owned) noexcept;
+                                        identity::roster::Digest& digest, bool& owned, bool& ended) noexcept;
     // True when this board holds a roster slot for `group` that it administers.
     [[nodiscard]] bool messaging_owns_group(std::uint64_t group) noexcept;
-    // Admin board: the exact signed bytes of its current roster of `group`.
+    // Admin board: the exact signed bytes of its current roster of `group`
+    // (active or, I-158, ended).
     [[nodiscard]] std::size_t messaging_signed_roster(std::uint64_t group, std::uint8_t* out,
                                                       std::size_t capacity) noexcept;
     // Member board: a complete roster received over the pair with `admin`.
@@ -155,6 +158,8 @@ public:
     // version 2 or later); only then is a member slot made for the group,
     // and the durable owner checks it again against what it holds. True when
     // the durable roster is now exactly these bytes (accepted or duplicate).
+    // I-158: for a group this board already holds, the admin's later roster
+    // may also end the group or remove this board; both are kept.
     [[nodiscard]] bool offer_member_roster(std::uint64_t group, const identity::roster::PublicKey& admin,
                                            const std::uint8_t* bytes, std::size_t size) noexcept;
 

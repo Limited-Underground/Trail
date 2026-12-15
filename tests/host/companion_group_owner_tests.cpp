@@ -190,6 +190,9 @@ public:
     // I-159: taps the owner stored.
     void member_accepted(std::uint64_t group) noexcept override { accepted_groups.push_back(group); }
     std::vector<std::uint64_t> accepted_groups;
+    // I-158: rosters the owner stored for messaging (the views go stale).
+    void roster_stored(std::uint64_t) noexcept override { ++stored; }
+    unsigned stored{0};
     GroupConfigurationResult message_result{Operation::send_group_text, Status::unavailable};
 
     // I-158: the board's public name, as the platform cuts it for the roster.
@@ -1199,13 +1202,14 @@ void member_roster_from_admin() {
     roster::Roster held{};
     roster::Digest digest{};
     bool owned = true;
-    CHECK(joiner.owner.messaging_roster(group, held, digest, owned));
+    bool ended = false;
+    CHECK(joiner.owner.messaging_roster(group, held, digest, owned, ended));
     CHECK(!owned && held.version == 2 && held.member_count == 2 && held.members[1].key == joiner_key);
     CHECK(!joiner.owner.messaging_owns_group(group));
     CHECK(joiner.owner.messaging_signed_roster(group, sent.data(), sent.size()) == 0);
     roster::Roster admin_view{};
     roster::Digest admin_digest{};
-    CHECK(admin.owner.messaging_roster(group, admin_view, admin_digest, owned) && owned &&
+    CHECK(admin.owner.messaging_roster(group, admin_view, admin_digest, owned, ended) && owned &&
           admin_digest == digest && admin_view.version == 2);
     // The same roster again is a duplicate; an older one is refused.
     CHECK(joiner.owner.offer_member_roster(group, admin_key, v2.data(), v2_size));
@@ -1215,10 +1219,10 @@ void member_roster_from_admin() {
     // After a restart the joiner still holds it.
     ConfigurationGroupOwner rebooted{joiner.authority, joiner.rosters, joiner.catalog, joiner.joins, joiner.crypto,
                                      joiner.platform};
-    CHECK(rebooted.messaging_roster(group, held, digest, owned) && held.version == 2);
+    CHECK(rebooted.messaging_roster(group, held, digest, owned, ended) && held.version == 2);
     // Stop Trust on the joiner: no roster for messaging, later offers refused.
     CHECK(joiner.execute(joiner.owner, {Operation::stop_trust, 0, first.scope}).status == Status::ok);
-    CHECK(!joiner.owner.messaging_roster(group, held, digest, owned));
+    CHECK(!joiner.owner.messaging_roster(group, held, digest, owned, ended));
     CHECK(!joiner.owner.offer_member_roster(group, admin_key, v2.data(), v2_size));
 }
 
@@ -1493,7 +1497,8 @@ void accept_member_stores_the_tap() {
     roster::Roster held{};
     roster::Digest digest{};
     bool owned = false;
-    CHECK(admin.owner.messaging_roster(group, held, digest, owned) && owned && held.version == 2);
+    bool ended = false;
+    CHECK(admin.owner.messaging_roster(group, held, digest, owned, ended) && owned && held.version == 2);
     auto scope2 = created.scope;
     scope2.roster_digest = digest;
     const auto d3 = issued_descriptor(admin, scope2);
@@ -1726,7 +1731,8 @@ void forget_keeps_message_numbers_and_a_rejoin_continues_them() {
     roster::Roster held{};
     roster::Digest digest{};
     bool owned = true;
-    CHECK(joiner.owner.messaging_roster(group, held, digest, owned) && held.version == 2);
+    bool ended = false;
+    CHECK(joiner.owner.messaging_roster(group, held, digest, owned, ended) && held.version == 2);
     opentrail::delivery::GroupMessageNumbers after(numbers, name, joiner_key);
     CHECK(after.initialize() == opentrail::delivery::GroupMessageNumberError::none);
     CHECK(after.next().number == 4);
@@ -1752,20 +1758,9 @@ void a_group_this_board_was_removed_from_shows_removed_and_is_forgotten() {
     std::array<std::uint8_t, roster::kMaximumRosterBytes> v3{};
     const auto v3_size = roster::encode(next, v3.data(), v3.size());
     CHECK(v3_size != 0);
-    // The owner's radio path checks a member roster in memory first and does
-    // not store one that leaves this board out, so the left state is made
-    // through the durable roster itself (it is kept if it ever arrives).
-    CHECK(!joiner.owner.offer_member_roster(group, admin.platform.signer.key, v3.data(), v3_size));
-    {
-        opentrail::persistence::GroupPairIndex index(joiner.catalog, joiner_key);
-        CHECK(index.reopen() == opentrail::persistence::GroupPairIndexError::none);
-        roster::DurableGroupRoster durable(joiner.rosters, index, joiner.crypto, admin.platform.signer.key, group,
-                                           joiner_key, 2);
-        CHECK(durable.reopen() == roster::DurableRosterError::none);
-        const auto offered = durable.offer(v3.data(), v3_size);
-        CHECK(offered.error == roster::DurableRosterError::none &&
-              offered.outcome == roster::Outcome::accepted_removed_self);
-    }
+    // I-158: the admin's roster that leaves this board out is kept when it
+    // arrives over the radio for a group this board holds.
+    CHECK(joiner.owner.offer_member_roster(group, admin.platform.signer.key, v3.data(), v3_size));
 
     // Read Roster reports it removed (it used to refuse, which failed the phone's whole refresh).
     const auto first = joiner.execute(joiner.owner, read_roster(0));
@@ -1775,6 +1770,63 @@ void a_group_this_board_was_removed_from_shows_removed_and_is_forgotten() {
     CHECK(joiner.execute(joiner.owner, forget_command(first.scope)).status == Status::ok);
     CHECK(joiner.platform.wiped == std::vector<std::uint64_t>{group});  // its pair keys go too
     CHECK(joiner.rosters.records.empty() && joiner.execute(joiner.owner, read_roster(0)).status == Status::missing);
+}
+
+// I-158 (D-231): the admin ends the group; its board still hands the signed
+// "group ended" roster to messaging, the member's board keeps it, both see
+// the group as ended for messaging, and the member can clear it.
+void end_group_reaches_the_member() {
+    Fixture admin;
+    const auto created = admin.create(admin.owner);
+    const auto group = created.scope.group_id;
+    const auto d = issued_descriptor(admin, created.scope);
+    const roster::PublicKey joiner_key{9, 9, 9};
+    std::array<std::uint8_t, roster::kMaximumRosterBytes> v2{};
+    std::size_t v2_size = 0;
+    CHECK(admin.owner.add_qr_join_member(d, joiner_key, "Member 2", v2.data(), v2.size(), v2_size) == Status::ok);
+    CHECK(admin.owner.revoke_qr_join_invite(d));
+    Fixture joiner;
+    joiner.platform.signer.key = joiner_key;
+    const auto admin_key = admin.platform.signer.key;
+    CHECK(joiner.owner.offer_member_roster(group, admin_key, v2.data(), v2_size));
+
+    roster::Roster held{};
+    roster::Digest digest{};
+    bool owned = false;
+    bool ended = true;
+    CHECK(admin.owner.messaging_roster(group, held, digest, owned, ended) && owned && !ended);
+    auto scope = created.scope;
+    scope.roster_digest = digest;
+    const auto end = admin.execute(admin.owner, {Operation::end_group, 0, scope});
+    CHECK(end.status == Status::ok);
+    // The admin board still offers the ended roster to its members.
+    CHECK(admin.owner.messaging_roster(group, held, digest, owned, ended) && owned && ended &&
+          roster::ended(held) && held.version == 3);
+    std::array<std::uint8_t, roster::kMaximumRosterBytes> v3{};
+    const auto v3_size = admin.owner.messaging_signed_roster(group, v3.data(), v3.size());
+    CHECK(v3_size != 0);
+
+    // A board that never held the group does not take an ended roster as its first.
+    Fixture stranger;
+    stranger.platform.signer.key = joiner_key;
+    const auto writes = stranger.rosters.commit_attempts;
+    CHECK(!stranger.owner.offer_member_roster(group, admin_key, v3.data(), v3_size));
+    CHECK(stranger.rosters.commit_attempts == writes);
+    // Another admin key is refused; the member keeps the real one.
+    CHECK(!joiner.owner.offer_member_roster(group, roster::PublicKey{7, 7}, v3.data(), v3_size));
+    const auto stored_before = joiner.platform.stored;
+    CHECK(joiner.owner.offer_member_roster(group, admin_key, v3.data(), v3_size));
+    CHECK(joiner.platform.stored == stored_before + 1);
+    CHECK(joiner.owner.offer_member_roster(group, admin_key, v3.data(), v3_size));  // duplicate
+    CHECK(joiner.platform.stored == stored_before + 1);
+    CHECK(joiner.owner.messaging_roster(group, held, digest, owned, ended) && !owned && ended);
+    // The phone reads it as ended, and the member can clear it.
+    const auto first = joiner.execute(joiner.owner, read_roster(0));
+    CHECK(first.status == Status::ok && first.fragment.state == ReadState::ended);
+    joiner.platform.wiped.clear();
+    CHECK(joiner.execute(joiner.owner, forget_command(first.scope)).status == Status::ok);
+    CHECK(joiner.platform.wiped == std::vector<std::uint64_t>{group});
+    CHECK(joiner.execute(joiner.owner, read_roster(0)).status == Status::missing);
 }
 
 void create_and_join_refuse_when_the_message_records_are_full() {
@@ -1871,6 +1923,7 @@ int main() {
     committed_join_member_is_recovered();
     join_progress_reports_the_board_step();
     member_roster_from_admin();
+    end_group_reaches_the_member();
     member_message_operations_reach_the_platform();
     member_message_codec_round_trips();
     create_keeps_group_name_and_public_names();
@@ -1885,5 +1938,5 @@ int main() {
     create_and_join_refuse_when_the_message_records_are_full();
     the_records_check_counts_every_live_group();
     forget_and_records_full_codec();
-    std::cout << "PASS: 36 concrete companion group owner cases\n";
+    std::cout << "PASS: 37 concrete companion group owner cases\n";
 }

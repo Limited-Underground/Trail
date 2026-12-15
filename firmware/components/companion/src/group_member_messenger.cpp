@@ -314,7 +314,7 @@ bool GroupMemberMessenger::admit_plain(std::size_t pair, protocol::v1::View plai
     if (kind == wire::kText) {
         GroupMemberView view{};
         delivery::DecodedGroupFrame frame{};
-        if (!cached_view(state.group, view) ||
+        if (!cached_view(state.group, view) || view.ended ||
             delivery::decode_group_frame(delivery::GroupContent::text, plain.data + 1, plain.size - 1, frame) !=
                 delivery::GroupFrameError::none ||
             !listed(view, state.peer) || !listed(view, local_)) {
@@ -341,7 +341,7 @@ bool GroupMemberMessenger::admit_plain(std::size_t pair, protocol::v1::View plai
             !loc::decode_frame(plain.data + 1, plain.size - 1, frame) || frame.scope.kind != loc::ScopeKind::group ||
             frame.scope.id != state.group || frame.scope.roster_version > view.version ||
             (frame.scope.roster_version == view.version && frame.scope.roster_digest != view.digest) ||
-            (frame.event == loc::Event::position && view.rule == roster::LocationRule::off)) {
+            (frame.event == loc::Event::position && (view.rule == roster::LocationRule::off || view.ended))) {
             ++counters_.refused;
             return false;
         }
@@ -603,7 +603,8 @@ bool GroupMemberMessenger::position_due(std::size_t pair, const GroupMemberView&
     }
     // Only a position under the exact roster this board holds, to a member on
     // it, while the rule allows sharing.
-    const bool allowed = view.rule != roster::LocationRule::off && listed(view, local_) && listed(view, state.peer);
+    const bool allowed = !view.ended && view.rule != roster::LocationRule::off && listed(view, local_) &&
+                         listed(view, state.peer);
     bool sharing = share.sharing && allowed;
     if (frame && (!allowed || frame->event != loc::Event::position || frame->scope.kind != loc::ScopeKind::group ||
                   frame->scope.id != state.group || frame->scope.roster_version != view.version ||
@@ -734,7 +735,7 @@ GroupMemberMessenger::SendResult GroupMemberMessenger::send_text(std::uint64_t g
         return {Status::refused};
     GroupMemberView view{};
     if (!cached_view(group, view)) return {Status::missing};
-    if (!listed(view, local_)) return {Status::refused};
+    if (!listed(view, local_) || view.ended) return {Status::refused};
     roster::GroupName name{};
     if (!group_name(group, view, name)) return {Status::uncertain};
     const auto number = next_number(group, name);
@@ -803,7 +804,8 @@ bool GroupMemberMessenger::next_inbound(std::uint32_t after, Inbound& out) const
 bool GroupMemberMessenger::pin_current(const Pair& state, std::uint64_t now_ms) {
     if (!state.used || !state.pin) return false;
     GroupMemberView view{};
-    if (!cached_view(state.group, view) || view.rule == roster::LocationRule::off || !listed(view, state.peer) ||
+    if (!cached_view(state.group, view) || view.ended || view.rule == roster::LocationRule::off ||
+        !listed(view, state.peer) ||
         !listed(view, local_) || state.pin_roster > view.version || now_ms < state.pin_at ||
         state.pin_age_ms + (now_ms - state.pin_at) >= kRemovePinMs)
         return false;
@@ -886,7 +888,7 @@ bool GroupMemberMessenger::launch_allowed() {
     const auto& state = pairs_[queued.pair];
     GroupMemberView view{};
     const bool allowed = state.used && state.group == queued.group && state.peer == queued.peer &&
-                         cached_view(queued.group, view) && view.rule != roster::LocationRule::off &&
+                         cached_view(queued.group, view) && !view.ended && view.rule != roster::LocationRule::off &&
                          listed(view, local_) && listed(view, queued.peer);
     if (allowed && port_.position(queued.group, now_ms_).sharing) return true;
     ++counters_.positions_dropped_at_launch;

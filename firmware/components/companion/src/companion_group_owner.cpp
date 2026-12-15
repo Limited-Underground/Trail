@@ -340,7 +340,9 @@ GroupConfigurationResult ConfigurationGroupOwner::forget_group(const DeviceNameC
     const auto opened = load_snapshot(*selected, before);
     if (opened != Error::none) return {operation, opened == Error::refused ? Status::refused : Status::uncertain};
     if (scope_of(before) != request.scope) return {operation, Status::stale};
-    if (before.state != roster::State::distrusted && before.state != roster::State::left)
+    // I-158: an ended group is gone for everyone and can be cleared too.
+    if (before.state != roster::State::distrusted && before.state != roster::State::left &&
+        before.state != roster::State::ended)
         return {operation, Status::refused};
     if (!current(context, admitted_ms)) return {operation, Status::refused};
 
@@ -650,12 +652,13 @@ const ConfigurationGroupOwner::Slot* ConfigurationGroupOwner::slot_for(std::uint
 }
 
 bool ConfigurationGroupOwner::messaging_roster(std::uint64_t group, roster::Roster& out, roster::Digest& digest,
-                                               bool& owned) noexcept {
+                                               bool& owned, bool& ended) noexcept {
     const auto* signer = platform_.prepare();
     if (!signer || !open_slots(signer->public_key(), false)) return false;
     const auto* slot = slot_for(group);
     roster::DurableRosterSnapshot snapshot{};
-    if (!slot || load_snapshot(*slot, snapshot) != Error::none || snapshot.state != roster::State::active ||
+    if (!slot || load_snapshot(*slot, snapshot) != Error::none ||
+        (snapshot.state != roster::State::active && snapshot.state != roster::State::ended) ||
         snapshot.group.group_id != group)
         return false;
     roster::Roster decoded{};
@@ -665,6 +668,7 @@ bool ConfigurationGroupOwner::messaging_roster(std::uint64_t group, roster::Rost
     out = decoded;
     digest = snapshot.digest;
     owned = slot->admin == signer->public_key();
+    ended = snapshot.state == roster::State::ended;
     return true;
 }
 
@@ -704,7 +708,8 @@ std::size_t ConfigurationGroupOwner::messaging_signed_roster(std::uint64_t group
     const auto* slot = slot_for(group);
     roster::DurableRosterSnapshot snapshot{};
     if (!slot || slot->admin != signer->public_key() || load_snapshot(*slot, snapshot) != Error::none ||
-        snapshot.state != roster::State::active || snapshot.bytes == 0 || snapshot.bytes > capacity)
+        (snapshot.state != roster::State::active && snapshot.state != roster::State::ended) || snapshot.bytes == 0 ||
+        snapshot.bytes > capacity)
         return 0;
     std::copy_n(roster_bytes_.data(), snapshot.bytes, out);
     return snapshot.bytes;
@@ -719,16 +724,24 @@ bool ConfigurationGroupOwner::offer_member_roster(std::uint64_t group, const ros
         admin == signer->public_key() || admin == roster::PublicKey{})
         return false;
     const auto local = signer->public_key();
-    // Check in memory before any slot is made for it.
-    auto& trial = trial_;
-    std::destroy_at(&trial);
-    ::new (static_cast<void*>(&trial)) roster::RosterState();
-    if (!trial.initialize(admin, group, local, kFirstMemberVersion) ||
-        trial.offer(bytes, size, crypto_) != roster::Outcome::accepted)
-        return false;
-    if (!open_slots(local, true)) return false;
-    const auto* slot = slot_for(group);
+    // A group this board already holds (read without creating anything).
+    const auto* slot = open_slots(local, false) ? slot_for(group) : nullptr;
     if (slot && slot->admin != admin) return false;  // another admin under this group ID
+    if (!slot) {
+        // A new group: checked in memory before any slot is made for it, and
+        // only a plain acceptance (this board listed, the group active) makes
+        // one. A held group's later roster (I-158: ended, or this board
+        // removed) is checked by its durable owner below.
+        auto& trial = trial_;
+        std::destroy_at(&trial);
+        ::new (static_cast<void*>(&trial)) roster::RosterState();
+        if (!trial.initialize(admin, group, local, kFirstMemberVersion) ||
+            trial.offer(bytes, size, crypto_) != roster::Outcome::accepted)
+            return false;
+        if (!open_slots(local, true)) return false;
+        slot = slot_for(group);
+        if (slot && slot->admin != admin) return false;
+    }
     // I-199: a place a cut Forget left is freed before a new group takes one.
     if (!slot && !release_unheld(slots_)) return false;
     if (slot) {
@@ -740,9 +753,25 @@ bool ConfigurationGroupOwner::offer_member_roster(std::uint64_t group, const ros
         if (owner.initialize() != Error::none) return false;
     }
     const auto offered = roster_->offer(bytes, size);
+    // I-158 (D-231): the admin ended the group, or removed this board; the
+    // durable owner checked the admin's signature and the history. Either is
+    // kept, so the group shows as ended (or left) and can be cleared.
+    const bool changed = offered.outcome == roster::Outcome::accepted ||
+                         offered.outcome == roster::Outcome::accepted_ended ||
+                         offered.outcome == roster::Outcome::accepted_removed_self;
+    // A held group that is ended or left answers not_member to everything,
+    // its own roster again included; that exact roster is a duplicate, so
+    // the admin board stops resending it.
+    bool same = offered.error == Error::none && offered.outcome == roster::Outcome::not_member;
+    if (same) {
+        roster::DurableRosterSnapshot held{};
+        same = roster_->snapshot(held, roster_bytes_.data(), roster_bytes_.size()) == Error::none &&
+               (held.state == roster::State::ended || held.state == roster::State::left) &&
+               held.bytes == size && std::equal(bytes, bytes + size, roster_bytes_.begin());
+    }
     const bool kept = offered.error == Error::none &&
-                      (offered.outcome == roster::Outcome::accepted || offered.outcome == roster::Outcome::duplicate);
-    if (kept && offered.outcome == roster::Outcome::accepted) platform_.roster_stored(group);
+                      (changed || same || offered.outcome == roster::Outcome::duplicate);
+    if (kept && changed) platform_.roster_stored(group);
     return kept;
 }
 

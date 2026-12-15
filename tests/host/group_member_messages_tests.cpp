@@ -141,6 +141,7 @@ public:
         out.rule = r.location_rule;
         out.member_count = r.member_count;
         for (std::size_t i = 0; i < r.member_count; ++i) out.members[i] = r.members[i].key;
+        out.ended = (r.flags & roster::kFlagEnded) != 0;
         return true;
     }
     std::size_t signed_roster(std::uint64_t group, std::uint8_t* out, std::size_t capacity) override {
@@ -991,6 +992,41 @@ void test_position_new_member_first_minutes() {
     std::fprintf(stderr, "  new member first minutes: ok\n");
 }
 
+// I-158 (D-231): the admin ends the group. Its board delivers the ended
+// roster to the member; after that neither board sends or takes a text or a
+// position, and the member's pin of the admin clears.
+void test_end_group_reaches_the_member() {
+    Board a(15), b(25);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::required));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    expect(b.port->offers == 1, "first roster");
+    a.port->sharing = a.port->frame_here(100, 200);
+    w.run(40);
+    expect(pins(b, w.now) == 1, "member holds the admin's position");
+    auto ended = make_roster(3, {a.key, b.key}, roster::LocationRule::required);
+    ended.flags = roster::kFlagEnded;
+    a.port->hold(ended);
+    a.messenger->invalidate();
+    w.run(80);
+    expect(b.port->offers == 2, "the ended roster reached the member");
+    companion::GroupMemberView view{};
+    expect(b.port->view(kGroup, view) && view.ended, "the member holds it as ended");
+    b.messenger->invalidate();
+    w.run(40);
+    expect(pins(b, w.now) == 0, "the admin's pin is gone");
+    const auto sent_before = a.messenger->counters().positions_sent;
+    w.run(static_cast<unsigned>(Messenger::kPositionIntervalMs / 100) + 200);
+    expect(a.messenger->counters().positions_sent == sent_before, "no position into an ended group");
+    expect(say(a, "after end", w.now).status == Messenger::Status::refused, "admin: no text");
+    expect(say(b, "after end", w.now).status == Messenger::Status::refused, "member: no text");
+    w.run(40);
+    expect(b.port->offers == 2, "the roster is not sent again once taken");
+    std::fprintf(stderr, "  end group reaches the member: ok\n");
+}
+
 // ---- D-286 to D-288: sharing kept by the board ----
 
 // Sharing on but no fresh fix: nothing goes, not even a "stopped"; the
@@ -1153,6 +1189,7 @@ int main() {
     test_replay();
     test_restarts();
     test_roster_update_first();
+    test_end_group_reaches_the_member();
     test_refused_roster_and_failure();
     test_strangers();
     test_send_checks();
@@ -1166,6 +1203,6 @@ int main() {
     test_position_kept_choice_follows_the_roster();
     test_position_stop_wins_at_launch();
     test_position_with_texts();
-    std::printf("PASS 21 F8 member message groups\n");
+    std::printf("PASS 22 F8 member message groups\n");
     return 0;
 }
