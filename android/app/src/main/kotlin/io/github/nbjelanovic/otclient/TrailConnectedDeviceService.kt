@@ -13,6 +13,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
+import androidx.annotation.RequiresApi
 import java.util.concurrent.atomic.AtomicLong
 
 class TrailConnectedDeviceService : Service() {
@@ -234,9 +235,10 @@ class TrailConnectedDeviceService : Service() {
      * D-287: the location type is added only while this phone's GPS runs for the device and Android allows it (precise
      * location granted; "Allow all the time" when the app is not on screen). Otherwise the connected-device type alone.
      */
+    @RequiresApi(29)
     private fun foregroundTypes(): Int {
         val connected = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-        if (!phoneLocationWanted || Build.VERSION.SDK_INT < 29 ||
+        if (!phoneLocationWanted ||
             checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return connected
         return connected or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
     }
@@ -246,6 +248,11 @@ class TrailConnectedDeviceService : Service() {
         if (destroyed || !foregroundStarted || Build.VERSION.SDK_INT < 29) return
         val notification = runCatching { buildNotification() }.getOrNull() ?: return
         val types = foregroundTypes()
+        updateForegroundType(notification, types)
+    }
+
+    @RequiresApi(29)
+    private fun updateForegroundType(notification: Notification, types: Int) {
         try {
             startForeground(NOTIFICATION_ID, notification, types)
         } catch (_: RuntimeException) {
