@@ -307,6 +307,10 @@ instead of "Trying again" for ever (I-238; host-tested in a topic;
 End chat, Block, Accept and the other chat actions now wait their turn while the app is busy, as Send does,
 or say why (I-332; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0465-end-chat-block-accept-and-the-other-chat-actions-wait-their-turn-while-the-app-is-busy-i-332)).
+Two wrong texts from the 2026-12-13 bench are corrected: the chat-by-code review card no longer says the
+chat is named by the ID, and Add a person no longer says no name is set before the device was asked (I-349;
+host-tested in a topic, phone check pending;
+[progress entry](PROGRESS_LOG.md#ot-0466-two-wrong-texts-the-chat-by-code-review-card-and-the-add-a-person-footer-i-349)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;

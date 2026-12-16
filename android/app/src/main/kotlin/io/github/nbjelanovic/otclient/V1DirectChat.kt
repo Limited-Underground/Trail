@@ -64,6 +64,9 @@ internal object V1DirectChatRules {
     const val ACTION_APP_BUSY = "MeshTrail was busy. Try again."
     /** I-332: an Approve or Reject that waited its turn while the device's request changed or closed. */
     const val APPROVAL_CHANGED = "That request is no longer open."
+    /** I-349: under the other device's ID on the chat-by-code review card. */
+    const val REVIEW_HELP = "This is the other device's ID. The chat shows their device's name once it arrives. " +
+        "Accept to start the chat; the other person accepts on their phone too."
 
     /** What the chat says under its messages: the app's reason, or [NOT_SENT] after a Send turned away without one. */
     fun notice(state: V1DirectChatState, chat: CompanionDirectBinding, sendRefused: Boolean): String? =

@@ -145,6 +145,28 @@ Part of #95. Desk work; no board or phone touched. Found with I-330 (2026-12-11)
   different moments over a few minutes: every tap either acts or says why; none does nothing.
 - Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,328,
   `:app:testReleaseUnitTest` 1,085, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+### OT-0466 Two wrong texts: the chat-by-code review card and the Add a person footer (I-349)
+
+Part of #95. Desk work; no board or phone touched. Both from the 2026-12-13 bench.
+
+- (1) The chat-by-code review card said "This is the other device's ID. The chat is named by it." Chats take
+  the other device's own name since D-287 (#434). It now says "This is the other device's ID. The chat shows
+  their device's name once it arrives." (`V1DirectChatRules.REVIEW_HELP`).
+- (2) Add a person's footer said "People nearby can't find you until you set the name people nearby see, in
+  Settings." while board A had the name "camp a" and Discoverable on. Cause, read from the code: the public
+  profile (name, Discoverable) belongs to the configuration session, which starts empty on every connection,
+  and only the Settings screen asked the device for it. After a reconnect Add a person saw "not read yet" and
+  treated it as "no name".
+- Fix: `V1PeopleNearbyText.footer` returns nothing until the device has answered (Discoverable is known);
+  "set the name" shows only when the device said it has none. Add a person now asks for the profile itself
+  when it opens without one (up to 5 times, 3 s apart, in case the device is busy), through a new
+  `onReadPublicProfile` passed down from `MainActivity`.
+- Host: `V1AddPersonUiTest` (footer silent while unknown, read asked on opening and again after the wait,
+  not asked once known; the footer's four cases; the review wording).
+- Phone check: reconnect, open Add a person without visiting Settings: within a few seconds the footer reads
+  "People nearby can find you as <name>…"; start a chat by code: the review card has the new sentence.
+- Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,327,
+  `:app:testReleaseUnitTest` 1,082, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
 
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 

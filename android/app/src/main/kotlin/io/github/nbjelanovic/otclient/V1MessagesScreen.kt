@@ -115,6 +115,8 @@ internal fun V1MessagesScreen(
     /** D-271: the name people nearby see, and Discoverable, as the device last reported them (null: not read). */
     publicName: String? = null,
     discoverable: Boolean? = null,
+    /** I-349: asks the device for that profile when Add a person opens before it was read. */
+    onReadPublicProfile: () -> Boolean = { false },
     /** D-285 item 10: a group chat's options button opens the Group tab. */
     onOpenGroupTab: () -> Unit = {},
     /** D-295: after a Block, "Also hide from people nearby?" turns Discoverable off (false: not sent). */
@@ -337,6 +339,7 @@ internal fun V1MessagesScreen(
             onAction = onDirectAction,
             onBack = { page = V1MessagesPage.LIST },
             onStartByCode = { page = V1MessagesPage.START_CHAT },
+            onReadProfile = onReadPublicProfile,
         )
         V1MessagesPage.CUSTOMIZE -> V1QuickMessageEditor(
             templates = templates,
