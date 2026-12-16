@@ -307,6 +307,9 @@ state at start and what became of each probe it hears (I-407; host-tested in a t
 Clear now frees a group's message records, so a board is no longer limited to about four groups in its life
 (I-160; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0473-clear-frees-a-groups-message-records-i-160)).
+The boards' group store refused those erases, so on the 12-16 bench Clear freed nothing; it now erases them
+(I-160; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0491-clear-frees-a-groups-message-records-on-the-board-i-160)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).
@@ -361,6 +364,9 @@ host-tested in a topic, phone check pending;
 Sharing in a chat can now be read and stopped from the phone also while the chat is not Ready (reconnecting,
 renewing its keys), by the chat's ID (I-380; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0467-sharing-in-a-chat-can-be-read-and-stopped-while-the-chat-is-not-ready-i-380)).
+A chat whose text went 2 minutes with nothing heard from the other board now says "Not answering since <time>"
+and stays usable (D-324; I-394; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
 The message box now stops at the device's limit instead of taking more than one message holds, and a

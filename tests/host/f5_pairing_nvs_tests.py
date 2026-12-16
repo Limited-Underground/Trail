@@ -30,7 +30,13 @@ def run() -> int:
     exe=output/'f5-pairing-nvs.exe'
     command.extend([str(ROOT/'tests/host/f5_pairing_nvs_tests.cpp'),
         str(ROOT/'firmware/targets/heltec_v4_bench/main/pairing_nvs_storage.cpp'),
-        str(ROOT/'firmware/components/companion/src/direct_conversation_owner.cpp'),'-o',str(exe)])
+        str(ROOT/'firmware/components/companion/src/direct_conversation_owner.cpp'),
+        # I-160: the real message record stores over the board's group store.
+        str(ROOT/'firmware/components/delivery/src/group_message_numbers.cpp'),
+        str(ROOT/'firmware/components/delivery/src/group_receive_state.cpp'),
+        str(ROOT/'firmware/components/delivery/src/group_inbox.cpp'),
+        str(ROOT/'firmware/components/delivery/src/group_frame.cpp'),
+        str(ROOT/'firmware/components/persistence/src/configuration_store.cpp'),'-o',str(exe)])
     commands=[]
     for index,cmd in enumerate([command,[str(exe)],[str(exe),'--reset-before-register']]):
         result=subprocess.run(cmd,text=True,capture_output=True,timeout=120)

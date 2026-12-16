@@ -4,6 +4,53 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
+### OT-0491 Clear frees a group's message records on the board (I-160)
+
+Part of #100. Desk work; no board touched. On the 2026-12-16 afternoon bench (f9cb9d60) the admin ended
+"bench pm" and both phones pressed Clear; the phones said Cleared, and both boards logged
+`group records freed histories=0 number=0`: no message record was freed (OT-0473 did not work on the boards).
+
+- Cause: the board's group store (`GroupNvsStorage::erase_key`) refused to erase any record but a roster record
+  (I-199). `GroupReceiveState::forget` and `GroupMessageNumbers::forget` erase through it, so both failed at the
+  first record they found (storage failure). The scope was right: a record of another group is skipped, not an
+  error. OT-0473's tests used a memory store that allowed the erase, and a board-store test still asserted the
+  refusal.
+- Fix: the board's group store now also erases a receive history (r00 to r19) or a sender-number record (g0 to
+  g3), staged, committed and read back absent like a roster record. Keys, lanes, the catalog and the pair stores
+  still refuse. The board now logs the error each forget returned (`histories=<error> number=<error>`, 0 none,
+  number 255 when a member keeps its numbers).
+- Tests: `f5_pairing_nvs_tests` now links the real record stores (`group_message_numbers`, `group_receive_state`
+  and what they use) over the board's `GroupNvsStorage`: a sender-number record and a receive history made as the
+  messenger makes them are freed by Clear's two forgets, a repeat finds nothing, the freed place takes a new
+  record, and the other stores still refuse erase. The old store (roster only) fails it at the receive forget, as
+  on the bench.
+- Heltec V4 bench target, ESP-IDF 6.0.2: standard 739,168 B, Link Test 1,139,216 B, no warnings. Not
+  bench-tested.
+
+### OT-0489 A chat says "Not answering" after two minutes with nothing heard (I-394, D-324)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-394 (2026-12-16 bench, L3): with board B off for about 90 s the chat still said Connected. The board keeps a
+  chat Ready when the other board goes quiet (I-320), so the state never changes. D-324 (owner): the chat stays
+  usable; after about 2 minutes with nothing heard from the other board the header says "Not answering since
+  <time>", and it clears as soon as that board is heard again; location shows the last position with its age.
+- The board does not report when it last heard the other board, so the phone keeps that itself, per chat, on this
+  run of the app (`V1DirectConversations.heard`): a text from it, a receipt for one of ours, the chat's keys agreed,
+  or a position (counted back by its age). A new connection to the phone's own device is not counted.
+- Owner, 2026-12-16 (added to D-324): "Only after you sent something (Recommended)". No firmware change and no
+  keep-alive. "Not answering since <time>" shows in the chat header and on Chat options once something this phone
+  sent (a text, or a Request location the device took) went `DIRECT_NOT_ANSWERING_MILLIS` (2 minutes) with nothing
+  heard since; the screen turns it on by itself at that moment (`rememberV1NotAnsweringSince`). It clears on any
+  receipt, text or new position. This phone's own positions are sent by the device by itself, so the phone does not
+  count them. A quiet chat where nothing was sent is never called not answering. The position line already shows
+  the last position with its age.
+- Deliberately not covered (D-324): a silent board when nothing was sent, as in bench L3 as first written.
+- Host tests: `BleDirectSessionTest.aChatSaysNotAnsweringOnlyAfterATextWentTwoMinutesWithNothingHeard`,
+  `aRequestLocationIsASendThatWaitsForAnAnswer`, `V1NotAnsweringUiTest`. Android unit tests and lint as in CI (results in the PR).
+- Bench: L3 with a text: board B off, send a text from the Note20; after 2 minutes the header says "Not answering
+  since ..."; board B on, its receipt clears it.
+
 ### OT-0490 The "isn't connected" note goes when the device is back (I-406)
 
 Part of #95. Desk work; no board or phone touched.
