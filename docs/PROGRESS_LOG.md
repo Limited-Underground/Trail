@@ -2,6 +2,22 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-16
+
+### OT-0477 The location checklist carries the D-286 to D-291 bench cases (I-345)
+
+Part of #102. Desk work, documentation only; no board or phone touched.
+
+- `docs/testing/OT-176-LOCATION-SHARING-ACCEPTANCE-CHECKLIST.md` predated D-286 to D-291 (sharing stays on, the
+  device's own GPS first and the phone's when it has none, the 5-minute interval, Request location, choices kept on
+  the device). New device cases L10 to L15 carry the bench list in `docs/security/V1_LOCATION_SHARING.md`: sharing
+  with the app closed and the phone away, the phone's fix and "Allow all the time", every way sharing ends, a
+  restart, Request location and its 60 s limit, pin ages and no coordinates in logs. L08 now names the 5-minute
+  interval and the silent-member rule (D-313); L09's review covers the new cases.
+- `V1_LOCATION_SHARING.md` still said the silent-member code was left for the owner (I-338); it now states the rule
+  #462 built (10 minutes unheard, then one position every 30 minutes until heard).
+- Checks: `check_repository_docs.py`, `repository_docs_tests.py`. Every case stays NOT RUN.
+
 ## 2026-12-15
 
 ### OT-0473 Clear frees a group's message records (I-160)
