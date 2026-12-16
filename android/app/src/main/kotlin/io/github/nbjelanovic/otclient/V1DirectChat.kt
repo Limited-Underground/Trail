@@ -504,6 +504,7 @@ internal class BleDirectSession(
     private var locationTurn = 0
     /** Location polls in a row without an answer: an older board stays silent, so stop asking on this link. */
     private var locationFailures = 0
+    private var locationDue = false
     private val locationSupported get() = locationFailures < DIRECT_LOCATION_FAILURES_BEFORE_OFF
     private var closed = false
     private var approvalTick = 0
@@ -700,6 +701,9 @@ internal class BleDirectSession(
         if (chats.isEmpty() || peopleTurn++ % 2 == 0) store.people.poll()?.let { return request(it, user = false) }
         if (chats.isEmpty()) return if (idle && store.startReads) request(CompanionDirectCommand.ReadStart, user = false) else false
         ticks++
+        // I-393: the position's turn is kept when a queued read takes this poll (the device's start is read on the
+        // same ticks while the service runs, so the position was never asked for); it goes at the next free poll.
+        if (ticks % V1DirectChatRules.LOCATION_EVERY_TICKS == 0) locationDue = true
         if (ticks % DIRECT_READ_EVERY_TICKS == 0) readAll()
         else if (ticks % 2 == 0) chats.filter { !it.composerEnabled }.forEach { queue.addLast(CompanionDirectCommand.Read(it.slot)) }
         if (idle && store.startReads && ticks % DIRECT_START_EVERY_POLLS == 0) queue.addLast(CompanionDirectCommand.ReadStart)
@@ -712,7 +716,8 @@ internal class BleDirectSession(
         // D-306: a contact's chat whose texts go unanswered is restarted by itself (no Accept, no button).
         autoRestart(chats, idle)?.let { return request(it, user = false) }
         // Requirement 7: the other person's position, now and then (the board keeps the latest only).
-        if (locationSupported && ticks % V1DirectChatRules.LOCATION_EVERY_TICKS == 0) {
+        if (locationSupported && locationDue) {
+            locationDue = false
             val chat = ready[locationTurn++ % ready.size]
             return request(CompanionDirectCommand.PollLocation(chat.slot, chat.generation), user = false)
         }
