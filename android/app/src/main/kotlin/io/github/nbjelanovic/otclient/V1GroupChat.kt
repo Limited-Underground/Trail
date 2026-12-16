@@ -150,9 +150,10 @@ internal object V1GroupChatRules {
      */
     fun pause(messages: List<V1GroupChatMessage>): V1SendPauseState {
         if (!V1SendPause.paused(messages.asReversed().asSequence().map(::outcome))) return V1SendPauseState()
-        val newestSent = messages.lastOrNull { !it.incoming }
-        val trying = newestSent != null && outcome(newestSent) == V1SendPause.Outcome.OPEN &&
-            newestSent.delivery?.total != 0 && !V1SendPause.alwaysSent(newestSent.text)
+        // I-305 (audit A-5): the Try again probe is the newest typed text, not the newest sent entry. A quick status
+        // sent after it (never paused, D-276) must not hide a probe still on its way, or a second Try again could go.
+        val probe = messages.lastOrNull { !it.incoming && !V1SendPause.alwaysSent(it.text) }
+        val trying = probe != null && outcome(probe) == V1SendPause.Outcome.OPEN && probe.delivery?.total != 0
         // D-309 (I-354): Try again sends the oldest unanswered text, so held texts keep their order.
         return V1SendPauseState(true, trying,
             messages.firstOrNull { !it.incoming && outcome(it) == V1SendPause.Outcome.UNANSWERED }?.text)

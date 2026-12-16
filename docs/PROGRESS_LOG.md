@@ -4,6 +4,29 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0469 Android low audit findings A-5 and A-21 (I-305)
+
+Part of #95. Desk work; no board or phone touched. The Android rows of the audit
+(`D:\LimitedUnderground\Build\meshtrail-audit-2026-12-10\MESHTRAIL-AUDIT-REPORT.md`); firmware, Console and
+Firmwright rows stay with their own projects.
+
+- A-5 (group send pause): "Trying again" was read from the newest sent entry. A quick status (never paused,
+  D-276) that the device took after the Try again probe hid the probe, so Try again could be tapped a second time
+  before the first had an answer. `V1GroupChatRules.pause` now takes the probe as the newest typed text.
+- A-21 (first open): when the phone could not save the look chosen on "Choose how MeshTrail looks", the chooser
+  set its own failure note and closed at once, so the note was never seen. The app now shows "Look: Could not save
+  this setting. Please try again." above the screens until tapped (`MeshTrailLookSaveFailedNotice`); the look
+  still applies for this session and the chooser asks again next launch. Existing strings only (D-211).
+- A-11 (group delivery across boards): covered by OT-0463 (I-214, #469): a device set up anew clears the group
+  conversation, its delivery polling included.
+- A-10 (direct resend timing and the 24-hour cutoff on the phone's adjustable clock): not changed here. Moving
+  it to elapsed time overlaps OT-0460 (#467, saved chats), whose kept times must survive a phone restart, where
+  elapsed time starts again; left for a decision.
+- Host: `V1SendPauseTest` (a quick status taken while the probe is out keeps "trying" and refuses a second Try
+  again), `MeshTrailLookUiTest` (the note shows after the chooser closed and goes when tapped).
+- Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,326,
+  `:app:testReleaseUnitTest` 1,083, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 
 Part of #95. Desk work; no board or phone was touched.

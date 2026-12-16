@@ -140,6 +140,11 @@ class MeshTrailLookUiTest {
         assertTrue(choice.chosen && choice.saveFailed)
         assertEquals(MeshTrailLook.LIGHT, choice.look)
         ui.onNodeWithText("Choose how MeshTrail looks").assertDoesNotExist()
+        // I-305 (audit A-21): the failed save is said after the chooser closed, until tapped.
+        val note = "Look: Could not save this setting. Please try again."
+        ui.onNodeWithText(note).assertExists().performClick()
+        ui.onNodeWithText(note).assertDoesNotExist()
+        assertEquals("the look still applies for this session", MeshTrailLook.LIGHT, choice.look)
         assertFalse(MeshTrailLookChoice(store, freshInstall = false).chosen)  // next launch
     }
 
