@@ -38,6 +38,12 @@ struct BoardDiscoveryTiming {
     std::uint64_t request_every_ms{3000};
     std::uint64_t answered_quiet_ms{30000};  // no repeat this long after an answer arrived
     std::uint64_t answer_again_ms{1000};     // a stored answer goes out again at most this often
+    // I-391 (bench 2026-12-16): an answer waits this long after the request,
+    // so the asker's radio is back on receive. A board re-arms receive only in
+    // its loop; while it held a chat its loop took about 270 ms and missed
+    // every answer sent at once. The request's own repeat comes about 650 ms
+    // later, so the answer goes between the two.
+    std::uint64_t answer_after_ms{400};
 };
 
 inline constexpr std::size_t kDiscoveryOutbox = 6;

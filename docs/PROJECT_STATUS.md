@@ -298,6 +298,9 @@ The board now logs what became of each answer to its own start-again request (ta
 claimed, or ended unclaimed); the 12-16 R1 failure came from a begin that never reached the board (I-391;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0481-the-board-logs-what-became-of-a-start-again-answer-i-391)).
+Those counters then showed the board holding the chat never received the answer: it sent at once, while that
+board's radio was not yet listening again after its request. Answers now wait 400 ms (I-391; host-tested in a
+topic, bench pending; [progress entry](PROGRESS_LOG.md#ot-0487-a-start-again-answer-waits-until-the-asker-listens-i-391)).
 Clear now frees a group's message records, so a board is no longer limited to about four groups in its life
 (I-160; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0473-clear-frees-a-groups-message-records-i-160)).

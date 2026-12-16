@@ -4,6 +4,24 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
+### OT-0487 A start-again answer waits until the asker listens (I-391)
+
+Part of #100. Desk work; no board touched. From the 2026-12-16 afternoon bench on f9cb9d60 (with OT-0481's
+counters): the Note20 ended the chat; board B, still holding it, sent its start-again request (type 4) twice
+about every 62 s, and board A answered each (type 5) and began its pairing, but B's counters stayed at zero.
+
+- Cause: B's radio never received the answer. B's `lora_link counters rx` grew by one per beacon only, with no
+  people-nearby frame. A board re-arms receive after a transmission only in its main loop (`g_lora.service`),
+  and while B held the chat its loop took 240 to 270 ms (the chat pass, I-396). A answered at once: its answer
+  reached B about 100 ms after B's request, while B could not hear it. Nothing on B dropped the answer.
+- Fix: `BoardDiscovery` sends an answer `answer_after_ms` (400 ms) after the request, between the request and
+  its repeat about 650 ms later. OT-0486 also brings the chat pass to about 16 ms, which shortens the deaf time.
+- The app needs nothing for this: B's phone never got a start because B never took an answer.
+- Tests: `discovery_board_tests` (the test air now models a board that hears nothing for a while after it
+  sends; with B deaf for 270 ms, an answer sent at once is never taken, as on the bench, and one sent after
+  `answer_after_ms` is taken and B's phone reads an again start). Mutation (no wait) fails it. Heltec V4
+  bench target, ESP-IDF 6.0.2: standard 739,152 B, Link Test 1,140,176 B, no warnings. Not bench-tested.
+
 ### OT-0483 The other person's position is asked for while the service runs (I-393)
 
 Part of #100. Desk work; no board or phone touched.
