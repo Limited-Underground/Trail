@@ -409,7 +409,12 @@ void DirectConversationRadio::ensure_text(std::uint64_t now) {
         // Each activation writes the catalog: a failure rests the conversation.
         // I-288: paced, it takes one durable step per pass and answers busy
         // until done; the conversation keeps the radio and no text starts.
+        // I-396: activation writes; the checks inside it and after it read
+        // the durable sources afresh.
+        const bool in_pass = rekey_->in_pass();
+        rekey_->end_pass();
         const auto activated = owner_->activate(binding);
+        if (in_pass && rekey_) rekey_->begin_pass();
         ++activation_steps_;  // every pass, the last one too (it also starts the text)
         if (activated == DirectResult::busy) return;
         if (activated != DirectResult::ok || !(grant = owner_->traffic_grant(binding))) {
@@ -693,8 +698,11 @@ void DirectConversationRadio::take_secret(const DirectBinding& binding, const st
     DirectTrustHalf theirs{};
     std::copy_n(half, theirs.size(), theirs.begin());
     // A failed save is tried again when the half comes on the next lease.
+    const bool in_pass = rekey_ && rekey_->in_pass();
+    if (in_pass) rekey_->end_pass();  // I-396: a write; later checks read afresh
     if (trust->set_theirs(binding.peer, theirs)) ++secret_counters_.received;
     else ++secret_counters_.unsaved;
+    if (in_pass && rekey_) rekey_->begin_pass();
     sodium_memzero(theirs.data(), theirs.size());
 }
 
@@ -792,6 +800,13 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
     step_end(Step::pick);
     if (!live_) return;
     may_send_ = may_send;
+    // I-396: the rekey session reads its durable sources once in this pass,
+    // not on each of its checks; the pass ends however service returns.
+    struct PassEnd {
+        std::optional<Rekey>& rekey;
+        ~PassEnd() { if (rekey) rekey->end_pass(); }
+    } pass_end{rekey_};
+    rekey_->begin_pass();
 
     Rekey::Frame out{};
     const bool serviced = rekey_->service(out);

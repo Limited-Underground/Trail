@@ -231,6 +231,28 @@ class V1DirectSavedChatsTest {
     }
 
     @Test
+    fun theOldChatsMessagesMoveAtOnceToTheSameDevicesNewChat() {
+        // I-395 (2026-12-16 bench): right after Accept the new chat said "No messages yet" for a while. The device
+        // lists the same device's new chat in another place before it drops the old one; the messages moved only at
+        // the new chat's next read.
+        val m = app(Disk())
+        read(m, 0 to alice)
+        send(m, alice, "before")
+        val aliceAgain = CompanionDirectBinding(alice.peer, ByteArray(32) { 0x77 })
+        listed(m, 3, aliceAgain, generation = 9uL)
+        assertEquals(listOf("before"), m.messages(alice).map { it.text }, "both listed: the old chat keeps them")
+        listed(m, 0, null)  // the device drops the old chat
+        assertEquals(listOf("before"), m.messages(aliceAgain).map { it.text }, "moved without another read")
+        assertTrue(m.messages(alice).isEmpty())
+        // Another device's chat is never given them.
+        val n = app(Disk())
+        read(n, 0 to alice, 3 to bob)
+        send(n, alice, "mine")
+        listed(n, 0, null)
+        assertTrue(n.messages(bob).isEmpty())
+    }
+
+    @Test
     fun aChatTheDeviceNoLongerListsWaitsTenMinutesThenGoes() {
         val disk = Disk()
         val first = app(disk)

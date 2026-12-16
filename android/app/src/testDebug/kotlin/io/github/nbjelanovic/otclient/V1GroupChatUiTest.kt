@@ -102,10 +102,10 @@ class V1GroupChatUiTest {
         messages(V1GroupChatState(available = true), sent)
         ui.onNodeWithText("Group chat · no messages yet").assertExists()
         ui.onNodeWithText("Crew").performClick()
+        // I-395: the box stops at the group limit instead of taking more.
         ui.onNodeWithText("Message").performTextInput("x".repeat(81))
-        ui.onNodeWithText("Shorten your message before sending.").assertExists()
-        ui.onNodeWithText("81/80").assertExists()
-        ui.onNodeWithText("Send").assertIsNotEnabled()
+        ui.onNodeWithText("80/80").assertExists()
+        ui.onNodeWithText("Shorten your message before sending.").assertDoesNotExist()
         ui.onNodeWithText("Message").performTextClearance()
         ui.onNodeWithText("Message").performTextInput("Camp at 6")
         ui.onNodeWithText("Send").performClick()
