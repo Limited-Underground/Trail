@@ -82,9 +82,6 @@ HeltecV4GnssSnapshot g_gnss_snapshot;
 // Both the collector's publication and ConfigurationBaseAuthority run on app_main.
 device_parameters::Snapshot g_parameters_snapshot;
 
-#if OPENTRAIL_LORA_LINK_TEST
-// Bench diagnostic: every status reply served to a phone.
-std::atomic<std::uint32_t> g_snapshot_served_count{0};
 // I-258: the stored owner's generation (0: no owner), for the protected link's context.
 std::atomic<std::uint32_t> g_owner_generation{0};
 
@@ -94,6 +91,10 @@ std::uint32_t fresh_owner_generation() {
     while (value == 0) value = esp_random();
     return value;
 }
+
+#if OPENTRAIL_LORA_LINK_TEST
+// Bench diagnostic: every status reply served to a phone.
+std::atomic<std::uint32_t> g_snapshot_served_count{0};
 std::atomic<std::uint32_t> g_snapshot_served_refused{0};
 std::atomic<std::uint8_t> g_snapshot_served_gnss{0xFF};
 std::atomic<std::uint32_t> g_snapshot_served_revision{0};
