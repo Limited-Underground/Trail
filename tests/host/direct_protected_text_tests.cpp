@@ -1332,6 +1332,19 @@ void radio_conversation() {
     CHECK(radio_a.delivery(slot_a, gen_a, 7, phase) == DirectResult::ok &&
           phase == DirectConfigurationDelivery::delivered);
 
+    f5_test::active_case = "I-396: chat pass step times";
+    CHECK((radio_a.take_step_times() == std::array<std::uint32_t, DirectConversationRadio::kSteps>{}));
+    static std::int64_t fake_us = 0;
+    radio_a.set_step_clock(+[]() -> std::int64_t { return fake_us += 1000; });
+    radio_a.service(true, true);
+    const auto steps = radio_a.take_step_times();
+    // Each step the pass reached took one tick of the fake clock (1000 us).
+    CHECK(steps[static_cast<std::size_t>(DirectConversationRadio::Step::owner)] == 1000);
+    CHECK(steps[static_cast<std::size_t>(DirectConversationRadio::Step::rekey)] == 1000);
+    CHECK(steps[static_cast<std::size_t>(DirectConversationRadio::Step::text_session)] == 1000);
+    CHECK((radio_a.take_step_times() == std::array<std::uint32_t, DirectConversationRadio::kSteps>{}));
+    radio_a.set_step_clock(nullptr);
+
     f5_test::active_case = "chat radio: a queued copy past its delivery time never launches";
     CHECK(radio_a.send(slot_a, gen_a, 12, hello.data(), hello.size()) == DirectResult::ok);
     for (int i = 0; i < 20 && !queue_a.queued; ++i) {

@@ -299,6 +299,14 @@ A host case now covers a chat whose verified record names another chat: the radi
 Group join repeats now carry a random jitter and go on until the join's deadline, and a joiner resends Noise
 message 1 when the admin's Reply comes again without Noise 2 (I-392; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0479-group-join-repeats-are-jittered-and-go-on-until-the-deadline-i-392)).
+Group pair starts and bindings now have fixed signed-byte vectors (I-041; host-tested in a topic;
+[progress entry](PROGRESS_LOG.md#ot-0476-fixed-signed-byte-vectors-for-group-pair-start-and-binding-i-041)).
+Chat requests from others now wait on the board while the same owner's phone is away, up to 3, and are
+forgotten for another owner (I-282; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0482-waiting-chat-requests-stay-while-the-same-owners-phone-is-away-i-282)).
+The chat pass now logs where its time goes, step by step; the ~200 ms pass was already there at #444, not new in
+#480 (I-396; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0480-the-chat-pass-logs-where-its-time-goes-i-396)).
 The protected link's context now carries the stored owner's generation, a fresh random value per owner (I-258;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0472-the-protected-links-context-carries-a-real-owner-generation-i-258)).
