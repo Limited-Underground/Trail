@@ -288,6 +288,8 @@ pending;
 The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0458-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
+A host case now covers a chat whose verified record names another chat: the radio does not open it (I-191;
+[progress entry](PROGRESS_LOG.md#ot-0475-a-host-case-for-a-chat-whose-verified-record-names-another-chat-i-191)).
 Chats outside a group are now kept on the phone across an app restart: the history, and the sent texts the
 other phone has not collected yet, which go again by themselves (I-236; one encrypted file; host-tested in a
 topic, bench pending;

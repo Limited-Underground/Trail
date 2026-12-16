@@ -2,6 +2,21 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-16
+
+### OT-0475 A host case for a chat whose verified record names another chat (I-191)
+
+Part of #100. Desk work, tests only; no board touched.
+
+- Opening a chat on the radio (and so its key renewal) checks that the chat's scope holds a verified D-112 record
+  naming exactly that chat (`DirectConversationRadio::open`). No host case had a record that reads fine but names
+  another chat, so removing that comparison went unnoticed (Trail PR #352 review).
+- New case `scope-mismatch` in `direct_protected_text_tests`: board B makes chats with A and with C (same board
+  identity); B's radio is lent the stores of its chat with C for its chat with A. The record reads and names the
+  other chat, so the radio does not open it, holds no identity, claims no lanes and sends nothing; with B's own
+  stores it opens. Checked by removing the comparison: the case then fails.
+- Host: `direct_protected_text_tests` 10 cases (`security_current_source_ci.py` runs the new one).
+
 ## 2026-12-15
 
 ### OT-0460 Chats outside a group are kept on the phone across an app restart (I-236)
