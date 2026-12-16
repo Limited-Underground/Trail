@@ -13,11 +13,12 @@ Part of #95. Desk work; no board or phone touched.
   Start a chat sends. The board side behaved as designed (I-391, #492).
 - When the device reports the start, the phone begins at once: a new host test runs it as the app does (service
   start reads on, the device saying "waiting" first).
-- What ends a quiet restart on the phone before that: a new connection (`V1PeopleNearby.linkChanged`), which
-  D-309's quiet reconnect after a slow request causes (the bench had a slow board loop, I-396); the device also
-  forgets the request with the old connection. The next try then waited `DIRECT_AUTO_RESTART_MILLIS` (10 minutes),
-  so the person started a chat by hand. Fix: a quiet restart cut short by a new connection goes again on the new
-  one; a restart the other device did not answer still waits 10 minutes (D-306).
+- The bench's own cause turned out to be on the board: a later R1 showed board B never takes board A's answer
+  (I-391, with the firmware session). This change is a separate safeguard on the phone.
+- A new connection (`V1PeopleNearby.linkChanged`) ends the phone's quiet restart, and the device forgets the
+  request with the old connection. D-309's quiet reconnect after a slow request is one such connection. The next
+  try then waited `DIRECT_AUTO_RESTART_MILLIS` (10 minutes). Now a quiet restart cut short by a new connection
+  goes again on the new one; a restart the other device did not answer still waits 10 minutes (D-306).
 - The S24 kept no log of the restart. Each step now goes to the app's operation log by name only (`Chat restart:
   ASKED`, `ASK_TAKEN`, `ANSWERED`, `START_READ`, `LINK_CHANGED`, `NO_ANSWER`, `NO_REQUEST`, `CONNECTED` and the
   others in `V1RestartStep`), so the next bench shows where a restart stops.
