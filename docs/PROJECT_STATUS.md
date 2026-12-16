@@ -329,6 +329,7 @@ once, so it should take about 16 ms in place of about 200 (I-396; host-tested in
 The protected link's context now carries the stored owner's generation, a fresh random value per owner (I-258;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0472-the-protected-links-context-carries-a-real-owner-generation-i-258)).
+Old test notes and one backlog line no longer name an unrelated private project or a private folder path (wording only).
 The location acceptance checklist now carries the D-286 to D-291 bench cases (I-345; documentation, every case
 NOT RUN; [progress entry](PROGRESS_LOG.md#ot-0477-the-location-checklist-carries-the-d-286-to-d-291-bench-cases-i-345)).
 Chats outside a group are now kept on the phone across an app restart: the history, and the sent texts the
