@@ -4,6 +4,10 @@
 // protected connection. When the phone disconnects, or another owner or
 // connection takes its place, the board forgets it (BoardDiscovery::phone_gone),
 // like the other state of a phone session. Replies to others' probes go on.
+// I-282: requests from others waiting for an answer stay while the owner is
+// the same (DESIGN.md 3.5: up to 3 wait while the phone is away), across a
+// disconnect and a new connection; a phone of another owner (another owner
+// generation, I-258) finds none (BoardDiscovery::owner_changed).
 // The board reaches its owner only through PhoneBoundDiscovery below, which
 // checks the phone on every use and once per main-loop tick.
 
@@ -15,7 +19,7 @@ namespace opentrail::companion::discovery {
 
 class DiscoveryPhoneWatch {
 public:
-    enum class Change : std::uint8_t { none, gone, replaced };
+    enum class Change : std::uint8_t { none, gone, replaced, new_owner };
 
     Change observe(const DeviceNameAuthority& now, BoardDiscovery& discovery) {
         const bool linked = now.phase == DeviceNamePhase::connected || now.phase == DeviceNamePhase::ready;
@@ -26,14 +30,23 @@ public:
             return Change::gone;
         }
         const bool replaced = had_phone_ && !same(now.context, phone_);
+        // The owner last linked, also across a disconnect.
+        const bool new_owner = had_owner_ && !same_owner(now.context, phone_);
         phone_ = now.context;
         had_phone_ = true;
-        if (replaced) discovery.phone_gone();
+        had_owner_ = true;
+        if (new_owner) discovery.owner_changed();
+        else if (replaced) discovery.phone_gone();
         discovery.set_phone_linked(true);
-        return replaced ? Change::replaced : Change::none;
+        return new_owner ? Change::new_owner : replaced ? Change::replaced : Change::none;
     }
 
 private:
+    // I-282: the same owner: device, runtime, owner and owner generation.
+    static bool same_owner(const DeviceNameContext& a, const DeviceNameContext& b) {
+        return a.device == b.device && a.runtime == b.runtime && a.owner == b.owner &&
+               a.owner_generation == b.owner_generation;
+    }
     // Owner, owner generation, connection and session: any change is another phone session.
     static bool same(const DeviceNameContext& a, const DeviceNameContext& b) {
         return a.device == b.device && a.runtime == b.runtime && a.owner == b.owner &&
@@ -42,6 +55,7 @@ private:
     }
     DeviceNameContext phone_{};
     bool had_phone_{false};
+    bool had_owner_{false};
 };
 
 // The board's only way in to its people-nearby owner. Every use (a phone

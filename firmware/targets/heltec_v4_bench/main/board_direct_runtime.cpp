@@ -182,6 +182,7 @@ private:
         using Change = companion::discovery::PhoneBoundDiscovery::Change;
         if (change == Change::gone) ESP_LOGI(kTag, "people nearby: phone gone; its state forgotten");
         if (change == Change::replaced) ESP_LOGI(kTag, "people nearby: another phone session; earlier state forgotten");
+        if (change == Change::new_owner) ESP_LOGI(kTag, "people nearby: another owner; waiting requests forgotten too");
     }
     std::optional<companion::discovery::BoardDiscovery> discovery_;
     companion::discovery::DiscoveryPeerPolicy* policy_{nullptr};

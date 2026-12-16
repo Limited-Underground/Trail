@@ -49,6 +49,24 @@ its fourth copy (about 16 s), and the admin gave up after 2 minutes.
   resend, a new case fails. These join tests are not in the CI matrix (noted as I-397); run here by hand
   against the pinned libsodium. Firmware (ESP-IDF 6.0.2, esp32s3, offline): without Link Test 738,784 B, with Link Test
   1,137,120 B, 0 warnings each. Not bench-tested.
+### OT-0482 Waiting chat requests stay while the same owner's phone is away (I-282)
+
+Part of #100. Desk work; no board or phone touched. Built on I-258 (OT-0472), whose owner generation tells
+owners apart. Coordinator's choice (2026-12-16): build it as I-282 recommends.
+
+- The board forgot every people-nearby state when its phone disconnected or the connection changed
+  (`BoardDiscovery::phone_gone`), including requests from other people waiting for an answer. DESIGN.md 3.5 wants
+  up to 3 to wait in RAM while the phone is away, so they show when it comes back.
+- `phone_gone` now forgets only the phone's own data (its list, its own request, every start, every frame not yet
+  sent) and keeps others' waiting requests (at most 3) with what keeps their copies from showing again (answered
+  and dismissed requests, mutes, the new-request budget). The new `owner_changed` also forgets the waiting
+  requests. `DiscoveryPhoneWatch` remembers the last owner (device, runtime, owner, owner generation) across a
+  disconnect: the same owner reconnecting or on another connection keeps them; another owner generation, after
+  a disconnect or in place of a linked phone, gets `new_owner` and finds none. RAM only; a restart still forgets all.
+- Tests: `discovery_board_tests` 19 (`waiting_requests_stay_for_the_same_owner`: four requests, the newest three
+  held across a disconnect, a reconnect and another connection, the phone's own list and request gone, none for
+  another owner either way); `discovery_requests_tests` 22. Checked by mutation both ways (forgetting on a
+  disconnect, keeping for a new owner): each fails the case. Not bench-tested.
 
 ### OT-0477 The location checklist carries the D-286 to D-291 bench cases (I-345)
 
