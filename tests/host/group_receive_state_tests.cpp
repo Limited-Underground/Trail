@@ -66,9 +66,13 @@ public:
         return KvError::none;
     }
 
-    KvError erase_key(const char*, const char*, const char*) override {
-        expect(false, "receiving must not erase retained history");
-        return KvError::io_failure;
+    // Only I-160's forget erases; receiving never does.
+    KvError erase_key(const char* partition, const char* name, const char* key) override {
+        expect(allow_erase, "receiving must not erase retained history");
+        check_store(partition, name);
+        target_ = slot(key);
+        staged_.clear();
+        return KvError::none;
     }
 
     KvError commit(const char* partition, const char* name) override {
@@ -81,6 +85,7 @@ public:
     }
 
     Fault fault{Fault::none};
+    bool allow_erase{false};
 
 private:
     static void check_store(const char* partition, const char* name) {
@@ -340,6 +345,38 @@ void invalid_history_stays_unavailable() {
 
 }  // namespace
 
+// I-160: Clear frees every history this board holds for the group, and only
+// those: other groups and other boards' histories stay.
+void forget_frees_a_groups_histories() {
+    Media media;
+    Backend backend(media);
+    backend.allow_erase = true;
+    auto group = [](std::uint64_t n) { return GroupName{kGroup.admin, kGroup.group_id + n}; };
+    for (std::uint64_t g = 1; g <= 2; ++g)
+        for (std::uint8_t sender = 0; sender < kGroupOtherMembers; ++sender) {
+            GroupReceiveState state(backend, group(g), kLocal, member(static_cast<std::uint8_t>(10 + sender)));
+            expect(state.initialize() == Error::none, "two groups' histories");
+        }
+    std::size_t free = 0, needed = 0;
+    const GroupName one[] = {group(1)};
+    expect(GroupReceiveState::census(backend, kLocal, one, 1, free, needed) == Error::none &&
+               free == GroupReceiveState::kRetainedSenders - 2 * kGroupOtherMembers, "ten held");
+    GroupMemberId other = kLocal;
+    other[0] ^= 1;
+    expect(GroupReceiveState::forget(backend, other, group(1)) == Error::none, "another board: nothing");
+    expect(GroupReceiveState::census(backend, kLocal, one, 1, free, needed) == Error::none &&
+               free == GroupReceiveState::kRetainedSenders - 2 * kGroupOtherMembers, "still ten");
+    expect(GroupReceiveState::forget(backend, kLocal, group(1)) == Error::none, "freed");
+    expect(GroupReceiveState::census(backend, kLocal, one, 1, free, needed) == Error::none &&
+               free == GroupReceiveState::kRetainedSenders - kGroupOtherMembers && needed == kGroupOtherMembers,
+           "the cleared group holds none; the other group keeps its five");
+    const GroupName second[] = {group(2)};
+    expect(GroupReceiveState::census(backend, kLocal, second, 1, free, needed) == Error::none && needed == 0,
+           "the other group still holds all five");
+    expect(GroupReceiveState::forget(backend, GroupMemberId{}, group(1)) == Error::invalid_scope, "no board");
+    expect(GroupReceiveState::forget(backend, kLocal, GroupName{}) == Error::invalid_scope, "no group");
+}
+
 int main() {
     window_survives_reopen();
     admission_before_storage();
@@ -347,5 +384,6 @@ int main() {
     interrupted_updates();
     invalid_history_stays_unavailable();
     census_counts_what_live_groups_can_still_claim();
-    std::cout << "durable group receive state: 6 scenario groups passed\n";
+    forget_frees_a_groups_histories();
+    std::cout << "durable group receive state: 7 scenario groups passed\n";
 }
