@@ -450,7 +450,8 @@ bool BoardGroupMessagesRuntime::view(std::uint64_t group, companion::GroupMember
     roster::Roster held{};
     roster::Digest digest{};
     bool owned = false;
-    if (!owner || !owner->messaging_roster(group, held, digest, owned) || held.member_count == 0) return false;
+    bool ended = false;
+    if (!owner || !owner->messaging_roster(group, held, digest, owned, ended) || held.member_count == 0) return false;
     out = {};
     out.admin = held.members[0].key;
     for (std::size_t i = 0; i < held.member_count; ++i)
@@ -459,6 +460,7 @@ bool BoardGroupMessagesRuntime::view(std::uint64_t group, companion::GroupMember
     out.digest = digest;
     out.rule = held.location_rule;
     out.member_count = held.member_count;
+    out.ended = ended;
     for (std::size_t i = 0; i < held.member_count; ++i) out.members[i] = held.members[i].key;
     return true;
 }

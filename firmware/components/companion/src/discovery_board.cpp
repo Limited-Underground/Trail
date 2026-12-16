@@ -49,6 +49,7 @@ void BoardDiscovery::forget_exchanges() {
     drop_queued(false);
     requests_.reset();
     starts_ = {};
+    start_read_ = {};
     next_request_ms_ = next_answer_ms_ = 0;
 }
 
@@ -91,13 +92,27 @@ bool BoardDiscovery::queue(const Frame& frame, std::uint64_t not_before_ms) {
     return true;
 }
 
+void BoardDiscovery::expire_starts(std::uint64_t now_ms) {
+    for (std::size_t i = 0; i < starts_.size(); ++i) {
+        if (starts_[i] && starts_[i]->machine_deadline_ms <= now_ms) {
+            starts_[i].reset();
+            start_read_[i] = false;
+            ++start_counters_.starts_expired;
+        }
+    }
+}
+
 void BoardDiscovery::pull_starts(std::uint64_t now_ms) {
+    expire_starts(now_ms);
     while (auto start = requests_.take_start(now_ms)) {
         auto* place = &starts_[0];
         for (auto& s : starts_) {
             if (!s || s->machine_deadline_ms <= now_ms) { place = &s; break; }
             if (s->machine_deadline_ms < (*place)->machine_deadline_ms) place = &s;
         }
+        // A live start that gives way ends unclaimed.
+        if (*place && (*place)->machine_deadline_ms > now_ms) ++start_counters_.starts_expired;
+        start_read_[static_cast<std::size_t>(place - starts_.data())] = false;
         *place = *start;
     }
 }
@@ -159,6 +174,7 @@ bool BoardDiscovery::on_frame(const std::uint8_t* data, std::size_t size, std::u
         }
         case wire::FrameType::answer:
             if (requests_.on_answer(frame.answer, now_ms)) {
+                ++start_counters_.answers_taken;
                 pull_starts(now_ms);
                 // Answered: give the pairing room before repeating the request
                 // (a repeat brings the real answer back if this one was forged).
@@ -343,6 +359,9 @@ DirectConfigurationResult BoardDiscovery::discovery(const DirectConfigurationCom
             }
             if (oldest == nullptr) { result.status = Status::busy; break; }
             const auto& s = **oldest;
+            auto& read = start_read_[static_cast<std::size_t>(oldest - starts_.data())];
+            if (!read) ++start_counters_.starts_read;
+            read = true;
             result.status = Status::ok;
             result.discovery.role = s.role == PairingRole::initiator ? 1 : 2;
             result.discovery.again = s.again ? 1 : 0;
@@ -371,6 +390,8 @@ std::optional<PairingStart> BoardDiscovery::claim_start(PairingRole role, std::u
         if (s && s->machine_deadline_ms > now_ms && s->role == role && s->code == code) {
             auto claimed = s;
             s.reset();
+            start_read_[static_cast<std::size_t>(&s - starts_.data())] = false;
+            ++start_counters_.starts_claimed;
             return claimed;
         }
     }
@@ -394,6 +415,7 @@ void BoardDiscovery::reset() {
     outbox_ = {};
     handed_ = {};
     starts_ = {};
+    start_read_ = {};
     search_until_ms_ = next_probe_ms_ = next_request_ms_ = next_answer_ms_ = 0;
 }
 

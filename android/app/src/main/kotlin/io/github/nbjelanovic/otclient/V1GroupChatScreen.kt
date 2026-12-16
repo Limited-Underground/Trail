@@ -161,7 +161,7 @@ internal fun V1GroupConversationScreen(
         val max = historyScroll.maxValue
         if (followNewest && max < Int.MAX_VALUE && historyScroll.value != max) historyScroll.scrollTo(max)
     }
-    val canSend = chat.available != false && entry.group != null && !entry.group.distrusted
+    val canSend = chat.available != false && entry.group != null && entry.group.active
     val pause = chat.pause(entry.groupId)
     // I-331: a group Send the app turns away always says why; with no reason from the app, a short one is shown here.
     var sendRefused by remember(key) { mutableStateOf(false) }
@@ -189,6 +189,8 @@ internal fun V1GroupConversationScreen(
             when {
                 chat.available == false -> Text("This device's software can't send group messages.",
                     style = MaterialTheme.typography.bodySmall)
+                // I-158 / D-231: an ended group keeps its history; nothing more goes.
+                entry.group?.ended == true -> Text(GROUP_ENDED_CHAT, style = MaterialTheme.typography.bodySmall)
                 entry.group == null || entry.group.distrusted ->
                     Text("Connect to your device to send to this group.", style = MaterialTheme.typography.bodySmall)
             }
