@@ -292,6 +292,9 @@ The board now logs what became of each answer to its own start-again request (ta
 claimed, or ended unclaimed); the 12-16 R1 failure came from a begin that never reached the board (I-391;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0481-the-board-logs-what-became-of-a-start-again-answer-i-391)).
+Clear now frees a group's message records, so a board is no longer limited to about four groups in its life
+(I-160; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0473-clear-frees-a-groups-message-records-i-160)).
 The protected link's context now carries the stored owner's generation, a fresh random value per owner (I-258;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0472-the-protected-links-context-carries-a-real-owner-generation-i-258)).

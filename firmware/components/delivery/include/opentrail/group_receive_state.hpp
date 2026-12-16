@@ -73,6 +73,12 @@ public:
                                                        const GroupMemberId& local,
                                                        const identity::roster::GroupName* groups, std::size_t count,
                                                        std::size_t& free, std::size_t& needed);
+    // I-160: frees every history `local` holds for `group` (Clear). Each is
+    // erased and read back absent. Safe for any group gone from the board: a
+    // rejoin comes with new pair keys, so no earlier frame can be replayed.
+    [[nodiscard]] static GroupReceiveStateError forget(persistence::PersistentKvBackend& backend,
+                                                       const GroupMemberId& local,
+                                                       const identity::roster::GroupName& group);
 
 private:
     using Window = GroupInbox::Window;

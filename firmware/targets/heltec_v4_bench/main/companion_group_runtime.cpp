@@ -27,6 +27,8 @@ MemberAcceptedHandler g_accepted_handler = nullptr;
 void* g_accepted_context = nullptr;
 GroupRecordsRoomHandler g_room_handler = nullptr;
 void* g_room_context = nullptr;
+GroupForgetRecordsHandler g_forget_records_handler = nullptr;
+void* g_forget_records_context = nullptr;
 
 class BoardGroupPlatform final : public companion::GroupConfigurationPlatform {
 public:
@@ -116,6 +118,12 @@ public:
                                                    const identity::roster::Fingerprint& local) noexcept override {
         return g_room_handler == nullptr ? companion::GroupRecordsRoom::room
                                          : g_room_handler(g_room_context, groups, count, local);
+    }
+
+    bool forget_group_records(const identity::roster::GroupName& group, const identity::roster::Fingerprint& local,
+                              bool numbers) noexcept override {
+        return g_forget_records_handler == nullptr ||
+               g_forget_records_handler(g_forget_records_context, group, local, numbers);
     }
 
     bool wipe_group_pair_keys(std::uint64_t group) noexcept override {
@@ -296,6 +304,11 @@ void register_group_message_handler(GroupMessageHandler handler, void* context) 
 void register_group_records_room_handler(GroupRecordsRoomHandler handler, void* context) {
     g_room_context = context;
     g_room_handler = handler;
+}
+
+void register_group_forget_records_handler(GroupForgetRecordsHandler handler, void* context) {
+    g_forget_records_context = context;
+    g_forget_records_handler = handler;
 }
 
 void register_member_accepted_handler(MemberAcceptedHandler handler, void* context) {

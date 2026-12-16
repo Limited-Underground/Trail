@@ -58,9 +58,13 @@ public:
         return KvError::none;
     }
 
-    KvError erase_key(const char*, const char*, const char*) override {
-        expect(false, "number reservations must never erase their record");
-        return KvError::io_failure;
+    // Only I-160's forget erases; a reservation never does.
+    KvError erase_key(const char* partition, const char* space, const char* key) override {
+        expect(allow_erase, "number reservations must never erase their record");
+        check_address(partition, space, key);
+        target_ = index(key);
+        staged_.clear();
+        return KvError::none;
     }
 
     KvError commit(const char* partition, const char* space) override {
@@ -80,6 +84,7 @@ public:
     bool fail_commit_after_write{false};
     bool fail_readback{false};
     bool wrong_readback{false};
+    bool allow_erase{false};
 
 private:
     static void check_address(const char* partition, const char* space, const char* key) {
@@ -250,6 +255,40 @@ void census_counts_live_groups_that_have_not_sent() {
     expect(GroupMessageNumbers::census(backend, kSender, none, 1, free, missing) == Error::invalid_scope, "no group");
 }
 
+// I-160: a group this sender can never send in again frees its record; the
+// next group then has room, and the freed record is not read back.
+void forget_frees_the_record() {
+    Media media;
+    Backend backend(media);
+    backend.allow_erase = true;
+    auto group = [](std::uint64_t id) { return GroupName{kGroup.admin, id}; };
+    for (std::uint64_t id = 1; id <= GroupMessageNumbers::kRecords; ++id) {
+        GroupMessageNumbers held(backend, group(id), kSender);
+        expect(held.initialize() == Error::none, "fill every record");
+    }
+    std::size_t free = 0, missing = 0;
+    const GroupName next[] = {group(100)};
+    expect(GroupMessageNumbers::census(backend, kSender, next, 1, free, missing) == Error::none &&
+               free == 0 && missing == 1, "full before");
+    // Another sender's record, or a group with none, is left alone.
+    Fingerprint other = kSender;
+    other[0] ^= 1;
+    expect(GroupMessageNumbers::forget(backend, other, group(3)) == Error::none, "not this sender's: nothing");
+    expect(GroupMessageNumbers::forget(backend, kSender, group(99)) == Error::none, "no record: nothing");
+    expect(GroupMessageNumbers::census(backend, kSender, next, 1, free, missing) == Error::none && free == 0,
+           "still full");
+    expect(GroupMessageNumbers::forget(backend, kSender, group(3)) == Error::none, "freed");
+    expect(GroupMessageNumbers::census(backend, kSender, next, 1, free, missing) == Error::none &&
+               free == 1 && missing == 1, "room for the next group");
+    const GroupName gone[] = {group(3)};
+    expect(GroupMessageNumbers::census(backend, kSender, gone, 1, free, missing) == Error::none && missing == 1,
+           "the freed group holds no record");
+    GroupMessageNumbers fresh(backend, group(100), kSender);
+    expect(fresh.initialize() == Error::none, "a new group starts clean");
+    expect(GroupMessageNumbers::forget(backend, Fingerprint{}, group(3)) == Error::invalid_scope, "no sender");
+    expect(GroupMessageNumbers::forget(backend, kSender, GroupName{}) == Error::invalid_scope, "no group");
+}
+
 void faults() {
     for (int stage = 0; stage < 6; ++stage) {
         Media media;
@@ -322,7 +361,8 @@ int main() {
     restart_leaves_no_gap();
     identities_and_bounds();
     census_counts_live_groups_that_have_not_sent();
+    forget_frees_the_record();
     faults();
     exhaustion_and_corruption();
-    std::cout << "group message numbers: 6 scenario groups passed\n";
+    std::cout << "group message numbers: 7 scenario groups passed\n";
 }
