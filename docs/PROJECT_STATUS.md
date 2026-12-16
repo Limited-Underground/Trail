@@ -361,6 +361,8 @@ renewing its keys), by the chat's ID (I-380; host-tested in a topic, bench pendi
 A chat whose text went 2 minutes with nothing heard from the other board now says "Not answering since <time>"
 and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
+The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
+topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
 The message box now stops at the device's limit instead of taking more than one message holds, and a
 "Joined" note goes once its group is left and cleared (I-395; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0484-the-message-box-stops-at-the-limit-a-joined-note-goes-with-its-group-i-395)).

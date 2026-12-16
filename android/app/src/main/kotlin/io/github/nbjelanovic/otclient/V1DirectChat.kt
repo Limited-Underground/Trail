@@ -562,6 +562,8 @@ internal class BleDirectSession(
 
     /** A new protected connection: read the board's chats and blocked devices. */
     fun connected() {
+        // I-406 (2026-12-16 bench): "Your device isn't connected" stayed in the chat after the device came back.
+        if (store.notice == V1DirectChatRules.ACTION_NOT_CONNECTED) notify(null)
         store.model.linkChanged()
         // I-373 (2026-12-16 bench, R1): a quiet restart the new connection cuts short (the device forgets this
         // phone's request with the old connection, D-309's quiet reconnect included) goes again on this one, not
