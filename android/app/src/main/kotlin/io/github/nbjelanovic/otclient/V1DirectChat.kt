@@ -59,6 +59,10 @@ internal object V1DirectChatRules {
     /** I-330: shown when a Send was turned away and no reason came with it (the app between screens, say). */
     const val NOT_SENT = "Not sent. Try again in a moment."
 
+    /** I-349: under the other device's ID on the chat-by-code review card. */
+    const val REVIEW_HELP = "This is the other device's ID. The chat shows their device's name once it arrives. " +
+        "Accept to start the chat; the other person accepts on their phone too."
+
     /** What the chat says under its messages: the app's reason, or [NOT_SENT] after a Send turned away without one. */
     fun notice(state: V1DirectChatState, chat: CompanionDirectBinding, sendRefused: Boolean): String? =
         state.noticeFor(chat) ?: NOT_SENT.takeIf { sendRefused }
