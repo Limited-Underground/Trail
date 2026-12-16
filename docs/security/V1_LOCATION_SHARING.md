@@ -20,7 +20,7 @@ The admin chooses the group's rule. The device applies the current signed roster
 
 Sharing with a group stays on through roster updates: each new member was accepted by every member's tap before their devices pair (D-059 part 4), so no new consent is asked. When a member stops sharing under Required, their device stops sending at once; the roster entry stays and group participation pauses until they share again or leave.
 
-D-059 part 3 says a device stops sending positions to a member it has not heard from with the current roster for 10 minutes. The code instead sends that member one position every 10 minutes until it answers (I-338, left for the owner). With the 5-minute interval a silent member gets a position every 10 minutes instead of every 5.
+A device that has not heard from a member with the current roster for 10 minutes stops sending that member positions at the normal interval and sends one every 30 minutes instead, so two people who walk out of range and come back resume sharing by themselves; the full rate resumes once the member is heard (D-059 part 3, D-309 (5), D-313; built in [Trail PR #462](https://github.com/Limited-Underground/Trail/pull/462), I-338).
 
 ## Direct consent (requirement 7)
 
