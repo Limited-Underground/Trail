@@ -23,7 +23,8 @@ notes `i391-r1-log-reading-2026-12-16.md`).
 - Host: `discovery_board_tests` 19 (new `the_holding_boards_start_waits_two_minutes_for_its_phone`: an answer
   to a start-again request makes a start that the phone reads once and claims in time; read but begun 128 s
   later, as on the bench, it is gone and cannot be claimed). The board side behaves as designed; the missing
-  begin is for the app (I-373). Not bench-tested.
+  begin is for the app (I-373). Firmware (ESP-IDF 6.0.2, esp32s3, offline): without Link Test 738,992 B, with
+  Link Test 1,137,760 B, 0 warnings each. Not bench-tested.
 
 ### OT-0477 The location checklist carries the D-286 to D-291 bench cases (I-345)
 
