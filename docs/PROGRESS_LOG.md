@@ -19,7 +19,8 @@ Part of #100. Desk work; no board touched. From the 2026-12-16 bench (step N1): 
   `chat_steps_ms owner=... location=...` beside `loop_timing` whenever a pass took 20 ms or more. The next
   bench names the slow step; the fix follows from it.
 - Tests: `direct_protected_text_tests` (step times with a fake clock: each reached step measured, a take clears
-  them, none without a clock). Firmware build below. Not bench-tested.
+  them, none without a clock). Firmware (ESP-IDF 6.0.2, esp32s3, offline): without Link Test
+  738,784 B, with Link Test 1,137,632 B, 0 warnings each. Not bench-tested.
 
 ### OT-0477 The location checklist carries the D-286 to D-291 bench cases (I-345)
 
