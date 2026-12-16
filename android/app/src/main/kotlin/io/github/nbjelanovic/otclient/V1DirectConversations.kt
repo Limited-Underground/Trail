@@ -578,6 +578,21 @@ class V1DirectConversations(
      * Ask for the oldest sent message still on its way to the other board; else, in turn, one that
      * reached the other device but is not yet collected by the other phone (D-264).
      */
+    /**
+     * I-395 (2026-12-16 bench): a text this phone sent in the last [DIRECT_FRESH_SEND_MILLIS] that the other device
+     * has not taken yet. While one is out the phone asks its device every second, so Delivered shows soon after it
+     * happens instead of after "Sent to your device" stayed for a while.
+     */
+    fun freshSendOut(): Boolean {
+        val now = nowMillis()
+        return conversations.any { chat ->
+            chat.composerEnabled && messages[chat.binding].orEmpty().any {
+                it.outgoing && it.generation == chat.generation && now - it.atMillis in 0 until DIRECT_FRESH_SEND_MILLIS &&
+                    (it.delivery == null || it.delivery == CompanionDirectDelivery.QUEUED)
+            }
+        }
+    }
+
     fun pollDelivery(binding: CompanionDirectBinding): CompanionDirectCommand? {
         val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
         val sent = messages[binding]?.filter { it.outgoing && it.generation == conversation.generation }.orEmpty()
@@ -889,6 +904,11 @@ class V1DirectConversations(
     private fun park(binding: CompanionDirectBinding, now: Long) {
         if (slots.any { it?.binding == binding }) return  // still listed in another slot
         if (endedHere.remove(binding)) { forget(binding); return }
+        // I-395 (2026-12-16 bench): the same device's new chat is already listed (started again, in another place):
+        // the messages move there now. Carried, they moved only at that chat's next read, so it showed "No messages
+        // yet" for a while.
+        slots.firstOrNull { it != null && it.binding != binding && it.binding.peer.contentEquals(binding.peer) }
+            ?.let { adopt(binding, it.binding); return }
         carried.put(hex(binding.peer), binding to now)?.let { (older, _) -> if (older != binding) forget(older) }
     }
 

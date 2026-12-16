@@ -4,6 +4,24 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
+### OT-0486 A restarted chat shows its history at once; a sent text is followed every second (I-395)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-395 (2026-12-16 bench of `ac2144b2`), the two items left after OT-0484:
+  (2) right after Accept the chat showed "No messages yet" for a while. When a chat starts again, the device lists
+  the same device's new chat in another place before it drops the old one. The old chat's messages then moved only
+  at the new chat's next read (up to about 30 s for a Ready chat). `V1DirectConversations.park` now moves them at
+  once to the same device's chat already listed.
+  (3) "Sent to your device" stayed a while before Delivered: the phone asked its device every 3 s, and delivery
+  only every other time. For a minute after a text is sent, while the other device has not taken it, the phone now
+  asks every second (`freshSendOut`, `DIRECT_FRESH_SEND_MILLIS`).
+- Host tests: `V1DirectSavedChatsTest.theOldChatsMessagesMoveAtOnceToTheSameDevicesNewChat`,
+  `BleDirectSessionTest.aTextJustSentIsFollowedEverySecondUntilItIsDelivered`. Android unit tests and lint as in CI
+  (results in the PR).
+- Bench: R2 (chat by code after End): the new chat shows the old messages straight after Accept; a text shows
+  Delivered within a few seconds of the other board taking it.
+
 ### OT-0483 The other person's position is asked for while the service runs (I-393)
 
 Part of #100. Desk work; no board or phone touched.

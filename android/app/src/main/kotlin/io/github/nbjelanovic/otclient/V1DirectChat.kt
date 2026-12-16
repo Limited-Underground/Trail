@@ -450,6 +450,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
 
 internal const val DIRECT_POLL_FAST_MILLIS = 1_000L
 internal const val DIRECT_POLL_MILLIS = 3_000L
+/** I-395: how long after a send the phone asks every second for its delivery. */
+internal const val DIRECT_FRESH_SEND_MILLIS = 60_000L
 /** Every this many polls the conversations are read again (a new key, an end from the other side). */
 internal const val DIRECT_READ_EVERY_TICKS = 10
 /**
@@ -528,6 +530,8 @@ internal class BleDirectSession(
         if (store.people.active) return DIRECT_POLL_FAST_MILLIS
         val invite = store.model.invite
         if (invite is V1DirectInvite.Waiting || invite is V1DirectInvite.Finishing) return DIRECT_POLL_FAST_MILLIS
+        // I-395: a text just sent is followed every second until the other device has it (at most a minute).
+        if (store.model.freshSendOut()) return DIRECT_POLL_FAST_MILLIS
         return when {
             store.model.conversations.isNotEmpty() -> DIRECT_POLL_MILLIS
             // D-295: a chat may be started again from the other side.
