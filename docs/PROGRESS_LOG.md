@@ -4,6 +4,26 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
+### OT-0479 Group join repeats are jittered and go on until the deadline (I-392)
+
+Part of #99. Desk work; no board touched. From the 2026-12-16 bench (step Q1): the first join failed because the
+admin's 137-byte confirmation went out three times while the joiner transmitted, the joiner went quiet after
+its fourth copy (about 16 s), and the admin gave up after 2 minutes.
+
+- `qr::Copies` (`group_qr_invite`): every wait before another copy adds a random jitter below 1 s
+  (`kCopyJitterMs`), drawn by the join from the board's random source, so the two boards never keep repeating in
+  step. After the quick copies (4 for every frame but the Start) a frame keeps going every 8 s (`kSlowCopyMs`)
+  until the join's own deadline, so neither side goes quiet while the other may still be listening.
+- `GroupQrJoinConversation`: a joiner that hears the admin's Reply again before it has Noise message 2 sends
+  Noise message 1 again; the admin lost it under its own Reply (found by the new collision test: the join
+  stalled there for good).
+- Tests: `group_qr_invite_tests` 10 (slow copies and jitter in `Copies`), `group_qr_join_conversation_tests` 19
+  (new: every quick copy of the admin's confirmation lost, and frames in the same poll colliding, 8 random
+  seeds; both join). Each change checked by mutation: without the slow copies, the jitter or the Noise 1
+  resend, a new case fails. These join tests are not in the CI matrix (noted as I-397); run here by hand
+  against the pinned libsodium. Firmware (ESP-IDF 6.0.2, esp32s3, offline): without Link Test 738,784 B, with Link Test
+  1,137,120 B, 0 warnings each. Not bench-tested.
+
 ### OT-0477 The location checklist carries the D-286 to D-291 bench cases (I-345)
 
 Part of #102. Desk work, documentation only; no board or phone touched.

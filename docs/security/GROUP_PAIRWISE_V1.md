@@ -855,11 +855,17 @@ One join is one ordered exchange between the joiner board and the admin board
   and passes the session checks; any other Start leaves it free for the right
   one.
 - **Retries:** each QR frame follows `qr::Copies` (Start up to 70 copies 5 s
-  apart, the others 4 copies). Each accepted copy of the Start, the Reply and
-  the joiner's admission carries the board's Noise message after it. A frame
-  made in the same poll as the next one still goes out first. When a peer
-  repeats a frame from an earlier step, the board offers its own frame of that
-  step again.
+  apart, the others 4 quick copies 2.3 s (joiner) or 3 s (admin) apart, then
+  one every 8 s until the join's deadline). Every wait before a copy adds a
+  random jitter below 1 s from the board's random source, so the two boards
+  never keep repeating in step (I-392: on the 2026-12-16 bench the admin's
+  confirmation went out three times while the joiner transmitted, and the
+  joiner went quiet after its fourth copy). Each accepted copy of the Start,
+  the Reply and the joiner's admission carries the board's Noise message after
+  it. A frame made in the same poll as the next one still goes out first. When
+  a peer repeats a frame from an earlier step, the board offers its own frame
+  of that step again; a joiner that hears the Reply again before it has Noise
+  message 2 sends Noise message 1 again (the admin lost it under its Reply).
 - **Endings:** a tampered Noise message for the live scope ends the join on
   that board, with nothing durable; a new invite starts again. The 3-minute
   invite deadline ends it on both boards. A cancel before the commit sends an
