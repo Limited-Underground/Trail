@@ -298,12 +298,15 @@ The board now logs what became of each answer to its own start-again request (ta
 claimed, or ended unclaimed); the 12-16 R1 failure came from a begin that never reached the board (I-391;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0481-the-board-logs-what-became-of-a-start-again-answer-i-391)).
+Those counters then showed the board holding the chat never received the answer: it sent at once, while that
+board's radio was not yet listening again after its request. Answers now wait 400 ms (I-391; host-tested in a
+topic, bench pending; [progress entry](PROGRESS_LOG.md#ot-0487-a-start-again-answer-waits-until-the-asker-listens-i-391)).
 Clear now frees a group's message records, so a board is no longer limited to about four groups in its life
 (I-160; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0473-clear-frees-a-groups-message-records-i-160)).
 The boards' group store refused those erases, so on the 12-16 bench Clear freed nothing; it now erases them
 (I-160; host-tested in a topic, bench pending;
-[progress entry](PROGRESS_LOG.md#ot-0488-clear-frees-a-groups-message-records-on-the-board-i-160)).
+[progress entry](PROGRESS_LOG.md#ot-0491-clear-frees-a-groups-message-records-on-the-board-i-160)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).
@@ -320,6 +323,9 @@ forgotten for another owner (I-282; host-tested in a topic, bench pending;
 The chat pass now logs where its time goes, step by step; the ~200 ms pass was already there at #444, not new in
 #480 (I-396; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0480-the-chat-pass-logs-where-its-time-goes-i-396)).
+The step logs named the cause: every readiness check re-read the chat's records; an idle pass now reads them
+once, so it should take about 16 ms in place of about 200 (I-396; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0486-an-idle-chat-pass-checks-the-conversations-records-once-i-396)).
 The protected link's context now carries the stored owner's generation, a fresh random value per owner (I-258;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0472-the-protected-links-context-carries-a-real-owner-generation-i-258)).
@@ -355,6 +361,15 @@ host-tested in a topic, phone check pending;
 Sharing in a chat can now be read and stopped from the phone also while the chat is not Ready (reconnecting,
 renewing its keys), by the chat's ID (I-380; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0467-sharing-in-a-chat-can-be-read-and-stopped-while-the-chat-is-not-ready-i-380)).
+The message box now stops at the device's limit instead of taking more than one message holds, and a
+"Joined" note goes once its group is left and cleared (I-395; host-tested in a topic, phone check pending;
+[progress entry](PROGRESS_LOG.md#ot-0484-the-message-box-stops-at-the-limit-a-joined-note-goes-with-its-group-i-395)).
+A D-306 chat restart cut short by a reconnect now goes again on the new connection instead of 10 minutes later,
+and each restart step is kept in the app's operation log (I-373; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0485-a-chat-restart-cut-short-by-a-reconnect-goes-again-at-once-and-its-steps-are-logged-i-373)).
+A chat started again shows its history straight after Accept, and a sent text shows Delivered within seconds
+(I-395; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0488-a-restarted-chat-shows-its-history-at-once-a-sent-text-is-followed-every-second-i-395)).
 The other person's shared position now reaches Chat options while the app's service runs; its turn was always
 taken by another read (I-393; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0483-the-other-persons-position-is-asked-for-while-the-service-runs-i-393)).

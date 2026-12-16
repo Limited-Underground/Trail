@@ -60,8 +60,8 @@ struct Board {
     Random random;
     IdentityKey identity;
     BoardDiscovery discovery;
-    Board(std::uint8_t seed, const char* name, bool visible = true)
-        : random(seed), identity(key(seed)), discovery(random, identity) {
+    Board(std::uint8_t seed, const char* name, bool visible = true, BoardDiscoveryTiming timing = {})
+        : random(seed), identity(key(seed)), discovery(random, identity, timing) {
         discovery.set_profile(reinterpret_cast<const std::uint8_t*>(name), std::char_traits<char>::length(name), visible);
     }
     // The phone's command, through the OTDC codec both ways, as on the link.
@@ -98,6 +98,15 @@ struct Air {
     // answers only; and the next answer frames that are lost on the way.
     std::vector<Board*> pairing;
     unsigned lose_answers{0};
+    // I-391 (bench 2026-12-16): a board re-arms receive only in its loop, so
+    // after each frame it sends it hears nothing for this long.
+    std::uint64_t deaf_after_send_ms{0};
+    std::vector<std::pair<Board*, std::uint64_t>> sent_at;
+    bool deaf(Board* b, std::uint64_t t) const {
+        for (const auto& [board, at] : sent_at)
+            if (board == b && t < at + deaf_after_send_ms) return true;
+        return false;
+    }
     void run(std::uint64_t from, std::uint64_t to) {
         for (std::uint64_t t = from; t < to; t += 10) {
             std::vector<std::pair<Board*, std::vector<std::uint8_t>>> frames;
@@ -109,6 +118,11 @@ struct Air {
                     frames.push_back({b, {out.begin(), out.begin() + size}});
             }
             sent += static_cast<unsigned>(frames.size());
+            for (auto& frame : frames) {
+                sent_at.erase(std::remove_if(sent_at.begin(), sent_at.end(),
+                                             [&](const auto& e) { return e.first == frame.first; }), sent_at.end());
+                sent_at.push_back({frame.first, t});
+            }
             if (frames.size() > 1) { lost += static_cast<unsigned>(frames.size()); continue; }
             if (frames.size() == 1 && (frames[0].second[2] & 0x0fU) == static_cast<std::uint8_t>(w::FrameType::answer) &&
                 lose_answers != 0) {
@@ -117,7 +131,8 @@ struct Air {
                 continue;
             }
             for (auto& [from_board, bytes] : frames) {
-                for (auto* b : boards) if (b != from_board) CHECK(b->discovery.on_frame(bytes.data(), bytes.size(), t));
+                for (auto* b : boards)
+                    if (b != from_board && !deaf(b, t)) CHECK(b->discovery.on_frame(bytes.data(), bytes.size(), t));
             }
         }
     }
@@ -1107,6 +1122,52 @@ void the_holding_boards_start_waits_two_minutes_for_its_phone() {
     ++groups;
 }
 
+// I-391 (bench 2026-12-16): B held the chat A had ended and asked to start
+// again. B's loop took about 270 ms while it held the chat, and a board re-arms
+// receive only in its loop: after each of its requests B heard nothing for that
+// long. A answered at once, every time, and B never took an answer. An answer
+// sent after answer_after_ms reaches it.
+void the_holding_board_hears_the_answer_to_its_request() {
+    scenario = "I-391 the asker holding a chat hears the answer";
+    for (int wait = 0; wait < 2; ++wait) {
+        BoardDiscoveryTiming timing{};
+        if (wait == 0) timing.answer_after_ms = 0;  // as on the bench
+        Board bob(51, "Bob", true, timing), ana(61, "Ana", true, timing);
+        Keys ana_keys, bob_keys;
+        ContactHalf one{}, two{};
+        one.fill(0x71);
+        two.fill(0x72);
+        ContactSecret secret{};
+        CHECK(contact_secret(one, two, secret));
+        ana_keys.trusted.push_back(bob.identity);
+        ana_keys.secrets.emplace_back(bob.identity, secret);
+        bob_keys.trusted.push_back(ana.identity);
+        bob_keys.secrets.emplace_back(ana.identity, secret);
+        ana.discovery.set_policy(&ana_keys);
+        bob.discovery.set_policy(&bob_keys);
+        ana.discovery.set_phone_linked(true);
+        bob.discovery.set_phone_linked(true);
+        Air air({&ana, &bob});
+        air.deaf_after_send_ms = 270;
+        std::uint64_t t = 10000;
+        CHECK(bob.phone(again_with(ana.identity), t).status == Status::ok);  // Bob holds the chat and asks
+        air.run(t, t + 10000);
+        t += 10000;
+        const auto counts = bob.discovery.start_counters(t);
+        if (wait == 0) {
+            CHECK(counts.answers_taken == 0);  // every answer came while Bob was deaf
+            CHECK(bob.simple(Op::start, t).status == Status::busy);
+        } else {
+            CHECK(counts.answers_taken >= 1);
+            const auto start = bob.simple(Op::start, t);
+            CHECK(start.status == Status::ok && start.discovery.role == 1 && start.discovery.again == 1);
+        }
+        // Ana answered either way: her start waits for her phone.
+        CHECK(ana.simple(Op::start, t).status == Status::ok);
+    }
+    ++groups;
+}
+
 // D-306 (bench 2026-12-15): A ended the chat; B's text went unanswered and
 // its phone asked to start again. A's board answered and its phone began the
 // pairing at once, so A's radio belonged to the pairing; B never heard that
@@ -1176,6 +1237,7 @@ int main() {
     starting_again_needs_a_contact_and_the_phone();
     an_again_answer_still_goes_while_the_pairing_waits();
     the_holding_boards_start_waits_two_minutes_for_its_phone();
+    the_holding_board_hears_the_answer_to_its_request();
     std::cout << "PASS " << groups << " board discovery groups\n";
     return 0;
 }

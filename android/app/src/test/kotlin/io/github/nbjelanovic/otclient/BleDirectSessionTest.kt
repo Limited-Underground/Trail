@@ -649,6 +649,27 @@ class BleDirectSessionTest {
     }
 
     @Test
+    fun aTextJustSentIsFollowedEverySecondUntilItIsDelivered() {
+        // I-395 (2026-12-16 bench): "Sent to your device" stayed a while before Delivered.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertEquals(DIRECT_POLL_MILLIS, h.session.pollDelayMillis())
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")))
+        h.answer(plain(CompanionDirectOperation.SEND))
+        assertEquals(DIRECT_POLL_FAST_MILLIS, h.session.pollDelayMillis())
+        val id = (h.sent.last { it.second is CompanionDirectCommand.Send }.second as CompanionDirectCommand.Send).text.messageId
+        h.store.model.onResult(io.github.nbjelanovic.otprotocol.CompanionDirectResult.Delivery(0, 3uL, id, CompanionDirectDelivery.DELIVERED))
+        assertEquals(DIRECT_POLL_MILLIS, h.session.pollDelayMillis(), "delivered: the usual pace")
+        // One that never gets there: a minute at most.
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "two")))
+        h.answer(plain(CompanionDirectOperation.SEND))
+        assertEquals(DIRECT_POLL_FAST_MILLIS, h.session.pollDelayMillis())
+        h.now += DIRECT_FRESH_SEND_MILLIS
+        assertEquals(DIRECT_POLL_MILLIS, h.session.pollDelayMillis())
+    }
+
+    @Test
     fun readyChatAsksForTheOtherPositionAndAgesItOut() {
         val h = Harness()
         h.session.connected()

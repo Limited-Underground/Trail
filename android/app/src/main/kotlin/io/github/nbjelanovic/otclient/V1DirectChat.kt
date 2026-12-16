@@ -450,6 +450,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
 
 internal const val DIRECT_POLL_FAST_MILLIS = 1_000L
 internal const val DIRECT_POLL_MILLIS = 3_000L
+/** I-395: how long after a send the phone asks every second for its delivery. */
+internal const val DIRECT_FRESH_SEND_MILLIS = 60_000L
 /** Every this many polls the conversations are read again (a new key, an end from the other side). */
 internal const val DIRECT_READ_EVERY_TICKS = 10
 /**
@@ -528,6 +530,8 @@ internal class BleDirectSession(
         if (store.people.active) return DIRECT_POLL_FAST_MILLIS
         val invite = store.model.invite
         if (invite is V1DirectInvite.Waiting || invite is V1DirectInvite.Finishing) return DIRECT_POLL_FAST_MILLIS
+        // I-395: a text just sent is followed every second until the other device has it (at most a minute).
+        if (store.model.freshSendOut()) return DIRECT_POLL_FAST_MILLIS
         return when {
             store.model.conversations.isNotEmpty() -> DIRECT_POLL_MILLIS
             // D-295: a chat may be started again from the other side.
@@ -539,6 +543,10 @@ internal class BleDirectSession(
     /** A new protected connection: read the board's chats and blocked devices. */
     fun connected() {
         store.model.linkChanged()
+        // I-373 (2026-12-16 bench, R1): a quiet restart the new connection cuts short (the device forgets this
+        // phone's request with the old connection, D-309's quiet reconnect included) goes again on this one, not
+        // [DIRECT_AUTO_RESTART_MILLIS] later. Only a restart the other device did not answer waits that long.
+        store.people.quietRestartKey?.let { key -> store.autoRestarted.remove(key.joinToString("") { "%02x".format(it) }) }
         store.people.linkChanged()
         store.shareChoice = false
         store.available = null
@@ -788,10 +796,15 @@ internal class BleDirectSession(
             result is CompanionDirectResult.PairingStart -> {
                 val expected = if (result.role == CompanionDirectRole.START) store.people.againKey else null
                 if ((result.again && result.role != CompanionDirectRole.START) || expected != null) {
-                    model.startAgain(result.role, result.code, expected)?.let {
+                    val begin = model.startAgain(result.role, result.code, expected)
+                    // I-373: which way the start went, in the operation log (by name only).
+                    if (expected != null) store.people.log(if (begin != null) V1RestartStep.START_READ else V1RestartStep.START_BUSY)
+                    begin?.let {
                         store.people.againConnecting()
                         queue.addFirst(it)
                     }
+                } else if (result.role == CompanionDirectRole.START) {
+                    store.people.log(V1RestartStep.START_NOT_ASKED)
                 }
             }
             result is CompanionDirectResult.ContactsOnly -> store.contactsOnly = result.on
