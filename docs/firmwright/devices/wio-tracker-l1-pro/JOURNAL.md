@@ -163,6 +163,8 @@ behaves like the 0.10.0 package the linker layout was matched to.
 
 ### Later findings
 
+- 2026-12-15 causes: I-175 (the buzzer pin and OLED address left open here; buzzer traced in W-006)
+
 ## W-002: Names of other mesh firmware removed from this device's records (D-262)
 
 - date: 2026-12-07
@@ -495,5 +497,79 @@ None.
 
 The owner decides how the capture is guaranteed for the next Wio session;
 no Wio code until then (L-37). Then the Bluetooth part of #344 step 2.
+
+### Later findings
+
+## W-006: Buzzer pin traced in the schematic; OLED address still needs the unit
+
+- date: 2026-12-15
+- stage: 1 (records)
+- author: Claude
+- hardware: none (schematic only)
+- go-ahead: none needed (desk work, D-234)
+- commits: none (this entry's own commit)
+- issue: #344
+- refs: I-175
+
+### Goal
+
+Settle the two board facts I-175 left open: which nRF52840 pin drives the
+buzzer, and which OLED I2C address resistor is fitted.
+
+### Done
+
+1. Read the positioned text and wire geometry out of Seeed's schematic PDF
+   (Rev v1.3, `D:\LimitedUnderground\Build\trl-wio-build\sources\Wio_Tracker_L1_Pro_SCH_PDF.pdf`)
+   with a short script, because the plain text layer loses which label sits
+   on which pin and no PDF renderer is installed here.
+2. Sheet 6 (nRF52840): the `BUZ_PWM` global label's outline ends at x 52500,
+   on the pin whose number is AD22 and whose name is `P1.00@AD22`. The same
+   method on the neighbouring `Flash_QSPI_CSN` label gives P0.25 (AC21),
+   which matches the pin map's earlier reading.
+3. Sheet 5 (Display&Buzzer): `BUZ_PWM` goes through R65 (100 Ω) to the gate
+   of Q13 (LBSS138WT1G, N-channel MOSFET) that switches buzzer BUZ1
+   (2700 Hz) with R39 (10 Ω) in series and D12 (1N4148WS) across it; R64
+   (100 kΩ) and C97 (220 pF) sit at the gate. Sheet 3: the buzzer supply
+   BUZ_3V3 comes from its own regulator U8 (ME6230A33M3G, three pins, no
+   enable).
+4. OLED address: sheet 5 only gives the option (R11 fitted = 0x3D, R12
+   fitted = 0x3C) and does not mark either as not fitted. The schematic
+   cannot settle it.
+
+### Commands
+
+    python -I <scratch>\tool\kitext.py Wio_Tracker_L1_Pro_SCH_PDF.pdf
+
+The script decompressed the PDF's page streams and listed each text item
+with its position; scratch removed afterwards.
+
+### Results
+
+- Buzzer: P1.00 (Arduino pin 32), From schematic. High turns the buzzer
+  on (low-side N-channel switch).
+- OLED address: still Unknown.
+
+### Dead ends
+
+- A first reading put `BUZ_PWM` on Q14 from text that only happened to be
+  nearby in the layout text; the revision history says Q14 is not fitted
+  (v1.1 item 5, e-ink reset). Part positions showed the driver is Q13.
+
+### Decisions
+
+None.
+
+### Back-references
+
+- caused-by: W-001
+
+### Next
+
+- OLED address: a clear photo of the board area around R11/R12 (stage 1,
+  together with the SKU and PCB revision the owner is reading), or probe
+  both addresses at stage 6.
+- Buzzer: confirm that R64 pulls the gate low and that the buzzer stays
+  silent with P1.00 untouched, at stage 6; add `BUZ_PWM` to
+  `wio_l1_board.hpp` with the buzzer bring-up.
 
 ### Later findings
