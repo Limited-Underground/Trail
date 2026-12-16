@@ -28,6 +28,7 @@ were on main since #353; this finishes the delivery and the app.
   `V1GroupRulesTest`.
 - Not built: the per-member "reached n of m" progress on the admin's phone, and wiping a member's pair keys on
   receipt (they go with Clear). Not bench-tested.
+
 ### OT-0460 Chats outside a group are kept on the phone across an app restart (I-236)
 
 Part of #100. Desk work; no board or phone touched.
