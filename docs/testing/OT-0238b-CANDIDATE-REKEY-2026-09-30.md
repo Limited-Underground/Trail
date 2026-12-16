@@ -90,5 +90,5 @@ selection, OT-0005i final binding and physical acceptance remain unfinished.
 The earlier host read counts remain a timing warning, not a measured rekey cost.
 
 No devices, cases or batteries were touched. No V1 progress credit or public
-website capability changed. Existing OT-0332 planning and concurrent HomeAssistant
-focus were preserved. Changes are local and uncommitted; Git publication is pending.
+website capability changed. Existing OT-0332 planning and other
+work were preserved. Changes are local and uncommitted; Git publication is pending.

@@ -60,4 +60,4 @@ explicit refusal policy; no automatic repair is inferred.
 
 No devices, cases or batteries were touched. No V1 completion credit or public
 website capability changed. Changes remain local/uncommitted; Git publication
-is pending. Unrelated OT-0332 work and shared HomeAssistant focus are preserved.
+is pending. Unrelated OT-0332 work and other work are preserved.

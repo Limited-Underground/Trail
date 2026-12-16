@@ -134,7 +134,7 @@ One final repository-documentation checker, documentation regressions and diff
 check cover the new report and owning-record updates. No product tests, builds,
 hardware access, Git mutation/network or website publication occurred. Prior
 reports/closed evidence, unrelated Repeater/owner backlog work, detailed V1
-record and concurrent HomeAssistant focus are preserved.
+record and other work are preserved.
 
 OT-0304 retains partial physical evidence and remains open. No V1 progress or
 public website capability change. New preparation is local/uncommitted; GitHub

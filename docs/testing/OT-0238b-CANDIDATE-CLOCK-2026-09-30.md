@@ -103,6 +103,6 @@ Exact receipts: .private/ot0238b-clock-session-20260930/closeout.json,
 focused-closeout.json, old-cache-regression/result.json,
 security-matrix-final/result.json, review-manifest.json, build-result.json,
 target-preflight.md, acceptance-map.json and next-gate.json. Earlier source/evidence and OT-0332
-planning are preserved; shared HomeAssistant focus and GNSS checkout are unchanged.
+planning are preserved; other work and GNSS checkout are unchanged.
 No devices, cases or batteries were touched. No V1 credit or public website
 capability changed. Changes remain local/uncommitted; publication pending.

@@ -882,7 +882,7 @@ register optional-extension work only; they do not expand approved V1, select
 cryptography, accept a new contract, grant execution, or change existing task scope.
 Hosted registration needs an appropriate new milestone; the existing agent can
 propose children only beneath existing open milestones. No firmware code changes.
-Consumer proposal provenance: C:/lu/HomeAssistant/apps/docs/USB_COMPANION_PROPOSAL.md
+Consumer proposal provenance: a separate consumer proposal (not part of this repository)
 and USB_COMPANION_CONFORMANCE.md. Those documents are review inputs, not normative
 OpenTrail contracts or a CI dependency on a sibling checkout. OpenTrail must own
 accepted source, fixtures and authorization decisions before implementation.
