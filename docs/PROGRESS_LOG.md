@@ -4,6 +4,25 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0462 The two Serbian string files are checked against each other (I-123)
+
+Part of #323. Desk work; no board or phone touched. A check only: no text was translated or changed (D-211).
+
+- I-123 (2026-11-26, D-196): Serbian is in two files, Latin (`values-b+sr+Latn`) and Cyrillic (`values-sr`),
+  the Cyrillic one converted letter by letter. The existing test only caught a missing string, not a string
+  changed in one script.
+- `AppLanguageSerbianScriptsTest` converts every Latin string (also plural and array items) to Cyrillic,
+  with lj, nj and dž as one letter, and requires the Cyrillic file to hold exactly the result. Left as written:
+  format arguments (`%1$s`, `%d`), escapes (`\n`, `\'`) and the words listed as staying in Latin letters
+  (MeshTrail, Bluetooth, GPS).
+- Measured first on main `84d0a51d`: all 56 strings match; the only differences from a plain conversion were
+  those three words (15 strings).
+- Limit: a word where n and j, l and j or d and ž are two separate letters would be converted as one; none
+  exists today, and the test would show it.
+- `android/docs/LANGUAGES.md` names the test and the list.
+- Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,328,
+  `:app:testReleaseUnitTest` 1,085, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 
 Part of #95. Desk work; no board or phone was touched.

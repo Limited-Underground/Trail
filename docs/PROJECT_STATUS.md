@@ -288,6 +288,8 @@ pending;
 The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0458-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
+A host test now keeps the two Serbian string files (Latin and Cyrillic) in step, string by string (I-123;
+[progress entry](PROGRESS_LOG.md#ot-0462-the-two-serbian-string-files-are-checked-against-each-other-i-123)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
