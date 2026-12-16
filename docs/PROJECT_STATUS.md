@@ -288,6 +288,9 @@ pending;
 The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0458-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
+Chat requests from others now wait on the board while the same owner's phone is away, up to 3, and are
+forgotten for another owner (I-282; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0478-waiting-chat-requests-stay-while-the-same-owners-phone-is-away-i-282)).
 The protected link's context now carries the stored owner's generation, a fresh random value per owner (I-258;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0472-the-protected-links-context-carries-a-real-owner-generation-i-258)).

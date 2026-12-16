@@ -56,7 +56,16 @@ void BoardDiscovery::phone_gone() {
     phone_linked_ = false;
     prober_.forget();
     search_until_ms_ = next_probe_ms_ = 0;
-    forget_exchanges();
+    // I-282: as forget_exchanges(), except that others' waiting requests stay.
+    drop_queued(false);
+    requests_.phone_gone();
+    starts_ = {};
+    next_request_ms_ = next_answer_ms_ = 0;
+}
+
+void BoardDiscovery::owner_changed() {
+    phone_gone();
+    requests_.reset();
 }
 
 std::size_t BoardDiscovery::queued_frames() const {

@@ -2,6 +2,27 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-16
+
+### OT-0478 Waiting chat requests stay while the same owner's phone is away (I-282)
+
+Part of #100. Desk work; no board or phone touched. Built on I-258 (OT-0472), whose owner generation tells
+owners apart. Coordinator's choice (2026-12-16): build it as I-282 recommends.
+
+- The board forgot every people-nearby state when its phone disconnected or the connection changed
+  (`BoardDiscovery::phone_gone`), including requests from other people waiting for an answer. DESIGN.md 3.5 wants
+  up to 3 to wait in RAM while the phone is away, so they show when it comes back.
+- `phone_gone` now forgets only the phone's own data (its list, its own request, every start, every frame not yet
+  sent) and keeps others' waiting requests (at most 3) with what keeps their copies from showing again (answered
+  and dismissed requests, mutes, the new-request budget). The new `owner_changed` also forgets the waiting
+  requests. `DiscoveryPhoneWatch` remembers the last owner (device, runtime, owner, owner generation) across a
+  disconnect: the same owner reconnecting or on another connection keeps them; another owner generation, after
+  a disconnect or in place of a linked phone, gets `new_owner` and finds none. RAM only; a restart still forgets all.
+- Tests: `discovery_board_tests` 19 (`waiting_requests_stay_for_the_same_owner`: four requests, the newest three
+  held across a disconnect, a reconnect and another connection, the phone's own list and request gone, none for
+  another owner either way); `discovery_requests_tests` 22. Checked by mutation both ways (forgetting on a
+  disconnect, keeping for a new owner): each fails the case. Not bench-tested.
+
 ## 2026-12-15
 
 ### OT-0472 The protected link's context carries a real owner generation (I-258)

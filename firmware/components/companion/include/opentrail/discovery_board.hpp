@@ -58,10 +58,11 @@ public:
     // and every start (DESIGN.md 4.1: off answers no probe, holds no request).
     void set_profile(const std::uint8_t* name, std::size_t size, bool visible);
     // The phone that used these commands is gone (disconnected, or another
-    // owner or connection now): stop the search and forget everything it
-    // saw or set up: the list (names, tokens, salts), the requests (names),
-    // the starts, and every frame not yet sent. Replies to others' probes
-    // keep working.
+    // connection of the same owner now): stop the search and forget
+    // everything it saw or set up: the list (names, tokens, salts), its own
+    // request, the starts, and every frame not yet sent. Replies to others'
+    // probes keep working. I-282: others' requests waiting for an answer
+    // (at most 3, DESIGN.md 3.5) stay for the same owner's return.
     [[nodiscard]] bool discoverable() const { return responder_.discoverable() && responder_.has_name(); }
     // D-295: the board's blocked and trusted devices and contacts-only.
     // Probes carrying the token of a blocked device get no reply (D-295).
@@ -102,6 +103,9 @@ public:
     // Restart, factory reset: forget everything.
     void reset();
     void phone_gone();
+    // I-282: another owner (a new owner generation): phone_gone(), and the
+    // waiting requests go too.
+    void owner_changed();
 
     // For tests and logs.
     [[nodiscard]] std::size_t queued_frames() const;
