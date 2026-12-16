@@ -60,7 +60,7 @@ internal class BleGroupRosterSession(
 
     fun locationGroup(selected: V1BoardGroupSummary): Group? =
         if (!isCurrent() || busy) null else confirmed.firstOrNull {
-            it.summary === selected && !selected.distrusted && selected.locationRule in 1..2
+            it.summary === selected && selected.active && selected.locationRule in 1..2
         }
 
     /**
@@ -127,6 +127,7 @@ internal class BleGroupRosterSession(
         return when (action) {
             is V1BoardGroupAction.StopTrust -> current(action.group)?.let { V1BoardGroupAction.StopTrust(it) }
             is V1BoardGroupAction.Forget -> current(action.group)?.let { V1BoardGroupAction.Forget(it) }
+            is V1BoardGroupAction.EndGroup -> current(action.group)?.let { V1BoardGroupAction.EndGroup(it) }
             is V1BoardGroupAction.Invite -> current(action.group)?.let { action.copy(group = it) }
             is V1BoardGroupAction.AcceptMember -> current(action.group)?.let { group ->
                 group.members.firstOrNull { it.senderTag == action.member.senderTag }
@@ -150,14 +151,16 @@ internal class BleGroupRosterSession(
         val selected = when (action) {
             is V1BoardGroupAction.StopTrust -> action.group
             is V1BoardGroupAction.Forget -> action.group
+            is V1BoardGroupAction.EndGroup -> action.group
             is V1BoardGroupAction.Invite -> action.group
             is V1BoardGroupAction.AcceptMember -> action.group
             else -> null
         }
-        // I-199: only a group already removed from the device is cleared; every other action needs a current one.
+        // I-199: only a group already removed from the device (or, I-158, ended) is cleared; every other action
+        // needs a live one.
         val removedOnly = action is V1BoardGroupAction.Forget
         val target = selected?.let { group ->
-            confirmed.firstOrNull { it.summary === group && it.summary.distrusted == removedOnly } ?: return null
+            confirmed.firstOrNull { it.summary === group && it.summary.active != removedOnly } ?: return null
         }
         if (action is V1BoardGroupAction.Invite &&
             checkNotNull(target).summary.members.size >= MAX_MEMBERS) return null
@@ -178,8 +181,11 @@ internal class BleGroupRosterSession(
                 CompanionGroupOperation.DISCOVER to CompanionGroupConfigurationCodec.discover()
             is V1BoardGroupAction.Create -> {
                 if (!state.canCreate) return null
-                CompanionGroupOperation.CREATE to (CompanionGroupConfigurationCodec.create(action.locationRule) ?: return null)
+                CompanionGroupOperation.CREATE to
+                    (CompanionGroupConfigurationCodec.create(action.locationRule, action.name) ?: return null)
             }
+            is V1BoardGroupAction.EndGroup ->
+                CompanionGroupOperation.END_GROUP to (CompanionGroupConfigurationCodec.endGroup(checkNotNull(target).scope) ?: return null)
             is V1BoardGroupAction.StopTrust ->
                 CompanionGroupOperation.STOP_TRUST to (CompanionGroupConfigurationCodec.stopTrust(checkNotNull(target).scope) ?: return null)
             is V1BoardGroupAction.Forget ->
@@ -279,7 +285,7 @@ internal class BleGroupRosterSession(
     // older device that doesn't know the question leaves the states unknown.
     private fun startPairs() {
         pairsQueue.clear()
-        confirmed.filter { !it.summary.distrusted && it.summary.members.size >= 3 }
+        confirmed.filter { it.summary.active && it.summary.members.size >= 3 }
             .forEach { pairsQueue.addLast(it.summary.groupId) }
         askPairs()
     }
@@ -435,6 +441,7 @@ internal class BleGroupRosterSession(
                     V1GroupChatRules.tag(it.fingerprint.copyOf(CompanionGroupConfigurationCodec.SENDER_TAG_BYTES)))
             },
             distrusted = chunk.state == CompanionGroupRosterState.DISTRUSTED,
+            ended = chunk.state == CompanionGroupRosterState.ENDED,
         )
         discovered += Group(scope, summary)
         nextSlot()
@@ -451,8 +458,12 @@ internal class BleGroupRosterSession(
         val match = discovered.firstOrNull { it.scope == expected }?.summary
         val message = when (val action = intent) {
             is V1BoardGroupAction.Create -> {
-                if (match == null || match.distrusted || match.locationRule != action.locationRule) return fail()
+                if (match == null || !match.active || match.locationRule != action.locationRule) return fail()
                 "Group created. Your device confirmed it."
+            }
+            is V1BoardGroupAction.EndGroup -> {
+                if (match?.ended != true) return fail()
+                GROUP_ENDED_NOTICE
             }
             is V1BoardGroupAction.StopTrust -> {
                 if (match?.distrusted != true) return fail()
@@ -464,11 +475,11 @@ internal class BleGroupRosterSession(
                 "Cleared. Its place on this device is free for another group."
             }
             is V1BoardGroupAction.Invite -> {
-                if (match == null || match.distrusted || issued == null) return fail()
+                if (match == null || !match.active || issued == null) return fail()
                 "Invitation ready. It works once, for 3 minutes."
             }
             is V1BoardGroupAction.AcceptMember -> {
-                if (match == null || match.distrusted) return fail()
+                if (match == null || !match.active) return fail()
                 "Accepted. Your device connects with theirs when both are in range."
             }
             is V1BoardGroupAction.Join -> {

@@ -502,7 +502,8 @@ class V1GroupChatTest {
             V1BoardGroupMember("Admin", true, "aa00000000000000"),
             V1BoardGroupMember("Member 2", false, "bb00000000000000"),
         ), distrusted = false)
-        assertEquals("Administrator", V1GroupChatRules.senderName("aa00000000000000", group, false))
+        // I-158: the administrator by the public name the device keeps in the roster.
+        assertEquals("Admin · Administrator", V1GroupChatRules.senderName("aa00000000000000", group, false))
         assertEquals("Member 2", V1GroupChatRules.senderName("bb00000000000000", group, true))
         assertEquals("Someone in the group", V1GroupChatRules.senderName("cc00000000000000", group, true))
         assertEquals("Someone in the group", V1GroupChatRules.senderName("aa00000000000000", null, true))

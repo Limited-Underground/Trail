@@ -291,6 +291,9 @@ bench pending;
 Two Android low findings of the 2026-12-10 audit are fixed: a second group Try again can no longer slip
 out behind a quick status (A-5), and a look not saved on first open is said (A-21) (I-305; host-tested in a topic;
 [progress entry](PROGRESS_LOG.md#ot-0469-android-low-audit-findings-a-5-and-a-21-i-305)).
+End group now reaches the members, and the app names a group at Create, ends it for everyone and shows it ended
+(I-158, I-381; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0474-end-group-reaches-the-members-the-app-names-ends-and-shows-ended-groups-i-158-i-381)).
 Clear now frees a group's message records, so a board is no longer limited to about four groups in its life
 (I-160; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0473-clear-frees-a-groups-message-records-i-160)).

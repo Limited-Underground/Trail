@@ -139,6 +139,37 @@ Firmwright rows stay with their own projects.
   again), `MeshTrailLookUiTest` (the note shows after the chooser closed and goes when tapped).
 - Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,326,
   `:app:testReleaseUnitTest` 1,083, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+### OT-0474 End group reaches the members; the app names, ends and shows ended groups (I-158, I-381)
+
+Part of #95. Desk work; no board or phone touched. The board command (End group, op 9) and the named roster
+were on main since #353; this finishes the delivery and the app.
+
+- Board: `messaging_roster` and `messaging_signed_roster` now include an ended roster (with an `ended` flag), so
+  F8 delivers the admin's "group ended" roster over each member's pair like any roster. `offer_member_roster`
+  keeps a later roster of a group the board already holds when it ends the group or removes this board (the
+  durable owner checks signature and history); a repeat of the held ended roster counts as a duplicate so the
+  admin stops resending; a new group still needs a plain acceptance (checked in memory before any write). In an
+  ended group no text or position goes or is taken; a "stopped" still goes, so pins clear. Forget (Clear)
+  accepts an ended group (also in `DurableGroupRoster::forget`).
+- App: Create sends the typed name; the administrator's phone offers End group (confirmation: every member's
+  device is told when it next reaches yours) instead of the device-only Delete; a group read back as ended
+  (state 3) shows who ended it with Clear only, its chat keeps the history and sends nothing, and nothing else
+  counts it as live (`V1BoardGroupSummary.active`). Members show by their public names, the administrator too.
+- Found and fixed while testing: a repeat of the ended roster answered `not_member`, which would have made the
+  admin resend it for ever.
+- Review fixes (2026-12-16): (1) Clear on a group this device ended now warns that members whose devices have
+  not reached it yet still have the group and that clearing stops telling them (the board cannot yet say who
+  was told). (2) A member that has cleared the group (pair keys gone) or is away answers nothing; the admin's
+  board kept sending the ended roster every 15 s for ever. A roster to a member silent for 10 minutes now goes
+  once per 30 minutes (as positions do, D-313), and at once when any authentic frame from it arrives. A member
+  that cleared it refuses the resent ended roster with no write.
+- Tests: `companion_group_owner_tests` 37 (`end_group_reaches_the_member`, now also resent after the member
+  cleared it), `group_member_messages_tests` 23 (`test_end_group_reaches_the_member`, new
+  `test_ended_roster_to_a_silent_member_slows_down`: 72 frames in the first 10 minutes, 7 in the next hour, then
+  at once when heard), `BleGroupRosterSessionTest` (end group, create name), `V1BoardGroupPanelUiTest` (end group,
+  ended card, the administrator's Clear warning), `V1GroupRulesTest`.
+- Not built: the per-member "reached n of m" progress on the admin's phone, and wiping a member's pair keys on
+  receipt (they go with Clear). Not bench-tested.
 
 ### OT-0473 Clear frees a group's message records (I-160)
 
