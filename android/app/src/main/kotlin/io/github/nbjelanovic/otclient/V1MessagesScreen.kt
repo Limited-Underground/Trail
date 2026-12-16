@@ -691,7 +691,9 @@ private fun V1ConversationScreen(
         val refusal = V1TextComposer.refusal(draft).takeIf { draft.isNotEmpty() }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = draft, onValueChange = onDraftChange, label = { Text("Message") },
+            OutlinedTextField(value = draft,
+                onValueChange = { onDraftChange(V1TextLimit.cap(it, V1TextLimit.PAIRED_DEVICE)) },
+                label = { Text("Message") },
                 minLines = 1, maxLines = 4, isError = refusal != null, modifier = Modifier.weight(1f),
                 supportingText = refusal?.let { { Text(it) } })
             // The counter sits under Send so the box stays short and the history keeps its room.

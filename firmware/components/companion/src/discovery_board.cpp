@@ -155,7 +155,7 @@ bool BoardDiscovery::on_frame(const std::uint8_t* data, std::size_t size, std::u
             const auto result = requests_.on_request(frame.request, now_ms, may_answer);
             if (result == RequestResult::answered) {
                 if (const auto answer = requests_.stored_answer(frame.request, now_ms)) {
-                    (void)queue(*answer, now_ms);
+                    (void)queue(*answer, now_ms + timing_.answer_after_ms);
                     next_answer_ms_ = now_ms + timing_.answer_again_ms;
                 }
                 pull_starts(now_ms);
@@ -166,7 +166,7 @@ bool BoardDiscovery::on_frame(const std::uint8_t* data, std::size_t size, std::u
             // transmit more than that.
             if (result == RequestResult::answer_again && now_ms >= next_answer_ms_) {
                 if (const auto answer = requests_.stored_answer(frame.request, now_ms)) {
-                    (void)queue(*answer, now_ms);
+                    (void)queue(*answer, now_ms + timing_.answer_after_ms);
                     next_answer_ms_ = now_ms + timing_.answer_again_ms;
                 }
             }

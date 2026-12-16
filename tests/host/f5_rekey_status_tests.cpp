@@ -956,6 +956,53 @@ void actual_provenance_change_during_storage_write_withholds_control() {
     CHECK(changed && !pair.b.rekey->ready());
 }
 
+// I-396: in one pass the first check reads the durable sources and the later
+// checks of that pass do not. The next pass, a check outside a pass and a save
+// through the session read them again, so a changed record is still refused.
+void pass_reads_sources_once() {
+    const auto change = [](Pair& pair) {
+        pair.retained_a.binding.inner.memory.corrupt_byte(Domain::configuration, 0, 0, 1);
+    };
+    {
+        Pair pair;
+        finish(pair.a, pair.b, start(pair.a), 2);
+        auto& binding = pair.retained_a.binding.inner;
+        pair.a.rekey->begin_pass();
+        binding.clear();
+        CHECK(pair.a.rekey->ready());
+        const auto first = binding.count('r');
+        CHECK(first > 0);
+        CHECK(pair.a.rekey->ready() && pair.a.rekey->ready());
+        CHECK(binding.count('r') == first);
+        change(pair);
+        CHECK(pair.a.rekey->ready());  // this pass read them already
+        pair.a.rekey->begin_pass();    // the next pass
+        CHECK(!pair.a.rekey->ready());
+        CHECK(pair.a.rekey->failed());
+    }
+    {
+        Pair pair;
+        finish(pair.a, pair.b, start(pair.a), 2);
+        pair.a.rekey->begin_pass();
+        CHECK(pair.a.rekey->ready());
+        pair.a.rekey->end_pass();
+        CHECK(!pair.a.rekey->in_pass());
+        change(pair);
+        CHECK(!pair.a.rekey->ready());  // outside a pass every check reads
+    }
+    {
+        Pair pair;
+        finish(pair.a, pair.b, start(pair.a), 2);
+        pair.a.rekey->begin_pass();
+        CHECK(pair.a.rekey->ready());
+        change(pair);
+        Frame frame{};
+        CHECK(!pair.a.rekey->start(frame));  // its save reads them again
+        CHECK(!pair.a.rekey->ready());
+        pair.a.rekey->end_pass();
+    }
+}
+
 void queued_control_loses_exact_launch_permission() {
     {
         Pair pair;
@@ -1259,6 +1306,7 @@ int main(int argc, char** argv) {
     scenario("changed_retained_provenance_fails_closed", changed_retained_provenance_fails_closed);
     scenario("actual_provenance_change_during_storage_write_withholds_control",
              actual_provenance_change_during_storage_write_withholds_control);
+    scenario("I-396 pass reads the durable sources once", pass_reads_sources_once);
     scenario("queued_control_loses_exact_launch_permission", queued_control_loses_exact_launch_permission);
     scenario("reentry_contains_authority", reentry_contains_authority);
     scenario("duplicates_tampering_and_acks", duplicates_tampering_and_acks);
