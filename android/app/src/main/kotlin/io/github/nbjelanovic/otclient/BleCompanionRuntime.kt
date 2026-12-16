@@ -2706,26 +2706,41 @@ class BleCompanionRuntime(
         requireOwnerThread()
         if (state !is BleRuntimeState.Ready || !directChatEnabled) return null
         val session = configurationSession ?: return null
-        val binding = session.directLocationBinding(chat) ?: return null
+        val binding = session.directLocationBinding(chat)
+        if (binding == null) {
+            // I-380: the chat is not Ready now (reconnecting, renewing its keys). Its sharing is still read and
+            // can be turned off, by the chat's ID; turning it on or asking for a position needs the Ready chat.
+            val key = session.directLocationKey(chat) ?: return null
+            fun listed(): Boolean {
+                requireOwnerThread()
+                return state is BleRuntimeState.Ready && configurationSession === session &&
+                    session.directLocationBinding(chat) == null && session.directLocationKey(chat) == key
+            }
+            return locationAuthority(key, null, ::listed)
+        }
         fun current(): Boolean {
             requireOwnerThread()
             return state is BleRuntimeState.Ready && configurationSession === session &&
                 session.directLocationBinding(chat) == binding
         }
-        return locationAuthority(binding, ::current)
+        return locationAuthority(binding.audience.key, binding, ::current)
     }
 
     /**
      * D-286 to D-291: the device keeps each chat's and group's sharing. A tap is kept until the link is free (one per
      * chat or group; a newer tap replaces an older one), so a busy moment never turns it away.
      */
-    private fun locationAuthority(binding: LocationBinding, current: () -> Boolean): V1GroupLocationAuthority {
-        val key = binding.audience.key
+    private fun locationAuthority(binding: LocationBinding, current: () -> Boolean): V1GroupLocationAuthority =
+        locationAuthority(binding.audience.key, binding, current)
+
+    private fun locationAuthority(key: V1LocationKey, binding: LocationBinding?, current: () -> Boolean): V1GroupLocationAuthority {
         val board = object : LocationScopeBoard {
             override fun status(): V1LocationScopeStatus =
                 if (current()) locationStaysOn.status(key) else V1LocationScopeStatus.UNKNOWN
 
             override fun shareOn(result: (CompanionLocationStatus?) -> Unit) {
+                // I-380: turning sharing on names the exact Ready scope; without it nothing is asked.
+                if (binding == null) return result(null)
                 if (current()) locationStaysOn.turnedOn(key)
                 queueLocation(key, CompanionLocationOperation.SHARE_ON, current, result)
             }
@@ -2738,7 +2753,7 @@ class BleCompanionRuntime(
             }
 
             override fun request(result: (CompanionLocationStatus?) -> Unit) =
-                if (key.kind != LocationAudienceKind.DIRECT) result(null)
+                if (key.kind != LocationAudienceKind.DIRECT || binding == null) result(null)
                 else queueLocation(key, CompanionLocationOperation.REQUEST, current, result)
 
             override fun refresh() {

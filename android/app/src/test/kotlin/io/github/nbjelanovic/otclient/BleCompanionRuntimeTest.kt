@@ -4213,6 +4213,9 @@ class BleCompanionRuntimeTest {
     fun endChatTappedWhileTheBoardStatusIsReadGoesOnceTheReadEnds() {
         // I-332 (found with I-330): End chat, Block, Accept and the other chat actions tapped while the phone read
         // the board's status (about 3 s every half minute) were turned away by the runtime with no word.
+    fun sharingInAChatThatIsNotReadyIsStillReadAndCanBeTurnedOff() {
+        // I-380: Stop sharing was offered only while the chat was Ready. While it reconnected or renewed its keys the
+        // phone could neither read nor turn off the sharing its device still kept for that chat.
         val store = V1DirectChatStore()
         val f = ConfigurationFixture(profile = 5, withSessionOwner = true, directChat = { _, _ -> }, directStore = store)
         f.name(); f.clock()
@@ -4224,6 +4227,10 @@ class BleCompanionRuntimeTest {
         var holdStatus = false
         var ended = false
         val asked = mutableListOf<CompanionDirectCommand>()
+        val scopeId = java.nio.ByteBuffer.wrap(scope).order(java.nio.ByteOrder.LITTLE_ENDIAN).long
+        var sharing = true
+        // What the phone asked about location: operation, scope ID, generation.
+        val asked = mutableListOf<Triple<Int, Long, Long>>()
         fun result(size: Int, op: CompanionDirectOperation, status: CompanionDirectStatus = CompanionDirectStatus.OK) =
             ByteArray(size).also {
                 "OTDC".encodeToByteArray().copyInto(it); it[4] = 1; it[5] = op.wire.toByte(); it[6] = status.wire.toByte()
@@ -4243,6 +4250,26 @@ class BleCompanionRuntimeTest {
                 is CompanionDirectCommand.PollLocation -> result(8, CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
                 else -> error("unexpected $c")
             }
+        fun board(c: CompanionDirectCommand): ByteArray = when (c) {
+            // The device lists the chat, accepted but not Ready: no live keys (generation 0).
+            is CompanionDirectCommand.Read -> if (c.slot != 0) BleDirectSessionTest.readEmpty(c.slot)
+                else result(8 + 12 + 64, CompanionDirectOperation.READ).also {
+                    it[9] = CompanionDirectState.ACCEPTED.wire.toByte()
+                    peer.copyInto(it, 20); scope.copyInto(it, 52)
+                }
+            is CompanionDirectCommand.ReadBlocked -> BleDirectSessionTest.blocked(c.slot, null)
+            else -> error("unexpected $c")
+        }
+        fun location(payload: ByteArray): ByteArray {
+            val request = java.nio.ByteBuffer.wrap(payload)
+            val operation = payload[1].toInt()
+            val id = request.getLong(4)
+            val generation = request.getLong(12)
+            asked += Triple(operation, id, generation)
+            if (operation == CompanionLocationOperation.SHARE_OFF.wire) sharing = false
+            val flags = if (sharing) CompanionLocationFlags.SHARING or CompanionLocationFlags.BOARD_FIX else 0
+            return java.nio.ByteBuffer.allocate(28).put(2).put(operation.toByte()).put(1).put(flags.toByte())
+                .putLong(id).putLong(generation).putLong(0).array()
         }
         var served: Pair<Any, UInt>? = null
         fun serve() {
@@ -4255,6 +4282,8 @@ class BleCompanionRuntimeTest {
                 when (frame.kind) {
                     0x0c -> f.respond(0x90, board(checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(frame.payload))))
                     1 -> if (!holdStatus) f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
+                    CompanionLocationCodec.REQUEST_KIND -> f.respond(CompanionLocationCodec.RESPONSE_KIND, location(frame.payload))
+                    1 -> f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
                     else -> error("unexpected request kind ${frame.kind}")
                 }
             }
@@ -4283,6 +4312,34 @@ class BleCompanionRuntimeTest {
         runFor(10_000)
         assertTrue(owner.state.directChat.chats.isEmpty())
         assertTrue(asked.none { it is CompanionDirectCommand.Block })
+        val chat = owner.state.directChat.chats.single().conversation
+        assertEquals(binding, chat.binding)
+        assertFalse(chat.composerEnabled, "the chat is not Ready")
+
+        val authority = assertNotNull(owner.directLocationAuthority(binding), "a listed chat's sharing can be reached")
+        assertNull(authority.binding, "by its ID alone: there is no exact Ready scope")
+        authority.board.refresh()
+        runFor(3_000)
+        assertTrue(Triple(CompanionLocationOperation.STATE.wire, scopeId, 0L) in asked, "State names the chat by its ID")
+        assertTrue(authority.board.status().on, "the device still shares in this chat")
+
+        // Turning sharing on, or asking for a position, needs the Ready chat: nothing is asked.
+        val answers = mutableListOf<CompanionLocationStatus?>()
+        authority.board.shareOn { answers += it }
+        authority.board.request { answers += it }
+        runFor(3_000)
+        assertEquals(listOf<CompanionLocationStatus?>(null, null), answers)
+        assertTrue(asked.none { it.first == CompanionLocationOperation.SHARE_ON.wire || it.first == CompanionLocationOperation.REQUEST.wire })
+        assertTrue(sharing)
+
+        // Stop sharing goes, by the chat's ID.
+        authority.board.shareOff()
+        runFor(3_000)
+        assertTrue(Triple(CompanionLocationOperation.SHARE_OFF.wire, scopeId, 0L) in asked)
+        assertFalse(sharing)
+        authority.board.refresh()
+        runFor(3_000)
+        assertFalse(authority.board.status().on)
         observation.close()
         owner.close()
     }

@@ -967,9 +967,9 @@ internal class BleDirectSession(
     fun readyConversation(binding: CompanionDirectBinding): V1DirectConversation? =
         store.model.conversation(binding)?.takeIf { it.composerEnabled }
 
-    /** Every Ready chat, for the location state the device keeps per chat (D-286). */
-    fun readyBindings(): List<CompanionDirectBinding> =
-        store.model.conversations.filter { it.composerEnabled }.map { it.binding }
+    /** I-380: every chat the device lists, Ready or not; its sharing can be read and turned off by its ID (D-286). */
+    fun listedBindings(): List<CompanionDirectBinding> = store.model.conversations.map { it.binding }
+    fun listed(binding: CompanionDirectBinding): Boolean = store.model.conversation(binding) != null
 
     fun lost(exchange: UInt) {
         val request = pending ?: return
