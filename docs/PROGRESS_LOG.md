@@ -20,6 +20,261 @@ Part of #95. Desk work; no board touched.
 - Tests: `group_message_number_tests` 7, `group_receive_state_tests` 7 (the test backends erase only where a
   test allows it), `companion_group_owner_tests` 36 (administrator's group: numbers too; removed member:
   histories only). Not bench-tested.
+### OT-0460 Chats outside a group are kept on the phone across an app restart (I-236)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-236 (2026-12-07, from the I-213 fix): chats outside a group kept their history, and the sent texts the other
+  phone had not collected yet (D-264), only in app memory. A stopped app (force stop, Android, a phone restart)
+  lost the history and never sent those texts again.
+- `V1DirectConversations` now keeps, per chat: the newest 200 messages with time, delivery and resend state, the
+  other phone's ids already shown, the receipts its device has not taken yet, the place reached in the device's
+  received texts, and the next message id. It writes only when something kept changed; a failed write is tried
+  again at the next change. The two timers of a running app (when the device took a copy, since when it holds
+  one back) are not kept.
+- On the phone: `AndroidV1DirectChatStorage`, one file `v1-direct-chats.bin` in the not-backed-up folder, AES-GCM
+  under its own Android Keystore key, the same form as the paired-device outbox. A file that can no longer be
+  read is replaced (the history is lost, new texts are kept again). The release admission test admits exactly
+  this file with the outbox's rules.
+- After a restart: the history shows once the device lists the chat. A text the device never answered for goes
+  again with its id; one the device had taken is asked about, and counts as unanswered after a minute (I-320);
+  one that reached the other device keeps asking for its receipt. New texts continue the id sequence. A text
+  that comes again from the other phone is still shown once.
+- Chats the device no longer lists after a restart, judged once it has reported all eight places: one ended or
+  blocked on this phone is forgotten; the same device's chat under new keys takes the messages over (D-295); any
+  other waits 10 minutes for that, then goes.
+- Not covered: typed drafts; the group chat history (still in app memory).
+- Host: `V1DirectSavedChatsTest` (12 cases, every save and load through the codec),
+  `V1DirectChatSnapshotCodecTest` (round trip, largest size, refusals, damaged bytes, no text in descriptions).
+  Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,342,
+  `:app:testReleaseUnitTest` 1,099, `lintDebug` and `lintRelease` no issues, V1-Test compiles; the release
+  admission test passes.
+- #467 review fix (data loss): `load()` returned null for every failure, and attach then wrote an empty
+  snapshot over the file, so one Keystore error at service start wiped the history and every unsent text. Now
+  `V1DirectChatLoad` says apart no file (empty), unreadable for good (wrong version or size, failed GCM tag, key
+  gone or invalidated, contents that don't decode) and failed this time (any other error). Failed: nothing is
+  restored or written; each later change tries the read again, and a late read adds the kept chats to what is in
+  memory. Unreadable: the file is moved aside to `v1-direct-chats.bin.bad` (one copy, ciphertext as it is) before
+  the first new save; if that move fails nothing is written. The admission test admits that one sibling.
+  Host: `V1DirectSavedChatsTest` (no file; unreadable kept aside; unreadable that cannot be moved never written
+  over; a transient failure then a send does not wipe the file, and the later read keeps both; memory and file
+  both kept), `AndroidV1DirectChatStorageTest` (the storage class's three answers and the move aside). The older
+  `.bad` copy is removed before the new one is written, so the copy never depends on a rename over an existing
+  file (that rename fails on a Windows host). Local Windows run, JDK 17, on `0102bf68` plus this fix:
+  `:protocol:test` and `:app:testDebugUnitTest` 1,532 tests, the only failure being that rename, fixed and both
+  chat classes rerun (20 pass); `lintDebug` no issues and V1-Test compiles; release admission and documentation checks pass.
+- Bench: (1) send a text with the other board off, force-stop MeshTrail, open it, turn the other board on: the
+  text arrives once and reads Delivered; (2) force-stop and reopen with a chat that has history both ways: the
+  history is back, in order; (3) End chat, force-stop, reopen: the chat and its messages are gone.
+### OT-0459 Pair two devices says each phone has its own countdown (I-056)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-056 (owner, 2026-11-15): the two phones' pairing countdowns are not in step. Read from the code: each
+  phone shows its own request's window (5 minutes, D-110) from its own Send to my device; the pairing frames
+  carry no deadline, so neither device knows the other's. The window that started first ends first, and the
+  attempt cannot finish after it.
+- The app now explains it under the countdown on both phones: "The other phone has its own countdown.
+  Pairing has to finish before the first of the two runs out." Not shown once the attempt is cancelled on
+  this phone or the window is over.
+- Not done: one shared countdown. It needs the devices to exchange their deadlines in the pairing frames
+  (a protocol change on the board); the screen is a Debug one, so the explanation was chosen.
+- Host: `V1BoardPairingUiTest` (note shown with the countdown, gone when the window ends). Local Windows run, JDK 17,
+  on main `f79bf7b2`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,320, `:app:testReleaseUnitTest` 1,077,
+  `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+- Phone check: start Pair two devices on both phones a little apart; both show the note under their
+  countdowns.
+### OT-0461 One step makes a new worktree buildable (I-103)
+
+Part of #77. Desk work; no board or phone touched.
+
+- I-103 (2026-11-23, #307 review): a new worktree could not build the Heltec V4 Link Test or run Gradle
+  without hand setup. Two pinned components are not in Git (libsodium under
+  `tests/benchmarks/crypto/esp_idf/espressif_libsodium_1_0_22/managed_components`, RadioLib under the bench
+  target's `managed_components`), and there was no `android/local.properties` or `ANDROID_HOME`.
+- `tools/Initialize-Worktree.ps1`: copies both components from another checkout of the repository on the PC
+  (every other worktree is tried, or `-From <checkout>`), only a copy that matches the committed
+  `dependencies.lock` hash and, for libsodium, the committed `source-manifest.sha256` (733 files, size and
+  SHA-256 each); then writes `android/local.properties` from `-AndroidSdk`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`
+  or the standard Android Studio place. It downloads nothing and replaces nothing that is there; a folder that
+  is not the pinned component is reported, not touched. `-Check` only reports (exit 1 while something is missing).
+- Limit: RadioLib has no committed file inventory, so its check is the component manager's `.component_hash`
+  marker against the lock, not every file.
+- Build notes updated: the bench target's README (clean checkout) and the Android source/build guide.
+- Proved in a new worktree prepared only by the script (main `84d0a51d`): `-Check` listed the three missing
+  items, the run copied and wrote them, a second run reported all present; then, with `ANDROID_HOME` unset,
+  `gradlew --offline :app:compileDebugKotlin` passed, and the Link Test image built offline with ESP-IDF 6.0.2
+  (`-DOPENTRAIL_LORA_LINK_TEST=ON`, 1,136,928 B; a build check, not a bench image).
+### OT-0470 The historical enrollment evaluation image links again (I-100)
+
+Desk work; no board touched.
+
+- `heltec_v4_enrollment_candidate_eval` failed to link: it builds the bench target's
+  `heltec_v4_factory_reset_storage.cpp`, which calls `retire_pairing_storage_for_reset()` before erasing
+  `ot_state`, but not `pairing_nvs_storage.cpp`, which defines it (the only undefined reference on main
+  `84d0a51d`).
+- This image never opens `ot_state` (its candidate store uses its own `ot238_nvs` partition) and links none of
+  the pairing, group or direct-conversation owners, so `pairing_storage_reset_absent.cpp` defines the function
+  for this image only and returns true.
+- ESP-IDF 6.0.2 build of the target: exit 0, 0 warnings, `ot238c_enrollment_eval.bin` 653,584 B. Python tests
+  that name the target passed. No device use; the image is historical evidence tooling, not a V1 image.
+### OT-0462 The two Serbian string files are checked against each other (I-123)
+
+Part of #323. Desk work; no board or phone touched. A check only: no text was translated or changed (D-211).
+
+- I-123 (2026-11-26, D-196): Serbian is in two files, Latin (`values-b+sr+Latn`) and Cyrillic (`values-sr`),
+  the Cyrillic one converted letter by letter. The existing test only caught a missing string, not a string
+  changed in one script.
+- `AppLanguageSerbianScriptsTest` converts every Latin string (also plural and array items) to Cyrillic,
+  with lj, nj and dž as one letter, and requires the Cyrillic file to hold exactly the result. Left as written:
+  format arguments (`%1$s`, `%d`), escapes (`\n`, `\'`) and the words listed as staying in Latin letters
+  (MeshTrail, Bluetooth, GPS).
+- Measured first on main `84d0a51d`: all 56 strings match; the only differences from a plain conversion were
+  those three words (15 strings).
+- Limit: a word where n and j, l and j or d and ž are two separate letters would be converted as one; none
+  exists today, and the test would show it.
+- `android/docs/LANGUAGES.md` names the test and the list.
+- Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,328,
+  `:app:testReleaseUnitTest` 1,085, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+### OT-0463 A background start refused later is said; a device set up anew is read without notifying (I-214)
+
+Part of #95. Desk work; no board or phone touched. Both points come from the 2026-12-03 review of #364.
+
+- (1) Turning Background connection on showed "Couldn't turn on background connection. Try again." only when
+  Android refused the start at once. The service can still refuse inside its own start (Nearby devices taken
+  away in between, the foreground promotion refused, no owner): the switch then stayed off with no word, and
+  the saved choice stayed On. The row now waits 3 s after a start that was taken
+  (`BACKGROUND_CONNECTION_START_WAIT_MILLIS`); if the owner still reports it off, it shows the same message and
+  asks for Off, so the saved choice matches the switch. A start that comes up says nothing.
+- (2) With one group chat store per app process (I-209), the texts another device had kept were notified as new
+  when the phone was set up with that device in the same app run. The phone holds no lasting identity for its
+  device, so the rule follows the route: when a device is set up anew (the Add device claim is accepted,
+  `acceptPromotedNormalInfo`), `V1GroupChatStore.newBoard()` clears the conversation and its notices and the
+  read position, and the device's kept texts are read from the start as old news: shown, not notified. A
+  reconnect to the saved device and a restart of that device behave as before.
+- Not covered: two saved devices swapped without Add device (the app keeps one saved device, so there is no
+  such route today).
+- Host: `V1BluetoothPowerUiTest` (a start taken but never up shows the message after the wait and asks for
+  Off; one that comes up says nothing), `V1GroupChatTest` (a device set up anew: conversation cleared, kept
+  texts not notified; a restart of the same device unchanged).
+- Phone check: (1) not reproducible by hand without taking a permission away mid-start; watch that turning
+  the switch on still works and shows no message. (2) Factory-reset setup or a second board: after Add device,
+  its kept group texts show without a burst of notifications.
+- Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,327,
+  `:app:testReleaseUnitTest` 1,083, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+### OT-0464 A text in a chat that never reconnects reads "Not delivered" after 24 hours (I-238)
+
+Part of #100. Desk work; no board or phone touched. From the coordinator's review of #395 (2026-12-08).
+
+- A sent chat text the other phone has not collected is given up 24 hours after it was first sent (D-264). That
+  was done only inside `V1DirectConversations.resendDue`, which runs only while the chat is Ready. If the chat
+  never came back (the other board stays off), the text said "Not delivered yet. Trying again." or "Not
+  confirmed yet. Trying again." for ever.
+- The same rule now also runs when a chat's messages are read for the screen (`messages(binding)`), whatever
+  state the chat is in: after the window the text reads "Not delivered" or "Delivery not confirmed" and no
+  longer goes again by itself. A text still on its way to this phone's own device (no answer, or queued) is
+  left to that answer, as before.
+- Display only: nothing was sent while the chat was not Ready, and nothing is now.
+- Host: `V1DirectReceiptTest` (a failed, an unconfirmed and a delivered text in a chat that stops being Ready:
+  wording one millisecond before and at the window's end, none goes again when the chat returns; a queued text
+  and one with no answer are not given up by the clock).
+- Phone check: not practical by hand (24 hours with the other board off); covered by the host test.
+- Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,327,
+  `:app:testReleaseUnitTest` 1,084, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+### OT-0465 End chat, Block, Accept and the other chat actions wait their turn while the app is busy (I-332)
+
+Part of #95. Desk work; no board or phone touched. Found with I-330 (2026-12-11).
+
+- In chats outside a group, #432 let a Send wait for the shared lane. Every other action (End chat, Block,
+  Accept, Decline, Approve, Reject, Start a chat, Enter code, Add a person, Start again, Remove from contacts,
+  the contacts-only setting) still went through `BleCompanionRuntime.configurationOperation`, which answers no
+  while the board's status is read (about 3 s every half minute), an action is out or a group confirmation is
+  busy. The screens dropped that no without a word, so the tap did nothing.
+- `submitDirectAction` now hands these to the chat session with the lane marked held, as it does for a Send
+  (`submitDirectOther`). The session already keeps one waiting request and sends it before any poll once the
+  lane is free. A second action while one waits or is out is answered "Your device is still answering. Try
+  again in a moment." (as before, when the session saw it).
+- Approve and Reject: the answer still names the card the person tapped. If it had to wait, it goes only while
+  that card is still the device's open request (`sameSlot`); if the request changed or closed meanwhile nothing
+  is sent and the screen says "That request is no longer open.".
+- With no ready connection, or while the app is delivering a screen update, an action that needs the device
+  now says "Your device isn't connected. Try again when it is." or "MeshTrail was busy. Try again." (in its
+  chat for End and Block). Actions that only change what the phone shows say nothing, as before.
+- Host: `BleCompanionRuntimeTest` (End chat tapped during a held status read is kept, a second action says
+  why, End goes when the read ends and the chat is gone), `BleDirectSessionTest` (an action waits its turn; a
+  waiting Approve goes only for the same card).
+- Bench: with a chat open, tap End chat (and on another run Block, Accept on a new chat) repeatedly at
+  different moments over a few minutes: every tap either acts or says why; none does nothing.
+- Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,328,
+  `:app:testReleaseUnitTest` 1,085, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+### OT-0466 Two wrong texts: the chat-by-code review card and the Add a person footer (I-349)
+
+Part of #95. Desk work; no board or phone touched. Both from the 2026-12-13 bench.
+
+- (1) The chat-by-code review card said "This is the other device's ID. The chat is named by it." Chats take
+  the other device's own name since D-287 (#434). It now says "This is the other device's ID. The chat shows
+  their device's name once it arrives." (`V1DirectChatRules.REVIEW_HELP`).
+- (2) Add a person's footer said "People nearby can't find you until you set the name people nearby see, in
+  Settings." while board A had the name "camp a" and Discoverable on. Cause, read from the code: the public
+  profile (name, Discoverable) belongs to the configuration session, which starts empty on every connection,
+  and only the Settings screen asked the device for it. After a reconnect Add a person saw "not read yet" and
+  treated it as "no name".
+- Fix: `V1PeopleNearbyText.footer` returns nothing until the device has answered (Discoverable is known);
+  "set the name" shows only when the device said it has none. Add a person now asks for the profile itself
+  when it opens without one (up to 5 times, 3 s apart, in case the device is busy), through a new
+  `onReadPublicProfile` passed down from `MainActivity`.
+- Host: `V1AddPersonUiTest` (footer silent while unknown, read asked on opening and again after the wait,
+  not asked once known; the footer's four cases; the review wording).
+- Phone check: reconnect, open Add a person without visiting Settings: within a few seconds the footer reads
+  "People nearby can find you as <name>…"; start a chat by code: the review card has the new sentence.
+- Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,327,
+  `:app:testReleaseUnitTest` 1,082, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+### OT-0471 Firmwright checker checks commit hashes, commit trailers and happened risks (I-218)
+
+Part of #370. Records and checker only; no board touched.
+
+- New `check --history` option (needs `--base`). The Repository documentation workflow passes it on pull
+  requests only, because a squash merge drops the branch commits and their trailers.
+  - Every commit hash the change newly names in the records (`commits`, `commit`, `fixed-by`, `caused-by`)
+    must be in the repository's history; a shallow checkout is an error. Hashes already at the base are not
+    checked again: three Heltec V4.3 entries name commits that are not on `main` (one local-only, two
+    squashed into `5ab055c4` by PR #386). W-002 and W-003 now say so in dated Later findings lines.
+  - The trailers of the commits since the base ([commit-trailers.md](firmwright/templates/commit-trailers.md)):
+    a commit that changes Wio firmware or Wio records needs `Wio-Stage: 1-8`, from 2026-12-16 (no Wio code
+    commit on `main` carries it yet); `Journal:` must name an entry in that device's journal, and for the
+    Wio its stage must match; `Refs:` must hold IDs that resolve.
+- A pre-mortem risk marked `happened` must name its problem (`happened (I-nnn)`). Wio R-16 now reads
+  `happened (I-216; ...)` and Heltec V4.3 R-22 `happened (I-386; ...)`. Journal entries: Wio W-007 and V4.3
+  W-013, numbered after PR #459's W-006 and W-012.
+- `python tests/host/firmwright_tests.py`: 69 tests OK (new: risk-happened, commit hashes, trailers, CLI,
+  workflow). `python tools/firmwright/fwr.py check --base origin/main --history --portfolio
+  C:\Projects\LimitedUnderground\Portfolio`: 0 problems.
+### OT-0467 Sharing in a chat can be read and stopped while the chat is not Ready (I-380)
+
+Part of #100. Desk work; no board or phone touched. Follow-up from the I-343 build (OT-0451).
+
+- Stop sharing in a chat was offered only while the chat was Ready: the app found a chat's location scope
+  through its Ready conversation (`BleConfigurationSession.locationTargets`, `directLocationBinding`). While a
+  chat reconnected or renewed its keys, the sharing its device still kept could be neither read nor turned off
+  from the phone. End chat and Block still ended it on the device.
+- The device's Share off and State name a chat by its ID alone (generation 0 is allowed on the wire,
+  `companion_location_codec.hpp`). The session now lists every chat the device has (`directLocationKey`,
+  `listedBindings`): a Ready chat with its exact scope as before, any other by its ID. For a chat without the
+  exact scope only Share off and State go; Share on and Request location are not sent.
+- `BleCompanionRuntime.directLocationAuthority` gives such a chat a limited authority (no binding): its state
+  is read, Stop sharing is queued and retried like any other, Share on and Request answer "not now" at once.
+- Chat options: under "Location can be shared once the chat is connected." a chat that is not Ready now shows
+  the sharing line and Stop sharing while the device shares in it (`V1LocationStopOnly`); nothing more when it
+  shares nothing. No new strings.
+- Side effect, intended: a chat that is reconnecting keeps its sharing state on the phone, so this phone's GPS
+  keeps feeding the device for it (D-287) instead of stopping until the chat is Ready again.
+- Host: `BleCompanionRuntimeTest` (an accepted, not Ready chat: State and Share off go with the chat's ID and
+  generation 0, Share on and Request send nothing), `V1ChatOptionsUiTest` (the line and Stop sharing show and
+  work; gone when the device shares nothing).
+- Bench: share location in a chat, switch the other board off until the chat leaves Ready, open Chat options:
+  the sharing line and Stop sharing are there; tap it: board A's log shows the off for that chat.
+- Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,327,
+  `:app:testReleaseUnitTest` 1,083, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
 
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 

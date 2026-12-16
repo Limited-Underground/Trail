@@ -178,6 +178,20 @@ internal fun Context.phoneLocationAccess(): V1PhoneLocationAccess {
 }
 
 /**
+ * I-380: a chat that is not Ready now (reconnecting, renewing its keys). Sharing the device still keeps for it is
+ * said and can be turned off; turning it on waits for the chat. Nothing shows while the device shares nothing.
+ */
+@Composable
+internal fun V1LocationStopOnly(share: V1LocationShare) {
+    val status = share.status
+    if (!status.on) return
+    Text(stringResource(V1LocationShareRules.mine(status)))
+    TextButton(onClick = share::shareOff, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(stringResource(R.string.location_stop_sharing))
+    }
+}
+
+/**
  * My sharing in one chat or group: the line, Share my location or Stop sharing, the one step the phone still needs
  * while the device has no GPS fix, and (chats only, D-288) Request location while the other person shares.
  */

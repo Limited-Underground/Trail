@@ -184,6 +184,19 @@ class V1DirectConversations(
      * messages wait here, by the other device's key, for the new chat to show ([DIRECT_CARRY_MILLIS]).
      */
     private val carried = HashMap<String, Pair<CompanionDirectBinding, Long>>()
+    /**
+     * I-236: where the chats are kept across an app restart (null: in memory only), what was last written, and
+     * the chats read back that the device has not listed yet on this run.
+     */
+    private var storage: V1DirectChatStorage? = null
+    private var saved: V1DirectChatSnapshot? = null
+    /**
+     * #467 review: the kept file was read on this run (or an unreadable one set aside). Until then nothing is written:
+     * a read that failed this time (a Keystore hiccup at start) must never let an empty snapshot replace the history.
+     */
+    private var loaded = false
+    private val restored = LinkedHashSet<CompanionDirectBinding>()
+    private val slotsRead = BooleanArray(CompanionDirectConfigurationCodec.CONVERSATIONS)
 
     val conversations: List<V1DirectConversation> get() = slots.filterNotNull()
 
@@ -201,7 +214,130 @@ class V1DirectConversations(
     fun unanswered(binding: CompanionDirectBinding) = messages[binding].orEmpty().any(V1DirectChatPause::unanswered)
 
     fun conversation(binding: CompanionDirectBinding) = slots.firstOrNull { it?.binding == binding }
-    fun messages(binding: CompanionDirectBinding): List<V1DirectMessage> = messages[binding].orEmpty().toList()
+    fun messages(binding: CompanionDirectBinding): List<V1DirectMessage> {
+        // I-238: the resend window also ends for a chat that is not Ready (the other device stays off, the chat
+        // never reconnects), so its texts stop saying "Trying again" after 24 hours.
+        messages[binding]?.let { giveUpOld(it, nowMillis()) }
+        return messages[binding].orEmpty().toList()
+    }
+
+    /**
+     * D-264: a sent text the other phone has not collected [DIRECT_RESEND_WINDOW_MILLIS] after it was first sent
+     * is given up: it no longer goes again and counts as unanswered (D-276). One still on its way to this
+     * phone's own device (no answer yet, or queued) is left to that answer.
+     */
+    private fun giveUpOld(list: MutableList<V1DirectMessage>, now: Long) {
+        for (i in list.indices) {
+            val m = list[i]
+            if (!m.retrying || m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED) continue
+            if (now - m.atMillis >= DIRECT_RESEND_WINDOW_MILLIS) list[i] = m.copy(gaveUp = true, missedAck = true)
+        }
+    }
+
+    /**
+     * I-236: keep the chats on the phone from now on, and read back what an earlier run of the app kept: the
+     * history, and the sent texts the other phone has not collected yet, which go again once their chat is Ready
+     * (D-264). Only the first storage counts. What is already in memory stays; the file's chats are added to it.
+     */
+    internal fun attach(storage: V1DirectChatStorage) {
+        if (this.storage != null) return
+        this.storage = storage
+        if (load()) save()
+    }
+
+    /**
+     * #467 review: reads the kept file. Found: its chats are added to memory. Unreadable for good: the file is moved
+     * aside before anything new is written. Failed this time: nothing is written until a later read works (each
+     * change tries again). True once the file may be written.
+     */
+    private fun load(): Boolean {
+        val target = storage ?: return false
+        when (val result = runCatching { target.load() }.getOrDefault(V1DirectChatLoad.Failed)) {
+            is V1DirectChatLoad.Found -> {
+                restore(result.snapshot)
+                saved = result.snapshot
+            }
+            V1DirectChatLoad.Unreadable -> {
+                if (!runCatching { target.keepAside() }.getOrDefault(false)) return false
+                saved = null
+            }
+            V1DirectChatLoad.Failed -> return false
+        }
+        loaded = true
+        return true
+    }
+
+    /**
+     * Adds the kept chats to what is in memory (#467 review: a late read after a failed one finds texts sent since).
+     * A message already in memory keeps its newer state; the kept ones go before it.
+     */
+    private fun restore(kept: V1DirectChatSnapshot) {
+        val now = nowMillis()
+        // Ids go on where they stopped, so a kept text and a new one never share one.
+        if (kept.nextMessageId in 1u..TEXT_ID_MAX &&
+            (messages.values.none { list -> list.any { it.outgoing } } || kept.nextMessageId > nextMessageId)
+        ) nextMessageId = kept.nextMessageId
+        fun same(m: V1DirectMessage) = Triple(m.outgoing, m.messageId, if (m.outgoing) 0u else m.senderId)
+        for (chat in kept.chats) {
+            val binding = CompanionDirectBinding(V1DirectChatSnapshotCodec.bytes(chat.peer), V1DirectChatSnapshotCodec.bytes(chat.scope))
+            val fromFile = chat.messages.map { m ->
+                when {
+                    !m.outgoing -> m
+                    // The app stopped before the device answered this send. It goes again with its id; the other
+                    // phone shows a text that came twice once (D-264).
+                    m.delivery == null -> m.copy(delivery = CompanionDirectDelivery.FAILED, attempts = 0, nextAttemptMillis = now)
+                    // The device had taken it: its answer is awaited from now (I-320).
+                    m.delivery == CompanionDirectDelivery.QUEUED -> m.copy(takenAtMillis = now)
+                    else -> m
+                }
+            }
+            val current = messages[binding]
+            if (current == null) {
+                if (fromFile.isNotEmpty()) messages[binding] = fromFile.toMutableList()
+            } else {
+                val have = current.map(::same).toSet()
+                current.addAll(0, fromFile.filter { same(it) !in have })
+            }
+            if (chat.seen.isNotEmpty()) seen.getOrPut(binding) { LinkedHashSet() }.addAll(chat.seen)
+            if (chat.collected.isNotEmpty()) collected.getOrPut(binding) { LinkedHashSet() }.addAll(chat.collected)
+            if (chat.cursor != 0u && binding !in cursors) cursors[binding] = chat.cursorGeneration to chat.cursor
+            if (chat.ended) endedHere += binding
+            // A chat the device already lists on this connection is current; only the others wait to be judged.
+            if (slots.none { it?.binding == binding }) restored += binding
+        }
+    }
+
+    /** I-236: what is kept: per chat the newest messages; the two timers of a running app are left out. */
+    private fun snapshot(): V1DirectChatSnapshot {
+        val listed = slots.mapNotNull { it?.binding }
+        val known = LinkedHashSet<CompanionDirectBinding>().apply {
+            addAll(listed); addAll(messages.keys); addAll(seen.keys); addAll(collected.keys); addAll(cursors.keys)
+        }
+        val chats = known.mapNotNull { binding ->
+            val kept = messages[binding].orEmpty().takeLast(DIRECT_SAVED_MESSAGES)
+                .map { if (it.takenAtMillis == 0L && it.heldSinceMillis == 0L) it else it.copy(takenAtMillis = 0L, heldSinceMillis = 0L) }
+            val shown = seen[binding].orEmpty().toList()
+            val receipts = collected[binding].orEmpty().toList()
+            val cursor = cursors[binding]
+            if (kept.isEmpty() && shown.isEmpty() && receipts.isEmpty() && cursor == null) null
+            else V1DirectSavedChat(hex(binding.peer), hex(binding.scope), kept, shown, receipts,
+                cursor?.first ?: 0uL, cursor?.second ?: 0u, binding in endedHere)
+        }
+        // More chats than there is room for: the ones the device lists stay (they come first). With no chat kept
+        // the next id says nothing either, so a phone without chats writes nothing at each start.
+        return V1DirectChatSnapshot(if (chats.isEmpty()) 0u else nextMessageId,
+            chats.take(DIRECT_SAVED_CHATS).sortedBy { it.peer + it.scope })
+    }
+
+    /** I-236: written only when something kept changed; a failed write is tried again at the next change. */
+    private fun save() {
+        val target = storage ?: return
+        // #467 review: never written before the kept file was read (or set aside) on this run.
+        if (!loaded && !load()) return
+        val now = snapshot()
+        if (now == saved) return
+        if (runCatching { target.save(now) }.getOrDefault(false)) saved = now
+    }
 
     /** A draft is kept per conversation but only shown with an enabled composer. */
     fun draft(binding: CompanionDirectBinding): String? =
@@ -257,11 +393,12 @@ class V1DirectConversations(
         (0 until CompanionDirectConfigurationCodec.CONVERSATIONS).map { CompanionDirectCommand.Read(it) }
 
     fun end(binding: CompanionDirectBinding): CompanionDirectCommand? =
-        conversation(binding)?.let { endedHere += binding; CompanionDirectCommand.End(binding) }
+        conversation(binding)?.let { endedHere += binding; save(); CompanionDirectCommand.End(binding) }
 
     fun block(binding: CompanionDirectBinding): CompanionDirectCommand {
         // Blocking is allowed from a pending review too; the board refuses anything it cannot bind.
         endedHere += binding
+        save()
         return CompanionDirectCommand.Block(binding)
     }
 
@@ -269,7 +406,10 @@ class V1DirectConversations(
      * Null unless the composer is enabled; the board checks the generation again. [refused] hears which check
      * turned it away (I-330: a refusal is never silent).
      */
-    fun send(binding: CompanionDirectBinding, text: String, refused: (V1DirectSendGuard) -> Unit = {}): CompanionDirectCommand? {
+    fun send(binding: CompanionDirectBinding, text: String, refused: (V1DirectSendGuard) -> Unit = {}): CompanionDirectCommand? =
+        sendNow(binding, text, refused).also { save() }
+
+    private fun sendNow(binding: CompanionDirectBinding, text: String, refused: (V1DirectSendGuard) -> Unit): CompanionDirectCommand? {
         fun no(guard: V1DirectSendGuard): CompanionDirectCommand? { refused(guard); return null }
         val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return no(V1DirectSendGuard.CHAT_NOT_READY)
         // D-276: while paused only Need assistance and one Try again (the oldest unanswered text, D-309) go.
@@ -314,18 +454,16 @@ class V1DirectConversations(
      * ([dueNow]), so they follow in order. A text that already reached the other device (its copies only ask for the
      * receipt) and a quick status, Need assistance included (I-322: it goes first), keep their own timers.
      */
-    fun resendDue(binding: CompanionDirectBinding): CompanionDirectCommand? {
+    fun resendDue(binding: CompanionDirectBinding): CompanionDirectCommand? = resendDueNow(binding).also { save() }
+
+    private fun resendDueNow(binding: CompanionDirectBinding): CompanionDirectCommand? {
         val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
         val list = messages[binding] ?: return null
         val now = nowMillis()
         // I-322: while the device holds back a quick status, other texts wait, so the status is the
         // first thing the device takes once it is free.
         val statusHeld = list.any { it.retrying && it.heldSinceMillis > 0L && V1SendPause.alwaysSent(it.text) }
-        for (i in list.indices) {
-            val m = list[i]
-            if (!m.retrying || m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED) continue
-            if (now - m.atMillis >= DIRECT_RESEND_WINDOW_MILLIS) list[i] = m.copy(gaveUp = true, missedAck = true)
-        }
+        giveUpOld(list, now)
         // The oldest sent text not known to be at the other device: on its way (null or queued), failed or unconfirmed.
         val head = list.indexOfFirst { ordered(it, now) }
         for (i in list.indices) {
@@ -378,6 +516,7 @@ class V1DirectConversations(
             val held = m.heldSinceMillis > 0L && now - m.heldSinceMillis >= DIRECT_NO_ANSWER_MILLIS
             if (queued || held) { list[i] = m.copy(missedAck = true); marked = true }
         }
+        if (marked) save()
         // I-330: true when the chat's pause may have changed, so the screen is told at once.
         return marked
     }
@@ -411,6 +550,7 @@ class V1DirectConversations(
         collectedPause.remove(binding)
         waiting.remove(messageId)
         if (waiting.isEmpty()) collected.remove(binding)
+        save()
     }
 
     /**
@@ -467,6 +607,7 @@ class V1DirectConversations(
         }
         // I-330: no copy of it waits for the device's answer any more, so Try again may send it.
         if (lastSend == binding to messageId) lastSend = null
+        save()
     }
 
     /**
@@ -479,7 +620,7 @@ class V1DirectConversations(
         val index = list.indexOfFirst { it.outgoing && it.messageId == messageId }
         if (index < 0 || !waitingNew(list[index])) return null
         if (lastSend == binding to messageId) lastSend = null
-        return list.removeAt(index).text
+        return list.removeAt(index).text.also { save() }
     }
 
     /** A new text that has not gone to the device yet (a Try again copy has gone before: more than one attempt). */
@@ -498,15 +639,19 @@ class V1DirectConversations(
             }
         }
         if (lastSend == binding to messageId) lastSend = null
+        save()
     }
 
     /** The protected connection dropped: board state must be read again, and invites start over. */
     fun disconnected() {
         slots.fill(null)
+        slotsRead.fill(false)
         if (invite !is V1DirectInvite.Ended) invite = V1DirectInvite.None
     }
 
-    fun onResult(result: CompanionDirectResult): CompanionDirectCommand? = when (result) {
+    fun onResult(result: CompanionDirectResult): CompanionDirectCommand? = handle(result).also { save() }
+
+    private fun handle(result: CompanionDirectResult): CompanionDirectCommand? = when (result) {
         is CompanionDirectResult.Plain -> onPlain(result)
         is CompanionDirectResult.Reviewed -> {
             val waiting = invite as? V1DirectInvite.Waiting
@@ -658,6 +803,7 @@ class V1DirectConversations(
             }
         }
         if (lastSend == binding to id) lastSend = null
+        save()
     }
 
     private fun onConversation(result: CompanionDirectResult.Conversation) {
@@ -665,9 +811,11 @@ class V1DirectConversations(
         val binding = result.binding
         val now = nowMillis()
         carried.entries.removeAll { (_, held) -> (now - held.second !in 0..DIRECT_CARRY_MILLIS).also { old -> if (old) forget(held.first) } }
+        slotsRead[result.slot] = true
         if (binding == null) {
             slots[result.slot] = null
             previous?.let { park(it.binding, now) }
+            settleRestored(now)
             return
         }
         if (previous != null && previous.binding != binding) {
@@ -675,6 +823,14 @@ class V1DirectConversations(
         }
         // D-295: the same device's chat under new keys (started again): its messages continue here.
         carried.remove(hex(binding.peer))?.let { (old, _) -> if (old != binding) adopt(old, binding) }
+        // I-236: a chat kept from an earlier run of the app. The device lists it: it goes on. The device lists the
+        // same device's chat under other keys (it was started again while the app was stopped): it continues there,
+        // unless this phone had ended it.
+        restored.remove(binding)
+        restored.filter { it.peer.contentEquals(binding.peer) && slots.none { s -> s?.binding == it } }.forEach { old ->
+            restored.remove(old)
+            if (old in endedHere) forget(old) else adopt(old, binding)
+        }
         // D-287: a name outside the public-name rules is not taken; one the board no longer reports (it restarted
         // and the devices have not sent their names again yet) stays.
         val reported = result.peerName?.takeIf {
@@ -700,6 +856,19 @@ class V1DirectConversations(
                         m.delivery == CompanionDirectDelivery.UNCONFIRMED)) list[i] = m.copy(nextAttemptMillis = due)
             }
         }
+        settleRestored(now)
+    }
+
+    /**
+     * I-236: once the device has reported every place on this connection, a chat kept from an earlier run that it
+     * lists nowhere is treated as one it dropped just now: ended on this phone, it is forgotten; otherwise its
+     * messages wait [DIRECT_CARRY_MILLIS] for the same device's new chat (D-295).
+     */
+    private fun settleRestored(now: Long) {
+        if (restored.isEmpty() || slotsRead.any { !it }) return
+        val left = restored.toList()
+        restored.clear()
+        for (binding in left) park(binding, now)
     }
 
     /**

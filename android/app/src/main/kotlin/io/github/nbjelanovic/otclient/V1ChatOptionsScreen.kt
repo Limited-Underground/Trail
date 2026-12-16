@@ -225,7 +225,11 @@ internal fun V1ChatOptionsScreen(
 
         V1OptionsHeading(V1ChatOptionsText.LOCATION)
         if (chat.conversation.composerEnabled) V1DirectLocationCard(chat, sharing, connected, nowMillis)
-        else Text(V1ChatOptionsText.LOCATION_NOT_READY, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else {
+            Text(V1ChatOptionsText.LOCATION_NOT_READY, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // I-380: the device may still share in this chat while it reconnects; that is said and can be stopped.
+            V1LocationStopOnly(sharing.share)
+        }
 
         V1OptionsHeading(V1ChatOptionsText.CONTACT)
         if (inContacts) V1NicknameRow(chat.binding.peer, personName, deviceName, prefs, revision)
