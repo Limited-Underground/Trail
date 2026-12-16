@@ -285,6 +285,8 @@ confirmation above and the D-142 RF review.
 
 ### Later findings
 
+- 2026-12-15 commit 5165d4ff is not on main: PR #386 was squash-merged as 5ab055c4 (found by the I-218 checker work, W-013)
+
 ## W-003: Review fixes: RTC pad-hold release, KCT8103L mode table, bench plan corrected
 
 - date: 2026-12-04
@@ -438,6 +440,7 @@ the image running, a boot loop.
 ### Later findings
 
 - 2026-12-05 corrected-by: W-004 (KCT8103L mode table source and receive-LNA row)
+- 2026-12-15 commit 8484fa51 is not on main: PR #386 was squash-merged as 5ab055c4 (found by the I-218 checker work, W-013)
 
 ## W-004: KCT8103L mode table from Heltec, Meshtastic citations removed
 
@@ -1415,5 +1418,104 @@ Logs: `D:\LimitedUnderground\Build\trl-v43-boardC\` (`boardC-radio-off.log`,
    smoke test T-01 to T-06 and steps for the output measurement and c8, so
    the PINMAP rows board C exercised move to Verified on hardware with real
    run records (`W-nnn, T-nn`).
+
+### Later findings
+
+## W-012: Pre-mortem row R-24 from lesson L-43 (Heltec V4.2 RAM panics, I-347)
+
+- date: 2026-12-15 (first attempted 2026-12-13 in the I-347 session and reverted there)
+- stage: 3 (pre-mortem)
+- author: Claude (I-347 firmware session, OT-0435)
+- hardware: none (records only)
+- go-ahead: none needed (no hardware)
+- commits: none (this entry's own commit)
+- issue: #385
+- refs: I-347, L-43, R-24
+
+### Goal
+
+Carry lesson L-43 into this device's pre-mortem, as the lesson template asks
+for a lesson that can be checked before hardware.
+
+### Done
+
+1. On 2026-12-13 the I-347 session (Trail PR #437, merged) added this row in
+   its worktree, then reverted it with `git checkout` before committing, to
+   keep that PR to the Heltec V4.2 fix; nothing of this device changed then.
+   The journal gate still saw the edit, so the row is added now on its own.
+2. Added R-24: free RAM running short under load (static RAM growth,
+   a library allocating per SPI transfer) makes a driver allocation fail.
+   Prevention: heartbeat memory counts, a static RAM comparison with the last
+   good image at each build, no per-transfer allocation in a driver, a
+   15-minute soak before a feature bench.
+
+### Commands
+
+Worktree `D:\LimitedUnderground\Build\worktrees\trl-i347-dma`, branch
+`docs/i347-premortem-l43` from `origin/main` `3f19918d`.
+
+    python -B tools/check_repository_docs.py --base-ref origin/main
+    python -B tests/host/repository_docs_tests.py
+    python -B tests/host/firmwright_tests.py
+
+### Results
+
+The three checks passed. No firmware, build or board touched.
+## W-013: R-22 names its problem, I-386 (I-218 checker change)
+
+- date: 2026-12-15
+- stage: 1 (records)
+- author: Claude (Firmwright session)
+- hardware: none (records only)
+- go-ahead: none needed (no hardware, D-234)
+- commits: none (this entry's own commit)
+- issue: #370
+- refs: I-218, I-386, R-22
+
+### Goal
+
+The checker now requires a `happened` risk to name its Portfolio issue
+(I-218). R-22 read `happened (W-011: board C stayed in download mode after
+the radio-off write until RST)`, with no issue.
+
+### Done
+
+1. Opened Portfolio I-386 for the W-011 event. It was closed the same day:
+   it was handled at the time by L-29 (RST for every restart on board C).
+2. R-22's status now starts `happened (I-386; W-011: ...)`; the note is
+   unchanged.
+3. W-002 and W-003 name commits `5165d4ff` and `8484fa51`, which are not on
+   `main`: PR #386 was squash-merged as `5ab055c4`. Each got a dated line
+   under its Later findings saying so. W-001's `453a50c8` already says it was
+   a local branch, never pushed.
+
+### Commands
+
+Working folder `D:\LimitedUnderground\Build\worktrees\trl-i218` (branch
+`fix/i218-checker-hashes-trailers` from `origin/main` `84d0a51d`).
+
+    python tools/firmwright/fwr.py check --portfolio C:\Projects\LimitedUnderground\Portfolio
+    python tests/host/firmwright_tests.py
+
+### Results
+
+0 problems after the change; 69 checker tests OK. No board touched.
+
+### Dead ends
+
+None.
+
+### Decisions
+
+None.
+
+### Back-references
+
+- risk: R-22
+- lesson: L-29
+
+### Next
+
+Nothing more for this board from this change.
 
 ### Later findings

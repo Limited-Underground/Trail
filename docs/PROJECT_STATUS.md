@@ -291,6 +291,41 @@ bench pending;
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).
+The protected link's context now carries the stored owner's generation, a fresh random value per owner (I-258;
+host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0472-the-protected-links-context-carries-a-real-owner-generation-i-258)).
+The location acceptance checklist now carries the D-286 to D-291 bench cases (I-345; documentation, every case
+NOT RUN; [progress entry](PROGRESS_LOG.md#ot-0477-the-location-checklist-carries-the-d-286-to-d-291-bench-cases-i-345)).
+Chats outside a group are now kept on the phone across an app restart: the history, and the sent texts the
+other phone has not collected yet, which go again by themselves (I-236; one encrypted file; host-tested in a
+topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0460-chats-outside-a-group-are-kept-on-the-phone-across-an-app-restart-i-236)).
+Pair two devices (Debug) now says under its countdown that each phone has its own and that pairing has to
+finish before the first runs out (I-056; host-tested in a topic, phone check pending;
+[progress entry](PROGRESS_LOG.md#ot-0459-pair-two-devices-says-each-phone-has-its-own-countdown-i-056)).
+A new worktree or clone is made buildable in one step: `tools/Initialize-Worktree.ps1` copies the two pinned
+components Git does not carry, after checking them, and writes the Android SDK location (I-103;
+[progress entry](PROGRESS_LOG.md#ot-0461-one-step-makes-a-new-worktree-buildable-i-103)).
+The historical enrollment evaluation image links again (I-100; built, no device use;
+[progress entry](PROGRESS_LOG.md#ot-0470-the-historical-enrollment-evaluation-image-links-again-i-100)).
+A host test now keeps the two Serbian string files (Latin and Cyrillic) in step, string by string (I-123;
+[progress entry](PROGRESS_LOG.md#ot-0462-the-two-serbian-string-files-are-checked-against-each-other-i-123)).
+The Background connection switch now says when a start was refused after Android took it, and a device set
+up anew has its kept group texts shown without notifications (I-214; host-tested in a topic, phone check pending;
+[progress entry](PROGRESS_LOG.md#ot-0463-a-background-start-refused-later-is-said-a-device-set-up-anew-is-read-without-notifying-i-214)).
+A text in a chat that never reconnects now reads "Not delivered" once its 24-hour resend window is over,
+instead of "Trying again" for ever (I-238; host-tested in a topic;
+[progress entry](PROGRESS_LOG.md#ot-0464-a-text-in-a-chat-that-never-reconnects-reads-not-delivered-after-24-hours-i-238)).
+End chat, Block, Accept and the other chat actions now wait their turn while the app is busy, as Send does,
+or say why (I-332; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0465-end-chat-block-accept-and-the-other-chat-actions-wait-their-turn-while-the-app-is-busy-i-332)).
+Two wrong texts from the 2026-12-13 bench are corrected: the chat-by-code review card no longer says the
+chat is named by the ID, and Add a person no longer says no name is set before the device was asked (I-349;
+host-tested in a topic, phone check pending;
+[progress entry](PROGRESS_LOG.md#ot-0466-two-wrong-texts-the-chat-by-code-review-card-and-the-add-a-person-footer-i-349)).
+Sharing in a chat can now be read and stopped from the phone also while the chat is not Ready (reconnecting,
+renewing its keys), by the chat's ID (I-380; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0467-sharing-in-a-chat-can-be-read-and-stopped-while-the-chat-is-not-ready-i-380)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
@@ -484,7 +519,7 @@ Relay over protected frames now has a host candidate (2026-12-01): the sender si
 
 The Seeed Wio Tracker L1 Pro is an nRF52840 board, so the ESP-IDF Heltec application does not carry over. `firmware/targets/wio_tracker_l1_radio_off` is a build-only first step (D-045, D-234): the 41 shared component sources of the Heltec V4 default build compile unchanged for the nRF52840, with a board layer read from Seeed's Rev v1.3 schematic. The SX1262 is held in reset from `initVariant()` and Bluetooth is never started; nothing transmits. Step 2's storage part adds an internal-flash page journal behind the shared key/value interface the Heltec serves from NVS; the image only probes it read-only ([progress entry](PROGRESS_LOG.md#ot-0412-wio-tracker-l1-pro-internal-flash-storage-layer)). Bluetooth, display, buttons, GNSS, battery and radio are not ported. Never upload; the unit's SKU and PCB revision are unconfirmed. See the [target README](../firmware/targets/wio_tracker_l1_radio_off/README.md).
 
-The Wio port is recorded in [Firmwright records](firmwright/README.md) (#370). Every pull request now runs the Firmwright checker (`tools/firmwright/fwr.py check`) in the Repository documentation check: typed references resolve, `caused-by` has its `causes` back-reference (D-248), required fields are filled, IDs are unique and never removed, and journal entries are append-only against the PR base ([progress entry](PROGRESS_LOG.md#ot-0372-firmwright-phase-3-linker-and-checker-on-every-pull-request)).
+The Wio port is recorded in [Firmwright records](firmwright/README.md) (#370). Every pull request now runs the Firmwright checker (`tools/firmwright/fwr.py check`) in the Repository documentation check: typed references resolve, `caused-by` has its `causes` back-reference (D-248), required fields are filled, IDs are unique and never removed, and journal entries are append-only against the PR base ([progress entry](PROGRESS_LOG.md#ot-0372-firmwright-phase-3-linker-and-checker-on-every-pull-request)). On pull requests it also checks that commit hashes newly named in the records exist, that the trailers of new commits match the journal (`Wio-Stage:` on Wio commits from 2026-12-16), and that a risk marked `happened` names its problem ([progress entry](PROGRESS_LOG.md#ot-0471-firmwright-checker-checks-commit-hashes-commit-trailers-and-happened-risks-i-218)).
 
 AI assistant sessions in this repository now capture and enforce the Wio records (Firmwright phase 2, #370): flash and bootloader commands are refused without my recorded go-ahead for the session, every build and flash is logged outside Git, and a session that touched the Wio cannot end without a new journal entry ([Capture and enforcement](firmwright/README.md#capture-and-enforcement), [progress entry](PROGRESS_LOG.md#ot-0373-firmwright-phase-2-agent-hooks-that-capture-and-enforce-the-records)).
 

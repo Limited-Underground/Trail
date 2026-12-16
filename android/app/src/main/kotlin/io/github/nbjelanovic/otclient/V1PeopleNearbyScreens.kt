@@ -35,8 +35,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.nbjelanovic.otprotocol.MeshTrailNearbyPerson
 import io.github.nbjelanovic.otprotocol.MeshTrailPersonMark
+import kotlinx.coroutines.delay
 
 internal const val V1_PEOPLE_LIST_TAG = "people-nearby"
+/** I-349: how often and how far apart Add a person asks for the device's profile while it is not known. */
+internal const val V1_PROFILE_READ_TRIES = 5
+internal const val V1_PROFILE_READ_WAIT_MILLIS = 3_000L
 
 /** D-271 (DESIGN.md 4.1, D-274 look): the words of Add a person, in one place for the screen and its tests. */
 internal object V1PeopleNearbyText {
@@ -56,7 +60,13 @@ internal object V1PeopleNearbyText {
     fun lookalikeDetail(contact: String) =
         "Not the device you know as $contact. If $contact reset or replaced their device, check with them before going on."
 
-    fun footer(name: String?, discoverable: Boolean?) = when {
+    /**
+     * I-349: null until the device's profile has been read on this connection ([discoverable] is null until
+     * then). On the 2026-12-13 bench the footer said no name was set although the device had one: the profile is
+     * read again after every reconnect, and until then the name is simply not known yet.
+     */
+    fun footer(name: String?, discoverable: Boolean?): String? = when {
+        discoverable == null -> null
         name.isNullOrEmpty() -> "People nearby can't find you until you set the name people nearby see, in Settings."
         discoverable == false -> "People nearby can't find you. You can turn this on in Settings."
         else -> "People nearby can find you as $name. You can turn this off in Settings."
@@ -86,9 +96,20 @@ internal fun V1AddPersonScreen(
     onAction: (V1DirectAction) -> Boolean,
     onBack: () -> Unit,
     onStartByCode: () -> Unit,
+    /** I-349: asks the device for its profile (the name people nearby see, Discoverable); false when it can't go now. */
+    onReadProfile: () -> Boolean = { false },
 ) {
     val people = state.people
     val ready = connected && state.available == true
+    // I-349: the profile is otherwise read only by Settings. Asked here while it is not known, a few times in case
+    // the device is busy with something else at that moment.
+    LaunchedEffect(connected, discoverable == null) {
+        if (!connected || discoverable != null) return@LaunchedEffect
+        repeat(V1_PROFILE_READ_TRIES) {
+            onReadProfile()
+            delay(V1_PROFILE_READ_WAIT_MILLIS)
+        }
+    }
     // The device searches only while this screen is open (DESIGN.md 4.2).
     DisposableEffect(ready) {
         if (ready) onAction(V1DirectAction.WatchPeople(true))
@@ -137,8 +158,9 @@ internal fun V1AddPersonScreen(
             }
             Text("›", style = MaterialTheme.typography.titleLarge)
         }
-        Text(V1PeopleNearbyText.footer(publicName, discoverable), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        V1PeopleNearbyText.footer(publicName, discoverable)?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

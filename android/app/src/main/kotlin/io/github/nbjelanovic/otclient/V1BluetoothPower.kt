@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 /**
  * I-207: whether the phone's Bluetooth is on. True or false from Android; null when the phone has no
@@ -128,17 +130,40 @@ internal fun V1BluetoothOffPanel(onTurnOn: () -> Unit, onOpenSettings: () -> Uni
 internal const val BACKGROUND_CONNECTION_SWITCH_TAG = "background-connection-switch"
 
 /**
+ * I-214: how long the switch may stay off after Android took the start. The service decides inside its own start
+ * (a permission taken away in between, Android refusing the foreground promotion), and it does so at once.
+ */
+internal const val BACKGROUND_CONNECTION_START_WAIT_MILLIS = 3_000L
+
+/**
  * I-208: background connection can be turned on or off whenever MeshTrail is connected.
  * [on] is what the connection owner reports, so the switch shows the real state.
  */
 @Composable
 internal fun V1BackgroundConnectionRow(on: Boolean, onChange: (Boolean) -> Boolean) {
     var failed by remember { mutableStateOf(false) }
+    // I-214: a start Android took can still be refused inside the service. The switch then stayed off with no
+    // word. Now it says so, and the choice is saved as Off again, as the switch shows.
+    var waiting by remember { mutableStateOf(false) }
+    LaunchedEffect(waiting, on) {
+        if (on) {
+            waiting = false
+        } else if (waiting) {
+            delay(BACKGROUND_CONNECTION_START_WAIT_MILLIS)
+            waiting = false
+            failed = true
+            onChange(false)
+        }
+    }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.background_connection_title), style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f))
-            Switch(checked = on, onCheckedChange = { wanted -> failed = !onChange(wanted) && wanted },
+            Switch(checked = on, onCheckedChange = { wanted ->
+                val taken = onChange(wanted)
+                failed = !taken && wanted
+                waiting = taken && wanted
+            },
                 modifier = Modifier.testTag(BACKGROUND_CONNECTION_SWITCH_TAG))
         }
         Text(stringResource(if (on) R.string.background_connection_on else R.string.background_connection_off),

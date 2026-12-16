@@ -203,6 +203,12 @@ it does not amend the frozen OTAR plan, its identifiers, or its release promises
 - `v1-local-templates` stores at most twelve user-authored quick-message
   templates, each bounded to 160 characters. These are local drafts, not received
   device messages or evidence that a message was sent or delivered.
+- Chats outside a group (OT-0460, I-236): a second encrypted file, `v1-direct-chats.bin`, keeps per chat
+  the newest 200 messages with their phone time and delivery state, the ids of received texts already
+  shown and the receipts not yet handed to the device, so the history and the texts the other phone has
+  not collected survive an app restart. Same protection as `v1-text-outbox.bin`: AES-GCM under an app
+  key of its own in the Android Keystore, in the not-backed-up folder; a chat ended or blocked on this
+  phone is removed from it when the device drops the chat.
 - Messages (OT-0351, D-221 Q-8): the encrypted conversation file `v1-text-outbox.bin` also keeps
   the phone time of each message and received quick statuses. `v1-conversation-read` stores one
   number, the last received message the person saw, for the unread mark; no text or identity.

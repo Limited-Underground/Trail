@@ -369,6 +369,7 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
                 else -> false
             } },
             onWritePublicProfile = controller::writePublicProfile,
+            onReadPublicProfile = controller::readPublicProfile,
             additionalDeviceTools = { if (landscape) additionalTools() },
         ) { onSetupComplete, onSetUpLater ->
           if (bluetoothOff) {
