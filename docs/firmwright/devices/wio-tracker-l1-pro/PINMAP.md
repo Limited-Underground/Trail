@@ -61,13 +61,13 @@ target's variant uses an identity pin map.
 | Grove_D1 | P1.12 | 44 | Grove port signal | From schematic | 2026-12-01 | Schematic Rev v1.3 sheet 6; W-001 | |
 | P0.09_DIO_NFC | P0.09 | 9 | Used as GPIO (NFC pins) | From schematic | 2026-12-01 | Schematic net name; `variant.h` comment; W-001 | What it connects to: Unknown (not recorded). NFC pins need the NFC function turned off to work as GPIO. |
 | P0.10_DIO_NFC | P0.10 | 10 | Used as GPIO (NFC pins) | From schematic | 2026-12-01 | Schematic net name; `variant.h` comment; W-001 | As P0.09_DIO_NFC. |
-| Buzzer drive | P1.00 | 32 | Buzzer (net BUZ_PWM, PWM) | From schematic | 2026-12-15 | Schematic Rev v1.3 sheet 6 (net label on pad AD22 = P1.00) and sheet 5 (BUZ_PWM through R65 100 Ω to the gate of Q13, an LBSS138 N-channel MOSFET switching buzzer BUZ1, 2700 Hz, with R39 10 Ω and flyback diode D12); W-006 | Low-side N-channel switch, so high drives the buzzer; R64 100 kΩ next to the gate is probably its pull-down (placement only, wire not traced), so a floating pin should stay silent. The buzzer has its own always-on 3.3 V regulator (U8 ME6230A33M3G, BUZ_3V3, no enable pin). Confirm at stage 6 before driving it. Not in `wio_l1_board.hpp` yet: add it with the buzzer bring-up. |
+| Buzzer drive | P1.00 | 32 | Buzzer (net BUZ_PWM, PWM) | From schematic | 2026-12-15 | Schematic Rev v1.3 sheet 6 (net label on pad AD22 = P1.00) and sheet 5 (BUZ_PWM through R65 100 Ω to the gate of Q13, an LBSS138 N-channel MOSFET switching buzzer BUZ1, 2700 Hz, with R39 10 Ω and flyback diode D12); W-008 | Low-side N-channel switch, so high drives the buzzer; R64 100 kΩ next to the gate is probably its pull-down (placement only, wire not traced), so a floating pin should stay silent. The buzzer has its own always-on 3.3 V regulator (U8 ME6230A33M3G, BUZ_3V3, no enable pin). Confirm at stage 6 before driving it. Not in `wio_l1_board.hpp` yet: add it with the buzzer bring-up. |
 | USB_D+ / USB_D- | nRF52840 USB pins | — | Native USB (no USB-serial chip) | From schematic | 2026-12-01 | Schematic; W-001 | USB ID `2886:1667` was seen on the unit on 2026-08-13 under MeshCore firmware; that does not verify anything about MeshTrail. |
 
 Other board facts the firmware depends on, not pins:
 
 | Fact | Status | Evidence | Notes |
 |---|---|---|---|
-| OLED I2C address | Unknown | Schematic resistor option: R12 fitted = 0x3C, R11 fitted = 0x3D | The schematic cannot settle it (checked again 2026-12-15, W-006). Read which resistor is fitted from a board photo (stage 1), or probe both addresses at stage 6. |
+| OLED I2C address | Unknown | Schematic resistor option: R12 fitted = 0x3C, R11 fitted = 0x3D | The schematic cannot settle it (checked again 2026-12-15, W-008). Read which resistor is fitted from a board photo (stage 1), or probe both addresses at stage 6. |
 | SX1262 TCXO voltage (set through DIO3) | Unknown | Seeed does not state it | Needed before the first radio start. |
 | SX1262 module band variant | Unknown | Not read from the unit | |

@@ -43,7 +43,7 @@ Part of #77. Desk work; no board or phone touched.
   items, the run copied and wrote them, a second run reported all present; then, with `ANDROID_HOME` unset,
   `gradlew --offline :app:compileDebugKotlin` passed, and the Link Test image built offline with ESP-IDF 6.0.2
   (`-DOPENTRAIL_LORA_LINK_TEST=ON`, 1,136,928 B; a build check, not a bench image).
-### OT-0460 The historical enrollment evaluation image links again (I-100)
+### OT-0470 The historical enrollment evaluation image links again (I-100)
 
 Desk work; no board touched.
 
@@ -167,7 +167,7 @@ Part of #95. Desk work; no board or phone touched. Both from the 2026-12-13 benc
   "People nearby can find you as <name>…"; start a chat by code: the review card has the new sentence.
 - Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,327,
   `:app:testReleaseUnitTest` 1,082, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
-### OT-0467 Firmwright checker checks commit hashes, commit trailers and happened risks (I-218)
+### OT-0471 Firmwright checker checks commit hashes, commit trailers and happened risks (I-218)
 
 Part of #370. Records and checker only; no board touched.
 

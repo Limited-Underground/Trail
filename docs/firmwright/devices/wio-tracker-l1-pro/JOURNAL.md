@@ -617,7 +617,7 @@ setting, documented in the README.
 
 Every Wio commit from 2026-12-16 carries `Wio-Stage:`. The next Wio code
 session (#344 step 2, Bluetooth) is the first to be checked.
-## W-006: Buzzer pin traced in the schematic; OLED address still needs the unit
+## W-008: Buzzer pin traced in the schematic; OLED address still needs the unit
 
 - date: 2026-12-15
 - stage: 1 (records)
@@ -691,7 +691,7 @@ None.
 
 ### Later findings
 
-## W-007: FCC coverage of LoRa on the Wio checked (I-176)
+## W-009: FCC coverage of LoRa on the Wio checked (I-176)
 
 - date: 2026-12-15
 - stage: 1 (records)
@@ -700,7 +700,7 @@ None.
 - go-ahead: none needed (desk work, D-234)
 - commits: none (this entry's own commit)
 - issue: #344
-- refs: I-176, R-23
+- refs: I-176, R-24
 
 ### Goal
 
@@ -742,7 +742,7 @@ refused with 403).
 - 925.1 MHz is outside the module's 2024 grants and inside the 2026-12-11
   ranges, which were added for the Wio-SX1262-N model series. Whether that
   covers the module fitted in this Wio is not shown by any source read.
-- Not a legal conclusion; the owner decides (R-23).
+- Not a legal conclusion; the owner decides (R-24).
 
 ### Dead ends
 
@@ -751,7 +751,7 @@ refused with 403).
 
 ### Decisions
 
-None. R-23 holds Wio LoRa transmit until the owner's check.
+None. R-24 holds Wio LoRa transmit until the owner's check.
 
 ### Back-references
 
@@ -766,7 +766,7 @@ channel inside 903.0-914.2 MHz.
 
 ### Later findings
 
-## W-008: Full image hashes of the merged radio-off build; build script fixed (I-216)
+## W-010: Full image hashes of the merged radio-off build; build script fixed (I-216)
 
 - date: 2026-12-15
 - stage: 3 (build only)
