@@ -101,6 +101,22 @@ Part of #95. Desk work; no board or phone touched.
 - Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,326 of 1,327
   (the new UI test tapped a button not on that page; fixed and `V1MessagesUiTest` rerun, 17 of 17),
   `:app:testReleaseUnitTest` 1,082, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+### OT-0476 Fixed signed-byte vectors for group pair start and binding (I-041)
+
+Part of #95. Desk work; tests only.
+
+- I-041 kept five follow-ups from the fifth review of group pair step 2 (November, host only). Checked against
+  current main: binding IDs are still a per-boot counter, but nothing stored keeps one (the pair records hold
+  epoch and transcript and compare the ID only with the live state) and introduced pairs rekey after every
+  restart (D-059); every introduced-pair start takes a fresh X25519 ephemeral from the board's random source,
+  with a random boot challenge, and the QR join uses Noise XK on libsodium (D-001); unanswered starts back off
+  (20 s doubling, capped at 10 min) and retry with new values (I-159 review); `group_pair_records_tests`
+  checks that a stored pair at the last epoch refuses with `epoch_exhausted`, also after reopening.
+- Still missing was the fifth: fixed signed-byte vectors. `test_signed_byte_vectors` now pins the exact signed
+  bytes of a pair start (258 B) and a binding (340 B) for fixed inputs, so a change to the layout or domain
+  between firmware versions fails the test. The roster's wire bytes are already pinned in the app's
+  `GroupRosterResponseFixture`.
+- Host: `group_pair_tests` 23.
 
 ### OT-0472 The protected link's context carries a real owner generation (I-258)
 
