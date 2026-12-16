@@ -165,6 +165,7 @@ behaves like the 0.10.0 package the linker layout was matched to.
 
 - 2026-12-15 causes: I-175 (the buzzer pin and OLED address left open here; buzzer traced in W-006)
 - 2026-12-15 causes: I-176 (FCC coverage of LoRa left open here; checked in W-007)
+- 2026-12-15 causes: I-216 (full image hashes of 948ad8dc not recorded; rebuilt and recorded in W-008)
 
 ## W-002: Names of other mesh firmware removed from this device's records (D-262)
 
@@ -647,5 +648,98 @@ Owner, together with the SKU and PCB revision reading: read the unit's label
 for a "Contains FCC ID" line. Then ask Seeed which module and grant cover
 LoRa on the Wio Tracker L1 Pro at 925.1 MHz (recommended), or decide a Wio
 channel inside 903.0-914.2 MHz.
+
+### Later findings
+
+## W-008: Full image hashes of the merged radio-off build; build script fixed (I-216)
+
+- date: 2026-12-15
+- stage: 3 (build only)
+- author: Claude
+- hardware: none (builds on the PC; nothing flashed)
+- go-ahead: none needed (desk work, D-234)
+- commits: none (this entry's own commit); built 948ad8dc, 415c4227 and 84d0a51d
+- issue: #344
+- refs: I-216
+
+### Goal
+
+Record the full SHA-256 of the image merged by PR #349 (`948ad8dc`), which
+W-001 lacked, and make the offline build script take the source tree as a
+parameter instead of the removed worktree `trl-wio`.
+
+### Done
+
+1. `D:\LimitedUnderground\Build\trl-wio-build\Build-WioL1.ps1` now takes
+   `-Name <label> -Worktree <Trail checkout>`. It builds the target's own
+   `platformio.ini` from that checkout and replaces only the platform and
+   package sources (local archives), `src_dir`, `build_dir` and the map
+   path. It refuses if an override does not apply, if a download URL is
+   left, or if the output name already exists. It writes
+   `out\<Name>.hashes.txt` with the commit, whether tracked files were
+   changed, the exit code and the full SHA-256 and size of `firmware.elf`
+   and `firmware.hex`. Before, it built a private copy of the ini
+   (`out\platformio.local.ini`) with its own source list, so a change to the
+   target's ini on `main` would not have reached the offline build.
+2. The first build failed: `arm-none-eabi-g++` not found. The 2026-12-13
+   Build cleanup had cleared every folder named `bin` under
+   `D:\LimitedUnderground\Build`, including the compiler's `bin` and
+   `arm-none-eabi\bin` in the three toolchain copies
+   (`codex-repeater-prework\toolchain\g`, `...\k\toolchain-gccarmnoneeabi`,
+   `trl-wio-build\packages\toolchain-gccarmnoneeabi`); list in
+   `D:\LimitedUnderground\Deleted\2026-12-13_build-output-cleared.tsv`.
+   Restored them from the archive already on disk,
+   `codex-repeater-prework\toolchain\downloads\xpack-arm-none-eabi-gcc-12.2.1-1.2-win32-x64.zip`
+   (SHA-256 `5662a2d95bd5b28d24797709864fa8e1379a3bd103112f3c96a6c16db1e2e44a`),
+   no download. The result equals the cleared folders: `g\bin` 71 files,
+   96,746,051 bytes; `arm-none-eabi\bin` 10 files, 12,748,287 bytes.
+3. Built each commit from a clean detached worktree with empty output
+   folders.
+
+### Commands
+
+    Build-WioL1.ps1 -Name i216-948-a  -Worktree D:\LimitedUnderground\Build\worktrees\trl-i216-948
+    Build-WioL1.ps1 -Name i216-948-b  -Worktree D:\LimitedUnderground\Build\worktrees\trl-i216-948
+    Build-WioL1.ps1 -Name i216-main-a -Worktree D:\LimitedUnderground\Build\worktrees\trl-i216-main
+    Build-WioL1.ps1 -Name i216-main-b -Worktree D:\LimitedUnderground\Build\worktrees\trl-i216-main
+    Build-WioL1.ps1 -Name i216-415-a  -Worktree D:\LimitedUnderground\Build\worktrees\trl-i216-415
+
+Logs, maps and hash files are in `D:\LimitedUnderground\Build\trl-wio-build\out\i216-*`.
+
+### Results
+
+All five builds exit 0, with no tracked changes in the source trees.
+
+| Commit | Builds | `firmware.elf` SHA-256 (bytes) | `firmware.hex` SHA-256 (bytes) |
+|---|---|---|---|
+| `948ad8dc` (PR #349 merged) | 2, identical | `208242d519d936ef4bfd83d5783a03e7845e7026bc4817fe7a0e52f82a03846b` (137,824) | `387989f6b320a25987edb43aa1de0338d81c160bca91a5b1ce044f60be8fd5b3` (137,413) |
+| `415c4227` (PR #349 body) | 1 | `16ed2f24b2db83f7c9be8b4618b1129fb3d0337ad8043bfa86016d17f6425152` (137,836) | `9f8cded3518ba6ef18a3e4fd9ed0aa143c3edca58ebe8729c6a941f979c9e46a` (137,368) |
+| `84d0a51d` (`main` today) | 2, identical | `6411cff71d9dc622f7833ad69bdaec5be5598e72fd1b34eb30b52ed47aac83f3` (144,916) | `fb4bb998c7350b4d962bf6ac97d1380d47bae7b8acb217a8458f9a5647103c1e` (161,287) |
+
+`415c4227` gives exactly the short hashes in the PR #349 body
+(`16ed2f24…5152`, `9f8cded3…e46a`), and `main` gives exactly W-004's
+(`6411cff7…83f3`, `fb4bb998…1c1e`; the Wio target has not changed since
+PR #412). So the changed script and the restored compiler reproduce the
+earlier builds, and the `948ad8dc` row is the merged image's identity.
+
+### Dead ends
+
+- The first build `i216-948-a` failed (compiler missing, item 2). Its output
+  was moved to `D:\LimitedUnderground\Deleted\2026-12-15_TRL-WIO_i216-948-a`
+  and `..._failed-i216`, and the name was reused after the fix.
+
+### Decisions
+
+None.
+
+### Back-references
+
+- caused-by: W-001
+
+### Next
+
+`out\platformio.local.ini` is no longer read by the script; keep it until
+the coordinator has reviewed this, then move it to Deleted. The Bluetooth
+part of #344 step 2 builds with the new `-Worktree` form.
 
 ### Later findings
