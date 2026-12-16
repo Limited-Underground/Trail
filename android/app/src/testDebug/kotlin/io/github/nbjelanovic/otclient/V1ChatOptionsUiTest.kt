@@ -156,6 +156,37 @@ class V1ChatOptionsUiTest {
         ui.runOnIdle { assertEquals(0, board.offs) }
     }
 
+    @Test fun sharingInAChatThatIsNotReadyIsSaidAndCanBeStopped() {
+        // I-380: while a chat reconnected, its Location section could not turn off sharing the device still kept.
+        val board = FakeBoard().apply {
+            status = V1LocationScopeStatus(V1MySharing.DEVICE_GPS, phoneNeeded = false, peerShares = false,
+                canRequest = false, requestOut = false)
+        }
+        // No exact scope: the chat is named by its ID alone.
+        val authority = V1GroupLocationAuthority(null, board) { true }
+        val ana = V1DirectChatEntry(V1DirectConversation(2, CompanionDirectState.ACCEPTED, 0uL, binding(10)),
+            listOf(V1DirectMessage(1u, false, "At the trailhead now.", null, 1_000L)))
+        ui.setContent {
+            Shown(MemoryV1ContactBook(listOf(contact(10, "Ana")))) {
+                V1MessagesScreen("Device connected", {}, nowMillis = { 2_000L }, openRequest = 1, openTarget = ana.key.key,
+                    directChat = V1DirectChatState(available = true, chats = listOf(ana)),
+                    onDirectAction = { actions += it; true }, connected = true, directLocationAuthority = { authority })
+            }
+        }
+        ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        ui.mainClock.advanceTimeBy(1_100)
+        ui.onNodeWithText(V1ChatOptionsText.LOCATION_NOT_READY).performScrollTo().assertExists()
+        ui.onNodeWithText("Your location: shared every 5 minutes from your device's GPS").assertExists()
+        ui.onNodeWithText("Share my location").assertDoesNotExist()
+        ui.onNodeWithText("Stop sharing").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(1, board.offs) }
+        // The device shares nothing now: only the note about the chat is left.
+        board.status = board.status.copy(sharing = V1MySharing.OFF)
+        ui.mainClock.advanceTimeBy(1_100)
+        ui.onNodeWithText("Stop sharing").assertDoesNotExist()
+        ui.onNodeWithText(V1ChatOptionsText.LOCATION_NOT_READY).assertExists()
+    }
+
     @Test fun requestLocationShowsOnlyWhileTheyShareAndOncePerMinute() {
         val board = FakeBoard().apply {
             status = V1LocationScopeStatus(V1MySharing.OFF, phoneNeeded = false, peerShares = false, canRequest = false,

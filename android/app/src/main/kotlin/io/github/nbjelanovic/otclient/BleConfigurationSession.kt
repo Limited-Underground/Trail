@@ -46,10 +46,17 @@ internal class BleConfigurationSession(
     private var regionPending: RegionPending? = null
     private data class PublicPending(val exchange: UInt, val request: CompanionPublicProfilePayload)
     private var publicPending: PublicPending? = null
-    /** A group's verified roster, or (requirement 7) a Ready chat outside a group. */
-    private class LocationTarget(val group: V1BoardGroupSummary?, val direct: CompanionDirectBinding?, val binding: LocationBinding)
-    private fun currentBinding(target: LocationTarget): LocationBinding? =
-        target.group?.let { groupLocationBinding(it) } ?: target.direct?.let { directLocationBinding(it) }
+    /**
+     * A group's verified roster, or (requirement 7) a chat outside a group. [binding]: the exact verified scope (a
+     * verified group, a Ready chat). I-380: null for a chat the device lists that is not Ready now (reconnecting,
+     * renewing its keys); such a chat is named by its ID alone, which is all Share off and State need.
+     */
+    private class LocationTarget(val group: V1BoardGroupSummary?, val direct: CompanionDirectBinding?,
+        val binding: LocationBinding?, val key: V1LocationKey)
+    private fun stillCurrent(target: LocationTarget): Boolean =
+        if (target.binding != null) {
+            (target.group?.let { groupLocationBinding(it) } ?: target.direct?.let { directLocationBinding(it) }) == target.binding
+        } else target.direct?.let { directLocationKey(it) } == target.key
     /** One version 2 location command out; a Phone position names no scope (ID and generation 0). */
     private class LocationPending(
         val exchange: UInt,
@@ -193,30 +200,50 @@ internal class BleConfigurationSession(
     fun directLocationBinding(chat: CompanionDirectBinding): LocationBinding? {
         if (closed || !isCurrent()) return null
         val conversation = direct?.readyConversation(chat) ?: return null
-        val scope = chat.scope
-        var id = 0L
-        for (i in 7 downTo 0) id = (id shl 8) or (scope[i].toLong() and 0xff)
+        val id = directScopeId(chat)
         val generation = conversation.generation.toLong()
         if (id == 0L || generation <= 0L) return null
         return LocationBinding(LocationAudience(LocationAudienceKind.DIRECT, id, generation), context.device)
     }
 
-    /** Every Ready chat and every verified group whose rule allows sharing: what the device may share with now. */
+    private fun directScopeId(chat: CompanionDirectBinding): Long {
+        val scope = chat.scope
+        var id = 0L
+        for (i in 7 downTo 0) id = (id shl 8) or (scope[i].toLong() and 0xff)
+        return id
+    }
+
+    /**
+     * I-380: the location key of any chat the device lists, Ready or not. The device keeps sharing per chat by this
+     * ID, and its Share off and State take the ID alone, so sharing can be read and turned off while the chat is
+     * reconnecting or renewing its keys.
+     */
+    fun directLocationKey(chat: CompanionDirectBinding): V1LocationKey? {
+        if (closed || !isCurrent() || direct?.listed(chat) != true) return null
+        return directScopeId(chat).takeIf { it != 0L }?.let { V1LocationKey(LocationAudienceKind.DIRECT, it) }
+    }
+
+    /**
+     * Every verified group whose rule allows sharing and every chat the device lists: what the device may share
+     * with. A chat that is not Ready now (I-380) has no exact scope: only Share off and State go for it.
+     */
     private fun locationTargets(): List<LocationTarget> {
         if (closed || !isCurrent()) return emptyList()
         val groupTargets = boardGroupState().groups.filter { it.active && it.locationRule in 1..2 }
-            .mapNotNull { group -> groupLocationBinding(group)?.let { LocationTarget(group, null, it) } }
-        val chatTargets = direct?.readyBindings().orEmpty().mapNotNull { chat ->
-            directLocationBinding(chat)?.let { LocationTarget(null, chat, it) }
+            .mapNotNull { group -> groupLocationBinding(group)?.let { LocationTarget(group, null, it, it.audience.key) } }
+        val chatTargets = direct?.listedBindings().orEmpty().mapNotNull { chat ->
+            val binding = directLocationBinding(chat)
+            val key = binding?.audience?.key ?: directLocationKey(chat) ?: return@mapNotNull null
+            LocationTarget(null, chat, binding, key)
         }
         return groupTargets + chatTargets
     }
 
     private fun locationTarget(key: V1LocationKey): LocationTarget? =
-        locationTargets().firstOrNull { it.binding.audience.key == key }
+        locationTargets().firstOrNull { it.key == key }
 
     /** The chats and groups whose location state can be read now. */
-    fun locationKeys(): List<V1LocationKey> = locationTargets().map { it.binding.audience.key }
+    fun locationKeys(): List<V1LocationKey> = locationTargets().map { it.key }
 
     /**
      * D-286 to D-291, version 2: Share on, Share off, State or Request location for one chat or group the device
@@ -227,6 +254,9 @@ internal class BleConfigurationSession(
         if (operation == CompanionLocationOperation.PHONE_POSITION || !operation.version2) return false
         if (operation == CompanionLocationOperation.REQUEST && key.kind != LocationAudienceKind.DIRECT) return false
         val target = locationTarget(key) ?: return false
+        // I-380: without the exact scope (a chat that is not Ready) only Share off and State go.
+        if (target.binding == null && operation != CompanionLocationOperation.SHARE_OFF &&
+            operation != CompanionLocationOperation.STATE) return false
         return sendLocation(target, operation, null, result)
     }
 
@@ -244,7 +274,7 @@ internal class BleConfigurationSession(
         result: (CompanionLocationReply?) -> Unit,
     ): Boolean {
         if (closed || !isCurrent() || busy) return false
-        if (target != null && currentBinding(target) != target.binding) return false
+        if (target != null && !stillCurrent(target)) return false
         if (fix != null && (fix.capturedAtMs <= 0L || fix.ageMs !in 0L until PHONE_FIX_FRESH_MS)) return false
         val group = target?.group
         val request = when {
@@ -260,13 +290,15 @@ internal class BleConfigurationSession(
             }
             else -> CompanionLocationRequest(
                 operation = operation, kind = CompanionLocationCodec.DIRECT_KIND, slot = CompanionLocationCodec.DIRECT_SLOT,
-                scopeId = target.binding.audience.scopeId.toULong(), generation = target.binding.audience.generation.toULong(),
+                // I-380: a chat that is not Ready is named by its ID alone (generation 0).
+                scopeId = target.key.scopeId.toULong(),
+                generation = (target.binding?.audience?.generation ?: 0L).toULong(),
             )
         }
         val payload = CompanionLocationCodec.encode(request) ?: return false
         val exchange = allocate() ?: return false
-        if (target != null && currentBinding(target) != target.binding) return false
-        val pending = LocationPending(exchange, target?.binding?.audience?.key, operation, request.scopeId,
+        if (target != null && !stillCurrent(target)) return false
+        val pending = LocationPending(exchange, target?.key, operation, request.scopeId,
             request.generation, result)
         locationPending = pending
         // Keep the coordinate buffer inside this dispatch. No observer runs between admission and the write.

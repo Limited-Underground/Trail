@@ -39,6 +39,7 @@ internal fun V1HomeScreen(
     onReadDeviceSetting: (V1OnboardingCommand) -> Boolean = { false },
     /** D-295: writes the name people nearby see and Discoverable (after a Block: hide). */
     onWritePublicProfile: (String, Boolean) -> Boolean = { _, _ -> false },
+    onReadPublicProfile: () -> Boolean = { false },
     deviceContent: @Composable (onSetupComplete: (V1OnboardingScope) -> Unit, onSetUpLater: () -> Unit) -> Unit,
 ) {
     val launchSaver=remember { Saver<V1HomeLaunchState,Any>(
@@ -126,6 +127,7 @@ internal fun V1HomeScreen(
                 directLocationAuthority = directLocationAuthority,
                 publicName = readySession?.configuration?.publicName,
                 discoverable = readySession?.configuration?.publiclyDiscoverable,
+                onReadPublicProfile = onReadPublicProfile,
                 onOpenGroupTab = { navigation = navigation.select(V1AppDestination.GROUP) },
                 // D-295: Discoverable off, keeping the name people nearby see.
                 onHideFromNearby = {

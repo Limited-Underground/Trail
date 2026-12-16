@@ -59,6 +59,15 @@ internal object V1DirectChatRules {
     /** I-330: shown when a Send was turned away and no reason came with it (the app between screens, say). */
     const val NOT_SENT = "Not sent. Try again in a moment."
 
+    /** I-332: an action the person tapped (End chat, Block, Accept and the like) that could not go to the device. */
+    const val ACTION_NOT_CONNECTED = "Your device isn't connected. Try again when it is."
+    const val ACTION_APP_BUSY = "MeshTrail was busy. Try again."
+    /** I-332: an Approve or Reject that waited its turn while the device's request changed or closed. */
+    const val APPROVAL_CHANGED = "That request is no longer open."
+    /** I-349: under the other device's ID on the chat-by-code review card. */
+    const val REVIEW_HELP = "This is the other device's ID. The chat shows their device's name once it arrives. " +
+        "Accept to start the chat; the other person accepts on their phone too."
+
     /** What the chat says under its messages: the app's reason, or [NOT_SENT] after a Send turned away without one. */
     fun notice(state: V1DirectChatState, chat: CompanionDirectBinding, sendRefused: Boolean): String? =
         state.noticeFor(chat) ?: NOT_SENT.takeIf { sendRefused }
@@ -321,7 +330,10 @@ sealed interface V1DirectAction {
     data object DismissAfterBlock : V1DirectAction
 }
 
-/** Process memory, like the group chat: chats survive reconnects and a new service owner, not an app restart. */
+/**
+ * Process memory, like the group chat: chats survive reconnects and a new service owner. Across an app restart the
+ * messages come back from the phone once the service attaches their storage (I-236, [V1DirectConversations.attach]).
+ */
 class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long = System::currentTimeMillis) {
     /** I-267: the clock of the pairing window (the runtime's monotonic clock); tests set their own. */
     internal var elapsedMillis: () -> Long = { System.nanoTime() / 1_000_000L }
@@ -471,6 +483,8 @@ internal class BleDirectSession(
     private var pending: Pending? = null
     /** A request the person made while the shared lane was busy; it goes out before any poll. */
     private var userNext: CompanionDirectCommand? = null
+    /** I-332: the approval card a waiting Approve or Reject answers; it goes only while that card is still open. */
+    private var userNextSlot: CompanionDirectResult.ApprovalSlot? = null
     /** I-322: quick statuses tapped while an earlier request of the person's is still out; they go first. */
     private val statusNext = ArrayDeque<CompanionDirectCommand.Send>()
     /**
@@ -630,6 +644,7 @@ internal class BleDirectSession(
         if (command == null) { changed(); return false }
         if (busy || !laneFree) {
             userNext = command
+            userNextSlot = (action as? V1DirectAction.Approve)?.slot ?: (action as? V1DirectAction.Reject)?.slot
             changed()
             return true
         }
@@ -643,8 +658,18 @@ internal class BleDirectSession(
         statusNext.removeFirstOrNull()?.let { return request(it, user = true) }
         userNext?.let { waiting ->
             userNext = null
-            if (waiting !is CompanionDirectCommand.Send || pausedChat(waiting) == null) return request(waiting, user = true)
-            hold(listOf(waiting))
+            // I-332: an Approve or Reject that waited its turn answers the card the person tapped. If the device's
+            // request changed or closed meanwhile it is not sent, and the screen says so.
+            val slot = userNextSlot
+            userNextSlot = null
+            if (slot != null && store.approval?.sameSlot(slot) != true) {
+                notify(V1DirectChatRules.APPROVAL_CHANGED)
+                changed()
+            } else if (waiting !is CompanionDirectCommand.Send || pausedChat(waiting) == null) {
+                return request(waiting, user = true)
+            } else {
+                hold(listOf(waiting))
+            }
         }
         nextTypedText()?.let { return request(it, user = true) }
         queue.removeFirstOrNull()?.let { return request(it, user = false) }
@@ -945,9 +970,9 @@ internal class BleDirectSession(
     fun readyConversation(binding: CompanionDirectBinding): V1DirectConversation? =
         store.model.conversation(binding)?.takeIf { it.composerEnabled }
 
-    /** Every Ready chat, for the location state the device keeps per chat (D-286). */
-    fun readyBindings(): List<CompanionDirectBinding> =
-        store.model.conversations.filter { it.composerEnabled }.map { it.binding }
+    /** I-380: every chat the device lists, Ready or not; its sharing can be read and turned off by its ID (D-286). */
+    fun listedBindings(): List<CompanionDirectBinding> = store.model.conversations.map { it.binding }
+    fun listed(binding: CompanionDirectBinding): Boolean = store.model.conversation(binding) != null
 
     fun lost(exchange: UInt) {
         val request = pending ?: return
@@ -1011,6 +1036,7 @@ internal class BleDirectSession(
         }
         pending = null
         userNext = null
+        userNextSlot = null
         statusNext.clear()
         textNext.clear()
         queue.clear()

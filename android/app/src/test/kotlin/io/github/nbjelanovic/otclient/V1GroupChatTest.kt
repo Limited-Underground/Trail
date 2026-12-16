@@ -426,6 +426,31 @@ class V1GroupChatTest {
         assertNull(V1GroupChatRules.notice(h.session.state(), 5uL, false))
     }
 
+    @Test fun aDeviceSetUpAnewIsReadFromTheStartWithoutNotifying() {
+        // I-214: with one store per app process, the texts another device had kept were notified as new when the
+        // phone was set up with that device in the same app run.
+        val store = V1GroupChatStore()
+        store.restarted(4u)
+        assertTrue(store.catchingUp, "the first device's kept texts are old news")
+        assertNotNull(store.received(4u, 1u, 5uL, "0102030405060708", 1u, "from the first device", 0, false))
+        store.catchingUp = false
+        store.refuse(V1GroupSendGuard.NOT_CONNECTED, 5uL)
+        // The same device restarting keeps the conversation, and its new texts are news.
+        store.restarted(5u)
+        assertFalse(store.catchingUp)
+        assertEquals(1, store.messages.size)
+
+        store.newBoard()
+        assertNull(store.boot)
+        assertTrue(store.messages.isEmpty(), "the earlier device's conversation leaves the screen")
+        assertNull(store.notice)
+        assertNull(store.received(5u, 2u, 5uL, "0102030405060708", 2u, "not before its first answer", 0, false))
+        store.restarted(9u)
+        assertTrue(store.catchingUp, "the new device's kept texts are shown, not notified")
+        assertNotNull(store.received(9u, 1u, 7uL, "0102030405060708", 1u, "kept by the new device", 0, false))
+        assertEquals(listOf("kept by the new device"), store.messages.map { it.text })
+    }
+
     @Test fun aTextTakenBehindAPendingSendClearsItsGroupsOldNotice() {
         // #450 review: the notice still listed a text the person had just sent again while another send was out.
         val h = Harness()

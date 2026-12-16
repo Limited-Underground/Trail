@@ -17,7 +17,7 @@ MeshTrail app text is translated with ordinary Android string resources (D-096, 
 | Russian | `values-ru` | Русский | Unreviewed draft |
 | Ukrainian | `values-uk` | Українська | Unreviewed draft |
 
-Serbian Cyrillic uses the plain `values-sr` folder: Android treats Serbian without a script as Cyrillic, so phones set to Serbian, Serbian (Serbia) or Serbian (Cyrillic) all get it, and only Serbian (Latin) phones get `values-b+sr+Latn`. `AppLanguageResolutionTest` checks this. When a Serbian string changes, change both files.
+Serbian Cyrillic uses the plain `values-sr` folder: Android treats Serbian without a script as Cyrillic, so phones set to Serbian, Serbian (Serbia) or Serbian (Cyrillic) all get it, and only Serbian (Latin) phones get `values-b+sr+Latn`. `AppLanguageResolutionTest` checks this. When a Serbian string changes, change both files: `AppLanguageSerbianScriptsTest` converts every Latin string letter by letter and fails if the Cyrillic file does not hold exactly that (I-123). Words that stay in Latin letters in the Cyrillic file (MeshTrail, Bluetooth, GPS) are listed in that test; add a new one there on purpose.
 
 The list lives in three places that must agree: `AppLanguage.kt`, `res/xml/locales_config.xml` and the `res/values-*` folders. `AppLanguageResourcesTest` fails if they drift.
 

@@ -47,6 +47,10 @@ separately authorized broader development scope, not the narrow OT-0305-1 gate
 .\Test-AndroidFoundation.ps1 -JdkRoot "<JDK-17-root>" -AndroidSdkRoot "<SDK-root>" -CacheRoot "<task-owned-cache>"
 ```
 
+Running `gradlew` directly needs the SDK location. Set `ANDROID_HOME`, or in a new worktree or
+clone run `tools\Initialize-Worktree.ps1` once from the repository root (I-103): it writes the
+Git-ignored `android/local.properties` with `sdk.dir` and never replaces an existing one.
+
 It runs protocol tests, debug/release unit tests, lint, debug/test/release assembly
 and [unsigned release inspection](../Test-AndroidUnsignedReleaseArtifact.ps1).
 It includes ordinary debug-signing defaults: **it is not the qualified no-signing

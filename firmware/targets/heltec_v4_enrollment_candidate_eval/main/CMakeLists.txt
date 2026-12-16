@@ -4,7 +4,7 @@ set(OT_BENCH "${OT_ROOT}/firmware/targets/heltec_v4_bench/main")
 set(OT_ADAPTER "${OT_ROOT}/firmware/targets/heltec_v4_security_eval/main/noise_adapter")
 file(TO_CMAKE_PATH "$ENV{IDF_PATH}" OT_IDF)
 idf_component_register(
-    SRCS "app_main.cpp" "candidate_runtime.cpp" "candidate_store_runtime.cpp"
+    SRCS "app_main.cpp" "candidate_runtime.cpp" "candidate_store_runtime.cpp" "pairing_storage_reset_absent.cpp"
       "${OT_BENCH}/heltec_enrollment_input_arbiter.cpp"
       "${OT_BENCH}/heltec_v4_factory_reset_input.cpp"
       "${OT_BENCH}/heltec_v4_factory_reset_storage.cpp"

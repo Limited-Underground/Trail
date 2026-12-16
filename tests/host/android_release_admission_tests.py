@@ -605,12 +605,38 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
         assert required in outbox
     assert re.findall(r"output\.write\(([^\n]+)\)", outbox) == ["bytes"]
     assert outbox.count("file.startWrite()") == 1
+    # I-236: the chats outside a group (history, and sent texts the other phone has not
+    # collected yet) are kept across an app restart. They are message bodies too, so their
+    # one private file follows the same rule as the outbox: authenticated ciphertext only,
+    # under an app key of its own, never in a backup.
+    direct_chats_path = package / "AndroidV1DirectChatStorage.kt"
+    direct_chats = production_by_path[direct_chats_path]
+    for required in (
+        'const val FILE_NAME = "v1-direct-chats.bin"',
+        'const val KEY_ALIAS = "v1-direct-chats"',
+        'const val KEYSTORE = "AndroidKeyStore"',
+        'const val TRANSFORMATION = "AES/GCM/NoPadding"',
+        "cipher.init(Cipher.ENCRYPT_MODE, key)",
+        "cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(",
+        "val bytes = byteArrayOf(FILE_VERSION) + cipher.iv + cipher.doFinal(cleartext)",
+        "val output = file.startWrite()",
+        "readFile(file).contentEquals(bytes)",
+    ):
+        assert required in direct_chats
+    assert re.findall(r"output\.write\(([^\n]+)\)", direct_chats) == ["bytes"]
+    assert direct_chats.count("file.startWrite()") == 1
+    # #467 review: an unreadable file is moved aside to exactly one sibling before a new
+    # save, as its raw bytes (ciphertext, never decrypted); nothing else is written there.
+    assert 'const val BAD_NAME = "v1-direct-chats.bin.bad"' in direct_chats
+    assert "AtomicFile(file.baseFile.resolveSibling(BAD_NAME))" in direct_chats
+    assert re.findall(r"aside\.write\(([^\n]+)\)", direct_chats) == ["raw"]
+    assert direct_chats.count("bad.startWrite()") == 1
     for path, source in production_by_path.items():
         if path not in (support_path, history_path):
             assert forbidden_file_class.search(source) is None
         if path != support_path:
             assert "cacheDir" not in source
-        if path in (package / "AndroidV1InboxStorage.kt", outbox_path, contacts_path):
+        if path in (package / "AndroidV1InboxStorage.kt", outbox_path, contacts_path, direct_chats_path):
             assert source.count("noBackupFilesDir") == 1
             assert "AtomicFile(context.noBackupFilesDir.resolve(FILE_NAME))" in source
         elif path != history_owner_path:

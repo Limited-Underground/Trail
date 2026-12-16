@@ -120,6 +120,10 @@ internal fun boardPairCancelEnded(cancel: V1BoardPairCancel?, result: BoardPairi
 
 internal const val V1_BOARD_PAIR_ATTEMPT_TAG = "board-pair-attempt"
 
+/** I-056: why the two phones' countdowns differ, and which one counts. */
+internal const val BOARD_PAIRING_WINDOW_NOTE =
+    "The other phone has its own countdown. Pairing has to finish before the first of the two runs out."
+
 @Composable
 internal fun V1BoardPairingPanel(
     state: BoardPairingState,
@@ -235,6 +239,9 @@ internal fun V1BoardPairingPanel(
                     if (cancelFailed) Text("Couldn't cancel on this phone. Don't approve the other device; the pairing window ends by itself.")
                     val seconds = (remaining + 999) / 1000
                     Text("Pairing window: ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')} left")
+                    // I-056: each phone's window starts at its own Send to my device, and the devices don't
+                    // tell each other theirs. The window that started first ends first and ends the attempt.
+                    if (!cancelled) Text(BOARD_PAIRING_WINDOW_NOTE, style = MaterialTheme.typography.bodySmall)
                 }
                 return
             }
