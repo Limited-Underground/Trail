@@ -119,6 +119,32 @@ Part of #100. Desk work; no board or phone touched. From the coordinator's revie
 - Phone check: not practical by hand (24 hours with the other board off); covered by the host test.
 - Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,327,
   `:app:testReleaseUnitTest` 1,084, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+### OT-0465 End chat, Block, Accept and the other chat actions wait their turn while the app is busy (I-332)
+
+Part of #95. Desk work; no board or phone touched. Found with I-330 (2026-12-11).
+
+- In chats outside a group, #432 let a Send wait for the shared lane. Every other action (End chat, Block,
+  Accept, Decline, Approve, Reject, Start a chat, Enter code, Add a person, Start again, Remove from contacts,
+  the contacts-only setting) still went through `BleCompanionRuntime.configurationOperation`, which answers no
+  while the board's status is read (about 3 s every half minute), an action is out or a group confirmation is
+  busy. The screens dropped that no without a word, so the tap did nothing.
+- `submitDirectAction` now hands these to the chat session with the lane marked held, as it does for a Send
+  (`submitDirectOther`). The session already keeps one waiting request and sends it before any poll once the
+  lane is free. A second action while one waits or is out is answered "Your device is still answering. Try
+  again in a moment." (as before, when the session saw it).
+- Approve and Reject: the answer still names the card the person tapped. If it had to wait, it goes only while
+  that card is still the device's open request (`sameSlot`); if the request changed or closed meanwhile nothing
+  is sent and the screen says "That request is no longer open.".
+- With no ready connection, or while the app is delivering a screen update, an action that needs the device
+  now says "Your device isn't connected. Try again when it is." or "MeshTrail was busy. Try again." (in its
+  chat for End and Block). Actions that only change what the phone shows say nothing, as before.
+- Host: `BleCompanionRuntimeTest` (End chat tapped during a held status read is kept, a second action says
+  why, End goes when the read ends and the chat is gone), `BleDirectSessionTest` (an action waits its turn; a
+  waiting Approve goes only for the same card).
+- Bench: with a chat open, tap End chat (and on another run Block, Accept on a new chat) repeatedly at
+  different moments over a few minutes: every tap either acts or says why; none does nothing.
+- Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,328,
+  `:app:testReleaseUnitTest` 1,085, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
 
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 

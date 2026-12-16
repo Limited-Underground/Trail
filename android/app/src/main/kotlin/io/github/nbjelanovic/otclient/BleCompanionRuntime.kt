@@ -682,7 +682,40 @@ class BleCompanionRuntime(
             return true
         }
         if (directChatEnabled && action is V1DirectAction.Send) return submitDirectSend(action)
-        return directChatEnabled && configurationOperation { it.submitDirect(action) }
+        return directChatEnabled && submitDirectOther(action)
+    }
+
+    /**
+     * I-332 (found with I-330): End chat, Block, Accept, Decline, Approve, Start a chat, Add a person and the other
+     * chat actions were turned away with no word while the board's status was being read (about 3 s every half
+     * minute), an action was out or a group confirmation held the shared lane. Like a Send they now wait their turn
+     * and go first once the lane is free (one waits at a time; a second one is told the device is still answering).
+     * One that cannot go at all says why.
+     */
+    private fun submitDirectOther(action: V1DirectAction): Boolean {
+        val session = configurationSession?.takeIf { state is BleRuntimeState.Ready }
+        if (session == null || deliveringObserver) {
+            if (directActionNeedsDevice(action)) {
+                directChatStore.notice = if (session == null) V1DirectChatRules.ACTION_NOT_CONNECTED
+                    else V1DirectChatRules.ACTION_APP_BUSY
+                directChatStore.noticeChat = (action as? V1DirectAction.End)?.binding ?: (action as? V1DirectAction.Block)?.binding
+                directChatStore.noticePeer = null
+            }
+            return false
+        }
+        val laneHeld = pendingAction != null || pendingStatusRefresh != null || groupConfirmationSession?.busy == true
+        if (!laneHeld) return configurationOperation { it.submitDirect(action) }
+        return session.submitDirect(action, laneFree = false).also { scheduleDirectChat() }
+    }
+
+    /** I-332: the person's actions that ask the device for something (the rest only change what this phone shows). */
+    private fun directActionNeedsDevice(action: V1DirectAction): Boolean = when (action) {
+        V1DirectAction.StartChat, is V1DirectAction.EnterCode, V1DirectAction.Accept, V1DirectAction.Decline,
+        V1DirectAction.BlockInvite, is V1DirectAction.End, is V1DirectAction.Block, is V1DirectAction.Unblock,
+        is V1DirectAction.BlockContact, is V1DirectAction.Approve, is V1DirectAction.Reject,
+        V1DirectAction.SearchPeople, is V1DirectAction.AskPerson, is V1DirectAction.StartAgain,
+        is V1DirectAction.RemoveContact, is V1DirectAction.SetContactsOnly -> true
+        else -> false
     }
 
     /**

@@ -304,6 +304,9 @@ up anew has its kept group texts shown without notifications (I-214; host-tested
 A text in a chat that never reconnects now reads "Not delivered" once its 24-hour resend window is over,
 instead of "Trying again" for ever (I-238; host-tested in a topic;
 [progress entry](PROGRESS_LOG.md#ot-0464-a-text-in-a-chat-that-never-reconnects-reads-not-delivered-after-24-hours-i-238)).
+End chat, Block, Accept and the other chat actions now wait their turn while the app is busy, as Send does,
+or say why (I-332; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0465-end-chat-block-accept-and-the-other-chat-actions-wait-their-turn-while-the-app-is-busy-i-332)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;

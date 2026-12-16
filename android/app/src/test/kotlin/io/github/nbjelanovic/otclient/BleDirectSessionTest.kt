@@ -519,6 +519,53 @@ class BleDirectSessionTest {
     }
 
     @Test
+    fun anActionTappedWhileTheLaneIsHeldWaitsItsTurnAndASecondOneSaysWhy() {
+        // I-332: End chat, Block, Accept and the like were turned away with no word while the shared lane was held.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(h.session.submit(V1DirectAction.End(binding), laneFree = false), "kept to go next, not turned away")
+        assertTrue(h.session.state().busy)
+        assertTrue(h.sent.none { it.second is CompanionDirectCommand.End }, "not sent while the lane is held")
+        // Only one waits: a second action is told the device is still answering.
+        assertFalse(h.session.submit(V1DirectAction.Block(binding), laneFree = false))
+        assertEquals(V1DirectSendGuard.REQUEST_OUT.notice, h.session.state().notice)
+        // The lane is free: it goes before any poll.
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.End(binding), h.last.second)
+        assertTrue(h.sent.none { it.second is CompanionDirectCommand.Block })
+    }
+
+    @Test
+    fun aWaitingApproveGoesOnlyWhileItsCardIsStillOpen() {
+        // I-332: an Approve that waited its turn answers the card the person tapped, never a request that changed.
+        fun slot(seed: Int) = io.github.nbjelanovic.otprotocol.CompanionDirectResult.ApprovalSlot(
+            ByteArray(16) { (seed + it).toByte() }, io.github.nbjelanovic.otprotocol.CompanionApprovalKind.BOARD_PAIR, 200_000u,
+            ByteArray(32) { (0x01 + it).toByte() }, ByteArray(32) { (0x41 + it).toByte() }, ByteArray(32))
+        val tapped = slot(0xa1)
+
+        val same = Harness()
+        same.session.connected(); same.drainReads()
+        same.store.approvalWatch = true
+        same.store.approval = tapped
+        assertTrue(same.session.submit(V1DirectAction.Approve(tapped), laneFree = false))
+        assertTrue(same.sent.none { it.second is CompanionDirectCommand.Approve })
+        assertTrue(same.session.poll())
+        assertIs<CompanionDirectCommand.Approve>(same.last.second)
+
+        val changed = Harness()
+        changed.session.connected(); changed.drainReads()
+        changed.store.approvalWatch = true
+        changed.store.approval = tapped
+        assertTrue(changed.session.submit(V1DirectAction.Approve(tapped), laneFree = false))
+        changed.store.approval = slot(0x11)  // the device's request changed while the Approve waited
+        changed.session.poll()
+        assertTrue(changed.sent.none { it.second is CompanionDirectCommand.Approve }, "never sent for another request")
+        assertEquals(V1DirectChatRules.APPROVAL_CHANGED, changed.session.state().notice)
+        assertFalse(changed.session.state().busy)
+    }
+
+    @Test
     fun aMessageNoticeStaysInItsChatAndGoesWhenTheChatDoes() {
         // I-328, 2026-12-11 bench: after both devices were erased, "still sending" was still on Start a chat.
         val h = Harness()
