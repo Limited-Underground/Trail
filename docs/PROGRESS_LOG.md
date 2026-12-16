@@ -4,6 +4,29 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
+### OT-0491 Clear frees a group's message records on the board (I-160)
+
+Part of #100. Desk work; no board touched. On the 2026-12-16 afternoon bench (f9cb9d60) the admin ended
+"bench pm" and both phones pressed Clear; the phones said Cleared, and both boards logged
+`group records freed histories=0 number=0`: no message record was freed (OT-0473 did not work on the boards).
+
+- Cause: the board's group store (`GroupNvsStorage::erase_key`) refused to erase any record but a roster record
+  (I-199). `GroupReceiveState::forget` and `GroupMessageNumbers::forget` erase through it, so both failed at the
+  first record they found (storage failure). The scope was right: a record of another group is skipped, not an
+  error. OT-0473's tests used a memory store that allowed the erase, and a board-store test still asserted the
+  refusal.
+- Fix: the board's group store now also erases a receive history (r00 to r19) or a sender-number record (g0 to
+  g3), staged, committed and read back absent like a roster record. Keys, lanes, the catalog and the pair stores
+  still refuse. The board now logs the error each forget returned (`histories=<error> number=<error>`, 0 none,
+  number 255 when a member keeps its numbers).
+- Tests: `f5_pairing_nvs_tests` now links the real record stores (`group_message_numbers`, `group_receive_state`
+  and what they use) over the board's `GroupNvsStorage`: a sender-number record and a receive history made as the
+  messenger makes them are freed by Clear's two forgets, a repeat finds nothing, the freed place takes a new
+  record, and the other stores still refuse erase. The old store (roster only) fails it at the receive forget, as
+  on the bench.
+- Heltec V4 bench target, ESP-IDF 6.0.2: standard 739,168 B, Link Test 1,139,216 B, no warnings. Not
+  bench-tested.
+
 ### OT-0489 A chat says "Not answering" after two minutes with nothing heard (I-394, D-324)
 
 Part of #100. Desk work; no board or phone touched.

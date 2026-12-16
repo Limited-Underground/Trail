@@ -308,6 +308,11 @@ bool pairing_key_valid(const pairing_key::Key& key) {
     return pairing_key::slot(key, PairingNvsStorage::kCapacity) < pairing_key::table_size(PairingNvsStorage::kCapacity);
 }
 
+// The group stores a Forget or Clear may erase one record of (I-199, I-160).
+constexpr bool erasable(std::size_t scope) {
+    return scope == kRosterScope || scope == kNumberScope || scope == kReceiveScope;
+}
+
 std::size_t group_record_slot(std::size_t scope, const char* key) {
     if (key == nullptr) return kGroupKeys;
     if (scope == kCatalogScope)
@@ -1258,12 +1263,13 @@ GroupNvsStorage::Error GroupNvsStorage::erase_key(const char* partition_label, c
     const char* key) {
     // Distrust is durable group state. Group metadata is erased only by the
     // existing factory-reset owner after retiring every partition handle, with
-    // one exception (I-199, D-307): Forget erases one roster record (g0 to g3)
-    // of a group already gone from this board. Message numbers, receive
-    // histories, keys, lanes and the catalog are never erased here.
+    // two exceptions for a group already gone from this board: Forget erases
+    // its roster record (g0 to g3; I-199, D-307), and Clear frees its message
+    // records (I-160): receive histories (r00 to r19) and sender numbers (g0
+    // to g3). Keys, lanes and the catalog are never erased here.
     Guard guard;
     const auto scope = group_scope(store_);
-    if (scope != kRosterScope || !group_address(scope, partition_label, namespace_name) ||
+    if (!erasable(scope) || !group_address(scope, partition_label, namespace_name) ||
         group_record_slot(scope, key) == kGroupKeys) return Error::invalid_argument;
     if (!good_ || g_media_uncertain) return Error::io_failure;
     if (staged_size_ != 0 || staged_erase_) return fault();
@@ -1272,10 +1278,10 @@ GroupNvsStorage::Error GroupNvsStorage::erase_key(const char* partition_label, c
     return Error::none;
 }
 
-// I-199: commits the staged roster record erase and reads the key back absent.
+// I-199, I-160: commits the staged record erase and reads the key back absent.
 GroupNvsStorage::Error GroupNvsStorage::commit_erase(std::size_t scope) {
     const auto slot = group_record_slot(scope, staged_key_.data());
-    if (scope != kRosterScope || slot == kGroupKeys || !g_group_records[slot] || handle_ == 0) return fault();
+    if (!erasable(scope) || slot == kGroupKeys || !g_group_records[slot] || handle_ == 0) return fault();
     std::size_t prior_size = 0;
     if (nvs_get_blob(handle_, staged_key_.data(), nullptr, &prior_size) != ESP_OK ||
         !admitted_size(scope, prior_size)) return fault();

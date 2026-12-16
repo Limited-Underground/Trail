@@ -1338,6 +1338,59 @@ void legacy_roster_record_admitted() {
  verify_inventory_refused();
 }
 
+// I-160 (bench 2026-12-16): Clear freed no message records on either board
+// ("group records freed histories=0 number=0"): the board's group store
+// refused every erase but a roster record. Here the board's own stores hold a
+// sender-number record and a receive history, made as the messenger makes
+// them, and Clear's two forgets free both; the other group stores still
+// refuse erase.
+void clear_frees_message_records_in_the_board_stores() {
+ namespace d=opentrail::delivery;
+ fake::reset();
+ GroupStore numbers(GroupStore::Store::numbers), receive(GroupStore::Store::receive);
+ CHECK(numbers.ready() && receive.ready());
+ opentrail::identity::roster::GroupName group{};
+ group.group_id=0x1122334455667788ULL;
+ group.admin.fill(0x31);
+ opentrail::identity::roster::Fingerprint local{};
+ local.fill(0x41);
+ d::GroupMemberId sender{};
+ sender.fill(0x51);
+ {
+  d::GroupMessageNumbers own(numbers,group,local);
+  CHECK(own.initialize()==d::GroupMessageNumberError::none);
+  d::GroupReceiveState history(receive,group,local,sender);
+  CHECK(history.initialize()==d::GroupReceiveStateError::none);
+ }
+ const opentrail::identity::roster::GroupName live[]={group};
+ std::size_t free_numbers=0,missing=0,free_histories=0,needed=0;
+ CHECK(d::GroupMessageNumbers::census(numbers,local,live,1,free_numbers,missing)==d::GroupMessageNumberError::none);
+ CHECK(d::GroupReceiveState::census(receive,local,live,1,free_histories,needed)==d::GroupReceiveStateError::none);
+ CHECK(missing==0 && free_numbers+1==d::GroupMessageNumbers::kRecords);
+ CHECK(free_histories+1==d::GroupReceiveState::kRetainedSenders);
+ // Clear, as BoardGroupMessagesRuntime::forget_records calls them.
+ CHECK(d::GroupReceiveState::forget(receive,local,group)==d::GroupReceiveStateError::none);
+ CHECK(d::GroupMessageNumbers::forget(numbers,local,group)==d::GroupMessageNumberError::none);
+ CHECK(d::GroupMessageNumbers::census(numbers,local,live,1,free_numbers,missing)==d::GroupMessageNumberError::none);
+ CHECK(d::GroupReceiveState::census(receive,local,live,1,free_histories,needed)==d::GroupReceiveStateError::none);
+ CHECK(missing==1 && free_numbers==d::GroupMessageNumbers::kRecords);
+ CHECK(free_histories==d::GroupReceiveState::kRetainedSenders);
+ // A repeat finds nothing and is not an error.
+ CHECK(d::GroupReceiveState::forget(receive,local,group)==d::GroupReceiveStateError::none);
+ CHECK(d::GroupMessageNumbers::forget(numbers,local,group)==d::GroupMessageNumberError::none);
+ // The freed places take new records.
+ {
+  d::GroupMessageNumbers again(numbers,group,local);
+  CHECK(again.initialize()==d::GroupMessageNumberError::none);
+ }
+ // Keys, lanes, the catalog and the pair stores still refuse erase.
+ for(const auto store:{GroupStore::Store::catalog,GroupStore::Store::qr_pair_keys,GroupStore::Store::qr_lanes,
+                       GroupStore::Store::join,GroupStore::Store::qr_receipts}) {
+  GroupStore other(store); CHECK(other.ready());
+  CHECK(other.erase_key(kPartition,"ot_group_idx","catalog")==GroupError::invalid_argument);
+ }
+}
+
 void direct_scope_budget() {
     using Direct = target::DirectNvsStorage;
     namespace budget = target::board_storage_budget;
@@ -1773,7 +1826,8 @@ int main(int argc,char** argv) {
   ++groups;
  }
  // I-199 (D-307): Forget erases one roster record (g0 to g3), committed and read
- // back absent. No other group store erases anything.
+ // back absent. I-160: Clear may erase a sender-number or receive-history record
+ // (clear_frees_message_records_in_the_board_stores); no other store erases.
  {
   fake::reset();
   Storage pairing; CHECK(pairing.ready());
@@ -1785,8 +1839,9 @@ int main(int argc,char** argv) {
   CHECK(roster.write_blob(kPartition,kRoster,"g1",blob.data(),blob.size())==GroupError::none);
   CHECK(roster.commit(kPartition,kRoster)==GroupError::none);
   CHECK(catalog.erase_key(kPartition,kCatalog,"catalog")==GroupError::invalid_argument);
-  CHECK(numbers.erase_key(kPartition,"ot_group_num","g0")==GroupError::invalid_argument);
-  CHECK(receive.erase_key(kPartition,"ot_group_rx","r00")==GroupError::invalid_argument);
+  CHECK(numbers.erase_key(kPartition,"ot_group_rx","g0")==GroupError::invalid_argument);   // another store's place
+  CHECK(numbers.erase_key(kPartition,"ot_group_num","g9")==GroupError::invalid_argument);  // not a number key
+  CHECK(receive.erase_key(kPartition,"ot_group_rx","g0")==GroupError::invalid_argument);   // not a history key
   CHECK(roster.erase_key(kPartition,kRoster,"g4")==GroupError::invalid_argument);
   CHECK(roster.erase_key(kPartition,kCatalog,"g1")==GroupError::invalid_argument);
   const auto erases=fake::erases;
@@ -1856,6 +1911,7 @@ int main(int argc,char** argv) {
  }
  refuse_unknown_seal_or_legacy_extra(); ++groups;
  legacy_roster_record_admitted(); ++groups;
+ clear_frees_message_records_in_the_board_stores(); ++groups;
  direct_scope_budget(); ++groups;
  reject_direct_media_and_mutation_growth(); ++groups;
  // F8 member messages: the QR pair lanes, sender numbers and receive
