@@ -294,6 +294,10 @@ out behind a quick status (A-5), and a look not saved on first open is said (A-2
 End group now reaches the members, and the app names a group at Create, ends it for everyone and shows it ended
 (I-158, I-381; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0474-end-group-reaches-the-members-the-app-names-ends-and-shows-ended-groups-i-158-i-381)).
+The board now logs what became of each answer to its own start-again request (taken, read by the phone,
+claimed, or ended unclaimed); the 12-16 R1 failure came from a begin that never reached the board (I-391;
+host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0481-the-board-logs-what-became-of-a-start-again-answer-i-391)).
 Clear now frees a group's message records, so a board is no longer limited to about four groups in its life
 (I-160; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0473-clear-frees-a-groups-message-records-i-160)).
