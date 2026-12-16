@@ -282,12 +282,12 @@ CompanionV1BondOwnerResult CompanionV1BondOwnerBridge::restore() {
 }
 
 CompanionV1BondOwnerResult CompanionV1BondOwnerBridge::accept_initial_bond(
-    CompanionBondIdentityToken private_reference) {
+    CompanionBondIdentityToken private_reference, std::uint32_t generation) {
     if (operation_active_) {
         return reject(CompanionV1BondOwnerError::reentrant_call);
     }
     if (phase_ != CompanionV1BondOwnerPhase::closed_unowned ||
-        !valid_bond_identity(private_reference)) {
+        !valid_bond_identity(private_reference) || generation == 0) {
         return reject(phase_ == CompanionV1BondOwnerPhase::not_restored
                           ? CompanionV1BondOwnerError::not_restored
                           : CompanionV1BondOwnerError::invalid_argument);
@@ -304,7 +304,7 @@ CompanionV1BondOwnerResult CompanionV1BondOwnerBridge::accept_initial_bond(
             CompanionV1BondOwnerError::bond_inventory_mismatch);
         return reject(CompanionV1BondOwnerError::bond_inventory_mismatch);
     }
-    const auto encoded = encode_record(private_reference, 1);
+    const auto encoded = encode_record(private_reference, generation);
     const auto committed = storage_.commit_absent_and_readback(encoded);
     if (reentry_observed_) {
         require_reconciliation(CompanionV1BondOwnerError::reentrant_call);
@@ -335,7 +335,7 @@ CompanionV1BondOwnerResult CompanionV1BondOwnerBridge::accept_initial_bond(
         return reject(error);
     }
     owner_ = private_reference;
-    generation_ = 1;
+    generation_ = generation;
     phase_ = CompanionV1BondOwnerPhase::closed_owned;
     return {CompanionV1BondOwnerError::none, phase_};
 }
