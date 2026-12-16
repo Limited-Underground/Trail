@@ -4,7 +4,7 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
-### OT-0478 Waiting chat requests stay while the same owner's phone is away (I-282)
+### OT-0482 Waiting chat requests stay while the same owner's phone is away (I-282)
 
 Part of #100. Desk work; no board or phone touched. Built on I-258 (OT-0472), whose owner generation tells
 owners apart. Coordinator's choice (2026-12-16): build it as I-282 recommends.
