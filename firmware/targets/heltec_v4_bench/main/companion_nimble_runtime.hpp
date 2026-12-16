@@ -130,6 +130,10 @@ void observe_companion_app_factory_reset_command(
 void observe_companion_app_factory_reset_response(bool confirmed);
 [[nodiscard]] bool
 companion_app_factory_reset_blocks_protected_access();
+// I-258: the stored phone owner's generation, 0 while the board has no owner.
+// A new owner gets a fresh random one, so state bound to an earlier owner
+// (approval slots, requests) never matches it.
+[[nodiscard]] std::uint32_t companion_owner_generation();
 [[nodiscard]] CompanionAppFactoryResetStatus
 companion_app_factory_reset_status();
 
