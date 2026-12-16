@@ -181,6 +181,38 @@ void test_clean_claim_reboot_reconnect_and_wrong_phone() {
     EXPECT(rebooted.status().phase == CompanionV1BondOwnerPhase::closed_owned);
 }
 
+// I-258: the owner generation the target passes is stored with the owner,
+// survives a restart and is the one the status reports; zero is refused. A
+// new owner (V1: after a factory reset) gets a different one.
+void test_owner_generation_is_stored_and_differs_per_owner() {
+    MemoryStore store{};
+    Inventory inventory{};
+    CompanionV1BondOwnerBridge first{store, inventory};
+    EXPECT(first.restore().accepted());
+    EXPECT(first.status().owner_generation == 0);
+    inventory.exact(kOwnerA);
+    EXPECT(first.accept_initial_bond(kOwnerA, 0).error ==
+           CompanionV1BondOwnerError::invalid_argument);
+    EXPECT(store.commits == 0);
+    EXPECT(first.accept_initial_bond(kOwnerA, 0x5eed1234U).accepted());
+    EXPECT(first.status().owner_generation == 0x5eed1234U);
+
+    CompanionV1BondOwnerBridge rebooted{store, inventory};
+    EXPECT(rebooted.restore().accepted());
+    EXPECT(rebooted.status().phase == CompanionV1BondOwnerPhase::closed_owned);
+    EXPECT(rebooted.status().owner_generation == 0x5eed1234U);
+
+    // Factory reset (record and bonds gone), then a new owner with a new value.
+    MemoryStore fresh{};
+    Inventory after_reset{};
+    CompanionV1BondOwnerBridge next{fresh, after_reset};
+    EXPECT(next.restore().accepted());
+    after_reset.exact(kOwnerA);
+    EXPECT(next.accept_initial_bond(kOwnerA, 0x0badcafeU).accepted());
+    EXPECT(next.status().owner_generation == 0x0badcafeU);
+    EXPECT(next.status().owner_generation != rebooted.status().owner_generation);
+}
+
 void test_absent_owner_with_orphan_or_multiple_bonds_fails_closed() {
     for (std::uint8_t count : {std::uint8_t{1}, std::uint8_t{2}}) {
         MemoryStore store{};
@@ -573,6 +605,7 @@ void test_replace_controller_is_always_unsupported_and_inert() {
 
 int main() {
     test_clean_claim_reboot_reconnect_and_wrong_phone();
+    test_owner_generation_is_stored_and_differs_per_owner();
     test_absent_owner_with_orphan_or_multiple_bonds_fails_closed();
     test_corrupt_record_and_inventory_mismatch_fail_closed();
     test_uncertain_commit_and_inexact_readback_never_publish_owner();
@@ -588,6 +621,6 @@ int main() {
         std::cerr << failures << " V1 bond-owner assertion(s) failed\n";
         return 1;
     }
-    std::cout << "PASS: 12 V1 durable bond-owner scenario groups\n";
+    std::cout << "PASS: 13 V1 durable bond-owner scenario groups\n";
     return 0;
 }
