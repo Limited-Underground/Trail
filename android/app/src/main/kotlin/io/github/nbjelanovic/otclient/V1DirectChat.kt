@@ -112,6 +112,21 @@ internal object V1DirectChatRules {
         CompanionDirectState.EMPTY -> "Ended"
     }
 
+    /** D-324 (I-394): a chat whose other device has not answered this phone's text for two minutes. */
+    fun notAnswering(sinceMillis: Long, nowMillis: Long): String =
+        "Not answering since " + V1ConversationRules.timeLabel(sinceMillis, nowMillis)
+
+    /** D-324: since when the chat is not answering: a text has waited [DIRECT_NOT_ANSWERING_MILLIS] with nothing heard. */
+    fun notAnsweringSince(chat: V1DirectChatEntry, nowMillis: Long): Long? =
+        chat.waitingSince?.takeIf { nowMillis - it >= DIRECT_NOT_ANSWERING_MILLIS }
+
+    /**
+     * D-324: what a chat says about itself: "Not answering since ..." while the other device has not answered a
+     * text for two minutes (the chat stays usable), otherwise its state.
+     */
+    fun statusText(chat: V1DirectChatEntry, invite: V1DirectInvite, nowMillis: Long): String =
+        notAnsweringSince(chat, nowMillis)?.let { notAnswering(it, nowMillis) } ?: stateText(chat, invite)
+
     /** I-252: a chat only this device accepted, with no invitation under way for it: nothing will finish it. */
     const val NOT_FINISHED = "Not finished. End it or start again."
 
@@ -196,6 +211,8 @@ class V1DirectChatEntry internal constructor(
     val pause: V1SendPauseState = V1DirectChatPause.of(messages),
     /** D-287: the name this chat shows ([V1DirectChatRules.peerName]); null: the Device ID form. */
     val peerName: String? = null,
+    /** D-324 (I-394): when this phone sent the first text the other device has not answered; null: nothing waits. */
+    val waitingSince: Long? = null,
 ) {
     val binding: CompanionDirectBinding get() = conversation.binding
     val name: String get() = V1DirectChatRules.name(conversation.binding, peerName)
@@ -427,7 +444,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
                 },
                 it.binding in shareWhenReady,
                 model.pause(it.binding),
-                peerName(it))
+                peerName(it),
+                model.waitingSince(it.binding))
         },
         shareChoice = shareChoice,
         blocked = blocked.withIndex().mapNotNull { (slot, peer) -> peer?.let { V1DirectBlockedPeer(slot, it) } },
@@ -450,6 +468,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
 
 internal const val DIRECT_POLL_FAST_MILLIS = 1_000L
 internal const val DIRECT_POLL_MILLIS = 3_000L
+/** D-324: how long a text goes with nothing heard back before the chat says "Not answering". */
+internal const val DIRECT_NOT_ANSWERING_MILLIS = 120_000L
 /** Every this many polls the conversations are read again (a new key, an end from the other side). */
 internal const val DIRECT_READ_EVERY_TICKS = 10
 /**
@@ -836,8 +856,12 @@ internal class BleDirectSession(
             result is CompanionDirectResult.Location -> {
                 val chat = model.conversations.firstOrNull { it.slot == result.slot && it.generation == result.generation }
                 locationFailures = 0
-                if (chat != null) store.peerLocations[chat.binding] = V1DirectPeerLocation(result.latitudeE4,
-                    result.longitudeE4, result.ageSeconds.toLong(), store.nowMillis(), result.generation, result.current)
+                if (chat != null) {
+                    store.peerLocations[chat.binding] = V1DirectPeerLocation(result.latitudeE4,
+                        result.longitudeE4, result.ageSeconds.toLong(), store.nowMillis(), result.generation, result.current)
+                    // D-324: a position is the other device heard, when it was sent (its age counted back).
+                    model.heard(chat.binding, store.nowMillis() - result.ageSeconds.toLong() * 1_000L)
+                }
             }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.PollLocation -> {
                 val chat = model.conversations.firstOrNull { it.slot == command.slot }

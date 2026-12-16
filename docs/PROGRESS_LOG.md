@@ -4,6 +4,30 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
+### OT-0487 A chat says "Not answering" after two minutes with nothing heard (I-394, D-324)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-394 (2026-12-16 bench, L3): with board B off for about 90 s the chat still said Connected. The board keeps a
+  chat Ready when the other board goes quiet (I-320), so the state never changes. D-324 (owner): the chat stays
+  usable; after about 2 minutes with nothing heard from the other board the header says "Not answering since
+  <time>", and it clears as soon as that board is heard again; location shows the last position with its age.
+- The board does not report when it last heard the other board, so the phone keeps that itself, per chat, on this
+  run of the app (`V1DirectConversations.heard`): a text from it, a receipt for one of ours, the chat's keys agreed,
+  or a position (counted back by its age). A new connection to the phone's own device is not counted.
+- "Not answering since <time of the first unanswered text>" shows in the chat header and on Chat options once a
+  text this phone sent went `DIRECT_NOT_ANSWERING_MILLIS` (2 minutes) with nothing heard since; the screen turns it
+  on by itself at that moment (`rememberV1NotAnsweringSince`). A quiet chat where nothing was sent is never called
+  not answering. The position line already shows the last position with its age.
+- Limit: an idle chat where neither side sends anything cannot be judged from the phone; bench L3 as written
+  (board B off, nothing sent) needs a text sent first. Catching it with nothing sent needs a firmware addition: the
+  board reporting each chat's time since the other board was last heard, and something heard often enough to judge
+  (sent to the coordinator 2026-12-16).
+- Host tests: `BleDirectSessionTest.aChatSaysNotAnsweringOnlyAfterATextWentTwoMinutesWithNothingHeard`,
+  `V1NotAnsweringUiTest`. Android unit tests and lint as in CI (results in the PR).
+- Bench: L3 with a text: board B off, send a text from the Note20; after 2 minutes the header says "Not answering
+  since ..."; board B on, its receipt clears it.
+
 ### OT-0483 The other person's position is asked for while the service runs (I-393)
 
 Part of #100. Desk work; no board or phone touched.

@@ -188,6 +188,13 @@ class V1DirectConversations(
      */
     private val carried = HashMap<String, Pair<CompanionDirectBinding, Long>>()
     /**
+     * D-324 (I-394): when the other device was last heard in each chat on this run of the app: a text from it, a
+     * receipt for one of ours, the chat's keys agreed, or a fresh position. A chat first seen Ready counts as heard
+     * then. Not kept across a restart.
+     */
+    private val heardAt = HashMap<CompanionDirectBinding, Long>()
+    private val heardGeneration = HashMap<CompanionDirectBinding, ULong>()
+    /**
      * I-236: where the chats are kept across an app restart (null: in memory only), what was last written, and
      * the chats read back that the device has not listed yet on this run.
      */
@@ -578,6 +585,26 @@ class V1DirectConversations(
      * Ask for the oldest sent message still on its way to the other board; else, in turn, one that
      * reached the other device but is not yet collected by the other phone (D-264).
      */
+    /** D-324: the other device in [binding] was heard at [atMillis] (a position's own age counted back). */
+    fun heard(binding: CompanionDirectBinding, atMillis: Long = nowMillis()) {
+        if (conversation(binding) == null) return
+        if (atMillis > (heardAt[binding] ?: Long.MIN_VALUE)) heardAt[binding] = atMillis
+    }
+
+    /**
+     * D-324 (I-394): in a Ready chat, when this phone sent the first text the other device has not answered since it
+     * was last heard. Null while nothing waits for an answer, so a quiet chat is never called not answering. The
+     * chat says "Not answering" once that is [DIRECT_NOT_ANSWERING_MILLIS] ago ([V1DirectChatRules.notAnsweringSince]).
+     */
+    fun waitingSince(binding: CompanionDirectBinding): Long? {
+        conversation(binding)?.takeIf { it.composerEnabled } ?: return null
+        val since = heardAt[binding] ?: return null
+        return messages[binding].orEmpty().firstOrNull {
+            it.outgoing && it.atMillis > since && it.delivery != CompanionDirectDelivery.DELIVERED &&
+                it.delivery != CompanionDirectDelivery.COLLECTED
+        }?.atMillis
+    }
+
     fun pollDelivery(binding: CompanionDirectBinding): CompanionDirectCommand? {
         val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
         val sent = messages[binding]?.filter { it.outgoing && it.generation == conversation.generation }.orEmpty()
@@ -692,6 +719,7 @@ class V1DirectConversations(
                 val cursor = cursors[binding]?.takeIf { it.first == conversation.generation }?.second ?: 0u
                 if (result.text.messageId > cursor) {
                     cursors[binding] = conversation.generation to result.text.messageId
+                    heard(binding)
                     // I-351: the other device was just heard: texts held for it go again now, in order.
                     messages[binding]?.let { dueNow(it, nowMillis()) }
                     val sender = result.senderId
@@ -718,6 +746,8 @@ class V1DirectConversations(
                     val index = list.indexOfFirst { it.outgoing && it.messageId == result.messageId }
                     if (index >= 0) {
                         val before = list[index]
+                        if (result.phase == CompanionDirectDelivery.DELIVERED || result.phase == CompanionDirectDelivery.COLLECTED)
+                            heard(conversation.binding)
                         list[index] = before.copy(delivery = laterPhase(before.delivery, result.phase),
                             missedAck = before.missedAck || result.phase == CompanionDirectDelivery.FAILED ||
                                 result.phase == CompanionDirectDelivery.UNCONFIRMED)
@@ -849,6 +879,12 @@ class V1DirectConversations(
         }
         val deviceName = reported ?: previous?.takeIf { it.binding == binding }?.deviceName
         slots[result.slot] = V1DirectConversation(result.slot, result.state, result.generation, binding, deviceName)
+        // D-324: a chat first seen Ready on this run, or Ready under new keys (the devices just agreed them), counts
+        // as heard now. A new connection to this phone's own device is not hearing the other one.
+        if (result.state == CompanionDirectState.READY) {
+            if (binding !in heardAt || heardGeneration[binding] != result.generation) heard(binding)
+            heardGeneration[binding] = result.generation
+        }
         // New keys (a restart or rekey): the board no longer answers for texts sent under the old ones.
         // I-335/I-351: the two devices just agreed those keys, so the other one can be reached: a text that never
         // got through under the old keys goes again now (in send order, resendDue), not when its timer says.
@@ -902,9 +938,13 @@ class V1DirectConversations(
         collected.remove(old)
         collectedPause.remove(old)
         endedHere.remove(old)
+        heardAt.remove(old)
+        heardGeneration.remove(old)
     }
 
     private fun forget(binding: CompanionDirectBinding) {
+        heardAt.remove(binding)
+        heardGeneration.remove(binding)
         endedHere.remove(binding)
         drafts.remove(binding)
         messages.remove(binding)
