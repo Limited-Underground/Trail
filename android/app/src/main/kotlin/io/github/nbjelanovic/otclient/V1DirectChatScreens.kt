@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -42,9 +43,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -56,6 +58,7 @@ import androidx.lifecycle.compose.currentStateAsState
 import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
 import io.github.nbjelanovic.otprotocol.CompanionDirectRole
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
 internal const val V1_DIRECT_CODE_TAG = "direct-code"
@@ -238,6 +241,14 @@ private fun EnterCodeCard(state: V1DirectChatState, onAction: (V1DirectAction) -
 
 @Composable
 private fun WaitingCard(invite: V1DirectInvite.Waiting, state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
+    // I-254: a code that matches no device nearby (a typing slip) kept "looking" until it ran out, with no hint.
+    // After a minute without a find, the screen says so. A chat started again from Contacts has no code to check.
+    var notFound by remember(invite) { mutableStateOf(false) }
+    LaunchedEffect(invite) {
+        if (invite.again) return@LaunchedEffect
+        delay(V1_CODE_NOT_FOUND_MILLIS)
+        notFound = true
+    }
     if (invite.role == CompanionDirectRole.START) {
         DirectCard("Your code") {
             Text(V1DirectChatRules.showCode(invite.code), style = MaterialTheme.typography.displayMedium,
@@ -250,6 +261,11 @@ private fun WaitingCard(invite: V1DirectInvite.Waiting, state: V1DirectChatState
     // D-271: nothing to press on the devices; each phone accepts the other device when they find each other.
     DirectCard("Keep the devices close") {
         Text("When the devices find each other, this phone shows the other device's ID and asks you to accept. Nothing to press on the devices.")
+        if (notFound) Text(
+            if (invite.role == CompanionDirectRole.START) V1DirectChatRules.CODE_NOT_FOUND_SHOWN
+            else V1DirectChatRules.CODE_NOT_FOUND_TYPED,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
     OutlinedButton(onClick = { onAction(V1DirectAction.Decline) }, enabled = !state.busy,
         modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }

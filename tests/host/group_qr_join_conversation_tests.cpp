@@ -187,7 +187,11 @@ struct Link {
         return true;
     };
     std::vector<std::pair<Side, int>> log;
+    std::vector<std::uint64_t> log_at;  // the poll time of each log entry
     std::size_t largest{};
+    // I-392: two frames sent in the same 100 ms poll collide and both are lost.
+    bool collide{false};
+    unsigned collisions{0};
 
     Link() {
         r::Roster current{};
@@ -214,24 +218,44 @@ struct Link {
         admin.qr_only = joiner.qr_only = true;
     }
 
-    void step(GroupQrJoinConversation& from, GroupQrJoinConversation& to) {
+    // The frame `from` sends this poll, if any, and whether it may arrive.
+    std::optional<qr::RadioFrame> take(GroupQrJoinConversation& from, bool& arrives) {
         from.service();
         qr::RadioFrame frame{};
-        if (!from.next(frame)) return;
+        if (!from.next(frame)) return std::nullopt;
         CHECK(frame.size <= qr::kRadioLimit);
         largest = std::max(largest, frame.size);
         from.sent(true);
         const auto key = std::make_pair(from.side(), label(frame));
         const auto copy = seen[key]++;
         log.push_back(key);
-        if (deliver(from.side(), frame, copy)) CHECK(to.receive(frame.bytes.data(), frame.size));
+        log_at.push_back(clock);
+        arrives = deliver(from.side(), frame, copy);
+        return frame;
+    }
+    void step(GroupQrJoinConversation& from, GroupQrJoinConversation& to) {
+        bool arrives = false;
+        const auto frame = take(from, arrives);
+        if (frame && arrives) CHECK(to.receive(frame->bytes.data(), frame->size));
     }
     // Runs both boards in 100 ms polls until both finish or time runs out.
     void run(std::uint64_t for_ms = 400000) {
         const auto end = clock + for_ms;
         while (clock < end && !(finished(admin_side) && finished(joiner_side))) {
-            step(joiner_side, admin_side);
-            step(admin_side, joiner_side);
+            if (!collide) {
+                step(joiner_side, admin_side);
+                step(admin_side, joiner_side);
+            } else {
+                bool j_arrives = false, a_arrives = false;
+                const auto from_joiner = take(joiner_side, j_arrives);
+                const auto from_admin = take(admin_side, a_arrives);
+                if (from_joiner && from_admin) {
+                    ++collisions;
+                } else {
+                    if (from_joiner && j_arrives) CHECK(admin_side.receive(from_joiner->bytes.data(), from_joiner->size));
+                    if (from_admin && a_arrives) CHECK(joiner_side.receive(from_admin->bytes.data(), from_admin->size));
+                }
+            }
             clock += 100;
         }
     }
@@ -290,6 +314,43 @@ void lost_first_copy_of_every_frame() {
     CHECK(tail.open());
     tail.run();
     CHECK(tail.admin_side.phase() == Phase::committed && tail.joiner_side.phase() == Phase::committed);
+}
+
+// I-392 (bench 2026-12-16): every quick copy of the admin's confirmation is
+// lost (it went out while the joiner transmitted). Before, both boards stopped
+// after four copies and the join failed at its deadline; now the slow copies
+// carry on and the join finishes.
+void lost_quick_copies_then_slow_repeats() {
+    Link link;
+    link.deliver = [](Side from, const qr::RadioFrame& f, unsigned copy) {
+        return !(from == Side::admin && label(f) == static_cast<int>(Kind::confirmed) && copy < 4);
+    };
+    CHECK(link.open());
+    link.run();
+    CHECK(link.admin_side.phase() == Phase::committed && link.joiner_side.phase() == Phase::committed);
+    CHECK((link.seen[{Side::admin, static_cast<int>(Kind::confirmed)}] >= 5));
+    // Its quick copies are spread by the jitter: not every gap is the same.
+    std::vector<std::uint64_t> sent;
+    for (std::size_t i = 0; i < link.log.size(); ++i)
+        if (link.log[i] == std::make_pair(Side::admin, static_cast<int>(Kind::confirmed))) sent.push_back(link.log_at[i]);
+    std::vector<std::uint64_t> gaps;
+    for (std::size_t i = 1; i < sent.size(); ++i) gaps.push_back(sent[i] - sent[i - 1]);
+    CHECK(gaps.size() >= 4 && (gaps[1] != gaps[0] || gaps[2] != gaps[0]));
+    CHECK(gaps[0] >= 3000 && gaps[0] < 3000 + qr::kCopyJitterMs + 100);
+}
+
+// I-392: frames sent in the same poll collide. With the random jitter on every
+// repeat the two boards drift out of step and the join finishes.
+void colliding_repeats_still_join() {
+    for (std::uint8_t seed = 1; seed <= 8; ++seed) {
+        Link link;
+        link.collide = true;
+        std::array<std::uint8_t, 8> skip{};
+        for (std::uint8_t i = 0; i < seed; ++i) (void)link.ar.fill(skip.data(), skip.size());
+        CHECK(link.open());
+        link.run();
+        CHECK(link.admin_side.phase() == Phase::committed && link.joiner_side.phase() == Phase::committed);
+    }
 }
 
 void waits_for_both_approvals() {
@@ -1125,6 +1186,8 @@ void cancel_at_code_then_join_again() {
 int main() {
     clean_join();
     lost_first_copy_of_every_frame();
+    lost_quick_copies_then_slow_repeats();
+    colliding_repeats_still_join();
     waits_for_both_approvals();
     noise_envelope();
     strangers_and_other_scopes_are_ignored();
@@ -1140,6 +1203,6 @@ int main() {
     join_with_board_reviews();
     code_page_waits_for_the_button_owner();
     cancel_at_code_then_join_again();
-    std::cout << "PASS 17 QR join conversation groups (pinned libsodium)\n";
+    std::cout << "PASS 19 QR join conversation groups (pinned libsodium)\n";
     return EXIT_SUCCESS;
 }

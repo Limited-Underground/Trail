@@ -531,7 +531,16 @@ void original_deadlines_and_copy_budgets() {
         const auto now = 3000 + 3000 * i;
         CHECK(capped.offer(ar, timing, now) && capped.accepted(ar, timing, now));
     }
-    CHECK(!capped.offer(ar, timing, 30000));
+    // I-392: after the quick copies, a slow one every kSlowCopyMs (plus its jitter).
+    CHECK(!capped.offer(ar, timing, 12000 + qr::kSlowCopyMs - 1));
+    CHECK(capped.offer(ar, timing, 12000 + qr::kSlowCopyMs) &&
+          capped.accepted(ar, timing, 12000 + qr::kSlowCopyMs, 700));
+    CHECK(!capped.offer(ar, timing, 12000 + 2 * qr::kSlowCopyMs + 699));
+    CHECK(capped.offer(ar, timing, 12000 + 2 * qr::kSlowCopyMs + 700));
+    // A jitter waits before a quick copy too.
+    qr::Copies jittered;
+    CHECK(jittered.offer(ar, timing, 3000) && jittered.accepted(ar, timing, 3000, 400));
+    CHECK(!jittered.offer(ar, timing, 6399) && jittered.offer(ar, timing, 6400));
     qr::Copies original;
     CHECK(original.offer(ar, timing, 175500));
     CHECK(!original.accepted(ar, timing, 175501));
