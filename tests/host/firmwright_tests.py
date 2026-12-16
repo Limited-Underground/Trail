@@ -520,12 +520,137 @@ class AgainstBase(Base):
         self.assertRule(fwr.run(self.tmp, "no-such-ref", None), "base")
 
 
+class RiskHappened(Base):
+    def test_happened_needs_an_issue(self):
+        text = PREMORTEM.replace("| 1 | open |", "| 1 | happened (W-001: it did) |")
+        self.assertRule(self.check({f"{DEV}/PREMORTEM.md": text}), "risk-happened", "R-01")
+
+    def test_happened_with_issue_then_note_is_clean(self):
+        text = PREMORTEM.replace("| 1 | open |", "| 1 | happened (I-230; W-001: it did) |")
+        self.assertClean(self.check({f"{DEV}/PREMORTEM.md": text}, portfolio=True))
+
+    def test_happened_issue_checked_against_portfolio(self):
+        text = PREMORTEM.replace("| 1 | open |", "| 1 | happened (I-999) |")
+        self.assertClean(self.check({f"{DEV}/PREMORTEM.md": text}))
+        self.assertRule(self.check({f"{DEV}/PREMORTEM.md": text}, portfolio=True), "unknown-id", "I-999")
+
+
+def commit_at(root: Path, message: str, day: str):
+    env = dict(os.environ, GIT_AUTHOR_DATE=f"{day}T12:00:00+00:00", GIT_COMMITTER_DATE=f"{day}T12:00:00+00:00")
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=fwr-test",
+                    "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", "commit", "-q", "-m", message],
+                   check=True, capture_output=True, env=env)
+
+
+WIO_DEV = "docs/firmwright/devices/wio-tracker-l1-pro"
+WIO_JOURNAL = ("# Wio journal\n\n## W-001: Storage\n\n- date: 2026-12-20\n- stage: 3\n- author: x\n"
+               "- hardware: none\n- go-ahead: none needed\n- commits: none (fixture)\n")
+
+
+class History(Base):
+    """history=True: commit hashes exist; trailers of the commits since the base (I-218)."""
+
+    def setUp(self):
+        super().setUp()
+        files = dict(GOOD)
+        files[f"{DEV}/JOURNAL.md"] = JOURNAL.replace("- commits: 415c4227", "- commits: none (fixture)")
+        files[f"{WIO_DEV}/JOURNAL.md"] = WIO_JOURNAL
+        write_tree(self.tmp, files)
+        git(self.tmp, "init", "-q")
+        git(self.tmp, "add", "-A")
+        commit_at(self.tmp, "base", "2026-12-01")
+        self.base = subprocess.run(["git", "-C", str(self.tmp), "rev-parse", "HEAD"],
+                                   capture_output=True, text=True, check=True).stdout.strip()
+
+    def change(self, rel: str, message: str, day: str = "2026-12-20"):
+        path = self.tmp / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8", newline="\n") as f:
+            f.write("\nchange\n")
+        git(self.tmp, "add", "-A")
+        commit_at(self.tmp, message, day)
+
+    def run_history(self, portfolio=False):
+        pf = None
+        if portfolio:
+            pf = self.tmp / "Portfolio"
+            write_tree(pf, {"ISSUES.md": PORTFOLIO_ISSUES, "DECISIONS.md": PORTFOLIO_DECISIONS})
+        return fwr.run(self.tmp, self.base, pf, history=True)
+
+    def test_base_alone_is_clean(self):
+        self.assertClean(fwr.run(self.tmp, self.base, None, history=True))
+
+    def test_unknown_commit_hash(self):
+        text = JOURNAL  # names 415c4227, which this repository does not have
+        write_tree(self.tmp, {f"{DEV}/JOURNAL.md": text})
+        self.assertRule(fwr.run(self.tmp, None, None, history=True), "unknown-commit", "415c4227")
+        self.assertClean(fwr.run(self.tmp, None, None))  # without history only the form is checked
+
+    def test_known_commit_hash(self):
+        text = JOURNAL.replace("- commits: 415c4227", f"- commits: {self.base[:10]}")
+        write_tree(self.tmp, {f"{DEV}/JOURNAL.md": text})
+        self.assertClean(fwr.run(self.tmp, None, None, history=True))
+
+    def test_wio_commit_needs_stage(self):
+        self.change("firmware/targets/wio_tracker_l1_radio_off/src/a.cpp", "Wio: change\n\nRefs: I-230")
+        self.assertRule(self.run_history(), "trailer", "no 'Wio-Stage:'")
+
+    def test_wio_commit_before_the_rule_is_not_asked_for_a_stage(self):
+        self.change("firmware/targets/wio_tracker_l1_radio_off/src/a.cpp", "Wio: old change", day="2026-12-10")
+        self.assertClean(self.run_history())
+
+    def test_wio_commit_with_matching_stage_and_journal_is_clean(self):
+        self.change(f"{WIO_DEV}/PINMAP.md", "Wio records\n\nRefs: I-230\nWio-Stage: 3\nJournal: W-001")
+        self.assertClean(self.run_history(portfolio=True))
+
+    def test_stage_must_match_the_journal_entry(self):
+        self.change(f"{WIO_DEV}/PINMAP.md", "Wio records\n\nWio-Stage: 4\nJournal: W-001")
+        self.assertRule(self.run_history(), "trailer", "does not match")
+
+    def test_bad_stage_and_stage_on_other_device(self):
+        self.change(f"{WIO_DEV}/PINMAP.md", "Wio records\n\nWio-Stage: 9")
+        self.assertRule(self.run_history(), "trailer", "is not a stage")
+        self.change(f"{DEV}/PINMAP.md", "Test board\n\nWio-Stage: 2")
+        self.assertRule(self.run_history(), "trailer", "changes no Wio")
+
+    def test_journal_trailer_must_exist(self):
+        self.change(f"{DEV}/PINMAP.md", "Test board\n\nJournal: W-009")
+        self.assertRule(self.run_history(), "trailer", "test-board/W-009")
+
+    def test_journal_trailer_needs_device_when_two_folders_change(self):
+        (self.tmp / DEV / "PINMAP.md").write_text(PINMAP + "\nx\n", encoding="utf-8", newline="\n")
+        self.change(f"{WIO_DEV}/PINMAP.md", "Both\n\nWio-Stage: 3\nJournal: W-001")
+        self.assertRule(self.run_history(), "trailer", "which device's journal")
+
+    def test_refs_are_ids_that_resolve(self):
+        self.change(f"{DEV}/PINMAP.md", "Test board\n\nRefs: R-01, L-01, D-234")
+        self.assertClean(self.run_history(portfolio=True))
+        self.change(f"{DEV}/PINMAP.md", "Test board\n\nRefs: R-77, banana, I-999, L-99")
+        g = self.run_history(portfolio=True)
+        self.assertRule(g, "trailer", "test-board/R-77")
+        self.assertRule(g, "trailer", "'Refs: banana' is not an ID")
+        self.assertRule(g, "trailer", "I-999")
+        self.assertRule(g, "trailer", "L-99")
+
+    def test_cli_checks_history(self):
+        self.change("firmware/targets/wio_tracker_l1_radio_off/src/a.cpp", "Wio: change")
+        script = ROOT / "tools" / "firmwright" / "fwr.py"
+        bad = subprocess.run([sys.executable, str(script), "--root", str(self.tmp), "check", "--base", self.base],
+                             capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("[trailer]", bad.stdout)
+
+
 class RealRecords(unittest.TestCase):
     def test_repository_records_pass(self):
         g = fwr.run(ROOT, None, None)
         self.assertEqual([p.text() for p in g.problems], [])
         kinds = {n.kind for n in g.nodes.values()}
         self.assertTrue({"journal-entry", "lesson", "risk", "pin"} <= kinds)
+
+    def test_repository_commit_hashes_exist(self):
+        g = fwr.run(ROOT, None, None, history=True)
+        self.assertEqual([p.text() for p in g.problems], [])
 
 
 if __name__ == "__main__":

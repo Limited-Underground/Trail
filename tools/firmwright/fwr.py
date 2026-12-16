@@ -165,6 +165,7 @@ class Graph:
     devices: set = field(default_factory=set)
     journals: dict = field(default_factory=dict)   # path -> [entry ids in file order]
     lesson_index: dict = field(default_factory=dict)  # L id -> line in the index table
+    skipped: list = field(default_factory=list)  # checks that could not run here, for the summary line
 
     def error(self, file, line, rule, message):
         self.problems.append(Problem(file, line, rule, message))
@@ -801,6 +802,25 @@ def check_graph(g: Graph, repo_files: set[str], portfolio: Path | None):
                 g.error(node.file, node.line, "unknown-id",
                         f"{node.id} is a problem row but not in Portfolio ISSUES.md. Fix: open it there first (templates/problem-row.md).")
 
+    # A risk that happened names the problem it became (templates/premortem-row.md, I-218).
+    for node in g.nodes.values():
+        if node.kind != "risk":
+            continue
+        status = node.fields.get("Status", "").strip()
+        if not status.startswith("happened"):
+            continue
+        named = re.findall(r"\bI-\d{3,}\b", status)
+        if not named:
+            g.error(node.file, node.line, "risk-happened",
+                    f"{node.id}: status '{status}' names no problem. "
+                    "Fix: write 'happened (I-nnn)' with the Portfolio issue, then any note after it.")
+        elif issues is not None:
+            for ident in named:
+                if ident not in issues:
+                    g.error(node.file, node.line, "unknown-id",
+                            f"{node.id}: status names {ident}, which is not in Portfolio ISSUES.md. "
+                            "Fix: open the issue there first, or correct the number.")
+
     # caused-by <-> causes (D-248).
     out: dict[str, list[Edge]] = {}
     for e in g.edges:
@@ -996,9 +1016,14 @@ def build(files: dict, repo_files: set, portfolio: Path | None = None, check: bo
     return g
 
 
-def run(root: Path, base: str | None = None, portfolio: Path | None = None) -> Graph:
+def run(root: Path, base: str | None = None, portfolio: Path | None = None, history: bool = False) -> Graph:
+    """Check the records. history: also check them against Git (commit hashes exist;
+    with a base, the trailers of the commits since the base). The command line always
+    sets it; host fixtures without a real history leave it off."""
     files, repo_files = load_current(root)
     g = build(files, repo_files, portfolio)
+    if history:
+        check_commits_exist(g, root)
     if base:
         try:
             base_files = load_base(root, base)
@@ -1008,7 +1033,156 @@ def run(root: Path, base: str | None = None, portfolio: Path | None = None) -> G
             return g
         base_graph = build(base_files, repo_files, None, check=False)
         check_against_base(g, root, base, files, base_files, base_graph)
+        if history:
+            check_trailers(g, root, base, portfolio)
     return g
+
+
+# --------------------------------------------------------------------------
+# Checks against Git history (I-218)
+
+# Commits that touch these paths belong to the Wio and need a Wio-Stage trailer
+# (templates/commit-trailers.md).
+WIO_DEVICE = "wio-tracker-l1-pro"
+WIO_PATHS = ("firmware/targets/wio_tracker_l1_", f"{RECORDS}/devices/{WIO_DEVICE}/")
+# Commits before this date were made before the trailer check existed; the
+# missing-trailer rule starts here. Trailers that are present are always checked.
+TRAILERS_REQUIRED_FROM = "2026-12-16"
+TRAILER_KEYS = ("Refs", "Wio-Stage", "Journal")
+
+
+def check_commits_exist(g: Graph, root: Path):
+    """Every commit a record names (commits:, commit:, fixed-by:, caused-by:) is in this repository."""
+    refs = {}
+    for e in g.edges:
+        if e.kind == "commit" and e.to:
+            refs.setdefault(e.to.split(":", 1)[1], e)
+    if not refs:
+        return
+    try:
+        shallow = git(root, "rev-parse", "--is-shallow-repository").strip() == "true"
+    except RuntimeError:
+        g.skipped.append("commit hashes not checked: not a Git checkout")
+        return
+    if shallow:
+        g.error(RECORDS, 1, "commit-history",
+                "the checkout is shallow, so commit hashes in the records cannot be checked. "
+                "Fix: fetch the full history (actions/checkout with fetch-depth: 0, or git fetch --unshallow).")
+        return
+    hashes = sorted(refs)
+    result = subprocess.run(["git", "-C", str(root), "--no-optional-locks", "cat-file", "--batch-check"],
+                            input="".join(f"{h}^{{commit}}\n" for h in hashes),
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
+    answers = result.stdout.splitlines()
+    if result.returncode != 0 or len(answers) != len(hashes):
+        g.error(RECORDS, 1, "commit-history",
+                f"git cat-file could not check the commit hashes: {result.stderr.strip() or 'no answer'}. "
+                "Fix: run the checker inside the repository checkout with a working git.")
+        return
+    for h, answer in zip(hashes, answers):
+        e = refs[h]
+        if answer.endswith(" missing"):
+            g.error(e.file, e.line, "unknown-commit",
+                    f"commit {h} (in {e.relation}:) is not in this repository's history. "
+                    "Fix: copy the hash from git log, or write the PR number if the commit was squashed away.")
+        elif answer.endswith(" ambiguous"):
+            g.error(e.file, e.line, "unknown-commit",
+                    f"commit {h} (in {e.relation}:) matches more than one object. Fix: write more hex digits.")
+
+
+def commit_trailers(root: Path, commit: str) -> dict[str, list[str]]:
+    fmt = "%x1f".join(f"%(trailers:key={k},valueonly,separator=%x1e)" for k in TRAILER_KEYS)
+    raw = git(root, "show", "-s", f"--format={fmt}", commit).rstrip("\n").split("\x1f")
+    out = {}
+    for key, value in zip(TRAILER_KEYS, raw):
+        items = [i.strip() for part in value.split("\x1e") for i in part.split(",")]
+        out[key] = [i for i in items if i]
+    return out
+
+
+def check_trailers(g: Graph, root: Path, base: str, portfolio: Path | None):
+    """Trailers of the commits since the base agree with the records (templates/commit-trailers.md)."""
+    try:
+        log = git(root, "log", "--no-merges", "--format=%H %cs", f"{base}..HEAD").split("\n")
+    except RuntimeError as exc:
+        g.error(RECORDS, 1, "commit-history", f"cannot list the commits since {base}: {exc}. "
+                "Fix: fetch the full history (fetch-depth: 0).")
+        return
+    issues = decisions = None
+    if portfolio is not None:
+        issues, decisions = portfolio_ids(portfolio)
+    for line in filter(None, log):
+        commit, day = line.split(" ", 1)
+        where = f"commit {commit[:12]}"
+        files = git(root, "show", "--name-only", "--format=", commit).split("\n")
+        devices = sorted({f.split("/")[3] for f in files if f.startswith(f"{RECORDS}/devices/") and f.count("/") >= 4})
+        wio = any(f.startswith(WIO_PATHS) for f in files)
+        if wio and WIO_DEVICE not in devices:
+            devices.append(WIO_DEVICE)
+        device = devices[0] if len(devices) == 1 else None
+        t = commit_trailers(root, commit)
+
+        stages = t["Wio-Stage"]
+        if wio and not stages and day >= TRAILERS_REQUIRED_FROM:
+            g.error(where, 1, "trailer",
+                    f"{where} changes Wio firmware or Wio records but has no 'Wio-Stage:' trailer. "
+                    "Fix: amend the commit message and add 'Wio-Stage: <1 to 8>' as a trailer (templates/commit-trailers.md).")
+        for s in stages:
+            if not re.fullmatch(r"[1-8]", s):
+                g.error(where, 1, "trailer",
+                        f"{where}: 'Wio-Stage: {s}' is not a stage. Fix: one number from 1 to 8 per stage.")
+        if stages and not wio:
+            g.error(where, 1, "trailer",
+                    f"{where} has 'Wio-Stage:' but changes no Wio firmware or Wio records. Fix: remove the trailer.")
+
+        for j in t["Journal"]:
+            target = None
+            dm = re.fullmatch(r"([a-z0-9][a-z0-9-]*)/(W-\d{3,})", j)
+            if dm:
+                target = j
+            elif re.fullmatch(r"W-\d{3,}", j):
+                if device is None:
+                    g.error(where, 1, "trailer",
+                            f"{where}: 'Journal: {j}' does not say which device's journal (the commit changes "
+                            f"{len(devices)} device folders). Fix: write 'Journal: <device>/{j}'.")
+                    continue
+                target = f"{device}/{j}"
+            else:
+                g.error(where, 1, "trailer", f"{where}: 'Journal: {j}' is not a journal entry. Fix: write 'Journal: W-nnn'.")
+                continue
+            node = g.nodes.get(target)
+            if node is None or node.kind != "journal-entry":
+                g.error(where, 1, "trailer",
+                        f"{where}: 'Journal: {j}' names {target}, which is not in the journal. "
+                        "Fix: write the journal entry in this pull request, or correct the number.")
+                continue
+            numbers = set(re.findall(r"\b[1-8]\b", node.fields.get("stage", "")))
+            if stages and numbers and target.startswith(WIO_DEVICE + "/") and not set(stages) & numbers:
+                g.error(where, 1, "trailer",
+                        f"{where}: 'Wio-Stage: {', '.join(stages)}' does not match {target}'s stage "
+                        f"'{node.fields.get('stage')}'. Fix: use the stage of the session's journal entry.")
+
+        for r in t["Refs"]:
+            dm = re.fullmatch(r"([a-z0-9][a-z0-9-]*)/(.+)", r)
+            ident = dm[2] if dm else r
+            if not ID_FULL.match(ident):
+                g.error(where, 1, "trailer", f"{where}: 'Refs: {r}' is not an ID. "
+                        "Fix: Refs takes IDs such as I-201, R-08, L-36 or D-281, separated by commas.")
+                continue
+            kind = ident.split("-")[0]
+            if kind in PER_DEVICE:
+                dev = dm[1] if dm else device
+                if dev is None:
+                    continue  # no device to resolve against; the ID form is all that can be checked
+                if f"{dev}/{ident}" not in g.nodes:
+                    g.error(where, 1, "trailer", f"{where}: 'Refs: {r}' names {dev}/{ident}, which is not defined. "
+                            f"Fix: correct the ID, or add the record in devices/{dev}/.")
+            elif kind == "L" and ident not in g.nodes:
+                g.error(where, 1, "trailer", f"{where}: 'Refs: {r}' is not in LESSONS.md. Fix: correct the number.")
+            elif kind == "I" and issues is not None and ident not in issues:
+                g.error(where, 1, "trailer", f"{where}: 'Refs: {r}' is not in Portfolio ISSUES.md. Fix: correct the number.")
+            elif kind == "D" and decisions is not None and ident not in decisions:
+                g.error(where, 1, "trailer", f"{where}: 'Refs: {r}' is not in Portfolio DECISIONS.md. Fix: correct the number.")
 
 
 def default_out() -> Path:
@@ -1048,7 +1222,7 @@ def main(argv=None) -> int:
     if portfolio is not None and not (portfolio / "ISSUES.md").is_file():
         print(f"error: {portfolio} has no ISSUES.md", file=sys.stderr)
         return 2
-    g = run(root, getattr(args, "base", None), portfolio)
+    g = run(root, getattr(args, "base", None), portfolio, history=True)
     nodes = sum(1 for n in g.nodes.values() if not n.external)
     typed = sum(1 for e in g.edges if e.typed)
 
@@ -1071,6 +1245,7 @@ def main(argv=None) -> int:
     scope = []
     scope.append(f"base {args.base}" if args.base else "no base (append-only and removed-ID checks skipped)")
     scope.append("Portfolio IDs in full" if portfolio else "I-/D- checked for form only")
+    scope.extend(g.skipped)
     print(f"Firmwright check: {nodes} records, {typed} typed references, {len(problems)} problems "
           f"({'; '.join(scope)}).")
     return 1 if problems else 0

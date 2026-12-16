@@ -1417,3 +1417,58 @@ Logs: `D:\LimitedUnderground\Build\trl-v43-boardC\` (`boardC-radio-off.log`,
    run records (`W-nnn, T-nn`).
 
 ### Later findings
+
+## W-013: R-22 names its problem, I-386 (I-218 checker change)
+
+- date: 2026-12-15
+- stage: 1 (records)
+- author: Claude (Firmwright session)
+- hardware: none (records only)
+- go-ahead: none needed (no hardware, D-234)
+- commits: none (this entry's own commit)
+- issue: #370
+- refs: I-218, I-386, R-22
+
+### Goal
+
+The checker now requires a `happened` risk to name its Portfolio issue
+(I-218). R-22 read `happened (W-011: board C stayed in download mode after
+the radio-off write until RST)`, with no issue.
+
+### Done
+
+1. Opened Portfolio I-386 for the W-011 event. It was closed the same day:
+   it was handled at the time by L-29 (RST for every restart on board C).
+2. R-22's status now starts `happened (I-386; W-011: ...)`; the note is
+   unchanged.
+
+### Commands
+
+Working folder `D:\LimitedUnderground\Build\worktrees\trl-i218` (branch
+`fix/i218-checker-hashes-trailers` from `origin/main` `84d0a51d`).
+
+    python tools/firmwright/fwr.py check --portfolio C:\Projects\LimitedUnderground\Portfolio
+    python tests/host/firmwright_tests.py
+
+### Results
+
+0 problems after the change; 67 checker tests OK. No board touched.
+
+### Dead ends
+
+None.
+
+### Decisions
+
+None.
+
+### Back-references
+
+- risk: R-22
+- lesson: L-29
+
+### Next
+
+Nothing more for this board from this change.
+
+### Later findings

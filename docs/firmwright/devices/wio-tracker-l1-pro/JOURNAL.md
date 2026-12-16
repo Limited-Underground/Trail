@@ -497,3 +497,70 @@ The owner decides how the capture is guaranteed for the next Wio session;
 no Wio code until then (L-37). Then the Bluetooth part of #344 step 2.
 
 ### Later findings
+
+## W-007: Checker: commit hashes, commit trailers and happened risks (I-218)
+
+- date: 2026-12-15
+- stage: 3 (records)
+- author: Claude (Firmwright session)
+- hardware: none (records and checker only)
+- go-ahead: none needed (no hardware, D-234)
+- commits: none (this entry's own commit)
+- issue: #370
+- refs: I-218, I-216, R-16
+
+### Goal
+
+Close I-218: teach the Firmwright checker to check commit hashes against
+Git, the commit trailers against the journal, and that a risk marked
+`happened` names its problem; set R-16 to `happened (I-216)`.
+
+### Done
+
+1. `tools/firmwright/fwr.py`: every commit hash a record names must be in
+   the repository's history. With `--base`, the trailers of the commits
+   since the base are checked: `Wio-Stage:` is required on Wio commits from
+   2026-12-16, and `Journal:` and `Refs:` must resolve. A `happened` risk
+   must name an I-number.
+2. R-16's status was `happened (W-001: merged image hashes unknown)`. It is
+   now `happened (I-216; W-001: merged image hashes unknown)`. Pre-mortem
+   rows are not append-only.
+3. On `main`, only the Firmwright phase 1 and phase 3 commits carry
+   `Wio-Stage:`. None of the Wio code commits do (PR #349, PR #412). So the
+   missing-trailer rule starts on 2026-12-16 instead of failing on history.
+
+### Commands
+
+Working folder `D:\LimitedUnderground\Build\worktrees\trl-i218` (branch
+`fix/i218-checker-hashes-trailers` from `origin/main` `84d0a51d`).
+
+    python tools/firmwright/fwr.py check --portfolio C:\Projects\LimitedUnderground\Portfolio
+    python tools/firmwright/fwr.py check --base origin/main
+    python tests/host/firmwright_tests.py
+
+### Results
+
+- Before the R-16 fix: 2 problems, both `risk-happened` (this R-16 and
+  heltec-v4.3/R-22). Every commit hash named in the records exists.
+- After: 0 problems, with the Portfolio and with `--base origin/main`.
+- `firmwright_tests.py`: 67 tests, OK.
+
+### Dead ends
+
+None.
+
+### Decisions
+
+None new. The 2026-12-16 start for the missing-trailer rule is a checker
+setting, documented in the README.
+
+### Back-references
+
+- risk: R-16
+
+### Next
+
+Every Wio commit from 2026-12-16 carries `Wio-Stage:`. The next Wio code
+session (#344 step 2, Bluetooth) is the first to be checked.
+
+### Later findings
