@@ -399,10 +399,17 @@ upgrade path remains unverified. Keep both bonds in place for the owner test.
 The target's `sdkconfig` is not in Git. In a clean checkout, run
 `idf.py set-target esp32s3` first: it generates `sdkconfig` from the committed
 `sdkconfig.defaults`, and on 2026-11-13 the result was identical, apart from
-comments, to the bench `sdkconfig` used for the Loader releases. The libsodium
-dependency under `tests/benchmarks/crypto/esp_idf/espressif_libsodium_1_0_22/managed_components`
-is also not in Git; the ESP-IDF component manager fetches it, or it is copied
-from an existing checkout.
+comments, to the bench `sdkconfig` used for the Loader releases.
+
+Two pinned components are not in Git either: libsodium under
+`tests/benchmarks/crypto/esp_idf/espressif_libsodium_1_0_22/managed_components` and
+RadioLib under this target's `managed_components`. In a new worktree or clone, run
+`tools\Initialize-Worktree.ps1` once (I-103): it copies both from another checkout on
+the same PC after checking them against the committed `dependencies.lock` hashes and,
+for libsodium, the committed `source-manifest.sha256` (every file's size and SHA-256).
+It downloads nothing and replaces nothing; `-Check` only reports. With no other
+checkout to copy from, the ESP-IDF component manager fetches both on the first online
+`idf.py reconfigure`. The same script writes `android/local.properties` for Gradle.
 
 Compiler output maps the Trail checkout folder to `/opentrail`
 (`-ffile-prefix-map`), so the same commit builds to the same image from any
