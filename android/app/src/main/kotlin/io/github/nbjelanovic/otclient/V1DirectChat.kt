@@ -59,6 +59,12 @@ internal object V1DirectChatRules {
     /** I-330: shown when a Send was turned away and no reason came with it (the app between screens, say). */
     const val NOT_SENT = "Not sent. Try again in a moment."
 
+    /** I-332: an action the person tapped (End chat, Block, Accept and the like) that could not go to the device. */
+    const val ACTION_NOT_CONNECTED = "Your device isn't connected. Try again when it is."
+    const val ACTION_APP_BUSY = "MeshTrail was busy. Try again."
+    /** I-332: an Approve or Reject that waited its turn while the device's request changed or closed. */
+    const val APPROVAL_CHANGED = "That request is no longer open."
+
     /** What the chat says under its messages: the app's reason, or [NOT_SENT] after a Send turned away without one. */
     fun notice(state: V1DirectChatState, chat: CompanionDirectBinding, sendRefused: Boolean): String? =
         state.noticeFor(chat) ?: NOT_SENT.takeIf { sendRefused }
@@ -471,6 +477,8 @@ internal class BleDirectSession(
     private var pending: Pending? = null
     /** A request the person made while the shared lane was busy; it goes out before any poll. */
     private var userNext: CompanionDirectCommand? = null
+    /** I-332: the approval card a waiting Approve or Reject answers; it goes only while that card is still open. */
+    private var userNextSlot: CompanionDirectResult.ApprovalSlot? = null
     /** I-322: quick statuses tapped while an earlier request of the person's is still out; they go first. */
     private val statusNext = ArrayDeque<CompanionDirectCommand.Send>()
     /**
@@ -630,6 +638,7 @@ internal class BleDirectSession(
         if (command == null) { changed(); return false }
         if (busy || !laneFree) {
             userNext = command
+            userNextSlot = (action as? V1DirectAction.Approve)?.slot ?: (action as? V1DirectAction.Reject)?.slot
             changed()
             return true
         }
@@ -643,8 +652,18 @@ internal class BleDirectSession(
         statusNext.removeFirstOrNull()?.let { return request(it, user = true) }
         userNext?.let { waiting ->
             userNext = null
-            if (waiting !is CompanionDirectCommand.Send || pausedChat(waiting) == null) return request(waiting, user = true)
-            hold(listOf(waiting))
+            // I-332: an Approve or Reject that waited its turn answers the card the person tapped. If the device's
+            // request changed or closed meanwhile it is not sent, and the screen says so.
+            val slot = userNextSlot
+            userNextSlot = null
+            if (slot != null && store.approval?.sameSlot(slot) != true) {
+                notify(V1DirectChatRules.APPROVAL_CHANGED)
+                changed()
+            } else if (waiting !is CompanionDirectCommand.Send || pausedChat(waiting) == null) {
+                return request(waiting, user = true)
+            } else {
+                hold(listOf(waiting))
+            }
         }
         nextTypedText()?.let { return request(it, user = true) }
         queue.removeFirstOrNull()?.let { return request(it, user = false) }
@@ -1011,6 +1030,7 @@ internal class BleDirectSession(
         }
         pending = null
         userNext = null
+        userNextSlot = null
         statusNext.clear()
         textNext.clear()
         queue.clear()

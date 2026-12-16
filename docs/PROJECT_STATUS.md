@@ -288,6 +288,9 @@ pending;
 The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0458-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
+End chat, Block, Accept and the other chat actions now wait their turn while the app is busy, as Send does,
+or say why (I-332; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0465-end-chat-block-accept-and-the-other-chat-actions-wait-their-turn-while-the-app-is-busy-i-332)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
