@@ -140,7 +140,22 @@ Text inside code (fenced blocks such as the templates, indented code, and
   of its `Later findings`; entries are not moved, removed or inserted before
   existing ones, and W numbers increase down the file;
 - a per-device ID used outside its device folder carries the device prefix
-  (`wio-tracker-l1-pro/W-001`), in typed references and mentions alike.
+  (`wio-tracker-l1-pro/W-001`), in typed references and mentions alike;
+- a pre-mortem risk marked `happened` names its problem: `happened (I-nnn)`,
+  optionally followed by a note (`happened (I-216; W-001: ...)`);
+- on a pull request (`--history`, which needs `--base`): every commit hash the
+  change newly names (`commits`, `commit`, `fixed-by`, `caused-by`) is in the
+  repository's history (a shallow checkout is an error). Hashes already at the
+  base are not checked again: append-only entries may name commits that were
+  squashed away or never pushed. Also the trailers of every commit since the base
+  ([commit-trailers.md](templates/commit-trailers.md)): a commit that changes
+  Wio firmware (`firmware/targets/wio_tracker_l1_*`) or Wio records has
+  `Wio-Stage:` with a stage from 1 to 8 (required for commits from 2026-12-16;
+  earlier commits predate the check), and no other commit has it; `Journal:`
+  names an entry in the journal of the device folder the commit changes (with
+  a device prefix when it changes several), and for the Wio its stage matches
+  `Wio-Stage:`; `Refs:` holds IDs that resolve like typed references. A trailer
+  is fixed by amending the commit message on the topic branch.
 
 The checker also keeps the LESSONS.md index equal to its entries, table headers
 equal to the templates, pre-mortem severity and status words, pin status words,
@@ -160,6 +175,9 @@ python tools/firmwright/fwr.py graph --out D:\LimitedUnderground\Build\firmwrigh
 - `check` prints each problem as `file:line: [rule] what is wrong. Fix: how`
   and exits 1 if there is any. `--base <rev>` adds the append-only and
   removed-ID checks against that revision (in CI, the pull request base).
+  `--history` (with `--base`) adds the commit-hash and commit-trailer checks.
+  CI passes it on pull requests only, because a squash merge drops the branch
+  commits and their trailers, so a push to `main` cannot be checked that way.
   `--portfolio <folder>` checks I- and D- numbers against `ISSUES.md` and
   `DECISIONS.md` in full; without it they are checked for form only.
   `--graph-out <file>` also writes the graph.

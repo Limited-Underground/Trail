@@ -49,6 +49,49 @@ class V1DirectReceiptTest {
     }
 
     @Test
+    fun aTextInAChatThatNeverComesBackStopsSayingTryingAgainAfterTheWindow() {
+        // I-238 (review of #395): a text was given up only by resendDue, which runs only while the chat is Ready.
+        // With the other device off for good, it said "Not delivered yet. Trying again." for ever.
+        val m = model()
+        // Three texts go out before any answer comes (so no send pause is in the way).
+        val (failed, unconfirmed, reached) = listOf("one", "two", "three").map { text ->
+            (m.send(alice, text) as CompanionDirectCommand.Send).text.messageId.also {
+                m.sendAnswered(alice, it, CompanionDirectStatus.OK)
+            }
+        }
+        m.onResult(delivery(failed, CompanionDirectDelivery.FAILED))
+        m.deliveryUnknown(alice, unconfirmed)
+        m.onResult(delivery(reached, CompanionDirectDelivery.DELIVERED))
+        // The chat stops being Ready (its keys are gone) and never comes back.
+        m.onResult(CompanionDirectResult.Conversation(0, CompanionDirectState.ACCEPTED, 0uL, alice))
+        assertNull(m.resendDue(alice), "nothing is sent while the chat is not Ready")
+
+        now += DIRECT_RESEND_WINDOW_MILLIS - 1
+        assertEquals(listOf("Not delivered yet. Trying again.", "Not confirmed yet. Trying again.", "Delivered to the device"),
+            m.messages(alice).map(V1DirectChatRules::deliveryText))
+        now += 1
+        val after = m.messages(alice)
+        assertEquals(listOf("Not delivered", "Delivery not confirmed", "Delivered to the device"),
+            after.map(V1DirectChatRules::deliveryText))
+        assertTrue(after.none { it.retrying })
+        assertTrue(after.all { it.gaveUp })
+        // Back at last: a given-up text does not go again by itself.
+        m.onResult(CompanionDirectResult.Conversation(0, CompanionDirectState.READY, 9uL, alice))
+        assertNull(m.resendDue(alice))
+    }
+
+    @Test
+    fun aTextStillOnItsWayToThisPhonesDeviceIsNotGivenUpByTheClock() {
+        val m = model()
+        val id = (m.send(alice, "queued") as CompanionDirectCommand.Send).text.messageId
+        m.sendAnswered(alice, id, CompanionDirectStatus.OK)
+        m.send(alice, "no answer yet")
+        now += DIRECT_RESEND_WINDOW_MILLIS
+        assertEquals(listOf("Sent to your device", "Sending"), m.messages(alice).map(V1DirectChatRules::deliveryText))
+        assertTrue(m.messages(alice).none { it.gaveUp })
+    }
+
+    @Test
     fun uncollectedTextGoesAgainWithTheSameIdAndBacksOff() {
         val m = model()
         val send = m.send(alice, "ping") as CompanionDirectCommand.Send

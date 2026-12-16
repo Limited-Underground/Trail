@@ -29,3 +29,8 @@ Every pull request description names its GitHub issue (`Closes #n` or
 (`- pr: #nnn`) and the commits.
 
 Trailers are read with `git log --format='%(trailers:key=Refs,valueonly)'`.
+The checker (`tools/firmwright/fwr.py check --base <rev> --history`, run on
+every pull request) checks them on every commit since the base. `Wio-Stage:` is
+required on Wio commits from 2026-12-16 (see the README, "Rules the checker
+enforces"). A squash merge keeps the trailers only if the squash message keeps
+them as the last paragraph, so prefer a merge commit for Wio pull requests.

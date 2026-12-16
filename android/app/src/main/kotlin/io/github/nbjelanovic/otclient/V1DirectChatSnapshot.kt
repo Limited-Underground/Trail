@@ -1,0 +1,187 @@
+package io.github.nbjelanovic.otclient
+
+import io.github.nbjelanovic.otprotocol.CompanionDirectConfigurationCodec
+import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.nio.ByteBuffer
+
+/** I-236: messages kept per chat outside a group across an app restart (the newest ones). */
+internal const val DIRECT_SAVED_MESSAGES = 200
+/** I-236: chats kept: the device's eight places and as many again that wait for the device to list them. */
+internal const val DIRECT_SAVED_CHATS = 2 * CompanionDirectConfigurationCodec.CONVERSATIONS
+
+/**
+ * I-236: one chat outside a group as it is kept on the phone: its messages (sent ones with their delivery and
+ * resend state, D-264), the other phone's ids already shown, the receipts its device has not taken yet, and the
+ * place reached in the device's received texts. [peer] and [scope] are the chat's binding in hex.
+ */
+internal data class V1DirectSavedChat(
+    val peer: String,
+    val scope: String,
+    val messages: List<V1DirectMessage>,
+    val seen: List<UInt> = emptyList(),
+    val collected: List<UInt> = emptyList(),
+    val cursorGeneration: ULong = 0uL,
+    val cursor: UInt = 0u,
+    /** D-295: this phone asked its device to end or block the chat; its messages go when the device drops it. */
+    val ended: Boolean = false,
+) {
+    override fun toString() = "V1DirectSavedChat(messages=${messages.size}, redacted)"
+}
+
+internal data class V1DirectChatSnapshot(
+    val nextMessageId: UInt = 0u,
+    val chats: List<V1DirectSavedChat> = emptyList(),
+) {
+    override fun toString() = "V1DirectChatSnapshot(chats=${chats.size}, redacted)"
+}
+
+/** I-236 (#467 review): what reading the kept chats gave. */
+internal sealed interface V1DirectChatLoad {
+    /** The kept chats; an empty snapshot when there is no file yet. */
+    data class Found(val snapshot: V1DirectChatSnapshot) : V1DirectChatLoad
+    /** The file is there but can never be read: wrong version or size, failed authentication, its key gone. */
+    data object Unreadable : V1DirectChatLoad
+    /** Reading failed this time (a Keystore or storage error); the file itself may well be fine. */
+    data object Failed : V1DirectChatLoad
+}
+
+/** I-236: where the chats outside a group are kept. */
+internal interface V1DirectChatStorage {
+    fun load(): V1DirectChatLoad
+    fun save(snapshot: V1DirectChatSnapshot): Boolean
+    /** Moves an unreadable file aside (one copy, replacing an older one), so a new save never writes over it. */
+    fun keepAside(): Boolean
+}
+
+internal object V1DirectChatSnapshotCodec {
+    private const val VERSION = 1
+    /** A binding's peer key and scope: 32 bytes each. */
+    private const val ID = 32
+    private const val TEXT = CompanionDirectConfigurationCodec.MAX_TEXT_BYTES
+    private const val MESSAGE_BYTES = 4 + 1 + 1 + 8 + 8 + 4 + 2 + 8 + 1 + TEXT
+    private const val CHAT_BYTES = 2 * ID + 1 + 8 + 4 + 2 + DIRECT_SAVED_MESSAGES * MESSAGE_BYTES +
+        2 + DIRECT_SEEN_IDS * 4 + 1 + DIRECT_COLLECTED_WAITING * 4
+    const val MAX_BYTES = 1 + 4 + 1 + DIRECT_SAVED_CHATS * CHAT_BYTES
+    private const val MAX_ATTEMPTS = 0xffff
+    private const val OUTGOING = 1
+    private const val GAVE_UP = 2
+    private const val MISSED_ACK = 4
+    private val key = Regex("[0-9a-f]{${2 * ID}}")
+
+    fun encode(snapshot: V1DirectChatSnapshot): ByteArray? {
+        if (!valid(snapshot)) return null
+        val buffer = ByteArrayOutputStream()
+        DataOutputStream(buffer).use { out ->
+            out.writeByte(VERSION)
+            out.writeInt(snapshot.nextMessageId.toInt())
+            out.writeByte(snapshot.chats.size)
+            for (chat in snapshot.chats) {
+                out.write(bytes(chat.peer))
+                out.write(bytes(chat.scope))
+                out.writeByte(if (chat.ended) 1 else 0)
+                out.writeLong(chat.cursorGeneration.toLong())
+                out.writeInt(chat.cursor.toInt())
+                out.writeShort(chat.messages.size)
+                for (m in chat.messages) {
+                    out.writeInt(m.messageId.toInt())
+                    out.writeByte((if (m.outgoing) OUTGOING else 0) or (if (m.gaveUp) GAVE_UP else 0) or
+                        (if (m.missedAck) MISSED_ACK else 0))
+                    out.writeByte(m.delivery?.wire ?: 0)
+                    out.writeLong(m.atMillis)
+                    out.writeLong(m.generation.toLong())
+                    out.writeInt(m.senderId.toInt())
+                    out.writeShort(m.attempts)
+                    out.writeLong(m.nextAttemptMillis)
+                    val text = m.text.toByteArray(Charsets.UTF_8)
+                    out.writeByte(text.size)
+                    out.write(text)
+                }
+                out.writeShort(chat.seen.size)
+                for (id in chat.seen) out.writeInt(id.toInt())
+                out.writeByte(chat.collected.size)
+                for (id in chat.collected) out.writeInt(id.toInt())
+            }
+        }
+        return buffer.toByteArray()
+    }
+
+    fun decode(bytes: ByteArray): V1DirectChatSnapshot? {
+        if (bytes.size !in 6..MAX_BYTES) return null
+        return try {
+            DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+                if (input.readUnsignedByte() != VERSION) return null
+                val next = input.readInt().toUInt()
+                val count = input.readUnsignedByte()
+                if (count > DIRECT_SAVED_CHATS) return null
+                val chats = List(count) {
+                    val peer = hex(ByteArray(ID).also(input::readFully))
+                    val scope = hex(ByteArray(ID).also(input::readFully))
+                    val ended = when (input.readUnsignedByte()) { 0 -> false; 1 -> true; else -> return null }
+                    val cursorGeneration = input.readLong().toULong()
+                    val cursor = input.readInt().toUInt()
+                    val messageCount = input.readUnsignedShort()
+                    if (messageCount > DIRECT_SAVED_MESSAGES) return null
+                    val messages = List(messageCount) {
+                        val id = input.readInt().toUInt()
+                        val flags = input.readUnsignedByte()
+                        if (flags and (OUTGOING or GAVE_UP or MISSED_ACK).inv() != 0) return null
+                        val wire = input.readUnsignedByte()
+                        val delivery = if (wire == 0) null
+                            else CompanionDirectDelivery.entries.firstOrNull { it.wire == wire } ?: return null
+                        val at = input.readLong()
+                        val generation = input.readLong().toULong()
+                        val sender = input.readInt().toUInt()
+                        val attempts = input.readUnsignedShort()
+                        val nextAttempt = input.readLong()
+                        val size = input.readUnsignedByte()
+                        if (size !in 1..TEXT) return null
+                        val text = Charsets.UTF_8.newDecoder()
+                            .decode(ByteBuffer.wrap(ByteArray(size).also(input::readFully))).toString()
+                        V1DirectMessage(id, flags and OUTGOING != 0, text, delivery, at, generation, sender, attempts,
+                            nextAttempt, flags and GAVE_UP != 0, flags and MISSED_ACK != 0)
+                    }
+                    val seenCount = input.readUnsignedShort()
+                    if (seenCount > DIRECT_SEEN_IDS) return null
+                    val seen = List(seenCount) { input.readInt().toUInt() }
+                    val collectedCount = input.readUnsignedByte()
+                    if (collectedCount > DIRECT_COLLECTED_WAITING) return null
+                    val collected = List(collectedCount) { input.readInt().toUInt() }
+                    V1DirectSavedChat(peer, scope, messages, seen, collected, cursorGeneration, cursor, ended)
+                }
+                V1DirectChatSnapshot(next, chats).takeIf { input.read() == -1 && valid(it) }
+            }
+        } catch (_: java.io.IOException) {
+            null
+        }
+    }
+
+    private fun valid(snapshot: V1DirectChatSnapshot): Boolean {
+        if (snapshot.nextMessageId > TEXT_ID_MAX || snapshot.chats.size > DIRECT_SAVED_CHATS) return false
+        if (snapshot.chats.distinctBy { it.peer to it.scope }.size != snapshot.chats.size) return false
+        for (chat in snapshot.chats) {
+            if (!key.matches(chat.peer) || !key.matches(chat.scope) || chat.peer.all { it == '0' } ||
+                chat.scope.all { it == '0' }) return false
+            if (chat.messages.size > DIRECT_SAVED_MESSAGES || chat.seen.size > DIRECT_SEEN_IDS ||
+                chat.collected.size > DIRECT_COLLECTED_WAITING) return false
+            if (chat.seen.distinct().size != chat.seen.size || chat.collected.distinct().size != chat.collected.size) return false
+            for (m in chat.messages) {
+                // The text as the device gave it: 1 to 90 bytes that read back the same (no broken characters).
+                val text = m.text.toByteArray(Charsets.UTF_8)
+                if (m.messageId == 0u || m.atMillis < 0 || m.nextAttemptMillis < 0 || m.attempts !in 0..MAX_ATTEMPTS ||
+                    text.size !in 1..TEXT || text.toString(Charsets.UTF_8) != m.text) return false
+                // Only what is written comes back: the two timers of a running app are not kept.
+                if (m.takenAtMillis != 0L || m.heldSinceMillis != 0L) return false
+                // A received text has no delivery or resend state of its own.
+                if (!m.outgoing && (m.delivery != null || m.gaveUp || m.missedAck)) return false
+            }
+        }
+        return true
+    }
+
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+    internal fun bytes(hex: String) = ByteArray(hex.length / 2) { hex.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+}
