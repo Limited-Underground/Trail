@@ -4,6 +4,52 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0460 Chats outside a group are kept on the phone across an app restart (I-236)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-236 (2026-12-07, from the I-213 fix): chats outside a group kept their history, and the sent texts the other
+  phone had not collected yet (D-264), only in app memory. A stopped app (force stop, Android, a phone restart)
+  lost the history and never sent those texts again.
+- `V1DirectConversations` now keeps, per chat: the newest 200 messages with time, delivery and resend state, the
+  other phone's ids already shown, the receipts its device has not taken yet, the place reached in the device's
+  received texts, and the next message id. It writes only when something kept changed; a failed write is tried
+  again at the next change. The two timers of a running app (when the device took a copy, since when it holds
+  one back) are not kept.
+- On the phone: `AndroidV1DirectChatStorage`, one file `v1-direct-chats.bin` in the not-backed-up folder, AES-GCM
+  under its own Android Keystore key, the same form as the paired-device outbox. A file that can no longer be
+  read is replaced (the history is lost, new texts are kept again). The release admission test admits exactly
+  this file with the outbox's rules.
+- After a restart: the history shows once the device lists the chat. A text the device never answered for goes
+  again with its id; one the device had taken is asked about, and counts as unanswered after a minute (I-320);
+  one that reached the other device keeps asking for its receipt. New texts continue the id sequence. A text
+  that comes again from the other phone is still shown once.
+- Chats the device no longer lists after a restart, judged once it has reported all eight places: one ended or
+  blocked on this phone is forgotten; the same device's chat under new keys takes the messages over (D-295); any
+  other waits 10 minutes for that, then goes.
+- Not covered: typed drafts; the group chat history (still in app memory).
+- Host: `V1DirectSavedChatsTest` (12 cases, every save and load through the codec),
+  `V1DirectChatSnapshotCodecTest` (round trip, largest size, refusals, damaged bytes, no text in descriptions).
+  Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,342,
+  `:app:testReleaseUnitTest` 1,099, `lintDebug` and `lintRelease` no issues, V1-Test compiles; the release
+  admission test passes.
+- #467 review fix (data loss): `load()` returned null for every failure, and attach then wrote an empty
+  snapshot over the file, so one Keystore error at service start wiped the history and every unsent text. Now
+  `V1DirectChatLoad` says apart no file (empty), unreadable for good (wrong version or size, failed GCM tag, key
+  gone or invalidated, contents that don't decode) and failed this time (any other error). Failed: nothing is
+  restored or written; each later change tries the read again, and a late read adds the kept chats to what is in
+  memory. Unreadable: the file is moved aside to `v1-direct-chats.bin.bad` (one copy, ciphertext as it is) before
+  the first new save; if that move fails nothing is written. The admission test admits that one sibling.
+  Host: `V1DirectSavedChatsTest` (no file; unreadable kept aside; unreadable that cannot be moved never written
+  over; a transient failure then a send does not wipe the file, and the later read keeps both; memory and file
+  both kept), `AndroidV1DirectChatStorageTest` (the storage class's three answers and the move aside). The older
+  `.bad` copy is removed before the new one is written, so the copy never depends on a rename over an existing
+  file (that rename fails on a Windows host). Local Windows run, JDK 17, on `0102bf68` plus this fix:
+  `:protocol:test` and `:app:testDebugUnitTest` 1,532 tests, the only failure being that rename, fixed and both
+  chat classes rerun (20 pass); `lintDebug` no issues and V1-Test compiles; release admission and documentation checks pass.
+- Bench: (1) send a text with the other board off, force-stop MeshTrail, open it, turn the other board on: the
+  text arrives once and reads Delivered; (2) force-stop and reopen with a chat that has history both ways: the
+  history is back, in order; (3) End chat, force-stop, reopen: the chat and its messages are gone.
 ### OT-0459 Pair two devices says each phone has its own countdown (I-056)
 
 Part of #95. Desk work; no board or phone touched.

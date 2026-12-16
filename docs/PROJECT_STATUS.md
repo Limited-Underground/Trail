@@ -288,6 +288,10 @@ pending;
 The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0458-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
+Chats outside a group are now kept on the phone across an app restart: the history, and the sent texts the
+other phone has not collected yet, which go again by themselves (I-236; one encrypted file; host-tested in a
+topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0460-chats-outside-a-group-are-kept-on-the-phone-across-an-app-restart-i-236)).
 Pair two devices (Debug) now says under its countdown that each phone has its own and that pairing has to
 finish before the first runs out (I-056; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0459-pair-two-devices-says-each-phone-has-its-own-countdown-i-056)).
