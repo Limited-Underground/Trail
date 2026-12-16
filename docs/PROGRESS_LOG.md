@@ -37,6 +37,28 @@ Part of #95. Desk work; tests only.
   `GroupRosterResponseFixture`.
 - Host: `group_pair_tests` 23.
 
+### OT-0472 The protected link's context carries a real owner generation (I-258)
+
+Part of #100. Desk work; no board or phone touched.
+
+- The board filled the protected link's context with fixed values (`{1, 1, 1, 1, transport, transport, nonce}`
+  in `update_configuration_authority`), so binding approval slots to the owner generation (DESIGN.md 3.1) was
+  nominal; the owner record's own generation was always 1 too.
+- `CompanionV1BondOwnerBridge::accept_initial_bond` now stores the generation the target passes; the runtime
+  passes fresh nonzero hardware random bits (`esp_random`), so each new owner (V1: after a factory reset) has a
+  different one. The record format is unchanged: any nonzero generation was already valid, so boards owned
+  before this keep generation 1 until their next owner.
+- The runtime publishes the stored owner's generation (`companion_owner_generation`) after restore and after a
+  first claim; the GATT context uses it, and with no stored owner there is no protected configuration. Device and
+  runtime stay fixed (one owner per device in V1). Slots already close when the generation changes
+  (`phone_approval_authority_tests`, other owner or generation).
+- Found while finishing (2026-12-16): the owner generation's variable and random helper sat inside the Link Test
+  block, so a build without Link Test would not compile; moved out.
+- Tests: `companion_v1_bond_owner_tests` 13 (`test_owner_generation_is_stored_and_differs_per_owner`: zero
+  refused, stored, kept across a restart, a new owner differs), `heltec_v4_bench_target_tests` 32. Builds (ESP-IDF
+  6.0.2, esp32s3, offline): without Link Test 738,992 B and with Link Test 1,137,104 B, 0 warnings each. Not
+  bench-tested.
+
 ### OT-0460 Chats outside a group are kept on the phone across an app restart (I-236)
 
 Part of #100. Desk work; no board or phone touched.
