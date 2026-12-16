@@ -5,11 +5,13 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -803,6 +805,72 @@ void test_signed_bytes_layout() {
 }
 
 
+// I-041 (fifth review): fixed signed-byte vectors. Boards on different
+// firmware must sign and check exactly these bytes, so any change to the
+// start or binding layout or domain fails here and needs a new domain.
+void test_signed_byte_vectors() {
+    auto pat = [](std::uint8_t base, std::size_t n) {
+        std::vector<std::uint8_t> v(n);
+        for (std::size_t i = 0; i < n; ++i) v[i] = static_cast<std::uint8_t>(base + i);
+        return v;
+    };
+    auto set = [&](auto& out, std::uint8_t base) {
+        const auto v = pat(base, out.size());
+        std::copy(v.begin(), v.end(), out.begin());
+    };
+    auto hex = [](const std::uint8_t* b, std::size_t n) {
+        std::string out;
+        char d[3];
+        for (std::size_t i = 0; i < n; ++i) {
+            std::snprintf(d, sizeof d, "%02x", b[i]);
+            out += d;
+        }
+        return out;
+    };
+    PairStart s{};
+    s.purpose = PairPurpose::introduce;
+    set(s.group.admin, 0x10);
+    s.group.group_id = 0x0102030405060708ULL;
+    s.roster_version = 3;
+    set(s.roster_digest, 0x30);
+    s.epoch = 1;
+    set(s.initiator, 0x50);
+    set(s.responder, 0x70);
+    s.lifetime_ms = 30000;
+    set(s.initiator_ephemeral, 0x90);
+    set(s.initiator_challenge, 0xb0);
+    set(s.initiator_boot, 0xd0);
+    PairReply r{};
+    set(r.responder_ephemeral, 0xa0);
+    set(r.responder_challenge, 0xc0);
+    set(r.responder_boot, 0xe0);
+    std::array<std::uint8_t, kStartBytes> sb{};
+    std::array<std::uint8_t, kBindingBytes> bb{};
+    EXPECT(start_bytes(s, sb.data(), sb.size()) == kStartBytes && kStartBytes == 258);
+    EXPECT(binding_bytes(s, r, bb.data(), bb.size()) == kBindingBytes && kBindingBytes == 340);
+    // Domain | purpose | admin | group | roster version | digest | epoch | initiator |
+    // responder | lifetime | initiator ephemeral | challenge | boot.
+    const std::string start_hex =
+        "4f70656e547261696c2067726f7570207061697220737461727420763101101112131415161718191a1b1c1d1e1f2021"
+        "22232425262728292a2b2c2d2e2f010203040506070800000003303132333435363738393a3b3c3d3e3f404142434445"
+        "464748494a4b4c4d4e4f00000001505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f7071"
+        "72737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f00007530909192939495969798999a9b9c9d"
+        "9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccd"
+        "cecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf";
+    // The start fields, then responder ephemeral | challenge | boot.
+    const std::string binding_hex =
+        "4f70656e547261696c2067726f757020706169722062696e64696e6720763101101112131415161718191a1b1c1d1e1f"
+        "202122232425262728292a2b2c2d2e2f010203040506070800000003303132333435363738393a3b3c3d3e3f40414243"
+        "4445464748494a4b4c4d4e4f00000001505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f"
+        "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f00007530909192939495969798999a9b"
+        "9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babb"
+        "bcbdbebfb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfc0c1c2c3c4c5c6c7c8c9cacb"
+        "cccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaeb"
+        "ecedeeef";
+    EXPECT(hex(sb.data(), sb.size()) == start_hex);
+    EXPECT(hex(bb.data(), bb.size()) == binding_hex);
+}
+
 void test_forged_confirm_and_initiator_restart() {
     // A confirm not signed by the peer over this binding is refused; the answer stays pending.
     Side c = side(kC, kB), b = side(kB, kC);
@@ -1112,6 +1180,7 @@ int main() {
     test_challenges_come_from_the_random_source();
     test_outputs_never_stale();
     test_signed_bytes_layout();
+    test_signed_byte_vectors();
     test_forged_confirm_and_initiator_restart();
     test_review4_fixes();
     test_review3_fixes();
@@ -1119,6 +1188,6 @@ int main() {
         std::cerr << failures << " group pair assertion(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "PASS: 22 group pair scenario groups\n";
+    std::cout << "PASS: 23 group pair scenario groups\n";
     return EXIT_SUCCESS;
 }

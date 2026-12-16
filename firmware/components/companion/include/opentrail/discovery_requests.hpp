@@ -233,6 +233,13 @@ public:
     [[nodiscard]] std::optional<PairingStart> take_start(std::uint64_t now_ms);
     // Restart, factory reset or Discoverable off: forget every request.
     void reset();
+    // I-282: the phone disconnected, or another connection of the same owner
+    // took its place. Its own data goes (its outgoing request and every start
+    // from its Ask or Accept); requests from others waiting for an answer (at
+    // most kWaitingRequests, DESIGN.md 3.5) stay in RAM for its return, with
+    // what keeps their copies from showing again (answered and dismissed
+    // requests, mutes, the new-request budget). Another owner: reset().
+    void phone_gone();
 
 private:
     // A request answered or dismissed is remembered until its own deadline,

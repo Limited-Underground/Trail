@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -553,12 +554,101 @@ void the_phone_watch_forgets_on_disconnect_and_on_a_new_session() {
         if (variant == 1) ++next.context.session_nonce;                     // a new connection
         if (variant == 2) ++next.context.owner_generation;                  // another owner
         const auto change = watch.observe(next, ana.discovery);
-        CHECK(change == (variant == 0 ? Change::gone : Change::replaced));
+        CHECK(change == (variant == 0 ? Change::gone : variant == 1 ? Change::replaced : Change::new_owner));
         CHECK(ana.simple(Op::heard, t, 0, 0).status == Status::busy);
         CHECK(ana.simple(Op::outgoing, t).status == Status::busy);
         CHECK(ana.discovery.queued_frames() == 0);
         // Seeing the same state again changes nothing more.
         CHECK(watch.observe(next, ana.discovery) == Change::none);
+    }
+    ++groups;
+}
+
+// I-282 (DESIGN.md 3.5): requests from others waiting for an answer (at most
+// 3) stay in RAM while the same owner's phone is away: across a disconnect,
+// a reconnect and another connection of that owner. The phone's own data
+// (its list, its request) never stays. Another owner (another owner
+// generation) finds no waiting request, whether it reconnects after a
+// disconnect or takes the place of a linked phone.
+void waiting_requests_stay_for_the_same_owner() {
+    scenario = "waiting requests and the owner";
+    using Change = DiscoveryPhoneWatch::Change;
+    const DeviceNameAuthority phone{DeviceNamePhase::connected, {1, 2, 3, 4, 5, 6, 7}, 1000};
+    for (int variant = 0; variant < 2; ++variant) {
+        Board ana(80 + variant, "Ana"), fay(90 + variant, "Fay");
+        DiscoveryPhoneWatch watch;
+        std::uint64_t t = 300000;
+        CHECK(watch.observe(phone, ana.discovery) == Change::none);
+        // Four people ask Ana; she holds the newest three.
+        std::vector<std::unique_ptr<Board>> askers;
+        std::vector<std::uint32_t> held;
+        for (std::uint8_t i = 0; i < 4; ++i) {
+            t += 20000;  // Ana replies to a new search at most every 15 s
+            askers.push_back(std::make_unique<Board>(static_cast<std::uint8_t>(100 + 10 * variant + i), "Asker"));
+            const auto request = asked(*askers.back(), ana, t);
+            std::array<std::uint8_t, w::kMaxFrameBytes> rq{};
+            const auto rn = w::encode(request, rq.data(), rq.size());
+            CHECK(ana.discovery.on_frame(rq.data(), rn, t));
+        }
+        const auto count = [&] {
+            std::size_t n = 0;
+            while (n < kWaitingRequests && ana.simple(Op::requests, t, 0, static_cast<std::uint8_t>(n)).status == Status::ok) ++n;
+            return n;
+        };
+        CHECK(count() == kWaitingRequests);
+        for (std::uint8_t i = 0; i < kWaitingRequests; ++i)
+            held.push_back(ana.simple(Op::requests, t, 0, i).discovery.id);
+        // Ana's phone's own data: a list and a request of its own.
+        t += 20000;
+        {
+            Air air({&ana, &fay});
+            CHECK(ana.simple(Op::search, t, 1).status == Status::ok);
+            air.run(t, t + 3000);
+            t += 3000;
+            const auto heard = ana.simple(Op::heard, t, 0, 0);
+            CHECK(heard.status == Status::ok && ana.phone(ask_for(heard), t).status == Status::ok);
+        }
+        CHECK(ana.simple(Op::heard, t, 0, 0).status == Status::ok);
+        CHECK(ana.simple(Op::outgoing, t).status == Status::ok);
+        const auto same_requests = [&] {
+            for (std::uint8_t i = 0; i < kWaitingRequests; ++i) {
+                const auto r = ana.simple(Op::requests, t, 0, i);
+                if (r.status != Status::ok || r.discovery.id != held[i]) return false;
+            }
+            return count() == kWaitingRequests;
+        };
+        const auto own_gone = [&] {
+            return ana.simple(Op::heard, t, 0, 0).status == Status::busy &&
+                   ana.simple(Op::outgoing, t).status == Status::busy && ana.discovery.queued_frames() == 0;
+        };
+        // The phone goes away: its own data goes, the waiting requests stay.
+        auto away = phone;
+        away.phase = DeviceNamePhase::disconnected;
+        CHECK(watch.observe(away, ana.discovery) == Change::gone);
+        CHECK(own_gone() && same_requests());
+        // The same owner reconnects (a new connection): still there, and
+        // another connection of that owner taking its place keeps them too.
+        auto back = phone;
+        ++back.context.transport_generation;
+        ++back.context.session_nonce;
+        CHECK(watch.observe(back, ana.discovery) == Change::none);
+        CHECK(same_requests());
+        auto other_link = back;
+        ++other_link.context.session_nonce;
+        CHECK(watch.observe(other_link, ana.discovery) == Change::replaced);
+        CHECK(same_requests());
+        // Another owner: nothing waits for it.
+        auto next_owner = other_link;
+        ++next_owner.context.owner_generation;
+        if (variant == 0) {  // after a disconnect
+            CHECK(watch.observe(away, ana.discovery) == Change::gone);
+            CHECK(same_requests());
+            ++next_owner.context.session_nonce;
+        }
+        CHECK(watch.observe(next_owner, ana.discovery) == Change::new_owner);
+        CHECK(count() == 0 && own_gone());
+        // Seeing that owner again changes nothing more.
+        CHECK(watch.observe(next_owner, ana.discovery) == Change::none);
     }
     ++groups;
 }
@@ -1023,6 +1113,7 @@ int main() {
     deadlines_hold_when_the_clock_steps_back();
     a_full_outbox_keeps_the_newest_frames();
     the_phone_watch_forgets_on_disconnect_and_on_a_new_session();
+    waiting_requests_stay_for_the_same_owner();
     the_gate_checks_the_phone_on_every_use();
     a_frame_in_the_radio_goes_only_while_wanted();
     a_second_accept_waits_for_the_first_start();
