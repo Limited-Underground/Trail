@@ -64,7 +64,19 @@ internal const val PEOPLE_SEARCH_MILLIS = 12_000L
  * most 3 probes a search, 6 per 10 minutes, its own limits); the phone reads the people heard, and asks the one
  * the person taps. Every command and answer goes through [BleDirectSession]. Pure state, no Android.
  */
+/**
+ * I-373 (2026-12-16 bench, R1): the steps of a chat started again, for the app's operation log, by name only (no
+ * key, name or code). The S24 kept no log of the restart that never began its pairing; the next one will.
+ */
+internal enum class V1RestartStep {
+    ASKED, ASK_TAKEN, ASK_REFUSED, ASK_NEEDS_CHAT, ASK_LOST, ANSWERED, NO_ANSWER, NO_REQUEST,
+    START_READ, START_NOT_ASKED, START_BUSY, LINK_CHANGED, CONNECTED, NOT_CONNECTED,
+}
+
 internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
+    /** I-373: where each restart step goes (the operation log in the app). */
+    internal var step: (V1RestartStep) -> Unit = {}
+    private var answeredLogged = false
     private var open = false
     private var searchUntil = 0L
     private val heard = arrayOfNulls<CompanionDirectResult.Heard>(CompanionDirectConfigurationCodec.HEARD_ENTRIES)
@@ -98,6 +110,10 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
      * pairing is under way). Until then a person who is only away is treated as before (D-276 pause).
      */
     val quietKey: ByteArray? get() = againContact?.key?.takeIf { againQuiet && again is V1StartAgain.Connecting }
+    /** I-373: the contact of a restart this phone runs by itself, while it runs. */
+    val quietRestartKey: ByteArray? get() = againContact?.key?.takeIf { againQuiet && againActive }
+
+    internal fun log(value: V1RestartStep) { runCatching { step(value) } }
 
     fun state(contacts: List<MeshTrailContact>) = V1PeopleNearbyState(
         open = open,
@@ -119,6 +135,8 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
         againOut = false
         againQuiet = quiet
         againShownKey = contact.key
+        answeredLogged = false
+        log(V1RestartStep.ASKED)
         return CompanionDirectCommand.Again(contact.key)
     }
 
@@ -129,6 +147,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
 
     fun againEnded(started: Boolean) {
         val name = again?.name ?: return
+        log(if (started) V1RestartStep.CONNECTED else V1RestartStep.NOT_CONNECTED)
         again = if (againQuiet) null else if (started) V1StartAgain.Started(name) else V1StartAgain.NotReached(name)
         againContact = null
         againOut = false
@@ -246,13 +265,14 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
                 // UNAVAILABLE: a contact, but the devices have not exchanged what starting again needs yet.
                 // STALE or anything else: not reached (never more than that).
                 when (status) {
-                    CompanionDirectStatus.OK -> againOut = true
+                    CompanionDirectStatus.OK -> { againOut = true; log(V1RestartStep.ASK_TAKEN) }
                     CompanionDirectStatus.UNAVAILABLE -> {
+                        log(V1RestartStep.ASK_NEEDS_CHAT)
                         val name = again?.name?.takeUnless { againQuiet }
                         againEnded(false)
                         if (name != null) again = V1StartAgain.NeedsChat(name)
                     }
-                    else -> againEnded(false)
+                    else -> { log(V1RestartStep.ASK_REFUSED); againEnded(false) }
                 }
             }
             is CompanionDirectCommand.Ask -> {
@@ -273,9 +293,16 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
             CompanionDirectCommand.ReadOutgoing -> if (again is V1StartAgain.Asking && againOut) {
                 // Answered: the start follows (the session reads it). No answer: not reached.
                 when {
-                    result is CompanionDirectResult.Outgoing && result.state == CompanionOutgoingState.NO_ANSWER ->
-                        againEnded(false)
-                    result !is CompanionDirectResult.Outgoing && status == CompanionDirectStatus.BUSY -> againEnded(false)
+                    result is CompanionDirectResult.Outgoing && result.state == CompanionOutgoingState.NO_ANSWER -> {
+                        log(V1RestartStep.NO_ANSWER); againEnded(false)
+                    }
+                    result !is CompanionDirectResult.Outgoing && status == CompanionDirectStatus.BUSY -> {
+                        log(V1RestartStep.NO_REQUEST); againEnded(false)
+                    }
+                    result is CompanionDirectResult.Outgoing && result.state == CompanionOutgoingState.ANSWERED -> {
+                        if (!answeredLogged) log(V1RestartStep.ANSWERED)
+                        answeredLogged = true
+                    }
                     else -> Unit
                 }
             } else {
@@ -299,6 +326,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     /** A command that got no answer. */
     fun lost(command: CompanionDirectCommand) {
         if (command is CompanionDirectCommand.Again && again is V1StartAgain.Asking && !againOut) {
+            log(V1RestartStep.ASK_LOST)
             againEnded(false)
             return
         }
@@ -313,7 +341,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
         searchUntil = 0L
         heard.fill(null)
         if (ask is V1PersonAsk.Sending || ask is V1PersonAsk.Waiting) ask = ask?.name?.let(V1PersonAsk::NoAnswer)
-        if (againActive) againEnded(false)
+        if (againActive) { log(V1RestartStep.LINK_CHANGED); againEnded(false) }
     }
 
     private companion object {

@@ -539,6 +539,10 @@ internal class BleDirectSession(
     /** A new protected connection: read the board's chats and blocked devices. */
     fun connected() {
         store.model.linkChanged()
+        // I-373 (2026-12-16 bench, R1): a quiet restart the new connection cuts short (the device forgets this
+        // phone's request with the old connection, D-309's quiet reconnect included) goes again on this one, not
+        // [DIRECT_AUTO_RESTART_MILLIS] later. Only a restart the other device did not answer waits that long.
+        store.people.quietRestartKey?.let { key -> store.autoRestarted.remove(key.joinToString("") { "%02x".format(it) }) }
         store.people.linkChanged()
         store.shareChoice = false
         store.available = null
@@ -788,10 +792,15 @@ internal class BleDirectSession(
             result is CompanionDirectResult.PairingStart -> {
                 val expected = if (result.role == CompanionDirectRole.START) store.people.againKey else null
                 if ((result.again && result.role != CompanionDirectRole.START) || expected != null) {
-                    model.startAgain(result.role, result.code, expected)?.let {
+                    val begin = model.startAgain(result.role, result.code, expected)
+                    // I-373: which way the start went, in the operation log (by name only).
+                    if (expected != null) store.people.log(if (begin != null) V1RestartStep.START_READ else V1RestartStep.START_BUSY)
+                    begin?.let {
                         store.people.againConnecting()
                         queue.addFirst(it)
                     }
+                } else if (result.role == CompanionDirectRole.START) {
+                    store.people.log(V1RestartStep.START_NOT_ASKED)
                 }
             }
             result is CompanionDirectResult.ContactsOnly -> store.contactsOnly = result.on

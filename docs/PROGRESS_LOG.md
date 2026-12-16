@@ -4,22 +4,28 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
-### OT-0485 The phone begins a quiet restart once the other device answers (I-373 app side)
+### OT-0485 A chat restart cut short by a reconnect goes again at once, and its steps are logged (I-373)
 
 Part of #95. Desk work; no board or phone touched.
 
 - I-373 / I-391 (2026-12-16 bench, R1): board B sent the D-306 restart request and board A answered at once, but
-  board B never got the people-nearby Begin within A's two-minute window. The question for the app: does the phone
-  drop the step after the answer?
-- Checked in code and with a new host test that runs it as the app does: the service reads the device's start on
-  its own ticks, and the device says "waiting" for a dozen polls before the answer comes. The phone sends
-  `Begin(START, code, peopleNearby = true)` as soon as the device reports the start
-  (`V1EndRemoveBlockTest.aQuietRestartBeginsOnceTheOtherDeviceAnswersWhileTheServiceReadsStarts`). No app fault
-  found on this path.
-- What the app would still drop: a restart ends on this phone if the device reports no request (`ReadOutgoing`
-  busy) or no answer before the start is read. Whether board B did that on the bench needs the board's new logs
-  (I-391) or the S24's logcat from the next bench.
-- Checks: the new host test and its file (18 tests); Android unit tests and lint as in CI (results in the PR).
+  the S24 never began the people-nearby pairing; 128 s later it sent a plain code Begin, which only the person's
+  Start a chat sends. The board side behaved as designed (I-391, #492).
+- When the device reports the start, the phone begins at once: a new host test runs it as the app does (service
+  start reads on, the device saying "waiting" first).
+- What ends a quiet restart on the phone before that: a new connection (`V1PeopleNearby.linkChanged`), which
+  D-309's quiet reconnect after a slow request causes (the bench had a slow board loop, I-396); the device also
+  forgets the request with the old connection. The next try then waited `DIRECT_AUTO_RESTART_MILLIS` (10 minutes),
+  so the person started a chat by hand. Fix: a quiet restart cut short by a new connection goes again on the new
+  one; a restart the other device did not answer still waits 10 minutes (D-306).
+- The S24 kept no log of the restart. Each step now goes to the app's operation log by name only (`Chat restart:
+  ASKED`, `ASK_TAKEN`, `ANSWERED`, `START_READ`, `LINK_CHANGED`, `NO_ANSWER`, `NO_REQUEST`, `CONNECTED` and the
+  others in `V1RestartStep`), so the next bench shows where a restart stops.
+- Host tests: `V1EndRemoveBlockTest.aQuietRestartBeginsOnceTheOtherDeviceAnswersWhileTheServiceReadsStarts`,
+  `aQuietRestartCutShortByANewConnectionGoesAgainOnIt`, `aQuietRestartTheOtherDeviceNeverAnsweredWaitsItsTenMinutes`,
+  `MeshTrailOperationLogTest.chatRestartExportsOnlyTheStepName`. Android unit tests and lint as in CI (results in
+  the PR).
+- Bench: R1 again, with the problem report taken from the S24 afterwards (its operation log shows the steps).
 
 ### OT-0483 The other person's position is asked for while the service runs (I-393)
 

@@ -342,9 +342,9 @@ host-tested in a topic, phone check pending;
 Sharing in a chat can now be read and stopped from the phone also while the chat is not Ready (reconnecting,
 renewing its keys), by the chat's ID (I-380; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0467-sharing-in-a-chat-can-be-read-and-stopped-while-the-chat-is-not-ready-i-380)).
-For the D-306 restart after End (I-373), a host test shows the phone begins the people-nearby pairing as soon as
-its device reports the other device's answer; the 2026-12-16 failure is being traced on the board (I-391;
-[progress entry](PROGRESS_LOG.md#ot-0485-the-phone-begins-a-quiet-restart-once-the-other-device-answers-i-373-app-side)).
+A D-306 chat restart cut short by a reconnect now goes again on the new connection instead of 10 minutes later,
+and each restart step is kept in the app's operation log (I-373; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0485-a-chat-restart-cut-short-by-a-reconnect-goes-again-at-once-and-its-steps-are-logged-i-373)).
 The other person's shared position now reaches Chat options while the app's service runs; its turn was always
 taken by another read (I-393; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0483-the-other-persons-position-is-asked-for-while-the-service-runs-i-393)).
