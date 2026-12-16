@@ -288,6 +288,8 @@ pending;
 The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0458-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
+The location acceptance checklist now carries the D-286 to D-291 bench cases (I-345; documentation, every case
+NOT RUN; [progress entry](PROGRESS_LOG.md#ot-0477-the-location-checklist-carries-the-d-286-to-d-291-bench-cases-i-345)).
 Chats outside a group are now kept on the phone across an app restart: the history, and the sent texts the
 other phone has not collected yet, which go again by themselves (I-236; one encrypted file; host-tested in a
 topic, bench pending;
@@ -320,7 +322,7 @@ renewing its keys), by the chat's ID (I-380; host-tested in a topic, bench pendi
 [progress entry](PROGRESS_LOG.md#ot-0467-sharing-in-a-chat-can-be-read-and-stopped-while-the-chat-is-not-ready-i-380)).
 An End chat or Block that the link dropped before the device took it now says it was not sent, and the chat
 stays as it was instead of being forgotten later (I-388; host-tested in a topic;
-[progress entry](PROGRESS_LOG.md#ot-0472-an-end-chat-or-block-the-link-dropped-says-it-was-not-sent-and-leaves-the-chat-as-it-was-i-388)).
+[progress entry](PROGRESS_LOG.md#ot-0478-an-end-chat-or-block-the-link-dropped-says-it-was-not-sent-and-leaves-the-chat-as-it-was-i-388)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
