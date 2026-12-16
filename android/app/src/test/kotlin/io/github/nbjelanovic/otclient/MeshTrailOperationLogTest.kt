@@ -79,6 +79,18 @@ class MeshTrailOperationLogTest {
         assertEquals(listOf("+1s  Group send refused: LINK_CLOSED"), records)
     }
 
+    @Test fun chatRestartExportsOnlyTheStepName() {
+        // I-373: the steps of a chat started again; no key, name or code enters the log.
+        val directory = temp.newFolder()
+        val log = MeshTrailOperationLog(directory)
+        val kind = MeshTrailLogKind.CHAT_RESTART
+        assertTrue(V1RestartStep.entries.all { kind.accepts(it.name) })
+        assertTrue(log.append(1, kind, V1RestartStep.LINK_CHANGED.name))
+        assertFalse(log.append(2, kind, "Ana 482913"))
+        val records = MeshTrailOperationLog(directory).exportText().lines().filter { it.startsWith("+") }
+        assertEquals(listOf("+1s  Chat restart: LINK_CHANGED"), records)
+    }
+
     @Test fun textIsUtf8WithoutBomOrJsonAndEmptyLogHasAPlainExplanation() {
         val log = MeshTrailOperationLog(temp.newFolder())
         assertEquals("MeshTrail operation log\nLog format 2\nTimes are seconds since logging started and may restart when the app restarts.\nNo events recorded yet.\n", log.exportText())

@@ -17,6 +17,105 @@ Part of #95. Desk work; no board or phone touched.
 - Host test `BleDirectSessionTest.theNotConnectedNoteGoesWhenTheDeviceIsBack`. Android unit tests and lint as in CI
   (results in the PR).
 
+### OT-0487 A start-again answer waits until the asker listens (I-391)
+
+Part of #100. Desk work; no board touched. From the 2026-12-16 afternoon bench on f9cb9d60 (with OT-0481's
+counters): the Note20 ended the chat; board B, still holding it, sent its start-again request (type 4) twice
+about every 62 s, and board A answered each (type 5) and began its pairing, but B's counters stayed at zero.
+
+- Cause: B's radio never received the answer. B's `lora_link counters rx` grew by one per beacon only, with no
+  people-nearby frame. A board re-arms receive after a transmission only in its main loop (`g_lora.service`),
+  and while B held the chat its loop took 240 to 270 ms (the chat pass, I-396). A answered at once: its answer
+  reached B about 100 ms after B's request, while B could not hear it. Nothing on B dropped the answer.
+- Fix: `BoardDiscovery` sends an answer `answer_after_ms` (400 ms) after the request, between the request and
+  its repeat about 650 ms later. OT-0486 also brings the chat pass to about 16 ms, which shortens the deaf time.
+- The app needs nothing for this: B's phone never got a start because B never took an answer.
+- Tests: `discovery_board_tests` (the test air now models a board that hears nothing for a while after it
+  sends; with B deaf for 270 ms, an answer sent at once is never taken, as on the bench, and one sent after
+  `answer_after_ms` is taken and B's phone reads an again start). Mutation (no wait) fails it. Heltec V4
+  bench target, ESP-IDF 6.0.2: standard 739,152 B, Link Test 1,140,176 B, no warnings. Not bench-tested.
+### OT-0486 An idle chat pass checks the conversation's records once (I-396)
+
+Part of #100. Desk work; no board touched. From the 2026-12-16 afternoon bench on f9cb9d60 (the OT-0480 step
+logs), both boards with an open chat and no traffic: `rekey=15-20 text_setup=31-36 text_session=156-160` ms,
+every 5 s; an idle pass took about 200 ms.
+
+- Cause: every readiness check of the F5 rekey session (`ready`, `ready_for_scope`, the text session's
+  `permitted`, the Packet-v1 launch checks) runs `current()`, which hashes all 50 slots of the scope's five
+  record stores, reads the trust scope and checks the journal. The slots come from the RAM copies (bench:
+  cache 5188, NVS 138), so OT-0480's "no storage read on the host" counted only NVS reads; the time is the
+  number of checks. On the host an idle pass made 13 of them: 140 slot reads in rekey, 280 in text setup,
+  1400 in text session, the bench's 1:2:10.
+- Fix: the chat radio opens a pass on the rekey session for each service call (`begin_pass`, ended however
+  service returns). Inside it the first check reads the durable sources; later checks of that pass still check
+  the clock, the trust guard and the lease but do not read them again. A save through the session, a failure,
+  the next pass, the conversation's activation writes and a saved contact-secret half read them again; checks
+  outside a pass (received frames) read them every time, as before.
+- Expected on the board: one check per idle pass, about 16 ms (the rekey step), so the pass is under 50 ms.
+- Tests: `f5_rekey_status_tests` (new: a pass reads the sources once; a changed record is refused at the next
+  pass, at once outside a pass, and by a save inside the pass); `direct_protected_text_tests` (an idle pass
+  reads the records only in the rekey step, 140 reads instead of 1820; a check after the pass reads them
+  again). Mutations (no memo, a pass start or save that keeps it, no pass end, no pass start) each fail a
+  test. Heltec V4 bench target, ESP-IDF 6.0.2: standard 739,152 B, Link Test 1,139,392 B, no warnings.
+  Not bench-tested.
+### OT-0484 The message box stops at the limit; a Joined note goes with its group (I-395)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-395 (2026-12-16 bench of `ac2144b2`), small things:
+  (1) the message box took more than one message holds (the counter showed 180/86; Send was rightly off). The box
+  in chats, groups and the paired-device messages now stops at the device's limit (86 bytes; 80 in a group),
+  counted in UTF-8 bytes as the device counts them; pasted text is cut at the last whole character
+  (`V1TextLimit`).
+  (4) after Leave group and Clear, the Group tab still showed the old "Joining a group / Joined" note: the device
+  keeps reporting its last join. A Joined note now shows while the new group is read, then only while that group is
+  still on the device (`joinNoteShown`).
+- Not changed here, as they need the phones to look at: (2) "No messages yet" for a moment right after Accept and
+  (3) "Sent to your device" staying a while before Delivered. Both stay on I-395.
+- Host tests: `V1TextLimitTest`, `V1BoardGroupJoinRefreshTest.aJoinedNoteGoesWithItsGroup`. `V1GroupChatUiTest` and
+  `V1QuickStatusUiTest` typed past the limit to see the refusal; they now check that the box stops at it. Android
+  unit tests and lint as in CI (results in the PR).
+### OT-0485 A chat restart cut short by a reconnect goes again at once, and its steps are logged (I-373)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-373 / I-391 (2026-12-16 bench, R1): board B sent the D-306 restart request and board A answered at once, but
+  the S24 never began the people-nearby pairing; 128 s later it sent a plain code Begin, which only the person's
+  Start a chat sends. The board side behaved as designed (I-391, #492).
+- When the device reports the start, the phone begins at once: a new host test runs it as the app does (service
+  start reads on, the device saying "waiting" first).
+- The bench's own cause turned out to be on the board: a later R1 showed board B never takes board A's answer
+  (I-391, with the firmware session). This change is a separate safeguard on the phone.
+- A new connection (`V1PeopleNearby.linkChanged`) ends the phone's quiet restart, and the device forgets the
+  request with the old connection. D-309's quiet reconnect after a slow request is one such connection. The next
+  try then waited `DIRECT_AUTO_RESTART_MILLIS` (10 minutes). Now a quiet restart cut short by a new connection
+  goes again on the new one; a restart the other device did not answer still waits 10 minutes (D-306).
+- The S24 kept no log of the restart. Each step now goes to the app's operation log by name only (`Chat restart:
+  ASKED`, `ASK_TAKEN`, `ANSWERED`, `START_READ`, `LINK_CHANGED`, `NO_ANSWER`, `NO_REQUEST`, `CONNECTED` and the
+  others in `V1RestartStep`), so the next bench shows where a restart stops.
+- Host tests: `V1EndRemoveBlockTest.aQuietRestartBeginsOnceTheOtherDeviceAnswersWhileTheServiceReadsStarts`,
+  `aQuietRestartCutShortByANewConnectionGoesAgainOnIt`, `aQuietRestartTheOtherDeviceNeverAnsweredWaitsItsTenMinutes`,
+  `MeshTrailOperationLogTest.chatRestartExportsOnlyTheStepName`. Android unit tests and lint as in CI (results in
+  the PR).
+- Bench: R1 again, with the problem report taken from the S24 afterwards (its operation log shows the steps).
+### OT-0488 A restarted chat shows its history at once; a sent text is followed every second (I-395)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-395 (2026-12-16 bench of `ac2144b2`), the two items left after OT-0484:
+  (2) right after Accept the chat showed "No messages yet" for a while. When a chat starts again, the device lists
+  the same device's new chat in another place before it drops the old one. The old chat's messages then moved only
+  at the new chat's next read (up to about 30 s for a Ready chat). `V1DirectConversations.park` now moves them at
+  once to the same device's chat already listed.
+  (3) "Sent to your device" stayed a while before Delivered: the phone asked its device every 3 s, and delivery
+  only every other time. For a minute after a text is sent, while the other device has not taken it, the phone now
+  asks every second (`freshSendOut`, `DIRECT_FRESH_SEND_MILLIS`).
+- Host tests: `V1DirectSavedChatsTest.theOldChatsMessagesMoveAtOnceToTheSameDevicesNewChat`,
+  `BleDirectSessionTest.aTextJustSentIsFollowedEverySecondUntilItIsDelivered`. Android unit tests and lint as in CI
+  (results in the PR).
+- Bench: R2 (chat by code after End): the new chat shows the old messages straight after Accept; a text shows
+  Delivered within a few seconds of the other board taking it.
+
 ### OT-0483 The other person's position is asked for while the service runs (I-393)
 
 Part of #100. Desk work; no board or phone touched.
