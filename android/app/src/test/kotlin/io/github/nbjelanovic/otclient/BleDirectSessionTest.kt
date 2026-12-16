@@ -642,6 +642,31 @@ class BleDirectSessionTest {
     }
 
     @Test
+    fun thePositionIsAskedForWhileTheServiceReadsTheDevicesStart() {
+        // I-393 (2026-12-16 bench): board B held A's position, but the S24 said "Their location: Not shared". With
+        // the service running, the device's start was read on the same ticks as the position, and took every turn.
+        val h = Harness()
+        h.store.startReads = true
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 4uL)))
+        var asked = 0
+        repeat(V1DirectChatRules.LOCATION_EVERY_TICKS * 4) {
+            if (!h.session.poll()) return@repeat
+            when (val c = h.last.second) {
+                is CompanionDirectCommand.PollLocation -> { asked++; h.answer(position(0, 4uL, ageSeconds = 30u)) }
+                is CompanionDirectCommand.PollReceived -> h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY))
+                is CompanionDirectCommand.Read ->
+                    h.answer(if (c.slot == 0) readResult(0, CompanionDirectState.READY, 4uL) else readEmpty(c.slot))
+                CompanionDirectCommand.ReadStart -> h.answer(plain(CompanionDirectOperation.START, CompanionDirectStatus.BUSY))
+                else -> h.answer(plain(CompanionDirectOperation.DELIVERY, CompanionDirectStatus.BUSY))
+            }
+        }
+        assertTrue(asked >= 2, "asked $asked times")
+        assertTrue(h.sent.any { it.second == CompanionDirectCommand.ReadStart }, "the start is still read")
+        assertEquals(30L, h.session.state().chats.single().peerLocation?.ageSeconds(h.now))
+    }
+
+    @Test
     fun aBoardWithoutLocationIsNotAskedAgainOnThisLink() {
         val h = Harness()
         h.session.connected()
