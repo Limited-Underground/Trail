@@ -2,6 +2,7 @@ package io.github.nbjelanovic.otclient
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,8 +38,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
@@ -89,6 +92,24 @@ internal class MeshTrailLookChoice(private val store: LookStore, freshInstall: B
         look = next
         chosen = true
     }
+
+    /** I-305 (audit A-21): the person saw that the look was not saved. */
+    fun dismissSaveFailed() { saveFailed = false }
+}
+
+/**
+ * I-305 (audit A-21): the chooser closes on Continue even when the phone could not save the look, so its own note was
+ * never seen. The app says it once above the screens until tapped; the look still applies for this session and the
+ * chooser asks again next launch. Existing words only (D-211: no new strings before V1).
+ */
+@Composable
+internal fun MeshTrailLookSaveFailedNotice(choice: MeshTrailLookChoice) {
+    if (!choice.chosen || !choice.saveFailed) return
+    Text(stringResource(R.string.look_title) + ": " + stringResource(R.string.settings_save_failed),
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = choice::dismissSaveFailed)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 internal val LocalLookChoice = staticCompositionLocalOf<MeshTrailLookChoice?> { null }

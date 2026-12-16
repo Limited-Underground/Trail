@@ -29,8 +29,10 @@ class V1GroupRulesTest {
         val admin = V1BoardGroupMember("Admin", administrator = true)
         val member = V1BoardGroupMember("Member 2", administrator = false)
         assertEquals("You · Administrator", groupMemberLine(admin, thisPhoneAdministers = true))
-        assertEquals("Administrator", groupMemberLine(admin, thisPhoneAdministers = false))
-        assertEquals("Administrator", groupMemberLine(admin, thisPhoneAdministers = null))
+        // I-158: the administrator by the public name the device keeps in the roster.
+        assertEquals("Admin · Administrator", groupMemberLine(admin, thisPhoneAdministers = false))
+        assertEquals("Admin · Administrator", groupMemberLine(admin, thisPhoneAdministers = null))
+        assertEquals("Administrator", groupMemberLine(V1BoardGroupMember("", administrator = true), null))
         assertEquals("Member 2", groupMemberLine(member, thisPhoneAdministers = true))
     }
 

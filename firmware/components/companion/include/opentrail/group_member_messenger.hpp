@@ -70,6 +70,10 @@ struct GroupMemberView {
     identity::roster::LocationRule rule{identity::roster::LocationRule::off};
     std::size_t member_count{0};
     std::array<identity::roster::PublicKey, identity::roster::kMaximumMembers> members{};
+    // I-158 (D-231): the admin ended the group. The admin board still delivers
+    // this roster to each member; no text or position goes or is taken, and a
+    // "stopped" still goes so the others' pins clear.
+    bool ended{false};
 };
 
 class GroupMessengerPort {
@@ -255,6 +259,11 @@ private:
         bool flight_stop{false};
         std::uint64_t position_at{0};  // last position sent (attempted)
         std::uint64_t heard_at{0};     // last authentic frame or ACK from it
+        // I-158 review: a roster this silent member did not take waits until
+        // this time (one try per kSilentCheckInMs; a frame heard from it ends
+        // the wait), so an ended group's roster to a member that cleared it or
+        // is away does not go every kRetryMs for ever.
+        std::uint64_t roster_retry_at{0};
         // Its last position received here.
         bool pin{false};
         std::uint64_t pin_roster{0};  // roster version it named

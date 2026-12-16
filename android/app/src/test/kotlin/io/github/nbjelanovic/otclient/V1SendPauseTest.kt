@@ -213,6 +213,22 @@ class V1SendPauseTest {
     }
 
     @Test
+    fun groupAQuickStatusAcceptedWhileTryAgainIsOutDoesNotAllowASecondTryAgain() {
+        // I-305 (audit A-5): "trying" looked at the newest sent entry. A quick status the device took after the Try
+        // again probe hid the probe, so Try again could be tapped again before the first one had an answer.
+        val h = GroupHarness()
+        h.sent("One", total = 2, delivered = 0, final = true)
+        h.sent("Two", total = 2, delivered = 0, final = true)
+        h.sent("One", total = 2, delivered = 0, final = false)  // the Try again probe, still on its way
+        assertTrue(h.pause().trying)
+        h.sent(help, total = 2, delivered = 0, final = false)   // a quick status the device took after it
+        val pause = h.pause()
+        assertTrue(pause.paused)
+        assertTrue(pause.trying, "the probe is still out")
+        assertFalse(h.session.sendText(GROUP, "One"), "one Try again at a time")
+    }
+
+    @Test
     fun groupLateAcknowledgementOfAnOlderMessageLiftsThePause() {
         val h = GroupHarness()
         h.sent("One", total = 2)

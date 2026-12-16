@@ -425,7 +425,9 @@ DurableRosterError DurableGroupRoster::forget() {
     const Busy hold(busy_);
     const auto ready = verify_current();
     if (ready != Error::none) return ready;
-    if (state_.state() != State::distrusted && state_.state() != State::left) return Error::refused;
+    // I-158: an ended group is gone for everyone and is forgotten like one left.
+    if (state_.state() != State::distrusted && state_.state() != State::left && state_.state() != State::ended)
+        return Error::refused;
     auto& check = workspace_.readback;
     ready_ = false;
     if (backend_.erase_key(kPartition, kNamespace, key_) != KvError::none ||

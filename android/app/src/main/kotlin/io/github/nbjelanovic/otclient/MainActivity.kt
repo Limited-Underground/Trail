@@ -317,6 +317,7 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
           return@Column
       }
       V1StatusStrip(state, showBuildLabel = showBuildLabel)
+      lookChoice?.let { MeshTrailLookSaveFailedNotice(it) }
       if (bluetoothOff) V1BluetoothOffBanner(onTurnOn = turnOnBluetooth)
       if (!landscape) additionalTools()
       androidx.compose.foundation.layout.Box(modifier = Modifier.weight(1f)) {

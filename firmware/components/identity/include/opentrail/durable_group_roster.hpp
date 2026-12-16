@@ -91,8 +91,8 @@ public:
     [[nodiscard]] bool accepted(const PublicKey& peer);
     [[nodiscard]] DurableRosterError keep_current();
     [[nodiscard]] DurableRosterError stop_trusting();
-    // I-199 / D-307: a group gone from this board (distrusted, or left: the
-    // admin removed this board) is forgotten. Its record is erased and read
+    // I-199 / D-307: a group gone from this board (distrusted, left: the
+    // admin removed this board, or I-158 ended by its admin) is forgotten. Its record is erased and read
     // back absent, then its pair index place is freed (high water kept). The
     // owner is retired afterwards. Message numbers and receive histories are
     // separate stores and stay.
