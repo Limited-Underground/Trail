@@ -4,6 +4,19 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
+### OT-0490 The "isn't connected" note goes when the device is back (I-406)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-406 item 1 (2026-12-16 afternoon bench of `f9cb9d60`): End chat with the phone's board off said "Your device
+  isn't connected. Try again when it is." in the chat (the chat is kept, correct), and the note stayed after the
+  board reconnected.
+- `BleDirectSession.connected()` now clears that note when the device is back. Any other note stays.
+- Item 2 (the joiner's board repeats for its full 3 minutes after an invitation expired mid-join) is firmware work
+  and stays on I-406.
+- Host test `BleDirectSessionTest.theNotConnectedNoteGoesWhenTheDeviceIsBack`. Android unit tests and lint as in CI
+  (results in the PR).
+
 ### OT-0487 A start-again answer waits until the asker listens (I-391)
 
 Part of #100. Desk work; no board touched. From the 2026-12-16 afternoon bench on f9cb9d60 (with OT-0481's
