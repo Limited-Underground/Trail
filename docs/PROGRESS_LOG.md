@@ -33,6 +33,20 @@ Part of #100. Desk work; no board or phone touched.
   Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,342,
   `:app:testReleaseUnitTest` 1,099, `lintDebug` and `lintRelease` no issues, V1-Test compiles; the release
   admission test passes.
+- #467 review fix (data loss): `load()` returned null for every failure, and attach then wrote an empty
+  snapshot over the file, so one Keystore error at service start wiped the history and every unsent text. Now
+  `V1DirectChatLoad` says apart no file (empty), unreadable for good (wrong version or size, failed GCM tag, key
+  gone or invalidated, contents that don't decode) and failed this time (any other error). Failed: nothing is
+  restored or written; each later change tries the read again, and a late read adds the kept chats to what is in
+  memory. Unreadable: the file is moved aside to `v1-direct-chats.bin.bad` (one copy, ciphertext as it is) before
+  the first new save; if that move fails nothing is written. The admission test admits that one sibling.
+  Host: `V1DirectSavedChatsTest` (no file; unreadable kept aside; unreadable that cannot be moved never written
+  over; a transient failure then a send does not wipe the file, and the later read keeps both; memory and file
+  both kept), `AndroidV1DirectChatStorageTest` (the storage class's three answers and the move aside). The older
+  `.bad` copy is removed before the new one is written, so the copy never depends on a rename over an existing
+  file (that rename fails on a Windows host). Local Windows run, JDK 17, on `0102bf68` plus this fix:
+  `:protocol:test` and `:app:testDebugUnitTest` 1,532 tests, the only failure being that rename, fixed and both
+  chat classes rerun (20 pass); `lintDebug` no issues and V1-Test compiles; release admission and documentation checks pass.
 - Bench: (1) send a text with the other board off, force-stop MeshTrail, open it, turn the other board on: the
   text arrives once and reads Delivered; (2) force-stop and reopen with a chat that has history both ways: the
   history is back, in order; (3) End chat, force-stop, reopen: the chat and its messages are gone.

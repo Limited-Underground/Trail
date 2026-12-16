@@ -2,10 +2,12 @@ package io.github.nbjelanovic.otclient
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import java.io.FileNotFoundException
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -18,21 +20,73 @@ import javax.crypto.spec.GCMParameterSpec
 internal class AndroidV1DirectChatStorage(context: Context) : V1DirectChatStorage {
     private val file = AtomicFile(context.noBackupFilesDir.resolve(FILE_NAME))
 
-    override fun load(): V1DirectChatSnapshot? = synchronized(fileLock) {
+    /**
+     * #467 review: three answers, never one null for all. No file: an empty snapshot. A file that can never be read
+     * (wrong version or size, failed authentication, the key gone or invalidated, contents that don't decode):
+     * Unreadable, and the caller sets it aside before writing. Any other error (Keystore, storage) is Failed: the
+     * file may be fine, so the caller writes nothing over it until a later read works.
+     */
+    override fun load(): V1DirectChatLoad = synchronized(fileLock) {
+        val bytes = try {
+            readFile(file)
+        } catch (_: FileNotFoundException) {
+            // AtomicFile.openRead already put a backup back in place; a left-over ".new" is an unfinished first write.
+            return@synchronized if (traces()) V1DirectChatLoad.Failed else V1DirectChatLoad.Found(V1DirectChatSnapshot())
+        } catch (_: Exception) {
+            return@synchronized V1DirectChatLoad.Failed
+        }
+        if (bytes.size !in MIN_FILE_BYTES..MAX_FILE_BYTES || bytes[0] != FILE_VERSION) {
+            return@synchronized V1DirectChatLoad.Unreadable
+        }
         try {
-            val bytes = readFile()
-            if (bytes.size !in MIN_FILE_BYTES..MAX_FILE_BYTES || bytes[0] != FILE_VERSION) {
-                return@synchronized null
-            }
-            val key = key(create = false) ?: return@synchronized null
+            // No key under the alias: nothing can ever read this file again.
+            val key = key(create = false) ?: return@synchronized V1DirectChatLoad.Unreadable
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, bytes, 1, IV_BYTES))
             cipher.updateAAD(byteArrayOf(FILE_VERSION))
-            V1DirectChatSnapshotCodec.decode(cipher.doFinal(bytes, 1 + IV_BYTES, bytes.size - 1 - IV_BYTES))
-        } catch (_: FileNotFoundException) {
-            if (fileExists()) null else V1DirectChatSnapshot()
+            val cleartext = cipher.doFinal(bytes, 1 + IV_BYTES, bytes.size - 1 - IV_BYTES)
+            try {
+                V1DirectChatSnapshotCodec.decode(cleartext)?.let { V1DirectChatLoad.Found(it) } ?: V1DirectChatLoad.Unreadable
+            } finally {
+                cleartext.fill(0)
+            }
+        } catch (_: AEADBadTagException) {
+            V1DirectChatLoad.Unreadable
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            V1DirectChatLoad.Unreadable
         } catch (_: Exception) {
-            null
+            V1DirectChatLoad.Failed
+        }
+    }
+
+    /**
+     * #467 review: an unreadable file goes to [BAD_NAME] (one copy; an older one is replaced) before anything new is
+     * written, so history that a later version or a support case might still read is not overwritten. The copy is
+     * the file's bytes as they are: ciphertext, never decrypted.
+     */
+    override fun keepAside(): Boolean = synchronized(fileLock) {
+        try {
+            val raw = readFile(file)
+            val bad = AtomicFile(file.baseFile.resolveSibling(BAD_NAME))
+            // One copy: the older one goes first, so the write never depends on a rename over an existing file. The
+            // unreadable file itself stays where it is until its copy is verified.
+            bad.delete()
+            val aside = bad.startWrite()
+            try {
+                aside.write(raw)
+                aside.fd.sync()
+                bad.finishWrite(aside)
+            } catch (failure: Exception) {
+                bad.failWrite(aside)
+                throw failure
+            }
+            if (!readFile(bad).contentEquals(raw)) return@synchronized false
+            file.delete()
+            true
+        } catch (_: FileNotFoundException) {
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -56,7 +110,7 @@ internal class AndroidV1DirectChatStorage(context: Context) : V1DirectChatStorag
                 throw failure
             }
             // AtomicFile.finishWrite can return after a failed rename, so verify the stored bytes.
-            readFile().contentEquals(bytes)
+            readFile(file).contentEquals(bytes)
         } catch (_: Exception) {
             false
         } finally {
@@ -64,7 +118,7 @@ internal class AndroidV1DirectChatStorage(context: Context) : V1DirectChatStorag
         }
     }
 
-    private fun readFile(): ByteArray = file.openRead().use { input ->
+    private fun readFile(source: AtomicFile): ByteArray = source.openRead().use { input ->
         val bytes = ByteArray(MAX_FILE_BYTES + 1)
         var used = 0
         while (used < bytes.size) {
@@ -75,11 +129,11 @@ internal class AndroidV1DirectChatStorage(context: Context) : V1DirectChatStorag
         bytes.copyOf(used)
     }
 
-    private fun fileExists(): Boolean {
+    /** The file or its backup is there although it could not be opened (or the folder is missing): not "no file". */
+    private fun traces(): Boolean {
         val base = file.baseFile
         val parent = base.parentFile ?: return true
-        return !parent.isDirectory || base.exists() ||
-            parent.resolve("$FILE_NAME.new").exists() || parent.resolve("$FILE_NAME.bak").exists()
+        return !parent.isDirectory || base.exists() || parent.resolve("$FILE_NAME.bak").exists()
     }
 
     private fun key(create: Boolean): SecretKey? {
@@ -98,6 +152,8 @@ internal class AndroidV1DirectChatStorage(context: Context) : V1DirectChatStorag
 
     private companion object {
         const val FILE_NAME = "v1-direct-chats.bin"
+        /** #467 review: where an unreadable file is kept aside (one copy). */
+        const val BAD_NAME = "v1-direct-chats.bin.bad"
         const val KEY_ALIAS = "v1-direct-chats"
         const val KEYSTORE = "AndroidKeyStore"
         const val TRANSFORMATION = "AES/GCM/NoPadding"

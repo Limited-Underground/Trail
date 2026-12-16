@@ -190,6 +190,11 @@ class V1DirectConversations(
      */
     private var storage: V1DirectChatStorage? = null
     private var saved: V1DirectChatSnapshot? = null
+    /**
+     * #467 review: the kept file was read on this run (or an unreadable one set aside). Until then nothing is written:
+     * a read that failed this time (a Keystore hiccup at start) must never let an empty snapshot replace the history.
+     */
+    private var loaded = false
     private val restored = LinkedHashSet<CompanionDirectBinding>()
     private val slotsRead = BooleanArray(CompanionDirectConfigurationCodec.CONVERSATIONS)
 
@@ -214,26 +219,50 @@ class V1DirectConversations(
     /**
      * I-236: keep the chats on the phone from now on, and read back what an earlier run of the app kept: the
      * history, and the sent texts the other phone has not collected yet, which go again once their chat is Ready
-     * (D-264). Only the first storage counts; chats already in memory are not replaced.
+     * (D-264). Only the first storage counts. What is already in memory stays; the file's chats are added to it.
      */
     internal fun attach(storage: V1DirectChatStorage) {
         if (this.storage != null) return
         this.storage = storage
-        val kept = storage.load()
-        if (kept != null && messages.isEmpty() && seen.isEmpty() && collected.isEmpty() && cursors.isEmpty()) {
-            restore(kept)
-            saved = kept
-        }
-        save()
+        if (load()) save()
     }
 
+    /**
+     * #467 review: reads the kept file. Found: its chats are added to memory. Unreadable for good: the file is moved
+     * aside before anything new is written. Failed this time: nothing is written until a later read works (each
+     * change tries again). True once the file may be written.
+     */
+    private fun load(): Boolean {
+        val target = storage ?: return false
+        when (val result = runCatching { target.load() }.getOrDefault(V1DirectChatLoad.Failed)) {
+            is V1DirectChatLoad.Found -> {
+                restore(result.snapshot)
+                saved = result.snapshot
+            }
+            V1DirectChatLoad.Unreadable -> {
+                if (!runCatching { target.keepAside() }.getOrDefault(false)) return false
+                saved = null
+            }
+            V1DirectChatLoad.Failed -> return false
+        }
+        loaded = true
+        return true
+    }
+
+    /**
+     * Adds the kept chats to what is in memory (#467 review: a late read after a failed one finds texts sent since).
+     * A message already in memory keeps its newer state; the kept ones go before it.
+     */
     private fun restore(kept: V1DirectChatSnapshot) {
         val now = nowMillis()
         // Ids go on where they stopped, so a kept text and a new one never share one.
-        if (kept.nextMessageId in 1u..TEXT_ID_MAX) nextMessageId = kept.nextMessageId
+        if (kept.nextMessageId in 1u..TEXT_ID_MAX &&
+            (messages.values.none { list -> list.any { it.outgoing } } || kept.nextMessageId > nextMessageId)
+        ) nextMessageId = kept.nextMessageId
+        fun same(m: V1DirectMessage) = Triple(m.outgoing, m.messageId, if (m.outgoing) 0u else m.senderId)
         for (chat in kept.chats) {
             val binding = CompanionDirectBinding(V1DirectChatSnapshotCodec.bytes(chat.peer), V1DirectChatSnapshotCodec.bytes(chat.scope))
-            if (chat.messages.isNotEmpty()) messages[binding] = chat.messages.mapTo(mutableListOf()) { m ->
+            val fromFile = chat.messages.map { m ->
                 when {
                     !m.outgoing -> m
                     // The app stopped before the device answered this send. It goes again with its id; the other
@@ -244,11 +273,19 @@ class V1DirectConversations(
                     else -> m
                 }
             }
-            if (chat.seen.isNotEmpty()) seen[binding] = LinkedHashSet(chat.seen)
-            if (chat.collected.isNotEmpty()) collected[binding] = LinkedHashSet(chat.collected)
-            if (chat.cursor != 0u) cursors[binding] = chat.cursorGeneration to chat.cursor
+            val current = messages[binding]
+            if (current == null) {
+                if (fromFile.isNotEmpty()) messages[binding] = fromFile.toMutableList()
+            } else {
+                val have = current.map(::same).toSet()
+                current.addAll(0, fromFile.filter { same(it) !in have })
+            }
+            if (chat.seen.isNotEmpty()) seen.getOrPut(binding) { LinkedHashSet() }.addAll(chat.seen)
+            if (chat.collected.isNotEmpty()) collected.getOrPut(binding) { LinkedHashSet() }.addAll(chat.collected)
+            if (chat.cursor != 0u && binding !in cursors) cursors[binding] = chat.cursorGeneration to chat.cursor
             if (chat.ended) endedHere += binding
-            restored += binding
+            // A chat the device already lists on this connection is current; only the others wait to be judged.
+            if (slots.none { it?.binding == binding }) restored += binding
         }
     }
 
@@ -277,6 +314,8 @@ class V1DirectConversations(
     /** I-236: written only when something kept changed; a failed write is tried again at the next change. */
     private fun save() {
         val target = storage ?: return
+        // #467 review: never written before the kept file was read (or set aside) on this run.
+        if (!loaded && !load()) return
         val now = snapshot()
         if (now == saved) return
         if (runCatching { target.save(now) }.getOrDefault(false)) saved = now

@@ -620,11 +620,17 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
         "cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(",
         "val bytes = byteArrayOf(FILE_VERSION) + cipher.iv + cipher.doFinal(cleartext)",
         "val output = file.startWrite()",
-        "readFile().contentEquals(bytes)",
+        "readFile(file).contentEquals(bytes)",
     ):
         assert required in direct_chats
     assert re.findall(r"output\.write\(([^\n]+)\)", direct_chats) == ["bytes"]
     assert direct_chats.count("file.startWrite()") == 1
+    # #467 review: an unreadable file is moved aside to exactly one sibling before a new
+    # save, as its raw bytes (ciphertext, never decrypted); nothing else is written there.
+    assert 'const val BAD_NAME = "v1-direct-chats.bin.bad"' in direct_chats
+    assert "AtomicFile(file.baseFile.resolveSibling(BAD_NAME))" in direct_chats
+    assert re.findall(r"aside\.write\(([^\n]+)\)", direct_chats) == ["raw"]
+    assert direct_chats.count("bad.startWrite()") == 1
     for path, source in production_by_path.items():
         if path not in (support_path, history_path):
             assert forbidden_file_class.search(source) is None

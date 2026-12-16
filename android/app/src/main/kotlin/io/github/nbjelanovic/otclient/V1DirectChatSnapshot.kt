@@ -39,10 +39,22 @@ internal data class V1DirectChatSnapshot(
     override fun toString() = "V1DirectChatSnapshot(chats=${chats.size}, redacted)"
 }
 
-/** I-236: where the chats outside a group are kept. [load] is null when the saved file cannot be read. */
+/** I-236 (#467 review): what reading the kept chats gave. */
+internal sealed interface V1DirectChatLoad {
+    /** The kept chats; an empty snapshot when there is no file yet. */
+    data class Found(val snapshot: V1DirectChatSnapshot) : V1DirectChatLoad
+    /** The file is there but can never be read: wrong version or size, failed authentication, its key gone. */
+    data object Unreadable : V1DirectChatLoad
+    /** Reading failed this time (a Keystore or storage error); the file itself may well be fine. */
+    data object Failed : V1DirectChatLoad
+}
+
+/** I-236: where the chats outside a group are kept. */
 internal interface V1DirectChatStorage {
-    fun load(): V1DirectChatSnapshot?
+    fun load(): V1DirectChatLoad
     fun save(snapshot: V1DirectChatSnapshot): Boolean
+    /** Moves an unreadable file aside (one copy, replacing an older one), so a new save never writes over it. */
+    fun keepAside(): Boolean
 }
 
 internal object V1DirectChatSnapshotCodec {

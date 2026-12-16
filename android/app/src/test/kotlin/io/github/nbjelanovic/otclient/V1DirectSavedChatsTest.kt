@@ -26,18 +26,37 @@ class V1DirectSavedChatsTest {
     private val bob = binding(9)
     private var now = 1_000_000L
 
-    /** Keeps the encoded bytes, as the phone's file does, so every save and load goes through the codec. */
+    /**
+     * Keeps the encoded bytes, as the phone's file does, so every save and load goes through the codec. [bytes] null:
+     * no file. Bytes that don't decode: unreadable for good. [failLoads]: the next loads fail this time (Keystore).
+     */
     private class Disk : V1DirectChatStorage {
         var bytes: ByteArray? = V1DirectChatSnapshotCodec.encode(V1DirectChatSnapshot())
+        var aside: ByteArray? = null
         var saves = 0
+        var loads = 0
         var failing = false
-        override fun load() = bytes?.let(V1DirectChatSnapshotCodec::decode)
+        var failLoads = 0
+        var asideFails = false
+        override fun load(): V1DirectChatLoad {
+            loads++
+            if (failLoads > 0) { failLoads--; return V1DirectChatLoad.Failed }
+            val kept = bytes ?: return V1DirectChatLoad.Found(V1DirectChatSnapshot())
+            return V1DirectChatSnapshotCodec.decode(kept)?.let { V1DirectChatLoad.Found(it) } ?: V1DirectChatLoad.Unreadable
+        }
         override fun save(snapshot: V1DirectChatSnapshot): Boolean {
             if (failing) return false
             bytes = V1DirectChatSnapshotCodec.encode(snapshot) ?: return false
             saves++
             return true
         }
+        override fun keepAside(): Boolean {
+            if (asideFails) return false
+            aside = bytes
+            bytes = null
+            return true
+        }
+        fun texts() = bytes?.let(V1DirectChatSnapshotCodec::decode)?.chats.orEmpty().flatMap { c -> c.messages.map { it.text } }
     }
 
     private fun app(disk: Disk, firstId: UInt = 7u) = V1DirectConversations({ now }, firstId).also { it.attach(disk) }
@@ -250,16 +269,74 @@ class V1DirectSavedChatsTest {
     }
 
     @Test
-    fun anUnreadableFileStartsEmptyAndIsReplaced() {
-        val disk = Disk().apply { bytes = byteArrayOf(9, 9, 9, 9, 9, 9, 9) }
+    fun noFileStartsEmptyAndSavesTheFirstText() {
+        val disk = Disk().apply { bytes = null }
         val m = app(disk)
         read(m, 0 to alice)
-        send(m, alice, "fresh")
-        assertEquals(listOf("fresh"), V1DirectChatSnapshotCodec.decode(disk.bytes!!)!!.chats.single().messages.map { it.text })
+        send(m, alice, "first")
+        assertEquals(listOf("first"), disk.texts())
+        assertNull(disk.aside, "nothing to keep aside")
     }
 
     @Test
-    fun chatsAlreadyInMemoryAreNotReplacedByTheFile() {
+    fun anUnreadableFileIsKeptAsideBeforeTheFirstNewSave() {
+        // #467 review: a file that can never be read (bad version or size, failed authentication, key gone).
+        val garbage = byteArrayOf(9, 9, 9, 9, 9, 9, 9)
+        val disk = Disk().apply { bytes = garbage }
+        val m = app(disk)
+        assertTrue(disk.aside.contentEquals(garbage), "moved aside before anything is written")
+        read(m, 0 to alice)
+        send(m, alice, "fresh")
+        assertEquals(listOf("fresh"), disk.texts())
+        assertTrue(disk.aside.contentEquals(garbage), "the copy aside is kept")
+    }
+
+    @Test
+    fun anUnreadableFileThatCannotBeSetAsideIsNeverWrittenOver() {
+        val garbage = byteArrayOf(9, 9, 9, 9, 9, 9, 9)
+        val disk = Disk().apply { bytes = garbage; asideFails = true }
+        val m = app(disk)
+        read(m, 0 to alice)
+        send(m, alice, "fresh")
+        assertTrue(disk.bytes.contentEquals(garbage))
+        assertEquals(0, disk.saves)
+        // Once it can be set aside, the next change writes.
+        disk.asideFails = false
+        send(m, alice, "second")
+        assertTrue(disk.aside.contentEquals(garbage))
+        assertEquals(listOf("fresh", "second"), disk.texts())
+    }
+
+    @Test
+    fun aTransientLoadFailureThenASendDoesNotWipeTheFile() {
+        // #467 review: one Keystore hiccup at service start must not let an empty snapshot replace the history.
+        val disk = Disk()
+        val first = app(disk)
+        read(first, 0 to alice)
+        val id = send(first, alice, "kept")
+        first.sendAnswered(alice, id, CompanionDirectStatus.OK)
+        first.onResult(delivery(id, CompanionDirectDelivery.DELIVERED))
+        val history = disk.bytes!!.copyOf()
+
+        disk.failLoads = 1_000  // the read at start and every retry fail for now
+        val second = app(disk, firstId = 900u)
+        assertTrue(disk.bytes.contentEquals(history), "nothing written at start")
+        read(second, 0 to alice)
+        send(second, alice, "new")
+        assertTrue(disk.bytes.contentEquals(history), "a send while the read keeps failing writes nothing")
+        assertNull(disk.aside, "a passing failure never moves the file aside")
+        assertTrue(disk.loads > 2, "each change tries the read again")
+        // The Keystore answers again. The next change reads it at last: the kept chat and the new text are both
+        // there, on the phone and in memory.
+        disk.failLoads = 0
+        second.onResult(received(1u, 55u, "reply"))
+        assertEquals(listOf("kept", "new", "reply"), second.messages(alice).map { it.text })
+        assertEquals(listOf("kept", "new", "reply"), disk.texts())
+        assertEquals(CompanionDirectDelivery.DELIVERED, second.messages(alice).first().delivery)
+    }
+
+    @Test
+    fun chatsInMemoryAndInTheFileAreBothKept() {
         val disk = Disk()
         val first = app(disk)
         read(first, 0 to alice)
@@ -269,10 +346,11 @@ class V1DirectSavedChatsTest {
         read(running, 0 to alice)
         send(running, alice, "new")
         running.attach(disk)
-        assertEquals(listOf("new"), running.messages(alice).map { it.text })
-        assertEquals(listOf("new"), V1DirectChatSnapshotCodec.decode(disk.bytes!!)!!.chats.single().messages.map { it.text })
+        assertEquals(listOf("old", "new"), running.messages(alice).map { it.text })
+        assertEquals(listOf("old", "new"), disk.texts())
         running.attach(Disk())  // only the first storage counts
         send(running, alice, "more")
-        assertEquals(2, V1DirectChatSnapshotCodec.decode(disk.bytes!!)!!.chats.single().messages.size)
+        assertEquals(3, disk.texts().size)
+        assertEquals(3, running.messages(alice).map { it.messageId }.toSet().size, "no two texts share an id")
     }
 }
