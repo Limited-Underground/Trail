@@ -162,6 +162,18 @@ public:
     void tick(std::uint64_t now_ms) {
         prepare(now_ms);
         (void)bound_.watch();
+        // I-391: what became of the answers to this board's requests (counts only).
+        if (discovery_) {
+            const auto counts = discovery_->start_counters(now_ms);
+            if (!(counts == logged_counts_)) {
+                ESP_LOGI(kTag, "people nearby: answers taken=%lu starts read=%lu claimed=%lu expired unclaimed=%lu",
+                         static_cast<unsigned long>(counts.answers_taken),
+                         static_cast<unsigned long>(counts.starts_read),
+                         static_cast<unsigned long>(counts.starts_claimed),
+                         static_cast<unsigned long>(counts.starts_expired));
+                logged_counts_ = counts;
+            }
+        }
     }
     companion::discovery::PhoneBoundDiscovery& bound(std::uint64_t now_ms) {
         prepare(now_ms);
@@ -184,6 +196,7 @@ private:
         if (change == Change::replaced) ESP_LOGI(kTag, "people nearby: another phone session; earlier state forgotten");
     }
     std::optional<companion::discovery::BoardDiscovery> discovery_;
+    companion::discovery::BoardDiscovery::StartCounters logged_counts_{};
     companion::discovery::DiscoveryPeerPolicy* policy_{nullptr};
     companion::discovery::PhoneBoundDiscovery bound_;
     std::uint64_t next_key_try_ms_{0};

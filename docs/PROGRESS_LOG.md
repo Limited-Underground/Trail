@@ -4,6 +4,27 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
+### OT-0481 The board logs what became of a start-again answer (I-391)
+
+Part of #100. Desk work; no board touched. From the 2026-12-16 bench (step R1, D-306): the S24's board (B, still
+holding the chat) asked to start again, the Note20's board (A) answered at once and began its pairing, but B's
+pairing never began within A's 2-minute window. 128 s after the answer B got a plain code begin, which cannot
+match A's people-nearby attempt (logs: clock offset from the beacons, B = A - 86.76 s; reading in the session
+notes `i391-r1-log-reading-2026-12-16.md`).
+
+- What the board logs show: B sent its request three times, A answered, A's first pairing frames reached B
+  while B ran no pairing, and B's later begin was not a people-nearby begin ("begin claimed its start" never
+  appears on B). Nothing in the board refused it: the people-nearby begin from B's phone never arrived. The
+  board log cannot show whether B took A's answer (answers are consumed silently) or whether B's phone read the
+  start, and there is no phone log for that time.
+- `BoardDiscovery` now counts, for this board's own requests, the answers taken, the starts its phone read
+  (OTDC 25, each start once), the starts claimed by a begin and the starts that ended unclaimed; the board logs
+  `people nearby: answers taken=... starts read=... claimed=... expired unclaimed=...` whenever one changes.
+- Host: `discovery_board_tests` 19 (new `the_holding_boards_start_waits_two_minutes_for_its_phone`: an answer
+  to a start-again request makes a start that the phone reads once and claims in time; read but begun 128 s
+  later, as on the bench, it is gone and cannot be claimed). The board side behaves as designed; the missing
+  begin is for the app (I-373). Not bench-tested.
+
 ### OT-0477 The location checklist carries the D-286 to D-291 bench cases (I-345)
 
 Part of #102. Desk work, documentation only; no board or phone touched.

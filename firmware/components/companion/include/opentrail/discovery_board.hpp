@@ -103,6 +103,22 @@ public:
     void reset();
     void phone_gone();
 
+    // I-391 (bench 2026-12-16): what became of each answer to this board's
+    // request, for the bench log (counts only). An answer taken makes a start;
+    // the phone reads it (OTDC 25), claims it with its begin, or the start's
+    // 2-minute window ends unclaimed.
+    struct StartCounters {
+        std::uint32_t answers_taken{0}, starts_read{0}, starts_claimed{0}, starts_expired{0};
+        bool operator==(const StartCounters& o) const {
+            return answers_taken == o.answers_taken && starts_read == o.starts_read &&
+                   starts_claimed == o.starts_claimed && starts_expired == o.starts_expired;
+        }
+    };
+    [[nodiscard]] StartCounters start_counters(std::uint64_t now_ms) {
+        expire_starts(seen(now_ms));
+        return start_counters_;
+    }
+
     // For tests and logs.
     [[nodiscard]] std::size_t queued_frames() const;
     [[nodiscard]] const DiscoveryResponder& responder() const { return responder_; }
@@ -141,6 +157,10 @@ private:
     // Starts taken from the request owner, waiting for the phone's begin.
     std::array<std::optional<PairingStart>, kPendingStarts + 1> starts_{};
     bool phone_linked_{false};
+    // I-391: the start counters, and which held starts the phone has read.
+    void expire_starts(std::uint64_t now_ms);
+    StartCounters start_counters_{};
+    std::array<bool, kPendingStarts + 1> start_read_{};
     bool responder_waiting(std::uint64_t now_ms) const;
 };
 

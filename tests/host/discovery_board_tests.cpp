@@ -962,6 +962,61 @@ void starting_again_needs_a_contact_and_the_phone() {
     ++groups;
 }
 
+// I-391 (bench 2026-12-16, step R1): the board that still holds the chat asks
+// to start again (D-306). The answer makes its start; its phone must read and
+// claim it within the 2-minute window. On the bench the claim never came, and
+// 128 s later only a plain code begin (which cannot match). The counters show
+// each step in the board log; a start read late is gone, never claimed.
+void the_holding_boards_start_waits_two_minutes_for_its_phone() {
+    scenario = "I-391 the asker's start and its counters";
+    for (int late = 0; late < 2; ++late) {
+        Board ana(11 + late, "Ana"), bob(21 + late, "Bob");
+        Keys ana_keys, bob_keys;
+        ContactHalf one{}, two{};
+        one.fill(0x61);
+        two.fill(0x62);
+        ContactSecret secret{};
+        CHECK(contact_secret(one, two, secret));
+        ana_keys.trusted.push_back(bob.identity);
+        ana_keys.secrets.emplace_back(bob.identity, secret);
+        bob_keys.trusted.push_back(ana.identity);
+        bob_keys.secrets.emplace_back(ana.identity, secret);
+        ana.discovery.set_policy(&ana_keys);
+        bob.discovery.set_policy(&bob_keys);
+        ana.discovery.set_phone_linked(true);
+        bob.discovery.set_phone_linked(true);
+        Air air({&ana, &bob});
+        std::uint64_t t = 10000;
+        CHECK((ana.discovery.start_counters(t) == BoardDiscovery::StartCounters{}));
+        CHECK(ana.phone(again_with(bob.identity), t).status == Status::ok);
+        air.run(t, t + 4000);
+        t += 4000;
+        auto counts = ana.discovery.start_counters(t);
+        CHECK(counts.answers_taken >= 1 && counts.starts_read == 0 && counts.starts_claimed == 0 &&
+              counts.starts_expired == 0);
+        if (late == 0) {
+            // Read (twice: one start, counted once), then claimed in time.
+            const auto start = ana.simple(Op::start, t);
+            CHECK(start.status == Status::ok && start.discovery.role == 1 && start.discovery.again == 1 &&
+                  start.discovery.remaining_ms > 110000);
+            CHECK(ana.simple(Op::start, t + 1000).status == Status::ok);
+            CHECK(ana.discovery.claim_start(PairingRole::initiator, start.discovery.code, t + 2000));
+            counts = ana.discovery.start_counters(t + 2000);
+            CHECK(counts.starts_read == 1 && counts.starts_claimed == 1 && counts.starts_expired == 0);
+        } else {
+            // Read, but the begin comes 128 s after the answer, as on the bench.
+            const auto start = ana.simple(Op::start, t);
+            CHECK(start.status == Status::ok);
+            t += 128000;
+            CHECK(ana.simple(Op::start, t).status == Status::busy);
+            CHECK(!ana.discovery.claim_start(PairingRole::initiator, start.discovery.code, t));
+            counts = ana.discovery.start_counters(t);
+            CHECK(counts.starts_read == 1 && counts.starts_claimed == 0 && counts.starts_expired >= 1);
+        }
+    }
+    ++groups;
+}
+
 // D-306 (bench 2026-12-15): A ended the chat; B's text went unanswered and
 // its phone asked to start again. A's board answered and its phone began the
 // pairing at once, so A's radio belonged to the pairing; B never heard that
@@ -1029,6 +1084,7 @@ int main() {
     three_people_listed();
     starting_again_needs_a_contact_and_the_phone();
     an_again_answer_still_goes_while_the_pairing_waits();
+    the_holding_boards_start_waits_two_minutes_for_its_phone();
     std::cout << "PASS " << groups << " board discovery groups\n";
     return 0;
 }
