@@ -667,6 +667,9 @@ extern "C" void app_main() {
     // and to be read, so the passes bound how late an ACK can be.
 #if OPENTRAIL_LORA_LINK_TEST
     std::int64_t loop_pass_max_us = 0, chat_pass_max_us = 0;
+    // I-396: and where the chat pass spends it, step by step.
+    opentrail::target::heltec_v4_bench::direct_radio().set_step_clock(
+        +[]() -> std::int64_t { return esp_timer_get_time(); });
 #endif
     while (true) {
 #if OPENTRAIL_LORA_LINK_TEST
@@ -1078,6 +1081,18 @@ extern "C" void app_main() {
                 ESP_LOGI(kLogTag, "loop_timing pass_max_ms=%lu chat_max_ms=%lu",
                          static_cast<unsigned long>(loop_pass_max_us / 1000),
                          static_cast<unsigned long>(chat_pass_max_us / 1000));
+                // I-396: the longest time of each chat step in one pass (ms), only when a pass took 20 ms or more.
+                const auto steps = opentrail::target::heltec_v4_bench::direct_radio().take_step_times();
+                if (chat_pass_max_us >= 20000) {
+                    ESP_LOGI(kLogTag,
+                             "chat_steps_ms owner=%lu pick=%lu rekey=%lu text_setup=%lu renew=%lu offer=%lu "
+                             "text_frames=%lu text_session=%lu location=%lu",
+                             static_cast<unsigned long>(steps[0] / 1000), static_cast<unsigned long>(steps[1] / 1000),
+                             static_cast<unsigned long>(steps[2] / 1000), static_cast<unsigned long>(steps[3] / 1000),
+                             static_cast<unsigned long>(steps[4] / 1000), static_cast<unsigned long>(steps[5] / 1000),
+                             static_cast<unsigned long>(steps[6] / 1000), static_cast<unsigned long>(steps[7] / 1000),
+                             static_cast<unsigned long>(steps[8] / 1000));
+                }
                 loop_pass_max_us = 0;
                 chat_pass_max_us = 0;
             }

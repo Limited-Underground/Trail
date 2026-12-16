@@ -288,6 +288,9 @@ pending;
 The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0458-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
+The chat pass now logs where its time goes, step by step; the ~200 ms pass was already there at #444, not new in
+#480 (I-396; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0480-the-chat-pass-logs-where-its-time-goes-i-396)).
 The location acceptance checklist now carries the D-286 to D-291 bench cases (I-345; documentation, every case
 NOT RUN; [progress entry](PROGRESS_LOG.md#ot-0477-the-location-checklist-carries-the-d-286-to-d-291-bench-cases-i-345)).
 Chats outside a group are now kept on the phone across an app restart: the history, and the sent texts the
