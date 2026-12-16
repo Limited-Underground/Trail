@@ -291,6 +291,9 @@ bench pending;
 Pair two devices (Debug) now says under its countdown that each phone has its own and that pairing has to
 finish before the first runs out (I-056; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0459-pair-two-devices-says-each-phone-has-its-own-countdown-i-056)).
+A new worktree or clone is made buildable in one step: `tools/Initialize-Worktree.ps1` copies the two pinned
+components Git does not carry, after checking them, and writes the Android SDK location (I-103;
+[progress entry](PROGRESS_LOG.md#ot-0461-one-step-makes-a-new-worktree-buildable-i-103)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
