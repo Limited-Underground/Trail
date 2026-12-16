@@ -100,6 +100,25 @@ Part of #95. Desk work; no board or phone touched. Both points come from the 202
   its kept group texts show without a burst of notifications.
 - Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,327,
   `:app:testReleaseUnitTest` 1,083, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+### OT-0464 A text in a chat that never reconnects reads "Not delivered" after 24 hours (I-238)
+
+Part of #100. Desk work; no board or phone touched. From the coordinator's review of #395 (2026-12-08).
+
+- A sent chat text the other phone has not collected is given up 24 hours after it was first sent (D-264). That
+  was done only inside `V1DirectConversations.resendDue`, which runs only while the chat is Ready. If the chat
+  never came back (the other board stays off), the text said "Not delivered yet. Trying again." or "Not
+  confirmed yet. Trying again." for ever.
+- The same rule now also runs when a chat's messages are read for the screen (`messages(binding)`), whatever
+  state the chat is in: after the window the text reads "Not delivered" or "Delivery not confirmed" and no
+  longer goes again by itself. A text still on its way to this phone's own device (no answer, or queued) is
+  left to that answer, as before.
+- Display only: nothing was sent while the chat was not Ready, and nothing is now.
+- Host: `V1DirectReceiptTest` (a failed, an unconfirmed and a delivered text in a chat that stops being Ready:
+  wording one millisecond before and at the window's end, none goes again when the chat returns; a queued text
+  and one with no answer are not given up by the clock).
+- Phone check: not practical by hand (24 hours with the other board off); covered by the host test.
+- Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,327,
+  `:app:testReleaseUnitTest` 1,084, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
 
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 

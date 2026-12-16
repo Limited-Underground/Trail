@@ -301,6 +301,9 @@ A host test now keeps the two Serbian string files (Latin and Cyrillic) in step,
 The Background connection switch now says when a start was refused after Android took it, and a device set
 up anew has its kept group texts shown without notifications (I-214; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0463-a-background-start-refused-later-is-said-a-device-set-up-anew-is-read-without-notifying-i-214)).
+A text in a chat that never reconnects now reads "Not delivered" once its 24-hour resend window is over,
+instead of "Trying again" for ever (I-238; host-tested in a topic;
+[progress entry](PROGRESS_LOG.md#ot-0464-a-text-in-a-chat-that-never-reconnects-reads-not-delivered-after-24-hours-i-238)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
