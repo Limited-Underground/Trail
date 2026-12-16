@@ -716,6 +716,24 @@ class BleDirectSessionTest {
     }
 
     @Test
+    fun aRequestLocationIsASendThatWaitsForAnAnswer() {
+        // D-324 (owner, 2026-12-16: "Only after you sent something"): a Request location the device took counts as
+        // a send; the position that answers it clears "Not answering".
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        fun chat() = h.session.state().chats.single()
+        h.now += 10_000
+        val askedAt = h.now
+        h.store.model.requested(binding)
+        assertEquals(askedAt, chat().waitingSince)
+        h.now += DIRECT_NOT_ANSWERING_MILLIS
+        assertEquals(askedAt, V1DirectChatRules.notAnsweringSince(chat(), h.now))
+        h.store.model.heard(binding, h.now - 1_000)  // the answer, a position one second old
+        assertNull(chat().waitingSince)
+    }
+
+    @Test
     fun readyChatAsksForTheOtherPositionAndAgesItOut() {
         val h = Harness()
         h.session.connected()

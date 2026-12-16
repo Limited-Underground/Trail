@@ -194,6 +194,8 @@ class V1DirectConversations(
      */
     private val heardAt = HashMap<CompanionDirectBinding, Long>()
     private val heardGeneration = HashMap<CompanionDirectBinding, ULong>()
+    /** D-324: when this phone last asked for the other device's position (Request location the device took). */
+    private val requestedAt = HashMap<CompanionDirectBinding, Long>()
     /**
      * I-236: where the chats are kept across an app restart (null: in memory only), what was last written, and
      * the chats read back that the device has not listed yet on this run.
@@ -599,10 +601,20 @@ class V1DirectConversations(
     fun waitingSince(binding: CompanionDirectBinding): Long? {
         conversation(binding)?.takeIf { it.composerEnabled } ?: return null
         val since = heardAt[binding] ?: return null
-        return messages[binding].orEmpty().firstOrNull {
+        val text = messages[binding].orEmpty().firstOrNull {
             it.outgoing && it.atMillis > since && it.delivery != CompanionDirectDelivery.DELIVERED &&
                 it.delivery != CompanionDirectDelivery.COLLECTED
         }?.atMillis
+        val request = requestedAt[binding]?.takeIf { it > since }
+        return listOfNotNull(text, request).minOrNull()
+    }
+
+    /**
+     * D-324 (owner, 2026-12-16): Request location is a send too; its answer (a position) is the other device heard.
+     * This phone's own positions are sent by the device by itself, so the phone cannot count them.
+     */
+    fun requested(binding: CompanionDirectBinding, atMillis: Long = nowMillis()) {
+        if (conversation(binding) != null) requestedAt[binding] = atMillis
     }
 
     fun pollDelivery(binding: CompanionDirectBinding): CompanionDirectCommand? {
@@ -940,11 +952,13 @@ class V1DirectConversations(
         endedHere.remove(old)
         heardAt.remove(old)
         heardGeneration.remove(old)
+        requestedAt.remove(old)
     }
 
     private fun forget(binding: CompanionDirectBinding) {
         heardAt.remove(binding)
         heardGeneration.remove(binding)
+        requestedAt.remove(binding)
         endedHere.remove(binding)
         drafts.remove(binding)
         messages.remove(binding)

@@ -15,16 +15,16 @@ Part of #100. Desk work; no board or phone touched.
 - The board does not report when it last heard the other board, so the phone keeps that itself, per chat, on this
   run of the app (`V1DirectConversations.heard`): a text from it, a receipt for one of ours, the chat's keys agreed,
   or a position (counted back by its age). A new connection to the phone's own device is not counted.
-- "Not answering since <time of the first unanswered text>" shows in the chat header and on Chat options once a
-  text this phone sent went `DIRECT_NOT_ANSWERING_MILLIS` (2 minutes) with nothing heard since; the screen turns it
-  on by itself at that moment (`rememberV1NotAnsweringSince`). A quiet chat where nothing was sent is never called
-  not answering. The position line already shows the last position with its age.
-- Limit: an idle chat where neither side sends anything cannot be judged from the phone; bench L3 as written
-  (board B off, nothing sent) needs a text sent first. Catching it with nothing sent needs a firmware addition: the
-  board reporting each chat's time since the other board was last heard, and something heard often enough to judge
-  (sent to the coordinator 2026-12-16).
+- Owner, 2026-12-16 (added to D-324): "Only after you sent something (Recommended)". No firmware change and no
+  keep-alive. "Not answering since <time>" shows in the chat header and on Chat options once something this phone
+  sent (a text, or a Request location the device took) went `DIRECT_NOT_ANSWERING_MILLIS` (2 minutes) with nothing
+  heard since; the screen turns it on by itself at that moment (`rememberV1NotAnsweringSince`). It clears on any
+  receipt, text or new position. This phone's own positions are sent by the device by itself, so the phone does not
+  count them. A quiet chat where nothing was sent is never called not answering. The position line already shows
+  the last position with its age.
+- Deliberately not covered (D-324): a silent board when nothing was sent, as in bench L3 as first written.
 - Host tests: `BleDirectSessionTest.aChatSaysNotAnsweringOnlyAfterATextWentTwoMinutesWithNothingHeard`,
-  `V1NotAnsweringUiTest`. Android unit tests and lint as in CI (results in the PR).
+  `aRequestLocationIsASendThatWaitsForAnAnswer`, `V1NotAnsweringUiTest`. Android unit tests and lint as in CI (results in the PR).
 - Bench: L3 with a text: board B off, send a text from the Note20; after 2 minutes the header says "Not answering
   since ..."; board B on, its receipt clears it.
 
