@@ -285,6 +285,8 @@ confirmation above and the D-142 RF review.
 
 ### Later findings
 
+- 2026-12-15 commit 5165d4ff is not on main: PR #386 was squash-merged as 5ab055c4 (found by the I-218 checker work, W-013)
+
 ## W-003: Review fixes: RTC pad-hold release, KCT8103L mode table, bench plan corrected
 
 - date: 2026-12-04
@@ -438,6 +440,7 @@ the image running, a boot loop.
 ### Later findings
 
 - 2026-12-05 corrected-by: W-004 (KCT8103L mode table source and receive-LNA row)
+- 2026-12-15 commit 8484fa51 is not on main: PR #386 was squash-merged as 5ab055c4 (found by the I-218 checker work, W-013)
 
 ## W-004: KCT8103L mode table from Heltec, Meshtastic citations removed
 
@@ -1458,7 +1461,61 @@ Worktree `D:\LimitedUnderground\Build\worktrees\trl-i347-dma`, branch
 ### Results
 
 The three checks passed. No firmware, build or board touched.
+## W-013: R-22 names its problem, I-386 (I-218 checker change)
+
+- date: 2026-12-15
+- stage: 1 (records)
+- author: Claude (Firmwright session)
+- hardware: none (records only)
+- go-ahead: none needed (no hardware, D-234)
+- commits: none (this entry's own commit)
+- issue: #370
+- refs: I-218, I-386, R-22
+
+### Goal
+
+The checker now requires a `happened` risk to name its Portfolio issue
+(I-218). R-22 read `happened (W-011: board C stayed in download mode after
+the radio-off write until RST)`, with no issue.
+
+### Done
+
+1. Opened Portfolio I-386 for the W-011 event. It was closed the same day:
+   it was handled at the time by L-29 (RST for every restart on board C).
+2. R-22's status now starts `happened (I-386; W-011: ...)`; the note is
+   unchanged.
+3. W-002 and W-003 name commits `5165d4ff` and `8484fa51`, which are not on
+   `main`: PR #386 was squash-merged as `5ab055c4`. Each got a dated line
+   under its Later findings saying so. W-001's `453a50c8` already says it was
+   a local branch, never pushed.
+
+### Commands
+
+Working folder `D:\LimitedUnderground\Build\worktrees\trl-i218` (branch
+`fix/i218-checker-hashes-trailers` from `origin/main` `84d0a51d`).
+
+    python tools/firmwright/fwr.py check --portfolio C:\Projects\LimitedUnderground\Portfolio
+    python tests/host/firmwright_tests.py
+
+### Results
+
+0 problems after the change; 69 checker tests OK. No board touched.
 
 ### Dead ends
 
 None.
+
+### Decisions
+
+None.
+
+### Back-references
+
+- risk: R-22
+- lesson: L-29
+
+### Next
+
+Nothing more for this board from this change.
+
+### Later findings

@@ -542,3 +542,76 @@ The three checks passed. No firmware, build or board touched.
 ### Dead ends
 
 None.
+## W-007: Checker: commit hashes, commit trailers and happened risks (I-218)
+
+- date: 2026-12-15
+- stage: 3 (records)
+- author: Claude (Firmwright session)
+- hardware: none (records and checker only)
+- go-ahead: none needed (no hardware, D-234)
+- commits: none (this entry's own commit)
+- issue: #370
+- refs: I-218, I-216, R-16
+
+### Goal
+
+Close I-218: teach the Firmwright checker to check commit hashes against
+Git, the commit trailers against the journal, and that a risk marked
+`happened` names its problem; set R-16 to `happened (I-216)`.
+
+### Done
+
+1. `tools/firmwright/fwr.py`: a `happened` risk must name an I-number. With
+   `--history` (which needs `--base`, and which CI passes on pull requests
+   only), commit hashes newly named in the records must be in the
+   repository's history. The trailers of the commits since the base are
+   checked too: `Wio-Stage:` is required on Wio commits from 2026-12-16, and
+   `Journal:` and `Refs:` must resolve.
+2. R-16's status was `happened (W-001: merged image hashes unknown)`. It is
+   now `happened (I-216; W-001: merged image hashes unknown)`. Pre-mortem
+   rows are not append-only.
+3. On `main`, only the Firmwright phase 1 and phase 3 commits carry
+   `Wio-Stage:`. None of the Wio code commits do (PR #349, PR #412). So the
+   missing-trailer rule starts on 2026-12-16 instead of failing on history.
+
+### Commands
+
+Working folder `D:\LimitedUnderground\Build\worktrees\trl-i218` (branch
+`fix/i218-checker-hashes-trailers` from `origin/main` `84d0a51d`).
+
+    python tools/firmwright/fwr.py check --portfolio C:\Projects\LimitedUnderground\Portfolio
+    python tools/firmwright/fwr.py check --base origin/main --history --portfolio C:\Projects\LimitedUnderground\Portfolio
+    python tests/host/firmwright_tests.py
+
+### Results
+
+- Before the R-16 fix: 2 problems, both `risk-happened` (this R-16 and
+  heltec-v4.3/R-22).
+- After: 0 problems with `--base origin/main --history` and the Portfolio.
+- `firmwright_tests.py`: 69 tests, OK.
+
+### Dead ends
+
+The first version checked every commit hash in the records against Git on
+every run. It passed locally but failed in CI on PR #473: three Heltec V4.3
+entries name commits that are not on `main` (`453a50c8`, a local branch
+never pushed, as its entry says; `5165d4ff` and `8484fa51`, squashed into
+`5ab055c4` by PR #386). Locally they still existed as old objects. Entries
+are append-only and squash merges are allowed, so the check now covers only
+hashes newly named in a pull request.
+
+### Decisions
+
+None new. The 2026-12-16 start for the missing-trailer rule is a checker
+setting, documented in the README.
+
+### Back-references
+
+- risk: R-16
+
+### Next
+
+Every Wio commit from 2026-12-16 carries `Wio-Stage:`. The next Wio code
+session (#344 step 2, Bluetooth) is the first to be checked.
+
+### Later findings
