@@ -140,8 +140,13 @@ public:
                                CompanionV1BondCleanupPort& cleanup);
 
     [[nodiscard]] CompanionV1BondOwnerResult restore();
+    // I-258: `generation` (nonzero) is stored with the owner and becomes the
+    // owner generation of the protected link's context. A target passes a
+    // fresh random value, so each new owner (V1: after a factory reset) has a
+    // different one and nothing bound to an earlier owner matches it.
     [[nodiscard]] CompanionV1BondOwnerResult accept_initial_bond(
-        CompanionBondIdentityToken private_reference);
+        CompanionBondIdentityToken private_reference,
+        std::uint32_t generation = 1);
     [[nodiscard]] CompanionV1BondOwnerResult authorize_controller(
         CompanionBondIdentityToken private_reference,
         std::uint64_t controller_binding);
