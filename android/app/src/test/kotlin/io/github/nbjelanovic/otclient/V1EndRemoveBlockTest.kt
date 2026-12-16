@@ -122,6 +122,39 @@ class V1EndRemoveBlockTest {
     }
 
     @Test
+    fun aQuietRestartBeginsOnceTheOtherDeviceAnswersWhileTheServiceReadsStarts() {
+        // I-373 / I-391 (2026-12-16 bench, R1): board B sent the restart and board A answered at once, but board B
+        // never got the people-nearby Begin. Here as in the app: the service reads the device's start on its own
+        // ticks, and the device says "waiting" for some seconds before the answer comes.
+        val h = Harness()
+        h.store.startReads = true
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        h.now += DIRECT_NO_ANSWER_MILLIS
+        h.pollFor<CompanionDirectCommand.Again>(40)
+        h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        var polls = 0
+        var begin: CompanionDirectCommand.Begin? = null
+        while (begin == null && polls < 60) {
+            polls++
+            if (!h.session.poll()) continue
+            val answered = polls > 12  // A's answer reaches board B after a dozen polls
+            when (val c = h.last.second) {
+                CompanionDirectCommand.ReadOutgoing -> h.answer(outgoing(if (answered) 2 else 1))
+                CompanionDirectCommand.ReadStart ->
+                    if (answered) h.answer(startAsker()) else h.answer(plainOf(CompanionDirectOperation.START, CompanionDirectStatus.BUSY))
+                is CompanionDirectCommand.Read -> h.answer(read(0, CompanionDirectState.READY, 3uL, scope).takeIf { c.slot == 0 }
+                    ?: BleDirectSessionTest.readEmpty(c.slot))
+                is CompanionDirectCommand.Begin -> begin = c
+                else -> h.answerQuietly(c)
+            }
+        }
+        assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.START, 482913, peopleNearby = true), begin)
+        assertTrue(polls < 30, "began $polls polls in")
+    }
+
+    @Test
     fun noQuietRestartBeforeTheBlockedListIsReadNorForABlockedDevice() {
         val h = Harness()
         h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))

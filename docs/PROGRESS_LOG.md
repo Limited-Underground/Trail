@@ -4,6 +4,23 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
+### OT-0485 The phone begins a quiet restart once the other device answers (I-373 app side)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-373 / I-391 (2026-12-16 bench, R1): board B sent the D-306 restart request and board A answered at once, but
+  board B never got the people-nearby Begin within A's two-minute window. The question for the app: does the phone
+  drop the step after the answer?
+- Checked in code and with a new host test that runs it as the app does: the service reads the device's start on
+  its own ticks, and the device says "waiting" for a dozen polls before the answer comes. The phone sends
+  `Begin(START, code, peopleNearby = true)` as soon as the device reports the start
+  (`V1EndRemoveBlockTest.aQuietRestartBeginsOnceTheOtherDeviceAnswersWhileTheServiceReadsStarts`). No app fault
+  found on this path.
+- What the app would still drop: a restart ends on this phone if the device reports no request (`ReadOutgoing`
+  busy) or no answer before the start is read. Whether board B did that on the bench needs the board's new logs
+  (I-391) or the S24's logcat from the next bench.
+- Checks: the new host test and its file (18 tests); Android unit tests and lint as in CI (results in the PR).
+
 ### OT-0483 The other person's position is asked for while the service runs (I-393)
 
 Part of #100. Desk work; no board or phone touched.
