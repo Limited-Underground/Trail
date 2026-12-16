@@ -288,6 +288,9 @@ pending;
 The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0458-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
+Clear now frees a group's message records, so a board is no longer limited to about four groups in its life
+(I-160; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0473-clear-frees-a-groups-message-records-i-160)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
