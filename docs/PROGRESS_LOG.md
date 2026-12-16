@@ -49,6 +49,41 @@ its fourth copy (about 16 s), and the admin gave up after 2 minutes.
   resend, a new case fails. These join tests are not in the CI matrix (noted as I-397); run here by hand
   against the pinned libsodium. Firmware (ESP-IDF 6.0.2, esp32s3, offline): without Link Test 738,784 B, with Link Test
   1,137,120 B, 0 warnings each. Not bench-tested.
+### OT-0482 Waiting chat requests stay while the same owner's phone is away (I-282)
+
+Part of #100. Desk work; no board or phone touched. Built on I-258 (OT-0472), whose owner generation tells
+owners apart. Coordinator's choice (2026-12-16): build it as I-282 recommends.
+
+- The board forgot every people-nearby state when its phone disconnected or the connection changed
+  (`BoardDiscovery::phone_gone`), including requests from other people waiting for an answer. DESIGN.md 3.5 wants
+  up to 3 to wait in RAM while the phone is away, so they show when it comes back.
+- `phone_gone` now forgets only the phone's own data (its list, its own request, every start, every frame not yet
+  sent) and keeps others' waiting requests (at most 3) with what keeps their copies from showing again (answered
+  and dismissed requests, mutes, the new-request budget). The new `owner_changed` also forgets the waiting
+  requests. `DiscoveryPhoneWatch` remembers the last owner (device, runtime, owner, owner generation) across a
+  disconnect: the same owner reconnecting or on another connection keeps them; another owner generation, after
+  a disconnect or in place of a linked phone, gets `new_owner` and finds none. RAM only; a restart still forgets all.
+- Tests: `discovery_board_tests` 19 (`waiting_requests_stay_for_the_same_owner`: four requests, the newest three
+  held across a disconnect, a reconnect and another connection, the phone's own list and request gone, none for
+  another owner either way); `discovery_requests_tests` 22. Checked by mutation both ways (forgetting on a
+  disconnect, keeping for a new owner): each fails the case. Not bench-tested.
+### OT-0480 The chat pass logs where its time goes (I-396)
+
+Part of #100. Desk work; no board touched. From the 2026-12-16 bench (step N1): the longest chat pass in each
+5-second log window was 185 to 206 ms on both boards, peaks about 1 s.
+
+- Not new in #480: the pass timer arrived with #444, and every bench since shows the same level (window
+  maxima, chats open: 12-14 median 204 to 209 ms, 12-15 204 to 223 ms, 12-16 185 to 206 ms).
+- On the host an idle Ready chat pass does no storage read or write and no signature or key work (20 passes:
+  0 NVS reads, 0 writes, 0 verifies, 0 key exchanges), so the time is spent on the board (PSRAM, flash or
+  driver work the host does not model).
+- `DirectConversationRadio` now measures each step of its pass (owner, pick, rekey, text setup, renewal, offer,
+  text frames, text session, location) with a clock the board sets; the board logs
+  `chat_steps_ms owner=... location=...` beside `loop_timing` whenever a pass took 20 ms or more. The next
+  bench names the slow step; the fix follows from it.
+- Tests: `direct_protected_text_tests` (step times with a fake clock: each reached step measured, a take clears
+  them, none without a clock). Firmware (ESP-IDF 6.0.2, esp32s3, offline): without Link Test
+  738,784 B, with Link Test 1,137,632 B, 0 warnings each. Not bench-tested.
 
 ### OT-0477 The location checklist carries the D-286 to D-291 bench cases (I-345)
 
@@ -101,6 +136,22 @@ Part of #95. Desk work; no board or phone touched.
 - Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,326 of 1,327
   (the new UI test tapped a button not on that page; fixed and `V1MessagesUiTest` rerun, 17 of 17),
   `:app:testReleaseUnitTest` 1,082, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+### OT-0476 Fixed signed-byte vectors for group pair start and binding (I-041)
+
+Part of #95. Desk work; tests only.
+
+- I-041 kept five follow-ups from the fifth review of group pair step 2 (November, host only). Checked against
+  current main: binding IDs are still a per-boot counter, but nothing stored keeps one (the pair records hold
+  epoch and transcript and compare the ID only with the live state) and introduced pairs rekey after every
+  restart (D-059); every introduced-pair start takes a fresh X25519 ephemeral from the board's random source,
+  with a random boot challenge, and the QR join uses Noise XK on libsodium (D-001); unanswered starts back off
+  (20 s doubling, capped at 10 min) and retry with new values (I-159 review); `group_pair_records_tests`
+  checks that a stored pair at the last epoch refuses with `epoch_exhausted`, also after reopening.
+- Still missing was the fifth: fixed signed-byte vectors. `test_signed_byte_vectors` now pins the exact signed
+  bytes of a pair start (258 B) and a binding (340 B) for fixed inputs, so a change to the layout or domain
+  between firmware versions fails the test. The roster's wire bytes are already pinned in the app's
+  `GroupRosterResponseFixture`.
+- Host: `group_pair_tests` 23.
 
 ### OT-0472 The protected link's context carries a real owner generation (I-258)
 
