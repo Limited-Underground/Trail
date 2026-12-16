@@ -4,6 +4,25 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0459 Pair two devices says each phone has its own countdown (I-056)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-056 (owner, 2026-11-15): the two phones' pairing countdowns are not in step. Read from the code: each
+  phone shows its own request's window (5 minutes, D-110) from its own Send to my device; the pairing frames
+  carry no deadline, so neither device knows the other's. The window that started first ends first, and the
+  attempt cannot finish after it.
+- The app now explains it under the countdown on both phones: "The other phone has its own countdown.
+  Pairing has to finish before the first of the two runs out." Not shown once the attempt is cancelled on
+  this phone or the window is over.
+- Not done: one shared countdown. It needs the devices to exchange their deadlines in the pairing frames
+  (a protocol change on the board); the screen is a Debug one, so the explanation was chosen.
+- Host: `V1BoardPairingUiTest` (note shown with the countdown, gone when the window ends). Local Windows run, JDK 17,
+  on main `f79bf7b2`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,320, `:app:testReleaseUnitTest` 1,077,
+  `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+- Phone check: start Pair two devices on both phones a little apart; both show the note under their
+  countdowns.
+
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 
 Part of #95. Desk work; no board or phone was touched.

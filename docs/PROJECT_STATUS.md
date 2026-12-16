@@ -288,6 +288,9 @@ pending;
 The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0458-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
+Pair two devices (Debug) now says under its countdown that each phone has its own and that pairing has to
+finish before the first runs out (I-056; host-tested in a topic, phone check pending;
+[progress entry](PROGRESS_LOG.md#ot-0459-pair-two-devices-says-each-phone-has-its-own-countdown-i-056)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
