@@ -174,14 +174,13 @@ companion::GroupRecordsRoom BoardGroupMessagesRuntime::records_room(const identi
 bool BoardGroupMessagesRuntime::forget_records(const identity::roster::GroupName& group,
                                                const identity::roster::Fingerprint& local, bool numbers) {
     if (!numbers_.ready() || !receive_.ready()) return false;
-    const bool histories =
-        delivery::GroupReceiveState::forget(receive_, local, group) == delivery::GroupReceiveStateError::none;
-    const bool number =
-        !numbers || delivery::GroupMessageNumbers::forget(numbers_, local, group) ==
-                         delivery::GroupMessageNumberError::none;
+    const auto histories = delivery::GroupReceiveState::forget(receive_, local, group);
+    const auto number = numbers ? delivery::GroupMessageNumbers::forget(numbers_, local, group)
+                                : delivery::GroupMessageNumberError::none;
+    // I-160: the error each one returned (0 none); number 255: kept (a member's).
     ESP_LOGI(kTag, "group records freed histories=%u number=%u", static_cast<unsigned>(histories),
-             static_cast<unsigned>(numbers ? number : 2));
-    return histories && number;
+             numbers ? static_cast<unsigned>(number) : 255U);
+    return histories == delivery::GroupReceiveStateError::none && number == delivery::GroupMessageNumberError::none;
 }
 
 bool BoardGroupMessagesRuntime::begin() {

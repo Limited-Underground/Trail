@@ -298,6 +298,11 @@ def run(output, cached_component=None, part="all"):
                   [f5_target], (), " Companion GATT layout migration groups")
             suite("f5_pairing_nvs_tests",
                   [f5_target / "pairing_nvs_storage.cpp", f5_components / "companion/src/direct_conversation_owner.cpp",
+                   f5_components / "delivery/src/group_message_numbers.cpp",
+                   f5_components / "delivery/src/group_receive_state.cpp",
+                   f5_components / "delivery/src/group_inbox.cpp",
+                   f5_components / "delivery/src/group_frame.cpp",
+                   f5_components / "persistence/src/configuration_store.cpp",
                    ROOT / "tests/host/f5_pairing_nvs_tests.cpp"],
                   [ROOT / "tests/host/f5_pairing_nvs_stubs", f5_target, f5_components / "companion/include", *base,
                    f5_components / "identity/include", f5_components / "delivery/include"],

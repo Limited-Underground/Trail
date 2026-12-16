@@ -333,8 +333,9 @@ private:
     std::array<std::uint8_t, persistence::GroupPairIndex::kMaximumSerializedBytes> staged_{};
     std::array<char, 16> staged_key_{};
     std::size_t staged_size_{0};
-    // I-199: a staged roster record erase (Forget). Only g0 to g3 of
-    // ot_group_rost; every other group store still refuses erase.
+    // I-199, I-160: a staged record erase: a roster record (Forget), or a
+    // receive history or sender-number record (Clear). Every other group
+    // store still refuses erase.
     bool staged_erase_{false};
 };
 
