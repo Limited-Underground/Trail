@@ -159,6 +159,14 @@ public:
     }
     bool initiator()const{return candidate_.present?candidate_.initiating_member==member_:member_==1;}
     bool failed()const{return failed_;}
+    // I-396: one service pass of the chat radio. Within it the records
+    // fingerprint, the trust scope and the journal are read once, by the first
+    // check; the clock, the trust guard and the lease checks still run on every
+    // call. A save through this session, a failure or a new pass reads them
+    // again. The owner ends the pass, and drops it after any write of its own.
+    void begin_pass(){pass_open_=true;pass_checked_=false;}
+    void end_pass(){pass_open_=false;pass_checked_=false;}
+    bool in_pass()const{return pass_open_;}
     bool candidate_active()const{return candidate_.present && candidate_.phase!=7;}
     bool can_start()const{return initialized_ && !failed_ && !candidate_active() && active_lease_const()==nullptr;}
     std::uint64_t generation()const{return record_.allocation;}
@@ -248,17 +256,24 @@ private:
     bool current(bool with_journal=true){
         if(failed_ || !source_ready_ || !sample_clock())return false;
         if(!trust_.guard(trust_.context))return fail();
-        if(with_journal){
+        // I-396: inside one pass the durable sources are read once.
+        if(with_journal && !(pass_open_ && pass_checked_)){
             InvitationKey actual{},trusted{};
             if(!source_fingerprint(actual) || actual!=source_digest_ || !trust_.read(trust_.context,trusted) ||
                 trusted!=trust_scope_ || (journal_ready_ && !journal_.exact()))return fail();
+            pass_checked_=pass_open_;
         }
         if(!sample_clock())return false;
         if(!trust_.guard(trust_.context))return fail();
         return !failed_;
     }
     static bool journal_guard(void* p){auto& s=*static_cast<F5RekeySession*>(p);return s.current(false) && (!s.candidate_.present || s.last_now_<s.candidate_.deadline);}
-    bool save(const Journal::Record& r){if(!current() || !journal_.update(r,&journal_guard,this) || !journal_.load(record_))return false;return current();}
+    bool save(const Journal::Record& r){
+        if(!current())return false;
+        pass_checked_=false;  // I-396: the check after a write reads the sources again
+        if(!journal_.update(r,&journal_guard,this) || !journal_.load(record_))return false;
+        return current();
+    }
     bool reserve(){if(record_.allocation>=Journal::kMaxAllocation)return false;auto next=record_;++next.allocation;return save(next);}
     bool candidate_current(){return candidate_.present && last_now_<candidate_.deadline && candidate_.target>=record_.used && candidate_.allocation<=record_.allocation;}
     void discard_candidate(){sodium_memzero(candidate_.secret.data(),32);sodium_memzero(candidate_.shared.data(),32);candidate_=Candidate{};}
@@ -492,11 +507,11 @@ private:
     bool frame_eligible_internal(const Frame& f)const{
         return candidate_.present && last_now_<candidate_.deadline && candidate_.target>=record_.used && same(f,candidate_.outgoing);
     }
-    bool fail(){failed_=true;discard_candidate();for(auto& l:leases_)retire(l);return false;}
+    bool fail(){failed_=true;pass_checked_=false;discard_candidate();for(auto& l:leases_)retire(l);return false;}
     Stores stores_;security::SecureRandomSource& random_;EnrollmentIdentityStore identity_;Journal journal_;
     std::uint64_t conversation_{},(*clock_)(void*){},last_now_{},next_answer_{},next_nudge_{},lease_counter_{};
     void* clock_context_{};Trust trust_;unsigned member_{},active_index_{2};InvitationRole role_{};
-    bool initialized_{},source_ready_{},journal_ready_{},failed_{},busy_{},nudge_{};
+    bool initialized_{},source_ready_{},journal_ready_{},failed_{},busy_{},nudge_{},pass_open_{},pass_checked_{};
     EnrollmentRecoveryState retained_{};InvitationKey local_{},peer_{},trust_scope_{},scope_{},source_digest_{};
     mutable std::array<ProofCache,4> verified_proofs_{};mutable unsigned next_proof_{};
     Journal::Record baseline_{},record_{};Frame last_stale_{};Candidate candidate_{};std::array<Lease,2> leases_{};std::array<Binding,4> empty_{};

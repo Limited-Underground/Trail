@@ -4,6 +4,31 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
+### OT-0486 An idle chat pass checks the conversation's records once (I-396)
+
+Part of #100. Desk work; no board touched. From the 2026-12-16 afternoon bench on f9cb9d60 (the OT-0480 step
+logs), both boards with an open chat and no traffic: `rekey=15-20 text_setup=31-36 text_session=156-160` ms,
+every 5 s; an idle pass took about 200 ms.
+
+- Cause: every readiness check of the F5 rekey session (`ready`, `ready_for_scope`, the text session's
+  `permitted`, the Packet-v1 launch checks) runs `current()`, which hashes all 50 slots of the scope's five
+  record stores, reads the trust scope and checks the journal. The slots come from the RAM copies (bench:
+  cache 5188, NVS 138), so OT-0480's "no storage read on the host" counted only NVS reads; the time is the
+  number of checks. On the host an idle pass made 13 of them: 140 slot reads in rekey, 280 in text setup,
+  1400 in text session, the bench's 1:2:10.
+- Fix: the chat radio opens a pass on the rekey session for each service call (`begin_pass`, ended however
+  service returns). Inside it the first check reads the durable sources; later checks of that pass still check
+  the clock, the trust guard and the lease but do not read them again. A save through the session, a failure,
+  the next pass, the conversation's activation writes and a saved contact-secret half read them again; checks
+  outside a pass (received frames) read them every time, as before.
+- Expected on the board: one check per idle pass, about 16 ms (the rekey step), so the pass is under 50 ms.
+- Tests: `f5_rekey_status_tests` (new: a pass reads the sources once; a changed record is refused at the next
+  pass, at once outside a pass, and by a save inside the pass); `direct_protected_text_tests` (an idle pass
+  reads the records only in the rekey step, 140 reads instead of 1820; a check after the pass reads them
+  again). Mutations (no memo, a pass start or save that keeps it, no pass end, no pass start) each fail a
+  test. Heltec V4 bench target, ESP-IDF 6.0.2: standard 739,152 B, Link Test 1,139,392 B, no warnings.
+  Not bench-tested.
+
 ### OT-0483 The other person's position is asked for while the service runs (I-393)
 
 Part of #100. Desk work; no board or phone touched.
