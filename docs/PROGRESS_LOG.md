@@ -4,6 +4,31 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0474 End group reaches the members; the app names, ends and shows ended groups (I-158, I-381)
+
+Part of #95. Desk work; no board or phone touched. The board command (End group, op 9) and the named roster
+were on main since #353; this finishes the delivery and the app.
+
+- Board: `messaging_roster` and `messaging_signed_roster` now include an ended roster (with an `ended` flag), so
+  F8 delivers the admin's "group ended" roster over each member's pair like any roster. `offer_member_roster`
+  keeps a later roster of a group the board already holds when it ends the group or removes this board (the
+  durable owner checks signature and history); a repeat of the held ended roster counts as a duplicate so the
+  admin stops resending; a new group still needs a plain acceptance (checked in memory before any write). In an
+  ended group no text or position goes or is taken; a "stopped" still goes, so pins clear. Forget (Clear)
+  accepts an ended group (also in `DurableGroupRoster::forget`).
+- App: Create sends the typed name; the administrator's phone offers End group (confirmation: every member's
+  device is told when it next reaches yours) instead of the device-only Delete; a group read back as ended
+  (state 3) shows who ended it with Clear only, its chat keeps the history and sends nothing, and nothing else
+  counts it as live (`V1BoardGroupSummary.active`). Members show by their public names, the administrator too.
+- Found and fixed while testing: a repeat of the ended roster answered `not_member`, which would have made the
+  admin resend it for ever.
+- Tests: `companion_group_owner_tests` 37 (`end_group_reaches_the_member`; the removed-member roster now arrives
+  over the radio path), `group_member_messages_tests` 22 (`test_end_group_reaches_the_member`),
+  `BleGroupRosterSessionTest` (end group, create name), `V1BoardGroupPanelUiTest` (end group, ended card),
+  `V1GroupRulesTest`.
+- Not built: the per-member "reached n of m" progress on the admin's phone, and wiping a member's pair keys on
+  receipt (they go with Clear). Not bench-tested.
+
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 
 Part of #95. Desk work; no board or phone was touched.

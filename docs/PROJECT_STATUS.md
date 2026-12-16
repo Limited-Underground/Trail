@@ -288,6 +288,9 @@ pending;
 The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0458-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
+End group now reaches the members, and the app names a group at Create, ends it for everyone and shows it ended
+(I-158, I-381; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0474-end-group-reaches-the-members-the-app-names-ends-and-shows-ended-groups-i-158-i-381)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
