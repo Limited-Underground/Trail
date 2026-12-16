@@ -4,6 +4,33 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0467 Sharing in a chat can be read and stopped while the chat is not Ready (I-380)
+
+Part of #100. Desk work; no board or phone touched. Follow-up from the I-343 build (OT-0451).
+
+- Stop sharing in a chat was offered only while the chat was Ready: the app found a chat's location scope
+  through its Ready conversation (`BleConfigurationSession.locationTargets`, `directLocationBinding`). While a
+  chat reconnected or renewed its keys, the sharing its device still kept could be neither read nor turned off
+  from the phone. End chat and Block still ended it on the device.
+- The device's Share off and State name a chat by its ID alone (generation 0 is allowed on the wire,
+  `companion_location_codec.hpp`). The session now lists every chat the device has (`directLocationKey`,
+  `listedBindings`): a Ready chat with its exact scope as before, any other by its ID. For a chat without the
+  exact scope only Share off and State go; Share on and Request location are not sent.
+- `BleCompanionRuntime.directLocationAuthority` gives such a chat a limited authority (no binding): its state
+  is read, Stop sharing is queued and retried like any other, Share on and Request answer "not now" at once.
+- Chat options: under "Location can be shared once the chat is connected." a chat that is not Ready now shows
+  the sharing line and Stop sharing while the device shares in it (`V1LocationStopOnly`); nothing more when it
+  shares nothing. No new strings.
+- Side effect, intended: a chat that is reconnecting keeps its sharing state on the phone, so this phone's GPS
+  keeps feeding the device for it (D-287) instead of stopping until the chat is Ready again.
+- Host: `BleCompanionRuntimeTest` (an accepted, not Ready chat: State and Share off go with the chat's ID and
+  generation 0, Share on and Request send nothing), `V1ChatOptionsUiTest` (the line and Stop sharing show and
+  work; gone when the device shares nothing).
+- Bench: share location in a chat, switch the other board off until the chat leaves Ready, open Chat options:
+  the sharing line and Stop sharing are there; tap it: board A's log shows the off for that chat.
+- Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,327,
+  `:app:testReleaseUnitTest` 1,083, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 
 Part of #95. Desk work; no board or phone was touched.
