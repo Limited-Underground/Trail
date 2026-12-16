@@ -2633,6 +2633,8 @@ class BleCompanionRuntime(
             negotiatedMtu<decoded.minimumAttMtu) return failAndRelease(BleRuntimeFailure.PROTOCOL_INFO_FAILED)
         protocolInfo=decoded
         normalProfileConfirmedAfterPromotion=true
+        // I-214: a device set up anew may be another device: its kept group texts are read as old news, not notified.
+        groupChatStore.newBoard()
         operationTimeoutLease?.close();operationTimeoutLease=null
         continueAfterAuthorizationPromotion(companion,claim)
     }

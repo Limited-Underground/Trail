@@ -298,6 +298,9 @@ The historical enrollment evaluation image links again (I-100; built, no device 
 [progress entry](PROGRESS_LOG.md#ot-0460-the-historical-enrollment-evaluation-image-links-again-i-100)).
 A host test now keeps the two Serbian string files (Latin and Cyrillic) in step, string by string (I-123;
 [progress entry](PROGRESS_LOG.md#ot-0462-the-two-serbian-string-files-are-checked-against-each-other-i-123)).
+The Background connection switch now says when a start was refused after Android took it, and a device set
+up anew has its kept group texts shown without notifications (I-214; host-tested in a topic, phone check pending;
+[progress entry](PROGRESS_LOG.md#ot-0463-a-background-start-refused-later-is-said-a-device-set-up-anew-is-read-without-notifying-i-214)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;

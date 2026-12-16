@@ -74,6 +74,32 @@ Part of #323. Desk work; no board or phone touched. A check only: no text was tr
 - `android/docs/LANGUAGES.md` names the test and the list.
 - Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,328,
   `:app:testReleaseUnitTest` 1,085, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+### OT-0463 A background start refused later is said; a device set up anew is read without notifying (I-214)
+
+Part of #95. Desk work; no board or phone touched. Both points come from the 2026-12-03 review of #364.
+
+- (1) Turning Background connection on showed "Couldn't turn on background connection. Try again." only when
+  Android refused the start at once. The service can still refuse inside its own start (Nearby devices taken
+  away in between, the foreground promotion refused, no owner): the switch then stayed off with no word, and
+  the saved choice stayed On. The row now waits 3 s after a start that was taken
+  (`BACKGROUND_CONNECTION_START_WAIT_MILLIS`); if the owner still reports it off, it shows the same message and
+  asks for Off, so the saved choice matches the switch. A start that comes up says nothing.
+- (2) With one group chat store per app process (I-209), the texts another device had kept were notified as new
+  when the phone was set up with that device in the same app run. The phone holds no lasting identity for its
+  device, so the rule follows the route: when a device is set up anew (the Add device claim is accepted,
+  `acceptPromotedNormalInfo`), `V1GroupChatStore.newBoard()` clears the conversation and its notices and the
+  read position, and the device's kept texts are read from the start as old news: shown, not notified. A
+  reconnect to the saved device and a restart of that device behave as before.
+- Not covered: two saved devices swapped without Add device (the app keeps one saved device, so there is no
+  such route today).
+- Host: `V1BluetoothPowerUiTest` (a start taken but never up shows the message after the wait and asks for
+  Off; one that comes up says nothing), `V1GroupChatTest` (a device set up anew: conversation cleared, kept
+  texts not notified; a restart of the same device unchanged).
+- Phone check: (1) not reproducible by hand without taking a permission away mid-start; watch that turning
+  the switch on still works and shows no message. (2) Factory-reset setup or a second board: after Add device,
+  its kept group texts show without a burst of notifications.
+- Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,327,
+  `:app:testReleaseUnitTest` 1,083, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
 
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 
