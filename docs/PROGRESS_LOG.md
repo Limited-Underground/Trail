@@ -67,6 +67,23 @@ owners apart. Coordinator's choice (2026-12-16): build it as I-282 recommends.
   held across a disconnect, a reconnect and another connection, the phone's own list and request gone, none for
   another owner either way); `discovery_requests_tests` 22. Checked by mutation both ways (forgetting on a
   disconnect, keeping for a new owner): each fails the case. Not bench-tested.
+### OT-0480 The chat pass logs where its time goes (I-396)
+
+Part of #100. Desk work; no board touched. From the 2026-12-16 bench (step N1): the longest chat pass in each
+5-second log window was 185 to 206 ms on both boards, peaks about 1 s.
+
+- Not new in #480: the pass timer arrived with #444, and every bench since shows the same level (window
+  maxima, chats open: 12-14 median 204 to 209 ms, 12-15 204 to 223 ms, 12-16 185 to 206 ms).
+- On the host an idle Ready chat pass does no storage read or write and no signature or key work (20 passes:
+  0 NVS reads, 0 writes, 0 verifies, 0 key exchanges), so the time is spent on the board (PSRAM, flash or
+  driver work the host does not model).
+- `DirectConversationRadio` now measures each step of its pass (owner, pick, rekey, text setup, renewal, offer,
+  text frames, text session, location) with a clock the board sets; the board logs
+  `chat_steps_ms owner=... location=...` beside `loop_timing` whenever a pass took 20 ms or more. The next
+  bench names the slow step; the fix follows from it.
+- Tests: `direct_protected_text_tests` (step times with a fake clock: each reached step measured, a take clears
+  them, none without a clock). Firmware (ESP-IDF 6.0.2, esp32s3, offline): without Link Test
+  738,784 B, with Link Test 1,137,632 B, 0 warnings each. Not bench-tested.
 
 ### OT-0477 The location checklist carries the D-286 to D-291 bench cases (I-345)
 

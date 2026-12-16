@@ -232,6 +232,22 @@ public:
     // Stop every radio activity and release the identity (pairing, reset, radio stop).
     void close();
     [[nodiscard]] bool holds_identity() const { return identity_held_; }
+
+    // I-396: where a chat pass spends its time, for the bench log. The board
+    // sets a microsecond clock; without one (host) nothing is measured.
+    enum class Step : std::uint8_t {
+        owner, pick, rekey, text_setup, renew, offer, text_frames, text_session, location, count
+    };
+    static constexpr std::size_t kSteps = static_cast<std::size_t>(Step::count);
+    using MicrosClock = std::int64_t (*)();
+    void set_step_clock(MicrosClock clock) { step_clock_ = clock; }
+    // Each step's longest time in one pass since the last take, in
+    // microseconds; taking clears them.
+    std::array<std::uint32_t, kSteps> take_step_times() {
+        const auto times = step_max_us_;
+        step_max_us_ = {};
+        return times;
+    }
     // The live rekey while it holds the board identity, for the group signers.
     [[nodiscard]] Rekey* identity_holder() { return identity_held_ && rekey_ ? &*rekey_ : nullptr; }
     [[nodiscard]] std::optional<std::size_t> live_slot() const {
@@ -398,6 +414,21 @@ private:
     DirectConversationOwner* owner_{nullptr};
     std::optional<Live> live_;
     std::optional<security_evaluation::F5PairingTrustView> trust_;
+    // I-396: step timing (see take_step_times).
+    void step_begin() {
+        if (step_clock_ != nullptr) step_at_ = step_clock_();
+    }
+    void step_end(Step step) {
+        if (step_clock_ == nullptr) return;
+        const auto at = step_clock_();
+        const auto spent = at > step_at_ ? static_cast<std::uint64_t>(at - step_at_) : 0;
+        auto& most = step_max_us_[static_cast<std::size_t>(step)];
+        most = std::max<std::uint32_t>(most, static_cast<std::uint32_t>(std::min<std::uint64_t>(spent, UINT32_MAX)));
+        step_at_ = at;
+    }
+    MicrosClock step_clock_{nullptr};
+    std::int64_t step_at_{0};
+    std::array<std::uint32_t, kSteps> step_max_us_{};
     std::optional<Rekey> rekey_;
     std::optional<DirectTextSession> text_;
     std::optional<Claim> claim_;

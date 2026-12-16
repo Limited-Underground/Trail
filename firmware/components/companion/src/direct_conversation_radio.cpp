@@ -775,6 +775,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         if (live_) close_live();
         return;
     }
+    step_begin();
     if (!owner_->load()) return;
     // I-323: an End or Block that could not finish (its lanes or scope were
     // not available then) finishes here without the phone asking again.
@@ -786,12 +787,16 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         const auto entry = owner_->entry(live_->slot);
         if (entry.state != DirectEntryState::accepted || !(entry.binding == live_->binding)) close_live();
     }
+    step_end(Step::owner);
     if (!live_) pick(now);
+    step_end(Step::pick);
     if (!live_) return;
     may_send_ = may_send;
 
     Rekey::Frame out{};
-    if (!rekey_->service(out) || rekey_->failed()) {
+    const bool serviced = rekey_->service(out);
+    step_end(Step::rekey);
+    if (!serviced || rekey_->failed()) {
         rest_live(now);
         may_send_ = false;
         return;
@@ -811,6 +816,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
     if (ready) {
         if (!renew_) attempts_ = 0;
         ensure_text(now);
+        step_end(Step::text_setup);
         if (!live_) {
             may_send_ = false;
             return;
@@ -847,14 +853,18 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         offer(start);
     }
 
+    step_end(Step::renew);
     // Rekey frames go first; text uses the same single queue slot.
     send_offer(now);
+    step_end(Step::offer);
     if (text_) {
         take_inbound(now);
         send_name(now);
         send_secret(now);
         send_receipt(now);
+        step_end(Step::text_frames);
         text_->service(now);
+        step_end(Step::text_session);
         if (text_->send_state() == DirectTextSession::SendState::closed) {
             // The lease ended (new keys took over, or a terminal failure): renew soon.
             drop_text();
@@ -891,6 +901,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         // frames (an ACK owed for the other board's request) go first, so a
         // position or an answer never spends its attempt on a busy slot.
         if (text_ && queued_ == Queued::none) share_location(now);
+        step_end(Step::location);
     }
     may_send_ = false;
 }
