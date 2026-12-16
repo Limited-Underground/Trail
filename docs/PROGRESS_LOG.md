@@ -85,7 +85,7 @@ Part of #95. Desk work; no board or phone touched.
   `MeshTrailOperationLogTest.chatRestartExportsOnlyTheStepName`. Android unit tests and lint as in CI (results in
   the PR).
 - Bench: R1 again, with the problem report taken from the S24 afterwards (its operation log shows the steps).
-### OT-0486 A restarted chat shows its history at once; a sent text is followed every second (I-395)
+### OT-0488 A restarted chat shows its history at once; a sent text is followed every second (I-395)
 
 Part of #95. Desk work; no board or phone touched.
 

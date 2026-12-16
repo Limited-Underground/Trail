@@ -366,7 +366,7 @@ and each restart step is kept in the app's operation log (I-373; host-tested in 
 [progress entry](PROGRESS_LOG.md#ot-0485-a-chat-restart-cut-short-by-a-reconnect-goes-again-at-once-and-its-steps-are-logged-i-373)).
 A chat started again shows its history straight after Accept, and a sent text shows Delivered within seconds
 (I-395; host-tested in a topic, bench pending;
-[progress entry](PROGRESS_LOG.md#ot-0486-a-restarted-chat-shows-its-history-at-once-a-sent-text-is-followed-every-second-i-395)).
+[progress entry](PROGRESS_LOG.md#ot-0488-a-restarted-chat-shows-its-history-at-once-a-sent-text-is-followed-every-second-i-395)).
 The other person's shared position now reaches Chat options while the app's service runs; its turn was always
 taken by another read (I-393; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0483-the-other-persons-position-is-asked-for-while-the-service-runs-i-393)).
