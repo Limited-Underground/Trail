@@ -4,6 +4,23 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0476 Fixed signed-byte vectors for group pair start and binding (I-041)
+
+Part of #95. Desk work; tests only.
+
+- I-041 kept five follow-ups from the fifth review of group pair step 2 (November, host only). Checked against
+  current main: binding IDs are still a per-boot counter, but nothing stored keeps one (the pair records hold
+  epoch and transcript and compare the ID only with the live state) and introduced pairs rekey after every
+  restart (D-059); every introduced-pair start takes a fresh X25519 ephemeral from the board's random source,
+  with a random boot challenge, and the QR join uses Noise XK on libsodium (D-001); unanswered starts back off
+  (20 s doubling, capped at 10 min) and retry with new values (I-159 review); `group_pair_records_tests`
+  checks that a stored pair at the last epoch refuses with `epoch_exhausted`, also after reopening.
+- Still missing was the fifth: fixed signed-byte vectors. `test_signed_byte_vectors` now pins the exact signed
+  bytes of a pair start (258 B) and a binding (340 B) for fixed inputs, so a change to the layout or domain
+  between firmware versions fails the test. The roster's wire bytes are already pinned in the app's
+  `GroupRosterResponseFixture`.
+- Host: `group_pair_tests` 23.
+
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 
 Part of #95. Desk work; no board or phone was touched.
