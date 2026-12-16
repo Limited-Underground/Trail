@@ -154,8 +154,9 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
         }
         ui.waitForIdle()
         checkActions("Group")
-        if (press("Delete group")) {
-            checkActions("Delete group")
+        // I-158 / D-231: the administrator ends the group for everyone.
+        if (press(GROUP_END)) {
+            checkActions(GROUP_END)
             press("Cancel")
         }
         for (rule in 1..2) {

@@ -1,5 +1,6 @@
 package io.github.nbjelanovic.otclient
 
+import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
 import io.github.nbjelanovic.otprotocol.CompanionGroupPairState
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -121,6 +122,39 @@ class BleGroupRosterSessionTest {
         (0..3).forEach(h::missing)
         assertTrue(h.session.state.groups.isEmpty() && h.session.state.canCreate)
         assertEquals("Cleared. Its place on this device is free for another group.", h.session.state.notice)
+    }
+
+    @Test
+    fun endGroupEndsItForEveryoneAndTheEndedGroupIsOnlyCleared() {
+        // I-158 / D-231: End group (op 9) on the current scope; the device reads the group back as ended (state 3).
+        val h = Harness()
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        val active = h.session.state.groups.single()
+        assertTrue(active.active && !active.ended)
+        assertTrue(h.session.submit(V1BoardGroupAction.EndGroup(active)))
+        h.expect(wire.message(wire.END_GROUP) + wire.scope())
+        h.deliver(wire.message(wire.END_GROUP) + wire.scope())
+        h.roster(0, state = wire.ENDED)
+        (1..3).forEach(h::missing)
+        val ended = h.session.state.groups.single()
+        assertTrue(ended.ended && !ended.active && !ended.distrusted)
+        assertEquals(GROUP_ENDED_NOTICE, h.session.state.notice)
+        // Nothing more goes into an ended group; it can only be cleared.
+        assertFalse(h.session.submit(V1BoardGroupAction.EndGroup(ended)))
+        assertFalse(h.session.submit(V1BoardGroupAction.Invite(ended, "Crew")))
+        assertTrue(h.session.submit(V1BoardGroupAction.Forget(ended)))
+        h.expect(wire.message(wire.FORGET_GROUP) + wire.scope())
+    }
+
+    @Test
+    fun createCarriesTheGroupName() {
+        // I-158: the device keeps the name in the signed roster.
+        val h = Harness()
+        h.emptyRoster()
+        assertTrue(h.session.submit(V1BoardGroupAction.Create(1, "Crew")))
+        h.expect(assertNotNull(CompanionGroupConfigurationCodec.create(1, "Crew")))
     }
 
     @Test
@@ -360,6 +394,8 @@ internal object GroupRosterResponseFixture {
     const val STOP_TRUST = 3
     const val READ_ROSTER = 4
     const val FORGET_GROUP = 16
+    const val END_GROUP = 9
+    const val ENDED = 3
     const val RECORDS_FULL = 6
     const val UNCERTAIN = 4
     const val MISSING = 5

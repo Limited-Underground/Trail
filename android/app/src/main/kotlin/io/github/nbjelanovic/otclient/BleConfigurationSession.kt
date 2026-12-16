@@ -120,7 +120,7 @@ internal class BleConfigurationSession(
     /** Set when the board has more positions of the group being read; the runtime asks again at once. */
     var groupLocationsWaiting = false
         private set
-    private fun locationGroupIds() = boardGroupState().groups.filter { !it.distrusted && it.locationRule in 1..2 }
+    private fun locationGroupIds() = boardGroupState().groups.filter { it.active && it.locationRule in 1..2 }
         .map { it.groupId }
 
     /** Positions can be asked for: a group shares location and the board did not refuse. */
@@ -142,7 +142,7 @@ internal class BleConfigurationSession(
 
     /** Group texts can be asked for: the board has a group and its software didn't refuse them. */
     val groupChatPollable: Boolean get() = groupMessages != null && groupMessages.available != false &&
-        boardGroupState().groups.any { !it.distrusted }
+        boardGroupState().groups.any { it.active }
 
     /**
      * [laneFree] false: the runtime's shared lane is held for a moment (I-331); the text waits its turn. Another request
@@ -151,7 +151,7 @@ internal class BleConfigurationSession(
     fun sendGroupText(groupId: ULong, text: String, laneFree: Boolean = true): Boolean {
         val messages = groupMessages ?: run { groupChat?.refuse(V1GroupSendGuard.UNAVAILABLE, groupId); return false }
         if (closed) return messages.refuse(groupId, V1GroupSendGuard.LINK_CHANGED)
-        if (boardGroupState().groups.none { it.groupId == groupId && !it.distrusted }) {
+        if (boardGroupState().groups.none { it.groupId == groupId && it.active }) {
             return messages.refuse(groupId, V1GroupSendGuard.NO_GROUP)
         }
         return messages.sendText(groupId, text, laneFree = laneFree && !busy)
@@ -229,7 +229,7 @@ internal class BleConfigurationSession(
      */
     private fun locationTargets(): List<LocationTarget> {
         if (closed || !isCurrent()) return emptyList()
-        val groupTargets = boardGroupState().groups.filter { !it.distrusted && it.locationRule in 1..2 }
+        val groupTargets = boardGroupState().groups.filter { it.active && it.locationRule in 1..2 }
             .mapNotNull { group -> groupLocationBinding(group)?.let { LocationTarget(group, null, it, it.audience.key) } }
         val chatTargets = direct?.listedBindings().orEmpty().mapNotNull { chat ->
             val binding = directLocationBinding(chat)

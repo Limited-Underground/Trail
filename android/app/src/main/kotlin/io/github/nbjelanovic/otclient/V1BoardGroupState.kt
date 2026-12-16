@@ -36,8 +36,12 @@ data class V1BoardGroupSummary(
     val locationRule: Int,
     val members: List<V1BoardGroupMember>,
     val distrusted: Boolean,
+    /** I-158 / D-231: the administrator ended the group for everyone; nothing more goes. */
+    val ended: Boolean = false,
 ) {
-    override fun toString() = "V1BoardGroupSummary(slot=$slot, version=$version, distrusted=$distrusted)"
+    /** The group is live on this device: neither removed from it nor ended. */
+    val active get() = !distrusted && !ended
+    override fun toString() = "V1BoardGroupSummary(slot=$slot, version=$version, distrusted=$distrusted, ended=$ended)"
 }
 
 data class V1BoardGroupMember(
@@ -62,7 +66,10 @@ sealed interface V1BoardGroupAction {
     data object Refresh : V1BoardGroupAction
     /** Reads where the device's QR join is. Changes nothing on the device. */
     data object JoinProgress : V1BoardGroupAction
-    data class Create(val locationRule: Int) : V1BoardGroupAction
+    /** [name] (I-158): kept by the device in the signed roster, so every member sees the same name. */
+    data class Create(val locationRule: Int, val name: String? = null) : V1BoardGroupAction
+    /** I-158 / D-231: the administrator's device ends the group for everyone. */
+    data class EndGroup(val group: V1BoardGroupSummary) : V1BoardGroupAction
     data class StopTrust(val group: V1BoardGroupSummary) : V1BoardGroupAction
     /** I-199 / D-307: the device forgets a group already removed from it and frees its place. */
     data class Forget(val group: V1BoardGroupSummary) : V1BoardGroupAction

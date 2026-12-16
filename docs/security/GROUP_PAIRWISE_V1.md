@@ -515,9 +515,13 @@ until each member acknowledges it. The admin's app shows progress, for example
   confirms; the app shows progress ("Ending, reached 3 of 5"), and Stop trust
   on the ended group stops the resending and wipes the pair keys. A member
   confirms first, then wipes its pair keys. Members do not pass it on to each
-  other (they hold no pairs with each other yet). The resend, confirmation and
-  progress come with F8's group pair channel; the board command and the stored
-  ended state are in place.
+  other (they hold no pairs with each other yet). Built (OT-0474): F8's group
+  pair channel delivers the ended roster like any roster and the member's ACK
+  stops the resending; a member board keeps it for a group it holds (a repeat
+  counts as a duplicate), sends and takes no text or position after it (a
+  "stopped" still goes), and keeps its pair keys until Clear (Forget). Not yet
+  built: the per-member progress on the admin's phone, and wiping a member's
+  pair keys on receipt.
 - **Silent members.** A board stops sending positions to a member it has not
   heard from with the current roster for **10 minutes**, and resumes when it
   hears from that member with the current roster.
