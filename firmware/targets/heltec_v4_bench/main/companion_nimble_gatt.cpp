@@ -1633,6 +1633,23 @@ void service_companion_configuration() {
     ESP_LOGI(kLogTag, "command kind=%u app_stack minimum_free_bytes=%u",
              static_cast<unsigned>(work.request_kind),
              static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+    // I-407: a public profile command (Discoverable, the name people nearby
+    // see): what the phone asked and what came back.
+    {
+        static std::uint32_t logged_profile = 0;
+        const auto trace = g_configuration_dispatcher->public_profile_trace();
+        if (trace.count != logged_profile) {
+            logged_profile = trace.count;
+            ESP_LOGI(kLogTag,
+                     "public profile %s visible=%u revision=%llu -> %s kind=0x%02x reason=%u visible=%u revision=%llu",
+                     trace.request == DeviceNameKind::write ? "write" : "read",
+                     static_cast<unsigned>(trace.request_visible),
+                     static_cast<unsigned long long>(trace.request_revision),
+                     trace.answered ? "answer" : "no answer", static_cast<unsigned>(trace.result),
+                     static_cast<unsigned>(trace.reason), static_cast<unsigned>(trace.result_visible),
+                     static_cast<unsigned long long>(trace.result_revision));
+        }
+    }
     {
     GattLock lock;
     if (!lock || !g_configuration_lane.occupied || g_configuration_lane.token != work.token) return;

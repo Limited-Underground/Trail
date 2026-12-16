@@ -103,6 +103,33 @@ Part of #95. Desk work; no board or phone touched.
 - Bench: R2 (chat by code after End): the new chat shows the old messages straight after Accept; a text shows
   Delivered within a few seconds of the other board taking it.
 
+### OT-0492 The board logs what became of others' probes (I-407)
+
+Part of #100. Desk work; no board touched. On the 2026-12-16 afternoon bench (f9cb9d60, 13:57 to 14:01) people
+nearby on the Note20 found no one, three times. Board A sent its probes; board B received them (its
+`lora_link counters rx` rose by the beacons plus the probes; clock A - B = 9642 s by beacon 1706) and answered
+none, logging nothing.
+
+- Cause, from the logs: board B was not discoverable. On 12-15 it logged `people nearby discoverable=0`; on
+  12-16, in both its boots, it never logged `discoverable=1`, and it logs that line only on a change from off,
+  so a board that starts hidden said nothing. Hidden, it refuses every probe before any reply (correct). Not
+  the deaf time of I-391 (B heard the probes) and not I-282 (`phone_gone` keeps the profile).
+- The board now logs `people nearby discoverable=<0|1> (visible=<0|1> named=<0|1>)` at every profile load (start
+  and each profile write), and `people nearby: probes heard=... answered=... blocked=... hidden=... limited=...`
+  when the counts change: each probe heard is answered or refused as blocked (a blocked device, or the chat
+  list unreadable), hidden (not discoverable or no name) or limited (reply limits, or not asking for people).
+- The bench also showed the S24's Settings with Discoverable on (uiautomator, about 14:00) while board B was
+  hidden: the app and the board disagree. The board now logs each public profile command from the phone:
+  `public profile write visible=... revision=... -> answer kind=0x.. reason=... visible=... revision=...`
+  (a read logs as `read`; `no answer` when none went out), so the next bench shows whether a Discoverable write
+  reached the board and what it answered (a stale revision, for one). The app side is checked separately.
+- Tests: `discovery_board_tests` (a hidden board counts three probes as hidden and the search finds no one;
+  Discoverable on, they are answered or kept quiet as repeats; blocked, refused as blocked; the mutation with
+  no hidden count fails it) and `companion_configuration_dispatcher_tests` (the trace of an applied
+  Discoverable write, of a write on an old revision refused as stale, and of a write that got no result).
+- Heltec V4 bench target, ESP-IDF 6.0.2: standard 739,552 B, Link Test 1,141,168 B, no warnings. Not
+  bench-tested.
+
 ### OT-0483 The other person's position is asked for while the service runs (I-393)
 
 Part of #100. Desk work; no board or phone touched.
