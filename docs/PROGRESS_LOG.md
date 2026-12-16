@@ -20,6 +20,7 @@ Part of #95. Desk work; tests only.
   between firmware versions fails the test. The roster's wire bytes are already pinned in the app's
   `GroupRosterResponseFixture`.
 - Host: `group_pair_tests` 23.
+
 ### OT-0460 Chats outside a group are kept on the phone across an app restart (I-236)
 
 Part of #100. Desk work; no board or phone touched.
