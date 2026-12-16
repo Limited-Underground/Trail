@@ -342,6 +342,9 @@ host-tested in a topic, phone check pending;
 Sharing in a chat can now be read and stopped from the phone also while the chat is not Ready (reconnecting,
 renewing its keys), by the chat's ID (I-380; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0467-sharing-in-a-chat-can-be-read-and-stopped-while-the-chat-is-not-ready-i-380)).
+The other person's shared position now reaches Chat options while the app's service runs; its turn was always
+taken by another read (I-393; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0483-the-other-persons-position-is-asked-for-while-the-service-runs-i-393)).
 An End chat or Block that the link dropped before the device took it now says it was not sent, and the chat
 stays as it was instead of being forgotten later (I-388; host-tested in a topic;
 [progress entry](PROGRESS_LOG.md#ot-0478-an-end-chat-or-block-the-link-dropped-says-it-was-not-sent-and-leaves-the-chat-as-it-was-i-388)).

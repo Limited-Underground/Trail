@@ -4,6 +4,22 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
+### OT-0483 The other person's position is asked for while the service runs (I-393)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-393 (2026-12-16 bench of `ac2144b2`, L1/L2): board B received A's position twice (the 5-minute send and a
+  Request location answer), but the S24's Chat options said "Their location: Not shared".
+- Cause: the phone asks its device for the other person's position every third poll. Since D-295 (OT-0439) the
+  running service also reads the device's start every third poll, queued first, so it took every position turn
+  and the position was never asked for. Host tests never turn those start reads on, so they missed it.
+- Fix: `BleDirectSession.poll` keeps the position's turn when a queued read takes the poll; it goes at the next
+  free poll.
+- Request location (D-288) was right: it showed because the device said A shares.
+- Host test `BleDirectSessionTest.thePositionIsAskedForWhileTheServiceReadsTheDevicesStart` (start reads on, as
+  in the app). Android unit tests and lint as in CI (results in the PR).
+- Bench: repeat L1/L2: with A sharing, the S24's Chat options shows A's distance or "Location received" and its age.
+
 ### OT-0478 An End chat or Block the link dropped says it was not sent and leaves the chat as it was (I-388)
 
 Part of #95. Desk work; no board or phone touched.
