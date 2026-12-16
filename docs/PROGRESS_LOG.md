@@ -20,6 +20,7 @@ Part of #95. Desk work; no board touched.
 - Tests: `group_message_number_tests` 7, `group_receive_state_tests` 7 (the test backends erase only where a
   test allows it), `companion_group_owner_tests` 36 (administrator's group: numbers too; removed member:
   histories only). Not bench-tested.
+
 ### OT-0460 Chats outside a group are kept on the phone across an app restart (I-236)
 
 Part of #100. Desk work; no board or phone touched.
