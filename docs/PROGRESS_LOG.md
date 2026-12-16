@@ -4,6 +4,21 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
+### OT-0478 An End chat or Block the link dropped says it was not sent and leaves the chat as it was (I-388)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-388 (found in review of #471, I-332): End chat and Block mark the chat as ended on this phone when tapped, so
+  the chat is forgotten once the device stops listing it (D-295). If the link dropped before the device took a
+  queued End or Block, or before it answered one already sent, the app dropped it with no word and the mark
+  stayed: a chat the device still had could later be forgotten instead of kept.
+- `BleDirectSession.close()` now says "Not sent: the chat was not ended." or "Not sent: the device was not
+  blocked." in that chat, and the chat is no longer marked as ended here. The mark is also taken back when the
+  device refuses the End or Block, or never answers it.
+- Host test `BleDirectSessionTest.anEndOrBlockTheLinkDroppedSaysNotSentAndLeavesTheChatAsItWas`: a queued End,
+  a Block already out, and a refused End. Android unit tests and lint as in CI (results in the PR).
+- Bench: none needed beyond the normal chat checks; the change only runs when the link drops mid-action.
+
 ### OT-0477 The location checklist carries the D-286 to D-291 bench cases (I-345)
 
 Part of #102. Desk work, documentation only; no board or phone touched.

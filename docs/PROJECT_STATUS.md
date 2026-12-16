@@ -326,6 +326,9 @@ host-tested in a topic, phone check pending;
 Sharing in a chat can now be read and stopped from the phone also while the chat is not Ready (reconnecting,
 renewing its keys), by the chat's ID (I-380; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0467-sharing-in-a-chat-can-be-read-and-stopped-while-the-chat-is-not-ready-i-380)).
+An End chat or Block that the link dropped before the device took it now says it was not sent, and the chat
+stays as it was instead of being forgotten later (I-388; host-tested in a topic;
+[progress entry](PROGRESS_LOG.md#ot-0478-an-end-chat-or-block-the-link-dropped-says-it-was-not-sent-and-leaves-the-chat-as-it-was-i-388)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
