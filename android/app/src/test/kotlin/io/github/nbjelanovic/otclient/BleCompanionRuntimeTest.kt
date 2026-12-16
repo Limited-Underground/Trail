@@ -4213,9 +4213,6 @@ class BleCompanionRuntimeTest {
     fun endChatTappedWhileTheBoardStatusIsReadGoesOnceTheReadEnds() {
         // I-332 (found with I-330): End chat, Block, Accept and the other chat actions tapped while the phone read
         // the board's status (about 3 s every half minute) were turned away by the runtime with no word.
-    fun sharingInAChatThatIsNotReadyIsStillReadAndCanBeTurnedOff() {
-        // I-380: Stop sharing was offered only while the chat was Ready. While it reconnected or renewed its keys the
-        // phone could neither read nor turn off the sharing its device still kept for that chat.
         val store = V1DirectChatStore()
         val f = ConfigurationFixture(profile = 5, withSessionOwner = true, directChat = { _, _ -> }, directStore = store)
         f.name(); f.clock()
@@ -4227,10 +4224,6 @@ class BleCompanionRuntimeTest {
         var holdStatus = false
         var ended = false
         val asked = mutableListOf<CompanionDirectCommand>()
-        val scopeId = java.nio.ByteBuffer.wrap(scope).order(java.nio.ByteOrder.LITTLE_ENDIAN).long
-        var sharing = true
-        // What the phone asked about location: operation, scope ID, generation.
-        val asked = mutableListOf<Triple<Int, Long, Long>>()
         fun result(size: Int, op: CompanionDirectOperation, status: CompanionDirectStatus = CompanionDirectStatus.OK) =
             ByteArray(size).also {
                 "OTDC".encodeToByteArray().copyInto(it); it[4] = 1; it[5] = op.wire.toByte(); it[6] = status.wire.toByte()
@@ -4249,6 +4242,70 @@ class BleCompanionRuntimeTest {
                 is CompanionDirectCommand.PollReceived -> result(8, CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)
                 is CompanionDirectCommand.PollLocation -> result(8, CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
                 else -> error("unexpected $c")
+            }
+        }
+        var served: Pair<Any, UInt>? = null
+        fun serve() {
+            repeat(200) {
+                val connection = f.facade.connections.last()
+                if (connection.commands.isEmpty()) return
+                val frame = f.last()
+                if (served == (connection to frame.exchangeId)) return
+                served = connection to frame.exchangeId
+                when (frame.kind) {
+                    0x0c -> f.respond(0x90, board(checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(frame.payload))))
+                    1 -> if (!holdStatus) f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
+                    else -> error("unexpected request kind ${frame.kind}")
+                }
+            }
+            error("the phone kept asking")
+        }
+        fun runFor(millis: Long) = repeat((millis / 1_000).toInt()) { f.scheduler.advanceBy(1_000); serve() }
+        serve()
+        runFor(5_000)
+        assertEquals(binding, owner.state.directChat.chats.single().conversation.binding)
+
+        // The board's status is being read: the shared lane is held.
+        holdStatus = true
+        repeat(40) { if (f.last().kind != 1) runFor(1_000) }
+        assertEquals(1, f.last().kind, "the status read holds the shared lane")
+        assertTrue(owner.submitDirectAction(V1DirectAction.End(binding)), "kept to go next, not turned away")
+        assertTrue(asked.none { it is CompanionDirectCommand.End })
+        assertTrue(owner.state.directChat.busy)
+        // A second action while that one waits says why.
+        assertFalse(owner.submitDirectAction(V1DirectAction.Block(binding)))
+        assertEquals(V1DirectSendGuard.REQUEST_OUT.notice, owner.state.directChat.noticeFor(binding))
+        // The read ends: End goes at once, and the chat is gone after the next read.
+        holdStatus = false
+        f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
+        serve()
+        assertEquals(CompanionDirectCommand.End(binding), asked.last { it !is CompanionDirectCommand.Read && it !is CompanionDirectCommand.ReadBlocked && it !is CompanionDirectCommand.PollReceived && it !is CompanionDirectCommand.PollLocation })
+        runFor(10_000)
+        assertTrue(owner.state.directChat.chats.isEmpty())
+        assertTrue(asked.none { it is CompanionDirectCommand.Block })
+        observation.close()
+        owner.close()
+    }
+
+    @Test
+    fun sharingInAChatThatIsNotReadyIsStillReadAndCanBeTurnedOff() {
+        // I-380: Stop sharing was offered only while the chat was Ready. While it reconnected or renewed its keys the
+        // phone could neither read nor turn off the sharing its device still kept for that chat.
+        val store = V1DirectChatStore()
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, directChat = { _, _ -> }, directStore = store)
+        f.name(); f.clock()
+        val owner = assertNotNull(f.owner)
+        val observation = checkNotNull(owner.observe {})
+        val peer = ByteArray(32) { (it + 1).toByte() }
+        val scope = ByteArray(32) { (it + 0x41).toByte() }
+        val binding = CompanionDirectBinding(peer, scope)
+        val scopeId = java.nio.ByteBuffer.wrap(scope).order(java.nio.ByteOrder.LITTLE_ENDIAN).long
+        var sharing = true
+        // What the phone asked about location: operation, scope ID, generation.
+        val asked = mutableListOf<Triple<Int, Long, Long>>()
+        fun result(size: Int, op: CompanionDirectOperation, status: CompanionDirectStatus = CompanionDirectStatus.OK) =
+            ByteArray(size).also {
+                "OTDC".encodeToByteArray().copyInto(it); it[4] = 1; it[5] = op.wire.toByte(); it[6] = status.wire.toByte()
             }
         fun board(c: CompanionDirectCommand): ByteArray = when (c) {
             // The device lists the chat, accepted but not Ready: no live keys (generation 0).
@@ -4281,7 +4338,6 @@ class BleCompanionRuntimeTest {
                 served = connection to frame.exchangeId
                 when (frame.kind) {
                     0x0c -> f.respond(0x90, board(checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(frame.payload))))
-                    1 -> if (!holdStatus) f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
                     CompanionLocationCodec.REQUEST_KIND -> f.respond(CompanionLocationCodec.RESPONSE_KIND, location(frame.payload))
                     1 -> f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
                     else -> error("unexpected request kind ${frame.kind}")
@@ -4292,26 +4348,6 @@ class BleCompanionRuntimeTest {
         fun runFor(millis: Long) = repeat((millis / 1_000).toInt()) { f.scheduler.advanceBy(1_000); serve() }
         serve()
         runFor(5_000)
-        assertEquals(binding, owner.state.directChat.chats.single().conversation.binding)
-
-        // The board's status is being read: the shared lane is held.
-        holdStatus = true
-        repeat(40) { if (f.last().kind != 1) runFor(1_000) }
-        assertEquals(1, f.last().kind, "the status read holds the shared lane")
-        assertTrue(owner.submitDirectAction(V1DirectAction.End(binding)), "kept to go next, not turned away")
-        assertTrue(asked.none { it is CompanionDirectCommand.End })
-        assertTrue(owner.state.directChat.busy)
-        // A second action while that one waits says why.
-        assertFalse(owner.submitDirectAction(V1DirectAction.Block(binding)))
-        assertEquals(V1DirectSendGuard.REQUEST_OUT.notice, owner.state.directChat.noticeFor(binding))
-        // The read ends: End goes at once, and the chat is gone after the next read.
-        holdStatus = false
-        f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
-        serve()
-        assertEquals(CompanionDirectCommand.End(binding), asked.last { it !is CompanionDirectCommand.Read && it !is CompanionDirectCommand.ReadBlocked && it !is CompanionDirectCommand.PollReceived && it !is CompanionDirectCommand.PollLocation })
-        runFor(10_000)
-        assertTrue(owner.state.directChat.chats.isEmpty())
-        assertTrue(asked.none { it is CompanionDirectCommand.Block })
         val chat = owner.state.directChat.chats.single().conversation
         assertEquals(binding, chat.binding)
         assertFalse(chat.composerEnabled, "the chat is not Ready")
