@@ -288,6 +288,9 @@ pending;
 The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0458-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
+The Background connection switch now says when a start was refused after Android took it, and a device set
+up anew has its kept group texts shown without notifications (I-214; host-tested in a topic, phone check pending;
+[progress entry](PROGRESS_LOG.md#ot-0463-a-background-start-refused-later-is-said-a-device-set-up-anew-is-read-without-notifying-i-214)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;
