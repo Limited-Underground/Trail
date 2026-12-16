@@ -25,6 +25,7 @@ Part of #100. Desk work; no board or phone touched.
   refused, stored, kept across a restart, a new owner differs), `heltec_v4_bench_target_tests` 32. Builds (ESP-IDF
   6.0.2, esp32s3, offline): without Link Test 738,992 B and with Link Test 1,137,104 B, 0 warnings each. Not
   bench-tested.
+
 ### OT-0460 Chats outside a group are kept on the phone across an app restart (I-236)
 
 Part of #100. Desk work; no board or phone touched.
