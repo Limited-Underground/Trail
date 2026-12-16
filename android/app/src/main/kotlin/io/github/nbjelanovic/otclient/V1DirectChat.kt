@@ -59,11 +59,17 @@ internal object V1DirectChatRules {
     /** I-330: shown when a Send was turned away and no reason came with it (the app between screens, say). */
     const val NOT_SENT = "Not sent. Try again in a moment."
 
+    /** I-254: a minute into a chat by code with no device found. */
+    const val CODE_NOT_FOUND_TYPED = "No device with this code found yet. Check the code."
+    const val CODE_NOT_FOUND_SHOWN = "No device with this code found yet. Check the other person typed this code."
     /** I-332: an action the person tapped (End chat, Block, Accept and the like) that could not go to the device. */
     const val ACTION_NOT_CONNECTED = "Your device isn't connected. Try again when it is."
     const val ACTION_APP_BUSY = "MeshTrail was busy. Try again."
     /** I-332: an Approve or Reject that waited its turn while the device's request changed or closed. */
     const val APPROVAL_CHANGED = "That request is no longer open."
+    /** I-388: an End chat or Block the link dropped before the device confirmed it; the chat stays as it was. */
+    const val END_NOT_SENT = "Not sent: the chat was not ended. Try again when your device is connected."
+    const val BLOCK_NOT_SENT = "Not sent: the device was not blocked. Try again when your device is connected."
     /** I-349: under the other device's ID on the chat-by-code review card. */
     const val REVIEW_HELP = "This is the other device's ID. The chat shows their device's name once it arrives. " +
         "Accept to start the chat; the other person accepts on their phone too."
@@ -921,7 +927,7 @@ internal class BleDirectSession(
                 store.peerLocations.remove(command.binding)
                 store.shareWhenReady.remove(command.binding)
                 readAll()
-            }
+            } else store.model.endUndone(command.binding)  // I-388: the device kept the chat
             is CompanionDirectCommand.Block -> {
                 if (ok) {
                     store.peerLocations.remove(command.binding)
@@ -931,7 +937,10 @@ internal class BleDirectSession(
                     store.afterBlock = true
                     readAll()
                     readBlocked()
-                } else notify("Your device didn't block it. Try again.")
+                } else {
+                    store.model.endUndone(command.binding)  // I-388: the device kept the chat
+                    notify("Your device didn't block it. Try again.")
+                }
             }
             is CompanionDirectCommand.BlockKey -> when (status) {
                 CompanionDirectStatus.OK -> {
@@ -1019,7 +1028,7 @@ internal class BleDirectSession(
 
     fun close() {
         closed = true
-        val waitingSend = userNext ?: statusNext.firstOrNull() ?: textNext.firstOrNull()
+        val waitingSend = userNext ?: statusNext.firstOrNull() ?: textNext.firstOrNull() ?: pending?.command?.takeIf(::ends)
         pending?.let { abandon(it.command) }
         // I-330: a text waiting for the lane never left this phone either: it goes once the chat is back and says
         // nothing about the other device (it doesn't count toward the send pause).
@@ -1050,14 +1059,29 @@ internal class BleDirectSession(
             is CompanionDirectCommand.Send -> store.model.conversations.firstOrNull { it.slot == command.text.slot }
                 ?.let { store.model.deliveryUnknown(it.binding, command.text.messageId) }
             is CompanionDirectCommand.Begin -> store.model.inviteNotSent()
+            // I-388: an End or Block marked the chat ended here when tapped. Unconfirmed, the mark goes and the
+            // chat stays as it was; the screen says it was not sent.
+            is CompanionDirectCommand.End -> notEnded(command.binding, V1DirectChatRules.END_NOT_SENT)
+            is CompanionDirectCommand.Block -> notEnded(command.binding, V1DirectChatRules.BLOCK_NOT_SENT)
             else -> Unit
         }
+    }
+
+    private fun ends(command: CompanionDirectCommand) =
+        command is CompanionDirectCommand.End || command is CompanionDirectCommand.Block
+
+    private fun notEnded(binding: CompanionDirectBinding, notice: String) {
+        store.model.endUndone(binding)
+        notify(notice, binding.takeIf { store.model.conversation(it) != null })
     }
 
     private fun finish(request: Pending) {
         val command = request.command
         store.people.lost(command)
         if (command is CompanionDirectCommand.Begin) store.model.inviteNotSent()
+        // I-388: an End or Block with no answer is not marked as done; the device's next read shows the chat.
+        if (command is CompanionDirectCommand.End) store.model.endUndone(command.binding)
+        if (command is CompanionDirectCommand.Block) store.model.endUndone(command.binding)
         if (command is CompanionDirectCommand.Send) {
             // It may have reached the device; it goes again by itself with the same id (D-264), and the
             // other phone shows it once.

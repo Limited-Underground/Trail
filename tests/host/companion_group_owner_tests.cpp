@@ -193,6 +193,14 @@ public:
     // I-158: rosters the owner stored for messaging (the views go stale).
     void roster_stored(std::uint64_t) noexcept override { ++stored; }
     unsigned stored{0};
+    // I-160: the cleared groups whose message records were freed, and whether
+    // their sender-number record went too.
+    bool forget_group_records(const roster::GroupName& group, const roster::Fingerprint& local,
+                              bool numbers) noexcept override {
+        freed.push_back({group.group_id, numbers});
+        return local != roster::Fingerprint{} && group.admin != roster::Fingerprint{};
+    }
+    std::vector<std::pair<std::uint64_t, bool>> freed;
     GroupConfigurationResult message_result{Operation::send_group_text, Status::unavailable};
 
     // I-158: the board's public name, as the platform cuts it for the roster.
@@ -1659,6 +1667,8 @@ void forget_frees_the_place_of_a_removed_group() {
     const auto forgotten = f.execute(f.owner, forget_command(scopes[0]));
     CHECK(forgotten.status == Status::ok && forgotten.scope == scopes[0]);
     CHECK(f.platform.wiped == std::vector<std::uint64_t>{11});
+    // I-160: its message records go, the sender numbers too (this board was its administrator).
+    CHECK((f.platform.freed == std::vector<std::pair<std::uint64_t, bool>>{{11, true}}));
     CHECK(f.rosters.erases == 1 && !f.rosters.records.count("g0") && f.rosters.records.size() == 3);
     CHECK(f.execute(f.owner, read_roster(0)).status == Status::missing);
     // A repeat after a lost answer is ok and writes nothing.
@@ -1767,7 +1777,10 @@ void a_group_this_board_was_removed_from_shows_removed_and_is_forgotten() {
     CHECK(first.status == Status::ok && first.fragment.state == ReadState::distrusted);
     CHECK(first.scope.group_id == group && first.fragment.total_bytes == v3_size);
     joiner.platform.wiped.clear();
+    joiner.platform.freed.clear();
     CHECK(joiner.execute(joiner.owner, forget_command(first.scope)).status == Status::ok);
+    // I-160: its receive histories go; a member may be invited back, so its sender numbers stay (I-199).
+    CHECK((joiner.platform.freed == std::vector<std::pair<std::uint64_t, bool>>{{group, false}}));
     CHECK(joiner.platform.wiped == std::vector<std::uint64_t>{group});  // its pair keys go too
     CHECK(joiner.rosters.records.empty() && joiner.execute(joiner.owner, read_roster(0)).status == Status::missing);
 }

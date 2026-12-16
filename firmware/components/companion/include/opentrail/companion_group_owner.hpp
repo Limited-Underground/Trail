@@ -42,6 +42,17 @@ public:
                                                               const identity::roster::Fingerprint& /*local*/) noexcept {
         return GroupRecordsRoom::room;
     }
+    // I-160: a cleared (forgotten) group's message records go: every receive
+    // history `local` holds for `group`, and, when `numbers` is true, its
+    // sender-number record too (only for a group `local` can never send in
+    // again: ended, or administered by this board). False when that could not
+    // be confirmed; the group stays forgotten either way. The default (no
+    // messaging) has none.
+    [[nodiscard]] virtual bool forget_group_records(const identity::roster::GroupName& /*group*/,
+                                                    const identity::roster::Fingerprint& /*local*/,
+                                                    bool /*numbers*/) noexcept {
+        return true;
+    }
     // F8 step 2e: where this board's QR group join is now. The default has none.
     [[nodiscard]] virtual GroupJoinProgress join_progress() noexcept { return {}; }
     // F8 member messages: Send Group Text, Read Group Messages and Group

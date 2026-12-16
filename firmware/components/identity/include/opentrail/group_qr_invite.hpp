@@ -34,6 +34,14 @@ inline constexpr std::uint64_t kFirstCreationMs = 15000;
 inline constexpr std::uint64_t kLaterCreationMs = 10000;
 inline constexpr std::uint64_t kFirstCopyMs = 6500;
 inline constexpr std::uint64_t kLaterCopyMs = 3000;
+// I-392 (bench 2026-12-16): both boards repeated on nearly the same fixed
+// rhythm, so one board's frame kept going out while the other transmitted,
+// and the joiner went quiet after its fourth copy. A repeat now waits its
+// spacing plus a random jitter (below kCopyJitterMs, from the board's random
+// source), and after the quick copies a frame keeps going every kSlowCopyMs
+// until the join's own deadline.
+inline constexpr std::uint64_t kCopyJitterMs = 1000;
+inline constexpr std::uint64_t kSlowCopyMs = 8000;
 
 enum class Side : std::uint8_t { joiner = 1, admin = 2 };
 enum class Kind : std::uint8_t {
@@ -145,14 +153,18 @@ private:
 // A scheduler may retry only the first exact local frame of each phase.
 // Admission is checked afresh immediately before a send; queued work alone
 // does not spend a copy. This is a host policy model, with no radio callbacks.
+// I-392: `jitter_ms` (below kCopyJitterMs) is added to the wait before the
+// next copy of that frame; after the quick copies (70 for a start, 4 for the
+// others) a frame other than the start may still go every kSlowCopyMs.
 class Copies {
 public:
     bool offer(const RadioFrame& frame, const Timing&, std::uint64_t now);
-    bool accepted(const RadioFrame& frame, const Timing&, std::uint64_t now);
+    bool accepted(const RadioFrame& frame, const Timing&, std::uint64_t now, std::uint64_t jitter_ms = 0);
 private:
     std::array<RadioFrame, 11> frame_{};
     std::array<unsigned, 11> accepted_{};
     std::array<std::uint64_t, 11> accepted_at_{};
+    std::array<std::uint64_t, 11> jitter_{};
     std::optional<Timing> timing_;
     std::uint64_t last_{};
 };
