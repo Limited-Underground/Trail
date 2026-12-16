@@ -62,6 +62,29 @@ Part of #95. Desk work; no board or phone touched.
 - Host tests: `V1TextLimitTest`, `V1BoardGroupJoinRefreshTest.aJoinedNoteGoesWithItsGroup`. `V1GroupChatUiTest` and
   `V1QuickStatusUiTest` typed past the limit to see the refusal; they now check that the box stops at it. Android
   unit tests and lint as in CI (results in the PR).
+### OT-0485 A chat restart cut short by a reconnect goes again at once, and its steps are logged (I-373)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-373 / I-391 (2026-12-16 bench, R1): board B sent the D-306 restart request and board A answered at once, but
+  the S24 never began the people-nearby pairing; 128 s later it sent a plain code Begin, which only the person's
+  Start a chat sends. The board side behaved as designed (I-391, #492).
+- When the device reports the start, the phone begins at once: a new host test runs it as the app does (service
+  start reads on, the device saying "waiting" first).
+- The bench's own cause turned out to be on the board: a later R1 showed board B never takes board A's answer
+  (I-391, with the firmware session). This change is a separate safeguard on the phone.
+- A new connection (`V1PeopleNearby.linkChanged`) ends the phone's quiet restart, and the device forgets the
+  request with the old connection. D-309's quiet reconnect after a slow request is one such connection. The next
+  try then waited `DIRECT_AUTO_RESTART_MILLIS` (10 minutes). Now a quiet restart cut short by a new connection
+  goes again on the new one; a restart the other device did not answer still waits 10 minutes (D-306).
+- The S24 kept no log of the restart. Each step now goes to the app's operation log by name only (`Chat restart:
+  ASKED`, `ASK_TAKEN`, `ANSWERED`, `START_READ`, `LINK_CHANGED`, `NO_ANSWER`, `NO_REQUEST`, `CONNECTED` and the
+  others in `V1RestartStep`), so the next bench shows where a restart stops.
+- Host tests: `V1EndRemoveBlockTest.aQuietRestartBeginsOnceTheOtherDeviceAnswersWhileTheServiceReadsStarts`,
+  `aQuietRestartCutShortByANewConnectionGoesAgainOnIt`, `aQuietRestartTheOtherDeviceNeverAnsweredWaitsItsTenMinutes`,
+  `MeshTrailOperationLogTest.chatRestartExportsOnlyTheStepName`. Android unit tests and lint as in CI (results in
+  the PR).
+- Bench: R1 again, with the problem report taken from the S24 afterwards (its operation log shows the steps).
 
 ### OT-0483 The other person's position is asked for while the service runs (I-393)
 

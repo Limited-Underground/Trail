@@ -122,6 +122,86 @@ class V1EndRemoveBlockTest {
     }
 
     @Test
+    fun aQuietRestartBeginsOnceTheOtherDeviceAnswersWhileTheServiceReadsStarts() {
+        // I-373 / I-391 (2026-12-16 bench, R1): board B sent the restart and board A answered at once, but board B
+        // never got the people-nearby Begin. Here as in the app: the service reads the device's start on its own
+        // ticks, and the device says "waiting" for some seconds before the answer comes.
+        val h = Harness()
+        h.store.startReads = true
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        h.now += DIRECT_NO_ANSWER_MILLIS
+        h.pollFor<CompanionDirectCommand.Again>(40)
+        h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        var polls = 0
+        var begin: CompanionDirectCommand.Begin? = null
+        while (begin == null && polls < 60) {
+            polls++
+            if (!h.session.poll()) continue
+            val answered = polls > 12  // A's answer reaches board B after a dozen polls
+            when (val c = h.last.second) {
+                CompanionDirectCommand.ReadOutgoing -> h.answer(outgoing(if (answered) 2 else 1))
+                CompanionDirectCommand.ReadStart ->
+                    if (answered) h.answer(startAsker()) else h.answer(plainOf(CompanionDirectOperation.START, CompanionDirectStatus.BUSY))
+                is CompanionDirectCommand.Read -> h.answer(read(0, CompanionDirectState.READY, 3uL, scope).takeIf { c.slot == 0 }
+                    ?: BleDirectSessionTest.readEmpty(c.slot))
+                is CompanionDirectCommand.Begin -> begin = c
+                else -> h.answerQuietly(c)
+            }
+        }
+        assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.START, 482913, peopleNearby = true), begin)
+        assertTrue(polls < 30, "began $polls polls in")
+    }
+
+    @Test
+    fun aQuietRestartCutShortByANewConnectionGoesAgainOnIt() {
+        // I-373 (2026-12-16 bench, R1): the restart was asked and answered, but the phone never began the pairing.
+        // A new connection (D-309's quiet reconnect after a slow request) ends the phone's restart and the device
+        // forgets the request; the next try waited 10 minutes. Now it goes again on the new connection, and each
+        // step is logged by name.
+        val h = Harness()
+        val steps = mutableListOf<V1RestartStep>()
+        h.store.people.step = { steps += it }
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        h.now += DIRECT_NO_ANSWER_MILLIS
+        h.pollFor<CompanionDirectCommand.Again>(40)
+        h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        assertEquals(listOf(V1RestartStep.ASKED, V1RestartStep.ASK_TAKEN), steps)
+        // The link drops and comes back before the start was read.
+        h.elapsed += 5_000
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        assertEquals(V1RestartStep.LINK_CHANGED, steps[2])
+        assertEquals(V1RestartStep.NOT_CONNECTED, steps[3])
+        val again = h.pollFor<CompanionDirectCommand.Again>(40)
+        assertContentEquals(peer, again.peer)
+        h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        h.pollFor<CompanionDirectCommand.ReadStart>(20); h.answer(startAsker())
+        assertTrue(h.session.poll())
+        assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.START, 482913, peopleNearby = true), h.last.second)
+        assertTrue(V1RestartStep.START_READ in steps)
+        assertNull(h.session.state().people.again, "still nothing shown")
+    }
+
+    @Test
+    fun aQuietRestartTheOtherDeviceNeverAnsweredWaitsItsTenMinutes() {
+        // D-306: a person only away is asked again at most every 10 minutes; a new connection does not change that.
+        val h = Harness()
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        h.now += DIRECT_NO_ANSWER_MILLIS
+        h.pollFor<CompanionDirectCommand.Again>(40)
+        h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        h.pollFor<CompanionDirectCommand.ReadOutgoing>(20); h.answer(outgoing(3))  // no answer
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        repeat(40) { if (h.session.poll()) keepChat(h) }
+        assertEquals(1, h.sent.count { it.second is CompanionDirectCommand.Again })
+    }
+
+    @Test
     fun noQuietRestartBeforeTheBlockedListIsReadNorForABlockedDevice() {
         val h = Harness()
         h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
