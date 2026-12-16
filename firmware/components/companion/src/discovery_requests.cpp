@@ -401,4 +401,10 @@ void PeerRequestOwner::reset() {
     // latest_ms_ stays: a reset does not move the clock back.
 }
 
+void PeerRequestOwner::phone_gone() {
+    outgoing_.reset();
+    starts_ = {};
+    target_start_.reset();
+}
+
 }  // namespace opentrail::companion::discovery

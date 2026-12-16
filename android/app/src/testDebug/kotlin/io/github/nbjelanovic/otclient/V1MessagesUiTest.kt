@@ -187,6 +187,36 @@ class V1MessagesUiTest {
         ui.runOnIdle { assertEquals(V1DirectAction.EnterCode(123456), actions.last()) }
     }
 
+    @Test fun aCodeThatFindsNoDeviceSaysSoAfterAMinute() {
+        // I-254: a mistyped code kept "looking" until it ran out, with no hint on the phone.
+        var state by mutableStateOf(V1DirectChatState(available = true))
+        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {}, directChat = state,
+            onDirectAction = { true }, connected = true) } }
+        ui.onNodeWithText("Start a chat").performClick()
+        ui.runOnIdle {
+            state = state.copy(invite = V1DirectInvite.Waiting(io.github.nbjelanovic.otprotocol.CompanionDirectRole.JOIN, 123456))
+        }
+        ui.onNodeWithText("Your device is looking for the other device.").assertExists()
+        ui.mainClock.advanceTimeBy(V1_CODE_NOT_FOUND_MILLIS - 1_000)
+        ui.onNodeWithText(V1DirectChatRules.CODE_NOT_FOUND_TYPED).assertDoesNotExist()
+        ui.mainClock.advanceTimeBy(2_000)
+        ui.onNodeWithText(V1DirectChatRules.CODE_NOT_FOUND_TYPED).performScrollTo().assertExists()
+        // The person who shows the code is told to check what the other person typed.
+        ui.runOnIdle {
+            state = state.copy(invite = V1DirectInvite.Waiting(io.github.nbjelanovic.otprotocol.CompanionDirectRole.START, 482913))
+        }
+        ui.onNodeWithText(V1DirectChatRules.CODE_NOT_FOUND_SHOWN).assertDoesNotExist()
+        ui.mainClock.advanceTimeBy(V1_CODE_NOT_FOUND_MILLIS + 1_000)
+        ui.onNodeWithText(V1DirectChatRules.CODE_NOT_FOUND_SHOWN).performScrollTo().assertExists()
+        // A chat started again from Contacts has no code to check.
+        ui.runOnIdle {
+            state = state.copy(invite = V1DirectInvite.Waiting(io.github.nbjelanovic.otprotocol.CompanionDirectRole.START,
+                482913, again = true))
+        }
+        ui.mainClock.advanceTimeBy(V1_CODE_NOT_FOUND_MILLIS + 1_000)
+        ui.onNodeWithText(V1DirectChatRules.CODE_NOT_FOUND_SHOWN).assertDoesNotExist()
+    }
+
     @Test fun aReadyChatIsListedAndOpensWithItsComposer() {
         val binding = io.github.nbjelanovic.otprotocol.CompanionDirectBinding(ByteArray(32) { (it + 1).toByte() },
             ByteArray(32) { (it + 0x41).toByte() })

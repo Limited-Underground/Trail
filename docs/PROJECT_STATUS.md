@@ -294,6 +294,22 @@ out behind a quick status (A-5), and a look not saved on first open is said (A-2
 Clear now frees a group's message records, so a board is no longer limited to about four groups in its life
 (I-160; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0473-clear-frees-a-groups-message-records-i-160)).
+A chat code that finds no device now says so after a minute, instead of looking until the code runs out
+(I-254; host-tested in a topic, phone check pending;
+[progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).
+A host case now covers a chat whose verified record names another chat: the radio does not open it (I-191;
+[progress entry](PROGRESS_LOG.md#ot-0475-a-host-case-for-a-chat-whose-verified-record-names-another-chat-i-191)).
+Group join repeats now carry a random jitter and go on until the join's deadline, and a joiner resends Noise
+message 1 when the admin's Reply comes again without Noise 2 (I-392; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0479-group-join-repeats-are-jittered-and-go-on-until-the-deadline-i-392)).
+Group pair starts and bindings now have fixed signed-byte vectors (I-041; host-tested in a topic;
+[progress entry](PROGRESS_LOG.md#ot-0476-fixed-signed-byte-vectors-for-group-pair-start-and-binding-i-041)).
+Chat requests from others now wait on the board while the same owner's phone is away, up to 3, and are
+forgotten for another owner (I-282; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0482-waiting-chat-requests-stay-while-the-same-owners-phone-is-away-i-282)).
+The chat pass now logs where its time goes, step by step; the ~200 ms pass was already there at #444, not new in
+#480 (I-396; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0480-the-chat-pass-logs-where-its-time-goes-i-396)).
 The protected link's context now carries the stored owner's generation, a fresh random value per owner (I-258;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0472-the-protected-links-context-carries-a-real-owner-generation-i-258)).
@@ -329,6 +345,9 @@ host-tested in a topic, phone check pending;
 Sharing in a chat can now be read and stopped from the phone also while the chat is not Ready (reconnecting,
 renewing its keys), by the chat's ID (I-380; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0467-sharing-in-a-chat-can-be-read-and-stopped-while-the-chat-is-not-ready-i-380)).
+An End chat or Block that the link dropped before the device took it now says it was not sent, and the chat
+stays as it was instead of being forgotten later (I-388; host-tested in a topic;
+[progress entry](PROGRESS_LOG.md#ot-0478-an-end-chat-or-block-the-link-dropped-says-it-was-not-sent-and-leaves-the-chat-as-it-was-i-388)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;

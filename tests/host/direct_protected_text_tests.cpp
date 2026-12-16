@@ -923,7 +923,8 @@ public:
         : side_(side), radio_(radio), scopes_(scopes), packets_(packets) {}
     std::uint64_t now_ms() override { return side_.now; }
     bool scope_stores(std::size_t slot, DirectScopeStores& out) override {
-        auto& board = side_.board;
+        // I-191: a port may lend another side's memory stores (another chat).
+        auto& board = lend ? lend->board : side_.board;
         if (scopes_) {
             auto* scope = scopes_->scope(slot);
             if (!scope) return false;
@@ -936,8 +937,9 @@ public:
         }
         membership_.emplace(board.backend, EvaluationNamespace::membership);
         evidence_.emplace(board.backend, EvaluationNamespace::enrollment);
+        auto& lent = lend ? *lend : side_;
         out = {&board.journal, &board.binding, &board.completion, &*membership_, &*evidence_,
-               &side_.state, &side_.tail};
+               &lent.state, &lent.tail};
         return true;
     }
     persistence::PersistentStorage* acquire_identity() override {
@@ -1014,6 +1016,8 @@ public:
 
     bool held{false}, retire_fails{false};
     unsigned claims{0}, retires{0};
+    // I-191: the memory stores this port lends instead of its own side's.
+    Side* lend{nullptr};
 private:
     Side& side_;
     QueuedRadio& radio_;
@@ -1327,6 +1331,19 @@ void radio_conversation() {
     CHECK(radio_b->received(slot_b, gen_b + 1, 0, in) == DirectResult::stale);
     CHECK(radio_a.delivery(slot_a, gen_a, 7, phase) == DirectResult::ok &&
           phase == DirectConfigurationDelivery::delivered);
+
+    f5_test::active_case = "I-396: chat pass step times";
+    CHECK((radio_a.take_step_times() == std::array<std::uint32_t, DirectConversationRadio::kSteps>{}));
+    static std::int64_t fake_us = 0;
+    radio_a.set_step_clock(+[]() -> std::int64_t { return fake_us += 1000; });
+    radio_a.service(true, true);
+    const auto steps = radio_a.take_step_times();
+    // Each step the pass reached took one tick of the fake clock (1000 us).
+    CHECK(steps[static_cast<std::size_t>(DirectConversationRadio::Step::owner)] == 1000);
+    CHECK(steps[static_cast<std::size_t>(DirectConversationRadio::Step::rekey)] == 1000);
+    CHECK(steps[static_cast<std::size_t>(DirectConversationRadio::Step::text_session)] == 1000);
+    CHECK((radio_a.take_step_times() == std::array<std::uint32_t, DirectConversationRadio::kSteps>{}));
+    radio_a.set_step_clock(nullptr);
 
     f5_test::active_case = "chat radio: a queued copy past its delivery time never launches";
     CHECK(radio_a.send(slot_a, gen_a, 12, hello.data(), hello.size()) == DirectResult::ok);
@@ -2739,6 +2756,99 @@ void radio_bench_air(bool renewal) {
     }
 }
 
+
+// I-191: a chat goes on the radio (and so renews its keys) only when its
+// scope's verified D-112 record names exactly that chat. Board B also made a
+// chat with board C (same board identity, other stores); when B's port lends
+// that chat's stores for B's chat with A, the record reads fine but names the
+// other chat, so the radio does not open it, holds no identity and sends
+// nothing. B's own stores open it.
+void radio_scope_names_another_chat() {
+    namespace se = opentrail::security_evaluation;
+    f5_test::active_case = "I-191: chats A-B and C-B, same identity on B";
+    fake::reset();
+    struct Chat {
+        Board x, y;
+        Side sx, sy;
+        QueuedRadio qx, qy;
+        EndlessRandom rx, ry;
+        BoardRadioPort px, py;
+        DirectConversationRadio radio_x, radio_y;
+        AuthenticatedPairing fx, fy;
+        RadioPairing pairing_x, pairing_y;
+        MemoryCatalog cx, cy;
+        Owner owner_x, owner_y;
+        std::optional<DirectBinding> binding_x, binding_y;
+        Chat(unsigned x_seed, unsigned y_seed, unsigned entropy)
+            : x(InvitationRole::initiator, x_seed, 100, true), y(InvitationRole::responder, y_seed, 50100, true),
+              sx(x, 31), sy(y, 131), rx(entropy), ry(entropy + 1), px(sx, qx, nullptr, nullptr),
+              py(sy, qy, nullptr, nullptr), radio_x(px, qx, rx), radio_y(py, qy, ry), fx(sx, nullptr),
+              fy(sy, nullptr), pairing_x(fx, nullptr), pairing_y(fy, nullptr), owner_x(cx, pairing_x, radio_x),
+              owner_y(cy, pairing_y, radio_y) {
+            radio_x.bind(owner_x);
+            radio_y.bind(owner_y);
+            pairing_x.bind(radio_x);
+            pairing_y.bind(radio_y);
+            begin(owner_x, x);
+            begin(owner_y, y);
+            const auto ticket_x = owner_x.request(), ticket_y = owner_y.request();
+            Limits limits{};
+            limits.direct_completion = true;
+            const auto result = pairing_adapter_test::drive(x, y, -1, -1, f5_test::pairing_code,
+                pairing_adapter_test::TailFault::none, limits, false, [&](std::uint64_t) {
+                    if (binding_x) return;
+                    const auto review_x = pairing_x.reviewed(ticket_x), review_y = pairing_y.reviewed(ticket_y);
+                    if (!review_x || !review_y) return;
+                    CHECK(owner_x.accept(x.authority.value, ticket_x) == DirectResult::ok);
+                    CHECK(owner_y.accept(y.authority.value, ticket_y) == DirectResult::ok);
+                    binding_x = review_x;
+                    binding_y = review_y;
+                });
+            CHECK(result.a == Outcome::paired && result.b == Outcome::paired && binding_x && binding_y);
+            CHECK(owner_x.finish(x.authority.value, ticket_x) == DirectResult::ok);
+            CHECK(owner_y.finish(y.authority.value, ticket_y) == DirectResult::ok);
+            for (auto* board : {&x, &y}) {
+                board->adapter.reset();
+                (void)board->session->close();
+                board->session.reset();
+            }
+        }
+    };
+    auto ab = std::make_unique<Chat>(1, 81, 1);
+    auto cb = std::make_unique<Chat>(5, 81, 11);
+    CHECK(ab->binding_y && cb->binding_y && ab->binding_y->scope != cb->binding_y->scope);
+    CHECK(f5_test::local_identity(ab->y) == f5_test::local_identity(cb->y));
+    // B's record for its chat with C reads under B's identity and names that chat.
+    {
+        se::F5PairingTrustView view(cb->y.journal, cb->y.backend.at(0, EvaluationNamespace::enrollment),
+                                    cb->y.binding, cb->y.completion, f5_test::local_identity(ab->y));
+        se::InvitationKey named{};
+        CHECK(view.read(named) && named == cb->binding_y->scope);
+        view.retire();
+    }
+
+    f5_test::active_case = "I-191: the record names another chat: not opened";
+    auto& b = *ab;
+    const auto slot = *b.owner_y.scope_slot(*b.binding_y);
+    CHECK(b.owner_y.entry(slot).state == DirectEntryState::accepted);
+    b.py.lend = &cb->sy;
+    b.sy.now = 200000;
+    for (int i = 0; i < 3; ++i) {
+        b.radio_y.service(true, true);
+        b.sy.now += 1000;
+    }
+    CHECK(!b.radio_y.live_slot() && !b.radio_y.holds_identity() && !b.py.held && !b.qy.queued);
+    CHECK(b.py.claims == 0);
+
+    f5_test::active_case = "I-191: its own record: opened";
+    b.py.lend = nullptr;
+    b.sy.now += DirectConversationRadio::kSlotRestMs + 1000;
+    b.radio_y.service(true, true);
+    CHECK(b.radio_y.live_slot() == std::optional<std::size_t>{slot} && b.radio_y.holds_identity() && b.py.held);
+    b.radio_y.service(false, true);
+    CHECK(!b.radio_y.live_slot() && !b.py.held);
+}
+
 }  // namespace direct_text_test
 
 namespace direct_text_test {
@@ -2977,6 +3087,12 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "silent-block") == 0) {
         direct_text_test::radio_contact_secret_and_silent_block();
         std::cout << "PASS 1 direct protected text groups (silent-block)\n";
+        return 0;
+    }
+    // I-191: the scope's verified record names another chat.
+    if (argc == 2 && std::strcmp(argv[1], "scope-mismatch") == 0) {
+        direct_text_test::radio_scope_names_another_chat();
+        std::cout << "PASS 1 direct protected text groups (scope-mismatch)\n";
         return 0;
     }
     if (argc == 2 && std::strcmp(argv[1], "peer-name") == 0) {

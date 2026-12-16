@@ -44,6 +44,9 @@ sealed interface V1DirectInvite {
 /** Text message ids stay below the board's location id space (top bit set). */
 internal const val TEXT_ID_MAX = 0x7fff_ffffu
 
+/** I-254: how long a chat by code looks before the screen says no device with that code was found yet. */
+internal const val V1_CODE_NOT_FOUND_MILLIS = 60_000L
+
 /** D-295: how long a chat the device dropped by itself keeps its messages for the same device's new chat. */
 internal const val DIRECT_CARRY_MILLIS = 10L * 60_000L
 
@@ -401,6 +404,14 @@ class V1DirectConversations(
         save()
         return CompanionDirectCommand.Block(binding)
     }
+
+    /** I-388: an End or Block the device never confirmed: the chat is no longer marked as ended here. */
+    fun endUndone(binding: CompanionDirectBinding) {
+        if (endedHere.remove(binding)) save()
+    }
+
+    /** Whether this phone ended or blocked [binding] and waits for the device to stop listing it. */
+    fun endedHere(binding: CompanionDirectBinding): Boolean = binding in endedHere
 
     /**
      * Null unless the composer is enabled; the board checks the generation again. [refused] hears which check
