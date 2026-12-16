@@ -1345,6 +1345,40 @@ void radio_conversation() {
     CHECK((radio_a.take_step_times() == std::array<std::uint32_t, DirectConversationRadio::kSteps>{}));
     radio_a.set_step_clock(nullptr);
 
+    f5_test::active_case = "I-396: an idle chat pass reads the conversation's records once";
+    {
+        // Board A's scope records, as slot reads (RAM copies or NVS): the
+        // step clock counts them. On the 2026-12-16 bench every check of the
+        // rekey session read them again, about 16 ms each, and an idle pass
+        // took about 200 ms; now its first check reads them, the rest of the
+        // pass does not.
+        static target::DirectNvsStorage* counted = nullptr;
+        counted = &native;
+        radio_a.service(true, true);
+        radio_a.set_step_clock(+[]() -> std::int64_t {
+            const auto st = counted->stats();
+            return static_cast<std::int64_t>(st.cache_hits) + st.nvs_reads;
+        });
+        native.reset_stats();
+        radio_a.service(true, true);
+        const auto reads = radio_a.take_step_times();
+        radio_a.set_step_clock(nullptr);
+        const auto at = [&](DirectConversationRadio::Step step) { return reads[static_cast<std::size_t>(step)]; };
+        const auto st = native.stats();
+        const auto total = st.cache_hits + st.nvs_reads;
+        std::fprintf(stderr, "I-396 idle chat pass: scope slot reads=%u (rekey %u, text setup %u, text session %u)\n",
+                     total, at(DirectConversationRadio::Step::rekey), at(DirectConversationRadio::Step::text_setup),
+                     at(DirectConversationRadio::Step::text_session));
+        CHECK(at(DirectConversationRadio::Step::rekey) > 0);
+        CHECK(at(DirectConversationRadio::Step::text_setup) == 0);
+        CHECK(at(DirectConversationRadio::Step::text_session) == 0);
+        CHECK(total == at(DirectConversationRadio::Step::rekey));
+        // The pass ended with service: a check after it reads them again.
+        native.reset_stats();
+        CHECK(radio_a.ready_session(*binding_a) != 0);
+        CHECK(native.stats().cache_hits + native.stats().nvs_reads == total);
+    }
+
     f5_test::active_case = "chat radio: a queued copy past its delivery time never launches";
     CHECK(radio_a.send(slot_a, gen_a, 12, hello.data(), hello.size()) == DirectResult::ok);
     for (int i = 0; i < 20 && !queue_a.queued; ++i) {

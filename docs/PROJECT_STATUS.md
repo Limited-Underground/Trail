@@ -320,6 +320,9 @@ forgotten for another owner (I-282; host-tested in a topic, bench pending;
 The chat pass now logs where its time goes, step by step; the ~200 ms pass was already there at #444, not new in
 #480 (I-396; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0480-the-chat-pass-logs-where-its-time-goes-i-396)).
+The step logs named the cause: every readiness check re-read the chat's records; an idle pass now reads them
+once, so it should take about 16 ms in place of about 200 (I-396; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0486-an-idle-chat-pass-checks-the-conversations-records-once-i-396)).
 The protected link's context now carries the stored owner's generation, a fresh random value per owner (I-258;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0472-the-protected-links-context-carries-a-real-owner-generation-i-258)).
