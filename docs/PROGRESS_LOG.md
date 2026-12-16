@@ -18,6 +18,18 @@ Part of #95. Desk work; no board or phone touched.
 - Host test `BleDirectSessionTest.anEndOrBlockTheLinkDroppedSaysNotSentAndLeavesTheChatAsItWas`: a queued End,
   a Block already out, and a refused End. Android unit tests and lint as in CI (results in the PR).
 - Bench: none needed beyond the normal chat checks; the change only runs when the link drops mid-action.
+### OT-0475 A host case for a chat whose verified record names another chat (I-191)
+
+Part of #100. Desk work, tests only; no board touched.
+
+- Opening a chat on the radio (and so its key renewal) checks that the chat's scope holds a verified D-112 record
+  naming exactly that chat (`DirectConversationRadio::open`). No host case had a record that reads fine but names
+  another chat, so removing that comparison went unnoticed (Trail PR #352 review).
+- New case `scope-mismatch` in `direct_protected_text_tests`: board B makes chats with A and with C (same board
+  identity); B's radio is lent the stores of its chat with C for its chat with A. The record reads and names the
+  other chat, so the radio does not open it, holds no identity, claims no lanes and sends nothing; with B's own
+  stores it opens. Checked by removing the comparison: the case then fails.
+- Host: `direct_protected_text_tests` 10 cases (`security_current_source_ci.py` runs the new one).
 
 ### OT-0477 The location checklist carries the D-286 to D-291 bench cases (I-345)
 

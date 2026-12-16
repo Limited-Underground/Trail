@@ -294,6 +294,8 @@ Clear now frees a group's message records, so a board is no longer limited to ab
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).
+A host case now covers a chat whose verified record names another chat: the radio does not open it (I-191;
+[progress entry](PROGRESS_LOG.md#ot-0475-a-host-case-for-a-chat-whose-verified-record-names-another-chat-i-191)).
 The protected link's context now carries the stored owner's generation, a fresh random value per owner (I-258;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0472-the-protected-links-context-carries-a-real-owner-generation-i-258)).
