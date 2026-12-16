@@ -164,6 +164,7 @@ behaves like the 0.10.0 package the linker layout was matched to.
 ### Later findings
 
 - 2026-12-15 causes: I-175 (the buzzer pin and OLED address left open here; buzzer traced in W-006)
+- 2026-12-15 causes: I-176 (FCC coverage of LoRa left open here; checked in W-007)
 
 ## W-002: Names of other mesh firmware removed from this device's records (D-262)
 
@@ -686,5 +687,80 @@ None.
 - Buzzer: confirm that R64 pulls the gate low and that the buzzer stays
   silent with P1.00 untouched, at stage 6; add `BUZ_PWM` to
   `wio_l1_board.hpp` with the buzzer bring-up.
+
+### Later findings
+
+## W-007: FCC coverage of LoRa on the Wio checked (I-176)
+
+- date: 2026-12-15
+- stage: 1 (records)
+- author: Claude
+- hardware: none (desk work)
+- go-ahead: none needed (desk work, D-234)
+- commits: none (this entry's own commit)
+- issue: #344
+- refs: I-176, R-23
+
+### Goal
+
+Find out whether any FCC grant covers MeshTrail LoRa transmit (902-928 MHz)
+on the Wio, before any Wio radio work.
+
+### Done
+
+1. Read Seeed's saved certificate (`Wio Tracker L1 FCC Certification.pdf`,
+   SHA-256 `a7f02238…d861`): FCC ID Z4T-TRACKER-L1, granted 2025-08-24 by
+   Kiwa, class DTS, part 15C, 2402.0-2480.0 MHz, 0.0016 W conducted. Its
+   grant note gives a "simultaneous transmission" SAR value, so a second
+   transmitter was assessed in that filing.
+2. Read the public grant lists (fccid.io; fcc.report and the FCC EAS page
+   refused automated reads with HTTP 403):
+   - https://fccid.io/Z4T-TRACKER-L1: one grant only, the Bluetooth one
+     above; "Modular Equipment: Does not apply"; no LoRa exhibit title.
+   - https://fccid.io/Z4T-WIO-SX1262 (the Wio-SX1262 LoRa module, single
+     modular approval, for OEM integration, 20 cm separation in its notes):
+     2024-10-16 grants, DSS 902.3-914.9 MHz and DTS 903.0-914.2 MHz, both
+     0.092 W conducted; 2026-12-11 Class II permissive change "Add model
+     series Wio-SX1262-N", DTS 902.5-926.5 MHz (0.081 W) and DSS
+     902.2-927.8 MHz (0.092 W).
+3. Schematic Rev v1.3 names the radio part Wio-SX1262 once (which variant:
+   not shown).
+4. MeshTrail's US plan (`region_radio_plan.hpp`, US915): one listed channel,
+   925.1 MHz, 500 kHz bandwidth (D-135 bench profile).
+
+### Commands
+
+    pdftotext -layout "Wio Tracker L1 FCC Certification.pdf" fcc.txt
+
+Grant pages read through a web-fetch subagent (three pages read, two
+refused with 403).
+
+### Results
+
+- No LoRa grant exists under Z4T-TRACKER-L1 in the readable records.
+- 925.1 MHz is outside the module's 2024 grants and inside the 2026-12-11
+  ranges, which were added for the Wio-SX1262-N model series. Whether that
+  covers the module fitted in this Wio is not shown by any source read.
+- Not a legal conclusion; the owner decides (R-23).
+
+### Dead ends
+
+- fcc.report and apps.fcc.gov returned HTTP 403 to the automated read; the
+  FCC record itself was not read directly.
+
+### Decisions
+
+None. R-23 holds Wio LoRa transmit until the owner's check.
+
+### Back-references
+
+- caused-by: W-001
+
+### Next
+
+Owner, together with the SKU and PCB revision reading: read the unit's label
+for a "Contains FCC ID" line. Then ask Seeed which module and grant cover
+LoRa on the Wio Tracker L1 Pro at 925.1 MHz (recommended), or decide a Wio
+channel inside 903.0-914.2 MHz.
 
 ### Later findings
