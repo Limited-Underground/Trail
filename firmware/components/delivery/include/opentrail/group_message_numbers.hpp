@@ -64,6 +64,13 @@ public:
                                                         const identity::roster::Fingerprint& sender,
                                                         const identity::roster::GroupName* groups, std::size_t count,
                                                         std::size_t& free, std::size_t& missing);
+    // I-160: frees `sender`'s record for `group`, erased and read back absent.
+    // Only for a group `sender` can never send in again under that name (it
+    // ended, or this board administered it and cleared it): a rejoin must
+    // continue its numbers (I-199). No record is not an error.
+    [[nodiscard]] static GroupMessageNumberError forget(persistence::PersistentKvBackend& backend,
+                                                        const identity::roster::Fingerprint& sender,
+                                                        const identity::roster::GroupName& group);
 
 private:
     [[nodiscard]] GroupMessageNumberError locate(const char*& key, std::uint32_t& through);
