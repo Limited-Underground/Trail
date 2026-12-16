@@ -203,7 +203,7 @@ internal fun V1BoardGroupPanel(
             Text("Refresh groups")
         }
         confirmationContent()
-        state.joinProgress?.takeIf { currentRoster }?.let { V1BoardGroupJoinProgressCard(it) }
+        state.joinProgress?.takeIf { currentRoster && joinNoteShown(state, readingJoined) }?.let { V1BoardGroupJoinProgressCard(it) }
         state.invite?.takeIf { currentRoster }?.let { V1BoardGroupInviteCard(it) }
         groups.forEach { group ->
             V1BoardGroupRoster(
@@ -443,6 +443,17 @@ internal fun joinedGroupMissing(state: V1BoardGroupState): Boolean {
     val progress = state.joinProgress ?: return false
     return progress.step == CompanionGroupJoinStep.JOINED && !progress.admin &&
         state.groups.none { it.groupId == progress.groupId && !it.distrusted }
+}
+
+/**
+ * I-395 (2026-12-16 bench): the device keeps reporting its last join as Joined after that group was left and cleared,
+ * so the "Joining a group / Joined" note stayed. A Joined note shows while the new group is being read, and after
+ * that only while its group is still on the device.
+ */
+internal fun joinNoteShown(state: V1BoardGroupState, readingJoined: Boolean): Boolean {
+    val progress = state.joinProgress ?: return false
+    if (progress.step != CompanionGroupJoinStep.JOINED || readingJoined) return true
+    return state.groups.any { it.groupId == progress.groupId && !it.distrusted }
 }
 
 /** What the person should do now, in plain words. The values to compare stay on the device's screen. */

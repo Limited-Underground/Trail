@@ -406,7 +406,9 @@ internal fun V1DirectConversationScreen(
         val refusal = V1DirectChatRules.refusal(draft).takeIf { draft.isNotEmpty() }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = draft, onValueChange = onDraftChange, label = { Text("Message") },
+            OutlinedTextField(value = draft,
+                onValueChange = { onDraftChange(V1TextLimit.cap(it, V1TextLimit.DIRECT)) },
+                label = { Text("Message") },
                 minLines = 1, maxLines = 4, isError = refusal != null, modifier = Modifier.weight(1f),
                 supportingText = refusal?.let { { Text(it) } })
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
