@@ -4,6 +4,26 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
+### OT-0468 A chat code that finds no device says so after a minute (I-254)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-254 (2026-12-09 bench): a chat code that matches no device nearby kept "Your device is looking for the other
+  device." until the code ran out, with no hint that the code might be wrong. (On that bench the wrong code came
+  from typing it by adb, not from the app.)
+- The waiting screen now adds, 60 s after the attempt started without a find (`V1_CODE_NOT_FOUND_MILLIS`), "No
+  device with this code found yet. Check the code." on the phone that typed the code, or "No device with this code
+  found yet. Check the other person typed this code." on the phone that shows it. Announced politely to screen
+  readers. Not shown for a chat started again from Contacts, which has no code to check. Nothing else changes:
+  the attempt keeps looking until the device ends it.
+- Host: `V1MessagesUiTest` (nothing before the minute, the right line after it for each role, none for a chat
+  started again).
+- Phone check: start a chat by code and type a different code on the other phone; after a minute both phones
+  show the hint.
+- Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,326 of 1,327
+  (the new UI test tapped a button not on that page; fixed and `V1MessagesUiTest` rerun, 17 of 17),
+  `:app:testReleaseUnitTest` 1,082, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
+
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 
 Part of #95. Desk work; no board or phone was touched.

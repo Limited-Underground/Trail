@@ -59,6 +59,10 @@ internal object V1DirectChatRules {
     /** I-330: shown when a Send was turned away and no reason came with it (the app between screens, say). */
     const val NOT_SENT = "Not sent. Try again in a moment."
 
+    /** I-254: a minute into a chat by code with no device found. */
+    const val CODE_NOT_FOUND_TYPED = "No device with this code found yet. Check the code."
+    const val CODE_NOT_FOUND_SHOWN = "No device with this code found yet. Check the other person typed this code."
+
     /** What the chat says under its messages: the app's reason, or [NOT_SENT] after a Send turned away without one. */
     fun notice(state: V1DirectChatState, chat: CompanionDirectBinding, sendRefused: Boolean): String? =
         state.noticeFor(chat) ?: NOT_SENT.takeIf { sendRefused }
