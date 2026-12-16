@@ -291,6 +291,9 @@ bench pending;
 End group now reaches the members, and the app names a group at Create, ends it for everyone and shows it ended
 (I-158, I-381; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0474-end-group-reaches-the-members-the-app-names-ends-and-shows-ended-groups-i-158-i-381)).
+The protected link's context now carries the stored owner's generation, a fresh random value per owner (I-258;
+host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0472-the-protected-links-context-carries-a-real-owner-generation-i-258)).
 The location acceptance checklist now carries the D-286 to D-291 bench cases (I-345; documentation, every case
 NOT RUN; [progress entry](PROGRESS_LOG.md#ot-0477-the-location-checklist-carries-the-d-286-to-d-291-bench-cases-i-345)).
 Chats outside a group are now kept on the phone across an app restart: the history, and the sent texts the

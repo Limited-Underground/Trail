@@ -437,7 +437,12 @@ void update_configuration_authority() {
     }
     const auto status = g_adapter == nullptr ? CompanionGattAdapterStatus{} : g_adapter->status();
     const auto& life = status.lifecycle;
-    const bool allowed = g_configuration_selected && status.connected &&
+    // I-258: the owner generation is the stored owner's (a fresh random value
+    // per owner), so slots and requests bound to an earlier owner never match.
+    // No stored owner, no protected configuration. V1 has one owner per
+    // device; device and runtime stay fixed.
+    const std::uint64_t owner_generation = companion_owner_generation();
+    const bool allowed = g_configuration_selected && owner_generation != 0 && status.connected &&
         status.secure_bond && life.encrypted && life.authenticated_bond &&
         life.application_authorized && life.normal_session_active &&
         life.indication_subscribed && life.att_mtu >= 151 &&
@@ -458,7 +463,7 @@ void update_configuration_authority() {
         return;
     }
     g_configuration_authority = {DeviceNamePhase::connected,
-        {1, 1, 1, 1, status.transport_generation,
+        {1, 1, 1, owner_generation, status.transport_generation,
          status.transport_generation, life.session_nonce}, now_ms()};
     g_phone_status.observe(g_configuration_authority);
     g_pairing_result.observe(g_configuration_authority);
