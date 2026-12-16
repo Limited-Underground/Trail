@@ -537,6 +537,42 @@ class BleDirectSessionTest {
     }
 
     @Test
+    fun anEndOrBlockTheLinkDroppedSaysNotSentAndLeavesTheChatAsItWas() {
+        // I-388: a queued End or Block marked the chat ended here when tapped; the link dropped before the device
+        // took it, and close() dropped it with no word while the mark stayed.
+        val queued = Harness()
+        queued.session.connected()
+        queued.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(queued.session.submit(V1DirectAction.End(binding), laneFree = false))
+        assertTrue(queued.store.model.endedHere(binding))
+        queued.session.close()
+        assertTrue(queued.sent.none { it.second is CompanionDirectCommand.End }, "never went to the device")
+        assertFalse(queued.store.model.endedHere(binding), "the chat is not marked as ended here")
+        assertEquals(V1DirectChatRules.END_NOT_SENT, queued.session.state().noticeFor(binding))
+
+        // A Block already out when the link drops: the device never confirmed it.
+        val inFlight = Harness()
+        inFlight.session.connected()
+        inFlight.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(inFlight.session.submit(V1DirectAction.Block(binding)))
+        assertEquals(CompanionDirectCommand.Block(binding), inFlight.last.second)
+        assertTrue(inFlight.store.model.endedHere(binding))
+        val changes = inFlight.changes
+        inFlight.session.close()
+        assertFalse(inFlight.store.model.endedHere(binding))
+        assertEquals(V1DirectChatRules.BLOCK_NOT_SENT, inFlight.session.state().noticeFor(binding))
+        assertTrue(inFlight.changes > changes, "the screen hears of it")
+
+        // The device refuses the End: the chat stays, not marked either.
+        val refused = Harness()
+        refused.session.connected()
+        refused.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertTrue(refused.session.submit(V1DirectAction.End(binding)))
+        refused.answer(plain(CompanionDirectOperation.END, CompanionDirectStatus.REFUSED))
+        assertFalse(refused.store.model.endedHere(binding))
+    }
+
+    @Test
     fun aWaitingApproveGoesOnlyWhileItsCardIsStillOpen() {
         // I-332: an Approve that waited its turn answers the card the person tapped, never a request that changed.
         fun slot(seed: Int) = io.github.nbjelanovic.otprotocol.CompanionDirectResult.ApprovalSlot(

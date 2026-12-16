@@ -162,6 +162,35 @@ GroupMessageNumberError GroupMessageNumbers::census(persistence::PersistentKvBac
     return Error::none;
 }
 
+GroupMessageNumberError GroupMessageNumbers::forget(persistence::PersistentKvBackend& backend,
+                                                   const identity::roster::Fingerprint& sender,
+                                                   const identity::roster::GroupName& group) {
+    if (is_zero(sender) || group.group_id == 0 || is_zero(group.admin)) return Error::invalid_scope;
+    std::array<std::uint8_t, sizeof(std::uint64_t)> id{};
+    encode_be(id.data(), id.size(), group.group_id);
+    for (const char* candidate : kKeys) {
+        Record record{};
+        std::size_t size = 0;
+        const auto result = backend.read_blob(kPartition, kNamespace, candidate, record.data(), record.size(), size);
+        if (result == KvError::not_found) continue;
+        if (result == KvError::invalid_argument) return Error::invalid_record;
+        if (result != KvError::none) return Error::storage_failure;
+        if (size != record.size() || !std::equal(kHeader.begin(), kHeader.end(), record.data()) ||
+            decode_u32(record.data() + kChecksumOffset) != checksum(record))
+            return Error::invalid_record;
+        if (!std::equal(sender.begin(), sender.end(), record.data() + kSenderOffset) ||
+            !std::equal(group.admin.begin(), group.admin.end(), record.data() + kAdminOffset) ||
+            !std::equal(id.begin(), id.end(), record.data() + kIdOffset))
+            continue;
+        if (backend.erase_key(kPartition, kNamespace, candidate) != KvError::none ||
+            backend.commit(kPartition, kNamespace) != KvError::none ||
+            backend.read_blob(kPartition, kNamespace, candidate, record.data(), record.size(), size) !=
+                KvError::not_found)
+            return Error::storage_failure;
+    }
+    return Error::none;
+}
+
 GroupMessageNumberResult GroupMessageNumbers::next() {
     if (faulted_) return {Error::storage_failure};
     if (next_ == 0) {

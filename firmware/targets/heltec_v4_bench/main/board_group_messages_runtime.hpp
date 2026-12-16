@@ -63,6 +63,11 @@ public:
     // stores are not ready or cannot be read.
     [[nodiscard]] companion::GroupRecordsRoom records_room(const identity::roster::GroupName* groups, std::size_t count,
                                                            const identity::roster::Fingerprint& local);
+    // I-160: frees a cleared group's receive histories and, with `numbers`,
+    // its sender-number record. False when the stores are not ready or a
+    // record could not be confirmed gone.
+    [[nodiscard]] bool forget_records(const identity::roster::GroupName& group,
+                                      const identity::roster::Fingerprint& local, bool numbers);
 
 private:
     class Air final : public radio::RadioTransport {

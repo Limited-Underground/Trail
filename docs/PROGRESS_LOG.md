@@ -20,6 +20,52 @@ Part of #100. Desk work; no board or phone touched.
   in the app). Android unit tests and lint as in CI (results in the PR).
 - Bench: repeat L1/L2: with A sharing, the S24's Chat options shows A's distance or "Location received" and its age.
 
+### OT-0478 An End chat or Block the link dropped says it was not sent and leaves the chat as it was (I-388)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-388 (found in review of #471, I-332): End chat and Block mark the chat as ended on this phone when tapped, so
+  the chat is forgotten once the device stops listing it (D-295). If the link dropped before the device took a
+  queued End or Block, or before it answered one already sent, the app dropped it with no word and the mark
+  stayed: a chat the device still had could later be forgotten instead of kept.
+- `BleDirectSession.close()` now says "Not sent: the chat was not ended." or "Not sent: the device was not
+  blocked." in that chat, and the chat is no longer marked as ended here. The mark is also taken back when the
+  device refuses the End or Block, or never answers it.
+- Host test `BleDirectSessionTest.anEndOrBlockTheLinkDroppedSaysNotSentAndLeavesTheChatAsItWas`: a queued End,
+  a Block already out, and a refused End. Android unit tests and lint as in CI (results in the PR).
+- Bench: none needed beyond the normal chat checks; the change only runs when the link drops mid-action.
+### OT-0475 A host case for a chat whose verified record names another chat (I-191)
+
+Part of #100. Desk work, tests only; no board touched.
+
+- Opening a chat on the radio (and so its key renewal) checks that the chat's scope holds a verified D-112 record
+  naming exactly that chat (`DirectConversationRadio::open`). No host case had a record that reads fine but names
+  another chat, so removing that comparison went unnoticed (Trail PR #352 review).
+- New case `scope-mismatch` in `direct_protected_text_tests`: board B makes chats with A and with C (same board
+  identity); B's radio is lent the stores of its chat with C for its chat with A. The record reads and names the
+  other chat, so the radio does not open it, holds no identity, claims no lanes and sends nothing; with B's own
+  stores it opens. Checked by removing the comparison: the case then fails.
+- Host: `direct_protected_text_tests` 10 cases (`security_current_source_ci.py` runs the new one).
+### OT-0479 Group join repeats are jittered and go on until the deadline (I-392)
+
+Part of #99. Desk work; no board touched. From the 2026-12-16 bench (step Q1): the first join failed because the
+admin's 137-byte confirmation went out three times while the joiner transmitted, the joiner went quiet after
+its fourth copy (about 16 s), and the admin gave up after 2 minutes.
+
+- `qr::Copies` (`group_qr_invite`): every wait before another copy adds a random jitter below 1 s
+  (`kCopyJitterMs`), drawn by the join from the board's random source, so the two boards never keep repeating in
+  step. After the quick copies (4 for every frame but the Start) a frame keeps going every 8 s (`kSlowCopyMs`)
+  until the join's own deadline, so neither side goes quiet while the other may still be listening.
+- `GroupQrJoinConversation`: a joiner that hears the admin's Reply again before it has Noise message 2 sends
+  Noise message 1 again; the admin lost it under its own Reply (found by the new collision test: the join
+  stalled there for good).
+- Tests: `group_qr_invite_tests` 10 (slow copies and jitter in `Copies`), `group_qr_join_conversation_tests` 19
+  (new: every quick copy of the admin's confirmation lost, and frames in the same poll colliding, 8 random
+  seeds; both join). Each change checked by mutation: without the slow copies, the jitter or the Noise 1
+  resend, a new case fails. These join tests are not in the CI matrix (noted as I-397); run here by hand
+  against the pinned libsodium. Firmware (ESP-IDF 6.0.2, esp32s3, offline): without Link Test 738,784 B, with Link Test
+  1,137,120 B, 0 warnings each. Not bench-tested.
+
 ### OT-0477 The location checklist carries the D-286 to D-291 bench cases (I-345)
 
 Part of #102. Desk work, documentation only; no board or phone touched.
@@ -35,6 +81,42 @@ Part of #102. Desk work, documentation only; no board or phone touched.
 - Checks: `check_repository_docs.py`, `repository_docs_tests.py`. Every case stays NOT RUN.
 
 ## 2026-12-15
+
+### OT-0473 Clear frees a group's message records (I-160)
+
+Part of #95. Desk work; no board touched.
+
+- Nothing ever freed a group's sender-number record (`ot_group_num`, 8 records) or receive histories
+  (`ot_group_rx`, 40), so after about four groups a board could no longer create or join one (I-199 made
+  Create and Join say `records_full` instead of failing later).
+- Forget (Clear) now frees, through `GroupOwnerPlatform::forget_group_records`: every receive history the board
+  holds for that group (a rejoin always brings new pair keys, so no earlier frame can be replayed), and its
+  sender-number record only when the board can never send in that group again: it ended, or this board was its
+  administrator. A member may be invited back and must continue its numbers (I-199), so its record stays.
+  Each record is erased and read back absent; a failure leaves the records as before and the group forgotten.
+- New: `GroupMessageNumbers::forget`, `GroupReceiveState::forget`, `BoardGroupMessagesRuntime::forget_records`.
+- Tests: `group_message_number_tests` 7, `group_receive_state_tests` 7 (the test backends erase only where a
+  test allows it), `companion_group_owner_tests` 36 (administrator's group: numbers too; removed member:
+  histories only). Not bench-tested.
+### OT-0468 A chat code that finds no device says so after a minute (I-254)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-254 (2026-12-09 bench): a chat code that matches no device nearby kept "Your device is looking for the other
+  device." until the code ran out, with no hint that the code might be wrong. (On that bench the wrong code came
+  from typing it by adb, not from the app.)
+- The waiting screen now adds, 60 s after the attempt started without a find (`V1_CODE_NOT_FOUND_MILLIS`), "No
+  device with this code found yet. Check the code." on the phone that typed the code, or "No device with this code
+  found yet. Check the other person typed this code." on the phone that shows it. Announced politely to screen
+  readers. Not shown for a chat started again from Contacts, which has no code to check. Nothing else changes:
+  the attempt keeps looking until the device ends it.
+- Host: `V1MessagesUiTest` (nothing before the minute, the right line after it for each role, none for a chat
+  started again).
+- Phone check: start a chat by code and type a different code on the other phone; after a minute both phones
+  show the hint.
+- Local Windows run, JDK 17, on main `84d0a51d`: `:protocol:test` 182, `:app:testDebugUnitTest` 1,326 of 1,327
+  (the new UI test tapped a button not on that page; fixed and `V1MessagesUiTest` rerun, 17 of 17),
+  `:app:testReleaseUnitTest` 1,082, `lintDebug` and `lintRelease` no issues, V1-Test compiles.
 
 ### OT-0472 The protected link's context carries a real owner generation (I-258)
 

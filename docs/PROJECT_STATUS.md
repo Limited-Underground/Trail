@@ -288,6 +288,17 @@ pending;
 The app now reads a leftover half-finished chat as "Not finished. End it or start again." (host-tested in a topic,
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0458-the-app-says-a-leftover-half-finished-chat-is-not-finished-i-252)).
+Clear now frees a group's message records, so a board is no longer limited to about four groups in its life
+(I-160; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0473-clear-frees-a-groups-message-records-i-160)).
+A chat code that finds no device now says so after a minute, instead of looking until the code runs out
+(I-254; host-tested in a topic, phone check pending;
+[progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).
+A host case now covers a chat whose verified record names another chat: the radio does not open it (I-191;
+[progress entry](PROGRESS_LOG.md#ot-0475-a-host-case-for-a-chat-whose-verified-record-names-another-chat-i-191)).
+Group join repeats now carry a random jitter and go on until the join's deadline, and a joiner resends Noise
+message 1 when the admin's Reply comes again without Noise 2 (I-392; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0479-group-join-repeats-are-jittered-and-go-on-until-the-deadline-i-392)).
 The protected link's context now carries the stored owner's generation, a fresh random value per owner (I-258;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0472-the-protected-links-context-carries-a-real-owner-generation-i-258)).
@@ -326,6 +337,9 @@ renewing its keys), by the chat's ID (I-380; host-tested in a topic, bench pendi
 The other person's shared position now reaches Chat options while the app's service runs; its turn was always
 taken by another read (I-393; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0483-the-other-persons-position-is-asked-for-while-the-service-runs-i-393)).
+An End chat or Block that the link dropped before the device took it now says it was not sent, and the chat
+stays as it was instead of being forgotten later (I-388; host-tested in a topic;
+[progress entry](PROGRESS_LOG.md#ot-0478-an-end-chat-or-block-the-link-dropped-says-it-was-not-sent-and-leaves-the-chat-as-it-was-i-388)).
 Group texts get the same: one tapped while the lane is held waits its turn, quick statuses always go,
 and any group Send still turned away says why in the group chat and is logged by check name (I-331;
 host-tested in a topic, bench pending;

@@ -203,6 +203,34 @@ GroupReceiveStateError GroupReceiveState::census(persistence::PersistentKvBacken
     return Error::none;
 }
 
+GroupReceiveStateError GroupReceiveState::forget(persistence::PersistentKvBackend& backend,
+                                                 const GroupMemberId& local,
+                                                 const identity::roster::GroupName& group) {
+    if (!nonzero_id(local.data()) || group.group_id == 0 || !nonzero_id(group.admin.data()))
+        return Error::invalid_scope;
+    Record record{};
+    for (const char* candidate : kKeys) {
+        std::size_t size = 0;
+        const auto result = backend.read_blob(kPartition, kNamespace, candidate, record.data(), record.size(), size);
+        if (result == KvError::not_found) continue;
+        if (result == KvError::invalid_argument) return Error::invalid_record;
+        if (result != KvError::none) return Error::storage_failure;
+        if (size != record.size() || !std::equal(kMagic.begin(), kMagic.end(), record.data()) ||
+            get_be(record.data() + kCrc, sizeof(std::uint32_t)) != crc(record.data()))
+            return Error::invalid_record;
+        if (!std::equal(local.begin(), local.end(), record.data() + kLocal) ||
+            !std::equal(group.admin.begin(), group.admin.end(), record.data() + kAdmin) ||
+            group.group_id != get_be(record.data() + kGroup, sizeof(group.group_id)))
+            continue;
+        if (backend.erase_key(kPartition, kNamespace, candidate) != KvError::none ||
+            backend.commit(kPartition, kNamespace) != KvError::none ||
+            backend.read_blob(kPartition, kNamespace, candidate, record.data(), record.size(), size) !=
+                KvError::not_found)
+            return Error::storage_failure;
+    }
+    return Error::none;
+}
+
 GroupReceiveStateError GroupReceiveState::initialize() {
     Window window{};
     const char* free_key = nullptr;
