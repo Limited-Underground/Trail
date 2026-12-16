@@ -308,8 +308,12 @@ bool GroupMemberMessenger::admit(void* context, protocol::v1::View plain) {
 }
 
 bool GroupMemberMessenger::admit_plain(std::size_t pair, protocol::v1::View plain) {
-    const auto& state = pairs_[pair];
+    auto& state = pairs_[pair];
     if (!state.used || !plain.data || plain.size < 2) return false;
+    // #485 review: an authentic frame from this member, even one refused
+    // below (a text into an ended group), shows it is in range again: a
+    // roster it has not taken goes at once.
+    state.roster_retry_at = 0;
     const auto kind = plain.data[0];
     if (kind == wire::kText) {
         GroupMemberView view{};
@@ -482,8 +486,10 @@ bool GroupMemberMessenger::on_receive(const std::uint8_t* frame, std::size_t siz
         if (!live) continue;
         const auto result = live->channel->receive({frame, size}, now_ms);
         using Received = GroupPairChannel::Received;
-        if (result == Received::delivered || result == Received::duplicate || result == Received::acknowledged)
+        if (result == Received::delivered || result == Received::duplicate || result == Received::acknowledged) {
             pairs_[pair].heard_at = now_ms;
+            pairs_[pair].roster_retry_at = 0;
+        }
         switch (result) {
         case Received::delivered: {
             const auto plain = live->channel->last_plain();
@@ -550,6 +556,10 @@ void GroupMemberMessenger::finish(std::size_t pair, bool acknowledged) {
         } else {
             state.roster_offset = 0;
             state.retry_at = now_ms_ + kRetryMs;
+            // I-158 review: a member silent for kSilentMs gets the roster once
+            // per kSilentCheckInMs until it is heard again.
+            if (now_ms_ >= state.heard_at && now_ms_ - state.heard_at >= kSilentMs)
+                state.roster_retry_at = now_ms_ + kSilentCheckInMs;
         }
     }
     state.flight_number = 0;
@@ -639,7 +649,8 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
     state.retry_at = 0;
     GroupMemberView view{};
     const bool held = cached_view(state.group, view);
-    const bool roster_work = state.local_is_admin && !state.introduced && held && view.version != state.roster_done;
+    const bool roster_work = state.local_is_admin && !state.introduced && held && view.version != state.roster_done &&
+                             (state.roster_retry_at == 0 || now_ms >= state.roster_retry_at);
     const auto bit = bit_of(pair);
     Sent* text = nullptr;
     for (auto& sent : sent_) {

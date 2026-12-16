@@ -315,7 +315,11 @@ internal fun V1BoardGroupPanel(
         AlertDialog(
             onDismissRequest = { clearing = null },
             title = { Text("Clear ${nameOf(group)}?") },
-            text = { V1DialogText(GROUP_CLEAR_TEXT) },
+            // #485 review: an ended group this device ran is still being told to members not reached yet.
+            text = {
+                V1DialogText(if (group.ended && known[group.groupId]?.administrator == true) GROUP_CLEAR_ENDED_TEXT
+                             else GROUP_CLEAR_TEXT)
+            },
             confirmButton = {
                 TextButton(onClick = {
                     clearing = null
@@ -329,6 +333,13 @@ internal fun V1BoardGroupPanel(
 
 /** I-199 (D-307): what Clear does, in the confirmation. */
 internal const val GROUP_CLEAR_TEXT = "Your device forgets this group and frees its place for another group."
+/**
+ * #485 review: Clear on a group this device ended. Its device tells each member only when they reach it, and the
+ * device cannot yet say who was told, so it warns.
+ */
+internal const val GROUP_CLEAR_ENDED_TEXT = "Members whose devices have not reached yours since you ended the group " +
+    "still have it and don't know it has ended. Clearing stops telling them. If you can, wait until each member " +
+    "has been near you. Your device then forgets this group and frees its place for another group."
 
 /** I-158 / D-231: the administrator's device ends the group for everyone. */
 internal const val GROUP_END = "End group"

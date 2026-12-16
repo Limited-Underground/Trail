@@ -38,10 +38,17 @@ were on main since #353; this finishes the delivery and the app.
   counts it as live (`V1BoardGroupSummary.active`). Members show by their public names, the administrator too.
 - Found and fixed while testing: a repeat of the ended roster answered `not_member`, which would have made the
   admin resend it for ever.
-- Tests: `companion_group_owner_tests` 37 (`end_group_reaches_the_member`; the removed-member roster now arrives
-  over the radio path), `group_member_messages_tests` 22 (`test_end_group_reaches_the_member`),
-  `BleGroupRosterSessionTest` (end group, create name), `V1BoardGroupPanelUiTest` (end group, ended card),
-  `V1GroupRulesTest`.
+- Review fixes (2026-12-16): (1) Clear on a group this device ended now warns that members whose devices have
+  not reached it yet still have the group and that clearing stops telling them (the board cannot yet say who
+  was told). (2) A member that has cleared the group (pair keys gone) or is away answers nothing; the admin's
+  board kept sending the ended roster every 15 s for ever. A roster to a member silent for 10 minutes now goes
+  once per 30 minutes (as positions do, D-313), and at once when any authentic frame from it arrives. A member
+  that cleared it refuses the resent ended roster with no write.
+- Tests: `companion_group_owner_tests` 37 (`end_group_reaches_the_member`, now also resent after the member
+  cleared it), `group_member_messages_tests` 23 (`test_end_group_reaches_the_member`, new
+  `test_ended_roster_to_a_silent_member_slows_down`: 72 frames in the first 10 minutes, 7 in the next hour, then
+  at once when heard), `BleGroupRosterSessionTest` (end group, create name), `V1BoardGroupPanelUiTest` (end group,
+  ended card, the administrator's Clear warning), `V1GroupRulesTest`.
 - Not built: the per-member "reached n of m" progress on the admin's phone, and wiping a member's pair keys on
   receipt (they go with Clear). Not bench-tested.
 

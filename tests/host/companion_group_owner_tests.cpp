@@ -1827,6 +1827,15 @@ void end_group_reaches_the_member() {
     CHECK(joiner.execute(joiner.owner, forget_command(first.scope)).status == Status::ok);
     CHECK(joiner.platform.wiped == std::vector<std::uint64_t>{group});
     CHECK(joiner.execute(joiner.owner, read_roster(0)).status == Status::missing);
+    // #485 review: the admin's board sends the ended roster again after the
+    // member cleared it. As a first roster it is refused: nothing is written
+    // and no place is taken.
+    const auto commits = joiner.rosters.commit_attempts;
+    const auto stored = joiner.platform.stored;
+    CHECK(!joiner.owner.offer_member_roster(group, admin_key, v3.data(), v3_size));
+    CHECK(!joiner.owner.offer_member_roster(group, admin_key, v3.data(), v3_size));
+    CHECK(joiner.rosters.commit_attempts == commits && joiner.platform.stored == stored);
+    CHECK(joiner.rosters.records.empty() && joiner.execute(joiner.owner, read_roster(0)).status == Status::missing);
 }
 
 void create_and_join_refuse_when_the_message_records_are_full() {

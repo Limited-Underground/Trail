@@ -217,6 +217,7 @@ struct World {
     std::vector<Board*> boards;
     std::uint64_t now{1000};
     unsigned delivered_frames{0};
+    unsigned first_sent{0};  // frames the first board put on the air
     bool drop_to_second{false};
     // Out of range of each other: every board runs, nothing is heard.
     bool apart{false};
@@ -226,6 +227,7 @@ struct World {
         for (auto* b : boards) b->messenger->service(now);
         for (std::size_t i = 0; i < boards.size(); ++i) {
             for (auto& frame : boards[i]->air.take()) {
+                if (i == 0) ++first_sent;
                 for (std::size_t j = 0; j < boards.size(); ++j) {
                     if (apart || i == j || (drop_to_second && j == 1)) continue;
                     if (boards[j]->messenger->on_receive(frame.data(), frame.size(), now)) ++delivered_frames;
@@ -1027,6 +1029,42 @@ void test_end_group_reaches_the_member() {
     std::fprintf(stderr, "  end group reaches the member: ok\n");
 }
 
+// #485 review: the admin ends the group while a member is gone (it cleared the
+// group, so its pair keys are wiped, or it is away). Its board answers
+// nothing; the admin's board keeps the ended roster for it, but after 10
+// minutes without a word from it, tries only once per 30 minutes. Once the
+// member is heard again, the roster goes at once.
+void test_ended_roster_to_a_silent_member_slows_down() {
+    Board a(16), b(26);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::off));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    expect(b.port->offers == 1, "first roster");
+    w.apart = true;
+    auto ended = make_roster(3, {a.key, b.key}, roster::LocationRule::off);
+    ended.flags = roster::kFlagEnded;
+    a.port->hold(ended);
+    a.messenger->invalidate();
+    const auto steps = [](std::uint64_t ms) { return static_cast<unsigned>(ms / 100); };
+    w.run(steps(Messenger::kSilentMs));
+    const auto early = w.first_sent;
+    expect(early >= 20, "while the member was heard lately, the roster goes again and again");
+    w.first_sent = 0;
+    w.run(steps(2 * Messenger::kSilentCheckInMs));
+    const auto late = w.first_sent;
+    expect(late > 0 && late * 8 < early, "silent: about one try per 30 minutes");
+    expect(b.port->offers == 1, "nothing reached the member");
+    // The member is back and heard: the ended roster goes at once.
+    w.apart = false;
+    expect(say(b, "back", w.now).status == Messenger::Status::ok, "member sends");
+    w.run(120);
+    expect(b.port->offers == 2, "the ended roster reaches the member once it is heard");
+    std::fprintf(stderr, "  ended roster to a silent member: ok (frames %u in 10 min, %u in the next 60 min)\n",
+                 early, late);
+}
+
 // ---- D-286 to D-288: sharing kept by the board ----
 
 // Sharing on but no fresh fix: nothing goes, not even a "stopped"; the
@@ -1190,6 +1228,7 @@ int main() {
     test_restarts();
     test_roster_update_first();
     test_end_group_reaches_the_member();
+    test_ended_roster_to_a_silent_member_slows_down();
     test_refused_roster_and_failure();
     test_strangers();
     test_send_checks();
@@ -1203,6 +1242,6 @@ int main() {
     test_position_kept_choice_follows_the_roster();
     test_position_stop_wins_at_launch();
     test_position_with_texts();
-    std::printf("PASS 22 F8 member message groups\n");
+    std::printf("PASS 23 F8 member message groups\n");
     return 0;
 }

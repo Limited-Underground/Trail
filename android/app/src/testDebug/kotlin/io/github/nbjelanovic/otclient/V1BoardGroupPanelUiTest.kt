@@ -162,11 +162,26 @@ class V1BoardGroupPanelUiTest {
             ui.onNodeWithText(it).assertDoesNotExist()
         }
         ui.onNodeWithText("Clear").performScrollTo().performClick()
+        ui.onNodeWithText(GROUP_CLEAR_TEXT).assertExists()
         ui.onNode(hasText("Clear") and hasAnyAncestor(isDialog())).performClick()
         ui.runOnIdle {
             assertEquals(listOf<V1BoardGroupAction>(V1BoardGroupAction.Forget(group)),
                 actions.filterIsInstance<V1BoardGroupAction.Forget>())
         }
+    }
+
+    @Test fun clearingAGroupYouEndedWarnsAboutMembersNotReached() {
+        // #485 review: the administrator's Clear stops telling members who have not been reached yet.
+        names.save(GROUP, "Crew", administrator = true)
+        val group = sampleRoster().copy(ended = true)
+        val state = mutableStateOf(readState(group))
+        val actions = mutableListOf<V1BoardGroupAction>()
+        show(state, actions)
+        ui.onNodeWithText(GROUP_ENDED_BY_YOU).assertExists()
+        ui.onNodeWithText("Clear").performScrollTo().performClick()
+        ui.onNodeWithText(GROUP_CLEAR_ENDED_TEXT).assertExists()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.runOnIdle { assertTrue(actions.none { it is V1BoardGroupAction.Forget }) }
     }
 
     @Test fun groupWithoutAKnownNameInvitesUnderTheDefaultName() {
