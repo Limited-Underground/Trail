@@ -4,7 +4,7 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-15
 
-### OT-0470 The protected link's context carries a real owner generation (I-258)
+### OT-0472 The protected link's context carries a real owner generation (I-258)
 
 Part of #100. Desk work; no board or phone touched.
 
