@@ -14,6 +14,7 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectResult
 import io.github.nbjelanovic.otprotocol.MeshTrailNearbyPerson
 import io.github.nbjelanovic.otprotocol.MeshTrailPersonMark
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -50,7 +51,7 @@ class V1AddPersonUiTest {
         ui.onNodeWithText("Verified", substring = true).assertDoesNotExist()
         ui.onNodeWithText(V1PeopleNearbyText.lookalike("Ana")).assertExists()
         ui.onNodeWithText(V1PeopleNearbyText.TWO_DEVICES).performScrollTo().assertExists()
-        ui.onNodeWithText(V1PeopleNearbyText.footer("Alex", true)).performScrollTo().assertExists()
+        ui.onNodeWithText(checkNotNull(V1PeopleNearbyText.footer("Alex", true))).performScrollTo().assertExists()
         // Tap Marko: the sheet asks exactly the tapped entry.
         ui.onNodeWithText("Marko").performScrollTo().performClick()
         ui.onNodeWithText(V1PeopleNearbyText.askTitle("Marko")).assertExists()
@@ -82,7 +83,7 @@ class V1AddPersonUiTest {
         ui.onNodeWithText(V1PeopleNearbyText.TITLE).performClick()
         ui.onNodeWithText(V1PeopleNearbyText.NOBODY).assertExists()
         ui.onNodeWithText(V1PeopleNearbyText.LOOKING).assertDoesNotExist()
-        ui.onNodeWithText(V1PeopleNearbyText.footer("Alex", false)).performScrollTo().assertExists()
+        ui.onNodeWithText(checkNotNull(V1PeopleNearbyText.footer("Alex", false))).performScrollTo().assertExists()
         ui.onNodeWithText(V1PeopleNearbyText.SEARCH_AGAIN).performClick()
         ui.runOnIdle { assertEquals(V1DirectAction.SearchPeople, actions.last()) }
         ui.onNodeWithText(V1PeopleNearbyText.BY_CODE).performScrollTo().performClick()
@@ -95,7 +96,42 @@ class V1AddPersonUiTest {
         ui.setContent { MaterialTheme { V1AddPersonScreen(V1DirectChatState(available = true), connected = false,
             publicName = null, discoverable = null, onAction = { actions += it; true }, onBack = {}, onStartByCode = {}) } }
         ui.onNodeWithText("Connect your device first. Chats go through your device.").assertExists()
-        ui.onNodeWithText(V1PeopleNearbyText.footer(null, null)).assertExists()
+        // I-349: nothing is said about being found while the device's profile is not known.
+        ui.onNodeWithText("People nearby can", substring = true).assertDoesNotExist()
         ui.runOnIdle { assertTrue(actions.isEmpty()) }
+    }
+
+    @Test fun theFooterSaysNoNameOnlyOnceTheDeviceSaidSo() {
+        // I-349 (2026-12-13 bench): after a reconnect the profile had not been read yet, and the footer said
+        // "can't find you until you set the name" although the device had a name and Discoverable on.
+        assertEquals(null, V1PeopleNearbyText.footer(null, null))
+        assertEquals(null, V1PeopleNearbyText.footer("camp a", null))
+        assertEquals("People nearby can't find you until you set the name people nearby see, in Settings.",
+            V1PeopleNearbyText.footer(null, true))
+        assertEquals("People nearby can find you as camp a. You can turn this off in Settings.",
+            V1PeopleNearbyText.footer("camp a", true))
+
+        var reads = 0
+        var discoverable by mutableStateOf<Boolean?>(null)
+        var name by mutableStateOf<String?>(null)
+        ui.setContent { MaterialTheme { V1AddPersonScreen(V1DirectChatState(available = true), connected = true,
+            publicName = name, discoverable = discoverable, onAction = { true }, onBack = {}, onStartByCode = {},
+            onReadProfile = { reads++; true }) } }
+        ui.runOnIdle { assertEquals(1, reads) }
+        ui.onNodeWithText("People nearby can", substring = true).assertDoesNotExist()
+        // The device is busy: asked again a little later.
+        ui.mainClock.advanceTimeBy(V1_PROFILE_READ_WAIT_MILLIS + 100)
+        ui.runOnIdle { assertEquals(2, reads) }
+        // The device answers: the footer says what it said, and it is not asked again.
+        ui.runOnIdle { name = "camp a"; discoverable = true }
+        ui.onNodeWithText(checkNotNull(V1PeopleNearbyText.footer("camp a", true))).performScrollTo().assertExists()
+        ui.mainClock.advanceTimeBy(5 * V1_PROFILE_READ_WAIT_MILLIS)
+        ui.runOnIdle { assertEquals(2, reads) }
+    }
+
+    @Test fun theReviewCardSaysTheChatTakesTheDevicesName() {
+        // I-349: it said "The chat is named by it" (the ID), which D-287 changed.
+        assertTrue(V1DirectChatRules.REVIEW_HELP.contains("The chat shows their device's name once it arrives."))
+        assertFalse(V1DirectChatRules.REVIEW_HELP.contains("named by it"))
     }
 }

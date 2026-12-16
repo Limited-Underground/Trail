@@ -214,7 +214,25 @@ class V1DirectConversations(
     fun unanswered(binding: CompanionDirectBinding) = messages[binding].orEmpty().any(V1DirectChatPause::unanswered)
 
     fun conversation(binding: CompanionDirectBinding) = slots.firstOrNull { it?.binding == binding }
-    fun messages(binding: CompanionDirectBinding): List<V1DirectMessage> = messages[binding].orEmpty().toList()
+    fun messages(binding: CompanionDirectBinding): List<V1DirectMessage> {
+        // I-238: the resend window also ends for a chat that is not Ready (the other device stays off, the chat
+        // never reconnects), so its texts stop saying "Trying again" after 24 hours.
+        messages[binding]?.let { giveUpOld(it, nowMillis()) }
+        return messages[binding].orEmpty().toList()
+    }
+
+    /**
+     * D-264: a sent text the other phone has not collected [DIRECT_RESEND_WINDOW_MILLIS] after it was first sent
+     * is given up: it no longer goes again and counts as unanswered (D-276). One still on its way to this
+     * phone's own device (no answer yet, or queued) is left to that answer.
+     */
+    private fun giveUpOld(list: MutableList<V1DirectMessage>, now: Long) {
+        for (i in list.indices) {
+            val m = list[i]
+            if (!m.retrying || m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED) continue
+            if (now - m.atMillis >= DIRECT_RESEND_WINDOW_MILLIS) list[i] = m.copy(gaveUp = true, missedAck = true)
+        }
+    }
 
     /**
      * I-236: keep the chats on the phone from now on, and read back what an earlier run of the app kept: the
@@ -445,11 +463,7 @@ class V1DirectConversations(
         // I-322: while the device holds back a quick status, other texts wait, so the status is the
         // first thing the device takes once it is free.
         val statusHeld = list.any { it.retrying && it.heldSinceMillis > 0L && V1SendPause.alwaysSent(it.text) }
-        for (i in list.indices) {
-            val m = list[i]
-            if (!m.retrying || m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED) continue
-            if (now - m.atMillis >= DIRECT_RESEND_WINDOW_MILLIS) list[i] = m.copy(gaveUp = true, missedAck = true)
-        }
+        giveUpOld(list, now)
         // The oldest sent text not known to be at the other device: on its way (null or queued), failed or unconfirmed.
         val head = list.indexOfFirst { ordered(it, now) }
         for (i in list.indices) {

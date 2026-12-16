@@ -163,6 +163,10 @@ behaves like the 0.10.0 package the linker layout was matched to.
 
 ### Later findings
 
+- 2026-12-15 causes: I-175 (the buzzer pin and OLED address left open here; buzzer traced in W-006)
+- 2026-12-15 causes: I-176 (FCC coverage of LoRa left open here; checked in W-007)
+- 2026-12-15 causes: I-216 (full image hashes of 948ad8dc not recorded; rebuilt and recorded in W-008)
+
 ## W-002: Names of other mesh firmware removed from this device's records (D-262)
 
 - date: 2026-12-07
@@ -495,5 +499,362 @@ None.
 
 The owner decides how the capture is guaranteed for the next Wio session;
 no Wio code until then (L-37). Then the Bluetooth part of #344 step 2.
+
+### Later findings
+
+## W-006: Pre-mortem row R-23 from lesson L-43 (Heltec V4.2 RAM panics, I-347)
+
+- date: 2026-12-15 (first attempted 2026-12-13 in the I-347 session and reverted there)
+- stage: 3 (pre-mortem)
+- author: Claude (I-347 firmware session, OT-0435)
+- hardware: none (records only)
+- go-ahead: none needed (no hardware)
+- commits: none (this entry's own commit)
+- issue: #344
+- refs: I-347, L-43, R-23
+
+### Goal
+
+Carry lesson L-43 into this device's pre-mortem, as the lesson template asks
+for a lesson that can be checked before hardware.
+
+### Done
+
+1. On 2026-12-13 the I-347 session (Trail PR #437, merged) added this row in
+   its worktree, then reverted it with `git checkout` before committing, to
+   keep that PR to the Heltec V4.2 fix; nothing of this device changed then.
+   The journal gate still saw the edit, so the row is added now on its own.
+2. Added R-23: free RAM running short under load (static RAM growth,
+   a library allocating per SPI transfer) makes a driver allocation fail.
+   Prevention: heartbeat memory counts, a static RAM comparison with the last
+   good image at each build, no per-transfer allocation in a driver, a
+   15-minute soak before a feature bench.
+
+### Commands
+
+Worktree `D:\LimitedUnderground\Build\worktrees\trl-i347-dma`, branch
+`docs/i347-premortem-l43` from `origin/main` `3f19918d`.
+
+    python -B tools/check_repository_docs.py --base-ref origin/main
+    python -B tests/host/repository_docs_tests.py
+    python -B tests/host/firmwright_tests.py
+
+### Results
+
+The three checks passed. No firmware, build or board touched.
+
+### Dead ends
+
+None.
+## W-007: Checker: commit hashes, commit trailers and happened risks (I-218)
+
+- date: 2026-12-15
+- stage: 3 (records)
+- author: Claude (Firmwright session)
+- hardware: none (records and checker only)
+- go-ahead: none needed (no hardware, D-234)
+- commits: none (this entry's own commit)
+- issue: #370
+- refs: I-218, I-216, R-16
+
+### Goal
+
+Close I-218: teach the Firmwright checker to check commit hashes against
+Git, the commit trailers against the journal, and that a risk marked
+`happened` names its problem; set R-16 to `happened (I-216)`.
+
+### Done
+
+1. `tools/firmwright/fwr.py`: a `happened` risk must name an I-number. With
+   `--history` (which needs `--base`, and which CI passes on pull requests
+   only), commit hashes newly named in the records must be in the
+   repository's history. The trailers of the commits since the base are
+   checked too: `Wio-Stage:` is required on Wio commits from 2026-12-16, and
+   `Journal:` and `Refs:` must resolve.
+2. R-16's status was `happened (W-001: merged image hashes unknown)`. It is
+   now `happened (I-216; W-001: merged image hashes unknown)`. Pre-mortem
+   rows are not append-only.
+3. On `main`, only the Firmwright phase 1 and phase 3 commits carry
+   `Wio-Stage:`. None of the Wio code commits do (PR #349, PR #412). So the
+   missing-trailer rule starts on 2026-12-16 instead of failing on history.
+
+### Commands
+
+Working folder `D:\LimitedUnderground\Build\worktrees\trl-i218` (branch
+`fix/i218-checker-hashes-trailers` from `origin/main` `84d0a51d`).
+
+    python tools/firmwright/fwr.py check --portfolio C:\Projects\LimitedUnderground\Portfolio
+    python tools/firmwright/fwr.py check --base origin/main --history --portfolio C:\Projects\LimitedUnderground\Portfolio
+    python tests/host/firmwright_tests.py
+
+### Results
+
+- Before the R-16 fix: 2 problems, both `risk-happened` (this R-16 and
+  heltec-v4.3/R-22).
+- After: 0 problems with `--base origin/main --history` and the Portfolio.
+- `firmwright_tests.py`: 69 tests, OK.
+
+### Dead ends
+
+The first version checked every commit hash in the records against Git on
+every run. It passed locally but failed in CI on PR #473: three Heltec V4.3
+entries name commits that are not on `main` (`453a50c8`, a local branch
+never pushed, as its entry says; `5165d4ff` and `8484fa51`, squashed into
+`5ab055c4` by PR #386). Locally they still existed as old objects. Entries
+are append-only and squash merges are allowed, so the check now covers only
+hashes newly named in a pull request.
+
+### Decisions
+
+None new. The 2026-12-16 start for the missing-trailer rule is a checker
+setting, documented in the README.
+
+### Back-references
+
+- risk: R-16
+
+### Next
+
+Every Wio commit from 2026-12-16 carries `Wio-Stage:`. The next Wio code
+session (#344 step 2, Bluetooth) is the first to be checked.
+## W-008: Buzzer pin traced in the schematic; OLED address still needs the unit
+
+- date: 2026-12-15
+- stage: 1 (records)
+- author: Claude
+- hardware: none (schematic only)
+- go-ahead: none needed (desk work, D-234)
+- commits: none (this entry's own commit)
+- issue: #344
+- refs: I-175
+
+### Goal
+
+Settle the two board facts I-175 left open: which nRF52840 pin drives the
+buzzer, and which OLED I2C address resistor is fitted.
+
+### Done
+
+1. Read the positioned text and wire geometry out of Seeed's schematic PDF
+   (Rev v1.3, `D:\LimitedUnderground\Build\trl-wio-build\sources\Wio_Tracker_L1_Pro_SCH_PDF.pdf`)
+   with a short script, because the plain text layer loses which label sits
+   on which pin and no PDF renderer is installed here.
+2. Sheet 6 (nRF52840): the `BUZ_PWM` global label's outline ends at x 52500,
+   on the pin whose number is AD22 and whose name is `P1.00@AD22`. The same
+   method on the neighbouring `Flash_QSPI_CSN` label gives P0.25 (AC21),
+   which matches the pin map's earlier reading.
+3. Sheet 5 (Display&Buzzer): `BUZ_PWM` goes through R65 (100 Ω) to the gate
+   of Q13 (LBSS138WT1G, N-channel MOSFET) that switches buzzer BUZ1
+   (2700 Hz) with R39 (10 Ω) in series and D12 (1N4148WS) across it; R64
+   (100 kΩ) and C97 (220 pF) sit at the gate. Sheet 3: the buzzer supply
+   BUZ_3V3 comes from its own regulator U8 (ME6230A33M3G, three pins, no
+   enable).
+4. OLED address: sheet 5 only gives the option (R11 fitted = 0x3D, R12
+   fitted = 0x3C) and does not mark either as not fitted. The schematic
+   cannot settle it.
+
+### Commands
+
+    python -I <scratch>\tool\kitext.py Wio_Tracker_L1_Pro_SCH_PDF.pdf
+
+The script decompressed the PDF's page streams and listed each text item
+with its position; scratch removed afterwards.
+
+### Results
+
+- Buzzer: P1.00 (Arduino pin 32), From schematic. High turns the buzzer
+  on (low-side N-channel switch).
+- OLED address: still Unknown.
+
+### Dead ends
+
+- A first reading put `BUZ_PWM` on Q14 from text that only happened to be
+  nearby in the layout text; the revision history says Q14 is not fitted
+  (v1.1 item 5, e-ink reset). Part positions showed the driver is Q13.
+
+### Decisions
+
+None.
+
+### Back-references
+
+- caused-by: W-001
+
+### Next
+
+- OLED address: a clear photo of the board area around R11/R12 (stage 1,
+  together with the SKU and PCB revision the owner is reading), or probe
+  both addresses at stage 6.
+- Buzzer: confirm that R64 pulls the gate low and that the buzzer stays
+  silent with P1.00 untouched, at stage 6; add `BUZ_PWM` to
+  `wio_l1_board.hpp` with the buzzer bring-up.
+
+### Later findings
+
+## W-009: FCC coverage of LoRa on the Wio checked (I-176)
+
+- date: 2026-12-15
+- stage: 1 (records)
+- author: Claude
+- hardware: none (desk work)
+- go-ahead: none needed (desk work, D-234)
+- commits: none (this entry's own commit)
+- issue: #344
+- refs: I-176, R-24
+
+### Goal
+
+Find out whether any FCC grant covers MeshTrail LoRa transmit (902-928 MHz)
+on the Wio, before any Wio radio work.
+
+### Done
+
+1. Read Seeed's saved certificate (`Wio Tracker L1 FCC Certification.pdf`,
+   SHA-256 `a7f02238…d861`): FCC ID Z4T-TRACKER-L1, granted 2025-08-24 by
+   Kiwa, class DTS, part 15C, 2402.0-2480.0 MHz, 0.0016 W conducted. Its
+   grant note gives a "simultaneous transmission" SAR value, so a second
+   transmitter was assessed in that filing.
+2. Read the public grant lists (fccid.io; fcc.report and the FCC EAS page
+   refused automated reads with HTTP 403):
+   - https://fccid.io/Z4T-TRACKER-L1: one grant only, the Bluetooth one
+     above; "Modular Equipment: Does not apply"; no LoRa exhibit title.
+   - https://fccid.io/Z4T-WIO-SX1262 (the Wio-SX1262 LoRa module, single
+     modular approval, for OEM integration, 20 cm separation in its notes):
+     2024-10-16 grants, DSS 902.3-914.9 MHz and DTS 903.0-914.2 MHz, both
+     0.092 W conducted; 2026-12-11 Class II permissive change "Add model
+     series Wio-SX1262-N", DTS 902.5-926.5 MHz (0.081 W) and DSS
+     902.2-927.8 MHz (0.092 W).
+3. Schematic Rev v1.3 names the radio part Wio-SX1262 once (which variant:
+   not shown).
+4. MeshTrail's US plan (`region_radio_plan.hpp`, US915): one listed channel,
+   925.1 MHz, 500 kHz bandwidth (D-135 bench profile).
+
+### Commands
+
+    pdftotext -layout "Wio Tracker L1 FCC Certification.pdf" fcc.txt
+
+Grant pages read through a web-fetch subagent (three pages read, two
+refused with 403).
+
+### Results
+
+- No LoRa grant exists under Z4T-TRACKER-L1 in the readable records.
+- 925.1 MHz is outside the module's 2024 grants and inside the 2026-12-11
+  ranges, which were added for the Wio-SX1262-N model series. Whether that
+  covers the module fitted in this Wio is not shown by any source read.
+- Not a legal conclusion; the owner decides (R-24).
+
+### Dead ends
+
+- fcc.report and apps.fcc.gov returned HTTP 403 to the automated read; the
+  FCC record itself was not read directly.
+
+### Decisions
+
+None. R-24 holds Wio LoRa transmit until the owner's check.
+
+### Back-references
+
+- caused-by: W-001
+
+### Next
+
+Owner, together with the SKU and PCB revision reading: read the unit's label
+for a "Contains FCC ID" line. Then ask Seeed which module and grant cover
+LoRa on the Wio Tracker L1 Pro at 925.1 MHz (recommended), or decide a Wio
+channel inside 903.0-914.2 MHz.
+
+### Later findings
+
+## W-010: Full image hashes of the merged radio-off build; build script fixed (I-216)
+
+- date: 2026-12-15
+- stage: 3 (build only)
+- author: Claude
+- hardware: none (builds on the PC; nothing flashed)
+- go-ahead: none needed (desk work, D-234)
+- commits: none (this entry's own commit); built 948ad8dc, 415c4227 and 84d0a51d
+- issue: #344
+- refs: I-216
+
+### Goal
+
+Record the full SHA-256 of the image merged by PR #349 (`948ad8dc`), which
+W-001 lacked, and make the offline build script take the source tree as a
+parameter instead of the removed worktree `trl-wio`.
+
+### Done
+
+1. `D:\LimitedUnderground\Build\trl-wio-build\Build-WioL1.ps1` now takes
+   `-Name <label> -Worktree <Trail checkout>`. It builds the target's own
+   `platformio.ini` from that checkout and replaces only the platform and
+   package sources (local archives), `src_dir`, `build_dir` and the map
+   path. It refuses if an override does not apply, if a download URL is
+   left, or if the output name already exists. It writes
+   `out\<Name>.hashes.txt` with the commit, whether tracked files were
+   changed, the exit code and the full SHA-256 and size of `firmware.elf`
+   and `firmware.hex`. Before, it built a private copy of the ini
+   (`out\platformio.local.ini`) with its own source list, so a change to the
+   target's ini on `main` would not have reached the offline build.
+2. The first build failed: `arm-none-eabi-g++` not found. The 2026-12-13
+   Build cleanup had cleared every folder named `bin` under
+   `D:\LimitedUnderground\Build`, including the compiler's `bin` and
+   `arm-none-eabi\bin` in the three toolchain copies
+   (`codex-repeater-prework\toolchain\g`, `...\k\toolchain-gccarmnoneeabi`,
+   `trl-wio-build\packages\toolchain-gccarmnoneeabi`); list in
+   `D:\LimitedUnderground\Deleted\2026-12-13_build-output-cleared.tsv`.
+   Restored them from the archive already on disk,
+   `codex-repeater-prework\toolchain\downloads\xpack-arm-none-eabi-gcc-12.2.1-1.2-win32-x64.zip`
+   (SHA-256 `5662a2d95bd5b28d24797709864fa8e1379a3bd103112f3c96a6c16db1e2e44a`),
+   no download. The result equals the cleared folders: `g\bin` 71 files,
+   96,746,051 bytes; `arm-none-eabi\bin` 10 files, 12,748,287 bytes.
+3. Built each commit from a clean detached worktree with empty output
+   folders.
+
+### Commands
+
+    Build-WioL1.ps1 -Name i216-948-a  -Worktree D:\LimitedUnderground\Build\worktrees\trl-i216-948
+    Build-WioL1.ps1 -Name i216-948-b  -Worktree D:\LimitedUnderground\Build\worktrees\trl-i216-948
+    Build-WioL1.ps1 -Name i216-main-a -Worktree D:\LimitedUnderground\Build\worktrees\trl-i216-main
+    Build-WioL1.ps1 -Name i216-main-b -Worktree D:\LimitedUnderground\Build\worktrees\trl-i216-main
+    Build-WioL1.ps1 -Name i216-415-a  -Worktree D:\LimitedUnderground\Build\worktrees\trl-i216-415
+
+Logs, maps and hash files are in `D:\LimitedUnderground\Build\trl-wio-build\out\i216-*`.
+
+### Results
+
+All five builds exit 0, with no tracked changes in the source trees.
+
+| Commit | Builds | `firmware.elf` SHA-256 (bytes) | `firmware.hex` SHA-256 (bytes) |
+|---|---|---|---|
+| `948ad8dc` (PR #349 merged) | 2, identical | `208242d519d936ef4bfd83d5783a03e7845e7026bc4817fe7a0e52f82a03846b` (137,824) | `387989f6b320a25987edb43aa1de0338d81c160bca91a5b1ce044f60be8fd5b3` (137,413) |
+| `415c4227` (PR #349 body) | 1 | `16ed2f24b2db83f7c9be8b4618b1129fb3d0337ad8043bfa86016d17f6425152` (137,836) | `9f8cded3518ba6ef18a3e4fd9ed0aa143c3edca58ebe8729c6a941f979c9e46a` (137,368) |
+| `84d0a51d` (`main` today) | 2, identical | `6411cff71d9dc622f7833ad69bdaec5be5598e72fd1b34eb30b52ed47aac83f3` (144,916) | `fb4bb998c7350b4d962bf6ac97d1380d47bae7b8acb217a8458f9a5647103c1e` (161,287) |
+
+`415c4227` gives exactly the short hashes in the PR #349 body
+(`16ed2f24…5152`, `9f8cded3…e46a`), and `main` gives exactly W-004's
+(`6411cff7…83f3`, `fb4bb998…1c1e`; the Wio target has not changed since
+PR #412). So the changed script and the restored compiler reproduce the
+earlier builds, and the `948ad8dc` row is the merged image's identity.
+
+### Dead ends
+
+- The first build `i216-948-a` failed (compiler missing, item 2). Its output
+  was moved to `D:\LimitedUnderground\Deleted\2026-12-15_TRL-WIO_i216-948-a`
+  and `..._failed-i216`, and the name was reused after the fix.
+
+### Decisions
+
+None.
+
+### Back-references
+
+- caused-by: W-001
+
+### Next
+
+`out\platformio.local.ini` is no longer read by the script; keep it until
+the coordinator has reviewed this, then move it to Deleted. The Bluetooth
+part of #344 step 2 builds with the new `-Worktree` form.
 
 ### Later findings

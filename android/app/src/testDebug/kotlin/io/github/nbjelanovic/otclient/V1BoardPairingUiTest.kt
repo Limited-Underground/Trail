@@ -62,12 +62,14 @@ class V1BoardPairingUiTest {
 
         ui.runOnIdle { state.value = BoardPairingState.Ready(now + BOARD_PAIRING_WINDOW_MILLIS) }
         ui.onNodeWithText("Pairing window: 5:00 left").assertExists()  // D-110
+        ui.onNodeWithText(BOARD_PAIRING_WINDOW_NOTE).assertExists()  // I-056
         ui.onNodeWithText("000042").assertExists()
         ui.onNodeWithText("Start pairing").assertDoesNotExist()
         ui.runOnIdle { now += BOARD_PAIRING_WINDOW_MILLIS }
         ui.mainClock.advanceTimeBy(1_100)
         ui.onNodeWithText("Pairing result unavailable.").assertExists()
         ui.onNodeWithText("Check your MeshTrail device screen.").assertExists()
+        ui.onNodeWithText(BOARD_PAIRING_WINDOW_NOTE).assertDoesNotExist()
         ui.onNodeWithText("000042").assertDoesNotExist()
         ui.onNodeWithText("Start pairing").assertExists()
     }
