@@ -285,6 +285,8 @@ confirmation above and the D-142 RF review.
 
 ### Later findings
 
+- 2026-12-15 commit 5165d4ff is not on main: PR #386 was squash-merged as 5ab055c4 (found by the I-218 checker work, W-013)
+
 ## W-003: Review fixes: RTC pad-hold release, KCT8103L mode table, bench plan corrected
 
 - date: 2026-12-04
@@ -438,6 +440,7 @@ the image running, a boot loop.
 ### Later findings
 
 - 2026-12-05 corrected-by: W-004 (KCT8103L mode table source and receive-LNA row)
+- 2026-12-15 commit 8484fa51 is not on main: PR #386 was squash-merged as 5ab055c4 (found by the I-218 checker work, W-013)
 
 ## W-004: KCT8103L mode table from Heltec, Meshtastic citations removed
 
@@ -1441,6 +1444,10 @@ the radio-off write until RST)`, with no issue.
    it was handled at the time by L-29 (RST for every restart on board C).
 2. R-22's status now starts `happened (I-386; W-011: ...)`; the note is
    unchanged.
+3. W-002 and W-003 name commits `5165d4ff` and `8484fa51`, which are not on
+   `main`: PR #386 was squash-merged as `5ab055c4`. Each got a dated line
+   under its Later findings saying so. W-001's `453a50c8` already says it was
+   a local branch, never pushed.
 
 ### Commands
 
@@ -1452,7 +1459,7 @@ Working folder `D:\LimitedUnderground\Build\worktrees\trl-i218` (branch
 
 ### Results
 
-0 problems after the change; 67 checker tests OK. No board touched.
+0 problems after the change; 69 checker tests OK. No board touched.
 
 ### Dead ends
 

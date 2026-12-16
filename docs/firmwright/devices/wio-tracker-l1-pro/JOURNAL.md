@@ -517,11 +517,12 @@ Git, the commit trailers against the journal, and that a risk marked
 
 ### Done
 
-1. `tools/firmwright/fwr.py`: every commit hash a record names must be in
-   the repository's history. With `--base`, the trailers of the commits
-   since the base are checked: `Wio-Stage:` is required on Wio commits from
-   2026-12-16, and `Journal:` and `Refs:` must resolve. A `happened` risk
-   must name an I-number.
+1. `tools/firmwright/fwr.py`: a `happened` risk must name an I-number. With
+   `--history` (which needs `--base`, and which CI passes on pull requests
+   only), commit hashes newly named in the records must be in the
+   repository's history. The trailers of the commits since the base are
+   checked too: `Wio-Stage:` is required on Wio commits from 2026-12-16, and
+   `Journal:` and `Refs:` must resolve.
 2. R-16's status was `happened (W-001: merged image hashes unknown)`. It is
    now `happened (I-216; W-001: merged image hashes unknown)`. Pre-mortem
    rows are not append-only.
@@ -535,19 +536,25 @@ Working folder `D:\LimitedUnderground\Build\worktrees\trl-i218` (branch
 `fix/i218-checker-hashes-trailers` from `origin/main` `84d0a51d`).
 
     python tools/firmwright/fwr.py check --portfolio C:\Projects\LimitedUnderground\Portfolio
-    python tools/firmwright/fwr.py check --base origin/main
+    python tools/firmwright/fwr.py check --base origin/main --history --portfolio C:\Projects\LimitedUnderground\Portfolio
     python tests/host/firmwright_tests.py
 
 ### Results
 
 - Before the R-16 fix: 2 problems, both `risk-happened` (this R-16 and
-  heltec-v4.3/R-22). Every commit hash named in the records exists.
-- After: 0 problems, with the Portfolio and with `--base origin/main`.
-- `firmwright_tests.py`: 67 tests, OK.
+  heltec-v4.3/R-22).
+- After: 0 problems with `--base origin/main --history` and the Portfolio.
+- `firmwright_tests.py`: 69 tests, OK.
 
 ### Dead ends
 
-None.
+The first version checked every commit hash in the records against Git on
+every run. It passed locally but failed in CI on PR #473: three Heltec V4.3
+entries name commits that are not on `main` (`453a50c8`, a local branch
+never pushed, as its entry says; `5165d4ff` and `8484fa51`, squashed into
+`5ab055c4` by PR #386). Locally they still existed as old objects. Entries
+are append-only and squash merges are allowed, so the check now covers only
+hashes newly named in a pull request.
 
 ### Decisions
 

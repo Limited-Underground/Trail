@@ -580,16 +580,32 @@ class History(Base):
     def test_base_alone_is_clean(self):
         self.assertClean(fwr.run(self.tmp, self.base, None, history=True))
 
-    def test_unknown_commit_hash(self):
-        text = JOURNAL  # names 415c4227, which this repository does not have
-        write_tree(self.tmp, {f"{DEV}/JOURNAL.md": text})
-        self.assertRule(fwr.run(self.tmp, None, None, history=True), "unknown-commit", "415c4227")
-        self.assertClean(fwr.run(self.tmp, None, None))  # without history only the form is checked
+    def test_history_needs_a_base(self):
+        self.assertRule(fwr.run(self.tmp, None, None, history=True), "base", "--history")
 
-    def test_known_commit_hash(self):
-        text = JOURNAL.replace("- commits: 415c4227", f"- commits: {self.base[:10]}")
-        write_tree(self.tmp, {f"{DEV}/JOURNAL.md": text})
-        self.assertClean(fwr.run(self.tmp, None, None, history=True))
+    def new_entry(self, commits: str):
+        current = (self.tmp / DEV / "JOURNAL.md").read_text(encoding="utf-8")
+        entry = ("\n## W-003: Third\n\n- date: 2026-12-03\n- stage: 2\n- author: x\n- hardware: none\n"
+                 f"- go-ahead: none needed\n- commits: {commits}\n")
+        write_tree(self.tmp, {f"{DEV}/JOURNAL.md": current + entry})
+
+    def test_new_unknown_commit_hash(self):
+        self.new_entry("415c4227")  # not in this repository
+        self.assertRule(fwr.run(self.tmp, self.base, None, history=True), "unknown-commit", "415c4227")
+        self.assertClean(fwr.run(self.tmp, self.base, None))  # without history only the form is checked
+
+    def test_new_known_commit_hash(self):
+        self.new_entry(self.base[:10])
+        self.assertClean(fwr.run(self.tmp, self.base, None, history=True))
+
+    def test_hash_already_at_the_base_is_not_checked_again(self):
+        # Append-only entries may name commits that were squashed away or never pushed.
+        write_tree(self.tmp, {f"{DEV}/JOURNAL.md": JOURNAL})
+        git(self.tmp, "add", "-A")
+        commit_at(self.tmp, "old entry names a squashed commit", "2026-12-02")
+        head = subprocess.run(["git", "-C", str(self.tmp), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+        self.assertClean(fwr.run(self.tmp, head, None, history=True))
 
     def test_wio_commit_needs_stage(self):
         self.change("firmware/targets/wio_tracker_l1_radio_off/src/a.cpp", "Wio: change\n\nRefs: I-230")
@@ -635,10 +651,18 @@ class History(Base):
     def test_cli_checks_history(self):
         self.change("firmware/targets/wio_tracker_l1_radio_off/src/a.cpp", "Wio: change")
         script = ROOT / "tools" / "firmwright" / "fwr.py"
-        bad = subprocess.run([sys.executable, str(script), "--root", str(self.tmp), "check", "--base", self.base],
-                             capture_output=True, text=True)
+        args = [sys.executable, str(script), "--root", str(self.tmp), "check", "--base", self.base]
+        plain = subprocess.run(args, capture_output=True, text=True)
+        self.assertEqual(plain.returncode, 0, plain.stdout)  # history checks only on request
+        bad = subprocess.run(args + ["--history"], capture_output=True, text=True)
         self.assertEqual(bad.returncode, 1)
         self.assertIn("[trailer]", bad.stdout)
+
+    def test_workflow_runs_history_on_pull_requests_only(self):
+        workflow = (ROOT / ".github" / "workflows" / "documentation.yml").read_text(encoding="utf-8")
+        step = workflow.split("name: Check Firmwright records", 1)[1].split("- name:", 1)[0]
+        self.assertIn('if [ "$EVENT_NAME" = "pull_request" ]; then history="--history"; fi', step)
+        self.assertIn('--base "$FIRMWRIGHT_BASE" $history', step)
 
 
 class RealRecords(unittest.TestCase):
@@ -647,10 +671,6 @@ class RealRecords(unittest.TestCase):
         self.assertEqual([p.text() for p in g.problems], [])
         kinds = {n.kind for n in g.nodes.values()}
         self.assertTrue({"journal-entry", "lesson", "risk", "pin"} <= kinds)
-
-    def test_repository_commit_hashes_exist(self):
-        g = fwr.run(ROOT, None, None, history=True)
-        self.assertEqual([p.text() for p in g.problems], [])
 
 
 if __name__ == "__main__":

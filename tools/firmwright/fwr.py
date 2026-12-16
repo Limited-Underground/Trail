@@ -165,7 +165,6 @@ class Graph:
     devices: set = field(default_factory=set)
     journals: dict = field(default_factory=dict)   # path -> [entry ids in file order]
     lesson_index: dict = field(default_factory=dict)  # L id -> line in the index table
-    skipped: list = field(default_factory=list)  # checks that could not run here, for the summary line
 
     def error(self, file, line, rule, message):
         self.problems.append(Problem(file, line, rule, message))
@@ -1017,13 +1016,15 @@ def build(files: dict, repo_files: set, portfolio: Path | None = None, check: bo
 
 
 def run(root: Path, base: str | None = None, portfolio: Path | None = None, history: bool = False) -> Graph:
-    """Check the records. history: also check them against Git (commit hashes exist;
-    with a base, the trailers of the commits since the base). The command line always
-    sets it; host fixtures without a real history leave it off."""
+    """Check the records. history (needs a base): also check what this change adds
+    against Git: commit hashes newly named in the records exist, and the trailers of
+    the commits since the base match the records. Meant for a pull request; after a
+    squash merge the branch commits are gone, so a push to main does not run it."""
     files, repo_files = load_current(root)
     g = build(files, repo_files, portfolio)
-    if history:
-        check_commits_exist(g, root)
+    if history and not base:
+        g.error(RECORDS, 1, "base", "the history checks compare with a base revision. Fix: pass --base with --history.")
+        return g
     if base:
         try:
             base_files = load_base(root, base)
@@ -1034,6 +1035,7 @@ def run(root: Path, base: str | None = None, portfolio: Path | None = None, hist
         base_graph = build(base_files, repo_files, None, check=False)
         check_against_base(g, root, base, files, base_files, base_graph)
         if history:
+            check_commits_exist(g, root, base_graph)
             check_trailers(g, root, base, portfolio)
     return g
 
@@ -1051,18 +1053,23 @@ TRAILERS_REQUIRED_FROM = "2026-12-16"
 TRAILER_KEYS = ("Refs", "Wio-Stage", "Journal")
 
 
-def check_commits_exist(g: Graph, root: Path):
-    """Every commit a record names (commits:, commit:, fixed-by:, caused-by:) is in this repository."""
+def check_commits_exist(g: Graph, root: Path, base_graph: Graph):
+    """A commit a record newly names (commits:, commit:, fixed-by:, caused-by:) is in this repository.
+
+    Only references added since the base are checked: journal entries are append-only,
+    and older entries may name commits that were squashed away or never pushed."""
+    before = {(e.src, e.to) for e in base_graph.edges if e.kind == "commit"}
     refs = {}
     for e in g.edges:
-        if e.kind == "commit" and e.to:
+        if e.kind == "commit" and e.to and (e.src, e.to) not in before:
             refs.setdefault(e.to.split(":", 1)[1], e)
     if not refs:
         return
     try:
         shallow = git(root, "rev-parse", "--is-shallow-repository").strip() == "true"
-    except RuntimeError:
-        g.skipped.append("commit hashes not checked: not a Git checkout")
+    except RuntimeError as exc:
+        g.error(RECORDS, 1, "commit-history", f"cannot read Git history in {root}: {exc}. "
+                "Fix: run the history checks inside the repository checkout.")
         return
     if shallow:
         g.error(RECORDS, 1, "commit-history",
@@ -1215,6 +1222,9 @@ def main(argv=None) -> int:
     check_cmd.add_argument("--base", help="git revision to compare with (the pull request base): append-only journals, no removed IDs")
     check_cmd.add_argument("--portfolio", help=r"Portfolio folder (C:\Projects\LimitedUnderground\Portfolio), to check I- and D- numbers in full")
     check_cmd.add_argument("--graph-out", help="also write the graph JSON here")
+    check_cmd.add_argument("--history", action="store_true",
+                           help="with --base: commit hashes newly named in the records exist, and the trailers of the "
+                                "commits since the base match the records (for a pull request, not a push to main)")
     args = parser.parse_args(argv)
 
     root = Path(args.root)
@@ -1222,7 +1232,7 @@ def main(argv=None) -> int:
     if portfolio is not None and not (portfolio / "ISSUES.md").is_file():
         print(f"error: {portfolio} has no ISSUES.md", file=sys.stderr)
         return 2
-    g = run(root, getattr(args, "base", None), portfolio, history=True)
+    g = run(root, getattr(args, "base", None), portfolio, history=getattr(args, "history", False))
     nodes = sum(1 for n in g.nodes.values() if not n.external)
     typed = sum(1 for e in g.edges if e.typed)
 
@@ -1245,7 +1255,8 @@ def main(argv=None) -> int:
     scope = []
     scope.append(f"base {args.base}" if args.base else "no base (append-only and removed-ID checks skipped)")
     scope.append("Portfolio IDs in full" if portfolio else "I-/D- checked for form only")
-    scope.extend(g.skipped)
+    if getattr(args, "history", False):
+        scope.append("new commit hashes and commit trailers checked")
     print(f"Firmwright check: {nodes} records, {typed} typed references, {len(problems)} problems "
           f"({'; '.join(scope)}).")
     return 1 if problems else 0

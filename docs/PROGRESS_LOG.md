@@ -8,20 +8,22 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 Part of #370. Records and checker only; no board touched.
 
-- `tools/firmwright/fwr.py check` now checks that every commit hash in the records (`commits`, `commit`,
-  `fixed-by`, `caused-by`) is in the repository's history. A shallow checkout is an error. Outside a Git
-  checkout the check is skipped, and the summary line says so.
-- With `--base`, the trailers of the commits since the base ([commit-trailers.md](firmwright/templates/commit-trailers.md)):
-  - a commit that changes Wio firmware or Wio records needs `Wio-Stage: 1-8`, from 2026-12-16 (no Wio
-    code commit on `main` carries it yet);
-  - `Journal:` must name an entry in that device's journal, and for the Wio its stage must match;
-  - `Refs:` must hold IDs that resolve.
+- New `check --history` option (needs `--base`). The Repository documentation workflow passes it on pull
+  requests only, because a squash merge drops the branch commits and their trailers.
+  - Every commit hash the change newly names in the records (`commits`, `commit`, `fixed-by`, `caused-by`)
+    must be in the repository's history; a shallow checkout is an error. Hashes already at the base are not
+    checked again: three Heltec V4.3 entries name commits that are not on `main` (one local-only, two
+    squashed into `5ab055c4` by PR #386). W-002 and W-003 now say so in dated Later findings lines.
+  - The trailers of the commits since the base ([commit-trailers.md](firmwright/templates/commit-trailers.md)):
+    a commit that changes Wio firmware or Wio records needs `Wio-Stage: 1-8`, from 2026-12-16 (no Wio code
+    commit on `main` carries it yet); `Journal:` must name an entry in that device's journal, and for the
+    Wio its stage must match; `Refs:` must hold IDs that resolve.
 - A pre-mortem risk marked `happened` must name its problem (`happened (I-nnn)`). Wio R-16 now reads
   `happened (I-216; ...)` and Heltec V4.3 R-22 `happened (I-386; ...)`. Journal entries: Wio W-007 and V4.3
   W-013, numbered after PR #459's W-006 and W-012.
-- `python tests/host/firmwright_tests.py`: 67 tests OK (new: risk-happened, commit hashes, trailers, CLI).
-  `python tools/firmwright/fwr.py check --base origin/main --portfolio C:\Projects\LimitedUnderground\Portfolio`:
-  0 problems.
+- `python tests/host/firmwright_tests.py`: 69 tests OK (new: risk-happened, commit hashes, trailers, CLI,
+  workflow). `python tools/firmwright/fwr.py check --base origin/main --history --portfolio
+  C:\Projects\LimitedUnderground\Portfolio`: 0 problems.
 
 ### OT-0455 App choices from D-309: quiet reconnect, Disconnect kept, Try again oldest first, 86-byte texts (I-270, I-249, I-354, I-030)
 
