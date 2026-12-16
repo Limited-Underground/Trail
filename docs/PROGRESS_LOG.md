@@ -20,6 +20,22 @@ Part of #102. Desk work, documentation only; no board or phone touched.
 
 ## 2026-12-15
 
+### OT-0473 Clear frees a group's message records (I-160)
+
+Part of #95. Desk work; no board touched.
+
+- Nothing ever freed a group's sender-number record (`ot_group_num`, 8 records) or receive histories
+  (`ot_group_rx`, 40), so after about four groups a board could no longer create or join one (I-199 made
+  Create and Join say `records_full` instead of failing later).
+- Forget (Clear) now frees, through `GroupOwnerPlatform::forget_group_records`: every receive history the board
+  holds for that group (a rejoin always brings new pair keys, so no earlier frame can be replayed), and its
+  sender-number record only when the board can never send in that group again: it ended, or this board was its
+  administrator. A member may be invited back and must continue its numbers (I-199), so its record stays.
+  Each record is erased and read back absent; a failure leaves the records as before and the group forgotten.
+- New: `GroupMessageNumbers::forget`, `GroupReceiveState::forget`, `BoardGroupMessagesRuntime::forget_records`.
+- Tests: `group_message_number_tests` 7, `group_receive_state_tests` 7 (the test backends erase only where a
+  test allows it), `companion_group_owner_tests` 36 (administrator's group: numbers too; removed member:
+  histories only). Not bench-tested.
 ### OT-0472 The protected link's context carries a real owner generation (I-258)
 
 Part of #100. Desk work; no board or phone touched.

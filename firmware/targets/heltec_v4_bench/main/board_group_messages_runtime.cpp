@@ -171,6 +171,19 @@ companion::GroupRecordsRoom BoardGroupMessagesRuntime::records_room(const identi
     return free_numbers >= missing_numbers && free_histories >= needed_histories ? Room::room : Room::full;
 }
 
+bool BoardGroupMessagesRuntime::forget_records(const identity::roster::GroupName& group,
+                                               const identity::roster::Fingerprint& local, bool numbers) {
+    if (!numbers_.ready() || !receive_.ready()) return false;
+    const bool histories =
+        delivery::GroupReceiveState::forget(receive_, local, group) == delivery::GroupReceiveStateError::none;
+    const bool number =
+        !numbers || delivery::GroupMessageNumbers::forget(numbers_, local, group) ==
+                         delivery::GroupMessageNumberError::none;
+    ESP_LOGI(kTag, "group records freed histories=%u number=%u", static_cast<unsigned>(histories),
+             static_cast<unsigned>(numbers ? number : 2));
+    return histories && number;
+}
+
 bool BoardGroupMessagesRuntime::begin() {
     if (messenger_) return true;
     if (closed_ || now_ms_ < retry_at_) return false;

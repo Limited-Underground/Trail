@@ -646,6 +646,13 @@ extern "C" void app_main() {
             return g_group_messages.records_room(groups, count, local);
         },
         nullptr);
+    // I-160: Clear frees the group's message records.
+    opentrail::target::heltec_v4_bench::register_group_forget_records_handler(
+        [](void*, const opentrail::identity::roster::GroupName& group,
+           const opentrail::identity::roster::Fingerprint& local, bool numbers) {
+            return g_group_messages.forget_records(group, local, numbers);
+        },
+        nullptr);
     const bool lora_started = g_lora.start();
     if (lora_started) {
         ESP_LOGI(kLogTag, "lora_link start ok tag=%08lx period_ms=%llu",

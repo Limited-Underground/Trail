@@ -349,6 +349,19 @@ GroupConfigurationResult ConfigurationGroupOwner::forget_group(const DeviceNameC
     const auto forgotten = roster_->forget();
     roster_.reset();
     if (forgotten != Error::none) return {operation, mutation_status(forgotten)};
+    // I-160: its message records go too. The sender-number record only when
+    // this board can never send in that group again: it ended, or this board
+    // was its administrator (a member may be invited back and continues its
+    // numbers, I-199). A failure leaves them as before (Create and Join then
+    // say records_full); the group is forgotten either way.
+    roster::GroupName name{};
+    roster::Fingerprint local{};
+    if (crypto_.fingerprint(selected->local, local)) {
+        name.group_id = request.scope.group_id;
+        name.admin = request.scope.admin;
+        const bool numbers = before.state == roster::State::ended || selected->admin == selected->local;
+        (void)platform_.forget_group_records(name, local, numbers);
+    }
     return {operation, Status::ok, request.scope};
 }
 
