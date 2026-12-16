@@ -4,6 +4,30 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
+### OT-0489 A chat says "Not answering" after two minutes with nothing heard (I-394, D-324)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-394 (2026-12-16 bench, L3): with board B off for about 90 s the chat still said Connected. The board keeps a
+  chat Ready when the other board goes quiet (I-320), so the state never changes. D-324 (owner): the chat stays
+  usable; after about 2 minutes with nothing heard from the other board the header says "Not answering since
+  <time>", and it clears as soon as that board is heard again; location shows the last position with its age.
+- The board does not report when it last heard the other board, so the phone keeps that itself, per chat, on this
+  run of the app (`V1DirectConversations.heard`): a text from it, a receipt for one of ours, the chat's keys agreed,
+  or a position (counted back by its age). A new connection to the phone's own device is not counted.
+- Owner, 2026-12-16 (added to D-324): "Only after you sent something (Recommended)". No firmware change and no
+  keep-alive. "Not answering since <time>" shows in the chat header and on Chat options once something this phone
+  sent (a text, or a Request location the device took) went `DIRECT_NOT_ANSWERING_MILLIS` (2 minutes) with nothing
+  heard since; the screen turns it on by itself at that moment (`rememberV1NotAnsweringSince`). It clears on any
+  receipt, text or new position. This phone's own positions are sent by the device by itself, so the phone does not
+  count them. A quiet chat where nothing was sent is never called not answering. The position line already shows
+  the last position with its age.
+- Deliberately not covered (D-324): a silent board when nothing was sent, as in bench L3 as first written.
+- Host tests: `BleDirectSessionTest.aChatSaysNotAnsweringOnlyAfterATextWentTwoMinutesWithNothingHeard`,
+  `aRequestLocationIsASendThatWaitsForAnAnswer`, `V1NotAnsweringUiTest`. Android unit tests and lint as in CI (results in the PR).
+- Bench: L3 with a text: board B off, send a text from the Note20; after 2 minutes the header says "Not answering
+  since ..."; board B on, its receipt clears it.
+
 ### OT-0490 The "isn't connected" note goes when the device is back (I-406)
 
 Part of #95. Desk work; no board or phone touched.

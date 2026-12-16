@@ -36,6 +36,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -388,6 +389,11 @@ internal fun V1DirectConversationScreen(
                 .clickable(onClickLabel = V1ChatOptionsText.OPTIONS, role = Role.Button, onClick = onOptions),
                 verticalArrangement = Arrangement.Center) {
                 Text(personName ?: chat.name, style = MaterialTheme.typography.titleLarge)
+                // D-324 (I-394): the chat stays usable; it says the other device has not answered.
+                rememberV1NotAnsweringSince(chat, nowMillis)?.takeIf { connected }?.let {
+                    Text(V1DirectChatRules.notAnswering(it, nowMillis()), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag(V1_NOT_ANSWERING_TAG))
+                }
                 V1DirectLocationRules.titleLine(personName, sharingMine, chat.peerLocation != null)?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -474,4 +480,23 @@ internal fun DirectCard(title: String, content: @Composable () -> Unit) {
             content()
         }
     }
+}
+
+internal const val V1_NOT_ANSWERING_TAG = "v1-not-answering"
+
+/**
+ * D-324 (I-394): since when [chat] is not answering, or null. It turns on by itself once the text has waited
+ * [DIRECT_NOT_ANSWERING_MILLIS], with no other change needed on screen, and off as soon as the other device is heard.
+ */
+@Composable
+internal fun rememberV1NotAnsweringSince(chat: V1DirectChatEntry, nowMillis: () -> Long): Long? {
+    val waiting = chat.waitingSince
+    val since by produceState(V1DirectChatRules.notAnsweringSince(chat, nowMillis()), waiting) {
+        value = V1DirectChatRules.notAnsweringSince(chat, nowMillis())
+        if (waiting != null && value == null) {
+            delay((waiting + DIRECT_NOT_ANSWERING_MILLIS - nowMillis()).coerceAtLeast(0L))
+            value = waiting
+        }
+    }
+    return since
 }

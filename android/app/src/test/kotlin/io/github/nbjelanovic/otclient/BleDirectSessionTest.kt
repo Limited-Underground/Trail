@@ -649,6 +649,91 @@ class BleDirectSessionTest {
     }
 
     @Test
+    fun aChatSaysNotAnsweringOnlyAfterATextWentTwoMinutesWithNothingHeard() {
+        // D-324 (I-394, 2026-12-16 bench L3): the chat stays usable and says "Not answering since <time>" after about
+        // two minutes with nothing heard from the other board; it clears as soon as that board is heard again.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        fun chat() = h.session.state().chats.single()
+        fun model(bytes: ByteArray) = h.store.model.onResult(checkNotNull(CompanionDirectConfigurationCodec.decodeResult(bytes)))
+        assertNull(chat().waitingSince, "a quiet chat is never called not answering")
+        h.now += 600_000
+        assertNull(V1DirectChatRules.notAnsweringSince(chat(), h.now))
+
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one")))
+        h.answer(plain(CompanionDirectOperation.SEND))
+        val sentAt = h.now
+        assertEquals(sentAt, chat().waitingSince)
+        h.now += DIRECT_NOT_ANSWERING_MILLIS - 1
+        assertNull(V1DirectChatRules.notAnsweringSince(chat(), h.now), "not before two minutes")
+        h.now += 1
+        assertEquals(sentAt, V1DirectChatRules.notAnsweringSince(chat(), h.now))
+        assertTrue(V1DirectChatRules.statusText(chat(), V1DirectInvite.None, h.now).startsWith("Not answering since "))
+        assertTrue(chat().conversation.composerEnabled, "still usable")
+        // A new connection to this phone's own device is not the other device heard.
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        assertEquals(sentAt, V1DirectChatRules.notAnsweringSince(chat(), h.now))
+        // Heard again (its receipt): cleared at once.
+        val id = (h.sent.last { it.second is CompanionDirectCommand.Send }.second as CompanionDirectCommand.Send).text.messageId
+        model(delivery(0, 3uL, id, CompanionDirectDelivery.DELIVERED))
+        assertNull(chat().waitingSince)
+        assertEquals("Connected", V1DirectChatRules.statusText(chat(), V1DirectInvite.None, h.now))
+
+        // A text from the other device clears it too.
+        h.now += 1_000
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "two")))
+        h.answer(plain(CompanionDirectOperation.SEND))
+        h.now += DIRECT_NOT_ANSWERING_MILLIS
+        assertNotNull(V1DirectChatRules.notAnsweringSince(chat(), h.now))
+        model(text(0, 3uL, 1u, "here"))
+        assertNull(chat().waitingSince)
+
+        // So does a position it sent after the text, counted back by its age; an older one does not.
+        h.now += 1_000
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "three")))
+        h.answer(plain(CompanionDirectOperation.SEND))
+        h.now += DIRECT_NOT_ANSWERING_MILLIS
+        var answered = 0
+        repeat(V1DirectChatRules.LOCATION_EVERY_TICKS * 3) {
+            if (answered == 2 || !h.session.poll()) return@repeat
+            when (val c = h.last.second) {
+                is CompanionDirectCommand.PollLocation -> {
+                    // First: sent before the text (older than two minutes); then: just now.
+                    h.answer(position(0, 3uL, ageSeconds = if (answered == 0) 200u else 5u))
+                    if (answered == 0) assertNotNull(chat().waitingSince, "an older position is not an answer")
+                    answered++
+                }
+                is CompanionDirectCommand.Read -> h.answer(if (c.slot == 0) readResult(0, CompanionDirectState.READY, 3uL) else readEmpty(c.slot))
+                else -> h.answer(plain(CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY).also {
+                    it[5] = CompanionDirectConfigurationCodec.encode(c)!![5]
+                })
+            }
+        }
+        assertEquals(2, answered)
+        assertNull(chat().waitingSince)
+    }
+
+    @Test
+    fun aRequestLocationIsASendThatWaitsForAnAnswer() {
+        // D-324 (owner, 2026-12-16: "Only after you sent something"): a Request location the device took counts as
+        // a send; the position that answers it clears "Not answering".
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        fun chat() = h.session.state().chats.single()
+        h.now += 10_000
+        val askedAt = h.now
+        h.store.model.requested(binding)
+        assertEquals(askedAt, chat().waitingSince)
+        h.now += DIRECT_NOT_ANSWERING_MILLIS
+        assertEquals(askedAt, V1DirectChatRules.notAnsweringSince(chat(), h.now))
+        h.store.model.heard(binding, h.now - 1_000)  // the answer, a position one second old
+        assertNull(chat().waitingSince)
+    }
+
+    @Test
     fun theNotConnectedNoteGoesWhenTheDeviceIsBack() {
         // I-406 (2026-12-16 bench): End chat with the board off said "Your device isn't connected. Try again when it
         // is." in the chat, and the note stayed after the board reconnected.

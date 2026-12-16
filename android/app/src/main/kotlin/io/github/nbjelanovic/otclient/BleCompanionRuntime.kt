@@ -2723,7 +2723,8 @@ class BleCompanionRuntime(
             return state is BleRuntimeState.Ready && configurationSession === session &&
                 session.directLocationBinding(chat) == binding
         }
-        return locationAuthority(binding.audience.key, binding, ::current)
+        // D-324: a Request location the device took counts as a send that waits for an answer ("Not answering").
+        return locationAuthority(binding.audience.key, binding, ::current) { directChatStore.model.requested(chat) }
     }
 
     /**
@@ -2733,7 +2734,8 @@ class BleCompanionRuntime(
     private fun locationAuthority(binding: LocationBinding, current: () -> Boolean): V1GroupLocationAuthority =
         locationAuthority(binding.audience.key, binding, current)
 
-    private fun locationAuthority(key: V1LocationKey, binding: LocationBinding?, current: () -> Boolean): V1GroupLocationAuthority {
+    private fun locationAuthority(key: V1LocationKey, binding: LocationBinding?, current: () -> Boolean,
+        requested: () -> Unit = {}): V1GroupLocationAuthority {
         val board = object : LocationScopeBoard {
             override fun status(): V1LocationScopeStatus =
                 if (current()) locationStaysOn.status(key) else V1LocationScopeStatus.UNKNOWN
@@ -2754,7 +2756,10 @@ class BleCompanionRuntime(
 
             override fun request(result: (CompanionLocationStatus?) -> Unit) =
                 if (key.kind != LocationAudienceKind.DIRECT || binding == null) result(null)
-                else queueLocation(key, CompanionLocationOperation.REQUEST, current, result)
+                else queueLocation(key, CompanionLocationOperation.REQUEST, current) { status ->
+                    if (status == CompanionLocationStatus.OK) runCatching(requested)
+                    result(status)
+                }
 
             override fun refresh() {
                 if (!current()) return
