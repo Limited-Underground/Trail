@@ -259,7 +259,8 @@ private fun WaitingCard(invite: V1DirectInvite.Waiting, state: V1DirectChatState
 private fun ReviewCard(invite: V1DirectInvite.Review, state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
     DirectCard("Your devices found each other") {
         Text("Other device: ${invite.checkCode}", style = MaterialTheme.typography.titleLarge)
-        Text("This is the other device's ID. The chat is named by it. Accept to start the chat; the other person accepts on their phone too.")
+        // I-349: chats take the other device's own name once it arrives (D-287); until then they show this ID.
+        Text(V1DirectChatRules.REVIEW_HELP)
         // Bench 2026-12-15: a chat with that device is already here (the other person ended or removed theirs). The
         // new chat takes its place once both accept, and its messages stay (no dead end).
         // #457 review: true in every case. A chat ending (this phone ended it) is forgotten, so nothing carries over.
