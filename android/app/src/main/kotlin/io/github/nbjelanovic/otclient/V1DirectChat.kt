@@ -538,6 +538,8 @@ internal class BleDirectSession(
 
     /** A new protected connection: read the board's chats and blocked devices. */
     fun connected() {
+        // I-406 (2026-12-16 bench): "Your device isn't connected" stayed in the chat after the device came back.
+        if (store.notice == V1DirectChatRules.ACTION_NOT_CONNECTED) notify(null)
         store.model.linkChanged()
         store.people.linkChanged()
         store.shareChoice = false

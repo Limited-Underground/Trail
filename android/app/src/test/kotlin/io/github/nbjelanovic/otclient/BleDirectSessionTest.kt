@@ -649,6 +649,25 @@ class BleDirectSessionTest {
     }
 
     @Test
+    fun theNotConnectedNoteGoesWhenTheDeviceIsBack() {
+        // I-406 (2026-12-16 bench): End chat with the board off said "Your device isn't connected. Try again when it
+        // is." in the chat, and the note stayed after the board reconnected.
+        val h = Harness()
+        h.session.connected()
+        h.drainReads(mapOf(0 to readResult(0, CompanionDirectState.READY, 3uL)))
+        h.store.notice = V1DirectChatRules.ACTION_NOT_CONNECTED
+        h.store.noticeChat = binding
+        assertEquals(V1DirectChatRules.ACTION_NOT_CONNECTED, h.session.state().noticeFor(binding))
+        h.session.connected()
+        assertNull(h.session.state().notice)
+        assertNull(h.session.state().noticeFor(binding))
+        // Any other note stays: it is not about the connection.
+        h.store.notice = V1DirectChatRules.APPROVAL_CHANGED
+        h.session.connected()
+        assertEquals(V1DirectChatRules.APPROVAL_CHANGED, h.session.state().notice)
+    }
+
+    @Test
     fun readyChatAsksForTheOtherPositionAndAgesItOut() {
         val h = Harness()
         h.session.connected()
