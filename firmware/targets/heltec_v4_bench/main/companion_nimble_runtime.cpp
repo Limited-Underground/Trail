@@ -26,6 +26,7 @@
 #include "heltec_enrollment_identity_owner.hpp"
 #include "heltec_v4_factory_reset_storage.hpp"
 #include "esp_err.h"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -80,6 +81,16 @@ portMUX_TYPE g_snapshot_mux = portMUX_INITIALIZER_UNLOCKED;
 HeltecV4GnssSnapshot g_gnss_snapshot;
 // Both the collector's publication and ConfigurationBaseAuthority run on app_main.
 device_parameters::Snapshot g_parameters_snapshot;
+
+// I-258: the stored owner's generation (0: no owner), for the protected link's context.
+std::atomic<std::uint32_t> g_owner_generation{0};
+
+// I-258: a new owner's generation: fresh hardware random bits, never 0.
+std::uint32_t fresh_owner_generation() {
+    std::uint32_t value = 0;
+    while (value == 0) value = esp_random();
+    return value;
+}
 
 #if OPENTRAIL_LORA_LINK_TEST
 // Bench diagnostic: every status reply served to a phone.
@@ -609,6 +620,7 @@ public:
         if (!owner_restored.accepted()) {
             return fail_security_configuration(6);
         }
+        g_owner_generation.store(g_v1_owner_bridge->status().owner_generation, std::memory_order_release);
         if (!reset_already_restored) {
             reset_restored = g_factory_reset_executor->restore();
             if (!reset_restored.accepted()) {
@@ -1218,12 +1230,16 @@ int runtime_gap_event(ble_gap_event* event, void*) {
                                         CompanionV1BondOwnerPhase::
                                             closed_unowned &&
                                     g_v1_owner_bridge->accept_initial_bond(
-                                        inventory.private_references[0])
+                                        inventory.private_references[0],
+                                        fresh_owner_generation())
                                         .accepted();
                             }
                             orphan_reconciliation_required =
                                 !initial_claim_admitted;
                             if (initial_claim_admitted) {
+                                g_owner_generation.store(
+                                    g_v1_owner_bridge->status().owner_generation,
+                                    std::memory_order_release);
                                 g_boot_unowned = false;
                                 set_pairable_advertising_state(false);
                             }
@@ -1854,6 +1870,10 @@ void observe_companion_app_factory_reset_response(bool confirmed) {
             : CompanionAppFactoryResetPhase::response_unknown,
         std::memory_order_acq_rel,
         std::memory_order_acquire);
+}
+
+std::uint32_t companion_owner_generation() {
+    return g_owner_generation.load(std::memory_order_acquire);
 }
 
 bool companion_app_factory_reset_blocks_protected_access() {
