@@ -148,4 +148,32 @@ class V1BluetoothPowerUiTest {
         ui.onNodeWithTag(BACKGROUND_CONNECTION_SWITCH_TAG).performScrollTo().performClick()
         ui.onNodeWithText("Couldn't turn on background connection. Try again.").assertExists()
     }
+
+    @Test fun aStartRefusedInsideTheServiceIsSaidAndTheChoiceGoesBackToOff() {
+        // I-214: Android took the start, then the service refused it (a permission taken away in between): the
+        // switch stayed off with no message, and the saved choice stayed On.
+        shadowOf(adapter()).setState(BluetoothAdapter.STATE_ON)
+        val boundOnly = p1BluetoothState(BleRuntimeState.Ready(p1Session()))
+            .copy(serviceState = ConnectedDeviceServiceUiState.BOUND_ONLY)
+        val controller = Controller(boundOnly)
+        ui.setContent { MaterialTheme { TrailApp(controller) } }
+        ui.mainClock.advanceTimeBy(2_000)
+        ui.onNodeWithText("Device").performClick()
+
+        ui.onNodeWithTag(BACKGROUND_CONNECTION_SWITCH_TAG).performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(listOf(true), controller.backgroundRequests) }
+        ui.onAllNodesWithText("Couldn't turn on background connection. Try again.").assertCountEquals(0)
+        ui.mainClock.advanceTimeBy(BACKGROUND_CONNECTION_START_WAIT_MILLIS + 100)
+        ui.onNodeWithText("Couldn't turn on background connection. Try again.").assertExists()
+        ui.onNodeWithText("Off: MeshTrail is connected only while it is open.", substring = true).assertExists()
+        ui.runOnIdle { assertEquals(listOf(true, false), controller.backgroundRequests) }
+
+        // A start that does come up says nothing, also after the wait.
+        ui.onNodeWithTag(BACKGROUND_CONNECTION_SWITCH_TAG).performScrollTo().performClick()
+        ui.runOnIdle { controller.publish(boundOnly.copy(serviceState = ConnectedDeviceServiceUiState.RUNNING)) }
+        ui.mainClock.advanceTimeBy(BACKGROUND_CONNECTION_START_WAIT_MILLIS + 100)
+        ui.onNodeWithText("On: messages and alerts reach you", substring = true).assertExists()
+        ui.onAllNodesWithText("Couldn't turn on background connection. Try again.").assertCountEquals(0)
+        ui.runOnIdle { assertEquals(listOf(true, false, true), controller.backgroundRequests) }
+    }
 }

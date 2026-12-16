@@ -255,6 +255,19 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         return message
     }
 
+    /**
+     * I-214: this phone was set up with a device anew (Add device), so the device may be another one. Its kept texts
+     * are old news like those found after an app restart: read from the start, shown, not notified. The earlier
+     * device's conversation and notices leave the screen; they belonged to its groups.
+     */
+    fun newBoard() {
+        boot = null
+        lastSerial = 0u
+        catchingUp = false
+        messages = emptyList()
+        notices.clear()
+    }
+
     /** The board restarted (or this is the first answer): read its kept texts from the start. */
     fun restarted(boot: UInt) {
         catchingUp = this.boot == null

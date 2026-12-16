@@ -33,13 +33,18 @@ jobs:
       # Firmwright records (docs/firmwright/): links, required fields, unique
       # IDs, append-only journals against the PR base. Runs on every change, like
       # the rest of this job, so it never sits pending behind a path filter.
+      # On a pull request also --history: new commit hashes exist and commit
+      # trailers match the records (I-218). Not on a push: a squash merge drops
+      # the branch commits and their trailers.
       - name: Check Firmwright records
         env:
           FIRMWRIGHT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
+          history=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then history="--history"; fi
           if [ -n "$FIRMWRIGHT_BASE" ] && git cat-file -e "$FIRMWRIGHT_BASE^{commit}" 2>/dev/null; then
-            python tools/firmwright/fwr.py check --base "$FIRMWRIGHT_BASE" --graph-out "$RUNNER_TEMP/firmwright/graph.json"
+            python tools/firmwright/fwr.py check --base "$FIRMWRIGHT_BASE" $history --graph-out "$RUNNER_TEMP/firmwright/graph.json"
           elif [ "$EVENT_NAME" != "workflow_dispatch" ]; then
             echo "::error title=Firmwright base::Comparison base '$FIRMWRIGHT_BASE' ($EVENT_NAME) cannot be resolved; append-only and removed-ID checks cannot run."
             exit 1

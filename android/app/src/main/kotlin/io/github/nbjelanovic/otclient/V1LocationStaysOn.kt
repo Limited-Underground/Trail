@@ -284,9 +284,12 @@ internal interface LocationScopeBoard {
     fun refresh()
 }
 
-/** Opaque access from an Activity to one current verified group roster or Ready chat. */
+/**
+ * Opaque access from an Activity to one current verified group roster or chat. [binding] is null for a chat the
+ * device lists that is not Ready now (I-380): its sharing can be read and turned off, not turned on.
+ */
 class V1GroupLocationAuthority internal constructor(
-    internal val binding: LocationBinding,
+    internal val binding: LocationBinding?,
     internal val board: LocationScopeBoard,
     internal val isCurrent: () -> Boolean,
 )
