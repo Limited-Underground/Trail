@@ -109,4 +109,17 @@ class V1BoardGroupJoinRefreshTest {
             joinProgress = joinedProgress.copy(step = CompanionGroupJoinStep.SAVING))))
         assertFalse(joinedGroupMissing(V1BoardGroupState()))
     }
+
+    @Test fun aJoinedNoteGoesWithItsGroup() {
+        // I-395 (2026-12-16 bench): after Leave group and Clear, the device still reports its last join as Joined.
+        val joined = V1BoardGroupJoinProgress(CompanionGroupJoinStep.JOINED, admin = false, groupId = groupId)
+        assertTrue(joinNoteShown(V1BoardGroupState(joinProgress = joined, groups = listOf(group)), readingJoined = false))
+        assertTrue("while it is read", joinNoteShown(V1BoardGroupState(joinProgress = joined), readingJoined = true))
+        assertFalse("left", joinNoteShown(V1BoardGroupState(joinProgress = joined,
+            groups = listOf(group.copy(distrusted = true))), readingJoined = false))
+        assertFalse("cleared", joinNoteShown(V1BoardGroupState(joinProgress = joined), readingJoined = false))
+        assertTrue("under way", joinNoteShown(V1BoardGroupState(
+            joinProgress = joined.copy(step = CompanionGroupJoinStep.SAVING)), readingJoined = false))
+        assertFalse(joinNoteShown(V1BoardGroupState(), readingJoined = false))
+    }
 }

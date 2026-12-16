@@ -358,6 +358,9 @@ host-tested in a topic, phone check pending;
 Sharing in a chat can now be read and stopped from the phone also while the chat is not Ready (reconnecting,
 renewing its keys), by the chat's ID (I-380; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0467-sharing-in-a-chat-can-be-read-and-stopped-while-the-chat-is-not-ready-i-380)).
+The message box now stops at the device's limit instead of taking more than one message holds, and a
+"Joined" note goes once its group is left and cleared (I-395; host-tested in a topic, phone check pending;
+[progress entry](PROGRESS_LOG.md#ot-0484-the-message-box-stops-at-the-limit-a-joined-note-goes-with-its-group-i-395)).
 The other person's shared position now reaches Chat options while the app's service runs; its turn was always
 taken by another read (I-393; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0483-the-other-persons-position-is-asked-for-while-the-service-runs-i-393)).

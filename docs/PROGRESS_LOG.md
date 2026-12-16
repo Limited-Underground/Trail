@@ -45,6 +45,23 @@ every 5 s; an idle pass took about 200 ms.
   again). Mutations (no memo, a pass start or save that keeps it, no pass end, no pass start) each fail a
   test. Heltec V4 bench target, ESP-IDF 6.0.2: standard 739,152 B, Link Test 1,139,392 B, no warnings.
   Not bench-tested.
+### OT-0484 The message box stops at the limit; a Joined note goes with its group (I-395)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-395 (2026-12-16 bench of `ac2144b2`), small things:
+  (1) the message box took more than one message holds (the counter showed 180/86; Send was rightly off). The box
+  in chats, groups and the paired-device messages now stops at the device's limit (86 bytes; 80 in a group),
+  counted in UTF-8 bytes as the device counts them; pasted text is cut at the last whole character
+  (`V1TextLimit`).
+  (4) after Leave group and Clear, the Group tab still showed the old "Joining a group / Joined" note: the device
+  keeps reporting its last join. A Joined note now shows while the new group is read, then only while that group is
+  still on the device (`joinNoteShown`).
+- Not changed here, as they need the phones to look at: (2) "No messages yet" for a moment right after Accept and
+  (3) "Sent to your device" staying a while before Delivered. Both stay on I-395.
+- Host tests: `V1TextLimitTest`, `V1BoardGroupJoinRefreshTest.aJoinedNoteGoesWithItsGroup`. `V1GroupChatUiTest` and
+  `V1QuickStatusUiTest` typed past the limit to see the refusal; they now check that the box stops at it. Android
+  unit tests and lint as in CI (results in the PR).
 
 ### OT-0483 The other person's position is asked for while the service runs (I-393)
 

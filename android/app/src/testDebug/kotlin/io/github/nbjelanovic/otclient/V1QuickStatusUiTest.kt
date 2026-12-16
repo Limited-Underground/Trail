@@ -121,10 +121,10 @@ class V1QuickStatusUiTest {
         ui.setContent { MaterialTheme { V1MessagesScreen("Device connected",{},initiallyOpen=true,textMessages=V1TextState(recipient),
             onSubmitText={_,_->calls++;true}) } }
         chip(tooLong).assertIsNotEnabled()
+        // I-395: the box stops at the last whole character that fits (28 three-byte characters).
         ui.onNodeWithText("Message").performTextInput("界".repeat(30)+"x")
-        ui.onNodeWithText("Send").assertIsNotEnabled()
-        ui.onNodeWithText("91/86").assertExists()
-        ui.onAllNodesWithText("Shorten your message before sending.").assertCountEquals(1)
+        ui.onNodeWithText("84/86").assertExists()
+        ui.onAllNodesWithText("Shorten your message before sending.").assertCountEquals(0)
         ui.runOnIdle { assertEquals(0,calls);assertEquals(tooLong,prefs.getString("template-0",null)) }
     }
 }
