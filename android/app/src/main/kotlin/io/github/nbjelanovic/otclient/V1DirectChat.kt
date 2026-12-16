@@ -59,6 +59,9 @@ internal object V1DirectChatRules {
     /** I-330: shown when a Send was turned away and no reason came with it (the app between screens, say). */
     const val NOT_SENT = "Not sent. Try again in a moment."
 
+    /** I-254: a minute into a chat by code with no device found. */
+    const val CODE_NOT_FOUND_TYPED = "No device with this code found yet. Check the code."
+    const val CODE_NOT_FOUND_SHOWN = "No device with this code found yet. Check the other person typed this code."
     /** I-332: an action the person tapped (End chat, Block, Accept and the like) that could not go to the device. */
     const val ACTION_NOT_CONNECTED = "Your device isn't connected. Try again when it is."
     const val ACTION_APP_BUSY = "MeshTrail was busy. Try again."

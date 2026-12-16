@@ -44,6 +44,9 @@ sealed interface V1DirectInvite {
 /** Text message ids stay below the board's location id space (top bit set). */
 internal const val TEXT_ID_MAX = 0x7fff_ffffu
 
+/** I-254: how long a chat by code looks before the screen says no device with that code was found yet. */
+internal const val V1_CODE_NOT_FOUND_MILLIS = 60_000L
+
 /** D-295: how long a chat the device dropped by itself keeps its messages for the same device's new chat. */
 internal const val DIRECT_CARRY_MILLIS = 10L * 60_000L
 
