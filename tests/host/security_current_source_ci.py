@@ -334,8 +334,9 @@ def run(output, cached_component=None, part="all"):
                   # D-287: the chat name exchange, with an older peer.
                   # I-335/I-350: bench timing (late ACKs) and lost renewal frames.
                   # D-296: the contact secret halves, and Block sends nothing.
+                  # I-191: the scope's verified record names another chat: not opened.
                   cases=("", "cut-restart", "cut-leave", "restart-end", "silent-peer", "peer-name",
-                         "late-ack", "renewal-loss", "silent-block"),
+                         "late-ack", "renewal-loss", "silent-block", "scope-mismatch"),
                   defines=("-DOPENTRAIL_HOST_F5_NVS_FIXTURE=1",))
             # F8 member messages: pair links over the kept QR pair keys, the
             # messenger, roster delivery and the lanes (real libsodium).

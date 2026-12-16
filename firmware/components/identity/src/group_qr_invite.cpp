@@ -481,20 +481,27 @@ bool Copies::offer(const RadioFrame& value, const Timing& timing, std::uint64_t 
     const auto copies = accepted_[index];
     const unsigned limit = kind == Kind::start ? 70 : 4;
     const auto floor = positive_final(kind) ? (copies ? kLaterCopyMs : kFirstCopyMs) : 1;
-    const auto spacing = kind == Kind::start ? 5000u : (side == Side::joiner ? 2300u : 3000u);
-    if (copies == limit || end - now < floor || (copies && now - accepted_at_[index] < spacing)) return false;
+    // I-392: after the quick copies, a frame other than the start keeps going
+    // slowly until the deadline; every wait carries its copy's jitter.
+    const bool slow = copies >= limit;
+    const std::uint64_t spacing =
+        slow ? kSlowCopyMs : kind == Kind::start ? 5000u : (side == Side::joiner ? 2300u : 3000u);
+    if ((slow && kind == Kind::start) || end - now < floor ||
+        (copies && now - accepted_at_[index] < spacing + jitter_[index]))
+        return false;
     timing_ = timing;
     frame_[index] = value;
     return true;
 }
 
-bool Copies::accepted(const RadioFrame& value, const Timing& timing, std::uint64_t now) {
+bool Copies::accepted(const RadioFrame& value, const Timing& timing, std::uint64_t now, std::uint64_t jitter_ms) {
     const auto kind = static_cast<Kind>(value.bytes[5]);
     if (!header(value, kind, static_cast<Side>(value.bytes[6]))) return false;
     const auto index = static_cast<std::size_t>(kind) - 1;
     if (!frame_[index].size || !offer(value, timing, now)) return false;
     ++accepted_[index];
     accepted_at_[index] = now;
+    jitter_[index] = jitter_ms % kCopyJitterMs;
     return true;
 }
 

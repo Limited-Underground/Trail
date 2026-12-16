@@ -17,7 +17,8 @@
 // in a small envelope ("OTGN") that names the QR scope, so a board drops Noise
 // messages for any other join. Every frame fits the 236-byte QR radio limit.
 //
-// Retries follow qr::Copies (a bounded number of exact copies per phase). A
+// Retries follow qr::Copies (a few quick exact copies per phase, then slow
+// ones until the deadline, each wait with a random jitter, I-392). A
 // Noise message follows its companion QR frame each time that frame is
 // accepted by the radio. A repeated peer frame from an earlier phase makes the
 // board offer its own frame of that phase again, so one lost frame does not
@@ -301,7 +302,7 @@ public:
         const auto kind = static_cast<Kind>(pending_.bytes[5]);
         const auto frame = pending_;
         pending_ = {};
-        if (!accepted || !copies_.accepted(frame, timing_, outer_.now())) return;
+        if (!accepted || !copies_.accepted(frame, timing_, outer_.now(), jitter())) return;
         sent_once_[index(kind)] = true;
         if (echo_ && *echo_ == kind) echo_.reset();
         // Each accepted copy carries this board's Noise message along with it.
@@ -351,6 +352,14 @@ private:
         return false;
     }
     void wipe_ephemeral() { sodium_memzero(&ephemeral_, sizeof ephemeral_); }
+    // I-392: a random wait (below qr::kCopyJitterMs) before this frame's next
+    // copy, so two boards never keep repeating in step. None when the random
+    // source cannot give it: the copy then waits its plain spacing.
+    std::uint64_t jitter() {
+        std::array<std::uint8_t, 2> bytes{};
+        if (!fill(bytes.data(), bytes.size())) return 0;
+        return (static_cast<std::uint64_t>(bytes[0]) << 8 | bytes[1]) % identity::roster::qr::kCopyJitterMs;
+    }
 
     bool fresh(identity::roster::qr::Fresh& out) {
         identity::roster::qr::Fresh value{};
@@ -491,8 +500,15 @@ private:
     void on_reply(const RadioFrame& frame) {
         if (side_ != Side::joiner || phase_ == Phase::idle) return;
         if (session_) {
-            if (reply_.size == frame.size && std::memcmp(reply_.bytes.data(), frame.bytes.data(), frame.size) == 0 &&
-                noise_local_[2].size) follow_ = noise_local_[2];
+            if (reply_.size == frame.size && std::memcmp(reply_.bytes.data(), frame.bytes.data(), frame.size) == 0) {
+                if (noise_local_[2].size) {
+                    follow_ = noise_local_[2];
+                } else if (!noise_peer_[1].size && noise_local_[0].size) {
+                    // I-392: the Reply again and still no Noise 2: the admin
+                    // did not get Noise 1 (lost under its own Reply). Again.
+                    follow_ = noise_local_[0];
+                }
+            }
             return;
         }
         auto& session = session_.emplace(Side::joiner, timing_, crypto_, signer_, static_cast<identity::roster::qr::Authority&>(*this));
