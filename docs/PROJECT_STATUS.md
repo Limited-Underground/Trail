@@ -358,6 +358,9 @@ host-tested in a topic, phone check pending;
 Sharing in a chat can now be read and stopped from the phone also while the chat is not Ready (reconnecting,
 renewing its keys), by the chat's ID (I-380; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0467-sharing-in-a-chat-can-be-read-and-stopped-while-the-chat-is-not-ready-i-380)).
+Settings now shows Discoverable as the device does it (off on an erased device with no name) and reads it again
+on every connection (I-407 app side; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0493-settings-shows-discoverable-as-the-device-does-it-read-on-every-connection-i-407-app-side)).
 A chat whose text went 2 minutes with nothing heard from the other board now says "Not answering since <time>"
 and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).

@@ -4,6 +4,37 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
+### OT-0493 Settings shows Discoverable as the device does it, read on every connection (I-407 app side)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-407 (2026-12-16 afternoon bench of `f9cb9d60`): the S24's Settings showed Discoverable on, but board B logged
+  `people nearby discoverable=0` through both of its boots, so people nearby never found it.
+- Cause on the phone, two parts:
+  1. A device is discoverable only with Discoverable on and a saved name (`BoardDiscovery::discoverable`). A device
+     with no saved profile (its state erased by a bench flash, or a factory reset) answers the profile read as
+     visible with no name, and the app showed that as Discoverable on. `BleConfigurationSession` now reports
+     Discoverable as the device does it: on only with a name.
+  2. The switch started on before the device answered, and once it was touched it no longer took the device's value
+     at all, after a save or a reconnect. It now starts off and waits for the device, takes the device's answer on
+     every connection and after every save, and an unsaved change lasts only for that connection. During first
+     setup a device with no saved profile still offers Discoverable on as the person's choice.
+- A device with no name (state erased) now says so in Settings: "Not discoverable: no name set on your device.
+  Enter the name people nearby see and save it." The phone keeps no copy of that name of its own (the name the
+  S24's Settings showed was the screen's memory of earlier typing, now read from the device each connection), so
+  there is nothing to save back by itself; people nearby already says the same when it opens.
+- Turning it on writes the name and Discoverable to the device, and the switch shows what the device confirms (as
+  before; now covered by a host test).
+- The coordinator's reading of the bench: board B's state was erased at the flash, so it had no name; the S24
+  showed the screen's earlier copy and the switch on. The app explains I-407 fully; no board fault.
+- Host tests: `BlePublicProfileSettingsTest.DiscoverableIsWhatTheDeviceDoesNotItsBareSwitch` (and the existing
+  first-read test now expects off for an absent profile, as does
+  `BleCompanionRuntimeTest.publicProfileTraversesProtectedRuntimeAndLosesOldIndicationsWithoutRetry`),
+  `V1DiscoverableSwitchUiTest`. Android unit tests and lint
+  as in CI (results in the PR).
+- Bench: after a bench flash, Settings shows Discoverable off until a name is saved with it on; board log
+  `people nearby discoverable=1` after Save.
+
 ### OT-0489 A chat says "Not answering" after two minutes with nothing heard (I-394, D-324)
 
 Part of #100. Desk work; no board or phone touched.
