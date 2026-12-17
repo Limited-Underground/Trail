@@ -231,7 +231,10 @@ class CompanionLocationConfigurationTest {
         assertEquals(flags, parsed.flags)
         assertEquals(0uL, parsed.lease)
         assertNull(codec.decodeReply(reply(chat, CompanionLocationStatus.OK, 1uL, flags), chat))
-        assertNull(codec.decodeReply(reply(chat, CompanionLocationStatus.OK, 0uL, 0x20), chat))
+        assertNull(codec.decodeReply(reply(chat, CompanionLocationStatus.OK, 0uL, 0x40), chat))
+        // I-412: "no position right now" from the other device is a known flag.
+        assertEquals(CompanionLocationFlags.PEER_NO_FIX, assertNotNull(codec.decodeReply(
+            reply(chat, CompanionLocationStatus.OK, 0uL, CompanionLocationFlags.PEER_NO_FIX), chat)).flags)
         // The reply answers this operation, scope and generation only.
         assertNull(codec.decodeReply(reply(chat, CompanionLocationStatus.OK, 0uL, flags), CompanionLocationOperation.SHARE_ON,
             chat.scopeId, chat.generation))

@@ -310,6 +310,9 @@ Clear now frees a group's message records, so a board is no longer limited to ab
 The boards' group store refused those erases, so on the 12-16 bench Clear freed nothing; it now erases them
 (I-160; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0491-clear-frees-a-groups-message-records-on-the-board-i-160)).
+Pairing no longer holds the board's main loop for over a second per step: the identity key is derived once
+instead of on every read (I-418; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0501-the-boards-identity-key-is-derived-once-not-on-every-read-i-418)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).
@@ -376,6 +379,9 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 End chat and Block with the phone's Bluetooth off now say "Your device isn't connected" in Chat options until the
 device is back (I-406; host-tested in a topic, phone check pending; [progress
 entry](PROGRESS_LOG.md#ot-0500-end-or-block-with-bluetooth-off-says-the-device-isnt-connected-i-406)).
+Request location now says "They have no location right now" when the other device answers without a fresh position
+(I-412 app side; firmware half and bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0499-request-location-says-when-they-have-no-position-right-now-i-412-app-side)).
 A chat the device is starting again (D-306) now stays open with its messages and says "Restarting the chat…"
 instead of dropping to the Messages list (I-419; host-tested in a topic, bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0495-a-chat-being-started-again-stays-open-and-says-so-i-419)).
