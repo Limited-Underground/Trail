@@ -15,6 +15,27 @@ Part of #100. Desk work; no board or phone touched.
   connects once the 6 digits are in.
 - Checks: new `V1EnterCodeUiTest`; full Android matrix (see PR).
 
+### OT-0502 A text waiting for a removed contact says Waiting for them to answer (I-415 app side, D-328)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-415 (2026-12-17 bench of `22f89dec`): after the S24 removed the Note20 from its contacts, the Note20's "req two"
+  stayed on "Sent to your device", the S24 got nothing, and the Note20 was not told. D-328: the other phone gets a
+  chat request (Accept / Decline, like D-306), and the sender's chat shows it is waiting for them to accept.
+- Board side (firmware session): the other board keeps the removed contact's secret, shows the start-again request
+  as an ordinary request on the existing path, and sends nothing until Accept (SR-6). So the sender's board cannot
+  tell "removed, waiting" from "away"; the phone goes by its own state.
+- App side: while this phone's device has asked the other device to start the chat again (the quiet D-306 restart
+  after an unanswered text, or a start again from Contacts) and it has not answered, the chat's texts that have not
+  reached the other device say "Waiting for them to answer". Once the start is answered the chat sets up as after
+  D-306 and the held texts go under the new chat. The other phone needs no app change: its existing request card
+  offers Accept and Not now.
+- The words are "Waiting for them to answer", not "accept": the phone cannot tell a removed contact (who sees a chat
+  request) from one who is only away, and the words must be true in both. They go once the device reports an answer
+  (the chat sets up) or no answer (the ask ran out); a text that reaches the other device shows its usual state.
+- Checks: `V1EndRemoveBlockTest.aContactsUnansweredTextRestartsTheChatByItselfWithNothingShown` (extended),
+  `V1PeopleNearbyTest.aStartAgainWaitsForAnAnswerOnlyUntilItComes`; full Android matrix (see PR).
+
 ### OT-0499 Request location says when they have no position right now (I-412 app side)
 
 Part of #100. Desk work; no board or phone touched.
@@ -28,6 +49,53 @@ Part of #100. Desk work; no board or phone touched.
   firmware session's part of I-412; until it merges the app behaves as before.
 - Checks: `V1LocationStaysOnTest.aRequestTheOtherDeviceCouldNotAnswerSaysSo`,
   `CompanionLocationConfigurationTest.versionTwoRepliesCarryFlagsAndNoLease`; full Android matrix (see PR).
+
+### OT-0503 Sharing goes on when a chat is started again (I-413)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89dec` (step 13; reading by the app
+session).
+
+- I-413: the S24's own location sharing, on before board B was held and restarted, read "not shared" once the chat
+  was back, and the board had it off (`location_sharing loads=1 writes=0` after the restart). Board B had written
+  its sharing record about 10 ms after `pairing: paired here` of the people-nearby re-pair in step 11 (I-411).
+- Cause: starting a chat again with the same device replaces the chat (a new scope ID). The old chat is then
+  retired as an End, and End turns its sharing choice off (D-286); nothing carried the choice to the new chat.
+- Fix: the chat owner names the replacement (old and new chat) before the swap is saved; the board passes it to the
+  location owner, which turns the choice on for the new chat (saved) when it was on for the old one. The old
+  chat's End then turns only the old one off. The `location_sharing` log line also counts `carried=`. I-411
+  (#511) stops the unrequested re-pair; a requested one (D-306) now keeps sharing too.
+- Host tests: `companion_location_owner_tests` (`sharing_survives_a_chat_started_again`: carried, the old End,
+  maintain, a restart; nothing invented when it was off), `direct_conversation_owner_tests` (the replacement is
+  named before the old scope is retired).
+- Bench: share on in a chat, start it again (End on the other phone, then text); after the new chat is ready the
+  phone still shows sharing on, and after a board restart too; `carried=1` in the log.
+
+### OT-0502 A removed contact's text reaches the person as a chat request (I-415, D-328)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89dec` (step 17 set-up).
+
+- I-415: after the S24 used Remove from contacts, the Note20 (which still had the chat) sent "req two". It stayed
+  "Sent to your device"; nothing reached the S24 and the Note20 was not told. Remove erased the device's trust
+  entry with the pair's contact secret, so board B could no longer recognize the Note20's start-again request
+  (D-306) and dropped it.
+- D-328 (owner, 2026-12-17): B's board raises a chat request from A on B's phone with Accept / Decline, as D-306
+  does after End; on Accept the held text is delivered.
+- Fix: Remove from contacts now keeps the entry, marked removed (header bytes 12 to 15, one bit per entry): no
+  longer trusted, no contact, nothing sent to it, but its contact secret and counters stay. A request to start again
+  tagged with that secret is held as an ordinary chat request for the person (the existing people-nearby request
+  card, with the name the request carries), also while B is not discoverable, and never answered by itself. Accept
+  answers it (B's start is a person-accepted one); Not now sends nothing (SR-6). Each request's counter is taken
+  once (D-304), so a replayed copy makes no second card. Block and Unblock take the entry away whole; a removed
+  device can be blocked by key; a new chat makes it a contact again. An earlier build reads a record with a removed
+  mark as unreadable and fails closed.
+- Phone side (app session): B's card is the existing request path, no new frame. A's board cannot tell "removed,
+  waiting for B" from "B away", so it gives A no new delivery phase; on Accept, A's quiet restart runs as D-306.
+- Host tests: `discovery_board_tests` (`a_removed_contacts_request_waits_for_the_person`,
+  `a_replayed_removed_request_is_not_shown_again`), `direct_conversation_owner_tests` (the removed entry across a
+  restart, a new chat, Block; its request recognized by the policy, a forged one not; a mark on an empty entry is
+  an invalid record).
+- Bench: on B, Remove from contacts; A sends a text; B's phone shows a chat request from A within a few seconds of
+  A's restart request; Accept, and the text arrives.
 
 ### OT-0495 A chat being started again stays open and says so (I-419)
 
@@ -65,6 +133,37 @@ Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89de
   derivation; signing; reload; a changed identity refused).
 - Bench: pair a chat by code and check `pairing: service took` (logged from 200 ms) and `loop_timing pass_max_ms`;
   expected well under a second for steps 16 to 24.
+
+### OT-0494 A working chat is not started again; no fix answers "no position" (I-411, I-412)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89dec` (BENCH-22f89dec.md).
+
+- I-411 (steps 11 and 16, both boards): after a board restart the chat came back by itself (`chat lanes claimed`,
+  names and contact-secret halves exchanged), and 1 to 9 s later the phone's quiet restart (D-306: its text had gone
+  unanswered while the board was held) asked to start the chat again. The other board answered at once, both phones
+  claimed the start (`people nearby: begin claimed its start`), and both boards closed the working chat
+  (`direct: chat radio closed`) for about a minute while they paired again. In step 16 the request was answered
+  while the chat was coming back, and the phone read the start 9 s after the chat was ready.
+- Fix: the chat radio now says which device's chat works: its board was heard on the chat's keys (an accepted
+  renewal frame, or a new authenticated DATA or ACK) in the last 60 s (`DirectConversationRadio::live_peer`).
+  People nearby does not send a start again to that device (the phone's Again gets busy, which ends a quiet restart
+  with nothing shown), and a start again with that device is dropped before the phone reads, waits on or claims it.
+  A start with anyone else, or once the chat has been quiet for a minute (the other person ended it, D-306), works
+  as before. The board logs both new counts on its `people nearby: answers taken=...` line.
+- I-412 (step 10): Request location with no fresh fix on the asked board got no answer at all (`location request
+  received total=1`, nothing after), and the asking phone showed nothing. When the 45 s wait ends with no fresh fix
+  while the board still shares, it now answers with a new location event `none` (4): direct only, 16 bytes like
+  stop, no position; older firmware refuses it as it refused `request`. The asking board takes it only while its own
+  request's minute is open and reports it to its phone for a minute as a new location state flag
+  `kConfigurationLocationPeerNoFix` (0x20); a new request or a position clears it. The phone's wording is the app
+  session's; the app's decoder must allow 0x20 (its flag mask is 0x1f today).
+- Host tests: `discovery_board_tests` (`a_working_chat_is_not_started_again`), `direct_protected_text_tests`
+  (I-411 live peer; I-412 "no position" answer, its window and the rate limit), `v1_location_frame_tests`
+  (`test_none_bytes`), `companion_location_owner_tests` and `companion_configuration_dispatcher_tests` (flag 0x20).
+- Bench: restart a board with a chat open and the other phone's text unanswered; no `begin claimed its start` and no
+  `chat radio closed` after the chat is back; the `again refused chat works` count goes up instead. Request location
+  indoors with no fix: `location request answered no position` on the asked board and `location no position
+  received` on the asking board within about 50 s.
 
 ## 2026-12-16
 

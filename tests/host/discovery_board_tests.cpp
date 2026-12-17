@@ -954,9 +954,26 @@ struct Keys final : DiscoveryPeerPolicy {
     }
     bool accept_again_counter(const IdentityKey& peer, std::uint32_t n) override {
         if (!usable(peer)) return false;
+        return take(peer, n);
+    }
+    bool take(const IdentityKey& peer, std::uint32_t n) {
         for (auto& [k, v] : seen) if (k == peer) { if (n <= v) return false; v = n; return true; }
         seen.emplace_back(peer, n);
         return true;
+    }
+    // D-328: devices removed from contacts, kept with their secret.
+    std::vector<IdentityKey> removed;
+    bool is_removed(const IdentityKey& k) const {
+        for (const auto& b : blocked) if (b == k) return false;
+        for (const auto& r : removed) if (r == k) return true;
+        return false;
+    }
+    std::optional<IdentityKey> removed_asker(const w::Request& request) override {
+        for (const auto& [k, c] : secrets) if (is_removed(k) && again_tag_matches(c, request)) return k;
+        return std::nullopt;
+    }
+    bool accept_removed_counter(const IdentityKey& peer, std::uint32_t n) override {
+        return is_removed(peer) && take(peer, n);
     }
 };
 
@@ -1260,6 +1277,193 @@ void an_again_answer_still_goes_while_the_pairing_waits() {
 
 }  // namespace
 
+// I-411 (bench 2026-12-17, steps 11 and 16): after a board restart the chat
+// came back by itself, and seconds later the phone, whose text had gone
+// unanswered while the board was off, asked to start it again (D-306). Both
+// boards claimed the start and closed the working chat for about a minute. A
+// start again with the other device of a working chat is never sent, read or
+// claimed; with anyone else, or once the chat no longer works, it stands.
+struct Live final : LiveChatPort {
+    std::optional<IdentityKey> peer;
+    std::optional<IdentityKey> live_peer(std::uint64_t) const override { return peer; }
+};
+
+void a_working_chat_is_not_started_again() {
+    scenario = "I-411 a working chat is not started again";
+    Board ana(31, "Ana"), bob(32, "Bob"), carol(33, "Carol");
+    Keys ana_keys, bob_keys;
+    ContactHalf one{}, two{};
+    one.fill(0x71);
+    two.fill(0x72);
+    ContactSecret secret{};
+    CHECK(contact_secret(one, two, secret));
+    ana_keys.trusted.push_back(bob.identity);
+    ana_keys.secrets.emplace_back(bob.identity, secret);
+    bob_keys.trusted.push_back(ana.identity);
+    bob_keys.secrets.emplace_back(ana.identity, secret);
+    ana.discovery.set_policy(&ana_keys);
+    bob.discovery.set_policy(&bob_keys);
+    ana.discovery.set_phone_linked(true);
+    bob.discovery.set_phone_linked(true);
+    Live ana_live, bob_live;
+    ana.discovery.set_live_chat(&ana_live);
+    bob.discovery.set_live_chat(&bob_live);
+    Air air({&ana, &bob});
+    std::uint64_t t = 10000;
+
+    // Step 11: Ana's chat with Bob works again; her phone's request is refused
+    // at once and nothing goes on air.
+    ana_live.peer = bob.identity;
+    CHECK(ana.phone(again_with(bob.identity), t).status == Status::busy);
+    CHECK(ana.discovery.queued_frames() == 0 && ana_keys.sent == 0);
+    CHECK(ana.discovery.start_counters(t).again_refused_live == 1);
+    air.run(t, t + 4000);
+    t += 4000;
+    CHECK(bob.simple(Op::start, t).status == Status::busy && ana.simple(Op::start, t).status == Status::busy);
+
+    // A chat with someone else works: the request goes, and both starts stand.
+    ana_live.peer = carol.identity;
+    bob_live.peer = carol.identity;
+    CHECK(ana.phone(again_with(bob.identity), t).status == Status::ok);
+    air.run(t, t + 4000);
+    t += 4000;
+    auto sa = ana.simple(Op::start, t), sb = bob.simple(Op::start, t);
+    CHECK(sa.status == Status::ok && sb.status == Status::ok && sa.discovery.again == 1);
+    CHECK(bob.discovery.start_waiting(false, sb.discovery.code, t));
+
+    // Step 16: the request was answered while the chat was coming back; once
+    // it works, neither start is read, waited on or claimed.
+    ana_live.peer = bob.identity;
+    bob_live.peer = ana.identity;
+    CHECK(!bob.discovery.start_waiting(false, sb.discovery.code, t));
+    CHECK(!bob.discovery.claim_start(PairingRole::responder, sb.discovery.code, t));
+    CHECK(!ana.discovery.claim_start(PairingRole::initiator, sa.discovery.code, t));
+    CHECK(ana.simple(Op::start, t).status == Status::busy && bob.simple(Op::start, t).status == Status::busy);
+    const auto ca = ana.discovery.start_counters(t), cb = bob.discovery.start_counters(t);
+    CHECK(ca.starts_live == 1 && cb.starts_live == 1 && ca.starts_claimed == 0 && cb.starts_claimed == 0);
+
+    // The chat no longer works (the other person ended it, D-306): starting
+    // again goes through as before.
+    ana_live.peer.reset();
+    bob_live.peer.reset();
+    t += 40000;  // past the answered quiet time of the last request
+    CHECK(ana.phone(again_with(bob.identity), t).status == Status::ok);
+    air.run(t, t + 4000);
+    t += 4000;
+    sa = ana.simple(Op::start, t);
+    sb = bob.simple(Op::start, t);
+    CHECK(sa.status == Status::ok && sb.status == Status::ok);
+    const auto claimed_b = bob.discovery.claim_start(PairingRole::responder, sb.discovery.code, t);
+    const auto claimed_a = ana.discovery.claim_start(PairingRole::initiator, sa.discovery.code, t);
+    CHECK(claimed_b && claimed_a && candidate_matches(*claimed_b, ana.identity) &&
+          candidate_matches(*claimed_a, bob.identity));
+    ++groups;
+}
+
+// D-328 (I-415, bench 2026-12-17 step 17): Bob removed Ana from his contacts;
+// Ana's phone, which still has the chat, sends a text and asks to start the
+// chat again. Bob's board used to drop the request and nothing reached Bob.
+// It now holds it as a chat request for Bob (Accept or Not now), also while
+// Bob is not discoverable; it is never answered by itself.
+void a_removed_contacts_request_waits_for_the_person() {
+    scenario = "D-328 a removed contact's request is shown, not answered";
+    Board ana(41, "Ana"), bob(42, "Bob", false), carol(43, "Carol");
+    Keys ana_keys, bob_keys;
+    ContactHalf one{}, two{};
+    one.fill(0x51);
+    two.fill(0x52);
+    ContactSecret secret{};
+    CHECK(contact_secret(one, two, secret));
+    ana_keys.trusted.push_back(bob.identity);
+    ana_keys.secrets.emplace_back(bob.identity, secret);
+    bob_keys.secrets.emplace_back(ana.identity, secret);
+    bob_keys.removed.push_back(ana.identity);  // Bob removed Ana: no longer trusted
+    ana.discovery.set_policy(&ana_keys);
+    bob.discovery.set_policy(&bob_keys);
+    ana.discovery.set_phone_linked(true);
+    bob.discovery.set_phone_linked(true);
+    Air air({&ana, &bob, &carol});
+    std::uint64_t t = 10000;
+    CHECK(ana.phone(again_with(bob.identity), t).status == Status::ok);
+    air.run(t, t + 7000);
+    t += 7000;
+    // No answer went: neither board has a start, and Ana is still waiting.
+    CHECK(ana.simple(Op::start, t).status == Status::busy && bob.simple(Op::start, t).status == Status::busy);
+    CHECK(ana.simple(Op::outgoing, t).discovery.state == 1);
+    // Bob's phone lists one request, with the name Ana's request carries.
+    const auto card = bob.simple(Op::requests, t, 0, 0);
+    CHECK(card.status == Status::ok && card.discovery.name_size == 3 && card.discovery.name[0] == 'A');
+    CHECK(bob.simple(Op::requests, t, 0, 1).status == Status::busy);  // Ana's repeats make no second card
+    // Bob accepts: the answer goes (he is still hidden); Bob's start is a
+    // person-accepted one, Ana's is her restart; both reach exactly the other key.
+    CHECK(bob.simple(Op::answer, t, 1, 0, card.discovery.id).status == Status::ok);
+    air.run(t, t + 4000);
+    t += 4000;
+    const auto sa = ana.simple(Op::start, t), sb = bob.simple(Op::start, t);
+    CHECK(sa.status == Status::ok && sb.status == Status::ok && sa.discovery.code == sb.discovery.code);
+    CHECK(sa.discovery.again == 1 && sb.discovery.again == 0 && sb.discovery.role == 2);
+    const auto cb = bob.discovery.claim_start(PairingRole::responder, sb.discovery.code, t);
+    const auto ca = ana.discovery.claim_start(PairingRole::initiator, sa.discovery.code, t);
+    CHECK(cb && ca && candidate_matches(*cb, ana.identity) && !candidate_matches(*cb, carol.identity) &&
+          candidate_matches(*ca, bob.identity));
+    CHECK(!bob.discovery.discoverable());
+
+    // Not now: nothing is sent, and the request's copies stay quiet.
+    t += 400000;
+    CHECK(ana.phone(again_with(bob.identity), t).status == Status::ok);
+    air.run(t, t + 4000);
+    t += 4000;
+    const auto second = bob.simple(Op::requests, t, 0, 0);
+    CHECK(second.status == Status::ok);
+    CHECK(bob.simple(Op::answer, t, 2, 0, second.discovery.id).status == Status::ok);
+    air.run(t, t + 7000);
+    t += 7000;
+    CHECK(bob.simple(Op::requests, t, 0, 0).status == Status::busy && ana.simple(Op::start, t).status == Status::busy);
+
+    // A blocked device's request is dropped.
+    t += 400000;
+    bob_keys.blocked.push_back(ana.identity);
+    CHECK(ana.phone(again_with(bob.identity), t).status == Status::ok);
+    air.run(t, t + 7000);
+    t += 7000;
+    CHECK(bob.simple(Op::requests, t, 0, 0).status == Status::busy);
+    ++groups;
+}
+
+// D-328: a removed contact's request heard again later (replayed) makes no
+// second card: each request's counter is taken once.
+void a_replayed_removed_request_is_not_shown_again() {
+    scenario = "D-328 a replayed removed contact's request";
+    Board ana(51, "Ana"), bob(52, "Bob");
+    Keys ana_keys, bob_keys;
+    ContactHalf one{}, two{};
+    one.fill(0x61);
+    two.fill(0x62);
+    ContactSecret secret{};
+    CHECK(contact_secret(one, two, secret));
+    ana_keys.trusted.push_back(bob.identity);
+    ana_keys.secrets.emplace_back(bob.identity, secret);
+    bob_keys.secrets.emplace_back(ana.identity, secret);
+    bob_keys.removed.push_back(ana.identity);
+    ana.discovery.set_policy(&ana_keys);
+    bob.discovery.set_policy(&bob_keys);
+    bob.discovery.set_phone_linked(true);
+    std::uint64_t t = 10000;
+    CHECK(ana.phone(again_with(bob.identity), t).status == Status::ok);
+    std::array<std::uint8_t, w::kMaxFrameBytes> frame{};
+    std::size_t size = 0;
+    CHECK(ana.discovery.next_frame(t, frame.data(), size) && size != 0);
+    CHECK(bob.discovery.on_frame(frame.data(), size, t));
+    const auto card = bob.simple(Op::requests, t, 0, 0);
+    CHECK(card.status == Status::ok);
+    CHECK(bob.simple(Op::answer, t, 2, 0, card.discovery.id).status == Status::ok);  // Not now
+    // Long after (the request's tombstone gone), the recorded copy comes again.
+    t += 3600000;
+    CHECK(bob.discovery.on_frame(frame.data(), size, t));
+    CHECK(bob.simple(Op::requests, t, 0, 0).status == Status::busy);
+    ++groups;
+}
+
 int main() {
     ask_accept_start_claim_confirm();
     hidden_boards_and_limits();
@@ -1283,6 +1487,9 @@ int main() {
     the_holding_boards_start_waits_two_minutes_for_its_phone();
     the_holding_board_hears_the_answer_to_its_request();
     probe_outcomes_are_counted();
+    a_working_chat_is_not_started_again();
+    a_removed_contacts_request_waits_for_the_person();
+    a_replayed_removed_request_is_not_shown_again();
     std::cout << "PASS " << groups << " board discovery groups\n";
     return 0;
 }

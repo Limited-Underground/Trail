@@ -314,7 +314,8 @@ RequestResult PeerRequestOwner::on_again(const wire::Request& request, std::uint
     // Only a contact's tag counts; anything else is dropped before any state
     // or budget is touched.
     const auto asker = policy_ != nullptr ? policy_->again_asker(request) : std::nullopt;
-    if (!asker || muted(request.own, now_ms)) return RequestResult::ignored;
+    if (!asker) return on_removed_again(request, now_ms);
+    if (muted(request.own, now_ms)) return RequestResult::ignored;
     const auto probe = again_probe(request.nonce);
     if (!token_matches(*asker, probe, request.own_salt, request.own)) return RequestResult::ignored;
     if (const auto* t = tombstone(request, now_ms)) return t->answered ? RequestResult::answer_again : RequestResult::repeat;
@@ -339,11 +340,52 @@ RequestResult PeerRequestOwner::on_again(const wire::Request& request, std::uint
     return RequestResult::answered;
 }
 
+// D-328 (I-415): a request to start again from a device the person removed
+// from contacts. Its tag is checked with the secret this board kept, and it is
+// held for the person (Accept or Not now), like a first-time request, whether
+// or not this board is discoverable. Never answered by itself.
+RequestResult PeerRequestOwner::on_removed_again(const wire::Request& request, std::uint64_t now_ms) {
+    const auto asker = policy_ != nullptr ? policy_->removed_asker(request) : std::nullopt;
+    if (!asker || muted(request.own, now_ms)) return RequestResult::ignored;
+    const auto probe = again_probe(request.nonce);
+    if (!token_matches(*asker, probe, request.own_salt, request.own)) return RequestResult::ignored;
+    if (const auto* t = tombstone(request, now_ms)) return t->answered ? RequestResult::answer_again : RequestResult::repeat;
+    for (const auto& r : incoming_) {
+        if (live(r, now_ms) && r.frame.own == request.own && r.frame.nonce == request.nonce) return RequestResult::repeat;
+    }
+    // One card per device: a newer request from it replaces the one waiting.
+    IncomingRequest* slot = nullptr;
+    for (auto& r : incoming_) {
+        if (live(r, now_ms) && r.frame.kind == wire::RequestKind::again &&
+            token_matches(*asker, r.probe, r.frame.own_salt, r.frame.own)) { slot = &r; break; }
+    }
+    // D-304: each request's counter is taken (and saved) once.
+    if (!policy_->accept_removed_counter(*asker, again_counter(request.nonce))) return RequestResult::ignored;
+    if (slot == nullptr) {
+        for (auto& r : incoming_) if (!live(r, now_ms)) { slot = &r; break; }
+        if (slot == nullptr) {
+            for (auto& r : incoming_) if (slot == nullptr || r.order < slot->order) slot = &r;
+        }
+        if (slot == nullptr || !take_new(now_ms)) return RequestResult::ignored;
+    }
+    *slot = {};
+    slot->id = next_id_++;
+    if (next_id_ == 0) next_id_ = 1;
+    slot->order = slot->id;
+    slot->frame = request;
+    slot->probe = probe;
+    slot->received_ms = now_ms;
+    slot->deadline_ms = now_ms + limits_.request_ms;
+    return RequestResult::held;
+}
+
 std::optional<wire::Answer> PeerRequestOwner::accept(std::uint32_t id, std::uint64_t now_ms) {
     now_ms = observe(now_ms);
     auto* r = find_live(id, now_ms);
     // One accepted pairing at a time: not while the last one has not started.
-    if (r == nullptr || !responder_.discoverable() || pending_start(PairingRole::responder, now_ms)) return std::nullopt;
+    // D-328: a removed device's request needs no Discoverable.
+    if (r == nullptr || (!responder_.discoverable() && r->frame.kind != wire::RequestKind::again) ||
+        pending_start(PairingRole::responder, now_ms)) return std::nullopt;
     // The tombstone keeps the request's own deadline (as long as its token is recent).
     auto result = answer(r->frame, r->probe, false, r->deadline_ms, now_ms);
     if (!result) return std::nullopt;

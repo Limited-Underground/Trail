@@ -426,7 +426,7 @@ internal fun V1DirectConversationScreen(
             }
             if (chat.messages.isEmpty()) Text(if (canSend) "No messages yet. Write the first one below."
                 else "No messages yet.", style = MaterialTheme.typography.bodyMedium)
-            chat.messages.forEach { DirectBubble(it, nowMillis()) }
+            chat.messages.forEach { DirectBubble(it, nowMillis(), chat.awaitingAccept) }
             V1DirectChatRules.notice(state, chat.binding, sendRefused)?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
@@ -461,7 +461,7 @@ internal fun V1DirectConversationScreen(
 }
 
 @Composable
-private fun DirectBubble(message: V1DirectMessage, nowMillis: Long) {
+private fun DirectBubble(message: V1DirectMessage, nowMillis: Long, awaitingAccept: Boolean = false) {
     val urgent = !message.outgoing && message.text == V1DirectChatRules.assistanceLabel
     // Shown as failed only once MeshTrail has stopped trying again (D-264).
     val failed = message.outgoing && !message.retrying && (message.delivery == CompanionDirectDelivery.FAILED ||
@@ -478,7 +478,7 @@ private fun DirectBubble(message: V1DirectMessage, nowMillis: Long) {
                     Text(message.text, style = MaterialTheme.typography.bodyLarge, fontWeight = if (urgent) FontWeight.Bold else null)
                     val meta = listOfNotNull(
                         V1ConversationRules.timeLabel(message.atMillis, nowMillis).takeIf { it.isNotEmpty() },
-                        V1DirectChatRules.deliveryText(message).takeIf { message.outgoing },
+                        V1DirectChatRules.deliveryText(message, awaitingAccept).takeIf { message.outgoing },
                     ).joinToString(" · ")
                     if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall,
                         color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
