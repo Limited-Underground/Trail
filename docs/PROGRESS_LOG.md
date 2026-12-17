@@ -15,6 +15,21 @@ Part of #100. Desk work; no board or phone touched.
   connects once the 6 digits are in.
 - Checks: new `V1EnterCodeUiTest`; full Android matrix (see PR).
 
+### OT-0495 A chat being started again stays open and says so (I-419)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-419 (2026-12-17 bench of `22f89dec`, step 16): during the D-306 restart the S24 dropped from the open chat to
+  the Messages list. The device stops listing the old chat while it starts it again with the same device, and the
+  new chat is listed only once the devices have paired; meanwhile the screen found no chat for its key and went back.
+- The phone already keeps such a chat's messages for 10 minutes for the new chat (D-295). Those chats are now also
+  offered to the screens (`V1DirectChatState.restarting`, `openChat`): an open chat stays on screen with its
+  messages, says "Restarting the chat…" and sends nothing until the new chat is there, which then takes its place
+  with the messages. A chat this phone ended is not kept.
+- Not changed: why the re-pair takes 2-3 minutes (board side; the stray start in steps 11 and 16 is a firmware
+  finding).
+- Checks: `V1EndRemoveBlockTest.aChatTheDeviceStartsAgainStaysOpenSayingSo`; full Android matrix (see PR).
+
 ## 2026-12-16
 
 ### OT-0493 Settings shows Discoverable as the device does it, read on every connection (I-407 app side)
