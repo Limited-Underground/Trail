@@ -194,11 +194,12 @@ void service_location_sharing(std::uint64_t now_ms) {
     static opentrail::companion::ConfigurationLocationOwner::Diagnostics last{};
     const auto& now = location->diagnostics();
     if (now.loads != last.loads || now.load_failures != last.load_failures || now.writes != last.writes ||
-        now.write_failures != last.write_failures || now.pruned != last.pruned) {
-        ESP_LOGI(kLogTag, "location_sharing loads=%lu load_failures=%lu writes=%lu write_failures=%lu ended=%lu",
+        now.write_failures != last.write_failures || now.pruned != last.pruned || now.carried != last.carried) {
+        ESP_LOGI(kLogTag,
+                 "location_sharing loads=%lu load_failures=%lu writes=%lu write_failures=%lu ended=%lu carried=%lu",
                  static_cast<unsigned long>(now.loads), static_cast<unsigned long>(now.load_failures),
                  static_cast<unsigned long>(now.writes), static_cast<unsigned long>(now.write_failures),
-                 static_cast<unsigned long>(now.pruned));
+                 static_cast<unsigned long>(now.pruned), static_cast<unsigned long>(now.carried));
         last = now;
     }
 }

@@ -67,6 +67,7 @@ public:
 
     struct Diagnostics {
         std::uint32_t loads{0}, load_failures{0}, writes{0}, write_failures{0}, pruned{0}, cleared{0};
+        std::uint32_t carried{0};  // I-413: choices that went on with a chat started again
     };
 
     ConfigurationLocationOwner(DeviceNameAuthoritySource& authority,
@@ -106,6 +107,9 @@ public:
                                                    std::uint64_t now_ms) noexcept;
     // End or Block: the chat's choice goes at once.
     void conversation_ended(std::uint64_t scope_id) noexcept;
+    // I-413 (D-286): a chat started again with the same device: a choice on
+    // for the old chat is on for the new one (saved), before the old one's End.
+    void conversation_replaced(std::uint64_t from_scope_id, std::uint64_t to_scope_id) noexcept;
     // The freshest own fix: the board's GNSS first, then a phone fix.
     [[nodiscard]] std::optional<location::v1::OwnFix> own_fix(std::uint64_t now_ms) noexcept;
     [[nodiscard]] bool shares(location::v1::ScopeKind kind, std::uint64_t id) noexcept {

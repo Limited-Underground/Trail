@@ -68,6 +68,14 @@ public:
     // Returns zero unless the exact direct scope has a current, fresh,
     // authenticated F5 session. The session number increases across rekeys.
     virtual std::uint64_t ready_session(const DirectBinding&) const = 0;
+    // I-413 (D-286): a chat started again with the same device replaces the
+    // old one; what the person chose for the old chat (location sharing) goes
+    // on with the new one. Called before the swap is saved, so a stop leaves
+    // at worst a choice for a chat that never came (removed as gone).
+    virtual void replacing(const DirectBinding& old_binding, const DirectBinding& fresh) {
+        (void)old_binding;
+        (void)fresh;
+    }
     // I-414 (D-323): the person declined the reviewed chat. True when the
     // pairing tells the other board (a signed abort vote) and ends by itself
     // soon after; false leaves the owner to cancel it as before.
