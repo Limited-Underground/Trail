@@ -376,6 +376,9 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 People nearby now reads its list while a chat is being started again, so a contact who answers is listed, marked
 "In your contacts" (I-416; host-tested in a topic, bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0496-people-nearby-reads-its-list-while-a-chat-is-started-again-contacts-are-marked-i-416)).
+A chat the device is starting again (D-306) now stays open with its messages and says "Restarting the chat…"
+instead of dropping to the Messages list (I-419; host-tested in a topic, bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0495-a-chat-being-started-again-stays-open-and-says-so-i-419)).
 The message box now stops at the device's limit instead of taking more than one message holds, and a
 "Joined" note goes once its group is left and cleared (I-395; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0484-the-message-box-stops-at-the-limit-a-joined-note-goes-with-its-group-i-395)).
