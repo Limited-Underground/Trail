@@ -34,6 +34,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -213,6 +214,10 @@ internal fun V1ChatOptionsScreen(
     // Read here so a nickname, a mute or a removal shows at once.
     val revision = V1ContactsRevision.value.collectAsState().value
     var confirm by rememberSaveable { mutableStateOf<String?>(null) }
+    // I-406 (2026-12-17 bench): with the phone's Bluetooth off, End and Block never reached the device's link, so
+    // only the general "Bluetooth is off" banner showed. The chat says why nothing happened, until the device is back.
+    var notSent by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(connected) { if (connected) notSent = false }
     val id = chat.binding.peerCheckCode()
     val inContacts = contact != null
     val who = personName.takeIf { inContacts }
@@ -278,7 +283,8 @@ internal fun V1ChatOptionsScreen(
         HorizontalDivider()
         V1WarningRow(V1ChatOptionsText.END, V1ChatOptionsText.endHelp(who), enabled = !state.busy) { confirm = "end" }
         V1WarningRow(V1ChatOptionsText.BLOCK, V1ChatOptionsText.BLOCK_HELP, enabled = !state.busy) { confirm = "block" }
-        V1DirectChatRules.notice(state, chat.binding, sendRefused = false)?.let {
+        (V1DirectChatRules.notice(state, chat.binding, sendRefused = false)
+            ?: V1DirectChatRules.ACTION_NOT_CONNECTED.takeIf { notSent && !connected })?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
     }
@@ -288,13 +294,13 @@ internal fun V1ChatOptionsScreen(
             confirm = null
             // Ending the chat ends its sharing too.
             sharing.close()
-            onAction(V1DirectAction.End(chat.binding))
+            notSent = !onAction(V1DirectAction.End(chat.binding)) && !connected
         }
         "block" -> V1ConfirmDialog(V1ChatOptionsText.blockTitle(personName), V1ChatOptionsText.blockText(id),
             V1ChatOptionsText.BLOCK_CONFIRM, V1ChatOptionsText.CANCEL, onDismiss = { confirm = null }) {
             confirm = null
             sharing.close()
-            onAction(V1DirectAction.Block(chat.binding))
+            notSent = !onAction(V1DirectAction.Block(chat.binding)) && !connected
         }
     }
 }

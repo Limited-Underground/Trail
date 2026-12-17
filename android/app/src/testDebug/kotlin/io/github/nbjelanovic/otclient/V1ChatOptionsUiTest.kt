@@ -128,6 +128,28 @@ class V1ChatOptionsUiTest {
         ui.onNodeWithText("At the trailhead now.").assertExists()
     }
 
+    @Test fun endWithBluetoothOffSaysTheDeviceIsNotConnectedUntilItIsBack() {
+        // I-406 (2026-12-17 bench): with the phone's Bluetooth off, End chat kept the chat but only the general
+        // "Bluetooth is off" banner showed: the action never reached the device's link, so no note was set.
+        val ana = chat(10)
+        var connected by mutableStateOf(false)
+        ui.setContent {
+            Shown(MemoryV1ContactBook(listOf(contact(10, "Ana")))) {
+                V1MessagesScreen("Bluetooth is off", {}, nowMillis = { 2_000L }, openRequest = 1, openTarget = ana.key.key,
+                    directChat = V1DirectChatState(available = true, chats = listOf(ana)),
+                    onDirectAction = { actions += it; false }, connected = connected)
+            }
+        }
+        ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        ui.onNodeWithText(V1ChatOptionsText.END).performScrollTo().performClick()
+        dialogButton(V1ChatOptionsText.END).performClick()
+        ui.onNodeWithText(V1DirectChatRules.ACTION_NOT_CONNECTED).performScrollTo().assertExists()
+        // The device is back: the note goes.
+        connected = true
+        ui.waitForIdle()
+        ui.onNodeWithText(V1DirectChatRules.ACTION_NOT_CONNECTED).assertDoesNotExist()
+    }
+
     @Test fun sharingStaysOnAfterTheChatAndItsOptionsClose() {
         // D-286: the device keeps sharing until the person turns it off; leaving the chat changes nothing.
         val board = FakeBoard()

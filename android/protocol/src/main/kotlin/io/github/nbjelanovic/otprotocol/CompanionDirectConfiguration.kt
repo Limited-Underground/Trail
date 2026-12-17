@@ -38,6 +38,8 @@ enum class CompanionApprovalKind(val wire: Int) {
 /** Same order as the board's DirectResult. */
 enum class CompanionDirectStatus(val wire: Int) {
     OK(0), BUSY(1), REFUSED(2), BLOCKED(3), FULL(4), EXPIRED(5), STALE(6), UNAVAILABLE(7),
+    /** I-414: the other person declined this chat by code. */
+    DECLINED(8),
 }
 
 enum class CompanionDirectState(val wire: Int) {

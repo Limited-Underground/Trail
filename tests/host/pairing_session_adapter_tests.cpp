@@ -516,6 +516,110 @@ unsigned test_direct_pairing_consent() {
     return groups;
 }
 
+// I-414 (bench 2026-12-17, step 17): a Decline on a chat by code was never
+// sent back; the asking board waited for the other vote until its code ran
+// out (3½ minutes). The declining board now sends its signed abort vote, for
+// this pairing's transaction, in place of its prepared vote; the other board
+// ends at once (peer_declined), whether or not it already voted. An abort
+// that is not signed for this pairing (forged, or replayed from an earlier
+// one) is ignored and changes nothing.
+unsigned test_direct_decline() {
+    using Evidence = EnrollmentCandidateSession::DirectPairingEvidence;
+    using opentrail::protocol::pairing::FailReason;
+    enum class Case { after_vote, before_vote, forged, replayed };
+    unsigned groups = 0;
+    PairingCompletionReceipt earlier_abort{};
+    bool have_earlier = false;
+    for (const auto c : {Case::after_vote, Case::before_vote, Case::forged, Case::replayed}) {
+        // The replayed case is another pairing (its own transaction).
+        const unsigned seed = c == Case::replayed ? 2 : 1;
+        Board a(InvitationRole::initiator, seed, 100, true), b(InvitationRole::responder, 80 + seed, 50100, true);
+        Limits limits{};
+        limits.direct_completion = true;
+        if (c == Case::forged) limits.attempt_limit_ms = 45000;  // A waits out its (shortened) window
+        std::optional<Evidence> proof_a, proof_b;
+        std::uint64_t reviewed_at = 0, declined_at = 0, told_at = 0;
+        bool b_acted = false;
+        unsigned aborts_heard = 0;
+        a.frame_filter = [&](const std::uint8_t* frame, std::size_t size) {
+            if ((frame[2] & 0x0f) == static_cast<std::uint8_t>(opentrail::protocol::pairing::FrameType::prepared) &&
+                size == opentrail::protocol::pairing::kHeaderBytes + 100 &&
+                frame[opentrail::protocol::pairing::kHeaderBytes + 1] ==
+                    static_cast<std::uint8_t>(PairingCompletionKind::aborted)) {
+                ++aborts_heard;
+                if (c == Case::after_vote && !have_earlier) {
+                    std::copy(frame + opentrail::protocol::pairing::kHeaderBytes,
+                              frame + opentrail::protocol::pairing::kHeaderBytes + 100, earlier_abort.begin());
+                    have_earlier = true;
+                }
+            }
+            return true;
+        };
+        if (c == Case::forged) {
+            // Every abort A hears has one signature byte changed on the way.
+            a.frame_rewrite = [&](std::uint8_t* frame, std::size_t size) {
+                if ((frame[2] & 0x0f) == static_cast<std::uint8_t>(opentrail::protocol::pairing::FrameType::prepared) &&
+                    size == opentrail::protocol::pairing::kHeaderBytes + 100 &&
+                    frame[opentrail::protocol::pairing::kHeaderBytes + 1] ==
+                        static_cast<std::uint8_t>(PairingCompletionKind::aborted))
+                    frame[opentrail::protocol::pairing::kHeaderBytes + 40] ^= 0x01;
+            };
+        }
+        const auto result = drive(a, b, -1, -1, 123456, TailFault::none, limits, false, [&](auto now) {
+            if (!proof_a) {
+                const auto reviewed_a = a.session->direct_reviewed();
+                const auto reviewed_b = b.session->direct_reviewed();
+                if (!reviewed_a || !reviewed_b) return;
+                proof_a = reviewed_a;
+                proof_b = reviewed_b;
+                reviewed_at = now;
+                if (c == Case::replayed) {
+                    // An abort signed for the earlier pairing: ignored, and A goes on.
+                    CHECK(have_earlier && !a.session->receive_peer_decline(earlier_abort));
+                    CHECK(a.session->direct_reviewed() && !a.session->direct_peer_declined());
+                }
+                if (c != Case::before_vote) CHECK(a.session->commit_direct_vote(*proof_a));
+                if (c == Case::replayed) CHECK(b.session->commit_direct_vote(*proof_b));
+                return;
+            }
+            if (b_acted && !told_at && a.session->direct_peer_declined()) told_at = now;
+            if (c == Case::replayed || b_acted || now < reviewed_at + 3000) return;
+            // B's person declines: never a second vote after it.
+            CHECK(!b.session->decline_direct_vote(*proof_a));  // not the pair B reviewed
+            CHECK(b.session->decline_direct_vote(*proof_b) && b.session->direct_declined());
+            CHECK(!b.session->commit_direct_vote(*proof_b));
+            declined_at = now;
+            b_acted = true;
+        });
+        CHECK(proof_a && proof_b);
+        if (c == Case::replayed) {
+            CHECK(result.a == Outcome::paired && result.b == Outcome::paired);
+            ++groups;
+            continue;
+        }
+        CHECK(b_acted && declined_at != 0);
+        CHECK(result.b == Outcome::failed && result.reason_b == FailReason::declined);
+        CHECK(result.completion_b.phase == PairingCompletionPhase::aborted && result.prepared_b > 0);
+        CHECK(aborts_heard > 0 && result.committed_a == 0 && result.committed_b == 0);
+        CHECK(!active_membership(a) && !active_membership(b));
+        if (c == Case::forged) {
+            // A never took the changed vote: it waited out its window.
+            CHECK(result.a == Outcome::failed && result.reason_a != FailReason::peer_declined);
+            CHECK(!a.session->direct_peer_declined());
+        } else {
+            CHECK(result.a == Outcome::failed && result.reason_a == FailReason::peer_declined);
+            CHECK(a.session->direct_peer_declined() && result.completion_a.phase == PairingCompletionPhase::aborted);
+            // Told within seconds, not at the end of the code's window.
+            CHECK(told_at != 0 && told_at - declined_at < 10000);
+            std::fprintf(stderr, "I-414 %s: the asking board was told %llu ms after the Decline\n",
+                         c == Case::after_vote ? "after its vote" : "before its vote",
+                         static_cast<unsigned long long>(told_at - declined_at));
+        }
+        ++groups;
+    }
+    return groups;
+}
+
 // I-255: staged saves (one durable stage per call, one step per service call)
 // must give the same outcomes as the one-call saves.
 void stage(Board& a, Board& b, bool staged) {
@@ -1426,6 +1530,11 @@ int main(int argc, char** argv) {
             const auto count=pairing_adapter_test::test_recovery_rejects_mixed_public_bank(name=="m1-foreign");
             std::cout << "PASS " << count << " pairing session adapter groups\n";return 0;
         }
+        if (name == "direct-decline") {
+            const auto count = pairing_adapter_test::test_direct_decline();
+            std::cout << "PASS " << count << " direct pairing session adapter groups\n";
+            return 0;
+        }
         if (name == "direct-consent") {
             const auto count = pairing_adapter_test::test_direct_pairing_consent();
             std::cout << "PASS " << count << " direct pairing session adapter groups\n";
@@ -1585,6 +1694,7 @@ int main(int argc, char** argv) {
         ++groups;
     }
     groups += test_direct_pairing_consent();
+    groups += test_direct_decline();
     groups += test_people_nearby_starts_keep_to_the_picked_key();
     groups += test_real_approvers_through_the_review();
     groups += test_real_approvers_through_the_review(true);

@@ -35,12 +35,17 @@
 #include <cstddef>
 #include <cstdint>
 
+#include <type_traits>
+#include <utility>
+
 #include "opentrail/pairing_frame.hpp"
 
 namespace opentrail::protocol::pairing {
 
 enum class LocalStep : std::uint8_t { review, confirm, commit, finish, direct_consent };
-enum class LocalResult : std::uint8_t { pending, done, failed };
+// declined (I-414): only from the direct consent step, when the person
+// declined the reviewed chat.
+enum class LocalResult : std::uint8_t { pending, done, failed, declined };
 
 enum class StepKind : std::uint8_t { send, receive, local };
 struct Step {
@@ -194,6 +199,9 @@ struct Limits {
     // 3 s, not less: a later resend can collide with the peer's held final reply
     // and spend the last send (sixth review of I-057).
     std::uint64_t final_send_floor_ms{3000};
+    // I-414: after the person declines, the board sends its abort vote and
+    // answers the peer's repeats with it this long, then ends the attempt.
+    std::uint64_t decline_linger_ms{15000};
     // Neither board transmits until this long after it last heard a frame from
     // the peer, so it never answers into the rest of the peer's burst (a simple
     // stand-in for listen-before-talk; review of I-057). 0 disables.
@@ -209,8 +217,24 @@ struct Limits {
 enum class Outcome : std::uint8_t { running, paired, failed };
 enum class FailReason : std::uint8_t {
     none, adapter_refused, local_failed, expired,
-    frame_store_full, bad_state
+    frame_store_full, bad_state,
+    declined,       // I-414: this board's person declined the reviewed chat
+    peer_declined,  // I-414: the other board's signed abort vote arrived
 };
+
+enum class PeerDecline : std::uint8_t { none, valid, forged };
+
+namespace detail {
+// I-414: an adapter that can check a received prepared frame for the peer's
+// signed abort vote: PeerDecline::none (not an abort), valid, or forged (not
+// signed for this pairing: dropped, so it is checked once). Adapters without
+// it never see one.
+template <class A, class = void>
+struct has_peer_declined : std::false_type {};
+template <class A>
+struct has_peer_declined<A, decltype(void(std::declval<A&>().peer_declined(static_cast<const std::uint8_t*>(nullptr))))>
+    : std::true_type {};
+}  // namespace detail
 
 template <class Adapter>
 class PairingCoordinator final {
@@ -484,9 +508,56 @@ private:
         return false;
     }
 
+    // I-414: a prepared frame from the peer that is its signed abort vote for
+    // this pairing ends the attempt at once (before or after this board's vote).
+    bool peer_declined_now() {
+        if constexpr (detail::has_peer_declined<Adapter>::value) {
+            for (std::size_t i = 0; i < inbox_count_;) {
+                if (inbox_[i].type != FrameType::prepared) { ++i; continue; }
+                const PeerDecline seen = adapter_.peer_declined(inbox_[i].payload.data());
+                if (seen == PeerDecline::valid) return true;
+                if (seen == PeerDecline::forged) {
+                    for (std::size_t j = i + 1; j < inbox_count_; ++j) inbox_[j - 1] = inbox_[j];
+                    --inbox_count_;
+                    continue;
+                }
+                ++i;
+            }
+        }
+        return false;
+    }
+
+    // I-414: the person declined: the abort vote goes in place of this board's
+    // prepared frame, and repeats of the peer are answered with it until the
+    // linger ends.
+    bool decline(std::uint64_t now_ms) {
+        if (sent_count_ == kSlots) return fail(FailReason::frame_store_full);
+        std::array<std::uint8_t, kMaxPayloadBytes> payload{};
+        if (!adapter_.produce(FrameType::prepared, payload.data())) return fail(FailReason::declined);
+        auto& o = sent_[sent_count_];
+        o = {};
+        o.type = FrameType::prepared;
+        o.created_ms = now_ms;
+        for (std::size_t k = 0; k < sent_count_; ++k) {
+            if (sent_[k].type == FrameType::prepared) ++o.instance;
+        }
+        ++o.instance;
+        if (!encode(FrameType::prepared, code_, payload.data(), payload_bytes(FrameType::prepared), o.bytes, o.size,
+                    version())) {
+            return fail(FailReason::bad_state);
+        }
+        ++sent_count_;
+        declining_ = true;
+        decline_until_ms_ = now_ms + limits_.decline_linger_ms;
+        return true;
+    }
+
     bool advance(std::uint64_t now_ms) {
+        if (declining_) return now_ms >= decline_until_ms_ ? fail(FailReason::declined) : true;
         while (step_ < script_steps_) {
             const Step& st = own_[step_];
+            if (limits_.direct_completion && st.frame == FrameType::prepared && peer_declined_now())
+                return fail(FailReason::peer_declined);
             if (limits_.direct_completion && !direct_consent_passed_ && st.frame == FrameType::prepared) {
                 // Both roles wait before touching their first Prepared. In
                 // particular the responder can review before receiving A's vote.
@@ -495,6 +566,7 @@ private:
                 if (!remaining(now_ms, left)) return fail(FailReason::local_failed);
                 if (left < limits_.final_step_reserve_ms) return fail(FailReason::expired);
                 const auto consent = adapter_.local(LocalStep::direct_consent, now_ms);
+                if (consent == LocalResult::declined) return decline(now_ms);
                 if (consent == LocalResult::pending) return true;
                 if (consent != LocalResult::done) return fail(FailReason::local_failed);
                 direct_consent_passed_ = true;
@@ -671,6 +743,8 @@ private:
     std::uint64_t heard_ms_{0};
     bool begun_{false};
     bool direct_consent_passed_{};
+    bool declining_{};  // I-414
+    std::uint64_t decline_until_ms_{0};
     Outcome outcome_{Outcome::running};
     FailReason reason_{FailReason::none};
 };

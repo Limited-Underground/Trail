@@ -324,6 +324,13 @@ public:
     void replacing(const DirectBinding& old_binding, const DirectBinding& fresh) override {
         if (radio_) radio_->chat_replaced(old_binding, fresh);
     }
+    // I-414: Decline tells the other board; the attempt ends by itself after.
+    bool decline(const SelectedEnrollmentRequest& request) override {
+        return pairing_ != nullptr && pairing_->decline_direct(request);
+    }
+    bool declined(const SelectedEnrollmentRequest& request) override {
+        return pairing_ != nullptr && pairing_->direct_declined(request);
+    }
 
     // DirectLinkPort
     std::uint16_t connection_handle() noexcept override { return companion_configuration_connection(); }

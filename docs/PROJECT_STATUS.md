@@ -322,6 +322,9 @@ A text from someone the person removed from contacts now reaches them as a chat 
 [progress entry](PROGRESS_LOG.md#ot-0502-a-removed-contacts-text-reaches-the-person-as-a-chat-request-i-415-d-328)).
 Location sharing in a chat now stays on when the chat is started again with the same device (I-413; host-tested
 in a topic, bench pending; [progress entry](PROGRESS_LOG.md#ot-0503-sharing-goes-on-when-a-chat-is-started-again-i-413)).
+A Decline on a chat by code now reaches the asking board within seconds (a signed abort vote; I-414;
+host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0504-a-decline-on-a-chat-by-code-reaches-the-asking-board-i-414)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).
@@ -388,6 +391,12 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 People nearby now reads its list while a chat is being started again, so a contact who answers is listed, marked
 "In your contacts" (I-416; host-tested in a topic, bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0496-people-nearby-reads-its-list-while-a-chat-is-started-again-contacts-are-marked-i-416)).
+End chat and Block with the phone's Bluetooth off now say "Your device isn't connected" in Chat options until the
+device is back (I-406; host-tested in a topic, phone check pending; [progress
+entry](PROGRESS_LOG.md#ot-0500-end-or-block-with-bluetooth-off-says-the-device-isnt-connected-i-406)).
+Enter code now opens fresh instead of showing an earlier chat's result, and the keyboard's Done connects once the 6
+digits are in (I-417; host-tested in a topic, phone check pending; [progress
+entry](PROGRESS_LOG.md#ot-0497-enter-code-starts-fresh-and-done-connects-i-417)).
 A text to someone who removed this phone now says "Waiting for them to answer" while the chat is asked to start
 again (D-328; I-415 app side; firmware half and bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0502-a-text-waiting-for-a-removed-contact-says-waiting-for-them-to-answer-i-415-app-side-d-328)).

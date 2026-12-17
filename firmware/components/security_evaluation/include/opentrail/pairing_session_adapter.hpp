@@ -178,7 +178,10 @@ public:
             case FrameType::prepared:
             case FrameType::committed: {
                 PairingCompletionReceipt receipt{};
-                const auto kind = t == FrameType::prepared ? PairingCompletionKind::prepared : PairingCompletionKind::committed;
+                // I-414: a declined chat sends its signed abort vote in place of prepared.
+                const auto kind = t == FrameType::committed ? PairingCompletionKind::committed :
+                                  session_.direct_declined() ? PairingCompletionKind::aborted :
+                                                               PairingCompletionKind::prepared;
                 if (!session_.export_pairing_receipt(kind, receipt)) return false;
                 copy(receipt, out);
                 return true;
@@ -199,6 +202,16 @@ public:
                 return false;  // not used during pairing
         }
         return false;
+    }
+
+    // I-414: a received prepared frame that is the other board's signed abort
+    // vote for exactly this pairing (checked by the session).
+    opentrail::protocol::pairing::PeerDecline peer_declined(const std::uint8_t* in) {
+        using opentrail::protocol::pairing::PeerDecline;
+        PairingCompletionReceipt receipt{};
+        copy(in, receipt);
+        if (receipt[1] != static_cast<std::uint8_t>(PairingCompletionKind::aborted)) return PeerDecline::none;
+        return session_.receive_peer_decline(receipt) ? PeerDecline::valid : PeerDecline::forged;
     }
 
     bool consume(FrameType t, const std::uint8_t* in) {
@@ -271,6 +284,7 @@ public:
         if (step == LocalStep::review) return review();
         if (step == LocalStep::confirm) return confirm();
         if (step == LocalStep::direct_consent) {
+            if (session_.direct_declined()) return LocalResult::declined;  // I-414
             if (!session_.prepare_direct_review()) return LocalResult::failed;
             return session_.direct_vote_committed() ? LocalResult::done : LocalResult::pending;
         }

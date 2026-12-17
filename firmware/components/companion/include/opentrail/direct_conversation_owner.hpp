@@ -30,7 +30,8 @@ struct DirectTrafficGrant {
 };
 
 enum class DirectResult : std::uint8_t {
-    ok, busy, refused, blocked, full, expired, stale, unavailable
+    ok, busy, refused, blocked, full, expired, stale, unavailable,
+    declined,  // I-414: the other board's person declined this chat by code
 };
 
 // What the protected app may read about one conversation slot. Traffic
@@ -75,6 +76,13 @@ public:
         (void)old_binding;
         (void)fresh;
     }
+    // I-414 (D-323): the person declined the reviewed chat. True when the
+    // pairing tells the other board (a signed abort vote) and ends by itself
+    // soon after; false leaves the owner to cancel it as before.
+    virtual bool decline(const SelectedEnrollmentRequest&) { return false; }
+    // I-414: the attempt for exactly this request ended because the other
+    // board's person declined it (its signed abort vote arrived).
+    virtual bool declined(const SelectedEnrollmentRequest&) { return false; }
 };
 
 // I-288: a packet claim taken one durable step per call (pending until the
@@ -228,6 +236,8 @@ private:
     DirectPacketPort& packets_;
     SelectedEnrollmentRequestOwner request_{SelectedEnrollmentRequestOwner::kBoardPairingLimitMs};
     std::optional<DirectBinding> local_vote_;
+    // I-414: this board declined; its pairing tells the other board, then ends.
+    bool declining_{false};
     // The empty slot an invitation reserved at begin; accept uses only this one.
     std::optional<std::size_t> reserved_;
     // D-295 starting again: the chat with the same device that this attempt

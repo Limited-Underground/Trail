@@ -17,6 +17,28 @@ Part of #100. Desk work; no board or phone touched.
   name), as the owner asked, instead of "Known".
 - Checks: `V1PeopleNearbyTest.theListIsReadWhileAChatIsStartedAgain`; full Android matrix (see PR).
 
+### OT-0500 End or Block with Bluetooth off says the device isn't connected (I-406)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-406 (2026-12-17 bench of `22f89dec`, step 14): with the S24's Bluetooth off, End chat kept the chat (correct)
+  but showed only the general "Bluetooth is off" banner, not "Your device isn't connected. Try again when it is.".
+  With Bluetooth off the action never reaches the device's link, where that note is set.
+- Chat options now say it themselves when End or Block could not go while the device is not connected, and the
+  note goes once the device is back (as #504 does for the link's own note).
+- Checks: `V1ChatOptionsUiTest.endWithBluetoothOffSaysTheDeviceIsNotConnectedUntilItIsBack`; full Android matrix (see PR).
+
+### OT-0497 Enter code starts fresh and Done connects (I-417)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-417 (2026-12-17 bench of `22f89dec`, step 17): Enter code on the S24 first showed the old "Chat started" screen
+  from an earlier chat, and with the number keyboard open the Connect button was covered.
+- Start a chat and Enter code now put away an outcome left from before the screen opened (once, as it opens); an
+  outcome that comes while the screen is open stays. The page scrolls above the keyboard, and the keyboard's Done
+  connects once the 6 digits are in.
+- Checks: new `V1EnterCodeUiTest`; full Android matrix (see PR).
+
 ### OT-0502 A text waiting for a removed contact says Waiting for them to answer (I-415 app side, D-328)
 
 Part of #100. Desk work; no board or phone touched.
@@ -98,6 +120,32 @@ Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89de
   an invalid record).
 - Bench: on B, Remove from contacts; A sends a text; B's phone shows a chat request from A within a few seconds of
   A's restart request; Accept, and the text arrives.
+
+### OT-0504 A Decline on a chat by code reaches the asking board (I-414)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89dec` (step 17).
+
+- I-414: when the S24 tapped Decline on a chat by code, the Note20 stayed on "Waiting for … to accept too" (or the
+  review) and after about 3½ minutes said "The code ran out of time". A Decline only cancelled the declining board's
+  own attempt (`pairing: direct attempt cancelled by the phone`); nothing went on air, and a board waiting for its
+  person also sends nothing, so the other board could not tell.
+- Fix (the D-112 completion journal already had a signed abort vote, used only by recovery):
+  - Decline before this board voted writes the durable abort and sends the signed abort vote, for this pairing's
+    transaction, in place of the prepared vote; the board answers the other board's repeats with it for 15 s, then
+    ends (`declined here; attempt ended after telling the other board`). The declining phone gets OK at once; the
+    request stays with the pairing until then (a new code meanwhile reads busy).
+  - The other board takes the abort whether or not it already voted, once its signature checks against the
+    reviewed peer key, the pairing's transaction and the peer's role; its attempt ends at once
+    (`the other board declined this chat`) and its phone's next review or finish reads the new OTDC status
+    `declined` (8). An abort not signed for this pairing (a stranger's, changed on the way, or from another
+    pairing) is dropped after one check and changes nothing.
+  - Shared vectors: `status-8` and `collected-status-8` are accepted now, `status-9` rows are the refused case;
+    the Kotlin and Windows simulator status enums know DECLINED (8); the app's wording is the app session's.
+- Host tests: `pairing_session_adapter_tests` (`test_direct_decline`: Decline after and before the other vote, the
+  asking board told 0.7 s after the Decline; a changed abort ignored; an abort from another pairing ignored and
+  that pairing completes), `direct_conversation_owner_tests` (`a_decline_reaches_the_other_board`).
+- Bench: chat by code; tap Decline on one phone at the review, and once after the other phone accepted; the other
+  phone says they declined within seconds.
 
 ### OT-0495 A chat being started again stays open and says so (I-419)
 
