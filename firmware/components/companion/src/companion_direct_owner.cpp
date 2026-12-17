@@ -16,7 +16,8 @@ static_assert(static_cast<int>(DirectResult::ok) == static_cast<int>(Status::ok)
               static_cast<int>(DirectResult::full) == static_cast<int>(Status::full) &&
               static_cast<int>(DirectResult::expired) == static_cast<int>(Status::expired) &&
               static_cast<int>(DirectResult::stale) == static_cast<int>(Status::stale) &&
-              static_cast<int>(DirectResult::unavailable) == static_cast<int>(Status::unavailable),
+              static_cast<int>(DirectResult::unavailable) == static_cast<int>(Status::unavailable) &&
+              static_cast<int>(DirectResult::declined) == static_cast<int>(Status::declined),
               "OTDC status order follows DirectResult");
 static_assert(DirectConversationOwner::kConversations == kDirectConfigurationConversations &&
               DirectConversationOwner::kBlocked == kDirectConfigurationBlocked);

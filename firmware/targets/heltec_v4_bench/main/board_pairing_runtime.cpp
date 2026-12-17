@@ -145,6 +145,8 @@ bool BoardPairingRuntime::start_direct(const companion::SelectedEnrollmentReques
     direct_slot_ = slot;
     direct_done_.reset();
     direct_failed_.reset();
+    direct_declined_.reset();
+    peer_declined_ = false;
     discovery_.begin(direct_source_ != nullptr ? direct_source_->discovery_start(phone) : std::nullopt);
     if (discovery_.active()) ESP_LOGI(kTag, "direct start from people nearby: candidates checked against the picked key");
     successful_start_ = false;
@@ -228,9 +230,22 @@ bool BoardPairingRuntime::direct_failed(const companion::SelectedEnrollmentReque
     return direct_failed_ && same_request(*direct_failed_, r);
 }
 
+bool BoardPairingRuntime::decline_direct(const companion::SelectedEnrollmentRequest& r) {
+    if (!same_direct(r) || phase_ != Phase::running || lingering_ || !session_ || busy_ || !coordinator_) return false;
+    const auto reviewed = session_->direct_reviewed();
+    if (!reviewed || !session_->decline_direct_vote(*reviewed)) return false;
+    ESP_LOGI(kTag, "direct attempt declined here; the other board is told");
+    return true;
+}
+
+bool BoardPairingRuntime::direct_declined(const companion::SelectedEnrollmentRequest& r) const {
+    return direct_declined_ && same_request(*direct_declined_, r);
+}
+
 void BoardPairingRuntime::cancel_direct(const companion::SelectedEnrollmentRequest& r) {
     if (direct_done_ && same_request(direct_done_->request, r)) direct_done_.reset();
     if (direct_failed_ && same_request(*direct_failed_, r)) direct_failed_.reset();
+    if (direct_declined_ && same_request(*direct_declined_, r)) direct_declined_.reset();
     if (!same_direct(r) || (phase_ != Phase::running && !lingering_)) return;
     // Never re-enter a running service tick; the next tick ends the attempt.
     direct_cancel_requested_ = true;
@@ -300,6 +315,8 @@ void BoardPairingRuntime::end(Phase result) {
     if (phase_ != Phase::closed) phase_ = direct_ && result == Phase::paired ? Phase::idle : result;
     // The phone's next poll learns that this exact attempt ended (D-271 bench).
     if (direct_ && result == Phase::failed && !direct_cancel_requested_) direct_failed_ = phone_;
+    if (direct_ && result == Phase::failed && peer_declined_) direct_declined_ = phone_;
+    peer_declined_ = false;
     direct_ = false;
     direct_cancel_requested_ = false;
     discovery_.end();
@@ -439,6 +456,14 @@ void BoardPairingRuntime::service(std::uint64_t now_ms, bool radio_ready,
             ESP_LOGW(kTag, "failed reason=%u step=%u", static_cast<unsigned>(coordinator_->reason()),
                      static_cast<unsigned>(coordinator_->step()));
             out_size = 0;
+            // I-414: the other board's person declined (its signed abort
+            // vote), or this board's person did and the other board was told.
+            if (coordinator_->reason() == protocol::pairing::FailReason::peer_declined) {
+                ESP_LOGI(kTag, "the other board declined this chat");
+                peer_declined_ = true;
+            }
+            if (coordinator_->reason() == protocol::pairing::FailReason::declined)
+                ESP_LOGI(kTag, "declined here; attempt ended after telling the other board");
             if (coordinator_->reason() == protocol::pairing::FailReason::expired) {
                 failure_reason_ = sent_any_ && !saw_peer_
                     ? companion::CompanionPairingReason::no_reply : companion::CompanionPairingReason::timed_out;

@@ -271,7 +271,7 @@ bool read_result_valid(const DirectConfigurationResult& r) {
 }
 
 std::size_t result_size(const DirectConfigurationResult& r) {
-    if (static_cast<std::uint8_t>(r.status) > static_cast<std::uint8_t>(Status::unavailable)) return 0;
+    if (static_cast<std::uint8_t>(r.status) > static_cast<std::uint8_t>(Status::declined)) return 0;
     if (event_op(r.operation)) {
         if (r.status != Status::ok) return kHeader;
         if (r.operation == Op::received) return received_valid(r.text) ? kReceivedHeaderBytes + r.text.size : 0;

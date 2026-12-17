@@ -267,6 +267,42 @@ public:
         direct_vote_authorized_ = false;
         return false;
     }
+    // I-414 (D-323): the person declined exactly this reviewed chat before
+    // this board voted. A durable abort vote, signed for this pairing's
+    // transaction, goes to the other board in place of the prepared vote.
+    bool decline_direct_vote(const DirectPairingEvidence& evidence) {
+        const auto proof = direct_reviewed();
+        if (!proof || !(*proof == evidence) || pairing_recovery_ || direct_vote_authorized_ ||
+            direct_vote_committed()) return false;
+        if (direct_declined_) return true;
+        direct_declined_ = operation([&] { return completion_ && completion_->abort(&pairing_guard, this); });
+        return direct_declined_;
+    }
+    bool direct_declined() const { return direct_declined_; }
+    // I-414: the other board's abort vote, taken also before this board voted.
+    // Only one signed by the reviewed peer key for this pairing's transaction
+    // and the peer's role counts; anything else is ignored and changes nothing
+    // (a stranger's or a replayed one cannot end this pairing).
+    bool receive_peer_decline(const PairingCompletionReceipt& input) {
+        if (!direct_pairing_ || pairing_recovery_ || failed_ || busy_ || !completion_ ||
+            input[0] != 1 || input[1] != static_cast<std::uint8_t>(PairingCompletionKind::aborted) || input[3] != 0)
+            return false;
+        const auto peer_role = initiator() ? InvitationRole::responder : InvitationRole::initiator;
+        if (input[2] != static_cast<std::uint8_t>(peer_role)) return false;
+        const auto proof = completion_->snapshot();
+        if (proof.phase != PairingCompletionPhase::confirmed && proof.phase != PairingCompletionPhase::prepared &&
+            proof.phase != PairingCompletionPhase::aborted)
+            return false;
+        if (std::memcmp(input.data() + 4, proof.transaction.data(), 32) != 0) return false;
+        const auto bytes = pairing_receipt_signing_bytes(input);
+        if (crypto_sign_verify_detached(input.data() + 36, bytes.data(), bytes.size(), proof.peer.data()) != 0)
+            return false;
+        const auto candidate = input;
+        if (!operation([&] { return completion_->accept_peer(candidate, &pairing_guard, this); })) return false;
+        direct_peer_declined_ = true;
+        return true;
+    }
+    bool direct_peer_declined() const { return direct_peer_declined_; }
     bool direct_peer_committed(const DirectPairingEvidence& evidence) const {
         const auto proof = direct_reviewed();
         return proof && *proof == evidence && pairing_finished_ &&
@@ -1486,6 +1522,7 @@ private:
     std::array<std::uint8_t,16> recovery_nonce_{}, recovery_peer_nonce_{};
     bool pairing_recovery_{}, recovery_peer_nonce_set_{}, recovery_proved_{}, pairing_finished_{};
     bool direct_pairing_{}, direct_review_ready_{}, direct_vote_authorized_{};
+    bool direct_declined_{}, direct_peer_declined_{};  // I-414
     std::uint64_t pairing_outer_deadline_{};
     companion::DeviceFactoryResetMarkerPort* containment_marker_{};std::uint64_t containment_receipt_{};
     bool containing_{},containment_reentered_{},containment_observing_{};

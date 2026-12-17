@@ -322,6 +322,9 @@ A text from someone the person removed from contacts now reaches them as a chat 
 [progress entry](PROGRESS_LOG.md#ot-0502-a-removed-contacts-text-reaches-the-person-as-a-chat-request-i-415-d-328)).
 Location sharing in a chat now stays on when the chat is started again with the same device (I-413; host-tested
 in a topic, bench pending; [progress entry](PROGRESS_LOG.md#ot-0503-sharing-goes-on-when-a-chat-is-started-again-i-413)).
+A Decline on a chat by code now reaches the asking board within seconds (a signed abort vote; I-414;
+host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0504-a-decline-on-a-chat-by-code-reaches-the-asking-board-i-414)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).

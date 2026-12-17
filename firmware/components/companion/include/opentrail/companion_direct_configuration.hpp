@@ -131,6 +131,8 @@ enum class DirectConfigurationOperation : std::uint8_t {
 // Same order as DirectResult.
 enum class DirectConfigurationStatus : std::uint8_t {
     ok = 0, busy = 1, refused = 2, blocked = 3, full = 4, expired = 5, stale = 6, unavailable = 7,
+    // I-414: review, accept or finish of a chat by code the other person declined.
+    declined = 8,
 };
 
 enum class DirectConfigurationState : std::uint8_t {
