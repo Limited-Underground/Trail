@@ -19,6 +19,12 @@ struct HookStorage final:persistence::PersistentStorage {
     Error write_slot(Domain d,std::size_t n,std::size_t o,persistence::StorageByteView v) override{return inner.write_slot(d,n,o,v);}
     Error sync_slot(Domain d,std::size_t n) override{return inner.sync_slot(d,n);}
 };
+// I-418: how often the seed's key pair is derived.
+static unsigned seed_keypairs=0;
+extern "C" int __real_crypto_sign_seed_keypair(unsigned char*,unsigned char*,const unsigned char*);
+extern "C" int __wrap_crypto_sign_seed_keypair(unsigned char* pk,unsigned char* sk,const unsigned char* seed){
+    ++seed_keypairs;return __real_crypto_sign_seed_keypair(pk,sk,seed);
+}
 static_assert(!std::is_copy_constructible_v<EnrollmentIdentityStore>);
 static_assert(!std::is_move_constructible_v<EnrollmentIdentityStore>);
 int main(){unsigned groups=0;
@@ -30,6 +36,32 @@ int main(){unsigned groups=0;
         CHECK(crypto_sign_verify_detached(signature.data(),message.data(),message.size(),first.data())==0);
         EnrollmentIdentityStore restored(s,r);CHECK(restored.initialize());InvitationKey again{};
         CHECK(restored.public_key(again)&&again==first&&r.fills==1);++groups;
+    }
+    {
+        // I-418 (bench 2026-12-17): a durable pairing step read the public key
+        // about 150 times, each deriving it from the seed (over 1 s per step on
+        // the board). It is derived once when the identity becomes ready; every
+        // read still checks the stored identity first.
+        Storage s;Random r;EnrollmentIdentityStore owner(s,r);
+        seed_keypairs=0;CHECK(owner.initialize()&&seed_keypairs==1);
+        InvitationKey first{};
+        for(unsigned i=0;i<150;++i){InvitationKey k{};CHECK(owner.public_key(k));if(i==0)first=k;CHECK(k==first);}
+        CHECK(seed_keypairs==1);
+        // Signing still derives the secret key, and its signature verifies under the kept key.
+        std::array<std::uint8_t,64> signature{};const std::array<std::uint8_t,2> message{4,5};
+        CHECK(owner.sign(message.data(),message.size(),signature)&&seed_keypairs==2);
+        CHECK(crypto_sign_verify_detached(signature.data(),message.data(),message.size(),first.data())==0);
+        EnrollmentIdentityStore loaded(s,r);seed_keypairs=0;
+        CHECK(loaded.load_existing()==EnrollmentIdentityStore::LoadResult::ready&&seed_keypairs==1);
+        InvitationKey again{};CHECK(loaded.public_key(again)&&again==first&&seed_keypairs==1);
+        // A changed stored identity is still refused on the next read.
+        auto b=s.memory.slot_bytes(Domain::secret_material,0);b[20]^=1;
+        CHECK(s.memory.erase_slot(Domain::secret_material,0)==Error::none);
+        CHECK(s.memory.write_slot(Domain::secret_material,0,0,{b.data(),b.size()})==Error::none);
+        InvitationKey k{};k.fill(3);const auto saved=k;
+        CHECK(!loaded.public_key(k)&&k==saved&&loaded.failed());
+        CHECK(!loaded.public_key(k)&&k==saved);
+        ++groups;
     }
     Storage control;Random cr;EnrollmentIdentityStore baseline(control,cr);CHECK(baseline.initialize());
     for(auto fault:faults)for(unsigned nth=1;nth<=control.count(operation(fault));++nth){

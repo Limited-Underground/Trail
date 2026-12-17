@@ -310,6 +310,9 @@ Clear now frees a group's message records, so a board is no longer limited to ab
 The boards' group store refused those erases, so on the 12-16 bench Clear freed nothing; it now erases them
 (I-160; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0491-clear-frees-a-groups-message-records-on-the-board-i-160)).
+Pairing no longer holds the board's main loop for over a second per step: the identity key is derived once
+instead of on every read (I-418; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0501-the-boards-identity-key-is-derived-once-not-on-every-read-i-418)).
 A text from someone the person removed from contacts now reaches them as a chat request with Accept / Not now
 (D-328; I-415; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0502-a-removed-contacts-text-reaches-the-person-as-a-chat-request-i-415-d-328)).
