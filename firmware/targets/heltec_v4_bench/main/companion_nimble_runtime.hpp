@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include "heltec_v4_gnss.hpp"
+#include "opentrail/radio_transport.hpp"
 
 #include "opentrail/companion_ble_runtime_owner.hpp"
 #include "opentrail/companion_pairing_window.hpp"
@@ -46,6 +47,8 @@ service_companion_nimble_runtime(std::uint64_t now_ms);
 // callbacks, unsolicited notification or authorization change is performed.
 void publish_companion_gnss_observation(
     bool initialized, GnssFixObservation fix, std::uint64_t observed_at_ms);
+// App task only (I-422): the LoRa radio's state for the status snapshot.
+void publish_companion_radio_state(radio::RadioState state, bool transmit_allowed);
 
 // App task only, shared with the app-task configuration dispatcher.
 void publish_companion_device_parameters(const device_parameters::Snapshot&);
