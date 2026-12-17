@@ -1511,6 +1511,78 @@ void reject_direct_media_and_mutation_growth() {
 // live or retired, are not board-pair history and never refuse another
 // owner's first seed. The board pair's F5 state, a legacy lane or a record of
 // its own owner do. The global question still counts every record.
+// I-418 (bench 2026-12-17 PM): each pairing attempt made about 200 budget
+// checks, each a full scan of the pairing namespace (about 11.7 ms). The
+// namespace's count is now kept in RAM: one scan sets it, every own mutation
+// (seal, slot write, slot erase, packet record, lane erase) moves it by the
+// partition's change around that call. Each attempt's end compares it with a
+// fresh scan; a difference closes the storage. After a restart it scans again.
+void pairing_entries_are_kept_in_ram() {
+ fake::reset();
+ {
+  Storage s; CHECK(s.ready());
+  const auto start=fake::scans;
+  unsigned audits=0;
+  // After each kind of mutation the kept count matches a fresh scan.
+  const auto audit=[&] { ++audits; CHECK(s.audit_entries()); };
+  // The seal and a slot write (set), then a slot erase.
+  CHECK(!fake::has_seal());
+  fake::put(s.external(Store::f5_state),0x3f);
+  CHECK(fake::has_seal());
+  audit();
+  fake::put(s.external(Store::completion),0x2f,Domain::protocol_state,1);
+  audit();
+  CHECK(s.external(Store::completion).erase_slot(Domain::protocol_state,1)==Error::none);
+  CHECK(s.external(Store::completion).sync_slot(Domain::protocol_state,1)==Error::none);
+  audit();
+  // Packet records, a lane write, a retirement, and a newer claim of the same
+  // owner, which erases the leftover lane key (lane erase).
+  const auto claim=s.claim_packets(owner(7),1);
+  CHECK(claim);
+  audit();
+  PacketView lane(s,Store::packet_data_tx,*claim);
+  fake::put_packet(lane,0x5f);
+  CHECK(s.retire_packets(*claim));
+  audit();
+  const auto erases_before=fake::erases;
+  const auto again=s.claim_packets(owner(7),2);
+  CHECK(again && fake::erases>erases_before);
+  audit();
+  PacketView fresh(s,Store::packet_data_tx,*again);
+  check_blank(fresh);
+  for(unsigned i=0;i<6;++i) fake::put(s.external(Store::f5_state),static_cast<std::uint8_t>(0x1f>>(i/2)),
+                                       Domain::protocol_state,i%2);
+  audit();
+  // Besides the audits, one scan set the count for all of it (each write used
+  // to scan two to four times).
+  CHECK(fake::scans-start-audits<=1);
+  CHECK(Storage::entry_scans()>0);
+  // The kept count matches a fresh scan, and goes on matching.
+  const auto before_audit=fake::scans;
+  CHECK(s.audit_entries() && fake::scans==before_audit+1);
+  fake::put(s.external(Store::f5_state_tail),0x0f);
+  CHECK(s.audit_entries());
+  // An entry the board did not write (or a wrong count): the audit closes the storage.
+  fake::seed("pzz",64);
+  CHECK(!s.audit_entries());
+  const std::uint8_t byte=0x01;
+  CHECK(s.external(Store::f5_state).write_slot(Domain::protocol_state,0,0,{&byte,1})==Error::io_failure);
+ }
+ // After a restart nothing is kept: the first check scans again.
+ fake::reset();
+ {
+  Storage s; CHECK(s.ready());
+  fake::put(s.external(Store::f5_state),0x3f);
+  CHECK(s.audit_entries());
+ }
+ {
+  const auto start=fake::scans;
+  Storage s; CHECK(s.ready());
+  fake::put(s.external(Store::f5_state),0x1f);
+  CHECK(fake::scans-start>=1 && s.audit_entries());
+ }
+}
+
 void board_pair_questions_ignore_chat_claims() {
  fake::reset();
  const auto pair=owner(0x7a);
@@ -1740,6 +1812,7 @@ int main(int argc,char** argv) {
  interrupted_reclaim(true); ++groups;
  stepped_claim_one_write_per_call(); ++groups;
  board_pair_questions_ignore_chat_claims(); ++groups;
+ pairing_entries_are_kept_in_ram(); ++groups;
  // Corrupt inventories may contain records from different versions with the
  // same physical coordinate, but must never hand out a lane or erase one.
  {

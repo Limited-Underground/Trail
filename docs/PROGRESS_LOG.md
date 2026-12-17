@@ -4,6 +4,25 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0507 The pairing namespace's entry count is kept in RAM (I-418 follow-up)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 afternoon bench of `3bbd1327` (step 12).
+
+- After the identity-key fix (OT-0501) pairing steps took 240 to 340 ms (from 1.1 to 1.4 s), but each attempt still
+  made about 200 storage budget checks at about 11.7 ms each (`budget_checks=193 budget_ms=2271`). A check is
+  `nvs_get_stats` (RAM counters) plus `nvs_get_used_entry_count` on the pairing namespace, which reads every item
+  header of the 1 MiB partition from flash; about four per pairing-scope write.
+- Fix, as the direct scope already does (I-255): one scan sets the pairing namespace's count; each own mutation (the
+  format seal, a slot write, a slot erase, a packet record, a lane erase) moves it by the partition's used-entry
+  change around exactly that call. Any failed reading, a fault or a remount drops it, and the next check scans
+  again. At each attempt's end the board compares it with a fresh scan (`pairing entries kept count matches`); a
+  difference closes the storage (fail closed until restart).
+- Host test: `f5_pairing_nvs_tests` (`pairing_entries_are_kept_in_ram`: every mutation kind, the kept count audited
+  after each against a fresh scan; besides the audits one scan for the whole run; an entry the board did not write
+  closes the storage; after a restart it scans again). A count that does not move fails the existing groups.
+- Bench: pair a chat; `budget_ms` per attempt and `pairing: service took` well down; `pairing entries kept count
+  matches` at the end of each attempt.
+
 ### OT-0496 People nearby reads its list while a chat is started again; contacts are marked (I-416)
 
 Part of #100. Desk work; no board or phone touched.
