@@ -226,8 +226,14 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
 
     /** One automatic read: the list while searching, then this phone's request. */
     fun poll(): CompanionDirectCommand? {
-        if (again is V1StartAgain.Asking) return if (againOut) CompanionDirectCommand.ReadOutgoing else null
         val listing = searching || (open && elapsedMillis() < searchUntil + LATE_REPLY_MILLIS)
+        // I-416 (2026-12-17 bench): a start again under way (often a quiet D-306 restart after an unanswered text) took
+        // every read, so the list was never read and a person who answered the search was not shown. Both go in turn.
+        if (again is V1StartAgain.Asking) return when {
+            listing && (!againOut || turn++ % 2 == 0) -> CompanionDirectCommand.ReadHeard(0)
+            againOut -> CompanionDirectCommand.ReadOutgoing
+            else -> null
+        }
         val waiting = ask is V1PersonAsk.Waiting
         return when {
             listing && waiting -> if (turn++ % 2 == 0) CompanionDirectCommand.ReadHeard(0) else CompanionDirectCommand.ReadOutgoing

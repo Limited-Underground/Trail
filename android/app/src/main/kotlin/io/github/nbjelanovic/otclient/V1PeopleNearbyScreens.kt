@@ -52,9 +52,10 @@ internal object V1PeopleNearbyText {
     const val OTHER_WAYS = "Other ways"
     const val BY_CODE = "Start a chat by code"
     const val BY_CODE_HELP = "Both phones use a 6-digit code."
-    const val KNOWN = "Known"
+    /** I-416: a person in this phone's contacts (D-289: never "Verified"). */
+    const val KNOWN = "In your contacts"
     const val TWO_DEVICES = "Two devices use this name"
-    fun renamed(contact: String) = "Known \u00B7 you know this device as $contact"
+    fun renamed(contact: String) = "In your contacts as $contact"
 
     fun lookalike(contact: String) = "Not the device you know as $contact"
     fun lookalikeDetail(contact: String) =

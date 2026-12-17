@@ -391,6 +391,9 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 The asking phone now says "They declined" as soon as its device reports the other side's Decline (I-414 app side;
 board side merged in #520; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0498-the-asking-phone-says-they-declined-i-414-app-side)).
+People nearby now reads its list while a chat is being started again, so a contact who answers is listed, marked
+"In your contacts" (I-416; host-tested in a topic, bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0496-people-nearby-reads-its-list-while-a-chat-is-started-again-contacts-are-marked-i-416)).
 End chat and Block with the phone's Bluetooth off now say "Your device isn't connected" in Chat options until the
 device is back (I-406; host-tested in a topic, phone check pending; [progress
 entry](PROGRESS_LOG.md#ot-0500-end-or-block-with-bluetooth-off-says-the-device-isnt-connected-i-406)).
