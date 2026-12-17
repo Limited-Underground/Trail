@@ -4,6 +4,19 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0498 The asking phone says They declined (I-414 app side)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-414 (2026-12-17 bench of `22f89dec`, step 17): when the other phone declined a chat by code, the asking phone
+  stayed on "Waiting for … to accept too" (or on the review) and after about 3½ minutes said "The code ran out of
+  time".
+- App side: the device answer `CompanionDirectStatus.DECLINED` (8), added with the board side in #520, ends the
+  attempt at once with "They declined. No chat was started.", on the review or while finishing. Chat by code
+  only; people nearby still never shows a decline (SR-6).
+- Board side (the asking board returns DECLINED once the other board's Decline arrives) merged in #520 (OT-0504).
+- Checks: `V1DirectConversationsTest.theOtherSidesDeclineIsSaidAtOnce`; full Android matrix (see PR).
+
 ### OT-0500 End or Block with Bluetooth off says the device isn't connected (I-406)
 
 Part of #100. Desk work; no board or phone touched.

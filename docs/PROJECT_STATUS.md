@@ -388,6 +388,9 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+The asking phone now says "They declined" as soon as its device reports the other side's Decline (I-414 app side;
+board side merged in #520; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0498-the-asking-phone-says-they-declined-i-414-app-side)).
 End chat and Block with the phone's Bluetooth off now say "Your device isn't connected" in Chat options until the
 device is back (I-406; host-tested in a topic, phone check pending; [progress
 entry](PROGRESS_LOG.md#ot-0500-end-or-block-with-bluetooth-off-says-the-device-isnt-connected-i-406)).
