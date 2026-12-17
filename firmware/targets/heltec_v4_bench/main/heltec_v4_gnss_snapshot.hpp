@@ -5,6 +5,7 @@
 
 #include "heltec_v4_gnss.hpp"
 #include "opentrail/companion_request_coordinator.hpp"
+#include "opentrail/radio_transport.hpp"
 
 namespace opentrail::target::heltec_v4_bench {
 
@@ -27,6 +28,29 @@ public:
         published_ = true;
     }
 
+    // I-422 (bench 2026-12-17 step 21): the LoRa radio's state for the phone
+    // (status byte 6). It read "unavailable" always, so the phone said
+    // "Radio: UNAVAILABLE" while the radio worked. Offline is unavailable, a
+    // fault is fault, and a running radio is ready, or degraded while it may
+    // not transmit (no radio region allowed yet). Until the first
+    // publication it stays unavailable.
+    [[nodiscard]] static companion::CompanionRadioState radio_state(radio::RadioState state,
+                                                                    bool transmit_allowed) {
+        using companion::CompanionRadioState;
+        switch (state) {
+            case radio::RadioState::offline: return CompanionRadioState::unavailable;
+            case radio::RadioState::fault: return CompanionRadioState::fault;
+            case radio::RadioState::idle:
+            case radio::RadioState::transmitting:
+            case radio::RadioState::receiving:
+                return transmit_allowed ? CompanionRadioState::ready : CompanionRadioState::degraded;
+        }
+        return CompanionRadioState::fault;
+    }
+    void publish_radio(radio::RadioState state, bool transmit_allowed) {
+        radio_now_ = radio_state(state, transmit_allowed);
+    }
+
     [[nodiscard]] companion::CompanionSnapshotAuthorityResult read(
         std::uint64_t now_ms) {
         using namespace companion;
@@ -34,18 +58,19 @@ public:
             ? CompanionGnssState::fault : gnss_state(now_ms);
         if (!read_ || now_ms > last_read_ms_) last_read_ms_ = now_ms;
         read_ = true;
-        if (state != state_) {
+        if (state != state_ || radio_now_ != radio_) {
             if (revision_ == std::numeric_limits<std::uint32_t>::max()) {
                 exhausted_ = true;
             } else {
                 ++revision_;
                 state_ = state;
+                radio_ = radio_now_;
             }
         }
         if (exhausted_) return {CompanionAuthorityError::not_ready, {}};
         CompanionStatusSnapshot snapshot{};
         snapshot.revision = revision_;
-        snapshot.radio = CompanionRadioState::unavailable;
+        snapshot.radio = radio_;
         snapshot.gnss = state_;
         snapshot.power = CompanionPowerState::unknown;
         snapshot.position_sharing = CompanionPositionSharingState::stopped;
@@ -88,6 +113,9 @@ private:
     std::uint32_t revision_{1};
     companion::CompanionGnssState state_{
         companion::CompanionGnssState::unknown};
+    // I-422: the radio state last published, and the one the revision covers.
+    companion::CompanionRadioState radio_now_{companion::CompanionRadioState::unavailable};
+    companion::CompanionRadioState radio_{companion::CompanionRadioState::unavailable};
     bool published_{false};
     bool initialized_{false};
     bool read_{false};

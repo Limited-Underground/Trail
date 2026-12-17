@@ -4,6 +4,21 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0505 The phone sees the radio's real state (I-422)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89dec` (step 21).
+
+- I-422: the problem report said "Radio: UNAVAILABLE" and the Device tab "Radio: not reported" while the radio
+  worked (292 sent, 275 received). The board's status snapshot set its radio field to unavailable as a constant.
+- Fix: the board publishes the LoRa radio's state each main-loop pass. Offline reads unavailable, a fault reads
+  fault, and a running radio reads ready, or degraded while it may not transmit (no radio region allowed yet). A
+  change is a new snapshot revision. Until the first publication (and on builds without the LoRa link) it stays
+  unavailable, so the shared golden vectors are unchanged. No app change: the app already shows each state.
+- Host test: `heltec_v4_gnss_snapshot_tests` (each radio state, ready and degraded, the revision on a change and
+  not on a same-state change, encoding); the old constant fails it.
+- Bench: Settings, Device tab shows the radio ready on a board with a region set; the problem report says
+  "Radio: READY".
+
 ### OT-0500 End or Block with Bluetooth off says the device isn't connected (I-406)
 
 Part of #100. Desk work; no board or phone touched.
