@@ -551,6 +551,40 @@ class V1EndRemoveBlockTest {
     }
 
     @Test
+    fun aChatTheDeviceStartsAgainStaysOpenSayingSo() {
+        // I-419 (2026-12-17 bench): during the D-306 restart the S24 dropped from the chat to the Messages list, because
+        // the device no longer listed the old chat and did not list the new one yet. The open chat stays meanwhile.
+        val h = Harness()
+        val model = h.store.model
+        model.onResult(conversation(0, CompanionDirectState.READY, 3uL, peer, scope))
+        model.onResult(received(0, 3uL, 1u, "Hello"))
+        val key = checkNotNull(h.store.state().chats.single()).key.key
+        model.onResult(conversation(0, CompanionDirectState.EMPTY, 0uL, null, null))
+        val during = h.store.state()
+        assertTrue(during.chats.isEmpty())
+        val open = checkNotNull(during.openChat(key))
+        assertTrue(open.restarting)
+        assertFalse(open.conversation.composerEnabled)
+        assertEquals(listOf("Hello"), open.messages.map { it.text })
+        assertEquals(V1DirectChatRules.RESTARTING, V1DirectChatRules.statusText(open, during.invite, h.now))
+        assertEquals(V1DirectChatRules.RESTARTING, V1DirectChatRules.stateText(open, during.invite))
+        // The new chat is listed: it is the one shown, with the messages, and nothing is restarting any more.
+        model.onResult(conversation(1, CompanionDirectState.ACCEPTED, 0uL, peer, scope2))
+        val after = h.store.state()
+        assertTrue(after.restarting.isEmpty())
+        val renewed = checkNotNull(after.openChat(key))
+        assertFalse(renewed.restarting)
+        assertEquals(CompanionDirectBinding(peer, scope2), renewed.binding)
+        assertEquals(listOf("Hello"), renewed.messages.map { it.text })
+        // A chat this phone ended is not kept open.
+        val ended = Harness()
+        ended.store.model.onResult(conversation(0, CompanionDirectState.READY, 3uL, peer, scope))
+        ended.store.model.end(binding)
+        ended.store.model.onResult(conversation(0, CompanionDirectState.EMPTY, 0uL, null, null))
+        assertNull(ended.store.state().openChat(key))
+    }
+
+    @Test
     fun aChatThisPhoneEndedStartsNewWhenItComesBack() {
         val model = V1DirectConversations({ 1_000L }, firstMessageId = 1u)
         model.onResult(conversation(0, CompanionDirectState.READY, 3uL, peer, scope))
