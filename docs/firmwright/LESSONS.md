@@ -67,6 +67,7 @@ new one.
 | L-41 | - | After a board restart, read its first boot warnings and check it transmits before going on | 2026-12-11 D-271 bench rerun, I-321 (desk trace) |
 | L-42 | - | Switch a board off and restart it from the PC without closing its log | 2026-12-11 D-271 afternoon rerun |
 | L-43 | - | Log free internal and DMA memory in every heartbeat; soak a chat for 15 minutes before a feature bench | I-347 |
+| L-44 | - | Save a board's whole app region with `--no-stub`; never assume which image a board holds | 2026-12-17 bench of main 22f89dec |
 
 ## L-01: Freeze the board identity first
 
