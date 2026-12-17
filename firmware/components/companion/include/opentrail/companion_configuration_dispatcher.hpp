@@ -89,6 +89,21 @@ public:
     void observe();
     [[nodiscard]] time::OledClockReading clock();
     [[nodiscard]] DeviceNamePayload confirmed_name() const { return confirmed_name_; }
+    // I-407: the last public profile command (Discoverable and the name
+    // people nearby see), for the bench log: what the phone asked and what
+    // came back. No name bytes. `count` grows with each such command.
+    struct PublicProfileTrace {
+        std::uint32_t count{0};
+        DeviceNameKind request{DeviceNameKind::read};
+        bool request_visible{false};
+        std::uint64_t request_revision{0};
+        bool answered{false};  // false: no answer (authority lost, or the owner gave none)
+        DeviceNameKind result{DeviceNameKind::read};
+        DeviceNameReason reason{DeviceNameReason::none};
+        bool result_visible{false};
+        std::uint64_t result_revision{0};
+    };
+    [[nodiscard]] PublicProfileTrace public_profile_trace() const { return profile_trace_; }
     [[nodiscard]] ConfigurationRegionPayload confirmed_region() const {
         return region_owner_ ? region_owner_->confirmed() : ConfigurationRegionPayload{0x81};
     }
@@ -139,6 +154,7 @@ private:
     std::array<std::uint8_t,kConfigurationRecordBytes> request_{};
     ConfigurationDispatchResult cached_{};
     DeviceNamePayload confirmed_name_{};
+    PublicProfileTrace profile_trace_{};
     std::array<std::uint8_t, kConfigurationParametersRecordBytes> parameters_record_{};
     std::uint32_t parameters_exchange_{0};
     std::uint64_t parameters_admitted_ms_{0};

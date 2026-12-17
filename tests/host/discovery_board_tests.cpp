@@ -960,6 +960,50 @@ struct Keys final : DiscoveryPeerPolicy {
     }
 };
 
+// I-407 (bench 2026-12-16): the Note20 found no one three times. Board B heard
+// every probe and answered none; it had been hidden since the 12-15 bench (its
+// last "discoverable=0"), and nothing on the board said so. Each probe is now
+// counted as answered or refused, with the reason, for the bench log.
+void probe_outcomes_are_counted() {
+    scenario = "I-407 each probe is answered or refused, with the reason";
+    using Counters = BoardDiscovery::ProbeCounters;
+    Board ana(71, "Ana"), bob(72, "Bob", false);  // Bob hidden, as board B was
+    Keys bob_keys;
+    bob.discovery.set_policy(&bob_keys);
+    Air air({&ana, &bob});
+    std::uint64_t t = 10000;
+    CHECK((bob.discovery.probe_counters() == Counters{}));
+    CHECK(ana.simple(Op::search, t, 1).status == Status::ok);
+    air.run(t, t + 9000);
+    t += 9000;
+    CHECK(ana.simple(Op::heard, t, 0, 0).status == Status::busy);  // found no one
+    auto c = bob.discovery.probe_counters();
+    CHECK(c.heard == 3 && c.hidden == 3 && c.answered == 0 && c.blocked == 0 && c.limited == 0);
+
+    // Discoverable on: the first probe of the next search is answered; its
+    // repeats, from a search that heard Bob, are kept quiet (limited).
+    bob.discovery.set_profile(reinterpret_cast<const std::uint8_t*>("Bob"), 3, true);
+    t += 600000;
+    CHECK(ana.simple(Op::search, t, 1).status == Status::ok);
+    air.run(t, t + 9000);
+    t += 9000;
+    CHECK(ana.simple(Op::heard, t, 0, 0).status == Status::ok);
+    c = bob.discovery.probe_counters();
+    CHECK(c.heard == 6 && c.hidden == 3 && c.answered >= 1 && c.answered + c.limited == 3 && c.blocked == 0);
+
+    // Bob blocks Ana: her probes are refused as blocked.
+    bob_keys.blocked.push_back(ana.identity);
+    const auto before = c;
+    t += 600000;
+    CHECK(ana.simple(Op::search, t, 1).status == Status::ok);
+    air.run(t, t + 9000);
+    t += 9000;
+    c = bob.discovery.probe_counters();
+    CHECK(c.heard == before.heard + 3 && c.blocked == 3 && c.answered == before.answered &&
+          c.hidden == before.hidden && c.limited == before.limited);
+    ++groups;
+}
+
 // The heard entry with this name's first letter.
 DirectConfigurationResult heard_named(Board& board, char first, std::uint64_t now) {
     for (std::uint8_t i = 0; i < 16; ++i) {
@@ -1238,6 +1282,7 @@ int main() {
     an_again_answer_still_goes_while_the_pairing_waits();
     the_holding_boards_start_waits_two_minutes_for_its_phone();
     the_holding_board_hears_the_answer_to_its_request();
+    probe_outcomes_are_counted();
     std::cout << "PASS " << groups << " board discovery groups\n";
     return 0;
 }

@@ -301,6 +301,9 @@ host-tested in a topic, bench pending;
 Those counters then showed the board holding the chat never received the answer: it sent at once, while that
 board's radio was not yet listening again after its request. Answers now wait 400 ms (I-391; host-tested in a
 topic, bench pending; [progress entry](PROGRESS_LOG.md#ot-0487-a-start-again-answer-waits-until-the-asker-listens-i-391)).
+People nearby on 12-16 found no one because the other board was hidden; the board now logs its Discoverable
+state at start and what became of each probe it hears (I-407; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0492-the-board-logs-what-became-of-others-probes-i-407)).
 Clear now frees a group's message records, so a board is no longer limited to about four groups in its life
 (I-160; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0473-clear-frees-a-groups-message-records-i-160)).
@@ -362,6 +365,9 @@ host-tested in a topic, phone check pending;
 Sharing in a chat can now be read and stopped from the phone also while the chat is not Ready (reconnecting,
 renewing its keys), by the chat's ID (I-380; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0467-sharing-in-a-chat-can-be-read-and-stopped-while-the-chat-is-not-ready-i-380)).
+Settings now shows Discoverable as the device does it (off on an erased device with no name) and reads it again
+on every connection (I-407 app side; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0493-settings-shows-discoverable-as-the-device-does-it-read-on-every-connection-i-407-app-side)).
 A chat whose text went 2 minutes with nothing heard from the other board now says "Not answering since <time>"
 and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).

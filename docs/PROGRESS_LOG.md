@@ -4,6 +4,37 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-16
 
+### OT-0493 Settings shows Discoverable as the device does it, read on every connection (I-407 app side)
+
+Part of #95. Desk work; no board or phone touched.
+
+- I-407 (2026-12-16 afternoon bench of `f9cb9d60`): the S24's Settings showed Discoverable on, but board B logged
+  `people nearby discoverable=0` through both of its boots, so people nearby never found it.
+- Cause on the phone, two parts:
+  1. A device is discoverable only with Discoverable on and a saved name (`BoardDiscovery::discoverable`). A device
+     with no saved profile (its state erased by a bench flash, or a factory reset) answers the profile read as
+     visible with no name, and the app showed that as Discoverable on. `BleConfigurationSession` now reports
+     Discoverable as the device does it: on only with a name.
+  2. The switch started on before the device answered, and once it was touched it no longer took the device's value
+     at all, after a save or a reconnect. It now starts off and waits for the device, takes the device's answer on
+     every connection and after every save, and an unsaved change lasts only for that connection. During first
+     setup a device with no saved profile still offers Discoverable on as the person's choice.
+- A device with no name (state erased) now says so in Settings: "Not discoverable: no name set on your device.
+  Enter the name people nearby see and save it." The phone keeps no copy of that name of its own (the name the
+  S24's Settings showed was the screen's memory of earlier typing, now read from the device each connection), so
+  there is nothing to save back by itself; people nearby already says the same when it opens.
+- Turning it on writes the name and Discoverable to the device, and the switch shows what the device confirms (as
+  before; now covered by a host test).
+- The coordinator's reading of the bench: board B's state was erased at the flash, so it had no name; the S24
+  showed the screen's earlier copy and the switch on. The app explains I-407 fully; no board fault.
+- Host tests: `BlePublicProfileSettingsTest.DiscoverableIsWhatTheDeviceDoesNotItsBareSwitch` (and the existing
+  first-read test now expects off for an absent profile, as does
+  `BleCompanionRuntimeTest.publicProfileTraversesProtectedRuntimeAndLosesOldIndicationsWithoutRetry`),
+  `V1DiscoverableSwitchUiTest`. Android unit tests and lint
+  as in CI (results in the PR).
+- Bench: after a bench flash, Settings shows Discoverable off until a name is saved with it on; board log
+  `people nearby discoverable=1` after Save.
+
 ### OT-0491 Clear frees a group's message records on the board (I-160)
 
 Part of #100. Desk work; no board touched. On the 2026-12-16 afternoon bench (f9cb9d60) the admin ended
@@ -162,6 +193,33 @@ Part of #95. Desk work; no board or phone touched.
   (results in the PR).
 - Bench: R2 (chat by code after End): the new chat shows the old messages straight after Accept; a text shows
   Delivered within a few seconds of the other board taking it.
+
+### OT-0492 The board logs what became of others' probes (I-407)
+
+Part of #100. Desk work; no board touched. On the 2026-12-16 afternoon bench (f9cb9d60, 13:57 to 14:01) people
+nearby on the Note20 found no one, three times. Board A sent its probes; board B received them (its
+`lora_link counters rx` rose by the beacons plus the probes; clock A - B = 9642 s by beacon 1706) and answered
+none, logging nothing.
+
+- Cause, from the logs: board B was not discoverable. On 12-15 it logged `people nearby discoverable=0`; on
+  12-16, in both its boots, it never logged `discoverable=1`, and it logs that line only on a change from off,
+  so a board that starts hidden said nothing. Hidden, it refuses every probe before any reply (correct). Not
+  the deaf time of I-391 (B heard the probes) and not I-282 (`phone_gone` keeps the profile).
+- The board now logs `people nearby discoverable=<0|1> (visible=<0|1> named=<0|1>)` at every profile load (start
+  and each profile write), and `people nearby: probes heard=... answered=... blocked=... hidden=... limited=...`
+  when the counts change: each probe heard is answered or refused as blocked (a blocked device, or the chat
+  list unreadable), hidden (not discoverable or no name) or limited (reply limits, or not asking for people).
+- The bench also showed the S24's Settings with Discoverable on (uiautomator, about 14:00) while board B was
+  hidden: the app and the board disagree. The board now logs each public profile command from the phone:
+  `public profile write visible=... revision=... -> answer kind=0x.. reason=... visible=... revision=...`
+  (a read logs as `read`; `no answer` when none went out), so the next bench shows whether a Discoverable write
+  reached the board and what it answered (a stale revision, for one). The app side is checked separately.
+- Tests: `discovery_board_tests` (a hidden board counts three probes as hidden and the search finds no one;
+  Discoverable on, they are answered or kept quiet as repeats; blocked, refused as blocked; the mutation with
+  no hidden count fails it) and `companion_configuration_dispatcher_tests` (the trace of an applied
+  Discoverable write, of a write on an old revision refused as stale, and of a write that got no result).
+- Heltec V4 bench target, ESP-IDF 6.0.2: standard 739,552 B, Link Test 1,141,168 B, no warnings. Not
+  bench-tested.
 
 ### OT-0483 The other person's position is asked for while the service runs (I-393)
 

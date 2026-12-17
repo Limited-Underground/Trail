@@ -113,14 +113,25 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
     }
     val name=editor.text
     var regionChoice by rememberSaveable(session.sessionNonce) { mutableStateOf<Int?>(null) }
-    var publicText by rememberSaveable(editorScope) { mutableStateOf("") }
-    var publicVisible by rememberSaveable(editorScope) { mutableStateOf(true) }
-    var publicEdited by rememberSaveable(editorScope) { mutableStateOf(false) }
-    LaunchedEffect(editorScope,state.publicRevision,state.publicName,state.publiclyDiscoverable) {
-        if(!publicEdited && state.publicRevision!=null) {
-            if(state.publicName!=null) publicText=state.publicName
-            state.publiclyDiscoverable?.let { publicVisible=it }
-        }
+    // I-407 (2026-12-16 bench): Settings showed Discoverable on while the device was not. The switch starts off and
+    // shows what the device reports, read again on every connection (the device may have been erased meanwhile) and
+    // after every save; an unsaved change lasts only for this connection. During first setup, a device with no
+    // saved profile yet offers Discoverable on as the person's choice.
+    var publicText by rememberSaveable(editorScope,session.sessionNonce) { mutableStateOf("") }
+    var publicVisible by rememberSaveable(editorScope,session.sessionNonce) { mutableStateOf(false) }
+    var publicEdited by rememberSaveable(editorScope,session.sessionNonce) { mutableStateOf(false) }
+    var publicTaken by rememberSaveable(editorScope,session.sessionNonce) { mutableStateOf<String?>(null) }
+    LaunchedEffect(editorScope,session.sessionNonce,state.publicRevision,state.publicName,state.publiclyDiscoverable) {
+        val revision=state.publicRevision ?: return@LaunchedEffect
+        // No saved profile (revision 0) is not discoverable, whatever else the state says.
+        val discoverable=state.publiclyDiscoverable ?: if(revision==0uL) false else return@LaunchedEffect
+        // A new answer from the device (a read or a confirmed save) replaces what is shown.
+        val answer="$revision:${state.publicName}:$discoverable"
+        if(publicEdited && answer==publicTaken) return@LaunchedEffect
+        publicTaken=answer
+        publicEdited=false
+        if(state.publicName!=null) publicText=state.publicName
+        publicVisible=if(onboarding && revision==0uL) true else discoverable
     }
     val nameWritable = !state.busy && state.nameRevision!=null && state.nameRevision!=ULong.MAX_VALUE &&
         V1DeviceName.create(name.trim())!=null
@@ -177,7 +188,7 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                             if(publicText.isNotEmpty() && !validPublic(publicText.trim()))
                                 Text("Use a shorter name with letters, numbers and ordinary name punctuation.")
                         }
-                        VisibilitySwitch(publicVisible,!state.busy) { publicVisible=it;publicEdited=true }
+                        VisibilitySwitch(publicVisible,!state.busy && state.publicRevision!=null) { publicVisible=it;publicEdited=true }
                         Button(onClick={ submit(V1OnboardingCommand.WritePublicProfile(publicName,publicVisible)) },
                             enabled=publicWritable && validPublic(publicName),modifier=Modifier.fillMaxWidth()) { Text("Finish setup") }
                         RetryRead(state.publicRevision==null && publicRead.gaveUp && !state.busy) { publicRead=V1SettingsRead() }
@@ -202,11 +213,15 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
         V1SettingsCard("Name people nearby see") {
             if(state.publicProfileAvailable) {
                 Text("People nearby can find you by this name and ask to chat. They can't see your location or your group.")
+                // I-407: a device whose state was erased (a reflash, a factory reset) has no name; it is hidden until
+                // one is saved. Said here, not left to the switch.
+                if(state.publicRevision!=null && state.publicName==null)
+                    Text(V1_NOT_DISCOVERABLE_NO_NAME,color=MaterialTheme.colorScheme.error)
                 OutlinedTextField(value=publicText,onValueChange={ publicText=it;publicEdited=true },
                     label={ Text("Name people nearby see") },enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
                 if(publicText.isNotEmpty() && !validPublic(publicText.trim()))
                     Text("Use a shorter name with letters, numbers and ordinary name punctuation.")
-                VisibilitySwitch(publicVisible,!state.busy) { publicVisible=it;publicEdited=true }
+                VisibilitySwitch(publicVisible,!state.busy && state.publicRevision!=null) { publicVisible=it;publicEdited=true }
                 Button(onClick={ submit(V1OnboardingCommand.WritePublicProfile(publicText.trim(),publicVisible)) },
                     enabled=publicWritable && validPublic(publicText.trim())) { Text("Save") }
                 RetryRead(state.publicRevision==null && publicRead.gaveUp && !state.busy) { publicRead=V1SettingsRead() }
@@ -343,3 +358,7 @@ private fun V1RegionChoices(selectedId: Int?, enabled: Boolean, onSelect: (V1Rad
         Text(V1_REGION_WITHOUT_PROFILE_TEXT,style=MaterialTheme.typography.bodySmall)
     }
 }
+
+/** I-407: the device has no name for people nearby (its state was erased), so it is not discoverable. */
+internal const val V1_NOT_DISCOVERABLE_NO_NAME =
+    "Not discoverable: no name set on your device. Enter the name people nearby see and save it."

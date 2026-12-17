@@ -470,10 +470,24 @@ void public_profile_dispatch_composition() {
         auto decoded=decode_configuration_frame(result.record.data(),result.bytes,5);EXPECT(decoded.decoded());
         EXPECT(decoded.value.kind==0x8a);
         EXPECT(decode_public_profile_payload(decoded.value.payload.data(),decoded.value.payload_bytes).value.kind==DeviceNameKind::applied);
+        // I-407: the bench log's trace of the phone's Discoverable write.
+        auto trace=h.owner.public_profile_trace();
+        EXPECT(trace.count==1 && trace.request==DeviceNameKind::write && trace.request_visible && trace.request_revision==0);
+        EXPECT(trace.answered && trace.result==DeviceNameKind::applied && trace.reason==DeviceNameReason::none);
+        EXPECT(trace.result_visible && trace.result_revision==1);
         EXPECT(h.submit(request).code==ConfigurationDispatchCode::replayed);EXPECT(h.public_profile.commits==1);
+        EXPECT(h.owner.public_profile_trace().count==1);  // a replay runs nothing
         auto changed=request;changed.payload[16]=0;EXPECT(h.submit(changed).code==ConfigurationDispatchCode::conflict);
         EXPECT(h.submit(h.region(3,1)).code==ConfigurationDispatchCode::accepted);(void)h.owner.execute();
         EXPECT(h.submit(request).code==ConfigurationDispatchCode::stale);
+        // A write on an old revision: refused, and the trace says why.
+        auto stale=h.frame(8,4);payload.visible=false;
+        stale.payload_bytes=static_cast<std::uint16_t>(encode_public_profile_payload(payload,stale.payload.data(),stale.payload.size()).encoded_bytes);
+        EXPECT(h.submit(stale).code==ConfigurationDispatchCode::accepted);(void)h.owner.execute();
+        trace=h.owner.public_profile_trace();
+        EXPECT(trace.count==2 && trace.request==DeviceNameKind::write && !trace.request_visible && trace.answered);
+        EXPECT(trace.result==DeviceNameKind::rejected && trace.reason==DeviceNameReason::stale_revision);
+        EXPECT(h.public_profile.commits==1);
     }
     {
         Harness h(5);h.ready();auto request=h.frame(8,2);
@@ -484,6 +498,8 @@ void public_profile_dispatch_composition() {
         EXPECT(h.submit(request).code==ConfigurationDispatchCode::accepted);
         EXPECT(h.owner.execute().code==ConfigurationDispatchCode::no_result);
         EXPECT(h.public_profile.commits==1);
+        EXPECT(h.owner.public_profile_trace().count==1 &&
+               h.owner.public_profile_trace().request==DeviceNameKind::write);  // traced, though no result went out
     }
     Harness h(5);auto request=h.frame(8,1);PublicProfilePayload read;
     request.payload_bytes=static_cast<std::uint16_t>(encode_public_profile_payload(read,request.payload.data(),request.payload.size()).encoded_bytes);

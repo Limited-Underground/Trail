@@ -398,6 +398,16 @@ ConfigurationDispatchResult ConfigurationDispatcher::execute() {
         const auto decoded=decode_public_profile_payload(request.payload.data(),request.payload_bytes);
         if(!decoded.decoded()) return finish(nullptr);
         const auto result=public_profile_owner_->execute(decoded.value,request_context_,request_admitted_ms_);
+        // I-407: what the phone asked and what came back (no name bytes).
+        profile_trace_.count+=1;
+        profile_trace_.request=decoded.value.kind;
+        profile_trace_.request_visible=decoded.value.visible;
+        profile_trace_.request_revision=decoded.value.revision;
+        profile_trace_.answered=result.has_payload;
+        profile_trace_.result=result.payload.kind;
+        profile_trace_.reason=result.payload.reason;
+        profile_trace_.result_visible=result.payload.visible;
+        profile_trace_.result_revision=result.payload.revision;
         if(!result.has_payload) return finish(nullptr);
         response.kind=0x8a;
         const auto encoded=encode_public_profile_payload(result.payload,response.payload.data(),response.payload.size());

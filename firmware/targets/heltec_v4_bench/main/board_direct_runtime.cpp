@@ -151,11 +151,11 @@ public:
             }
             if (discovery_) {
                 discovery_->set_profile(loaded.value.name.data(), size, visible);
+                // I-407: logged at every load (start and each profile write),
+                // so a board that starts hidden says so.
                 const bool on = discovery_->discoverable();
-                if (on != discoverable_logged_) {
-                    ESP_LOGI(kTag, "people nearby discoverable=%u", static_cast<unsigned>(on));
-                    discoverable_logged_ = on;
-                }
+                ESP_LOGI(kTag, "people nearby discoverable=%u (visible=%u named=%u)", static_cast<unsigned>(on),
+                         static_cast<unsigned>(visible), static_cast<unsigned>(size != 0));
             }
         }
     }
@@ -172,6 +172,15 @@ public:
                          static_cast<unsigned long>(counts.starts_claimed),
                          static_cast<unsigned long>(counts.starts_expired));
                 logged_counts_ = counts;
+            }
+            // I-407: what became of others' probes (counts only).
+            const auto probes = discovery_->probe_counters();
+            if (!(probes == logged_probes_)) {
+                ESP_LOGI(kTag, "people nearby: probes heard=%lu answered=%lu blocked=%lu hidden=%lu limited=%lu",
+                         static_cast<unsigned long>(probes.heard), static_cast<unsigned long>(probes.answered),
+                         static_cast<unsigned long>(probes.blocked), static_cast<unsigned long>(probes.hidden),
+                         static_cast<unsigned long>(probes.limited));
+                logged_probes_ = probes;
             }
         }
     }
@@ -198,11 +207,12 @@ private:
     }
     std::optional<companion::discovery::BoardDiscovery> discovery_;
     companion::discovery::BoardDiscovery::StartCounters logged_counts_{};
+    companion::discovery::BoardDiscovery::ProbeCounters logged_probes_{};
     companion::discovery::DiscoveryPeerPolicy* policy_{nullptr};
     companion::discovery::PhoneBoundDiscovery bound_;
     std::uint64_t next_key_try_ms_{0};
     std::uint32_t profile_generation_{0};
-    bool profile_loaded_{false}, discoverable_logged_{false}, chat_name_logged_{false};
+    bool profile_loaded_{false}, chat_name_logged_{false};
 };
 
 DiscoveryHolder& discovery_holder() {
