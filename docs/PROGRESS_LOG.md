@@ -4,6 +4,24 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0502 A text waiting for a removed contact says Waiting for them to accept (I-415 app side, D-328)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-415 (2026-12-17 bench of `22f89dec`): after the S24 removed the Note20 from its contacts, the Note20's "req two"
+  stayed on "Sent to your device", the S24 got nothing, and the Note20 was not told. D-328: the other phone gets a
+  chat request (Accept / Decline, like D-306), and the sender's chat shows it is waiting for them to accept.
+- Board side (firmware session): the other board keeps the removed contact's secret, shows the start-again request
+  as an ordinary request on the existing path, and sends nothing until Accept (SR-6). So the sender's board cannot
+  tell "removed, waiting" from "away"; the phone goes by its own state.
+- App side: while this phone's device has asked the other device to start the chat again (the quiet D-306 restart
+  after an unanswered text, or a start again from Contacts) and it has not answered, the chat's texts that have not
+  reached the other device say "Waiting for them to accept". Once the start is answered the chat sets up as after
+  D-306 and the held texts go under the new chat. The other phone needs no app change: its existing request card
+  offers Accept and Not now.
+- Checks: `V1EndRemoveBlockTest.aContactsUnansweredTextRestartsTheChatByItselfWithNothingShown` (extended); full
+  Android matrix (see PR).
+
 ### OT-0495 A chat being started again stays open and says so (I-419)
 
 Part of #100. Desk work; no board or phone touched.

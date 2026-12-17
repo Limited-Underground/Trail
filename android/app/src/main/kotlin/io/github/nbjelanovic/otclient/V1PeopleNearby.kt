@@ -109,6 +109,12 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
      * D-306: the contact whose chat this phone is restarting by itself, once the other device answered (the
      * pairing is under way). Until then a person who is only away is treated as before (D-276 pause).
      */
+    /**
+     * D-328 (I-415): the contact this phone's device has asked to start the chat again and who has not answered yet.
+     * The other person may have removed this phone (their phone shows a chat request) or be away; either way a text
+     * waits for them to accept.
+     */
+    val askingKey: ByteArray? get() = againContact?.key?.takeIf { again is V1StartAgain.Asking && againOut }
     val quietKey: ByteArray? get() = againContact?.key?.takeIf { againQuiet && again is V1StartAgain.Connecting }
     /** I-373: the contact of a restart this phone runs by itself, while it runs. */
     val quietRestartKey: ByteArray? get() = againContact?.key?.takeIf { againQuiet && againActive }
