@@ -376,6 +376,9 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 Request location now says "They have no location right now" when the other device answers without a fresh position
 (I-412 app side; firmware half and bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0499-request-location-says-when-they-have-no-position-right-now-i-412-app-side)).
+A chat the device is starting again (D-306) now stays open with its messages and says "Restarting the chat…"
+instead of dropping to the Messages list (I-419; host-tested in a topic, bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0495-a-chat-being-started-again-stays-open-and-says-so-i-419)).
 The message box now stops at the device's limit instead of taking more than one message holds, and a
 "Joined" note goes once its group is left and cleared (I-395; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0484-the-message-box-stops-at-the-limit-a-joined-note-goes-with-its-group-i-395)).
