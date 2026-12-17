@@ -4,6 +4,19 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0496 People nearby reads its list while a chat is started again; contacts are marked (I-416)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-416 (2026-12-17 bench of `22f89dec`, step 17): people nearby on the Note20 did not list camp b although board B
+  answered the probe. The app never filters contacts out of the list (they are marked), and the board keeps every
+  answer. Cause in the app: while a start again with a contact was under way (here the quiet D-306 restart after
+  the unanswered "req two"), `V1PeopleNearby.poll` gave every read to that start, so the search's list was never read.
+- The list and the start again's reads now go in turn; before the device takes the start again, only the list is read.
+- A contact in the list is now marked "In your contacts" ("In your contacts as <name>" when the device uses another
+  name), as the owner asked, instead of "Known".
+- Checks: `V1PeopleNearbyTest.theListIsReadWhileAChatIsStartedAgain`; full Android matrix (see PR).
+
 ### OT-0500 End or Block with Bluetooth off says the device isn't connected (I-406)
 
 Part of #100. Desk work; no board or phone touched.
