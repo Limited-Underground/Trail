@@ -646,6 +646,39 @@ void choices_end_with_their_chat_or_group() {
     CHECK(!choices.turn_on(loc::ScopeKind::group, 5) && !choices.turn_on(loc::ScopeKind::group, 0));
 }
 
+// I-413 (bench 2026-12-17 step 13): after a chat was started again with the
+// same device, board B's sharing choice was off. Starting again replaces the
+// chat (a new scope ID) and the old chat's End turned its choice off; nothing
+// carried it to the new chat. The choice now goes on with the new chat,
+// before the old one ends, and survives a restart.
+void sharing_survives_a_chat_started_again() {
+    Fixture f;
+    bind(f);
+    f.audiences.direct_active = true;
+    CHECK(stays_on(f, Operation::share_on, kDirect).status == Status::ok);
+    const std::uint64_t fresh = kDirect.id + 77;
+    f.owner.conversation_replaced(kDirect.id, fresh);
+    f.owner.conversation_ended(kDirect.id);  // the old chat's End, as the board does after the swap
+    const auto now = f.authority.active.now_ms;
+    CHECK(f.owner.shares(loc::ScopeKind::direct, fresh) && !f.owner.shares(loc::ScopeKind::direct, kDirect.id));
+    CHECK(f.owner.diagnostics().carried == 1);
+    f.owner.maintain(now + ConfigurationLocationOwner::kMaintainMs);  // the new chat is live
+    CHECK(f.owner.shares(loc::ScopeKind::direct, fresh));
+    // After a restart the new chat still shares.
+    Fixture after;
+    after.storage.bytes = f.storage.bytes;
+    bind(after);
+    after.audiences.direct_active = true;
+    after.board.fix = loc::TimedFix{{10, 20}, after.authority.active.now_ms};
+    CHECK(after.owner.direct_share(fresh, 1, after.authority.active.now_ms).sharing);
+    CHECK(!after.owner.direct_share(kDirect.id, 1, after.authority.active.now_ms).sharing);
+    // A chat that was not shared stays off; a choice is never invented.
+    Fixture off;
+    bind(off);
+    off.owner.conversation_replaced(kDirect.id, fresh);
+    CHECK(!off.owner.shares(loc::ScopeKind::direct, fresh) && off.owner.diagnostics().carried == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -664,5 +697,6 @@ int main() {
     choices_end_with_their_chat_or_group();
     unreadable_store_keeps_its_choices();
     request_location_goes_to_the_chat_radio();
-    std::puts("PASS: 15 protected location owner scenario groups");
+    sharing_survives_a_chat_started_again();
+    std::puts("PASS: 16 protected location owner scenario groups");
 }

@@ -246,6 +246,17 @@ void ConfigurationLocationOwner::conversation_ended(std::uint64_t scope_id) noex
     (void)turn_off(Kind::direct, scope_id);
 }
 
+void ConfigurationLocationOwner::conversation_replaced(std::uint64_t from_scope_id,
+                                                       std::uint64_t to_scope_id) noexcept {
+    if (from_scope_id == 0 || to_scope_id == 0 || from_scope_id == to_scope_id || !try_load()) return;
+    if (!choices_.on(loc::ScopeKind::direct, from_scope_id)) return;
+    if (choices_.on(loc::ScopeKind::direct, to_scope_id) || choices_.turn_on(loc::ScopeKind::direct, to_scope_id)) {
+        ++diagnostics_.carried;
+        dirty_ = true;
+        (void)save();
+    }
+}
+
 void ConfigurationLocationOwner::maintain(std::uint64_t now_ms) noexcept {
     if (!look_now_ && now_ms < next_maintain_ms_ && next_maintain_ms_ - now_ms <= kMaintainMs) return;
     look_now_ = false;

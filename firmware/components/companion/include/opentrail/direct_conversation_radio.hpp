@@ -80,6 +80,12 @@ public:
                                              std::uint64_t now_ms) = 0;
     // End or Block: the conversation's sharing choice ends at once.
     virtual void conversation_ended(std::uint64_t scope_id) { (void)scope_id; }
+    // I-413 (D-286): the chat started again with the same device; its choice
+    // goes on under the new chat's scope ID.
+    virtual void conversation_replaced(std::uint64_t from_scope_id, std::uint64_t to_scope_id) {
+        (void)from_scope_id;
+        (void)to_scope_id;
+    }
 };
 
 // The board side: storage, the identity hand-off and the radio queue.
@@ -226,6 +232,11 @@ public:
 
     // For the consent owner's pairing port: the live rekey's fresh session.
     std::uint64_t ready_session(const DirectBinding&);
+    // I-413: a chat started again with the same device replaces this one.
+    void chat_replaced(const DirectBinding& from, const DirectBinding& to) {
+        if (location_ != nullptr)
+            location_->conversation_replaced(direct_location_scope_id(from.scope), direct_location_scope_id(to.scope));
+    }
     // End or Block: give the slot's scope back before it is cleared. `ending`
     // (End or Block) also ends the person's sharing choice for that chat.
     void release_slot(std::size_t slot, const DirectBinding* ending = nullptr);

@@ -99,6 +99,14 @@ struct Pairing final : DirectPairingPort {
     unsigned cancellations{0};
     bool scope_retirement_available{true};
     std::optional<std::pair<std::size_t, DirectBinding>> retired_scope;
+    // I-413: the replacement the owner announced (old, new) and whether the
+    // old scope was still unretired then.
+    std::optional<std::pair<DirectBinding, DirectBinding>> replaced;
+    bool replaced_before_retire{false};
+    void replacing(const DirectBinding& old_binding, const DirectBinding& fresh) override {
+        replaced = {old_binding, fresh};
+        replaced_before_retire = !retired_scope || !(retired_scope->second == old_binding);
+    }
 
     bool matches(const SelectedEnrollmentRequest& request) const {
         return pending.exchange_id != 0 && pending.exchange_id == request.exchange_id &&
@@ -1441,6 +1449,10 @@ void starting_again_replaces_only_the_same_device() {
     CHECK(f.owner->entry(1).state == DirectEntryState::accepted && f.owner->entry(1).binding == new_chat);
     CHECK(f.packets.claims.count(old_chat.scope) == 0);
     CHECK(f.pairing.retired_scope && f.pairing.retired_scope->first == 0 && f.pairing.retired_scope->second == old_chat);
+    // I-413: the owner named the replacement before the old scope was retired,
+    // so the chat's sharing choice goes on with the new chat.
+    CHECK(f.pairing.replaced && f.pairing.replaced->first == old_chat && f.pairing.replaced->second == new_chat &&
+          f.pairing.replaced_before_retire);
     CHECK(f.owner->trusted(new_chat.peer));
     f.restart();
     CHECK(f.owner->entry(1).binding == new_chat && f.owner->entry(0).state == DirectEntryState::empty);

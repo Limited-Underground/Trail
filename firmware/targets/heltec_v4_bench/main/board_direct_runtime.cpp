@@ -308,6 +308,10 @@ public:
     std::uint64_t ready_session(const DirectBinding& binding) const override {
         return radio_ ? radio_->ready_session(binding) : 0;
     }
+    // I-413: the chat started again keeps the person's sharing choice.
+    void replacing(const DirectBinding& old_binding, const DirectBinding& fresh) override {
+        if (radio_) radio_->chat_replaced(old_binding, fresh);
+    }
 
     // DirectLinkPort
     std::uint16_t connection_handle() noexcept override { return companion_configuration_connection(); }
@@ -481,6 +485,9 @@ public:
     }
     void conversation_ended(std::uint64_t scope_id) override {
         if (auto* owner = companion_location_owner_started()) owner->conversation_ended(scope_id);
+    }
+    void conversation_replaced(std::uint64_t from_scope_id, std::uint64_t to_scope_id) override {
+        if (auto* owner = companion_location_owner_started()) owner->conversation_replaced(from_scope_id, to_scope_id);
     }
 };
 

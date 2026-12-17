@@ -484,6 +484,7 @@ DirectResult DirectConversationOwner::finish(const DeviceNameAuthority& current,
         live_[old] = false;
         if (activation_ && activation_->index == old) activation_.reset();
         const auto previous = records_[old];
+        pairing_.replacing(previous.binding, *local_vote_);
         records_[old].state = State::retiring_replaced;
         records_[*reserved_] = {*local_vote_, 0, 0, State::accepted};
         if (!save()) {

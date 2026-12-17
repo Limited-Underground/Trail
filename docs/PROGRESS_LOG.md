@@ -4,6 +4,26 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0503 Sharing goes on when a chat is started again (I-413)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89dec` (step 13; reading by the app
+session).
+
+- I-413: the S24's own location sharing, on before board B was held and restarted, read "not shared" once the chat
+  was back, and the board had it off (`location_sharing loads=1 writes=0` after the restart). Board B had written
+  its sharing record about 10 ms after `pairing: paired here` of the people-nearby re-pair in step 11 (I-411).
+- Cause: starting a chat again with the same device replaces the chat (a new scope ID). The old chat is then
+  retired as an End, and End turns its sharing choice off (D-286); nothing carried the choice to the new chat.
+- Fix: the chat owner names the replacement (old and new chat) before the swap is saved; the board passes it to the
+  location owner, which turns the choice on for the new chat (saved) when it was on for the old one. The old
+  chat's End then turns only the old one off. The `location_sharing` log line also counts `carried=`. I-411
+  (#511) stops the unrequested re-pair; a requested one (D-306) now keeps sharing too.
+- Host tests: `companion_location_owner_tests` (`sharing_survives_a_chat_started_again`: carried, the old End,
+  maintain, a restart; nothing invented when it was off), `direct_conversation_owner_tests` (the replacement is
+  named before the old scope is retired).
+- Bench: share on in a chat, start it again (End on the other phone, then text); after the new chat is ready the
+  phone still shows sharing on, and after a board restart too; `carried=1` in the log.
+
 ### OT-0502 A removed contact's text reaches the person as a chat request (I-415, D-328)
 
 Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89dec` (step 17 set-up).
