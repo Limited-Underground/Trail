@@ -440,15 +440,14 @@ class V1EndRemoveBlockTest {
         h.store.startReads = true
         h.session.connected(); h.drainReads()
         assertEquals(DIRECT_IDLE_POLL_MILLIS, h.session.pollDelayMillis())
-        // A first-time start waits for the request cards (S5): nothing is begun.
-        assertTrue(h.session.poll())
-        assertEquals(CompanionDirectCommand.ReadStart, h.last.second)
+        // A first-time start the person did not accept on a request card (I-415) is not begun. The device's
+        // waiting requests are read in turn with its start.
+        h.pollFor<CompanionDirectCommand.ReadStart>()
         h.answer(start(CompanionDirectRole.JOIN, again = false))
         assertFalse(h.session.waiting)
         assertEquals(V1DirectInvite.None, h.store.model.invite)
         // A start again: begun, reviewed and accepted with no card.
-        assertTrue(h.session.poll())
-        assertEquals(CompanionDirectCommand.ReadStart, h.last.second)
+        h.pollFor<CompanionDirectCommand.ReadStart>()
         h.answer(start(CompanionDirectRole.JOIN, again = true))
         assertTrue(h.session.poll())
         assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.JOIN, 482913, peopleNearby = true), h.last.second)

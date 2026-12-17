@@ -12,6 +12,7 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectRole
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
 import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
+import io.github.nbjelanovic.otprotocol.CompanionRequestAnswer
 import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
 import java.security.SecureRandom
@@ -282,6 +283,8 @@ data class V1DirectChatState(
     val afterBlock: Boolean = false,
     /** I-419: chats the device is starting again with the same device, not listed meanwhile ([openChat]). */
     val restarting: List<V1DirectChatEntry> = emptyList(),
+    /** D-271 request cards (I-415): chat requests the device holds for this person. */
+    val requests: List<V1ChatRequestCard> = emptyList(),
 ) {
     fun chat(key: String): V1DirectChatEntry? = chats.firstOrNull { it.key.key == key }
 
@@ -360,6 +363,8 @@ sealed interface V1DirectAction {
     }
     /** D-271: the person saw "No answer" (or that the chat started). */
     data object DismissAsk : V1DirectAction
+    /** D-271 request card (I-415): Accept, Not now or Mute on the card the person tapped. */
+    data class AnswerRequest(val card: V1ChatRequestCard, val answer: CompanionRequestAnswer) : V1DirectAction
     /** D-295: start a chat again with a contact (Contacts > Start a chat): no code, no Add a person, no Accept. */
     data class StartAgain(val contact: MeshTrailContact, val name: String) : V1DirectAction {
         override fun toString() = "StartAgain(redacted)"
@@ -407,6 +412,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     internal var boardPairCancel: V1BoardPairCancel? = null
     /** D-271: Add a person; and the phone's contact memory (stored once a service attaches its storage). */
     internal val people = V1PeopleNearby { elapsedMillis() }
+    /** D-271 request cards (I-415): the device's waiting chat requests and this person's answers. */
+    internal val requests = V1ChatRequests { elapsedMillis() }
     /**
      * D-306: when this phone last restarted the chat with each device by itself (by the device's key). Kept by the
      * store, so the 10-minute limit holds across reconnects.
@@ -492,6 +499,7 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
                 model.messages(binding).takeLast(V1DirectChatRules.HISTORY_LIMIT),
                 peerName = V1DirectChatRules.peerName(binding, null, contacts.all()), restarting = true)
         },
+        requests = requests.cards(),
     )
 
     companion object {
@@ -565,6 +573,7 @@ internal class BleDirectSession(
     private var approvalTick = 0
     private var peopleTurn = 0
     private var startTurn = 0
+    private var requestTurn = 0
 
     val busy get() = pending != null
     val pendingExchange get() = pending?.exchange
@@ -580,7 +589,7 @@ internal class BleDirectSession(
         if (closed) return null
         if (store.approvalWatch || store.boardPairCancelActive()) return DIRECT_POLL_FAST_MILLIS
         if (store.available == false) return null
-        if (store.people.active) return DIRECT_POLL_FAST_MILLIS
+        if (store.people.active || store.requests.accepted) return DIRECT_POLL_FAST_MILLIS
         val invite = store.model.invite
         if (invite is V1DirectInvite.Waiting || invite is V1DirectInvite.Finishing) return DIRECT_POLL_FAST_MILLIS
         // I-395: a text just sent is followed every second until the other device has it (at most a minute).
@@ -603,6 +612,7 @@ internal class BleDirectSession(
         // [DIRECT_AUTO_RESTART_MILLIS] later. Only a restart the other device did not answer waits that long.
         store.people.quietRestartKey?.let { key -> store.autoRestarted.remove(key.joinToString("") { "%02x".format(it) }) }
         store.people.linkChanged()
+        store.requests.disconnected()
         store.shareChoice = false
         store.available = null
         store.blockedKnown = false
@@ -698,6 +708,8 @@ internal class BleDirectSession(
                 else store.people.search()
             is V1DirectAction.AskPerson -> store.people.ask(action.person)
             V1DirectAction.DismissAsk -> { store.people.dismissAnswer(); changed(); return true }
+            is V1DirectAction.AnswerRequest -> store.requests.answer(action.card.requestId, action.answer)
+                ?: run { notify(V1ChatRequestText.ENDED); changed(); return false }
             is V1DirectAction.StartAgain -> {
                 // D-306 review: a tap takes over a restart this phone runs by itself: the same contact's shows
                 // from now on; another contact's quiet one gives way.
@@ -759,17 +771,24 @@ internal class BleDirectSession(
         // While this phone waits for its own request, the start and the request's state take turns.
         if (idle && store.people.againKey != null && startTurn++ % 2 == 0)
             return request(CompanionDirectCommand.ReadStart, user = false)
+        // I-415: after an Accept on a request card the device's start for this phone is asked for at once.
+        if (idle && store.requests.accepted) return request(CompanionDirectCommand.ReadStart, user = false)
         val chats = model.conversations
         // D-271: Add a person's reads take turns with the chats' (every poll when there is no chat).
         if (chats.isEmpty() || peopleTurn++ % 2 == 0) store.people.poll()?.let { return request(it, user = false) }
-        if (chats.isEmpty()) return if (idle && store.startReads) request(CompanionDirectCommand.ReadStart, user = false) else false
+        // D-271 request cards (I-415): the device's waiting requests are read in turn with its start.
+        if (chats.isEmpty()) return if (idle && store.startReads) request(
+            if (requestTurn++ % 2 == 0) store.requests.poll() else CompanionDirectCommand.ReadStart, user = false) else false
         ticks++
         // I-393: the position's turn is kept when a queued read takes this poll (the device's start is read on the
         // same ticks while the service runs, so the position was never asked for); it goes at the next free poll.
         if (ticks % V1DirectChatRules.LOCATION_EVERY_TICKS == 0) locationDue = true
         if (ticks % DIRECT_READ_EVERY_TICKS == 0) readAll()
         else if (ticks % 2 == 0) chats.filter { !it.composerEnabled }.forEach { queue.addLast(CompanionDirectCommand.Read(it.slot)) }
-        if (idle && store.startReads && ticks % DIRECT_START_EVERY_POLLS == 0) queue.addLast(CompanionDirectCommand.ReadStart)
+        if (idle && store.startReads && ticks % DIRECT_START_EVERY_POLLS == 0) {
+            queue.addLast(CompanionDirectCommand.ReadStart)
+            queue.addLast(store.requests.poll())
+        }
         queue.removeFirstOrNull()?.let { return request(it, user = false) }
         val ready = chats.filter { it.composerEnabled }
         if (ready.isEmpty()) return false
@@ -850,10 +869,14 @@ internal class BleDirectSession(
             // the request cards (S5).
             result is CompanionDirectResult.PairingStart -> {
                 val expected = if (result.role == CompanionDirectRole.START) store.people.againKey else null
-                if ((result.again && result.role != CompanionDirectRole.START) || expected != null) {
+                // I-415: the start an Accept on a request card made runs with no second tap (DESIGN 4.3); the
+                // device checks the other side after the handshake (SR-6).
+                val accepted = result.role != CompanionDirectRole.START && store.requests.accepted
+                if ((result.again && result.role != CompanionDirectRole.START) || expected != null || accepted) {
                     val begin = model.startAgain(result.role, result.code, expected)
                     // I-373: which way the start went, in the operation log (by name only).
                     if (expected != null) store.people.log(if (begin != null) V1RestartStep.START_READ else V1RestartStep.START_BUSY)
+                    if (accepted && begin != null) store.requests.started()
                     begin?.let {
                         store.people.againConnecting()
                         queue.addFirst(it)
@@ -943,6 +966,10 @@ internal class BleDirectSession(
                 }
             }
             people(command) -> store.people.onResult(command, result)?.let { queue.addFirst(it) }
+            command is CompanionDirectCommand.ReadRequest || command is CompanionDirectCommand.Answer -> {
+                store.requests.onResult(command, result)?.let { notify(it) }
+                if (store.requests.accepted) queue.addFirst(CompanionDirectCommand.ReadStart)
+            }
             result is CompanionDirectResult.Received -> {
                 val before = model.conversations.firstOrNull { it.slot == result.text.slot }
                     ?.let { model.messages(it.binding).size } ?: 0
