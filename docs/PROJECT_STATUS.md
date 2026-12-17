@@ -301,6 +301,9 @@ host-tested in a topic, bench pending;
 Those counters then showed the board holding the chat never received the answer: it sent at once, while that
 board's radio was not yet listening again after its request. Answers now wait 400 ms (I-391; host-tested in a
 topic, bench pending; [progress entry](PROGRESS_LOG.md#ot-0487-a-start-again-answer-waits-until-the-asker-listens-i-391)).
+People nearby on 12-16 found no one because the other board was hidden; the board now logs its Discoverable
+state at start and what became of each probe it hears (I-407; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0492-the-board-logs-what-became-of-others-probes-i-407)).
 Clear now frees a group's message records, so a board is no longer limited to about four groups in its life
 (I-160; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0473-clear-frees-a-groups-message-records-i-160)).

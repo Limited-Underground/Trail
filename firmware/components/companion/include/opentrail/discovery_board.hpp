@@ -128,6 +128,19 @@ public:
         expire_starts(seen(now_ms));
         return start_counters_;
     }
+    // I-407 (bench 2026-12-16): what became of others' probes, for the bench
+    // log (counts only). Each probe heard is answered or refused: blocked (a
+    // device this board blocked, or the chat list could not be read), hidden
+    // (not discoverable, or no name), or limited (the reply limits, or a probe
+    // that does not ask for people).
+    struct ProbeCounters {
+        std::uint32_t heard{0}, answered{0}, blocked{0}, hidden{0}, limited{0};
+        bool operator==(const ProbeCounters& o) const {
+            return heard == o.heard && answered == o.answered && blocked == o.blocked && hidden == o.hidden &&
+                   limited == o.limited;
+        }
+    };
+    [[nodiscard]] ProbeCounters probe_counters() const { return probe_counters_; }
 
     // For tests and logs.
     [[nodiscard]] std::size_t queued_frames() const;
@@ -170,6 +183,7 @@ private:
     // I-391: the start counters, and which held starts the phone has read.
     void expire_starts(std::uint64_t now_ms);
     StartCounters start_counters_{};
+    ProbeCounters probe_counters_{};
     std::array<bool, kPendingStarts + 1> start_read_{};
     bool responder_waiting(std::uint64_t now_ms) const;
 };

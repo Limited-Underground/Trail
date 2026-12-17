@@ -135,13 +135,23 @@ bool BoardDiscovery::on_frame(const std::uint8_t* data, std::size_t size, std::u
     if (decoded != wire::DecodeResult::ok) return true;  // ours, malformed: dropped quietly
     switch (frame.type) {
         case wire::FrameType::probe:
+            ++probe_counters_.heard;
             // D-295: never an answer to a device this board blocked (no
             // presence leak); its probe spends nothing of the reply budget.
             if (frame.probe.has_asker && policy_ != nullptr &&
-                policy_->standing(frame.probe.id, frame.probe.asker_salt, frame.probe.asker) == PeerStanding::blocked)
+                policy_->standing(frame.probe.id, frame.probe.asker_salt, frame.probe.asker) == PeerStanding::blocked) {
+                ++probe_counters_.blocked;
                 break;
+            }
+            if (!discoverable()) {
+                ++probe_counters_.hidden;
+                break;
+            }
             if (const auto reply = responder_.on_probe(frame.probe, now_ms)) {
                 (void)queue(reply->frame, now_ms + reply->slot * timing_.slot_ms);
+                ++probe_counters_.answered;
+            } else {
+                ++probe_counters_.limited;
             }
             break;
         case wire::FrameType::person_reply:
