@@ -56,6 +56,7 @@
     <string name="location_request_too_soon">Вы запрашивали меньше минуты назад. Попробуйте чуть позже.</string>
     <string name="location_request_not_sharing">Этот человек не делится с вами своим местоположением.</string>
     <string name="location_request_failed">Сейчас не удалось отправить запрос. Попробуйте ещё раз.</string>
+    <string name="location_request_no_fix">У этого человека сейчас нет местоположения. Попробуйте позже.</string>
     <string name="location_share_refused">Ваше устройство сейчас не может передать здесь ваше местоположение.</string>
     <string name="location_share_failed">Не удалось связаться с устройством. Попробуйте ещё раз.</string>
 </resources>

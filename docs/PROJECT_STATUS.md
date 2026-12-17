@@ -310,6 +310,18 @@ Clear now frees a group's message records, so a board is no longer limited to ab
 The boards' group store refused those erases, so on the 12-16 bench Clear freed nothing; it now erases them
 (I-160; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0491-clear-frees-a-groups-message-records-on-the-board-i-160)).
+Pairing no longer holds the board's main loop for over a second per step: the identity key is derived once
+instead of on every read (I-418; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0501-the-boards-identity-key-is-derived-once-not-on-every-read-i-418)).
+After a board restart the phone could start a chat again seconds after it had come back by itself, closing it for
+a minute; a chat that works is no longer started again, and Request location with no fresh fix now gets "no
+position right now" (I-411, I-412; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0494-a-working-chat-is-not-started-again-no-fix-answers-no-position-i-411-i-412)).
+A text from someone the person removed from contacts now reaches them as a chat request with Accept / Not now
+(D-328; I-415; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0502-a-removed-contacts-text-reaches-the-person-as-a-chat-request-i-415-d-328)).
+Location sharing in a chat now stays on when the chat is started again with the same device (I-413; host-tested
+in a topic, bench pending; [progress entry](PROGRESS_LOG.md#ot-0503-sharing-goes-on-when-a-chat-is-started-again-i-413)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).
@@ -373,6 +385,9 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+Request location now says "They have no location right now" when the other device answers without a fresh position
+(I-412 app side; firmware half and bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0499-request-location-says-when-they-have-no-position-right-now-i-412-app-side)).
 A chat the device is starting again (D-306) now stays open with its messages and says "Restarting the chat…"
 instead of dropping to the Messages list (I-419; host-tested in a topic, bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0495-a-chat-being-started-again-stays-open-and-says-so-i-419)).

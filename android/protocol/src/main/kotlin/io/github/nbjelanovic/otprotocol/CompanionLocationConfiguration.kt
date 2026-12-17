@@ -37,7 +37,12 @@ object CompanionLocationFlags {
     const val PEER_SHARES = 0x08
     /** A chat only: a request went in the last 60 s (another is refused). */
     const val REQUEST_OUT = 0x10
-    const val ALL = 0x1f
+    /**
+     * I-412, a chat only: the other device answered this phone's last request with "no position right now" (no fresh
+     * fix in time); set for 60 s or until a position comes.
+     */
+    const val PEER_NO_FIX = 0x20
+    const val ALL = 0x3f
 }
 
 enum class CompanionLocationStatus(val wire: Int) {

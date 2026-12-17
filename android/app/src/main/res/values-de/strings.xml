@@ -56,6 +56,7 @@
     <string name="location_request_too_soon">Du hast vor weniger als einer Minute gefragt. Versuche es gleich noch einmal.</string>
     <string name="location_request_not_sharing">Diese Person teilt ihren Standort nicht mit dir.</string>
     <string name="location_request_failed">Anfrage gerade nicht möglich. Versuche es erneut.</string>
+    <string name="location_request_no_fix">Diese Person hat gerade keinen Standort. Versuche es später erneut.</string>
     <string name="location_share_refused">Dein Gerät kann deinen Standort hier gerade nicht teilen.</string>
     <string name="location_share_failed">Dein Gerät ist nicht erreichbar. Versuche es erneut.</string>
 </resources>

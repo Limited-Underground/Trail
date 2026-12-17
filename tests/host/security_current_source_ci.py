@@ -531,7 +531,7 @@ def run(output, cached_component=None, part="all"):
             suite("enrollment_commit_coordinator_tests", [*common, ROOT / "tests/host/enrollment_commit_coordinator_tests.cpp"],
                   base, (), " enrollment commit journal groups")
             suite("enrollment_identity_store_tests", [*common, ROOT / "tests/host/enrollment_identity_store_tests.cpp"],
-                  base, (), " identity store groups")
+                  base, ("crypto_sign_seed_keypair",), " identity store groups")
             roster_points = output / "roster-ed25519-points.o"
             compile_source(module.SOURCE / "src/libsodium/crypto_core/ed25519/core_ed25519.c", roster_points, c=True)
             crypto_objects.append(roster_points)
@@ -697,7 +697,9 @@ def run(output, cached_component=None, part="all"):
                     env=env, check=True, timeout={"enrollment_candidate_budget_adoption_tests": 600,
                              "enrollment_candidate_runner_tests": 600,
                              # 55 timing-based cases: about 45 s idle, over 90 s on a loaded PC.
-                             "enrollment_candidate_operator_tests": 300}.get(name, 90))
+                             "enrollment_candidate_operator_tests": 300,
+                             # I-421: timed out at 90 s on loaded CI runners (#511, #517).
+                             "enrollment_candidate_runtime_tests": 300}.get(name, 90))
                 result["suites"][name] = {"output": (completed.stdout + completed.stderr).strip(),
                                           "result": "passed"}
             print(name + " passed", flush=True)
