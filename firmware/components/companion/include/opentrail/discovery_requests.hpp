@@ -113,6 +113,19 @@ public:
         (void)counter;
         return false;
     }
+    // D-328 (I-415): the device this board's person removed from contacts,
+    // not blocked, whose kept contact secret tags this request to start
+    // again. Its request is shown to the person, never answered by itself.
+    [[nodiscard]] virtual std::optional<IdentityKey> removed_asker(const wire::Request& request) {
+        (void)request;
+        return std::nullopt;
+    }
+    // D-328: as accept_again_counter, for a removed device.
+    [[nodiscard]] virtual bool accept_removed_counter(const IdentityKey& peer, std::uint32_t counter) {
+        (void)peer;
+        (void)counter;
+        return false;
+    }
 };
 
 struct RequestLimits {
@@ -267,6 +280,7 @@ private:
     template <std::size_t N>
     bool fill(std::array<std::uint8_t, N>& out);
     RequestResult on_again(const wire::Request& request, std::uint64_t now_ms, bool may_answer);
+    RequestResult on_removed_again(const wire::Request& request, std::uint64_t now_ms);
     std::optional<wire::Answer> answer(const wire::Request& request, const wire::ProbeId& probe, bool again,
                                        std::uint64_t until_ms, std::uint64_t now_ms);
 

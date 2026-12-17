@@ -310,6 +310,9 @@ Clear now frees a group's message records, so a board is no longer limited to ab
 The boards' group store refused those erases, so on the 12-16 bench Clear freed nothing; it now erases them
 (I-160; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0491-clear-frees-a-groups-message-records-on-the-board-i-160)).
+A text from someone the person removed from contacts now reaches them as a chat request with Accept / Not now
+(D-328; I-415; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0502-a-removed-contacts-text-reaches-the-person-as-a-chat-request-i-415-d-328)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).

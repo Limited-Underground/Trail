@@ -4,6 +4,33 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0502 A removed contact's text reaches the person as a chat request (I-415, D-328)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89dec` (step 17 set-up).
+
+- I-415: after the S24 used Remove from contacts, the Note20 (which still had the chat) sent "req two". It stayed
+  "Sent to your device"; nothing reached the S24 and the Note20 was not told. Remove erased the device's trust
+  entry with the pair's contact secret, so board B could no longer recognize the Note20's start-again request
+  (D-306) and dropped it.
+- D-328 (owner, 2026-12-17): B's board raises a chat request from A on B's phone with Accept / Decline, as D-306
+  does after End; on Accept the held text is delivered.
+- Fix: Remove from contacts now keeps the entry, marked removed (header bytes 12 to 15, one bit per entry): no
+  longer trusted, no contact, nothing sent to it, but its contact secret and counters stay. A request to start again
+  tagged with that secret is held as an ordinary chat request for the person (the existing people-nearby request
+  card, with the name the request carries), also while B is not discoverable, and never answered by itself. Accept
+  answers it (B's start is a person-accepted one); Not now sends nothing (SR-6). Each request's counter is taken
+  once (D-304), so a replayed copy makes no second card. Block and Unblock take the entry away whole; a removed
+  device can be blocked by key; a new chat makes it a contact again. An earlier build reads a record with a removed
+  mark as unreadable and fails closed.
+- Phone side (app session): B's card is the existing request path, no new frame. A's board cannot tell "removed,
+  waiting for B" from "B away", so it gives A no new delivery phase; on Accept, A's quiet restart runs as D-306.
+- Host tests: `discovery_board_tests` (`a_removed_contacts_request_waits_for_the_person`,
+  `a_replayed_removed_request_is_not_shown_again`), `direct_conversation_owner_tests` (the removed entry across a
+  restart, a new chat, Block; its request recognized by the policy, a forged one not; a mark on an empty entry is
+  an invalid record).
+- Bench: on B, Remove from contacts; A sends a text; B's phone shows a chat request from A within a few seconds of
+  A's restart request; Accept, and the text arrives.
+
 ### OT-0495 A chat being started again stays open and says so (I-419)
 
 Part of #100. Desk work; no board or phone touched.

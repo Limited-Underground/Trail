@@ -248,7 +248,9 @@ DirectResult DirectConversationOwner::forget(const DirectIdentity& peer) {
     const auto index = find(peer);
     if (index && *index < kConversations) return DirectResult::refused;
     if (trust_ == nullptr) return DirectResult::unavailable;
-    return trust_->remove(peer) ? DirectResult::ok : DirectResult::unavailable;
+    // D-328 (I-415): no longer a contact, but its request to start again is
+    // still recognized and shown to the person as a chat request.
+    return trust_->retire(peer) ? DirectResult::ok : DirectResult::unavailable;
 }
 
 
@@ -705,7 +707,8 @@ DirectResult DirectConversationOwner::block_key(const DirectIdentity& peer) {
         }
     }
     // No chat here: only a device this board knows (its trust list).
-    if (trust_ == nullptr || !trust_->load() || !trust_->contains(peer)) return DirectResult::refused;
+    if (trust_ == nullptr || !trust_->load() || (!trust_->contains(peer) && !trust_->removed(peer)))
+        return DirectResult::refused;
     if (blocks >= static_cast<std::ptrdiff_t>(kBlocked)) return DirectResult::full;
     const auto tombstone = std::find_if(records_.begin() + kConversations, records_.end(),
                                         [](const Record& entry) { return entry.state == State::empty; });

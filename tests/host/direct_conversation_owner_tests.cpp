@@ -1348,7 +1348,39 @@ void contact_secret_halves_follow_the_trust() {
     f.restart();
     CHECK(f.trust->theirs(one.peer) == other);
     CHECK(f.owner->end(contact(1, 2)) == DirectResult::ok && f.owner->forget(one.peer) == DirectResult::ok);
-    CHECK(f.trust->mine(one.peer) == DirectTrustHalf{});
+    // D-328 (I-415): Remove keeps the halves of a device with a secret, marked
+    // removed: no longer trusted or a contact, across a restart.
+    CHECK(!f.owner->trusted(one.peer) && !f.trust->contains(one.peer) && f.trust->removed(one.peer));
+    f.restart();
+    CHECK(f.trust->mine(one.peer) == half && f.trust->theirs(one.peer) == other && f.trust->removed(one.peer) &&
+          !f.trust->contains(one.peer) && !f.owner->trusted(one.peer));
+    CHECK(!f.trust->next_sent(one.peer));  // no request to start again goes to it
+    // Removing it again changes nothing; a new chat makes it a contact again.
+    CHECK(f.owner->forget(one.peer) == DirectResult::ok && f.trust->removed(one.peer));
+    f.accept(contact(1, 3));
+    CHECK(f.trust->contains(one.peer) && !f.trust->removed(one.peer) && f.trust->mine(one.peer) == half);
+    CHECK(f.owner->end(contact(1, 3)) == DirectResult::ok && f.owner->forget(one.peer) == DirectResult::ok);
+    // Block takes it away whole.
+    CHECK(f.owner->block_key(one.peer) == DirectResult::ok);
+    CHECK(!f.trust->removed(one.peer) && f.trust->mine(one.peer) == DirectTrustHalf{});
+    CHECK(f.owner->unblock(one.peer) == DirectResult::ok);
+    // A removed mark on an empty entry is not a valid record.
+    {
+        auto bad = *f.trust_store.durable;
+        auto& rec = *f.trust_store.durable;
+        for (std::size_t i = 0; i < DirectTrust::kTrusted; ++i) {
+            auto* entry = rec.data() + DirectTrust::kHeaderBytes + i * DirectTrust::kEntryBytes;
+            if (std::all_of(entry, entry + 32, [](std::uint8_t v) { return v == 0; })) {
+                rec[12 + i / 8] |= static_cast<std::uint8_t>(1U << (i % 8));
+                break;
+            }
+        }
+        f.restart();
+        CHECK(!f.trust->healthy());
+        rec = bad;
+        f.restart();
+        CHECK(f.trust->healthy());
+    }
     // An empty entry that carries half bytes is not a valid record.
     f.accept(contact(2));
     CHECK(f.trust->set_mine(contact(2).peer, half));
@@ -1578,6 +1610,15 @@ void people_nearby_reads_the_catalog_and_trust() {
     CHECK(policy.again_asker(again));  // End keeps the contact
     CHECK(f.owner->forget(five.peer) == DirectResult::ok);
     CHECK(!policy.again_asker(again) && !policy.contact_secret_for(five.peer));
+    // D-328 (I-415): removed, its request is still recognized, to be shown to
+    // the person; a forged one is not, and each counter is taken once.
+    CHECK(policy.removed_asker(again) == std::optional<DirectIdentity>{five.peer});
+    CHECK(!policy.removed_asker(forged));
+    CHECK(policy.accept_removed_counter(five.peer, 3) && !policy.accept_removed_counter(five.peer, 3));
+    CHECK(!policy.accept_again_counter(five.peer, 4) && !policy.is_contact(five.peer));
+    CHECK(standing(five) == discovery::PeerStanding::unknown);
+    CHECK(f.owner->block_key(five.peer) == DirectResult::ok);  // a removed device can be blocked
+    CHECK(!policy.removed_asker(again) && !policy.accept_removed_counter(five.peer, 9));
     // A catalog that cannot be read: every token reads as blocked.
     f.accept(contact(3));
     f.storage.fault = Kv::Fault::write;
