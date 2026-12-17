@@ -531,7 +531,7 @@ def run(output, cached_component=None, part="all"):
             suite("enrollment_commit_coordinator_tests", [*common, ROOT / "tests/host/enrollment_commit_coordinator_tests.cpp"],
                   base, (), " enrollment commit journal groups")
             suite("enrollment_identity_store_tests", [*common, ROOT / "tests/host/enrollment_identity_store_tests.cpp"],
-                  base, (), " identity store groups")
+                  base, ("crypto_sign_seed_keypair",), " identity store groups")
             roster_points = output / "roster-ed25519-points.o"
             compile_source(module.SOURCE / "src/libsodium/crypto_core/ed25519/core_ed25519.c", roster_points, c=True)
             crypto_objects.append(roster_points)
