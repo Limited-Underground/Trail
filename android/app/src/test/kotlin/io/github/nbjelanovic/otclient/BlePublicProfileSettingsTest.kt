@@ -36,7 +36,7 @@ class BlePublicProfileSettingsTest {
         assertFalse(f.session.readPublicProfile());f.name()
         assertFalse(f.session.readPublicProfile());f.region()
         assertFalse(f.session.writePublicProfile("Trail Person",false))
-        f.read();assertEquals(0uL,f.session.state.publicRevision);assertEquals(true,f.session.state.publiclyDiscoverable)
+        f.read();assertEquals(0uL,f.session.state.publicRevision);assertEquals(false,f.session.state.publiclyDiscoverable)
         assertTrue(f.session.writePublicProfile("Trail Person",false))
         val request=assertNotNull(CompanionPublicProfileCodec.decode(f.sent.last().payload))
         assertEquals(0uL,request.revision);assertFalse(request.visible)
@@ -45,6 +45,25 @@ class BlePublicProfileSettingsTest {
         assertEquals("Trail Person",f.session.state.publicName);assertEquals(false,f.session.state.publiclyDiscoverable)
         assertEquals(1uL,f.session.state.publicRevision)
         assertTrue(V1OnboardingProjection.publicVerified(f.session.state));assertFalse(V1OnboardingProjection.radioTransmissionAllowed)
+    }
+
+    @Test fun DiscoverableIsWhatTheDeviceDoesNotItsBareSwitch() {
+        // I-407 (2026-12-16 bench): after its state was erased the device answered visible with no name, the app
+        // showed Discoverable on, and the device was not discoverable (it needs a name too). Discoverable now says
+        // what the device does.
+        val absent=Fixture();absent.prepared();absent.read()
+        assertEquals(false,absent.session.state.publiclyDiscoverable)
+        assertNull(absent.session.state.publicName)
+        val named=Fixture();named.prepared();named.read(3u,"Trail Person",true)
+        assertEquals(true,named.session.state.publiclyDiscoverable)
+        val hidden=Fixture();hidden.prepared();hidden.read(3u,"Trail Person",false)
+        assertEquals(false,hidden.session.state.publiclyDiscoverable)
+        // Turning it on with a name is written and confirmed by the device.
+        assertTrue(absent.session.writePublicProfile("Trail Person",true))
+        val request=assertNotNull(CompanionPublicProfileCodec.decode(absent.sent.last().payload))
+        assertTrue(request.visible);assertEquals("Trail Person",request.name)
+        assertTrue(absent.session.receive(absent.reply(CompanionPublicProfilePayload(0x82,revision=1u,name="Trail Person",visible=true))))
+        assertEquals(true,absent.session.state.publiclyDiscoverable)
     }
 
     @Test fun WrongSessionProfileAndExchangeCannotPublishCurrentValues() {
