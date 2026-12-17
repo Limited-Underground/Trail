@@ -213,6 +213,15 @@ class V1DirectConversations(
     val conversations: List<V1DirectConversation> get() = slots.filterNotNull()
 
     /**
+     * I-419: chats the device dropped by itself while it starts them again with the same device (D-295, D-306), whose
+     * new chat is not listed yet. Their messages wait in [carried]; the screens keep them open meanwhile.
+     */
+    val restartingChats: List<CompanionDirectBinding>
+        get() = carried.values.map { it.first }.filter { old ->
+            slots.none { it != null && it.binding.peer.contentEquals(old.peer) }
+        }
+
+    /**
      * D-306: true while this phone restarts the chat with that device by itself and the other device has answered
      * (the other person ended it): sending is not paused meanwhile, and the texts go again once the new chat is there.
      */
