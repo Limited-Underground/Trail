@@ -2,6 +2,19 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-17
+
+### OT-0497 Enter code starts fresh and Done connects (I-417)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-417 (2026-12-17 bench of `22f89dec`, step 17): Enter code on the S24 first showed the old "Chat started" screen
+  from an earlier chat, and with the number keyboard open the Connect button was covered.
+- Start a chat and Enter code now put away an outcome left from before the screen opened (once, as it opens); an
+  outcome that comes while the screen is open stays. The page scrolls above the keyboard, and the keyboard's Done
+  connects once the 6 digits are in.
+- Checks: new `V1EnterCodeUiTest`; full Android matrix (see PR).
+
 ## 2026-12-16
 
 ### OT-0493 Settings shows Discoverable as the device does it, read on every connection (I-407 app side)

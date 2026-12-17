@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Badge
@@ -38,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -50,6 +53,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -149,10 +153,18 @@ internal fun V1DirectStartScreen(
     /** I-326: open this chat (the one just started, or the one already held with that device, I-325). */
     onOpenChat: (V1DirectChatEntry) -> Unit = {},
 ) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+    // I-417 (2026-12-17 bench): Enter code first showed "Chat started" from an earlier chat. An outcome left from
+    // before this screen opened is put away once, as it opens; one that comes while it is open stays.
+    var opened by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!opened && state.invite is V1DirectInvite.Ended) onAction(V1DirectAction.DismissOutcome)
+        opened = true
+    }
+    // I-417: the keyboard does not cover Connect; the page scrolls above it.
+    Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to Messages") }
-        val invite = state.invite
+        val invite = state.invite.takeUnless { !opened && it is V1DirectInvite.Ended } ?: V1DirectInvite.None
         Text(when (invite) {
             is V1DirectInvite.Waiting -> if (invite.role == CompanionDirectRole.START) "Start a chat" else "Enter code"
             is V1DirectInvite.Review, is V1DirectInvite.Finishing -> "Check the other device"
@@ -233,7 +245,11 @@ private fun EnterCodeCard(state: V1DirectChatState, onAction: (V1DirectAction) -
         ShareChoice("Share my location back", state, onAction)
         OutlinedTextField(value, { next -> if (next.count { it.isDigit() } <= V1DirectChatRules.CODE_DIGITS) value = next.filter { it.isDigit() } },
             label = { Text("Code") }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            // I-417: Done connects once the 6 digits are in, so Connect is never out of reach behind the keyboard.
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = {
+                if (!state.busy) code?.let { if (onAction(V1DirectAction.EnterCode(it))) value = "" }
+            }),
             modifier = Modifier.fillMaxWidth().testTag(V1_DIRECT_CODE_TAG))
         Button(onClick = { code?.let { if (onAction(V1DirectAction.EnterCode(it))) value = "" } },
             enabled = code != null && !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Connect") }
