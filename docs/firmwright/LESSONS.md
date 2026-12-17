@@ -67,6 +67,7 @@ new one.
 | L-41 | - | After a board restart, read its first boot warnings and check it transmits before going on | 2026-12-11 D-271 bench rerun, I-321 (desk trace) |
 | L-42 | - | Switch a board off and restart it from the PC without closing its log | 2026-12-11 D-271 afternoon rerun |
 | L-43 | - | Log free internal and DMA memory in every heartbeat; soak a chat for 15 minutes before a feature bench | I-347 |
+| L-44 | - | Save a board's whole app region with `--no-stub`; never assume which image a board holds | 2026-12-17 bench of main 22f89dec |
 
 ## L-01: Freeze the board identity first
 
@@ -415,3 +416,11 @@ The board-off and restart steps used to need someone at the bench (power switch,
 On 2026-12-13 both boards on main `f964317c` panicked 22 times (8 on board A, 14 on board B) and board B ended in a boot loop, each boot crashing 3 s after start. Every panic began with the SPI driver failing to get a DMA buffer for a radio transfer: RadioLib takes its SPI buffers from the general heap, internal RAM had run so short that they landed in RTC memory (which DMA cannot use), the driver needed a bounce buffer, could not get one, and ESP-IDF 6.0.2's clean-up then copied from a null pointer (`LoadProhibited`, EXCVADDR 0). Bluetooth also logged `Malloc failed`. The image started with 4,160 B less free internal RAM than `76f954d1` (static RAM grew, mostly the chat radio object, +3,560 B), which had run a full evening without a panic. No log line showed free memory, so the margin shrank unseen, and the bench went straight to the new features without first running a chat for long.
 
 The prevention: every heartbeat logs free internal RAM, free DMA-capable RAM, the largest DMA block and the lowest free internal RAM since boot (counts only). Each image's desk build compares its static RAM with the last good image (`python -m esp_idf_size --diff <good.map> <new.map>`) and explains any growth. A feature bench starts with a 15-minute chat soak (texts both ways on both boards, both phones connected) and stops if the lowest free internal RAM keeps falling or a `Malloc failed` or SPI failure appears. No driver path allocates per transfer: the radio HAL copies through one DMA block made at start.
+
+## L-44: Save a board's whole app region with `--no-stub`, and never assume which image a board holds (Heltec V4, 2026-12-17)
+
+- device: Heltec V4 (ESP32-S3, USB-Serial-JTAG port)
+- date: 2026-12-17
+- source: 2026-12-17 bench of main `22f89dec`, steps 1 and 2
+
+Before writing a bench image, the flash script checks that the board holds the image the last session left on it, so it can be put back. Neither board did: board A carried a Firmware Loader test release from another session the day before, and board B differed too. Saving the whole 3 MB app region with esptool's default stub then stopped at 0x30000 ("No more data to read") on both boards; reading with `--no-stub` worked (about 200 s each). The prevention: save the board's app region before every write unless its image is verified to match a kept file, read with `--no-stub`, check the saved size and verify it against the board before writing; and at the end of every session that writes a board (bench or Loader), record in the device log which image each board is left on.
