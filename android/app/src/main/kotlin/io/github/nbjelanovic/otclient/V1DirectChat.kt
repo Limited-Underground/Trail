@@ -125,7 +125,11 @@ internal object V1DirectChatRules {
      * text for two minutes (the chat stays usable), otherwise its state.
      */
     fun statusText(chat: V1DirectChatEntry, invite: V1DirectInvite, nowMillis: Long): String =
-        notAnsweringSince(chat, nowMillis)?.let { notAnswering(it, nowMillis) } ?: stateText(chat, invite)
+        if (chat.restarting) RESTARTING
+        else notAnsweringSince(chat, nowMillis)?.let { notAnswering(it, nowMillis) } ?: stateText(chat, invite)
+
+    /** I-419: a chat the device is starting again with the same device (D-306). */
+    const val RESTARTING = "Restarting the chat…"
 
     /** I-252: a chat only this device accepted, with no invitation under way for it: nothing will finish it. */
     const val NOT_FINISHED = "Not finished. End it or start again."
@@ -136,6 +140,7 @@ internal object V1DirectChatRules {
      * dropped, bench 2026-12-09) says what to do instead: End it (Chat options), or start again with that device.
      */
     fun stateText(chat: V1DirectChatEntry, invite: V1DirectInvite): String {
+        if (chat.restarting) return RESTARTING
         val state = chat.conversation.state
         val underWay = when (invite) {
             is V1DirectInvite.Review -> invite.binding == chat.binding
@@ -213,6 +218,11 @@ class V1DirectChatEntry internal constructor(
     val peerName: String? = null,
     /** D-324 (I-394): when this phone sent the first text the other device has not answered; null: nothing waits. */
     val waitingSince: Long? = null,
+    /**
+     * I-419: the device dropped this chat while it starts it again with the same device (D-306); the new chat takes
+     * its messages once the device lists it. Shown so an open chat stays on screen meanwhile; nothing is sent here.
+     */
+    val restarting: Boolean = false,
 ) {
     val binding: CompanionDirectBinding get() = conversation.binding
     val name: String get() = V1DirectChatRules.name(conversation.binding, peerName)
@@ -258,8 +268,13 @@ data class V1DirectChatState(
     val contactsOnly: Boolean? = null,
     /** D-295: a device was just blocked: offer to hide from people nearby and to take only contacts' requests. */
     val afterBlock: Boolean = false,
+    /** I-419: chats the device is starting again with the same device, not listed meanwhile ([openChat]). */
+    val restarting: List<V1DirectChatEntry> = emptyList(),
 ) {
     fun chat(key: String): V1DirectChatEntry? = chats.firstOrNull { it.key.key == key }
+
+    /** I-419: the chat to keep on screen for [key]: the listed one, or the same device's chat being started again. */
+    fun openChat(key: String): V1DirectChatEntry? = chat(key) ?: restarting.firstOrNull { it.key.key == key }
     /** I-328: what the Start a chat and Blocked screens show; a chat's message notice stays in that chat. */
     val generalNotice: String? get() = notice.takeIf { noticeChat == null && noticePeer == null }
     fun noticeFor(chat: CompanionDirectBinding): String? =
@@ -459,6 +474,11 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
         people = people.state(contacts.all()),
         contactsOnly = contactsOnly,
         afterBlock = afterBlock,
+        restarting = model.restartingChats.map { binding ->
+            V1DirectChatEntry(V1DirectConversation(-1, CompanionDirectState.EMPTY, 0uL, binding),
+                model.messages(binding).takeLast(V1DirectChatRules.HISTORY_LIMIT),
+                peerName = V1DirectChatRules.peerName(binding, null, contacts.all()), restarting = true)
+        },
     )
 
     companion object {
