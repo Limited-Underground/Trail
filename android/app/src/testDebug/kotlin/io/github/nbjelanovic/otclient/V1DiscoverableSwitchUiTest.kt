@@ -93,6 +93,8 @@ class V1DiscoverableSwitchUiTest {
         )
     }
 
+    private fun keep(next: ((TrailAppUiState) -> Unit)?) { observer = next }
+
     private fun update(screen: TrailAppUiState) {
         ui.runOnIdle { observer?.invoke(screen) }
         ui.mainClock.advanceTimeBy(1_000)
@@ -115,7 +117,7 @@ class V1DiscoverableSwitchUiTest {
         val controller = object : TrailUiController by owner {
             override val state get() = current
             override fun observe(observer: ((TrailAppUiState) -> Unit)?) {
-                this@V1DiscoverableSwitchUiTest.observer = observer?.let { o -> { s: TrailAppUiState -> current = s; o(s) } }
+                keep(observer?.let { o -> { s: TrailAppUiState -> current = s; o(s) } })
                 observer?.invoke(current)
             }
         }
