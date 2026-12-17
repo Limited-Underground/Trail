@@ -31,7 +31,7 @@ public:
                 sodium_memzero(retained_.data(),sizeof(retained_));
                 result=LoadResult::absent;return true;
             }
-            if(!valid() || !exact()) return refuse();
+            if(!valid() || !exact() || !derive_public()) return refuse();
             ready_=true;result=LoadResult::ready;return true;
         });
         return failed_ ? LoadResult::fault : result;
@@ -65,16 +65,21 @@ public:
                 std::memcpy(retained_[2].data()+60,marker.data(),4);
                 if (!exact()) return refuse();
             }
-            if (!valid()) return refuse();
+            if (!valid() || !derive_public()) return refuse();
             ready_=true; return true;
         });
     }
+    // I-418 (bench 2026-12-17): the public key is derived once, when the
+    // identity becomes ready; each read checks the stored identity is still
+    // exactly the one it came from. Deriving it on every read (about 150
+    // times in each durable pairing step) held the board's main loop for
+    // more than a second per step.
     bool public_key(InvitationKey& output) const {
         InvitationKey candidate{};
         const bool ok=operation([&] {
-            if (!ready_ || !exact()) return refuse();
-            Secret<64> secret;
-            if (crypto_sign_seed_keypair(candidate.data(),secret.bytes.data(),retained_[2].data()+8)!=0 || !exact()) return refuse();
+            if (!ready_ || !public_ready_ || !exact()) return refuse();
+            candidate=public_;
+            if (!exact()) return refuse();  // as before: checked on both sides of the read
             return true;
         });
         if(ok) output=candidate;
@@ -120,7 +125,17 @@ private:
         busy_=true; const bool ok=f(); busy_=false; return ok && !failed_;
     }
     bool live() const {return !failed_;}
-    bool refuse() const {failed_=true;ready_=false;sodium_memzero(retained_.data(),sizeof(retained_));return false;}
+    bool refuse() const {
+        failed_=true;ready_=false;public_ready_=false;
+        sodium_memzero(retained_.data(),sizeof(retained_));sodium_memzero(public_.data(),public_.size());return false;
+    }
+    // The public key of the retained seed, kept for public_key().
+    bool derive_public() const {
+        Secret<64> secret;
+        if (crypto_sign_seed_keypair(public_.data(),secret.bytes.data(),retained_[2].data()+8)!=0) return false;
+        public_ready_=true;
+        return true;
+    }
     bool snapshot(Snapshot& output) const {
         for(std::size_t i=0;i<10;++i) {
             if(!live()) return false;
@@ -144,6 +159,7 @@ private:
     bool sync() {return live() && storage_.sync_slot(persistence::StorageDomain::secret_material,0)==persistence::StorageError::none && live();}
     persistence::PersistentStorage& storage_; security::SecureRandomSource& random_;
     mutable Snapshot retained_{};
-    bool initialized_{false}; mutable bool ready_{false},failed_{false},busy_{false};
+    mutable InvitationKey public_{};
+    bool initialized_{false}; mutable bool ready_{false},failed_{false},busy_{false},public_ready_{false};
 };
 } // namespace opentrail::security_evaluation
