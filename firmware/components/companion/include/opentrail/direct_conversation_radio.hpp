@@ -163,11 +163,17 @@ public:
     struct PeerLocation {
         bool shares{false};  // a position from the other person, not stopped, not expired
         bool asked{false};   // a request went in the last kRequestWindowMs
+        // I-412: the other device answered this board's request with "no
+        // position right now" in the last kRequestWindowMs, and no position
+        // came since.
+        bool no_fix{false};
     };
     struct LocationCounters {
         // sent_board and sent_phone split sent by the fix's source.
         std::uint32_t sent{0}, received{0}, sent_board{0}, sent_phone{0}, stops{0}, dropped_at_launch{0};
         std::uint32_t requests_sent{0}, requests_received{0}, requests_answered{0}, requests_refused{0};
+        // I-412: requests answered "no position right now", and such answers received.
+        std::uint32_t requests_answered_none{0}, none_received{0};
     };
     struct ReceiptCounters {
         std::uint32_t sent{0}, received{0}, dropped{0};
@@ -261,6 +267,15 @@ public:
     }
     // The live rekey while it holds the board identity, for the group signers.
     [[nodiscard]] Rekey* identity_holder() { return identity_held_ && rekey_ ? &*rekey_ : nullptr; }
+    // I-411 (bench 2026-12-17): the other device of the live chat while the
+    // chat works: its board was heard on this chat's keys (an accepted
+    // handshake frame of the renewal, or a new authenticated DATA or ACK)
+    // within kLiveChatHeardMs. None once the chat closes, rests or goes quiet.
+    static constexpr std::uint64_t kLiveChatHeardMs = 60000;
+    [[nodiscard]] std::optional<DirectIdentity> live_peer(std::uint64_t now) const {
+        if (!live_ || !heard_ms_ || now < *heard_ms_ || now - *heard_ms_ >= kLiveChatHeardMs) return std::nullopt;
+        return live_->binding.peer;
+    }
     [[nodiscard]] std::optional<std::size_t> live_slot() const {
         return live_ ? std::optional<std::size_t>{live_->slot} : std::nullopt;
     }
@@ -350,10 +365,12 @@ private:
         bool held{};  // asked at at_ms
         bool due{};   // the request frame has not gone yet
         std::uint64_t at_ms{};
+        bool no_fix{};  // I-412: answered "no position right now" at no_fix_ms
+        std::uint64_t no_fix_ms{};
     };
     struct Answer {
         DirectBinding binding{};
-        bool due{};   // answer with the next fresh fix until until_ms
+        bool due{};   // answer with the next fresh fix until until_ms; then "none" (I-412)
         bool any{};   // answered at last_ms
         std::uint64_t until_ms{}, last_ms{};
     };
@@ -424,6 +441,8 @@ private:
     Air air_;
     DirectConversationOwner* owner_{nullptr};
     std::optional<Live> live_;
+    // I-411: when the live chat's other board was last heard on its keys.
+    std::optional<std::uint64_t> heard_ms_;
     std::optional<security_evaluation::F5PairingTrustView> trust_;
     // I-396: step timing (see take_step_times).
     void step_begin() {

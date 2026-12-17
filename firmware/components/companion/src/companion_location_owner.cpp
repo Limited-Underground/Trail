@@ -312,7 +312,7 @@ std::uint8_t ConfigurationLocationOwner::flags(const ConfigurationLocationScope&
         out |= kConfigurationLocationPhoneFix;
     if (requests_ != nullptr && scope.kind == Kind::direct && scope.id != 0)
         out |= requests_->peer_flags(scope.id, now_ms) &
-               (kConfigurationLocationPeerShares | kConfigurationLocationRequestOut);
+               (kConfigurationLocationPeerShares | kConfigurationLocationRequestOut | kConfigurationLocationPeerNoFix);
     return out;
 }
 

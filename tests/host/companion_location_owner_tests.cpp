@@ -597,6 +597,12 @@ void request_location_goes_to_the_chat_radio() {
     CHECK(reply.status == Status::ok &&
           reply.flags == (kConfigurationLocationPeerShares | kConfigurationLocationRequestOut));
     CHECK((stays_on(f, Operation::state, kNamedGroup).flags & kConfigurationLocationPeerShares) == 0);
+    // I-412: "no position right now" reaches the phone with the other flags.
+    requests.flags = kConfigurationLocationPeerShares | kConfigurationLocationRequestOut |
+                     kConfigurationLocationPeerNoFix;
+    reply = stays_on(f, Operation::state, kNamedDirect);
+    CHECK(reply.status == Status::ok && reply.flags == requests.flags);
+    CHECK((stays_on(f, Operation::state, kNamedGroup).flags & kConfigurationLocationPeerNoFix) == 0);
 }
 
 // D-291 item 2 and End/Block: a choice ends with its chat or group, or when

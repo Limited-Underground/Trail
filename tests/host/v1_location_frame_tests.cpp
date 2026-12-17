@@ -175,11 +175,35 @@ void test_request_bytes() {
     check_invalid_decode(bytes.data(), group_size);
 }
 
+// I-412: "no position right now" answers a request: a 16-byte direct frame,
+// event 4, with no position. A group frame never carries it.
+void test_none_bytes() {
+    Buffer bytes{};
+    const auto size = encode_frame({kDirect, Event::none, {}, 0}, bytes.data(), bytes.size());
+    assert(size == kDirectStopFrameBytes && bytes[6] == 4);
+    Frame decoded{kGroup, Event::position, {1, 2}, 3};
+    assert(decode_frame(bytes.data(), size, decoded));
+    assert(decoded.event == Event::none && decoded.scope == kDirect && decoded.fix_age_ms == 0 &&
+           decoded.position.latitude_e4 == 0 && decoded.position.longitude_e4 == 0);
+    check_invalid_decode(bytes.data(), size + 12);
+    check_invalid_encode({kDirect, Event::none, {1, 0}, 0});
+    check_invalid_encode({kDirect, Event::none, {}, 1});
+    check_invalid_encode({kGroup, Event::none, {}, 0});
+    const auto group_size = encode_frame({kGroup, Event::stop, {}, 0}, bytes.data(), bytes.size());
+    bytes[6] = 4;
+    check_invalid_decode(bytes.data(), group_size);
+    // An event past none is still refused.
+    assert(encode_frame({kDirect, Event::none, {}, 0}, bytes.data(), bytes.size()) == size);
+    bytes[6] = 5;
+    check_invalid_decode(bytes.data(), size);
+}
+
 int main() {
     test_position_bytes();
     test_stop_bytes();
     test_rejected_encoding();
     test_rejected_decoding();
     test_request_bytes();
-    std::puts("V1 location frame: 5 test groups passed");
+    test_none_bytes();
+    std::puts("V1 location frame: 6 test groups passed");
 }

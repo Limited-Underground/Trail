@@ -56,6 +56,7 @@
     <string name="location_request_too_soon">Питао си пре мање од минут. Покушај поново за тренутак.</string>
     <string name="location_request_not_sharing">Та особа не дели своју локацију са тобом.</string>
     <string name="location_request_failed">Тренутно није могуће питати. Покушај поново.</string>
+    <string name="location_request_no_fix">Та особа тренутно нема локацију. Покушај поново касније.</string>
     <string name="location_share_refused">Твој уређај тренутно не може да дели твоју локацију овде.</string>
     <string name="location_share_failed">Уређај није доступан. Покушај поново.</string>
 </resources>

@@ -56,6 +56,7 @@
     <string name="location_request_too_soon">Tu as demandé il y a moins d\'une minute. Réessaie dans un instant.</string>
     <string name="location_request_not_sharing">Cette personne ne partage pas sa position avec toi.</string>
     <string name="location_request_failed">Impossible de demander pour le moment. Réessaie.</string>
+    <string name="location_request_no_fix">Cette personne n\'a pas de position pour le moment. Réessaie plus tard.</string>
     <string name="location_share_refused">Ton appareil ne peut pas partager ta position ici pour le moment.</string>
     <string name="location_share_failed">Impossible de joindre ton appareil. Réessaie.</string>
 </resources>
