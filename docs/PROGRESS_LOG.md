@@ -68,6 +68,37 @@ Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89de
 - Bench: pair a chat by code and check `pairing: service took` (logged from 200 ms) and `loop_timing pass_max_ms`;
   expected well under a second for steps 16 to 24.
 
+### OT-0494 A working chat is not started again; no fix answers "no position" (I-411, I-412)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89dec` (BENCH-22f89dec.md).
+
+- I-411 (steps 11 and 16, both boards): after a board restart the chat came back by itself (`chat lanes claimed`,
+  names and contact-secret halves exchanged), and 1 to 9 s later the phone's quiet restart (D-306: its text had gone
+  unanswered while the board was held) asked to start the chat again. The other board answered at once, both phones
+  claimed the start (`people nearby: begin claimed its start`), and both boards closed the working chat
+  (`direct: chat radio closed`) for about a minute while they paired again. In step 16 the request was answered
+  while the chat was coming back, and the phone read the start 9 s after the chat was ready.
+- Fix: the chat radio now says which device's chat works: its board was heard on the chat's keys (an accepted
+  renewal frame, or a new authenticated DATA or ACK) in the last 60 s (`DirectConversationRadio::live_peer`).
+  People nearby does not send a start again to that device (the phone's Again gets busy, which ends a quiet restart
+  with nothing shown), and a start again with that device is dropped before the phone reads, waits on or claims it.
+  A start with anyone else, or once the chat has been quiet for a minute (the other person ended it, D-306), works
+  as before. The board logs both new counts on its `people nearby: answers taken=...` line.
+- I-412 (step 10): Request location with no fresh fix on the asked board got no answer at all (`location request
+  received total=1`, nothing after), and the asking phone showed nothing. When the 45 s wait ends with no fresh fix
+  while the board still shares, it now answers with a new location event `none` (4): direct only, 16 bytes like
+  stop, no position; older firmware refuses it as it refused `request`. The asking board takes it only while its own
+  request's minute is open and reports it to its phone for a minute as a new location state flag
+  `kConfigurationLocationPeerNoFix` (0x20); a new request or a position clears it. The phone's wording is the app
+  session's; the app's decoder must allow 0x20 (its flag mask is 0x1f today).
+- Host tests: `discovery_board_tests` (`a_working_chat_is_not_started_again`), `direct_protected_text_tests`
+  (I-411 live peer; I-412 "no position" answer, its window and the rate limit), `v1_location_frame_tests`
+  (`test_none_bytes`), `companion_location_owner_tests` and `companion_configuration_dispatcher_tests` (flag 0x20).
+- Bench: restart a board with a chat open and the other phone's text unanswered; no `begin claimed its start` and no
+  `chat radio closed` after the chat is back; the `again refused chat works` count goes up instead. Request location
+  indoors with no fix: `location request answered no position` on the asked board and `location no position
+  received` on the asking board within about 50 s.
+
 ## 2026-12-16
 
 ### OT-0493 Settings shows Discoverable as the device does it, read on every connection (I-407 app side)

@@ -33,6 +33,7 @@ std::size_t frame_bytes(ScopeKind kind, Event event) {
         case Event::stop:
             return scope_bytes(kind);
         case Event::request:
+        case Event::none:
             return kind == ScopeKind::direct ? kDirectStopFrameBytes : 0;
     }
     return 0;
@@ -44,6 +45,7 @@ bool valid_event_payload(const Frame& frame) {
             return valid_coordinates(frame.position) && frame.fix_age_ms < kFreshFixMs;
         case Event::stop:
         case Event::request:
+        case Event::none:
             return frame.position.latitude_e4 == 0 && frame.position.longitude_e4 == 0 &&
                    frame.fix_age_ms == 0;
     }
