@@ -157,7 +157,8 @@ internal fun V1MessagesScreen(
     // D-219: a group draft survives a rotation in memory; group IDs stay out of the saved state.
     var groupDrafts by rememberAcrossRotation { emptyMap<ULong, String>() }
     val selectedDirectKey = V1ConversationKey.parse(selected) as? V1ConversationKey.Direct
-    val selectedDirect = selectedDirectKey?.let { directChat.chat(it.key) }
+    // I-419: a chat the device is starting again (D-306) stays open meanwhile, saying so.
+    val selectedDirect = selectedDirectKey?.let { directChat.openChat(it.key) }
     val directSeen by V1DirectChatReadMarks.seen.collectAsState()
     var directDrafts by rememberAcrossRotation { emptyMap<String, String>() }
     // I-336, I-337: names from the contact memory and this phone's nicknames (D-287, D-290); read again on each change.

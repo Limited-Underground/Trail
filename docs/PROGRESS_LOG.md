@@ -4,6 +4,57 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0499 Request location says when they have no position right now (I-412 app side)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-412 (2026-12-17 bench of `22f89dec`, step 10): Request location got no answer and no word: board A had no fresh
+  fix in time, and the S24 showed nothing.
+- App side: a new location reply flag `CompanionLocationFlags.PEER_NO_FIX` (0x20), agreed with the firmware session,
+  says the other device answered the last request with "no position right now". Chat options then show "They have
+  no location right now. Try again later." (in every app language). Groups never have it.
+- Board side (the other board answers, and this board sets the flag for 60 s or until a position comes) is the
+  firmware session's part of I-412; until it merges the app behaves as before.
+- Checks: `V1LocationStaysOnTest.aRequestTheOtherDeviceCouldNotAnswerSaysSo`,
+  `CompanionLocationConfigurationTest.versionTwoRepliesCarryFlagsAndNoLease`; full Android matrix (see PR).
+
+### OT-0495 A chat being started again stays open and says so (I-419)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-419 (2026-12-17 bench of `22f89dec`, step 16): during the D-306 restart the S24 dropped from the open chat to
+  the Messages list. The device stops listing the old chat while it starts it again with the same device, and the
+  new chat is listed only once the devices have paired; meanwhile the screen found no chat for its key and went back.
+- The phone already keeps such a chat's messages for 10 minutes for the new chat (D-295). Those chats are now also
+  offered to the screens (`V1DirectChatState.restarting`, `openChat`): an open chat stays on screen with its
+  messages, says "Restarting the chat…" and sends nothing until the new chat is there, which then takes its place
+  with the messages. A chat this phone ended is not kept.
+- Not changed: why the re-pair takes 2-3 minutes (board side; the stray start in steps 11 and 16 is a firmware
+  finding).
+- Checks: `V1EndRemoveBlockTest.aChatTheDeviceStartsAgainStaysOpenSayingSo`; full Android matrix (see PR).
+
+### OT-0501 The board's identity key is derived once, not on every read (I-418)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89dec` (BENCH-22f89dec.md step 22).
+
+- I-418: `loop_timing pass_max_ms` reached 1.1 to 1.9 s on board A and 2.4 s on board B, in clusters after boot and
+  around chat setup. Each cluster is a pairing: the board logged `pairing: service took 1092 to 1400 ms` at steps
+  16 and 19 to 24 of every chat pairing (confirm, the prepared and committed votes, commit and finish), about 240 ms
+  at step 12; the 2.4 s pass was step 19 plus the phone's vote in the same loop pass.
+- Cause, measured on the host (the pairing in `direct_protected_text_tests`, crypto calls counted per pairing step):
+  `EnrollmentIdentityStore::public_key()` derived the Ed25519 key pair from the seed on every call, and each of
+  those steps read the public key 125 to 149 times (the session checks its identity before and after every
+  operation). At several milliseconds per derivation on the ESP32-S3 that is the 1.1 to 1.4 s per step; storage
+  writes there were 12 per step and signature checks 0 to 3.
+- Fix: the public key is derived once, when the identity becomes ready (load or first provisioning). Each read
+  still checks that the stored identity is exactly the one the key came from, before and after, and a changed or
+  unreadable identity is refused and wiped as before. Signing still derives the secret key each time.
+- Host result: derivations in each slow pairing step fell from 125 to 149 to 0 or 1 (the whole
+  `direct_protected_text_tests` run: 38,792 to 262). Host test `enrollment_identity_store_tests` (150 reads, one
+  derivation; signing; reload; a changed identity refused).
+- Bench: pair a chat by code and check `pairing: service took` (logged from 200 ms) and `loop_timing pass_max_ms`;
+  expected well under a second for steps 16 to 24.
+
 ### OT-0494 A working chat is not started again; no fix answers "no position" (I-411, I-412)
 
 Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89dec` (BENCH-22f89dec.md).
