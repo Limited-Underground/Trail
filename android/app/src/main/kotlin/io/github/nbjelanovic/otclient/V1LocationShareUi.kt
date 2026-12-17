@@ -249,6 +249,9 @@ internal fun V1LocationShareControls(share: V1LocationShare, connected: Boolean,
         }
     }
     val step = V1LocationShareRules.step(status, access)
+    // I-412: the other device had no fresh position for the request; said instead of nothing.
+    if (chat && status.peerNoFix) Text(stringResource(R.string.location_request_no_fix),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (status.on && status.phoneNeeded) Text(stringResource(R.string.location_phone_sends),
         style = MaterialTheme.typography.bodySmall)
     if (step == V1PhoneLocationStep.BACKGROUND_CONNECTION) Text(stringResource(R.string.location_needs_background_connection),

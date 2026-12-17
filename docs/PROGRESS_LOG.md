@@ -4,6 +4,20 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0499 Request location says when they have no position right now (I-412 app side)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-412 (2026-12-17 bench of `22f89dec`, step 10): Request location got no answer and no word: board A had no fresh
+  fix in time, and the S24 showed nothing.
+- App side: a new location reply flag `CompanionLocationFlags.PEER_NO_FIX` (0x20), agreed with the firmware session,
+  says the other device answered the last request with "no position right now". Chat options then show "They have
+  no location right now. Try again later." (in every app language). Groups never have it.
+- Board side (the other board answers, and this board sets the flag for 60 s or until a position comes) is the
+  firmware session's part of I-412; until it merges the app behaves as before.
+- Checks: `V1LocationStaysOnTest.aRequestTheOtherDeviceCouldNotAnswerSaysSo`,
+  `CompanionLocationConfigurationTest.versionTwoRepliesCarryFlagsAndNoLease`; full Android matrix (see PR).
+
 ### OT-0495 A chat being started again stays open and says so (I-419)
 
 Part of #100. Desk work; no board or phone touched.
