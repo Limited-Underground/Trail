@@ -1643,6 +1643,12 @@ void publish_companion_device_parameters(const device_parameters::Snapshot& snap
     g_parameters_snapshot = snapshot;
 }
 
+void publish_companion_radio_state(radio::RadioState state, bool transmit_allowed) {
+    portENTER_CRITICAL(&g_snapshot_mux);
+    g_gnss_snapshot.publish_radio(state, transmit_allowed);
+    portEXIT_CRITICAL(&g_snapshot_mux);
+}
+
 void publish_companion_gnss_observation(
     bool initialized, GnssFixObservation fix, std::uint64_t observed_at_ms) {
     portENTER_CRITICAL(&g_snapshot_mux);

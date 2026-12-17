@@ -31,12 +31,13 @@ void feed(NmeaSatelliteObserver& observer, const std::string& text,
 }
 
 CompanionStatusSnapshot read(HeltecV4GnssSnapshot& state, std::uint64_t now,
-                             CompanionGnssState expected) {
+                             CompanionGnssState expected,
+                             CompanionRadioState radio = CompanionRadioState::unavailable) {
     const auto result = state.read(now);
     require(result.ready(), "snapshot must be ready");
     const auto s = result.snapshot;
     require(s.gnss == expected, "incorrect coarse GNSS state");
-    require(s.revision != 0 && s.radio == CompanionRadioState::unavailable &&
+    require(s.revision != 0 && s.radio == radio &&
                 s.power == CompanionPowerState::unknown &&
                 s.position_sharing == CompanionPositionSharingState::stopped &&
                 s.queued_action_count == 0 && s.pending_critical_alert_id == 0,
@@ -114,6 +115,34 @@ int main() {
     read(state, 10004, CompanionGnssState::fault);
     state.publish(true, {GnssFixState::stale, 0}, 10005);
     read(state, 10005, CompanionGnssState::stale);
+
+    // I-422 (bench 2026-12-17 step 21): the radio's real state. It read
+    // "unavailable" always; now each LoRa state maps to the phone's state, and
+    // a change is a new revision.
+    using opentrail::radio::RadioState;
+    require(HeltecV4GnssSnapshot::radio_state(RadioState::offline, true) == CompanionRadioState::unavailable,
+            "offline radio is unavailable");
+    require(HeltecV4GnssSnapshot::radio_state(RadioState::fault, true) == CompanionRadioState::fault,
+            "radio fault");
+    for (auto running : {RadioState::idle, RadioState::receiving, RadioState::transmitting}) {
+        require(HeltecV4GnssSnapshot::radio_state(running, true) == CompanionRadioState::ready, "running radio ready");
+        require(HeltecV4GnssSnapshot::radio_state(running, false) == CompanionRadioState::degraded,
+                "running radio that may not transmit is degraded");
+    }
+    const auto before = read(state, 10005, CompanionGnssState::stale);
+    state.publish_radio(RadioState::receiving, true);
+    const auto ready = read(state, 10005, CompanionGnssState::stale, CompanionRadioState::ready);
+    require(ready.revision > before.revision, "radio change needs new revision");
+    state.publish_radio(RadioState::transmitting, true);  // still ready: same revision
+    require(read(state, 10005, CompanionGnssState::stale, CompanionRadioState::ready).revision == ready.revision,
+            "unchanged radio state changed revision");
+    state.publish_radio(RadioState::fault, true);
+    const auto fault = read(state, 10005, CompanionGnssState::stale, CompanionRadioState::fault);
+    require(fault.revision > ready.revision, "radio fault needs new revision");
+    std::array<std::uint8_t, 32> bytes{};
+    require(encode_companion_status_snapshot(fault, {bytes.data(), bytes.size()}).encoded(), "encodes");
+    state.publish_radio(RadioState::offline, true);
+    read(state, 10005, CompanionGnssState::stale, CompanionRadioState::unavailable);
 
     std::cerr << "GNSS snapshot: " << checks << " checks PASS\n";
 }

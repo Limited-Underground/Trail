@@ -3465,8 +3465,8 @@ def test_live_heltec_snapshot_authority_mapping() -> None:
     assignments = (
         (r"\bsnapshot\.revision\s*=\s*revision_\s*;",
          "coherent observation revision"),
-        (r"\bsnapshot\.radio\s*=\s*"
-         r"CompanionRadioState::unavailable\s*;", "radio unavailable"),
+        # I-422: the radio's published state (unavailable until published).
+        (r"\bsnapshot\.radio\s*=\s*radio_\s*;", "published radio state"),
         (r"\bsnapshot\.gnss\s*=\s*state_\s*;",
          "published coarse GNSS state"),
         (r"\bsnapshot\.power\s*=\s*CompanionPowerState::unknown\s*;",
@@ -3478,6 +3478,8 @@ def test_live_heltec_snapshot_authority_mapping() -> None:
     for pattern, description in assignments:
         require(len(re.findall(pattern, snapshot_body)) == 1,
                 f"Heltec snapshot must assign exactly one {description}")
+    require("radio_{companion::CompanionRadioState::unavailable};" in helper,
+            "the radio reads unavailable until its state is published (I-422)")
     require(snapshot_body.count("snapshot.") == len(assignments),
             "Heltec snapshot must not mutate undocumented fields")
     semantics = (ROOT / "firmware/components/companion/include/opentrail/"

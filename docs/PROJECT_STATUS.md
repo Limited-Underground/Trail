@@ -325,6 +325,9 @@ in a topic, bench pending; [progress entry](PROGRESS_LOG.md#ot-0503-sharing-goes
 A Decline on a chat by code now reaches the asking board within seconds (a signed abort vote; I-414;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0504-a-decline-on-a-chat-by-code-reaches-the-asking-board-i-414)).
+The phone now sees the radio's real state (ready, degraded, fault or unavailable) instead of "unavailable" always
+(I-422; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0505-the-phone-sees-the-radios-real-state-i-422)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).
