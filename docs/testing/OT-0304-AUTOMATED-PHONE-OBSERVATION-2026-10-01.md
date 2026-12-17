@@ -76,7 +76,7 @@ the correctly isolated rerun passes. These failures were not device outcomes.
 Repository documentation checker, its 18 regressions, runner syntax and
 `git diff --check` pass. No product rebuild was needed because no Android or
 firmware input changed. Prior work, immutable trial inputs, V1 progress and
-concurrent HomeAssistant focus are preserved.
+other work are preserved.
 
 ## Frozen inputs and remaining gate
 

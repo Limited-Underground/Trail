@@ -103,4 +103,4 @@ first-case handoff using this v3 runtime and the retained matched firmware.
 No snapshot followed by an ordinary restart can substitute for live freshness.
 OT-0238c remains In Progress. Local/uncommitted; no device action, real grant,
 Git mutation/network/publication, website deployment or V1/public credit.
-Concurrent HomeAssistant focus is preserved.
+Other work is preserved.

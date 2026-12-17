@@ -71,4 +71,4 @@ retained in their command records, not substituted for passes.
 No devices, cases or batteries were touched. No V1 completion credit or public
 website capability changed. Changes are local/uncommitted; publication pending.
 Existing OT-0332 work, earlier candidate evidence, separate GNSS checkout and
-shared HomeAssistant focus are preserved.
+other work are preserved.

@@ -7452,7 +7452,7 @@ still match the prior validated A/B build pair; no rebuild was required.
 
 OT-0238c remains In Progress. No actual device/profile/original acquisition,
 grant, hardware or Git publication occurred. V1/public credit and concurrent
-HomeAssistant focus remain unchanged. The next gate is separately authorized
+other work remain unchanged. The next gate is separately authorized
 current-profile capture and one exact physical first-case handoff.
 
 ### OT-0238c exact-unit profiles and first device-test plan

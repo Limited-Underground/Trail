@@ -74,4 +74,4 @@ production selection/final binding and physical validation remain unfinished.
 
 No devices, cases or batteries were touched. No V1 credit or public website
 capability changed. Changes are local/uncommitted; publication is pending.
-Unrelated OT-0332 work and the shared HomeAssistant focus remain preserved.
+Unrelated OT-0332 work and the other work remain preserved.

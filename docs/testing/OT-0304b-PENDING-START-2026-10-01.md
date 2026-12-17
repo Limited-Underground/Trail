@@ -111,7 +111,7 @@ requires its separate exact-artifact and recovery grant.
 No ADB/device, app install, pairing, app-data clear, firmware, RF, Git mutation,
 publication or website implementation/deployment occurred. The old OT-0304a and
 physical reports, owner USB appendix, Repeater draft, V1 record and concurrent
-HomeAssistant focus are unchanged. No V1 credit or public website capability
+other work are unchanged. No V1 credit or public website capability
 change. Product changes remain local/uncommitted; publication is pending.
 
 Private `.private/ot0304b-pending-start-20261001/` owns preflight, baseline source,

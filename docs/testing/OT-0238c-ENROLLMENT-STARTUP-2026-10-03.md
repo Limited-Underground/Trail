@@ -102,8 +102,8 @@ Source pins SHA-256: `03a0f9e24a1d224c57c2b614f318673f4cb3d30051d7ca0a41f7d3b09b
 
 Local and uncommitted. Prior dirty work is preserved, with an empty index and
 unchanged branch/HEAD checked at closeout. No Git network/publication, new devices,
-public website status change, deployment or V1 credit. Concurrent HomeAssistant
-focus and the V1 progress record remain unchanged.
+public website status change, deployment or V1 credit. Other
+work and the V1 progress record remain unchanged.
 
 Next: review this prepared first-enrollment case, obtain fresh owner readiness and
 exact one-trial authorization, then use the maintained sequential capture,
