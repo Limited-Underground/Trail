@@ -18,6 +18,53 @@ Part of #100. Desk work; no board or phone touched.
 - Checks: `V1LocationStaysOnTest.aRequestTheOtherDeviceCouldNotAnswerSaysSo`,
   `CompanionLocationConfigurationTest.versionTwoRepliesCarryFlagsAndNoLease`; full Android matrix (see PR).
 
+### OT-0503 Sharing goes on when a chat is started again (I-413)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89dec` (step 13; reading by the app
+session).
+
+- I-413: the S24's own location sharing, on before board B was held and restarted, read "not shared" once the chat
+  was back, and the board had it off (`location_sharing loads=1 writes=0` after the restart). Board B had written
+  its sharing record about 10 ms after `pairing: paired here` of the people-nearby re-pair in step 11 (I-411).
+- Cause: starting a chat again with the same device replaces the chat (a new scope ID). The old chat is then
+  retired as an End, and End turns its sharing choice off (D-286); nothing carried the choice to the new chat.
+- Fix: the chat owner names the replacement (old and new chat) before the swap is saved; the board passes it to the
+  location owner, which turns the choice on for the new chat (saved) when it was on for the old one. The old
+  chat's End then turns only the old one off. The `location_sharing` log line also counts `carried=`. I-411
+  (#511) stops the unrequested re-pair; a requested one (D-306) now keeps sharing too.
+- Host tests: `companion_location_owner_tests` (`sharing_survives_a_chat_started_again`: carried, the old End,
+  maintain, a restart; nothing invented when it was off), `direct_conversation_owner_tests` (the replacement is
+  named before the old scope is retired).
+- Bench: share on in a chat, start it again (End on the other phone, then text); after the new chat is ready the
+  phone still shows sharing on, and after a board restart too; `carried=1` in the log.
+
+### OT-0502 A removed contact's text reaches the person as a chat request (I-415, D-328)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89dec` (step 17 set-up).
+
+- I-415: after the S24 used Remove from contacts, the Note20 (which still had the chat) sent "req two". It stayed
+  "Sent to your device"; nothing reached the S24 and the Note20 was not told. Remove erased the device's trust
+  entry with the pair's contact secret, so board B could no longer recognize the Note20's start-again request
+  (D-306) and dropped it.
+- D-328 (owner, 2026-12-17): B's board raises a chat request from A on B's phone with Accept / Decline, as D-306
+  does after End; on Accept the held text is delivered.
+- Fix: Remove from contacts now keeps the entry, marked removed (header bytes 12 to 15, one bit per entry): no
+  longer trusted, no contact, nothing sent to it, but its contact secret and counters stay. A request to start again
+  tagged with that secret is held as an ordinary chat request for the person (the existing people-nearby request
+  card, with the name the request carries), also while B is not discoverable, and never answered by itself. Accept
+  answers it (B's start is a person-accepted one); Not now sends nothing (SR-6). Each request's counter is taken
+  once (D-304), so a replayed copy makes no second card. Block and Unblock take the entry away whole; a removed
+  device can be blocked by key; a new chat makes it a contact again. An earlier build reads a record with a removed
+  mark as unreadable and fails closed.
+- Phone side (app session): B's card is the existing request path, no new frame. A's board cannot tell "removed,
+  waiting for B" from "B away", so it gives A no new delivery phase; on Accept, A's quiet restart runs as D-306.
+- Host tests: `discovery_board_tests` (`a_removed_contacts_request_waits_for_the_person`,
+  `a_replayed_removed_request_is_not_shown_again`), `direct_conversation_owner_tests` (the removed entry across a
+  restart, a new chat, Block; its request recognized by the policy, a forged one not; a mark on an empty entry is
+  an invalid record).
+- Bench: on B, Remove from contacts; A sends a text; B's phone shows a chat request from A within a few seconds of
+  A's restart request; Accept, and the text arrives.
+
 ### OT-0495 A chat being started again stays open and says so (I-419)
 
 Part of #100. Desk work; no board or phone touched.
