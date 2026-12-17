@@ -100,6 +100,27 @@ public:
         return std::nullopt;
     }
 
+    // D-328 (I-415): a removed device (not blocked) whose kept secret tags this request.
+    std::optional<IdentityKey> removed_asker(const wire::Request& request) override {
+        auto* trust = owner_.trust();
+        if (trust == nullptr || !owner_.load() || !trust->load()) return std::nullopt;
+        for (std::size_t i = 0; i < DirectTrust::kTrusted; ++i) {
+            const auto key = trust->key(i);
+            if (key == IdentityKey{} || !trust->removed(key) || owner_.blocked(key)) continue;
+            ContactSecret secret{};
+            if (!contact_secret(trust->mine(key), trust->theirs(key), secret)) continue;
+            const bool match = again_tag_matches(secret, request);
+            sodium_memzero(secret.data(), secret.size());
+            if (match) return key;
+        }
+        return std::nullopt;
+    }
+    bool accept_removed_counter(const IdentityKey& peer, std::uint32_t counter) override {
+        auto* trust = owner_.trust();
+        return trust != nullptr && owner_.load() && trust->load() && trust->removed(peer) && !owner_.blocked(peer) &&
+               trust->accept_seen(peer, counter);
+    }
+
 private:
     DirectConversationOwner& owner_;
 };

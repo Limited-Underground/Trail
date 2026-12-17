@@ -218,6 +218,7 @@ void DirectConversationRadio::close_live() {
     // through quiesce_and_retire when this conversation activates again or ends.
     claim_.reset();
     live_.reset();
+    heard_ms_.reset();
     renew_ = false;
 }
 
@@ -506,12 +507,25 @@ void DirectConversationRadio::keep_location(const location::v1::Frame& frame, st
         answer.until_ms = now + kAnswerWaitMs;
         return;
     }
+    if (frame.event == loc::Event::none) {
+        // I-412: the answer to this board's request when the other device had
+        // no fresh fix. Taken only while that request's window is open.
+        auto& asked = asked_[live_->slot];
+        if (!(asked.binding == live_->binding) || !asked.held || now < asked.at_ms ||
+            now - asked.at_ms >= kRequestWindowMs) return;
+        asked.no_fix = true;
+        asked.no_fix_ms = now;
+        ++location_counters_.none_received;
+        return;
+    }
     if (frame.event == loc::Event::stop) {
         pin = {};
         return;
     }
     pin = Pin{true, live_->binding, frame.position, frame.fix_age_ms, now};
     ++location_counters_.received;
+    // I-412: a position answers whatever "no position" said before.
+    if (asked_[live_->slot].binding == live_->binding) asked_[live_->slot].no_fix = false;
 }
 
 // This board's own position (requirement 7, D-286 to D-288): at once when
@@ -545,7 +559,20 @@ void DirectConversationRadio::share_location(std::uint64_t now) {
     // whatever the interval says, while this board still shares.
     auto& answer = answers_[live_->slot];
     if (!(answer.binding == live_->binding)) answer = Answer{live_->binding};
-    if (answer.due && (!share.sharing || now > answer.until_ms)) answer.due = false;
+    if (answer.due && !share.sharing) answer.due = false;
+    if (answer.due && now > answer.until_ms) {
+        // I-412: no fresh fix came in time: answer "no position right now",
+        // so the asking phone is not left waiting with nothing.
+        if (++location_sequence_ >= kDirectIdSequenceLimit) location_sequence_ = 1;
+        const loc::Frame none{{loc::ScopeKind::direct, scope}, loc::Event::none, {}, 0};
+        if (!text_->send_location(kDirectLocationIdBit | location_sequence_, none, now)) return;
+        position_in_flight_ = false;
+        answer.due = false;
+        answer.any = true;
+        answer.last_ms = now;
+        ++location_counters_.requests_answered_none;
+        return;
+    }
     const bool answering = answer.due;
     if (!share.sharing) {
         // Off: the next on sends at once.
@@ -626,6 +653,9 @@ DirectConversationRadio::PeerLocation DirectConversationRadio::peer_location(std
         if (asked.held && direct_location_scope_id(asked.binding.scope) == scope_id && now >= asked.at_ms &&
             now - asked.at_ms < kRequestWindowMs)
             out.asked = true;
+        if (asked.no_fix && direct_location_scope_id(asked.binding.scope) == scope_id && now >= asked.no_fix_ms &&
+            now - asked.no_fix_ms < kRequestWindowMs)
+            out.no_fix = true;
     }
     return out;
 }
@@ -937,15 +967,20 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
             rest_live(now);
             return true;
         }
-        if (accepted) answer(response);
+        if (accepted) {
+            heard_ms_ = now;  // I-411: the other board answers on this chat's keys
+            answer(response);
+        }
         return accepted || offer_frame(frame, size);
     }
     if (!packet_frame(frame, size) || !text_) return false;
     const auto ingress = text_->receive({frame, size}, now);
     // I-320: the other board answers on these keys (a new authenticated DATA
     // or ACK; a replayed duplicate does not count): no renewal is needed.
-    if (ingress != DirectTextSession::Ingress::refused && ingress != DirectTextSession::Ingress::duplicate)
+    if (ingress != DirectTextSession::Ingress::refused && ingress != DirectTextSession::Ingress::duplicate) {
         renew_ = false;
+        heard_ms_ = now;  // I-411
+    }
     switch (ingress) {
     case DirectTextSession::Ingress::delivered:
         take_inbound(now);

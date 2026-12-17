@@ -22,7 +22,10 @@ struct Scope {
 // request (D-288, D-291 item 3): asks the other device of a chat for a fresh
 // position. Chats only; a group frame never carries it. Older firmware
 // refuses the unknown event.
-enum class Event : std::uint8_t { position = 1, stop = 2, request = 3 };
+// none (I-412, bench 2026-12-17): the answer to a request when no fresh fix
+// came in time: "no position right now". Chats only, no position; older
+// firmware refuses it as it refuses request.
+enum class Event : std::uint8_t { position = 1, stop = 2, request = 3, none = 4 };
 
 struct Coordinates {
     std::int32_t latitude_e4{};

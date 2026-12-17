@@ -20,7 +20,7 @@
 // for a higher one, saved before the answer). So a request the target heard
 // never works again, after its time, a restart or anything else; one it never
 // heard can still start one pairing (I-372). A counter at
-// UINT32_MAX sends nothing more (Remove and a new chat start it again). A new
+// UINT32_MAX sends nothing more (Block, Unblock or a fresh entry start it again). A new
 // half from the other board (it made a new entry for this one) starts the
 // accepted counter again at 0.
 //
@@ -34,6 +34,14 @@
 // is empty). When the list is full, the oldest entry whose device has no chat
 // on this board goes. A record of an earlier layout (OTT1, OTT2 from earlier
 // builds of this work) reads as unreadable and fails closed.
+//
+// D-328 (I-415): Remove from contacts keeps the entry as removed: not trusted
+// any more (no request is answered by itself, it is no contact), but its
+// halves and counters stay, so a request to start again tagged with the pair's
+// secret is still recognized and shown to the person as a chat request. Bytes
+// 12 to 15 of the header hold one bit per removed entry (bit i, entry i;
+// little-endian); an earlier build reads such a record as unreadable and
+// fails closed. Block, Unblock and a new chat take the mark away.
 //
 // A record that cannot be read fails closed: nothing is trusted and
 // contacts-only reads as on; a write then starts a fresh record that keeps
@@ -94,13 +102,19 @@ public:
 
     [[nodiscard]] bool contains(const DirectTrustKey& key) const {
         if (!healthy() || !nonzero(key)) return false;
-        return std::any_of(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.key == key; });
+        return std::any_of(entries_.begin(), entries_.end(),
+                           [&](const Entry& e) { return e.key == key && !e.removed; });
+    }
+    // D-328: a key Remove from contacts took away, kept for its secret.
+    [[nodiscard]] bool removed(const DirectTrustKey& key) const {
+        const auto* e = find(key);
+        return e != nullptr && e->removed;
     }
     // Fails closed while the record cannot be read.
     [[nodiscard]] bool contacts_only() const { return !healthy() || (flags_ & kContactsOnly) != 0; }
     [[nodiscard]] std::size_t size() const {
         return static_cast<std::size_t>(
-            std::count_if(entries_.begin(), entries_.end(), [](const Entry& e) { return nonzero(e.key); }));
+            std::count_if(entries_.begin(), entries_.end(), [](const Entry& e) { return nonzero(e.key) && !e.removed; }));
     }
     // D-296: the halves of the contact secret kept for a trusted key (all zero: none yet).
     [[nodiscard]] DirectTrustHalf mine(const DirectTrustKey& key) const {
@@ -120,7 +134,7 @@ public:
         if (!nonzero(key) || !writable()) return std::nullopt;
         for (auto& e : entries_) {
             if (e.key != key) continue;
-            if (e.sent == UINT32_MAX) return std::nullopt;
+            if (e.removed || e.sent == UINT32_MAX) return std::nullopt;
             ++e.sent;
             dirty_ = true;
             if (!commit()) return std::nullopt;
@@ -183,12 +197,30 @@ public:
             place->seen = 0;
         }
         place->key = key;
+        place->removed = false;
         place->order = ++next_order_;
         dirty_ = true;
         return save ? commit() : true;
     }
     bool add(const DirectTrustKey& key, bool save = true) {
         return add(key, [](const DirectTrustKey&) { return false; }, save);
+    }
+    // D-328: Remove from contacts. The entry stays, marked removed, while it
+    // holds both halves of a contact secret; without them it goes. A key that
+    // is not there succeeds without a write.
+    bool retire(const DirectTrustKey& key) {
+        if (!nonzero(key) || !writable()) return false;
+        for (auto& e : entries_) {
+            if (e.key != key) continue;
+            if (e.mine == DirectTrustHalf{} || e.theirs == DirectTrustHalf{}) {
+                e = {};
+            } else {
+                if (e.removed) continue;
+                e.removed = true;
+            }
+            dirty_ = true;
+        }
+        return commit();
     }
     // Removing a key that is not there succeeds without a write.
     bool remove(const DirectTrustKey& key) {
@@ -232,6 +264,7 @@ private:
         DirectTrustHalf mine{}, theirs{};
         std::uint32_t sent{0}, seen{0};
         std::uint32_t order{0};
+        bool removed{false};  // D-328
     };
     const Entry* find(const DirectTrustKey& key) const {
         if (!healthy() || !nonzero(key)) return nullptr;
@@ -292,6 +325,10 @@ private:
         std::copy(kMagic.begin(), kMagic.end(), bytes.begin());
         bytes[4] = flags_;
         put_u32(bytes.data() + 8, next_order_);
+        std::uint32_t removed = 0;
+        for (std::size_t i = 0; i < kTrusted; ++i)
+            if (entries_[i].removed) removed |= std::uint32_t{1} << i;
+        put_u32(bytes.data() + 12, removed);
         for (std::size_t i = 0; i < kTrusted; ++i) {
             auto* out = bytes.data() + kHeaderBytes + i * kEntryBytes;
             std::copy(entries_[i].key.begin(), entries_[i].key.end(), out);
@@ -308,15 +345,20 @@ private:
     // Checked whole before anything is taken from it.
     static bool valid(const Bytes& bytes) {
         if (!std::equal(kMagic.begin(), kMagic.end(), bytes.begin())) return false;
-        if ((bytes[4] & ~kContactsOnly) != 0 || bytes[5] || bytes[6] || bytes[7] ||
-            bytes[12] || bytes[13] || bytes[14] || bytes[15]) return false;
+        if ((bytes[4] & ~kContactsOnly) != 0 || bytes[5] || bytes[6] || bytes[7]) return false;
         const auto next = get_u32(bytes.data() + 8);
+        const auto removed = get_u32(bytes.data() + 12);
         for (std::size_t i = 0; i < kTrusted; ++i) {
             const auto* in = entry_at(bytes, i);
             const bool used = std::any_of(in, in + 32, [](std::uint8_t v) { return v != 0; });
             const auto order = get_u32(in + 72);
             if (used != (order != 0) || order > next) return false;
             if (!used && std::any_of(in + 32, in + 72, [](std::uint8_t v) { return v != 0; })) return false;
+            // D-328: only an entry with both halves is kept as removed.
+            if ((removed >> i) & 1U) {
+                if (!used || std::all_of(in + 32, in + 48, [](std::uint8_t v) { return v == 0; }) ||
+                    std::all_of(in + 48, in + 64, [](std::uint8_t v) { return v == 0; })) return false;
+            }
             for (std::size_t j = 0; used && j < i; ++j)
                 if (std::equal(in, in + 32, entry_at(bytes, j))) return false;
         }
@@ -331,6 +373,7 @@ private:
             entries_[i].sent = get_u32(in + 64);
             entries_[i].seen = get_u32(in + 68);
             entries_[i].order = get_u32(in + 72);
+            entries_[i].removed = ((get_u32(bytes.data() + 12) >> i) & 1U) != 0;
         }
         flags_ = bytes[4];
         next_order_ = get_u32(bytes.data() + 8);
