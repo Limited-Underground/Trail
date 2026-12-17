@@ -424,8 +424,11 @@ internal class BleConfigurationSession(
             val applied=result?.kind==0x82 && request.kind==2 && named && request.revision!=ULong.MAX_VALUE &&
                 result.revision==request.revision+1u && result.name==request.name && result.visible==request.visible
             if(publicPrerequisites() && (absent || snapshot || applied)) {
+                // I-407 (2026-12-16 bench): a device answers with no saved profile (after its state was erased or a
+                // factory reset) as visible with no name, and is not discoverable: it needs a name too
+                // (BoardDiscovery::discoverable). Discoverable says what the device does.
                 update(state.copy(busy=false,publicName=result!!.name.ifEmpty { null },
-                    publiclyDiscoverable=result.visible,publicRevision=result.revision,
+                    publiclyDiscoverable=result.visible && named,publicRevision=result.revision,
                     notice=if(applied) "Your device confirmed your profile was saved.\nSaving it doesn't make you visible yet." else "Your device confirmed your saved profile."))
             } else uncertainPublic()
             return true

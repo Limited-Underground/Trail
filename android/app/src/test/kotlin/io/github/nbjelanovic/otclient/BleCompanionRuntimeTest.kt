@@ -2325,7 +2325,7 @@ class BleCompanionRuntimeTest {
             io.github.nbjelanovic.otprotocol.CompanionPublicProfilePayload(kind,revision=revision,name=name,visible=visible)))
         assertTrue(f.runtime.readPublicProfile());assertEquals(8,f.last().kind)
         f.respond(0x8a,payload(0x81))
-        assertEquals(0uL,state().publicRevision);assertEquals(true,state().publiclyDiscoverable)
+        assertEquals(0uL,state().publicRevision);assertEquals(false,state().publiclyDiscoverable)  // I-407: no name
         assertTrue(f.runtime.writePublicProfile("Rider",false));assertNull(state().publicRevision)
         val mutation=f.last();val requested=checkNotNull(codec.decode(mutation.payload))
         assertEquals("Rider",requested.name);assertFalse(requested.visible)
