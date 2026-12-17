@@ -373,6 +373,9 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+Request location now says "They have no location right now" when the other device answers without a fresh position
+(I-412 app side; firmware half and bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0499-request-location-says-when-they-have-no-position-right-now-i-412-app-side)).
 The message box now stops at the device's limit instead of taking more than one message holds, and a
 "Joined" note goes once its group is left and cleared (I-395; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0484-the-message-box-stops-at-the-limit-a-joined-note-goes-with-its-group-i-395)).

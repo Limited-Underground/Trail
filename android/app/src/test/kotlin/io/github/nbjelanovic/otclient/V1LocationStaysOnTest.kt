@@ -139,6 +139,21 @@ class V1LocationStaysOnTest {
         assertFalse(model.status(group).canRequest)
     }
 
+    @Test fun aRequestTheOtherDeviceCouldNotAnswerSaysSo() {
+        // I-412 (2026-12-17 bench): Request location got no answer and no word: the other device had no fresh fix.
+        model.answered(chat, reply(CompanionLocationOperation.STATE, CompanionLocationFlags.PEER_SHARES))
+        assertFalse(model.status(chat).peerNoFix)
+        model.answered(chat, reply(CompanionLocationOperation.STATE,
+            CompanionLocationFlags.PEER_SHARES or CompanionLocationFlags.PEER_NO_FIX))
+        assertTrue(model.status(chat).peerNoFix)
+        // The device clears it (a position came, or 60 s went by).
+        model.answered(chat, reply(CompanionLocationOperation.STATE, CompanionLocationFlags.PEER_SHARES))
+        assertFalse(model.status(chat).peerNoFix)
+        // Groups never have it.
+        model.answered(group, reply(CompanionLocationOperation.STATE, CompanionLocationFlags.PEER_NO_FIX))
+        assertFalse(model.status(group).peerNoFix)
+    }
+
     @Test fun aChatOrGroupThatWentAwayNeverKeepsThePhoneGpsOn() {
         model.answered(group, reply(CompanionLocationOperation.STATE, CompanionLocationFlags.SHARING))
         assertTrue(model.phoneWanted)
