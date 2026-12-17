@@ -4,7 +4,7 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
-### OT-0502 A text waiting for a removed contact says Waiting for them to accept (I-415 app side, D-328)
+### OT-0502 A text waiting for a removed contact says Waiting for them to answer (I-415 app side, D-328)
 
 Part of #100. Desk work; no board or phone touched.
 
@@ -16,11 +16,14 @@ Part of #100. Desk work; no board or phone touched.
   tell "removed, waiting" from "away"; the phone goes by its own state.
 - App side: while this phone's device has asked the other device to start the chat again (the quiet D-306 restart
   after an unanswered text, or a start again from Contacts) and it has not answered, the chat's texts that have not
-  reached the other device say "Waiting for them to accept". Once the start is answered the chat sets up as after
+  reached the other device say "Waiting for them to answer". Once the start is answered the chat sets up as after
   D-306 and the held texts go under the new chat. The other phone needs no app change: its existing request card
   offers Accept and Not now.
-- Checks: `V1EndRemoveBlockTest.aContactsUnansweredTextRestartsTheChatByItselfWithNothingShown` (extended); full
-  Android matrix (see PR).
+- The words are "Waiting for them to answer", not "accept": the phone cannot tell a removed contact (who sees a chat
+  request) from one who is only away, and the words must be true in both. They go once the device reports an answer
+  (the chat sets up) or no answer (the ask ran out); a text that reaches the other device shows its usual state.
+- Checks: `V1EndRemoveBlockTest.aContactsUnansweredTextRestartsTheChatByItselfWithNothingShown` (extended),
+  `V1PeopleNearbyTest.aStartAgainWaitsForAnAnswerOnlyUntilItComes`; full Android matrix (see PR).
 
 ### OT-0495 A chat being started again stays open and says so (I-419)
 
