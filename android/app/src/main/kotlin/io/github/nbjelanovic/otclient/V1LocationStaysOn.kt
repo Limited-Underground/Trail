@@ -84,6 +84,8 @@ internal data class V1LocationScopeStatus(
     val canRequest: Boolean,
     /** A chat only: a request went less than 60 s ago. */
     val requestOut: Boolean,
+    /** I-412, a chat only: the other device answered the last request with "no position right now". */
+    val peerNoFix: Boolean = false,
 ) {
     val on: Boolean get() = sharing == V1MySharing.DEVICE_GPS || sharing == V1MySharing.PHONE_GPS ||
         sharing == V1MySharing.NO_FIX
@@ -159,7 +161,8 @@ internal class V1LocationStaysOn(private val nowMs: () -> Long) {
         val now = nowMs()
         val localOut = requestedAt[key]?.let { now >= it && now - it < LOCATION_REQUEST_AGAIN_MS } == true
         val out = chat && (localOut || flags and CompanionLocationFlags.REQUEST_OUT != 0)
-        return V1LocationScopeStatus(sharing, on && boardFix == false, peer, peer && !out, out)
+        return V1LocationScopeStatus(sharing, on && boardFix == false, peer, peer && !out, out,
+            chat && flags and CompanionLocationFlags.PEER_NO_FIX != 0)
     }
 
     /** A screen showing this chat or group wants its answer soon. */
