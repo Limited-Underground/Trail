@@ -48,6 +48,20 @@ struct BoardDiscoveryTiming {
 
 inline constexpr std::size_t kDiscoveryOutbox = 6;
 
+// I-411 (bench 2026-12-17): the chat that works on this board now. After a
+// board restart its phone, whose texts had gone unanswered meanwhile, asked to
+// start the chat again (D-306) a few seconds after the chat had come back by
+// itself; both boards then claimed the start and closed the working chat for
+// about a minute. A start again with the other device of a working chat is
+// out of date: it is neither sent nor claimed.
+class LiveChatPort {
+public:
+    virtual ~LiveChatPort() = default;
+    // The other device of the chat this board holds, while that chat works
+    // (the other board was heard on its keys lately); none otherwise.
+    [[nodiscard]] virtual std::optional<IdentityKey> live_peer(std::uint64_t now_ms) const = 0;
+};
+
 class BoardDiscovery final : public DirectDiscoveryPort {
 public:
     BoardDiscovery(security::SecureRandomSource& random, const IdentityKey& identity, BoardDiscoveryTiming timing = {},
@@ -76,6 +90,8 @@ public:
         policy_ = policy;
         requests_.set_policy(policy);
     }
+    // I-411: the working chat, if any (none: every start stands).
+    void set_live_chat(const LiveChatPort* chat) { live_chat_ = chat; }
     // D-295: the phone is linked now (it can run a pairing). phone_gone clears it.
     void set_phone_linked(bool linked) { phone_linked_ = linked; }
 
@@ -116,12 +132,16 @@ public:
     // I-391 (bench 2026-12-16): what became of each answer to this board's
     // request, for the bench log (counts only). An answer taken makes a start;
     // the phone reads it (OTDC 25), claims it with its begin, or the start's
-    // 2-minute window ends unclaimed.
+    // 2-minute window ends unclaimed. I-411: or it is dropped because the chat
+    // it would start again works (live), and a request to start a working chat
+    // again is not sent (again_refused_live).
     struct StartCounters {
         std::uint32_t answers_taken{0}, starts_read{0}, starts_claimed{0}, starts_expired{0};
+        std::uint32_t starts_live{0}, again_refused_live{0};
         bool operator==(const StartCounters& o) const {
             return answers_taken == o.answers_taken && starts_read == o.starts_read &&
-                   starts_claimed == o.starts_claimed && starts_expired == o.starts_expired;
+                   starts_claimed == o.starts_claimed && starts_expired == o.starts_expired &&
+                   starts_live == o.starts_live && again_refused_live == o.again_refused_live;
         }
     };
     [[nodiscard]] StartCounters start_counters(std::uint64_t now_ms) {
@@ -182,6 +202,9 @@ private:
     bool phone_linked_{false};
     // I-391: the start counters, and which held starts the phone has read.
     void expire_starts(std::uint64_t now_ms);
+    // I-411: drops each start again with the other device of the working chat.
+    void drop_live_starts(std::uint64_t now_ms);
+    const LiveChatPort* live_chat_{nullptr};
     StartCounters start_counters_{};
     ProbeCounters probe_counters_{};
     std::array<bool, kPendingStarts + 1> start_read_{};
