@@ -90,9 +90,17 @@ class V1EndRemoveBlockTest {
         assertNull(h.session.state().people.again)
         assertFalse(h.session.state().chats.single().pause.paused)
         h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        // D-328 (I-415): asked and not answered (they may have removed this phone): the text waits for them to accept,
+        // not "Sent to your device".
+        val asked = h.session.state().chats.single()
+        assertTrue(asked.awaitingAccept)
+        assertEquals(V1DirectChatRules.WAITING_FOR_ACCEPT,
+            V1DirectChatRules.deliveryText(asked.messages.single(), asked.awaitingAccept))
         h.pollFor<CompanionDirectCommand.ReadStart>(20); h.answer(startAsker())
         assertTrue(h.session.poll())
         assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.START, 482913, peopleNearby = true), h.last.second)
+        // They accepted: the chat is being set up, so the text no longer waits for an Accept.
+        assertFalse(h.session.state().chats.single().awaitingAccept)
         h.answer(plainOf(CompanionDirectOperation.BEGIN))
         assertTrue(h.session.poll()); h.answer(reviewed(peer, scope2))
         val renewed = CompanionDirectBinding(peer, scope2)

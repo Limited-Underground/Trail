@@ -127,6 +127,7 @@ public:
                 std::copy(key.begin(), key.end(), identity.begin());
                 discovery_.emplace(random_proxy(), identity);
                 discovery_->set_policy(policy_);
+                discovery_->set_live_chat(&live_chat_);
                 bound_.attach(*discovery_);
                 // The new owner needs the profile too.
                 profile_loaded_ = false;
@@ -166,11 +167,15 @@ public:
         if (discovery_) {
             const auto counts = discovery_->start_counters(now_ms);
             if (!(counts == logged_counts_)) {
-                ESP_LOGI(kTag, "people nearby: answers taken=%lu starts read=%lu claimed=%lu expired unclaimed=%lu",
+                ESP_LOGI(kTag,
+                         "people nearby: answers taken=%lu starts read=%lu claimed=%lu expired unclaimed=%lu "
+                         "dropped chat works=%lu again refused chat works=%lu",
                          static_cast<unsigned long>(counts.answers_taken),
                          static_cast<unsigned long>(counts.starts_read),
                          static_cast<unsigned long>(counts.starts_claimed),
-                         static_cast<unsigned long>(counts.starts_expired));
+                         static_cast<unsigned long>(counts.starts_expired),
+                         static_cast<unsigned long>(counts.starts_live),
+                         static_cast<unsigned long>(counts.again_refused_live));
                 logged_counts_ = counts;
             }
             // I-407: what became of others' probes (counts only).
@@ -205,6 +210,13 @@ private:
         if (change == Change::replaced) ESP_LOGI(kTag, "people nearby: another phone session; earlier state forgotten");
         if (change == Change::new_owner) ESP_LOGI(kTag, "people nearby: another owner; waiting requests forgotten too");
     }
+    // I-411: the chat that works now, from the chat radio.
+    struct LiveChat final : companion::discovery::LiveChatPort {
+        std::optional<companion::discovery::IdentityKey> live_peer(std::uint64_t now_ms) const override {
+            return direct_radio().live_peer(now_ms);
+        }
+    };
+    LiveChat live_chat_;
     std::optional<companion::discovery::BoardDiscovery> discovery_;
     companion::discovery::BoardDiscovery::StartCounters logged_counts_{};
     companion::discovery::BoardDiscovery::ProbeCounters logged_probes_{};
@@ -307,6 +319,10 @@ public:
     }
     std::uint64_t ready_session(const DirectBinding& binding) const override {
         return radio_ ? radio_->ready_session(binding) : 0;
+    }
+    // I-413: the chat started again keeps the person's sharing choice.
+    void replacing(const DirectBinding& old_binding, const DirectBinding& fresh) override {
+        if (radio_) radio_->chat_replaced(old_binding, fresh);
     }
 
     // DirectLinkPort
@@ -482,6 +498,9 @@ public:
     void conversation_ended(std::uint64_t scope_id) override {
         if (auto* owner = companion_location_owner_started()) owner->conversation_ended(scope_id);
     }
+    void conversation_replaced(std::uint64_t from_scope_id, std::uint64_t to_scope_id) override {
+        if (auto* owner = companion_location_owner_started()) owner->conversation_replaced(from_scope_id, to_scope_id);
+    }
 };
 
 companion::DirectConversationOwner* g_owner = nullptr;
@@ -572,7 +591,8 @@ public:
     std::uint8_t peer_flags(std::uint64_t scope_id, std::uint64_t now_ms) override {
         const auto peer = direct_radio().peer_location(scope_id, now_ms);
         return static_cast<std::uint8_t>((peer.shares ? companion::kConfigurationLocationPeerShares : 0) |
-                                         (peer.asked ? companion::kConfigurationLocationRequestOut : 0));
+                                         (peer.asked ? companion::kConfigurationLocationRequestOut : 0) |
+                                         (peer.no_fix ? companion::kConfigurationLocationPeerNoFix : 0));
     }
 };
 }  // namespace
@@ -617,6 +637,12 @@ void log_direct_location() {
         ESP_LOGI(kTag, "location request answered total=%u", static_cast<unsigned>(now.requests_answered));
     if (now.requests_refused != last.requests_refused)
         ESP_LOGI(kTag, "location request refused total=%u", static_cast<unsigned>(now.requests_refused));
+    // I-412: "no position right now", sent and received.
+    if (now.requests_answered_none != last.requests_answered_none)
+        ESP_LOGI(kTag, "location request answered no position total=%u",
+                 static_cast<unsigned>(now.requests_answered_none));
+    if (now.none_received != last.none_received)
+        ESP_LOGI(kTag, "location no position received total=%u", static_cast<unsigned>(now.none_received));
     last = now;
     // I-213: collected receipts, counts only.
     static companion::DirectConversationRadio::ReceiptCounters last_receipts{};

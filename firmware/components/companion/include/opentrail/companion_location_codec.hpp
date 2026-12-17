@@ -36,7 +36,10 @@ inline constexpr std::uint8_t kConfigurationLocationPhoneFix = 0x04;  // it hold
 // be offered), and a request went in the last 60 s (another is refused).
 inline constexpr std::uint8_t kConfigurationLocationPeerShares = 0x08;
 inline constexpr std::uint8_t kConfigurationLocationRequestOut = 0x10;
-inline constexpr std::uint8_t kConfigurationLocationFlags = 0x1f;
+// I-412: a chat only: the other device answered this device's request with
+// "no position right now" in the last 60 s, and no position came since.
+inline constexpr std::uint8_t kConfigurationLocationPeerNoFix = 0x20;
+inline constexpr std::uint8_t kConfigurationLocationFlags = 0x3f;
 
 // Whether a chat or group a kept sharing choice names is still one this board
 // may share with. unknown: not known yet (storage not read); the choice stays.
