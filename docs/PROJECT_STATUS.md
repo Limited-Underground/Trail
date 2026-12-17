@@ -385,6 +385,9 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+Enter code now opens fresh instead of showing an earlier chat's result, and the keyboard's Done connects once the 6
+digits are in (I-417; host-tested in a topic, phone check pending; [progress
+entry](PROGRESS_LOG.md#ot-0497-enter-code-starts-fresh-and-done-connects-i-417)).
 A text to someone who removed this phone now says "Waiting for them to answer" while the chat is asked to start
 again (D-328; I-415 app side; firmware half and bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0502-a-text-waiting-for-a-removed-contact-says-waiting-for-them-to-answer-i-415-app-side-d-328)).
