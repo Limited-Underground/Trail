@@ -102,6 +102,19 @@ void BoardDiscovery::expire_starts(std::uint64_t now_ms) {
     }
 }
 
+void BoardDiscovery::drop_live_starts(std::uint64_t now_ms) {
+    if (live_chat_ == nullptr) return;
+    const auto peer = live_chat_->live_peer(now_ms);
+    if (!peer) return;
+    for (std::size_t i = 0; i < starts_.size(); ++i) {
+        if (starts_[i] && starts_[i]->again && candidate_matches(*starts_[i], *peer)) {
+            starts_[i].reset();
+            start_read_[i] = false;
+            ++start_counters_.starts_live;
+        }
+    }
+}
+
 void BoardDiscovery::pull_starts(std::uint64_t now_ms) {
     expire_starts(now_ms);
     while (auto start = requests_.take_start(now_ms)) {
@@ -311,6 +324,12 @@ DirectConfigurationResult BoardDiscovery::discovery(const DirectConfigurationCom
                 break;
             }
             if (!responder_.has_name()) { result.status = Status::refused; break; }
+            // I-411: the chat with this device works: nothing to start again.
+            if (live_chat_ != nullptr && live_chat_->live_peer(now_ms) == std::optional<IdentityKey>{peer}) {
+                ++start_counters_.again_refused_live;
+                result.status = Status::busy;
+                break;
+            }
             // D-304: the request's counter is saved before it goes.
             const auto counter = policy_->next_again_counter(peer);
             if (!counter) { result.status = Status::busy; break; }
@@ -362,6 +381,7 @@ DirectConfigurationResult BoardDiscovery::discovery(const DirectConfigurationCom
         }
         case Op::start: {
             pull_starts(now_ms);
+            drop_live_starts(now_ms);
             const std::optional<PairingStart>* oldest = nullptr;
             for (const auto& s : starts_) {
                 if (s && s->machine_deadline_ms > now_ms &&
@@ -396,6 +416,7 @@ std::optional<PairingStart> BoardDiscovery::claim_start(PairingRole role, std::u
     now_ms = seen(now_ms);
     latest_ms_ = now_ms;
     pull_starts(now_ms);
+    drop_live_starts(now_ms);
     for (auto& s : starts_) {
         if (s && s->machine_deadline_ms > now_ms && s->role == role && s->code == code) {
             auto claimed = s;
@@ -412,6 +433,7 @@ bool BoardDiscovery::start_waiting(bool initiator, std::uint32_t code, std::uint
     now_ms = seen(now_ms);
     latest_ms_ = now_ms;
     pull_starts(now_ms);
+    drop_live_starts(now_ms);
     const auto role = initiator ? PairingRole::initiator : PairingRole::responder;
     for (const auto& s : starts_)
         if (s && s->machine_deadline_ms > now_ms && s->role == role && s->code == code) return true;

@@ -1332,6 +1332,14 @@ void radio_conversation() {
     CHECK(radio_a.delivery(slot_a, gen_a, 7, phase) == DirectResult::ok &&
           phase == DirectConfigurationDelivery::delivered);
 
+    f5_test::active_case = "I-411: the chat works while the other board is heard on its keys";
+    // B heard A's text, A heard B's ACK: each holds a working chat with the
+    // other for a minute after it last heard it, then none.
+    CHECK(radio_b->live_peer(b.now) == std::optional<DirectIdentity>{binding_b->peer});
+    CHECK(radio_a.live_peer(a.now) == std::optional<DirectIdentity>{binding_a->peer});
+    CHECK(!radio_a.live_peer(a.now + DirectConversationRadio::kLiveChatHeardMs));
+    CHECK(!radio_b->live_peer(b.now + DirectConversationRadio::kLiveChatHeardMs));
+
     f5_test::active_case = "I-396: chat pass step times";
     CHECK((radio_a.take_step_times() == std::array<std::uint32_t, DirectConversationRadio::kSteps>{}));
     static std::int64_t fake_us = 0;
@@ -1664,14 +1672,34 @@ void radio_conversation() {
     air2.run(3000);
     CHECK(radio_b->location_counters().requests_received == 4 && radio_b->location_counters().requests_refused == 1 &&
           radio_b->location_counters().requests_answered == 3);
-    where_b.has_fix = false;  // no fix until the 45 s are over: no answer at all
+    // I-412 (bench 2026-12-17): no fix until the 45 s are over: B answers
+    // "no position right now" (it used to send nothing, and the asking phone
+    // was never told). A late fix sends no second answer.
+    where_b.has_fix = false;
     air2.skip(61000);
     CHECK(radio_a.request_location(scope_id, a.now) == Request::sent);
     air2.run(3000);
+    CHECK(!radio_a.peer_location(scope_id, a.now).no_fix);
     air2.skip(46000);
     where_b.has_fix = true;
     air2.run(3000);
     CHECK(radio_b->location_counters().requests_received == 5 && radio_b->location_counters().requests_answered == 3);
+    CHECK(radio_b->location_counters().requests_answered_none == 1 && radio_a.location_counters().none_received == 1);
+    peer = radio_a.peer_location(scope_id, a.now);
+    CHECK(peer.no_fix && peer.shares && peer.asked);
+    CHECK(radio_a.location(slot_a, gen_a3, pin) == DirectResult::ok);  // B's earlier position stays
+    air2.skip(20000);  // the request's minute is over; the answer still shows
+    peer = radio_a.peer_location(scope_id, a.now);
+    CHECK(peer.no_fix && !peer.asked);
+    CHECK(radio_a.request_location(scope_id, a.now) == Request::sent);  // a new request clears it
+    CHECK(!radio_a.peer_location(scope_id, a.now).no_fix);
+    air2.run(3000);  // within a minute of B's last answer: refused, as any second answer
+    CHECK(radio_b->location_counters().requests_refused == 2 && radio_b->location_counters().requests_answered == 3);
+    air2.skip(61000);
+    CHECK(radio_a.request_location(scope_id, a.now) == Request::sent);
+    air2.run(3000);  // B has a fix now: a position answers
+    CHECK(radio_b->location_counters().requests_answered == 4 && radio_b->location_counters().requests_answered_none == 1);
+    CHECK(!radio_a.peer_location(scope_id, a.now).no_fix && radio_a.location_counters().none_received == 1);
 
     f5_test::active_case = "D-288: a request is refused when the other does not share";
     air2.skip(61000);
@@ -1679,13 +1707,13 @@ void radio_conversation() {
     where_b.sharing = false;
     CHECK(radio_a.request_location(scope_id, a.now) == Request::sent);
     air2.run(200);  // both frames into their sessions, then on air: the request meets B not sharing
-    CHECK(radio_b->location_counters().requests_received == 6 && radio_b->location_counters().requests_refused == 2);
+    CHECK(radio_b->location_counters().requests_received == 8 && radio_b->location_counters().requests_refused == 3);
     air2.run(3000);
     CHECK(radio_a.location(slot_a, gen_a3, pin) == DirectResult::busy);  // B's stop cleared it
     air2.skip(61000);
     CHECK(radio_a.request_location(scope_id, a.now) == Request::not_sharing);
     CHECK(!radio_a.peer_location(scope_id, a.now).shares);
-    CHECK(radio_b->location_counters().requests_answered == 3);
+    CHECK(radio_b->location_counters().requests_answered == 4 && radio_b->location_counters().requests_answered_none == 1);
     radio_a.bind_location(nullptr);
     radio_b->bind_location(nullptr);
 

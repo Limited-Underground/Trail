@@ -1493,10 +1493,15 @@ void location_stays_on_codec_uses_body_version_two() {
     bad.lease = 1;
     EXPECT(!result(bad));
     bad = state;
-    bad.flags = 0x20;
+    bad.flags = 0x40;
     EXPECT(!result(bad));
     state.flags = kConfigurationLocationPeerShares | kConfigurationLocationRequestOut;
     EXPECT(result(state) && reply[3] == 0x18);
+    // I-412: "no position right now" is the next flag.
+    state.flags = kConfigurationLocationPeerShares | kConfigurationLocationPeerNoFix;
+    EXPECT(result(state) && reply[3] == 0x28);
+    EXPECT(decode_configuration_location_result(reply.data(), reply.size()).value.flags == 0x28);
+    state.flags = kConfigurationLocationPeerShares | kConfigurationLocationRequestOut;
     ConfigurationLocationResult asked{Op::request, Status::ok, 77, 5, 0};
     EXPECT(result(asked) && reply[0] == 2 && reply[1] == 10);
     bad = state;
