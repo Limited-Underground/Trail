@@ -310,6 +310,10 @@ Clear now frees a group's message records, so a board is no longer limited to ab
 The boards' group store refused those erases, so on the 12-16 bench Clear freed nothing; it now erases them
 (I-160; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0491-clear-frees-a-groups-message-records-on-the-board-i-160)).
+After a board restart the phone could start a chat again seconds after it had come back by itself, closing it for
+a minute; a chat that works is no longer started again, and Request location with no fresh fix now gets "no
+position right now" (I-411, I-412; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0494-a-working-chat-is-not-started-again-no-fix-answers-no-position-i-411-i-412)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).
