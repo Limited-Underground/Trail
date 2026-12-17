@@ -383,6 +383,36 @@ class V1PeopleNearbyTest {
         assertEquals(listOf("Lea", "Bo"), h.people.people.map { it.heard.name })
     }
 
+    @Test
+    fun theListIsReadWhileAChatIsStartedAgain() {
+        // I-416 (2026-12-17 bench): the Note20's quiet D-306 restart with camp b (after an unanswered text) took every
+        // read, so people nearby never read its list and camp b, which answered the search, was not shown.
+        val people = V1PeopleNearby { 50_000L }
+        val contact = V1ContactMemory { 1L }.let { it.remember(key(1), "camp b", MeshTrailContactSource.NEARBY); it.all().single() }
+        val again = assertIs<CompanionDirectCommand.Again>(people.startAgain(contact, "camp b", quiet = true))
+        assertNull(people.onResult(again, checkNotNull(CompanionDirectConfigurationCodec.decodeResult(
+            plain(CompanionDirectOperation.AGAIN)))))
+        assertEquals(CompanionDirectCommand.ReadOutgoing, people.poll())
+        people.open()
+        val reads = List(4) { people.poll() }
+        assertEquals(2, reads.count { it == CompanionDirectCommand.ReadHeard(0) })
+        assertEquals(2, reads.count { it == CompanionDirectCommand.ReadOutgoing })
+        // Before the device took the start again, only the list is read.
+        val first = V1PeopleNearby { 50_000L }
+        first.startAgain(contact, "camp b", quiet = true)
+        first.open()
+        assertEquals(CompanionDirectCommand.ReadHeard(0), first.poll())
+        // A contact who answers is shown, marked as in your contacts.
+        val h = Harness()
+        h.connect()
+        h.store.contacts.remember(key(1), "camp b", MeshTrailContactSource.NEARBY)
+        assertTrue(h.session.submit(V1DirectAction.WatchPeople(true)))
+        h.answer(plain(CompanionDirectOperation.SEARCH))
+        h.readList(listOf(heard(0, key(1), "camp b", 1)))
+        assertEquals(MeshTrailPersonMark.Known("camp b"), h.people.people.single().mark)
+        assertEquals("In your contacts", V1PeopleNearbyText.KNOWN)
+    }
+
     // Board results (firmware OTDC v1 layout).
     private fun header(size: Int, op: CompanionDirectOperation, status: CompanionDirectStatus = CompanionDirectStatus.OK) =
         ByteArray(size).also { "OTDC".encodeToByteArray().copyInto(it); it[4] = 1; it[5] = op.wire.toByte(); it[6] = status.wire.toByte() }
