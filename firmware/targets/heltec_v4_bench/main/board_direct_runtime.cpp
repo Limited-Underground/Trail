@@ -308,6 +308,13 @@ public:
     std::uint64_t ready_session(const DirectBinding& binding) const override {
         return radio_ ? radio_->ready_session(binding) : 0;
     }
+    // I-414: Decline tells the other board; the attempt ends by itself after.
+    bool decline(const SelectedEnrollmentRequest& request) override {
+        return pairing_ != nullptr && pairing_->decline_direct(request);
+    }
+    bool declined(const SelectedEnrollmentRequest& request) override {
+        return pairing_ != nullptr && pairing_->direct_declined(request);
+    }
 
     // DirectLinkPort
     std::uint16_t connection_handle() noexcept override { return companion_configuration_connection(); }

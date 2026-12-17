@@ -125,6 +125,13 @@ public:
     // The direct attempt for exactly this request ended without pairing.
     bool direct_failed(const companion::SelectedEnrollmentRequest&) const;
     void cancel_direct(const companion::SelectedEnrollmentRequest&);
+    // I-414 (D-323): the person declined the reviewed chat before this board
+    // voted: the attempt sends a signed abort vote, answers the other board's
+    // repeats with it for a few seconds, then ends. False: not possible now.
+    bool decline_direct(const companion::SelectedEnrollmentRequest&);
+    // I-414: the direct attempt for exactly this request ended because the
+    // other board's signed abort vote arrived.
+    bool direct_declined(const companion::SelectedEnrollmentRequest&) const;
 
 private:
     using Session = security_evaluation::EnrollmentCandidateSession;
@@ -184,6 +191,8 @@ private:
     // The last direct attempt that ended without pairing, until the phone's
     // request is cancelled or another direct attempt starts.
     std::optional<companion::SelectedEnrollmentRequest> direct_failed_;
+    std::optional<companion::SelectedEnrollmentRequest> direct_declined_;  // I-414
+    bool peer_declined_{false};  // the attempt ending now: the other board declined
 };
 
 }  // namespace opentrail::target::heltec_v4_bench

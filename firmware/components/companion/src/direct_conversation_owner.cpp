@@ -208,6 +208,7 @@ bool DirectConversationOwner::blocked(const DirectIdentity& peer) const {
 void DirectConversationOwner::cancel() {
     const auto pending = request_.request();
     if (request_.cancel_exact(pending)) pairing_.cancel(pending);
+    declining_ = false;
     local_vote_.reset();
     reserved_.reset();
     replacing_.reset();
@@ -267,6 +268,7 @@ DirectResult DirectConversationOwner::check(const DeviceNameAuthority& current,
                                             const SelectedEnrollmentRequest& ticket) {
     if (!healthy_) return DirectResult::unavailable;
     if (!request_.pending() || !same_ticket(request_.request(), ticket)) return DirectResult::stale;
+    if (declining_) return DirectResult::stale;  // I-414: declined here; nothing more for this request
     observe(current, ticket.connection_handle);
     return request_.pending() ? DirectResult::ok : DirectResult::expired;
 }
@@ -277,6 +279,12 @@ DirectResult DirectConversationOwner::begin(
     if (!healthy_) return DirectResult::unavailable;
     if (role == CompanionEnrollmentRole::none || code == 0 || delivery == 0) return DirectResult::refused;
     if (delivery <= last_delivery_) return DirectResult::stale;
+    // I-414: a declined attempt still telling the other board holds the request
+    // a few seconds; once it ended, it goes.
+    if (declining_) {
+        if (request_.pending() && !pairing_.failed(request_.request())) return DirectResult::busy;
+        cancel();
+    }
     if (request_.pending()) observe(current, request_.request().connection_handle);
     const auto result = request_.admit(current, handle, delivery, exchange, role, code, people_nearby);
     if (result == SelectedEnrollmentRequestResult::busy) return DirectResult::busy;
@@ -309,8 +317,9 @@ DirectResult DirectConversationOwner::review(const DeviceNameAuthority& current,
     // The board's attempt ended without a review: the request ends now
     // instead of waiting out its deadline (bench D-271 checkpoint 1).
     if (pairing_.failed(request_.request())) {
+        const bool declined = pairing_.declined(request_.request());
         cancel();
-        return DirectResult::refused;
+        return declined ? DirectResult::declined : DirectResult::refused;
     }
     const auto binding = pairing_.reviewed(request_.request());
     if (!binding || !valid(*binding)) return DirectResult::busy;
@@ -445,6 +454,14 @@ DirectResult DirectConversationOwner::decline(const DeviceNameAuthority& current
     const auto checked = check(current, ticket);
     if (checked != DirectResult::ok) return checked;
     if (local_vote_) return DirectResult::stale;
+    // I-414 (D-323): the other board is told at once (a signed abort vote);
+    // the request stays with the pairing until it has done that.
+    if (pairing_.decline(request_.request())) {
+        declining_ = true;
+        reserved_.reset();
+        replacing_.reset();
+        return DirectResult::ok;
+    }
     cancel();
     return DirectResult::ok;
 }
@@ -468,8 +485,9 @@ DirectResult DirectConversationOwner::finish(const DeviceNameAuthority& current,
         if (!pairing_.failed(pending)) return DirectResult::busy;
         // The attempt ended before the other board's commit was proven. This
         // board's vote stays as a half chat; a later attempt replaces it (I-252).
+        const bool declined = pairing_.declined(pending);
         cancel();
-        return DirectResult::refused;
+        return declined ? DirectResult::declined : DirectResult::refused;
     }
     std::optional<std::size_t> replaced;
     if (replacing_) {

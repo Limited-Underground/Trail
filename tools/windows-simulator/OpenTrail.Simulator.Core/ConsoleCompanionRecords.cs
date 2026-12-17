@@ -242,7 +242,7 @@ internal enum DirectOp : byte
     // D-309 (I-340): Block from Contacts without an open chat, by the device's key (Peer only).
     BlockKey,
 }
-internal enum DirectStatus : byte { Ok, Busy, Refused, Blocked, Full, Expired, Stale, Unavailable }
+internal enum DirectStatus : byte { Ok, Busy, Refused, Blocked, Full, Expired, Stale, Unavailable, Declined }
 internal enum DirectState : byte { Empty, WaitingForPeer, Accepted, Ready, Ending }
 internal enum DirectPhase : byte { Queued = 1, Delivered, Failed, Unconfirmed, Collected }
 
@@ -683,7 +683,7 @@ internal static class DirectRecordCodec
 
     private static int ResultSize(DirectResult r)
     {
-        if ((byte)r.Status > (byte)DirectStatus.Unavailable || !Enum.IsDefined(r.Op)) return 0;
+        if ((byte)r.Status > (byte)DirectStatus.Declined || !Enum.IsDefined(r.Op)) return 0;
         if (r.Op is DirectOp.Received or DirectOp.Delivery or DirectOp.Location)
         {
             // A poll answer without a body: busy (nothing new), stale, refused...

@@ -151,6 +151,17 @@ struct Pairing final : DirectPairingPort {
     bool failed(const SelectedEnrollmentRequest& request) override {
         return attempt_failed && matches(request);
     }
+    // I-414: the pairing tells the other board of a Decline (decline_sent),
+    // and an attempt the other board declined (peer_declined).
+    bool can_decline{false}, decline_sent{false}, peer_declined{false};
+    bool decline(const SelectedEnrollmentRequest& request) override {
+        if (!can_decline || !matches(request)) return false;
+        decline_sent = true;
+        return true;
+    }
+    bool declined(const SelectedEnrollmentRequest& request) override {
+        return peer_declined && matches(request);
+    }
 
     void cancel(const SelectedEnrollmentRequest& request) override {
         if (matches(request)) {
@@ -429,6 +440,52 @@ void stale_actions_decline_and_expiry() {
     CHECK(f.owner->accept(f.authority, attached) != DirectResult::ok);
     CHECK(f.owner->finish(f.authority, attached) != DirectResult::ok);
     CHECK(f.owner->send_generation(binding) == 0);
+}
+
+// I-414 (D-323): Decline goes to the other board through the pairing, which
+// ends by itself after; the asking board's phone reads "declined", not a
+// failure, at its next review or finish.
+void a_decline_reaches_the_other_board() {
+    Fixture f;
+    const auto binding = contact(1);
+    // This board declines: the pairing tells the other board; the request
+    // stays with it until the attempt ended, and gives nothing more.
+    f.pairing.can_decline = true;
+    const auto request = f.review(binding);
+    CHECK(f.owner->decline(f.authority, request) == DirectResult::ok);
+    CHECK(f.pairing.decline_sent && f.pairing.cancellations == 0 && f.owner->request().exchange_id == request.exchange_id);
+    DirectBinding out{};
+    CHECK(f.owner->review(f.authority, out) == DirectResult::stale);
+    CHECK(f.owner->accept(f.authority, request) == DirectResult::stale);
+    CHECK(f.owner->decline(f.authority, request) == DirectResult::stale);
+    CHECK(f.begin() == DirectResult::busy);  // the attempt is still telling the other board
+    f.pairing.attempt_failed = true;          // it ended
+    CHECK(f.begin() == DirectResult::ok && f.pairing.cancellations == 1);
+    f.pairing.attempt_failed = false;
+    f.pairing.can_decline = false;  // a pairing that cannot tell: cancelled as before
+    CHECK(f.owner->decline(f.authority, f.owner->request()) == DirectResult::ok && f.pairing.cancellations == 2);
+    // The other board declined: review says so (and the request ends).
+    (void)f.review(binding);
+    f.pairing.attempt_failed = true;
+    f.pairing.peer_declined = true;
+    CHECK(f.owner->review(f.authority, out) == DirectResult::declined);
+    CHECK(f.owner->review(f.authority, out) == DirectResult::stale);
+    // After this board's vote: finish says so, and no chat is listed.
+    f.pairing.attempt_failed = false;
+    f.pairing.peer_declined = false;
+    const auto voted = f.review(binding);
+    CHECK(f.owner->accept(f.authority, voted) == DirectResult::ok);
+    f.pairing.attempt_failed = true;
+    f.pairing.peer_declined = true;
+    CHECK(f.owner->finish(f.authority, voted) == DirectResult::declined);
+    CHECK(f.owner->send_generation(binding) == 0);
+    // A failure that is not a Decline still reads refused.
+    f.pairing.attempt_failed = false;
+    f.pairing.peer_declined = false;
+
+    (void)f.review(contact(2));
+    f.pairing.attempt_failed = true;
+    CHECK(f.owner->review(f.authority, out) == DirectResult::refused);
 }
 
 void interrupted_acceptance_keeps_traffic_closed() {
@@ -1596,6 +1653,7 @@ int main() {
         {"consent and peer proof", &consent_and_peer_proof_precede_traffic},
         {"paired owners and peer decline (simulated F5)", &paired_owners_require_both_votes},
         {"stale actions, decline and expiry", &stale_actions_decline_and_expiry},
+        {"I-414 a Decline reaches the other board", &a_decline_reaches_the_other_board},
         {"interrupted acceptance", &interrupted_acceptance_keeps_traffic_closed},
         {"fresh session after restart", &retained_consent_needs_fresh_session},
         {"exact persistent retirement", &retirement_is_exact_and_persistent},

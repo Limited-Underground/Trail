@@ -4,6 +4,32 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0504 A Decline on a chat by code reaches the asking board (I-414)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 bench of `22f89dec` (step 17).
+
+- I-414: when the S24 tapped Decline on a chat by code, the Note20 stayed on "Waiting for … to accept too" (or the
+  review) and after about 3½ minutes said "The code ran out of time". A Decline only cancelled the declining board's
+  own attempt (`pairing: direct attempt cancelled by the phone`); nothing went on air, and a board waiting for its
+  person also sends nothing, so the other board could not tell.
+- Fix (the D-112 completion journal already had a signed abort vote, used only by recovery):
+  - Decline before this board voted writes the durable abort and sends the signed abort vote, for this pairing's
+    transaction, in place of the prepared vote; the board answers the other board's repeats with it for 15 s, then
+    ends (`declined here; attempt ended after telling the other board`). The declining phone gets OK at once; the
+    request stays with the pairing until then (a new code meanwhile reads busy).
+  - The other board takes the abort whether or not it already voted, once its signature checks against the
+    reviewed peer key, the pairing's transaction and the peer's role; its attempt ends at once
+    (`the other board declined this chat`) and its phone's next review or finish reads the new OTDC status
+    `declined` (8). An abort not signed for this pairing (a stranger's, changed on the way, or from another
+    pairing) is dropped after one check and changes nothing.
+  - Shared vectors: `status-8` and `collected-status-8` are accepted now, `status-9` rows are the refused case;
+    the Kotlin and Windows simulator status enums know DECLINED (8); the app's wording is the app session's.
+- Host tests: `pairing_session_adapter_tests` (`test_direct_decline`: Decline after and before the other vote, the
+  asking board told 0.7 s after the Decline; a changed abort ignored; an abort from another pairing ignored and
+  that pairing completes), `direct_conversation_owner_tests` (`a_decline_reaches_the_other_board`).
+- Bench: chat by code; tap Decline on one phone at the review, and once after the other phone accepted; the other
+  phone says they declined within seconds.
+
 ### OT-0495 A chat being started again stays open and says so (I-419)
 
 Part of #100. Desk work; no board or phone touched.
