@@ -2,6 +2,19 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-17
+
+### OT-0500 End or Block with Bluetooth off says the device isn't connected (I-406)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-406 (2026-12-17 bench of `22f89dec`, step 14): with the S24's Bluetooth off, End chat kept the chat (correct)
+  but showed only the general "Bluetooth is off" banner, not "Your device isn't connected. Try again when it is.".
+  With Bluetooth off the action never reaches the device's link, where that note is set.
+- Chat options now say it themselves when End or Block could not go while the device is not connected, and the
+  note goes once the device is back (as #504 does for the link's own note).
+- Checks: `V1ChatOptionsUiTest.endWithBluetoothOffSaysTheDeviceIsNotConnectedUntilItIsBack`; full Android matrix (see PR).
+
 ## 2026-12-16
 
 ### OT-0493 Settings shows Discoverable as the device does it, read on every connection (I-407 app side)
