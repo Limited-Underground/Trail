@@ -150,6 +150,16 @@ internal object V1DirectChatRules {
         return if (state == CompanionDirectState.WAITING_FOR_PEER && !underWay) NOT_FINISHED else stateText(state)
     }
 
+    /**
+     * D-328 (I-415): a text not yet at the other device while it is asked to start the chat again. True whether they
+     * removed this phone (they see a chat request to accept) or are only away, which this phone cannot tell apart.
+     */
+    const val WAITING_FOR_ACCEPT = "Waiting for them to answer"
+
+    fun deliveryText(message: V1DirectMessage, awaitingAccept: Boolean): String =
+        if (awaitingAccept && message.outgoing && message.delivery != CompanionDirectDelivery.DELIVERED &&
+            message.delivery != CompanionDirectDelivery.COLLECTED) WAITING_FOR_ACCEPT else deliveryText(message)
+
     fun deliveryText(message: V1DirectMessage): String = when (message.delivery) {
         null -> "Sending"
         CompanionDirectDelivery.QUEUED -> "Sent to your device"
@@ -223,6 +233,8 @@ class V1DirectChatEntry internal constructor(
      * its messages once the device lists it. Shown so an open chat stays on screen meanwhile; nothing is sent here.
      */
     val restarting: Boolean = false,
+    /** D-328 (I-415): this phone asked the other device to start the chat again; it has not accepted yet. */
+    val awaitingAccept: Boolean = false,
 ) {
     val binding: CompanionDirectBinding get() = conversation.binding
     val name: String get() = V1DirectChatRules.name(conversation.binding, peerName)
@@ -460,7 +472,8 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
                 it.binding in shareWhenReady,
                 model.pause(it.binding),
                 peerName(it),
-                model.waitingSince(it.binding))
+                model.waitingSince(it.binding),
+                awaitingAccept = people.askingKey?.contentEquals(it.binding.peer) == true)
         },
         shareChoice = shareChoice,
         blocked = blocked.withIndex().mapNotNull { (slot, peer) -> peer?.let { V1DirectBlockedPeer(slot, it) } },

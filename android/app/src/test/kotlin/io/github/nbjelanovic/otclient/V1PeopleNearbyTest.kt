@@ -351,6 +351,29 @@ class V1PeopleNearbyTest {
     }
 
     @Test
+    fun aStartAgainWaitsForAnAnswerOnlyUntilItComes() {
+        // D-328 (I-415): "Waiting for them to answer" lasts while the device's ask is out and unanswered. It ends when
+        // they answer (the chat sets up), or when the ask gets no answer (they were away), so it is never left showing.
+        val contact = V1ContactMemory { 1L }.let { it.remember(key(1), "camp b", MeshTrailContactSource.NEARBY); it.all().single() }
+        fun asked(): V1PeopleNearby = V1PeopleNearby { 50_000L }.also { people ->
+            val again = assertIs<CompanionDirectCommand.Again>(people.startAgain(contact, "camp b", quiet = true))
+            assertNull(people.askingKey)  // not taken by the device yet
+            people.onResult(again, checkNotNull(CompanionDirectConfigurationCodec.decodeResult(plain(CompanionDirectOperation.AGAIN))))
+            assertContentEquals(key(1), people.askingKey)
+        }
+        fun read(state: CompanionOutgoingState) = checkNotNull(CompanionDirectConfigurationCodec.decodeResult(outgoing(state)))
+        val answered = asked()
+        answered.onResult(CompanionDirectCommand.ReadOutgoing, read(CompanionOutgoingState.WAITING))
+        assertContentEquals(key(1), answered.askingKey)
+        answered.onResult(CompanionDirectCommand.ReadOutgoing, read(CompanionOutgoingState.ANSWERED))
+        assertNull(answered.askingKey)
+        val away = asked()
+        away.onResult(CompanionDirectCommand.ReadOutgoing, read(CompanionOutgoingState.NO_ANSWER))
+        assertNull(away.askingKey)
+        assertEquals("Waiting for them to answer", V1DirectChatRules.WAITING_FOR_ACCEPT)
+    }
+
+    @Test
     fun aHeardNameTheBoardShouldHaveRefusedIsNotShown() {
         val h = Harness()
         h.connect()
