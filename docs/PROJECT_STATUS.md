@@ -403,6 +403,8 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 A code chat whose attempt ended before it was accepted says the code ran out of time or the other person stopped,
 not "Pair two boards" (I-414; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0515-a-code-chat-whose-attempt-ended-says-so-not-pair-two-boards-i-414)).
+Stop sharing tapped while the chat is not connected now waits, says so, and the connected-device service sends it to the chat with that device as soon as the device lists one (also one started again), whatever screen is open, until the device takes it; a refusal such as "chat not Ready" sends it again (I-380; bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0507-stop-sharing-while-the-chat-is-not-connected-waits-and-says-so-i-380)).
 A chat request the device holds now shows as a notification and a card on Messages; Accept starts the chat with no second tap (I-415
 receiving side, D-271 request card; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0511-a-chat-request-the-device-holds-shows-as-a-card-on-messages-i-415-receiving-side)).
