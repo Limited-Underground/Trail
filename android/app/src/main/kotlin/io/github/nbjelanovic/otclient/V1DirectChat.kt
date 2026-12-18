@@ -184,6 +184,7 @@ internal object V1DirectChatRules {
         V1DirectOutcome.UNAVAILABLE -> "Your device isn't ready for chats. Check it is connected and try again."
         V1DirectOutcome.NOT_CONNECTED -> "The devices couldn't connect. Keep them close and start again with a new code."
         V1DirectOutcome.ALREADY -> "Your earlier chat with this device is still ending. Try again in a moment."
+        V1DirectOutcome.ENDED_EARLY -> "No chat was started. The code ran out of time or the other person stopped. Start again with a new code."
     }
 
     internal val assistanceLabel = V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)

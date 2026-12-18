@@ -104,7 +104,11 @@ enum class V1DirectSendGuard(val notice: String) {
  * ALREADY (I-325): this device's earlier chat with that device is still ending, so the device refused the new one
  * for now. A chat it still has (accepted or ready) is replaced once both boards commit (bench 2026-12-15).
  */
-enum class V1DirectOutcome { CONNECTED, DECLINED, THEY_DECLINED, BLOCKED, FULL, EXPIRED, STALE, REFUSED, UNAVAILABLE, NOT_CONNECTED, ALREADY }
+/**
+ * [REFUSED]: the device would not begin a code chat at all (it was paired by "Pair two boards"). [ENDED_EARLY]: the
+ * attempt had begun and the device ended it without saying why (the code ran out of time, or the other side stopped).
+ */
+enum class V1DirectOutcome { CONNECTED, DECLINED, THEY_DECLINED, BLOCKED, FULL, EXPIRED, STALE, REFUSED, UNAVAILABLE, NOT_CONNECTED, ALREADY, ENDED_EARLY }
 
 data class V1DirectConversation(
     val slot: Int,
@@ -1017,7 +1021,10 @@ class V1DirectConversations(
     private fun refusedEnd(status: CompanionDirectStatus, reviewed: CompanionDirectBinding): V1DirectInvite.Ended {
         val existing = if (status == CompanionDirectStatus.STALE)
             liveChatWith(reviewed)?.takeIf { it.state == CompanionDirectState.ENDING } else null
+        // 2026-12-17 night bench (step 7): an Accept the device refused because its attempt had already ended said
+        // "Pair two boards", which only a refused Begin means. After the start it says the attempt ended.
         return if (existing != null) V1DirectInvite.Ended(V1DirectOutcome.ALREADY, existing.binding)
+            else if (status == CompanionDirectStatus.REFUSED) V1DirectInvite.Ended(V1DirectOutcome.ENDED_EARLY)
             else V1DirectInvite.Ended(outcome(status))
     }
 
