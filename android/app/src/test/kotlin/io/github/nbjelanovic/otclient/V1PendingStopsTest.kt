@@ -77,6 +77,33 @@ class V1PendingStopsTest {
     }
 
     @Test
+    fun aStopGoesToEveryChatWithThatDeviceAndIsLetGoOnlyOnceEachTookIt() {
+        // 2026-12-18 bench: an older chat with the same device, still listed, took the Stop (nothing to turn off there)
+        // and it was let go while the chat on screen kept sharing.
+        val older = CompanionDirectBinding(oldChat.peer, ByteArray(32) { (it + 0x61).toByte() })
+        V1PendingStops.addChat(newChat)
+        val due = V1PendingStops.due(listOf(older, newChat), listOf(key(older), key(newChat)))
+        assertEquals(setOf(key(older), key(newChat)), due.map { it.second }.toSet())
+        V1PendingStops.answered(due.first { it.second == key(older) }.first, key(older), CompanionLocationStatus.OK)
+        assertTrue(V1PendingStops.waitingFor(newChat), "the chat on screen has not taken it yet")
+        V1PendingStops.answered(due.first { it.second == key(newChat) }.first, key(newChat), CompanionLocationStatus.OK)
+        assertTrue(V1PendingStops.isEmpty())
+    }
+
+    @Test
+    fun aStopTheScreenSentToItsChatStillGoesToTheOtherChatsWithThatDevice() {
+        val older = CompanionDirectBinding(oldChat.peer, ByteArray(32) { (it + 0x61).toByte() })
+        V1PendingStops.addChat(newChat)
+        val id = assertNotNull(V1PendingStops.claim(key(newChat)))
+        V1PendingStops.answered(id, key(newChat), CompanionLocationStatus.OK)
+        assertTrue(V1PendingStops.waitingFor(newChat))
+        val due = V1PendingStops.due(listOf(older, newChat), listOf(key(older), key(newChat)))
+        assertEquals(2, due.size)
+        due.forEach { V1PendingStops.answered(it.first, it.second, CompanionLocationStatus.OK) }
+        assertTrue(V1PendingStops.isEmpty())
+    }
+
+    @Test
     fun aStopNotAnsweredGoesAgainAndIsNeverLetGoByTime() {
         V1PendingStops.addChat(oldChat)
         // Nothing lists it for a long time: it stays.

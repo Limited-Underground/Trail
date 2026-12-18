@@ -262,6 +262,8 @@ void BoardPairingRuntime::publish_result(companion::CompanionPairingState fallba
 }
 
 void BoardPairingRuntime::end(Phase result) {
+    ended_in_service_ = true;
+    const auto end_started_us = esp_timer_get_time();
     if (phone_wait_logged_) {
         ESP_LOGI(kTag, "phone approval wait over: attempt ended");
         phone_wait_logged_ = false;
@@ -308,7 +310,9 @@ void BoardPairingRuntime::end(Phase result) {
         const bool quiet = session_->quiescent();
         if (!closed || !quiet) ESP_LOGW(kTag, "session close=%u quiescent=%u", closed, quiet);
     }
+    const auto close_started_us = esp_timer_get_time();
     session_.reset();
+    const auto close_us = esp_timer_get_time() - close_started_us;
     successful_start_ = false;
     device_.reset();
     identity_.reset();
@@ -324,11 +328,16 @@ void BoardPairingRuntime::end(Phase result) {
     direct_ = false;
     direct_cancel_requested_ = false;
     discovery_.end();
+    // I-418: what ending the attempt cost on the main task.
+    ESP_LOGI(kTag, "attempt end took %lu ms (session close %lu ms)",
+             static_cast<unsigned long>((esp_timer_get_time() - end_started_us) / 1000),
+             static_cast<unsigned long>(close_us / 1000));
 }
 
 void BoardPairingRuntime::service(std::uint64_t now_ms, bool radio_ready,
                                   protocol::pairing::FrameBuffer& out, std::size_t& out_size) {
     out_size = 0;
+    ended_in_service_ = false;
     if (busy_ || phase_ == Phase::closed) return;
     busy_ = true;
     if (direct_cancel_requested_ && direct_) {
@@ -340,6 +349,7 @@ void BoardPairingRuntime::service(std::uint64_t now_ms, bool radio_ready,
     }
     if (lingering_) {
         // Answer the peer's repeats only; the session is already committed.
+        const auto linger_started_us = esp_timer_get_time();
         if (now_ms >= linger_until_ms_ || !coordinator_) {
             end(Phase::paired);
         } else {
@@ -352,6 +362,8 @@ void BoardPairingRuntime::service(std::uint64_t now_ms, bool radio_ready,
                 end(Phase::paired);
             }
         }
+        const auto linger_ms = static_cast<unsigned long>((esp_timer_get_time() - linger_started_us) / 1000);
+        if (linger_ms >= 200) ESP_LOGW(kTag, "service took %lu ms while answering the peer", linger_ms);
         busy_ = false;
         return;
     }

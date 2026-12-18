@@ -340,6 +340,9 @@ A board's request to start a chat again now stops once the chat has started, ins
 Opening a chat after pairing and its first key renewal no longer share one pass of the board's main loop
 (I-418; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0513-a-chat-opened-in-a-pass-starts-its-keys-on-the-next-pass-i-418-chat-setup)).
+The end of a pairing attempt and the opening of its chat no longer share one pass either (I-418; source-checked in
+a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0516-the-pass-that-ends-a-pairing-attempt-opens-no-chat-i-418-end-of-pairing)).
 A request to start again, and the link beacons, now go while a chat waits for an unanswered key renewal, instead of
 waiting about 2 minutes for it to end (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0512-a-request-to-start-again-goes-while-the-chat-waits-for-an-unanswered-renewal-i-419-board-side)).
@@ -409,6 +412,9 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 A code chat whose attempt ended before it was accepted says the code ran out of time or the other person stopped,
 not "Pair two boards" (I-414; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0515-a-code-chat-whose-attempt-ended-says-so-not-pair-two-boards-i-414)).
+A waiting Stop sharing goes to every chat the device lists with that device and is let go only once each took it
+(I-380; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0517-a-waiting-stop-sharing-goes-to-every-chat-the-device-lists-with-that-device-i-380)).
 A quiet restart that worked no longer holds back the next one for 10 minutes; only one that did not work does
 (I-419; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0514-a-quiet-restart-that-worked-no-longer-holds-back-the-next-one-for-10-minutes-i-419)).

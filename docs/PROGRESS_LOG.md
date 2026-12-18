@@ -4,6 +4,23 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-18
 
+### OT-0516 The pass that ends a pairing attempt opens no chat (I-418 end of pairing)
+
+Part of #100. Desk work; no board touched. From the 2026-12-18 bench of `509c3001` with #529.
+
+- The slow passes left come at the end of pairing: A 2303 ms and B 1326 ms loop passes. The `direct storage this
+  attempt: writes=186 write_ms=1009-1322` line counts the whole attempt (its statistics are reset when the attempt
+  starts). Those writes are already spread: no pairing step took more than 460 ms (`service took`), and the host
+  runs show at most 12 writes in one pass.
+- What made the long pass is the work after the attempt: ending it (session close, discovery end) and, in the
+  same pass, opening the chat (#531's parts on this bench: `open_identity` 19 ms, `open_trust` 170 to 304 ms,
+  `open_rekey` 250 to 426 ms). A's pass also held the last linger pass.
+- Change: `BoardPairingRuntime::ended_in_last_service()` marks the pass in which an attempt ended. The main loop
+  opens no chat in that pass, so the chat opens on the next one. Ending an attempt now logs its cost
+  (`attempt end took … ms (session close … ms)`), and a lingering service call of 200 ms or more is logged too.
+- Checks: `heltec_v4_bench_target_tests.py` (new group: the mark is set in `end()`, cleared at each service call,
+  and the main loop allows no chat while it is set); Heltec V4 bench and Link Test builds.
+
 ### OT-0513 A chat opened in a pass starts its keys on the next pass (I-418 chat setup)
 
 Part of #100. Desk work; no board touched. From the 2026-12-17 late bench of `041ef580`.
@@ -50,6 +67,15 @@ Part of #100. Desk work; no board or phone touched.
 - Night bench of 2026-12-17 (main `041ef580`, step 7): in a code chat the Note20 tapped Accept, but the device's attempt had already ended (board A: `pairing: failed`). The device refused the Accept, and the phone said "Your device couldn't start a chat. A device paired with another device by "Pair two boards" can't start chats." That text only fits a refused Begin, when the device will not start a code chat at all.
 - Now an Accept refused after the attempt began says "No chat was started. The code ran out of time or the other person stopped. Start again with a new code." (new outcome `ENDED_EARLY`). The device does not say why it ended, so the text names both. A refused Begin keeps the "Pair two boards" text; an expired code keeps "The code ran out of time."; a Decline the device reports keeps "They declined." (#522).
 - Checks: `BleDirectSessionTest.anAcceptRefusedAfterTheAttemptEndedNeverSaysPairTwoBoards`, `enterCodeUsesJoinAndARefusedBeginExplainsBoardPair` and the rest of the direct chat tests; full Android matrix (see PR).
+
+### OT-0517 A waiting Stop sharing goes to every chat the device lists with that device (I-380)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-380 (2026-12-18 bench, app main `509c3001` with #530 and #532): the S24 shared in the camp a chat from its own GPS. Its own board B was reset, Stop sharing was tapped 6 s later on Chat options and the screen left at 12 s. Two minutes later the device still shared, no "Not stopped yet" stayed on screen, and board B logged no sharing write.
+- Cause: earlier that day the chat with camp a had been ended and started again, and board B still listed the older chat with the same device (ending, not sharing) in a lower slot. The waiting Stop is kept for the other device and went to the first chat with that device the phone found: the old one. The device answered OK (nothing to turn off there, so no write), and the Stop was let go while the chat on screen kept sharing.
+- Now a chat's waiting Stop goes to every chat with that device the device lists, and is let go only once each has taken it. A Stop the page sent at once to its own chat still goes to the other chats with that device afterwards.
+- Checks: `BleCompanionRuntimeTest.aStopTappedWhileThePhonesOwnBoardRestartsIsKeptAndGoesOnceItIsBack` (the bench path: sharing from the phone's GPS, the phone's own board restarted, Stop tapped mid-reconnect, screen left, an older chat with the same device listed; it failed before the fix), `V1PendingStopsTest` (9), the other I-380 runtime, chat options and location tests; full Android matrix (see PR).
 
 ### OT-0514 A quiet restart that worked no longer holds back the next one for 10 minutes (I-419)
 
