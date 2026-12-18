@@ -92,7 +92,13 @@ internal object V1LocationShareRules {
 
 /** This chat's or group's sharing as the device last said, read again while it is on screen. */
 @Stable
-internal class V1LocationShare internal constructor(private val authority: () -> V1GroupLocationAuthority?) {
+internal class V1LocationShare internal constructor(
+    /** I-380: the chat, so a Stop that waits is kept for its device ([V1PendingStops]); null: a group's scope. */
+    private val chat: io.github.nbjelanovic.otprotocol.CompanionDirectBinding? = null,
+    private val authority: () -> V1GroupLocationAuthority?,
+) {
+    internal constructor(authority: () -> V1GroupLocationAuthority?) : this(null, authority)
+
     var status by mutableStateOf(V1LocationScopeStatus.UNKNOWN)
         private set
     /** The last thing a tap here led to (refused, sent, failed), until the next tap. */
@@ -104,7 +110,38 @@ internal class V1LocationShare internal constructor(private val authority: () ->
 
     internal fun current(): V1GroupLocationAuthority? = runCatching(authority).getOrNull()?.takeIf { it.isCurrent() }
 
-    fun read() { status = current()?.board?.status() ?: V1LocationScopeStatus.UNKNOWN }
+    /** The exact scope's key, the last time there was one (a group's, while the link is down). */
+    private var lastKey: V1LocationKey? = null
+    private fun key(): V1LocationKey? = current()?.binding?.audience?.key ?: lastKey
+    private fun stopWaitingNow(): Boolean = chat?.let(V1PendingStops::waitingFor) ?: key()?.let(V1PendingStops::waitingFor) ?: false
+    private fun cancelStop() { chat?.let(V1PendingStops::cancel) ?: key()?.let(V1PendingStops::cancel) }
+    /** False: nothing to keep the Stop for. */
+    private fun keepStop(): Boolean {
+        chat?.let { V1PendingStops.addChat(it); return true }
+        val key = key() ?: return false
+        V1PendingStops.addScope(key)
+        return true
+    }
+
+    /**
+     * I-380 (2026-12-17 pm bench): Stop sharing tapped while the chat was not connected (its device restarting) was
+     * dropped with no word, and sharing stayed on. Such a Stop now waits in [V1PendingStops]: the connected-device
+     * service sends it as soon as the device lists a chat with that device again (the same one, or the one started
+     * again), whatever screen is open while the app runs, and keeps it until the device takes it. Until then this
+     * says it has not stopped yet.
+     */
+    val stopWaiting: Boolean get() = stopPending
+
+    private var stopPending by mutableStateOf(chat != null && V1PendingStops.waitingFor(chat))
+
+    fun read() {
+        current()?.binding?.audience?.key?.let { lastKey = it }
+        // The service sends it and lets it go once the device answered; this only says whether it still waits.
+        stopPending = stopWaitingNow()
+        if (!stopPending && message == R.string.location_stop_not_yet) message = null
+        if (stopPending && message == null && current() == null) message = R.string.location_stop_not_yet
+        status = current()?.board?.status() ?: V1LocationScopeStatus.UNKNOWN
+    }
     fun refresh() { current()?.board?.refresh() }
 
     /** Each tap's number: an answer to an older tap (a Share on that Stop replaced) changes nothing on screen. */
@@ -112,6 +149,9 @@ internal class V1LocationShare internal constructor(private val authority: () ->
 
     fun shareOn() {
         val board = current()?.board ?: run { message = R.string.location_share_failed; return }
+        // A Stop still waiting gives way to the newer tap.
+        cancelStop()
+        stopPending = false
         message = null
         waiting = true
         val mine = ++tap
@@ -125,9 +165,18 @@ internal class V1LocationShare internal constructor(private val authority: () ->
 
     fun shareOff() {
         tap++
-        message = null
         waiting = false
-        current()?.board?.shareOff()
+        // #526 bench: every Stop is kept until the device took it (a refusal, as for a chat not Ready, is "not now").
+        // Sent now when the device can take it; otherwise, and after a refusal, the service sends it.
+        val kept = keepStop()
+        val sent = current()?.board?.shareOff() == true
+        stopPending = kept
+        message = when {
+            sent -> null
+            kept -> R.string.location_stop_not_yet
+            // Nothing to keep it for: said plainly, never dropped silently.
+            else -> R.string.location_stop_failed
+        }
         read()
     }
 
@@ -150,9 +199,14 @@ internal class V1LocationShare internal constructor(private val authority: () ->
  * started; in the background the service's own 30 s reads are enough.
  */
 @Composable
-internal fun rememberV1LocationShare(key: Any, authority: () -> V1GroupLocationAuthority?): V1LocationShare {
+internal fun rememberV1LocationShare(
+    key: Any,
+    /** I-380: the chat, for a Stop that waits for its device. */
+    chat: io.github.nbjelanovic.otprotocol.CompanionDirectBinding? = null,
+    authority: () -> V1GroupLocationAuthority?,
+): V1LocationShare {
     val latest by rememberUpdatedState(authority)
-    val share = remember(key) { V1LocationShare { latest() } }
+    val share = remember(key) { V1LocationShare(chat) { latest() } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(share, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -184,6 +238,14 @@ internal fun Context.phoneLocationAccess(): V1PhoneLocationAccess {
 @Composable
 internal fun V1LocationStopOnly(share: V1LocationShare) {
     val status = share.status
+    // I-380: a Stop that waits for the chat says so, whatever the last read said.
+    if (share.stopWaiting) {
+        Text(stringResource(R.string.location_stop_not_yet), color = MaterialTheme.colorScheme.error)
+        return
+    }
+    share.message?.takeIf { it == R.string.location_stop_failed }?.let {
+        Text(stringResource(it), color = MaterialTheme.colorScheme.error)
+    }
     if (!status.on) return
     Text(stringResource(V1LocationShareRules.mine(status)))
     TextButton(onClick = share::shareOff, modifier = Modifier.heightIn(min = 48.dp)) {

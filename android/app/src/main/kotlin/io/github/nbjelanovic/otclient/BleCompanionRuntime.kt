@@ -2747,11 +2747,16 @@ class BleCompanionRuntime(
                 queueLocation(key, CompanionLocationOperation.SHARE_ON, current, result)
             }
 
-            override fun shareOff() {
-                if (!current()) return
+            override fun shareOff(): Boolean {
+                if (!current()) return false
                 locationStaysOn.turnedOff(key)
                 updatePhoneGps()
-                queueLocation(key, CompanionLocationOperation.SHARE_OFF, current) {}
+                // I-380: the tapped Stop waits in V1PendingStops until the device took it; this send is its first go.
+                val waiting = V1PendingStops.claim(key)
+                queueLocation(key, CompanionLocationOperation.SHARE_OFF, current) { status ->
+                    waiting?.let { V1PendingStops.answered(it, key, status) }
+                }
+                return true
             }
 
             override fun request(result: (CompanionLocationStatus?) -> Unit) =
@@ -2784,7 +2789,8 @@ class BleCompanionRuntime(
     private fun sendQueuedLocation(session: BleConfigurationSession): Boolean {
         val (key, queued) = locationCommands.take() ?: return false
         val off = queued.operation == CompanionLocationOperation.SHARE_OFF
-        fun again() { if (off && key in session.locationKeys()) locationCommands.again(key, queued) }
+        // An off for a key the device no longer lists is not lost silently: its sender hears "no answer" (I-380).
+        fun again() { if (off && key in session.locationKeys()) locationCommands.again(key, queued) else if (off) queued.result(null) }
         val sent = session.sendLocation(key, queued.operation) { reply ->
             // No answer, or the device could not store the off yet ("unavailable"): it goes again. A refusal is final.
             if (off && (reply == null || reply.status == CompanionLocationStatus.UNAVAILABLE)) again()
@@ -2879,10 +2885,27 @@ class BleCompanionRuntime(
     }
     fun synchronizeDisplayTime(): Boolean { requireOwnerThread(); return configurationOperation { it.synchronizeTime() } }
     // Coalesce source-clock changes; queued work never steals an occupied action/configuration lane.
+    /**
+     * I-380: each waiting Stop whose chat (with that device, under its current keys) or group the device lists now is
+     * queued (Share off goes first). It is let go only once the device answered it.
+     */
+    private fun sendPendingStops(session: BleConfigurationSession) {
+        val due = V1PendingStops.due(directChatStore.model.conversations.map { it.binding }, session.locationKeys())
+        if (due.isEmpty()) return
+        for ((id, key) in due) {
+            locationStaysOn.turnedOff(key)
+            locationCommands.queue(key, CompanionLocationOperation.SHARE_OFF) { status -> V1PendingStops.answered(id, key, status) }
+        }
+        updatePhoneGps()
+    }
+
     private fun pumpAutomaticConfiguration() {
         if(pumpingAutomaticConfiguration || deliveringObserver || state !is BleRuntimeState.Ready ||
             pendingAction!=null || pendingStatusRefresh!=null || groupConfirmationSession?.busy==true) return
         val session=configurationSession ?: return
+        // I-380: a Stop sharing that waited for its chat goes as soon as the device lists the chat, whatever screen
+        // is open (and after an app restart).
+        if (!V1PendingStops.isEmpty()) sendPendingStops(session)
         if (phoneGpsRunning) updatePhoneGps()
         if (session.busy || (!locationCommands.ready() && !locationStaysOn.due(session.locationKeys()) &&
                 !session.groupSendWaiting && !session.groupActionWaiting &&

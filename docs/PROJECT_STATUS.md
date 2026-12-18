@@ -403,6 +403,8 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 A quiet restart that worked no longer holds back the next one for 10 minutes; only one that did not work does
 (I-419; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0514-a-quiet-restart-that-worked-no-longer-holds-back-the-next-one-for-10-minutes-i-419)).
+Stop sharing tapped while the chat is not connected now waits, says so, and the connected-device service sends it to the chat with that device as soon as the device lists one (also one started again), whatever screen is open, until the device takes it; a refusal such as "chat not Ready" sends it again (I-380; bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0507-stop-sharing-while-the-chat-is-not-connected-waits-and-says-so-i-380)).
 A chat request the device holds now shows as a notification and a card on Messages; Accept starts the chat with no second tap (I-415
 receiving side, D-271 request card; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0511-a-chat-request-the-device-holds-shows-as-a-card-on-messages-i-415-receiving-side)).
