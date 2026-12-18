@@ -118,6 +118,25 @@ class V1DirectConversationsTest {
     }
 
     @Test
+    fun theOtherSidesDeclineIsSaidAtOnce() {
+        // I-414 (2026-12-17 bench): the asking phone sat on "Waiting for … to accept too" (or on the review) and after
+        // about 3½ minutes said "The code ran out of time". The board now answers "declined" once the other one does.
+        val waiting = V1DirectConversations()
+        waiting.start(CompanionDirectRole.START, 123456)
+        waiting.onResult(plain(CompanionDirectOperation.REVIEW, CompanionDirectStatus.DECLINED))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.THEY_DECLINED), waiting.invite)
+        val finishing = V1DirectConversations()
+        finishing.start(CompanionDirectRole.JOIN, 123456)
+        finishing.onResult(CompanionDirectResult.Reviewed(bob))
+        finishing.accept()
+        assertEquals(CompanionDirectCommand.Finish(bob), finishing.onResult(plain(CompanionDirectOperation.ACCEPT)))
+        assertNull(finishing.onResult(plain(CompanionDirectOperation.FINISH, CompanionDirectStatus.DECLINED)))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.THEY_DECLINED), finishing.invite)
+        assertNull(finishing.conversation(bob), "no conversation without consent")
+        assertEquals("They declined. No chat was started.", V1DirectChatRules.outcomeText(V1DirectOutcome.THEY_DECLINED))
+    }
+
+    @Test
     fun aChatStillEndingSaysSoAndNamesTheChat() {
         // I-325; since the 2026-12-15 bench the device replaces a chat it still has, and "stale" for a second chat
         // with the same device means its earlier chat is still ending.
