@@ -43,6 +43,15 @@ Part of #100. Desk work; no board touched. From the 2026-12-17 late bench of `04
 
 ## 2026-12-17
 
+### OT-0517 A waiting Stop sharing goes to every chat the device lists with that device (I-380)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-380 (2026-12-18 bench, app main `509c3001` with #530 and #532): the S24 shared in the camp a chat from its own GPS. Its own board B was reset, Stop sharing was tapped 6 s later on Chat options and the screen left at 12 s. Two minutes later the device still shared, no "Not stopped yet" stayed on screen, and board B logged no sharing write.
+- Cause: earlier that day the chat with camp a had been ended and started again, and board B still listed the older chat with the same device (ending, not sharing) in a lower slot. The waiting Stop is kept for the other device and went to the first chat with that device the phone found: the old one. The device answered OK (nothing to turn off there, so no write), and the Stop was let go while the chat on screen kept sharing.
+- Now a chat's waiting Stop goes to every chat with that device the device lists, and is let go only once each has taken it. A Stop the page sent at once to its own chat still goes to the other chats with that device afterwards.
+- Checks: `BleCompanionRuntimeTest.aStopTappedWhileThePhonesOwnBoardRestartsIsKeptAndGoesOnceItIsBack` (the bench path: sharing from the phone's GPS, the phone's own board restarted, Stop tapped mid-reconnect, screen left, an older chat with the same device listed; it failed before the fix), `V1PendingStopsTest` (9), the other I-380 runtime, chat options and location tests; full Android matrix (see PR).
+
 ### OT-0514 A quiet restart that worked no longer holds back the next one for 10 minutes (I-419)
 
 Part of #100. Desk work; no board or phone touched.

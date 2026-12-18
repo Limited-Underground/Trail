@@ -4367,6 +4367,140 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun aStopTappedWhileThePhonesOwnBoardRestartsIsKeptAndGoesOnceItIsBack() {
+        // I-380 (2026-12-18 bench, app main 509c3001): the S24 shared in the camp a chat from its own GPS (the board
+        // had no fix). Its own board B was reset; Stop sharing was tapped on Chat options 6 s later, the screen left
+        // at 12 s. No "Not stopped yet", and two minutes later the device still shared. The page, the link drop, the
+        // tap mid-reconnect and the service's send afterwards, as on the bench. Earlier that day the chat with camp a
+        // had been ended and started again (#530 check), so the device still listed the old chat with the same device
+        // (ending, not sharing) in a lower slot: the waiting Stop went there, the device answered OK (nothing to turn
+        // off, no write) and the Stop was let go while the new chat kept sharing.
+        V1PendingStops.reset()
+        val store = V1DirectChatStore()
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, directChat = { _, _ -> }, directStore = store)
+        V1PendingStops.elapsedMillis = { f.scheduler.nowMillis }
+        f.name(); f.clock()
+        val owner = assertNotNull(f.owner)
+        val observation = checkNotNull(owner.observe {})
+        val peer = ByteArray(32) { (it + 1).toByte() }
+        val scope = ByteArray(32) { (it + 0x41).toByte() }
+        val binding = CompanionDirectBinding(peer, scope)
+        val oldScope = ByteArray(32) { (it + 0x21).toByte() }
+        val oldScopeId = java.nio.ByteBuffer.wrap(oldScope).order(java.nio.ByteOrder.LITTLE_ENDIAN).long
+        val scopeId = java.nio.ByteBuffer.wrap(scope).order(java.nio.ByteOrder.LITTLE_ENDIAN).long
+        var ready = true
+        var sharing = true
+        var justBooted = false
+        val offs = mutableListOf<Int>()  // each Share off's answer for the sharing chat, as the device gave it
+        var offsOld = 0
+        fun result(size: Int, op: CompanionDirectOperation, status: CompanionDirectStatus = CompanionDirectStatus.OK) =
+            ByteArray(size).also {
+                "OTDC".encodeToByteArray().copyInto(it); it[4] = 1; it[5] = op.wire.toByte(); it[6] = status.wire.toByte()
+            }
+        fun board(c: CompanionDirectCommand): ByteArray = when (c) {
+            // Slot 0: the old chat with the same device, ending. Slot 1: the chat that shares.
+            is CompanionDirectCommand.Read -> when (c.slot) {
+                0 -> result(8 + 12 + 64, CompanionDirectOperation.READ).also {
+                    it[8] = 0; it[9] = CompanionDirectState.ENDING.wire.toByte()
+                    java.nio.ByteBuffer.wrap(it).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(12, 0L)
+                    peer.copyInto(it, 20); oldScope.copyInto(it, 52)
+                }
+                1 -> result(8 + 12 + 64, CompanionDirectOperation.READ).also {
+                    it[8] = 1
+                    it[9] = (if (ready) CompanionDirectState.READY else CompanionDirectState.ACCEPTED).wire.toByte()
+                    java.nio.ByteBuffer.wrap(it).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(12, if (ready) 3L else 0L)
+                    peer.copyInto(it, 20); scope.copyInto(it, 52)
+                }
+                else -> BleDirectSessionTest.readEmpty(c.slot)
+            }
+            is CompanionDirectCommand.ReadBlocked -> BleDirectSessionTest.blocked(c.slot, null)
+            is CompanionDirectCommand.PollReceived -> result(8, CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)
+            is CompanionDirectCommand.PollLocation -> result(8, CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
+            else -> error("unexpected $c")
+        }
+        fun location(payload: ByteArray): ByteArray {
+            val request = java.nio.ByteBuffer.wrap(payload)
+            val operation = payload[1].toInt()
+            val id = request.getLong(4)
+            val generation = request.getLong(12)
+            var status = CompanionLocationStatus.OK
+            if (operation == CompanionLocationOperation.SHARE_OFF.wire && id == oldScopeId) offsOld++
+            else if (operation == CompanionLocationOperation.SHARE_OFF.wire) {
+                assertEquals(scopeId, id)
+                // Just booted, the device's name authority is not ready yet: refused once.
+                if (justBooted) { status = CompanionLocationStatus.DENIED; justBooted = false } else sharing = false
+                offs += status.wire
+            }
+            // Sharing from this phone's GPS: the board has no fix of its own.
+            val flags = if (sharing && id == scopeId) CompanionLocationFlags.SHARING else 0
+            return java.nio.ByteBuffer.allocate(28).put(2).put(operation.toByte()).put(status.wire.toByte()).put(flags.toByte())
+                .putLong(id).putLong(generation).putLong(0).array()
+        }
+        var served: Pair<Any, UInt>? = null
+        fun serve() {
+            repeat(200) {
+                val connection = f.facade.connections.last()
+                if (connection.commands.isEmpty() || connection.closed) return
+                val frame = f.last()
+                if (served == (connection to frame.exchangeId)) return
+                served = connection to frame.exchangeId
+                when (frame.kind) {
+                    0x0c -> f.respond(0x90, board(checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(frame.payload))))
+                    CompanionLocationCodec.REQUEST_KIND -> f.respond(CompanionLocationCodec.RESPONSE_KIND, location(frame.payload))
+                    1 -> f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
+                    else -> return
+                }
+            }
+            error("the phone kept asking")
+        }
+        // Chat options is open: the page reads its sharing every second.
+        val page = V1LocationShare(binding) { owner.directLocationAuthority(binding) }
+        fun runFor(millis: Long, onScreen: Boolean) = repeat((millis / 1_000).toInt()) {
+            f.scheduler.advanceBy(1_000); serve()
+            if (onScreen) { page.refresh(); page.read() }
+        }
+        serve()
+        runFor(6_000, onScreen = true)
+        assertTrue(owner.state.directChat.chats.single { it.conversation.binding == binding }.conversation.composerEnabled)
+        assertTrue(page.status.on, "sharing is on, from this phone's GPS")
+
+        // Board B is reset: the link drops; its chat comes back accepted (keys renewing), then Ready.
+        val connections = f.facade.connections.size
+        f.facade.connections.last().emit(BleGattEvent.Disconnected)
+        ready = false
+        justBooted = true
+        repeat(3) { if (f.facade.connections.size == connections) f.scheduler.runNext() }
+        page.read()
+        // +6 s: Stop sharing tapped while the phone reconnects.
+        page.shareOff()
+        page.read()
+        assertTrue(V1PendingStops.waitingFor(binding), "kept")
+        assertTrue(page.stopWaiting)
+        assertEquals(R.string.location_stop_not_yet, page.message)
+        // +12 s: the screen is left. The link comes back; the device lists the chat, first accepted, then Ready.
+        repeat(20) { if (f.facade.connections.size == connections) f.scheduler.runNext() }
+        f.negotiate(18u)
+        // On the new link the phone may ask about location before it reads the name and clock (as board B logged).
+        repeat(20) {
+            when (f.last().kind) {
+                4 -> f.name()
+                5 -> f.clock()
+                else -> { served = null; serve() }
+            }
+        }
+        runFor(10_000, onScreen = false)
+        ready = true
+        runFor(20_000, onScreen = false)
+        assertTrue(offs.isNotEmpty(), "the Stop went to the chat that shares after the reconnect (old chat: $offsOld)")
+        assertEquals(CompanionLocationStatus.OK.wire, offs.last(), "and the device took it: $offs")
+        assertFalse(sharing)
+        assertFalse(V1PendingStops.waitingFor(binding))
+        V1PendingStops.elapsedMillis = { System.nanoTime() / 1_000_000L }
+        observation.close()
+        owner.close()
+    }
+
+    @Test
     fun aStopTheDeviceRefusedWhileTheChatWasNotReadyGoesAgainOnceItIs() {
         // #526 bench (2026-12-17 night): Stop sharing tapped 6 s after board B's reset reached the device, which
         // refused it (its chat not Ready yet), and the refusal let it go: sharing stayed on. A refusal is "not now":
