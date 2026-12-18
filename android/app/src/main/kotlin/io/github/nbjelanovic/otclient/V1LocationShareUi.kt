@@ -92,7 +92,13 @@ internal object V1LocationShareRules {
 
 /** This chat's or group's sharing as the device last said, read again while it is on screen. */
 @Stable
-internal class V1LocationShare internal constructor(private val authority: () -> V1GroupLocationAuthority?) {
+internal class V1LocationShare internal constructor(
+    /** The chat or group, for a Stop that waits for it (I-380); null: none waits. */
+    private val key: Any? = null,
+    private val authority: () -> V1GroupLocationAuthority?,
+) {
+    internal constructor(authority: () -> V1GroupLocationAuthority?) : this(null, authority)
+
     var status by mutableStateOf(V1LocationScopeStatus.UNKNOWN)
         private set
     /** The last thing a tap here led to (refused, sent, failed), until the next tap. */
@@ -104,7 +110,28 @@ internal class V1LocationShare internal constructor(private val authority: () ->
 
     internal fun current(): V1GroupLocationAuthority? = runCatching(authority).getOrNull()?.takeIf { it.isCurrent() }
 
-    fun read() { status = current()?.board?.status() ?: V1LocationScopeStatus.UNKNOWN }
+    /**
+     * I-380 (2026-12-17 pm bench): Stop sharing tapped while the chat was not connected (its device restarting) was
+     * dropped with no word, and sharing stayed on. Such a Stop now waits and goes as soon as the chat can take it;
+     * until then this says it has not stopped yet.
+     */
+    val stopWaiting: Boolean get() = stopPending
+
+    private var stopPending by mutableStateOf(key != null && key in waitingStops)
+
+    fun read() {
+        if (stopPending) {
+            val board = current()?.board
+            if (board != null && board.shareOff()) {
+                stopPending = false
+                waitingStops.remove(key)
+                if (message == R.string.location_stop_not_yet) message = null
+            } else if (message == null) {
+                message = R.string.location_stop_not_yet
+            }
+        }
+        status = current()?.board?.status() ?: V1LocationScopeStatus.UNKNOWN
+    }
     fun refresh() { current()?.board?.refresh() }
 
     /** Each tap's number: an answer to an older tap (a Share on that Stop replaced) changes nothing on screen. */
@@ -112,6 +139,9 @@ internal class V1LocationShare internal constructor(private val authority: () ->
 
     fun shareOn() {
         val board = current()?.board ?: run { message = R.string.location_share_failed; return }
+        // A Stop still waiting gives way to the newer tap.
+        stopPending = false
+        key?.let(waitingStops::remove)
         message = null
         waiting = true
         val mine = ++tap
@@ -125,10 +155,17 @@ internal class V1LocationShare internal constructor(private val authority: () ->
 
     fun shareOff() {
         tap++
-        message = null
         waiting = false
-        current()?.board?.shareOff()
+        val sent = current()?.board?.shareOff() == true
+        stopPending = !sent
+        if (sent) key?.let(waitingStops::remove) else key?.let(waitingStops::add)
+        message = if (sent) null else R.string.location_stop_not_yet
         read()
+    }
+
+    internal companion object {
+        /** I-380: Stops that wait for their chat, kept while the app runs (a page opened again still sends it). */
+        private val waitingStops: MutableSet<Any> = java.util.Collections.synchronizedSet(HashSet())
     }
 
     fun request() {
@@ -152,7 +189,7 @@ internal class V1LocationShare internal constructor(private val authority: () ->
 @Composable
 internal fun rememberV1LocationShare(key: Any, authority: () -> V1GroupLocationAuthority?): V1LocationShare {
     val latest by rememberUpdatedState(authority)
-    val share = remember(key) { V1LocationShare { latest() } }
+    val share = remember(key) { V1LocationShare(key) { latest() } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(share, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -184,6 +221,11 @@ internal fun Context.phoneLocationAccess(): V1PhoneLocationAccess {
 @Composable
 internal fun V1LocationStopOnly(share: V1LocationShare) {
     val status = share.status
+    // I-380: a Stop that waits for the chat says so, whatever the last read said.
+    if (share.stopWaiting) {
+        Text(stringResource(R.string.location_stop_not_yet), color = MaterialTheme.colorScheme.error)
+        return
+    }
     if (!status.on) return
     Text(stringResource(V1LocationShareRules.mine(status)))
     TextButton(onClick = share::shareOff, modifier = Modifier.heightIn(min = 48.dp)) {

@@ -178,6 +178,42 @@ class V1ChatOptionsUiTest {
         ui.runOnIdle { assertEquals(0, board.offs) }
     }
 
+    @Test fun aStopTheChatCannotTakeNowSaysSoAndGoesOnceItCan() {
+        // I-380 (2026-12-17 pm bench): Stop sharing tapped 7 s after board B's reset was dropped with no word and
+        // sharing stayed on. It now says it has not stopped yet, and goes by itself once the chat can take it.
+        val board = FakeBoard().apply {
+            status = V1LocationScopeStatus(V1MySharing.DEVICE_GPS, phoneNeeded = false, peerShares = false,
+                canRequest = false, requestOut = false)
+            takesOff = false
+        }
+        val authority = V1GroupLocationAuthority(null, board) { true }
+        val ana = V1DirectChatEntry(V1DirectConversation(2, CompanionDirectState.ACCEPTED, 0uL, binding(11)),
+            listOf(V1DirectMessage(1u, false, "At the trailhead now.", null, 1_000L)))
+        ui.setContent {
+            Shown(MemoryV1ContactBook(listOf(contact(11, "Ana")))) {
+                V1MessagesScreen("Device connected", {}, nowMillis = { 2_000L }, openRequest = 1, openTarget = ana.key.key,
+                    directChat = V1DirectChatState(available = true, chats = listOf(ana)),
+                    onDirectAction = { true }, connected = true, directLocationAuthority = { authority })
+            }
+        }
+        ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        ui.mainClock.advanceTimeBy(1_100)
+        ui.onNodeWithText("Stop sharing").performScrollTo().performClick()
+        val notYet = "Not stopped yet: the chat isn't connected. It stops as soon as it is, while this chat is open in the app."
+        ui.onNodeWithText(notYet).performScrollTo().assertExists()
+        ui.runOnIdle { assertEquals(0, board.offs) }
+        // Still not connected a few seconds later: still said, nothing sent.
+        ui.mainClock.advanceTimeBy(3_100)
+        ui.onNodeWithText(notYet).assertExists()
+        // The chat can take it now: the Stop goes by itself, once, and the note goes.
+        board.takesOff = true
+        ui.mainClock.advanceTimeBy(1_100)
+        ui.runOnIdle { assertEquals(1, board.offs) }
+        ui.mainClock.advanceTimeBy(1_100)
+        ui.onNodeWithText(notYet).assertDoesNotExist()
+        ui.runOnIdle { assertEquals(1, board.offs) }
+    }
+
     @Test fun sharingInAChatThatIsNotReadyIsSaidAndCanBeStopped() {
         // I-380: while a chat reconnected, its Location section could not turn off sharing the device still kept.
         val board = FakeBoard().apply {
@@ -426,9 +462,13 @@ class V1ChatOptionsUiTest {
             status = status.copy(sharing = V1MySharing.DEVICE_GPS)
             result(CompanionLocationStatus.OK)
         }
-        override fun shareOff() {
+        /** I-380: false while the chat cannot take a Stop (not connected). */
+        var takesOff = true
+        override fun shareOff(): Boolean {
+            if (!takesOff) return false
             offs++
             status = status.copy(sharing = V1MySharing.OFF)
+            return true
         }
         override fun request(result: (CompanionLocationStatus?) -> Unit) {
             requests++

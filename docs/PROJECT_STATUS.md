@@ -388,6 +388,8 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+Stop sharing tapped while the chat is not connected now waits, says so, and goes once it can (I-380; bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0507-stop-sharing-while-the-chat-is-not-connected-waits-and-says-so-i-380)).
 People nearby now reads its list while a chat is being started again, so a contact who answers is listed, marked
 "In your contacts" (I-416; host-tested in a topic, bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0496-people-nearby-reads-its-list-while-a-chat-is-started-again-contacts-are-marked-i-416)).

@@ -4,6 +4,16 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0507 Stop sharing while the chat is not connected waits and says so (I-380)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-380 (2026-12-17 pm bench of `3bbd1327`, step 13): with sharing on, board B was reset and Stop sharing tapped 7 s later. The page said "Location can be shared once the chat is connected.", the tap was dropped, and sharing stayed on with no word; a second tap once connected worked.
+- Cause: the device's Share off goes only for a chat it lists on a live link. During the restart there was none, so the Stop returned without sending anything and without saying so.
+- Now a Stop the chat cannot take waits and says so in the error colour: "Not stopped yet: the chat isn't connected. It stops as soon as it is, while this chat is open in the app." (with 9 translations). The page checks each second and sends the Stop once, as soon as the chat can take it; the note then goes. A Share on tapped meanwhile replaces the waiting Stop. The waiting Stop is kept while the app runs, so opening the chat again still sends it.
+- `LocationScopeBoard.shareOff` now says whether it went (false: nothing was sent).
+- Checks: `V1ChatOptionsUiTest.aStopTheChatCannotTakeNowSaysSoAndGoesOnceItCan`, the location and group panel tests; full Android matrix (see PR).
+
 ### OT-0496 People nearby reads its list while a chat is started again; contacts are marked (I-416)
 
 Part of #100. Desk work; no board or phone touched.

@@ -2747,11 +2747,12 @@ class BleCompanionRuntime(
                 queueLocation(key, CompanionLocationOperation.SHARE_ON, current, result)
             }
 
-            override fun shareOff() {
-                if (!current()) return
+            override fun shareOff(): Boolean {
+                if (!current()) return false
                 locationStaysOn.turnedOff(key)
                 updatePhoneGps()
                 queueLocation(key, CompanionLocationOperation.SHARE_OFF, current) {}
+                return true
             }
 
             override fun request(result: (CompanionLocationStatus?) -> Unit) =

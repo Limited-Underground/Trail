@@ -60,6 +60,7 @@
     <string name="location_request_not_sharing">They aren\'t sharing their location with you.</string>
     <string name="location_request_failed">Couldn\'t ask now. Try again.</string>
     <string name="location_request_no_fix">They have no location right now. Try again later.</string>
+    <string name="location_stop_not_yet">Not stopped yet: the chat isn\'t connected. It stops as soon as it is, while this chat is open in the app.</string>
     <string name="location_share_refused">Your device can\'t share your location here right now.</string>
     <string name="location_share_failed">Couldn\'t reach your device. Try again.</string>
 </resources>
