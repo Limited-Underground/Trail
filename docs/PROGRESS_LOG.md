@@ -4,6 +4,17 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0511 A chat request the device holds shows as a card on Messages (I-415 receiving side)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-415 (2026-12-17 pm bench of main `3bbd1327`): after the S24 removed camp a from Contacts, the Note20's text correctly showed "Waiting for them to answer", and board B held camp a's request (#519, D-328), but the S24 never showed a request card. The app never read the device's waiting requests (OTDC 23) or answered them (OTDC 24): the D-271 request card (DESIGN 4.1, 4.3; build step B6) had not been built.
+- Now the service reads the device's waiting requests in turn with its start (up to 3, oldest first). Messages shows each as a card, "Someone using the name … wants to chat", with the claimed name only and no Known or Verified mark (SR-6), and Accept, Not now and Mute (SR-7: Mute is the device's 1-hour list, never Block).
+- Accept answers the request. The device's start for this phone is then asked for at once and run with no second tap (DESIGN 4.3); the device checks the other side after the handshake. Not now and Mute send nothing back, and a start the person did not accept is still never begun.
+- A card goes when its time runs out, when the device no longer holds it ("That request has already ended."), or once answered. A busy device says "Another chat is still starting. Try again in a moment." and keeps the card.
+- A new request also comes as a notification (the owner: "A gets chat popup from B"): "Chat request", with the card's words, or only "New chat request" while the phone is locked (the name is only claimed). A tap opens the Messages list; the notification goes once the request is answered or ended.
+- Checks: `V1ChatRequestsTest` (4), `V1ChatRequestCardUiTest`, `V1ChatRequestNotificationTest` (2), `V1EndRemoveBlockTest` updated (the start is read in turn with the requests); full Android matrix (see PR).
+
 ### OT-0510 A request to start again stops once its chat has started (I-419 board side)
 
 Part of #100. Desk work; no board touched. From the 2026-12-17 afternoon bench of `3bbd1327` (step 7; the app
@@ -64,6 +75,29 @@ Part of #100. Desk work; no board touched. From the 2026-12-17 afternoon bench o
   with no quiet wait the same loss leaves the initiator one-sided).
 - Bench: restart a chat after End; `linger ended` on both boards, the chat radio open within about 7 s of
   `paired here`.
+
+### OT-0509 The pairing namespace's entry count is kept in RAM (I-418 follow-up)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 afternoon bench of `3bbd1327` (step 12).
+
+- After the identity-key fix (OT-0501) pairing steps took 240 to 340 ms (from 1.1 to 1.4 s), but each attempt still
+  made about 200 storage budget checks at about 11.7 ms each (`budget_checks=193 budget_ms=2271`). A check is
+  `nvs_get_stats` (RAM counters) plus `nvs_get_used_entry_count` on the pairing namespace, which reads every item
+  header of the 1 MiB partition from flash; about four per pairing-scope write.
+- Fix, as the direct scope already does (I-255): one scan sets the pairing namespace's count; each own mutation (the
+  format seal, a slot write, a slot erase, a packet record, a lane erase) moves it by the partition's used-entry
+  change around exactly that call. Any failed reading, a fault or a remount drops it, and the next check scans
+  again. Only this file writes `ot_state`, and each of its writers holds the recursive storage lock for each write
+  (as `pairing_mutation` does), so no other write falls between the two readings. At each attempt's end the board
+  compares the count with a fresh scan (`pairing entries kept count matches`); a difference drops the kept count
+  and the next check scans again (the pairing data is verified by its reads, so the storage stays open); a scan
+  that fails faults it.
+- Host test: `f5_pairing_nvs_tests` (`pairing_entries_are_kept_in_ram`: every mutation kind, the kept count audited
+  after each against a fresh scan; besides the audits one scan for the whole run; another namespace written in the
+  middle of a pairing write drifts the count, the audit drops it, the next check rescans and the storage stays open;
+  after a restart it scans again). A count that does not move fails the existing groups.
+- Bench: pair a chat; `budget_ms` per attempt and `pairing: service took` well down; `pairing entries kept count
+  matches` at the end of each attempt.
 
 ### OT-0496 People nearby reads its list while a chat is started again; contacts are marked (I-416)
 

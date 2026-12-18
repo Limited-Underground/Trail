@@ -89,6 +89,11 @@ internal sealed interface V1ConversationKey {
         override val key get() = "group:" + groupId.toString(16)
     }
 
+    /** I-415: the chat requests on the Messages list (a request notification opens it). */
+    data object Requests : V1ConversationKey {
+        override val key = "requests"
+    }
+
     /** Task 6: a chat outside a group, by the first 6 bytes of the other device's key (hex). */
     data class Direct(val peerTag: String) : V1ConversationKey {
         override val key get() = "direct:$peerTag"
@@ -97,6 +102,7 @@ internal sealed interface V1ConversationKey {
     companion object {
         fun parse(key: String?): V1ConversationKey? = when {
             key == Paired.key -> Paired
+            key == Requests.key -> Requests
             key != null && key.startsWith("group:") ->
                 key.removePrefix("group:").toULongOrNull(16)?.takeIf { it != 0uL }?.let(::Group)
             key != null && key.startsWith("direct:") -> key.removePrefix("direct:")
@@ -243,6 +249,25 @@ internal class AndroidV1MessageNotifications(
             (chat.conversation.slot.toLong() shl 24) or (message.messageId.toLong() and 0xff_ffffL), message.atMillis)
     }
 
+    /**
+     * I-415 (D-271 request card): "Someone using the name … wants to chat" (the owner: "A gets chat popup from
+     * B"). The name is only claimed, so the lock screen says "New chat request". A tap opens the Messages list.
+     */
+    fun showRequest(card: V1ChatRequestCard) {
+        post(V1MessageNotificationContent(title = V1ChatRequestText.NOTIFICATION_TITLE, text = card.title,
+            lockScreenText = V1ChatRequestText.LOCK_SCREEN, urgent = false),
+            V1ConversationKey.Requests, REQUEST_NOTIFICATION_TAG, card.requestId.toLong(), 0L)
+    }
+
+    /** I-415: the request was answered or ended. */
+    fun clearRequest(requestId: UInt) {
+        try {
+            app.getSystemService(NotificationManager::class.java)
+                ?.cancel(REQUEST_NOTIFICATION_TAG, (requestId.toLong() and Int.MAX_VALUE.toLong()).toInt())
+        } catch (_: RuntimeException) {
+        }
+    }
+
     internal fun post(content: V1MessageNotificationContent, conversation: V1ConversationKey, tag: String, id: Long,
         atMillis: Long) {
         try {
@@ -378,6 +403,7 @@ internal class AndroidV1MessageNotifications(
         val request = when (conversation) {
             is V1ConversationKey.Group -> OPEN_CONVERSATION_REQUEST + 1 + (conversation.groupId.toLong() and 0x3fff_ffffL).toInt()
             is V1ConversationKey.Direct -> -1 - (conversation.peerTag.hashCode() and 0x3fff_ffff)
+            V1ConversationKey.Requests -> 0
             else -> OPEN_CONVERSATION_REQUEST
         }
         return PendingIntent.getActivity(app, request, intent,
@@ -392,6 +418,7 @@ internal class AndroidV1MessageNotifications(
         const val NOTIFICATION_TAG = "meshtrail-message"
         const val GROUP_NOTIFICATION_TAG = "meshtrail-group-message"
         const val DIRECT_NOTIFICATION_TAG = "meshtrail-direct-message"
+        const val REQUEST_NOTIFICATION_TAG = "meshtrail-chat-request"
         private const val OPEN_CONVERSATION_REQUEST = 1
     }
 }
