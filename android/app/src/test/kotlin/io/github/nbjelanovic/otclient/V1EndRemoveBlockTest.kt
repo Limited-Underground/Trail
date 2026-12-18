@@ -170,6 +170,54 @@ class V1EndRemoveBlockTest {
     }
 
     @Test
+    fun aQuietRestartThatWorkedDoesNotHoldBackTheNextOne() {
+        // I-419 (2026-12-17 night bench): a quiet restart that worked used up the contact's 10 minutes; when the other
+        // person then removed this phone, its text waited about 7 min before the next restart went. Only a restart
+        // that did not get the chat going counts.
+        val h = Harness()
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        h.now += DIRECT_NO_ANSWER_MILLIS
+        h.pollFor<CompanionDirectCommand.Again>(20); h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        h.pollFor<CompanionDirectCommand.ReadStart>(20); h.answer(startAsker())
+        assertTrue(h.session.poll()); h.answer(plainOf(CompanionDirectOperation.BEGIN))
+        assertTrue(h.session.poll()); h.answer(reviewed(peer, scope2))
+        assertTrue(h.session.poll()); h.answer(plainOf(CompanionDirectOperation.ACCEPT))
+        assertTrue(h.session.poll()); assertIs<CompanionDirectCommand.Finish>(h.last.second)
+        h.answer(plainOf(CompanionDirectOperation.FINISH))
+        h.drainReads(mapOf(1 to read(1, CompanionDirectState.ACCEPTED, 0uL, scope2)))
+        while (true) {
+            assertTrue(h.session.poll())
+            val c = h.last.second
+            if (c is CompanionDirectCommand.Read && c.slot == 1) break
+            h.answerQuietly(c)
+        }
+        h.answer(read(1, CompanionDirectState.READY, 4uL, scope2))
+        h.pollFor<CompanionDirectCommand.Send>(4); h.answer(plainOf(CompanionDirectOperation.SEND))
+        assertEquals(1, h.sent.count { it.second is CompanionDirectCommand.Again }, "not again at once: the text sent again has its minute")
+        // The other person removes this phone: the text goes unanswered and the next restart goes a minute or so
+        // later, without waiting out the 10 minutes.
+        val binding2 = CompanionDirectBinding(peer, scope2)
+        h.elapsed += 60_000L
+        assertTrue(h.session.submit(V1DirectAction.Send(binding2, "two"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        h.now += DIRECT_NO_ANSWER_MILLIS
+        var again = 0
+        repeat(40) {
+            if (!h.session.poll()) return@repeat
+            when (val c = h.last.second) {
+                is CompanionDirectCommand.Again -> { again++; h.answer(plainOf(CompanionDirectOperation.AGAIN, CompanionDirectStatus.STALE)) }
+                is CompanionDirectCommand.Read -> h.answer(read(1, CompanionDirectState.READY, 4uL, scope2).takeIf { c.slot == 1 }
+                    ?: BleDirectSessionTest.readEmpty(c.slot))
+                else -> h.answerQuietly(c)
+            }
+        }
+        assertEquals(1, again)
+        // That one got no answer: the 10 minutes count from it.
+        assertTrue(h.store.autoRestarted.isNotEmpty())
+    }
+
+    @Test
     fun aQuietRestartBeginsOnceTheOtherDeviceAnswersWhileTheServiceReadsStarts() {
         // I-373 / I-391 (2026-12-16 bench, R1): board B sent the restart and board A answered at once, but board B
         // never got the people-nearby Begin. Here as in the app: the service reads the device's start on its own

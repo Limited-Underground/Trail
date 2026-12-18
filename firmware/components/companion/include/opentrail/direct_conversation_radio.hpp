@@ -296,6 +296,14 @@ public:
     // Asked by the driver before launch: the exact queued copy is still current.
     [[nodiscard]] bool launch_allowed();
     [[nodiscard]] bool has_work() const;
+    // I-419 (bench 2026-12-17 late): the chat's only work is a key renewal
+    // whose START the other board has not answered: nothing queued, no text,
+    // position, receipt or name in flight. That can last minutes (the other
+    // board is away or ended the chat), and has_work() then held every
+    // people-nearby frame and beacon, so a request to start again waited about
+    // two minutes. Such frames may go between the START's copies; once the
+    // other board answers, the handshake keeps the radio as before.
+    [[nodiscard]] bool only_unanswered_start() const;
 
     // DirectTrafficPort (OTDC 11 to 15).
     DirectResult send(std::size_t slot, std::uint64_t generation, std::uint32_t id,
