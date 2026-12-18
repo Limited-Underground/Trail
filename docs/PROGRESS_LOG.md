@@ -22,6 +22,25 @@ Part of #100. Desk work; no board touched. From the 2026-12-17 late bench of `04
   renewal; the next pass does) and its silent-peer, cut-restart, cut-leave, late-ack, renewal-loss, silent-block,
   scope-mismatch, peer-name and restart-end cases; Heltec V4 bench and Link Test builds.
 
+### OT-0512 A request to start again goes while the chat waits for an unanswered renewal (I-419 board side)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 late bench of `041ef580` (boards A and B, app #526).
+
+- Restarting a chat after End took about 3.8 min. A answered B's request to start again within about 6 s of the
+  first copy; the delay was before B sent it. After B's text went unanswered, B's chat renewed its keys beside the
+  live ones (B log 150 s to 283 s): it repeated a START that A, whose person had ended the chat, never answered.
+  While the chat had any work, the radio loop held every people-nearby frame and beacon: B sent nothing from
+  150 s to 275 s, and its request went out only when the renewal attempt ended. A was held the same way.
+- Fix: `DirectConversationRadio::only_unanswered_start()` is true when the chat's only work is a renewal whose
+  START has no answer (nothing queued, no text, position, receipt or name in flight). People-nearby frames and
+  beacons may then go between the START's copies. Once the other board answers, the handshake keeps the radio as
+  before. Beacons had no other long-running hold from the chat: texts, positions, receipts and names are bounded
+  by their own attempts.
+- I-414 on the same bench was not a fault: A's attempt had begun about 270 s before B joined, so A's window ran
+  out (FailReason expired, 10 s reserve) about 11 s before B's person declined. Retest at the next bench.
+- Checks: `direct_protected_text_tests silent-peer` (new case: B silent 60 s, A working 550 of 600 ticks and free
+  for people nearby in all of them; none once B answers) and the default run; Heltec V4 bench and Link Test builds.
+
 ## 2026-12-17
 
 ### OT-0507 Stop sharing while the chat is not connected waits and says so (I-380)

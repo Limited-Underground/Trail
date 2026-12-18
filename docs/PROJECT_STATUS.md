@@ -340,6 +340,9 @@ A board's request to start a chat again now stops once the chat has started, ins
 Opening a chat after pairing and its first key renewal no longer share one pass of the board's main loop
 (I-418; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0513-a-chat-opened-in-a-pass-starts-its-keys-on-the-next-pass-i-418-chat-setup)).
+A request to start again, and the link beacons, now go while a chat waits for an unanswered key renewal, instead of
+waiting about 2 minutes for it to end (I-419 board side; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0512-a-request-to-start-again-goes-while-the-chat-waits-for-an-unanswered-renewal-i-419-board-side)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).

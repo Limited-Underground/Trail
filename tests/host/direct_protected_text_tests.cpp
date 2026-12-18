@@ -2576,6 +2576,26 @@ void radio_silent_peer() {
     (void)radio_a.on_receive(air->b_last_data->data(), air->b_last_data->size());  // A's cached duplicate
     CHECK(radio_a.renewing_beside_live_keys());
 
+    f5_test::active_case = "I-419: B silent, no text waiting: A's unanswered START leaves room for people nearby";
+    // Bench 2026-12-17 late: the renewal's START went unanswered for about two
+    // minutes and has_work() held every people-nearby frame and beacon, so
+    // the request to start again waited. Between the START's copies the radio
+    // is free for them now; nothing queued or in flight is ever passed over.
+    {
+        std::uint64_t working = 0, lending = 0;
+        for (std::uint64_t spent = 0; spent < 60000; spent += 100) {
+            air->tick(100);
+            if (radio_a.has_work()) ++working;
+            if (radio_a.only_unanswered_start()) {
+                ++lending;
+                CHECK(radio_a.has_work() && !radio_a.frame_queued() && radio_a.renewing_beside_live_keys());
+            }
+        }
+        std::fprintf(stderr, "I-419 B silent 60 s: A working %llu of 600 ticks, free for people nearby %llu\n",
+                     static_cast<unsigned long long>(working), static_cast<unsigned long long>(lending));
+        CHECK(working > 300 && lending * 10 >= working * 9);
+    }
+
     f5_test::active_case = "I-322: quick statuses, Need assistance included, are taken while B is silent";
     const auto status = next_id++, help = next_id++;
     CHECK(radio_a.send(slot_a, gen_ready, status, okay.data(), okay.size()) == DirectResult::ok);
@@ -2626,6 +2646,7 @@ void radio_silent_peer() {
     CHECK(deliver(first, note, 120000));
     CHECK(got(*radio_b, slot_b, generation(*owner_b, *binding_b), first));
     CHECK(air->until_ready(owner_a, *binding_a, *owner_b, *binding_b, 120000));
+    CHECK(!radio_a.only_unanswered_start());  // I-419: B answered; nothing to lend
 
     f5_test::active_case = "bench: B silent, then restarted; the chat renews and the held texts go";
     const auto gen_before_restart = generation(owner_a, *binding_a);

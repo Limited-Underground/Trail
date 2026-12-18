@@ -955,10 +955,13 @@ extern "C" void app_main() {
             // until the pairing's request ends five minutes later.
             bool discovery_sent = false;
             const bool discovery_answers_only = g_board_pairing.active();
+            // I-419: a chat that only repeats an unanswered START leaves room
+            // for people-nearby frames and beacons between its copies.
+            const bool direct_idle = !direct.has_work() || direct.only_unanswered_start();
             if (pairing_size == 0 && tx_allowed && !g_board_messaging.owns_radio() &&
                 !g_pairing_frame_queued && !g_group_join.active() && !g_join_frame_queued &&
                 !g_group_messages.frame_queued() && !g_group_messages.has_work() &&
-                !direct.frame_queued() && !direct.has_work() &&
+                !direct.frame_queued() && direct_idle &&
                 g_lora.status().transmit_queue_depth == 0 &&
                 g_lora.status().state != opentrail::radio::RadioState::transmitting) {
                 std::array<std::uint8_t, opentrail::protocol::discovery::kMaxFrameBytes> discovery_out{};
@@ -975,7 +978,7 @@ extern "C" void app_main() {
             }
             if (pairing_size == 0 && tx_allowed && !g_board_pairing.active() && !g_board_messaging.owns_radio() &&
                 !g_group_join.active() && !g_join_frame_queued && !g_group_messages.frame_queued() &&
-                !g_group_messages.has_work() && !direct.frame_queued() && !direct.has_work() && !discovery_sent) {
+                !g_group_messages.has_work() && !direct.frame_queued() && direct_idle && !discovery_sent) {
                 link_test::Beacon outgoing{};
                 if (beaconer.due(elapsed_ms, outgoing)) {
                     const auto frame = link_test::encode(outgoing);
