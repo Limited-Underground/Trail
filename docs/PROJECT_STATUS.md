@@ -337,6 +337,9 @@ and checked against a scan at each attempt's end (I-418 follow-up; host-tested i
 A board's request to start a chat again now stops once the chat has started, instead of repeating for 5 minutes
 (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0510-a-request-to-start-again-stops-once-its-chat-has-started-i-419-board-side)).
+A request to start again, and the link beacons, now go while a chat waits for an unanswered key renewal, instead of
+waiting about 2 minutes for it to end (I-419 board side; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0512-a-request-to-start-again-goes-while-the-chat-waits-for-an-unanswered-renewal-i-419-board-side)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).

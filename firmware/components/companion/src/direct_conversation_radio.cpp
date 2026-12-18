@@ -396,6 +396,13 @@ bool DirectConversationRadio::has_work() const {
            (text_ && (text_->location_in_flight() || text_->receipt_in_flight() || text_->name_in_flight()));
 }
 
+bool DirectConversationRadio::only_unanswered_start() const {
+    if (queued_ != Queued::none || !rekey_ || !rekey_->candidate_active()) return false;
+    if (pending_.size <= 5 || pending_.bytes[5] != 1) return false;  // kind 1: START
+    return !(text_ && (text_->send_state() == DirectTextSession::SendState::queued || text_->location_in_flight() ||
+                       text_->receipt_in_flight() || text_->name_in_flight()));
+}
+
 void DirectConversationRadio::ensure_text(std::uint64_t now) {
     const auto& binding = live_->binding;
     auto grant = owner_->traffic_grant(binding);
