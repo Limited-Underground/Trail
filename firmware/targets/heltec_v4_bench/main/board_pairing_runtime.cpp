@@ -340,6 +340,13 @@ void BoardPairingRuntime::service(std::uint64_t now_ms, bool radio_ready,
             end(Phase::paired);
         } else {
             (void)coordinator_->service(now_ms, out, out_size);
+            // I-419: the peer needs nothing more (it sent the last frame, or
+            // it has been quiet past its repeats): the chat may take the radio.
+            if (out_size == 0 && coordinator_->linger_done(now_ms)) {
+                ESP_LOGI(kTag, "paired; the other board needs nothing more, linger ended after %llu ms",
+                         static_cast<unsigned long long>(now_ms + kLingerMs - linger_until_ms_));
+                end(Phase::paired);
+            }
         }
         busy_ = false;
         return;

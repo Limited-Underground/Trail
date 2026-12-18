@@ -113,6 +113,10 @@ struct Run {
     // Like the product runtime: once a board leaves `running`, it keeps
     // servicing (answering repeats) only for linger_ms, then stops entirely.
     std::uint64_t linger_ms{~std::uint64_t{0}};
+    // I-419: a paired board also stops once linger_done() says the peer needs
+    // nothing more (the product runtime does this); when it stopped.
+    bool early_linger{false};
+    std::uint64_t a_quit_ms{0}, b_quit_ms{0};
     // A's or B's phone sends its request this late (I-057); before that the board
     // ignores the radio.
     std::uint64_t a_start_ms{0};
@@ -404,6 +408,8 @@ struct Run {
             }
             if (ca.outcome() != Outcome::running && a_end == 0) a_end = now + 1;
             if (cb.outcome() != Outcome::running && b_end == 0) b_end = now + 1;
+            if (early_linger && a_live && ca.linger_done(now)) { a_live = false; a_quit_ms = now; }
+            if (early_linger && b_live && cb.linger_done(now)) { b_live = false; b_quit_ms = now; }
             if (a_end && now + 1 - a_end > linger_ms) a_live = false;
             if (b_end && now + 1 - b_end > linger_ms) b_live = false;
             const bool a_done = ca.outcome() != Outcome::running;
@@ -1211,6 +1217,61 @@ void test_final_control_loss_needs_linger() {
     }
 }
 
+// I-419 (bench 2026-12-17): after "paired here" each board answered repeats
+// for a fixed 15 s with the radio otherwise idle. In the completion exchange
+// the initiator receives the last frame (the responder's committed), so it
+// stops at once; the responder stops after linger_quiet_ms with nothing heard.
+// A lost final frame is still repeated by the initiator and answered.
+void test_linger_ends_when_the_peer_needs_nothing() {
+    const auto setup = [](Run& r) {
+        r.limits.peer_confirmed_completion = true;
+        r.linger_ms = 15000;
+        r.early_linger = true;
+    };
+    std::uint64_t a_end = 0;
+    int b_frames = 0;
+    {
+        Run r;
+        setup(r);
+        r.go();
+        EXPECT(r.oa == Outcome::paired && r.ob == Outcome::paired);
+        // A quit at once; B after its quiet time, well before the 15 s.
+        EXPECT(r.a_quit_ms != 0 && r.b_quit_ms != 0);
+        EXPECT(r.b_quit_ms > r.a_quit_ms && r.b_quit_ms - r.a_quit_ms < 15000);
+        EXPECT(r.b_quit_ms - r.a_quit_ms >= r.limits.linger_quiet_ms - 1000);
+        a_end = r.a_quit_ms;
+        b_frames = r.sent_b;
+    }
+    {
+        // B's committed, its last frame, is lost: A repeats its own committed,
+        // B (still lingering) answers, and both pair.
+        Run r;
+        setup(r);
+        r.drop = [b_frames](int n, bool from_a) { return !from_a && n == b_frames - 1; };
+        r.go();
+        EXPECT(r.oa == Outcome::paired && r.ob == Outcome::paired);
+        EXPECT(r.sent_b > b_frames && r.a_quit_ms > a_end);
+    }
+    {
+        // Both answers lost twice over: still paired, B waits on each repeat.
+        Run r;
+        setup(r);
+        r.drop = [b_frames](int n, bool from_a) { return !from_a && (n == b_frames - 1 || n == b_frames); };
+        r.go();
+        EXPECT(r.oa == Outcome::paired && r.ob == Outcome::paired);
+    }
+    {
+        // The same loss with B quitting at once would leave A one-sided: the
+        // quiet wait is what pairs it.
+        Run r;
+        setup(r);
+        r.limits.linger_quiet_ms = 0;
+        r.drop = [b_frames](int n, bool from_a) { return !from_a && n == b_frames - 1; };
+        r.go();
+        EXPECT(r.ob == Outcome::paired && r.oa == Outcome::failed);
+    }
+}
+
 // Review R2A-2: only frames the radio accepted count against max_sends.
 void test_refused_offers_are_not_counted() {
     Run r;
@@ -1457,6 +1518,7 @@ int main(int argc, char** argv) {
     test_unsent_invalidates_an_offer_made_before_the_drop();
     test_refunded_control_obeys_the_running_send_floor();
     test_refunded_control_obeys_the_paired_send_floor();
+    test_linger_ends_when_the_peer_needs_nothing();
     test_completion_tail_offer_floors(false);
     test_completion_tail_offer_floors(true);
     test_cad_drop_can_spend_the_last_pairing_copy();
@@ -1473,6 +1535,6 @@ int main(int argc, char** argv) {
         std::cerr << failures << " pairing coordinator check(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "PASS: 33 pairing coordinator scenario groups\n";
+    std::cout << "PASS: 34 pairing coordinator scenario groups\n";
     return EXIT_SUCCESS;
 }

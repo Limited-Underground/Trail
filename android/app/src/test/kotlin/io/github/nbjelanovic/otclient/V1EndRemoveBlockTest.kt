@@ -130,6 +130,46 @@ class V1EndRemoveBlockTest {
     }
 
     @Test
+    fun aRestartedChatsWaitingTextGoesOnceItIsReadyAndItsReceiptIsFollowedClosely() {
+        // I-419 (2026-12-17 pm bench): after the quiet restart the waiting text went 26 s after the new chat was Ready
+        // (reads went one every 3 s), and Delivered showed about 60 s after the device had the receipt (a text sent
+        // again was not followed closely). Now the new chat is read on every tick until it is Ready, reads go one a
+        // second, the text goes at once, and its receipt is asked for every second.
+        val h = Harness()
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        h.now += DIRECT_NO_ANSWER_MILLIS
+        h.pollFor<CompanionDirectCommand.Again>(20); h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        h.pollFor<CompanionDirectCommand.ReadStart>(20); h.answer(startAsker())
+        assertTrue(h.session.poll()); h.answer(plainOf(CompanionDirectOperation.BEGIN))
+        assertTrue(h.session.poll()); h.answer(reviewed(peer, scope2))
+        assertTrue(h.session.poll()); h.answer(plainOf(CompanionDirectOperation.ACCEPT))
+        assertTrue(h.session.poll()); assertIs<CompanionDirectCommand.Finish>(h.last.second)
+        h.answer(plainOf(CompanionDirectOperation.FINISH))
+        // The device lists the new chat, not Ready yet (the radio opens a few seconds later).
+        assertEquals(DIRECT_POLL_FAST_MILLIS, h.session.pollDelayMillis())
+        h.drainReads(mapOf(1 to read(1, CompanionDirectState.ACCEPTED, 0uL, scope2)))
+        assertEquals(1, h.store.model.conversations.single().slot)
+        assertEquals(DIRECT_POLL_FAST_MILLIS, h.session.pollDelayMillis())
+        // It is read again within a tick or two, and once Ready the waiting text goes on the next poll.
+        var polls = 0
+        while (true) {
+            assertTrue(h.session.poll()); polls++
+            val c = h.last.second
+            if (c is CompanionDirectCommand.Read && c.slot == 1) break
+            h.answerQuietly(c)
+        }
+        assertTrue(polls <= 2, "read again after $polls polls")
+        h.answer(read(1, CompanionDirectState.READY, 4uL, scope2))
+        val send = h.pollFor<CompanionDirectCommand.Send>(4)
+        assertEquals("one", send.text.text)
+        h.answer(plainOf(CompanionDirectOperation.SEND))
+        // Sent again and taken by the device: its receipt is asked for every second.
+        assertEquals(DIRECT_POLL_FAST_MILLIS, h.session.pollDelayMillis())
+    }
+
+    @Test
     fun aQuietRestartBeginsOnceTheOtherDeviceAnswersWhileTheServiceReadsStarts() {
         // I-373 / I-391 (2026-12-16 bench, R1): board B sent the restart and board A answered at once, but board B
         // never got the people-nearby Begin. Here as in the app: the service reads the device's start on its own

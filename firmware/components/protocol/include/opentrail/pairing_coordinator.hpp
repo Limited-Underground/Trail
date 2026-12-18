@@ -199,6 +199,14 @@ struct Limits {
     // 3 s, not less: a later resend can collide with the peer's held final reply
     // and spend the last send (sixth review of I-057).
     std::uint64_t final_send_floor_ms{3000};
+    // I-419 (bench 2026-12-17): a paired board answered the peer's repeats for
+    // a fixed 15 s (the runtime's linger) with the radio otherwise idle, before
+    // the chat could open. linger_done() ends it as soon as the peer needs
+    // nothing more: at once when the peer's last frame was the last one in the
+    // exchange, else after this long with nothing heard from the peer (more
+    // than two of its repeat intervals, so a lost final frame is still
+    // repeated, and answered, first).
+    std::uint64_t linger_quiet_ms{7000};
     // I-414: after the person declines, the board sends its abort vote and
     // answers the peer's repeats with it this long, then ends the attempt.
     std::uint64_t decline_linger_ms{15000};
@@ -364,6 +372,13 @@ public:
     }
 
     Outcome outcome() const { return outcome_; }
+    // I-419: true once a paired board may stop answering the peer's repeats.
+    bool linger_done(std::uint64_t now_ms) const {
+        if (outcome_ != Outcome::paired) return false;
+        if (peer_needs_nothing()) return true;
+        const auto last = heard_any_ && heard_ms_ > paired_ms_ ? heard_ms_ : paired_ms_;
+        return now_ms >= last && now_ms - last >= limits_.linger_quiet_ms;
+    }
     FailReason reason() const { return reason_; }
     std::size_t step() const { return step_; }
     static constexpr std::size_t steps() { return kScriptSteps; }
@@ -636,7 +651,20 @@ private:
             if (limits_.one_step_per_service && step_ < script_steps_) return true;
         }
         outcome_ = Outcome::paired;
+        paired_ms_ = now_ms;
         return true;
+    }
+
+    // I-419: this board's last frame step received the peer's last frame step
+    // (a send). The peer then had everything before it sent that frame, and
+    // waits for nothing from this board.
+    bool peer_needs_nothing() const {
+        const auto last_frame = [this](const Script& script) {
+            for (std::size_t i = script_steps_; i-- > 0;)
+                if (script[i].kind != StepKind::local) return script[i].kind;
+            return StepKind::local;
+        };
+        return last_frame(own_) == StepKind::receive && last_frame(peer_) == StepKind::send;
     }
 
     bool transmit(std::uint64_t now_ms, FrameBuffer& out, std::size_t& out_size) {
@@ -743,6 +771,7 @@ private:
     std::uint64_t heard_ms_{0};
     bool begun_{false};
     bool direct_consent_passed_{};
+    std::uint64_t paired_ms_{0};  // I-419
     bool declining_{};  // I-414
     std::uint64_t decline_until_ms_{0};
     Outcome outcome_{Outcome::running};

@@ -15,6 +15,16 @@ Part of #100. Desk work; no board or phone touched.
 - A new request also comes as a notification (the owner: "A gets chat popup from B"): "Chat request", with the card's words, or only "New chat request" while the phone is locked (the name is only claimed). A tap opens the Messages list; the notification goes once the request is answered or ended.
 - Checks: `V1ChatRequestsTest` (4), `V1ChatRequestCardUiTest`, `V1ChatRequestNotificationTest` (2), `V1EndRemoveBlockTest` updated (the start is read in turn with the requests); full Android matrix (see PR).
 
+### OT-0508 After a chat starts again, its waiting text goes at once and Delivered follows quickly (I-419 app side)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-419 (2026-12-17 pm bench of `3bbd1327`, restart after End, from the firmware session's reading of board B's log): (a) the S24's waiting text went out 26 s after the new chat was Ready; (b) Delivered showed about 60 s after the device had the receipt.
+- (a) After a chat is set up (Finish), the phone now follows it closely until the device lists it Ready (at most 2 minutes). Chats not Ready are read on every tick, and reads already asked for go one a second instead of one every 3 s, so the waiting text goes as soon as the chat is Ready.
+- (b) A text sent again (under the new keys after a restart) counts as freshly sent from when the device took it. Its receipt is then asked for every second for a minute, as for a new text, so Delivered shows within a second or two instead of at the next resend.
+- (c) The repeated start-again requests for 5 minutes are the board's: the phone sends one per restart and none to that contact for 10 minutes. The board repeats its own request for its whole window; this was sent to the firmware session.
+- Checks: `V1EndRemoveBlockTest.aRestartedChatsWaitingTextGoesOnceItIsReadyAndItsReceiptIsFollowedClosely`, the direct chat, people nearby and session tests; full Android matrix (see PR).
+
 ### OT-0498 The asking phone says They declined (I-414 app side)
 
 Part of #100. Desk work; no board or phone touched.
@@ -27,6 +37,26 @@ Part of #100. Desk work; no board or phone touched.
   only; people nearby still never shows a decline (SR-6).
 - Board side (the asking board returns DECLINED once the other board's Decline arrives) merged in #520 (OT-0504).
 - Checks: `V1DirectConversationsTest.theOtherSidesDeclineIsSaidAtOnce`; full Android matrix (see PR).
+
+### OT-0506 A paired board stops waiting once the other board needs nothing (I-419 board side)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 afternoon bench of `3bbd1327` (step 7).
+
+- The chat restart after End took about 2.5 minutes. On the board, after `pairing: paired here` each board
+  answered the other's repeats for a fixed 15 s, its radio otherwise idle (no frame sent), before the chat radio
+  opened and the new chat could renew its keys (board B 790.9 s to 805.8 s).
+- The pairing coordinator now says when the other board needs nothing more (`linger_done`): at once when the
+  other board's last frame was the last of the exchange (the initiator, which received the responder's committed
+  vote), otherwise after 7 s with nothing heard from it (`linger_quiet_ms`, more than two of its repeat intervals,
+  so a lost final frame is still repeated and answered first). The board ends its wait then and logs
+  `linger ended after … ms`; the 15 s stays as the limit.
+- The rest of the 2.5 minutes is on the phone (the text went 26 s after the chat was ready, and Delivered showed
+  about 60 s after the board's receipt); passed to the app session.
+- Host test: `pairing_coordinator_tests` (`test_linger_ends_when_the_peer_needs_nothing`: the initiator stops
+  at once, the responder after its quiet time; the responder's lost committed and a second loss still pair both;
+  with no quiet wait the same loss leaves the initiator one-sided).
+- Bench: restart a chat after End; `linger ended` on both boards, the chat radio open within about 7 s of
+  `paired here`.
 
 ### OT-0496 People nearby reads its list while a chat is started again; contacts are marked (I-416)
 
