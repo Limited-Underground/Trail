@@ -253,7 +253,10 @@ public:
     // I-396: where a chat pass spends its time, for the bench log. The board
     // sets a microsecond clock; without one (host) nothing is measured.
     enum class Step : std::uint8_t {
-        owner, pick, rekey, text_setup, renew, offer, text_frames, text_session, location, count
+        owner, pick, rekey, text_setup, renew, offer, text_frames, text_session, location,
+        // I-418 (bench 2026-12-17 late): opening a chat took 480 to 700 ms in
+        // one pass; its three parts are timed apart (pick is what is left).
+        open_identity, open_trust, open_rekey, count
     };
     static constexpr std::size_t kSteps = static_cast<std::size_t>(Step::count);
     using MicrosClock = std::int64_t (*)();
@@ -293,6 +296,14 @@ public:
     // Asked by the driver before launch: the exact queued copy is still current.
     [[nodiscard]] bool launch_allowed();
     [[nodiscard]] bool has_work() const;
+    // I-419 (bench 2026-12-17 late): the chat's only work is a key renewal
+    // whose START the other board has not answered: nothing queued, no text,
+    // position, receipt or name in flight. That can last minutes (the other
+    // board is away or ended the chat), and has_work() then held every
+    // people-nearby frame and beacon, so a request to start again waited about
+    // two minutes. Such frames may go between the START's copies; once the
+    // other board answers, the handshake keeps the radio as before.
+    [[nodiscard]] bool only_unanswered_start() const;
 
     // DirectTrafficPort (OTDC 11 to 15).
     DirectResult send(std::size_t slot, std::uint64_t generation, std::uint32_t id,

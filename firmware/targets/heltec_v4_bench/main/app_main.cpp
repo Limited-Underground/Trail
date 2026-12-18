@@ -955,10 +955,13 @@ extern "C" void app_main() {
             // until the pairing's request ends five minutes later.
             bool discovery_sent = false;
             const bool discovery_answers_only = g_board_pairing.active();
+            // I-419: a chat that only repeats an unanswered START leaves room
+            // for people-nearby frames and beacons between its copies.
+            const bool direct_idle = !direct.has_work() || direct.only_unanswered_start();
             if (pairing_size == 0 && tx_allowed && !g_board_messaging.owns_radio() &&
                 !g_pairing_frame_queued && !g_group_join.active() && !g_join_frame_queued &&
                 !g_group_messages.frame_queued() && !g_group_messages.has_work() &&
-                !direct.frame_queued() && !direct.has_work() &&
+                !direct.frame_queued() && direct_idle &&
                 g_lora.status().transmit_queue_depth == 0 &&
                 g_lora.status().state != opentrail::radio::RadioState::transmitting) {
                 std::array<std::uint8_t, opentrail::protocol::discovery::kMaxFrameBytes> discovery_out{};
@@ -975,7 +978,7 @@ extern "C" void app_main() {
             }
             if (pairing_size == 0 && tx_allowed && !g_board_pairing.active() && !g_board_messaging.owns_radio() &&
                 !g_group_join.active() && !g_join_frame_queued && !g_group_messages.frame_queued() &&
-                !g_group_messages.has_work() && !direct.frame_queued() && !direct.has_work() && !discovery_sent) {
+                !g_group_messages.has_work() && !direct.frame_queued() && direct_idle && !discovery_sent) {
                 link_test::Beacon outgoing{};
                 if (beaconer.due(elapsed_ms, outgoing)) {
                     const auto frame = link_test::encode(outgoing);
@@ -1099,12 +1102,14 @@ extern "C" void app_main() {
                 if (chat_pass_max_us >= 20000) {
                     ESP_LOGI(kLogTag,
                              "chat_steps_ms owner=%lu pick=%lu rekey=%lu text_setup=%lu renew=%lu offer=%lu "
-                             "text_frames=%lu text_session=%lu location=%lu",
+                             "text_frames=%lu text_session=%lu location=%lu open_identity=%lu open_trust=%lu "
+                             "open_rekey=%lu",
                              static_cast<unsigned long>(steps[0] / 1000), static_cast<unsigned long>(steps[1] / 1000),
                              static_cast<unsigned long>(steps[2] / 1000), static_cast<unsigned long>(steps[3] / 1000),
                              static_cast<unsigned long>(steps[4] / 1000), static_cast<unsigned long>(steps[5] / 1000),
                              static_cast<unsigned long>(steps[6] / 1000), static_cast<unsigned long>(steps[7] / 1000),
-                             static_cast<unsigned long>(steps[8] / 1000));
+                             static_cast<unsigned long>(steps[8] / 1000), static_cast<unsigned long>(steps[9] / 1000),
+                             static_cast<unsigned long>(steps[10] / 1000), static_cast<unsigned long>(steps[11] / 1000));
                 }
                 loop_pass_max_us = 0;
                 chat_pass_max_us = 0;

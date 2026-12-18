@@ -2,6 +2,45 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-18
+
+### OT-0513 A chat opened in a pass starts its keys on the next pass (I-418 chat setup)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 late bench of `041ef580`.
+
+- With pairing storage fixed (budget checks 5 to 40 ms), the slow passes left come right after pairing, when the
+  chat opens: chat 672 to 959 ms in one pass (A 906, 971, 1817 ms loop passes; B 1345 ms). The chat's step times
+  show two parts in that one pass: opening the conversation (`pick` 478 to 695 ms) and the first key renewal's
+  durable start (`renew` 177 to 249 ms). The pairing line before it (`direct storage this attempt: writes=127`
+  or 186) is the pairing commit itself, not the chat.
+- Change: a chat opened in a pass starts its keys on the next pass, so the two no longer add up in one pass.
+  Opening is now timed in three parts in the bench log (`open_identity`, `open_trust`, `open_rekey`), to show
+  where its 480 to 700 ms go before splitting it further.
+- Not explained yet: A's 1.8 s passes about 4 s after the chat opened (`chat_max_ms=15`): something outside the
+  chat; the next bench log is needed.
+- Checks: `direct_protected_text_tests` default run (new case: the opening pass times the three parts and runs no
+  renewal; the next pass does) and its silent-peer, cut-restart, cut-leave, late-ack, renewal-loss, silent-block,
+  scope-mismatch, peer-name and restart-end cases; Heltec V4 bench and Link Test builds.
+
+### OT-0512 A request to start again goes while the chat waits for an unanswered renewal (I-419 board side)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 late bench of `041ef580` (boards A and B, app #526).
+
+- Restarting a chat after End took about 3.8 min. A answered B's request to start again within about 6 s of the
+  first copy; the delay was before B sent it. After B's text went unanswered, B's chat renewed its keys beside the
+  live ones (B log 150 s to 283 s): it repeated a START that A, whose person had ended the chat, never answered.
+  While the chat had any work, the radio loop held every people-nearby frame and beacon: B sent nothing from
+  150 s to 275 s, and its request went out only when the renewal attempt ended. A was held the same way.
+- Fix: `DirectConversationRadio::only_unanswered_start()` is true when the chat's only work is a renewal whose
+  START has no answer (nothing queued, no text, position, receipt or name in flight). People-nearby frames and
+  beacons may then go between the START's copies. Once the other board answers, the handshake keeps the radio as
+  before. Beacons had no other long-running hold from the chat: texts, positions, receipts and names are bounded
+  by their own attempts.
+- I-414 on the same bench was not a fault: A's attempt had begun about 270 s before B joined, so A's window ran
+  out (FailReason expired, 10 s reserve) about 11 s before B's person declined. Retest at the next bench.
+- Checks: `direct_protected_text_tests silent-peer` (new case: B silent 60 s, A working 550 of 600 ticks and free
+  for people nearby in all of them; none once B answers) and the default run; Heltec V4 bench and Link Test builds.
+
 ## 2026-12-17
 
 ### OT-0515 A code chat whose attempt ended says so, not "Pair two boards" (I-414)
@@ -11,6 +50,14 @@ Part of #100. Desk work; no board or phone touched.
 - Night bench of 2026-12-17 (main `041ef580`, step 7): in a code chat the Note20 tapped Accept, but the device's attempt had already ended (board A: `pairing: failed`). The device refused the Accept, and the phone said "Your device couldn't start a chat. A device paired with another device by "Pair two boards" can't start chats." That text only fits a refused Begin, when the device will not start a code chat at all.
 - Now an Accept refused after the attempt began says "No chat was started. The code ran out of time or the other person stopped. Start again with a new code." (new outcome `ENDED_EARLY`). The device does not say why it ended, so the text names both. A refused Begin keeps the "Pair two boards" text; an expired code keeps "The code ran out of time."; a Decline the device reports keeps "They declined." (#522).
 - Checks: `BleDirectSessionTest.anAcceptRefusedAfterTheAttemptEndedNeverSaysPairTwoBoards`, `enterCodeUsesJoinAndARefusedBeginExplainsBoardPair` and the rest of the direct chat tests; full Android matrix (see PR).
+
+### OT-0514 A quiet restart that worked no longer holds back the next one for 10 minutes (I-419)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-419 (night bench of 2026-12-17): a contact removed this phone after an earlier quiet restart had worked. The new text went unanswered, but the next restart waited about 7 minutes: the phone allows one quiet restart per contact per 10 minutes (D-306), and the one that worked had used them up.
+- Now the 10 minutes count only from a restart that did not get the chat going again. After one that worked, the next may go once the texts sent again in the new chat have had a minute (`DIRECT_NO_ANSWER_MILLIS`) to be answered, so a chat that just started again is not restarted at once while its receipts are on the way.
+- Checks: `V1EndRemoveBlockTest.aQuietRestartThatWorkedDoesNotHoldBackTheNextOne` and the rest of `V1EndRemoveBlockTest`; full Android matrix (see PR).
 
 ### OT-0507 Stop sharing while the chat is not connected waits and says so (I-380)
 

@@ -337,6 +337,12 @@ and checked against a scan at each attempt's end (I-418 follow-up; host-tested i
 A board's request to start a chat again now stops once the chat has started, instead of repeating for 5 minutes
 (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0510-a-request-to-start-again-stops-once-its-chat-has-started-i-419-board-side)).
+Opening a chat after pairing and its first key renewal no longer share one pass of the board's main loop
+(I-418; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0513-a-chat-opened-in-a-pass-starts-its-keys-on-the-next-pass-i-418-chat-setup)).
+A request to start again, and the link beacons, now go while a chat waits for an unanswered key renewal, instead of
+waiting about 2 minutes for it to end (I-419 board side; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0512-a-request-to-start-again-goes-while-the-chat-waits-for-an-unanswered-renewal-i-419-board-side)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).
@@ -403,6 +409,9 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 A code chat whose attempt ended before it was accepted says the code ran out of time or the other person stopped,
 not "Pair two boards" (I-414; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0515-a-code-chat-whose-attempt-ended-says-so-not-pair-two-boards-i-414)).
+A quiet restart that worked no longer holds back the next one for 10 minutes; only one that did not work does
+(I-419; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0514-a-quiet-restart-that-worked-no-longer-holds-back-the-next-one-for-10-minutes-i-419)).
 Stop sharing tapped while the chat is not connected now waits, says so, and the connected-device service sends it to the chat with that device as soon as the device lists one (also one started again), whatever screen is open, until the device takes it; a refusal such as "chat not Ready" sends it again (I-380; bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0507-stop-sharing-while-the-chat-is-not-connected-waits-and-says-so-i-380)).
 A chat request the device holds now shows as a notification and a card on Messages; Accept starts the chat with no second tap (I-415

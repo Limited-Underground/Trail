@@ -843,7 +843,8 @@ internal class BleDirectSession(
     /**
      * D-306: when the other person ended the chat, this phone's texts go unanswered; if they are a contact, the
      * chat starts again by itself (OTDC 28, quiet: nothing shows), the window continues and the texts go again
-     * under the new keys. A person only away is asked again at most every [DIRECT_AUTO_RESTART_MILLIS].
+     * under the new keys. A person only away is asked again at most every [DIRECT_AUTO_RESTART_MILLIS], counted from
+     * the last restart that did not get the chat going (after one that worked, [DIRECT_NO_ANSWER_MILLIS], I-419).
      */
     private fun autoRestart(chats: List<V1DirectConversation>, idle: Boolean): CompanionDirectCommand? {
         if (!idle || store.available != true || !store.blockedKnown || store.people.againActive) return null
@@ -1036,7 +1037,15 @@ internal class BleDirectSession(
         // D-295: a chat started again ended its setup: said on the Contacts page that asked for it.
         if (wasAgain && !model.startingAgain) {
             val ended = model.invite as? V1DirectInvite.Ended
-            store.people.againEnded(ended?.outcome == V1DirectOutcome.CONNECTED)
+            val started = ended?.outcome == V1DirectOutcome.CONNECTED
+            // I-419 (2026-12-17 night bench): a quiet restart that worked used up the contact's 10 minutes, so the
+            // next one (the contact removed and its text unanswered) waited about 7 min. The 10 minutes count only
+            // from a restart that did not get the chat going again; after one that worked, the next may go once the
+            // texts sent again in the new chat have had [DIRECT_NO_ANSWER_MILLIS] to be answered.
+            val quiet = store.people.quietRestartKey
+            store.people.againEnded(started)
+            if (started && quiet != null) store.autoRestarted[quiet.joinToString("") { "%02x".format(it) }] =
+                store.elapsedMillis() - DIRECT_AUTO_RESTART_MILLIS + DIRECT_NO_ANSWER_MILLIS
         }
         // Requirement 7: a choice made during the invitation follows the chat it started.
         val invite = model.invite

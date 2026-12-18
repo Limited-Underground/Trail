@@ -135,17 +135,22 @@ bool DirectConversationRadio::open(std::size_t slot, const DirectBinding& bindin
             !probe.public_key(local)) local.fill(0);
         probe.retire();
     }
+    step_end(Step::open_identity);
     trust_.emplace(*stores.journal, *stores.evidence, *stores.binding, *stores.completion, local);
     // The scope's verified D-112 transaction must be exactly this conversation.
     security_evaluation::InvitationKey trusted{};
-    if (!trust_->read(trusted) || trusted != binding.scope) {
+    const bool trusted_scope = trust_->read(trusted) && trusted == binding.scope;
+    step_end(Step::open_trust);
+    if (!trusted_scope) {
         close_live();
         return false;
     }
     rekey_.emplace(Rekey::Stores{*identity, *stores.journal, *stores.membership, *stores.evidence,
                                  *stores.binding, *stores.state, *stores.state_tail},
                    random_, kPurpose, &clock, this, Rekey::Trust{&read_trust, this, &seed_allowed, &trust_guard});
-    if (!rekey_->initialize()) {
+    const bool initialized = rekey_->initialize();
+    step_end(Step::open_rekey);
+    if (!initialized) {
         close_live();
         return false;
     }
@@ -277,6 +282,7 @@ void DirectConversationRadio::route_start(const std::uint8_t* frame, std::uint64
     next_switch_ms_ = now + kSwitchMs;
     const auto previous = live_ ? std::optional<std::size_t>{live_->slot} : std::nullopt;
     close_live();
+    step_begin();  // I-418: the open's parts are timed from here, outside a pass
     for (std::size_t slot = 0; slot < DirectConversationOwner::kConversations; ++slot) {
         const auto entry = owner_->entry(slot);
         if (entry.state != DirectEntryState::accepted) continue;
@@ -394,6 +400,13 @@ bool DirectConversationRadio::still_sharing(std::uint64_t now) {
 bool DirectConversationRadio::has_work() const {
     return queued_ != Queued::none || (pending_.size && rekey_ && rekey_->candidate_active()) || busy() ||
            (text_ && (text_->location_in_flight() || text_->receipt_in_flight() || text_->name_in_flight()));
+}
+
+bool DirectConversationRadio::only_unanswered_start() const {
+    if (queued_ != Queued::none || !rekey_ || !rekey_->candidate_active()) return false;
+    if (pending_.size <= 5 || pending_.bytes[5] != 1) return false;  // kind 1: START
+    return !(text_ && (text_->send_state() == DirectTextSession::SendState::queued || text_->location_in_flight() ||
+                       text_->receipt_in_flight() || text_->name_in_flight()));
 }
 
 void DirectConversationRadio::ensure_text(std::uint64_t now) {
@@ -826,9 +839,15 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         if (entry.state != DirectEntryState::accepted || !(entry.binding == live_->binding)) close_live();
     }
     step_end(Step::owner);
-    if (!live_) pick(now);
+    const bool opening = !live_;
+    if (opening) pick(now);
     step_end(Step::pick);
     if (!live_) return;
+    // I-418 (bench 2026-12-17 late): a chat opened in this pass starts its
+    // keys on the next one. Opening (480 to 700 ms on the bench) and the
+    // first renewal's durable start (180 to 250 ms) shared one pass, which
+    // took 700 to 960 ms while the phone waited.
+    if (opening) return;
     may_send_ = may_send;
     // I-396: the rekey session reads its durable sources once in this pass,
     // not on each of its checks; the pass ends however service returns.

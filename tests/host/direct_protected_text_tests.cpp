@@ -1827,6 +1827,34 @@ void radio_conversation() {
     air2.b_on = false;
     CHECK(radio_a.collected(slot_a, gen_a4, 90) == DirectResult::ok && radio_a.receipts_waiting() == 1);
 
+    f5_test::active_case = "I-418: a chat opened in a pass starts its keys on the next pass";
+    {
+        // Bench 2026-12-17 late: opening the chat and the first renewal's
+        // durable start shared one pass (700 to 960 ms). The opening pass now
+        // ends after the open, which is timed in its three parts.
+        const auto at = [](const auto& times, DirectConversationRadio::Step step) {
+            return times[static_cast<std::size_t>(step)];
+        };
+        static std::int64_t open_us = 0;
+        radio_a.set_step_clock(+[]() -> std::int64_t { return open_us += 1000; });
+        radio_a.service(false, false);  // the radio stops: the chat closes
+        CHECK(!radio_a.live_slot());
+        (void)radio_a.take_step_times();
+        radio_a.service(true, true);
+        CHECK(radio_a.live_slot() == std::optional<std::size_t>{slot_a});
+        const auto opening = radio_a.take_step_times();
+        CHECK(at(opening, DirectConversationRadio::Step::open_identity) == 1000);
+        CHECK(at(opening, DirectConversationRadio::Step::open_trust) == 1000);
+        CHECK(at(opening, DirectConversationRadio::Step::open_rekey) == 1000);
+        CHECK(at(opening, DirectConversationRadio::Step::rekey) == 0 && at(opening, DirectConversationRadio::Step::renew) == 0);
+        CHECK(at(opening, DirectConversationRadio::Step::text_setup) == 0 && !radio_a.has_work());
+        radio_a.service(true, true);
+        const auto next = radio_a.take_step_times();
+        CHECK(at(next, DirectConversationRadio::Step::rekey) == 1000);
+        CHECK(at(next, DirectConversationRadio::Step::open_identity) == 0);
+        radio_a.set_step_clock(nullptr);
+    }
+
     f5_test::active_case = "chat radio: End stops the chat, frees the identity and the lanes";
     const auto retires = port_a.retires;
     CHECK(owner_a.end(*binding_a) == DirectResult::ok);
@@ -2548,6 +2576,26 @@ void radio_silent_peer() {
     (void)radio_a.on_receive(air->b_last_data->data(), air->b_last_data->size());  // A's cached duplicate
     CHECK(radio_a.renewing_beside_live_keys());
 
+    f5_test::active_case = "I-419: B silent, no text waiting: A's unanswered START leaves room for people nearby";
+    // Bench 2026-12-17 late: the renewal's START went unanswered for about two
+    // minutes and has_work() held every people-nearby frame and beacon, so
+    // the request to start again waited. Between the START's copies the radio
+    // is free for them now; nothing queued or in flight is ever passed over.
+    {
+        std::uint64_t working = 0, lending = 0;
+        for (std::uint64_t spent = 0; spent < 60000; spent += 100) {
+            air->tick(100);
+            if (radio_a.has_work()) ++working;
+            if (radio_a.only_unanswered_start()) {
+                ++lending;
+                CHECK(radio_a.has_work() && !radio_a.frame_queued() && radio_a.renewing_beside_live_keys());
+            }
+        }
+        std::fprintf(stderr, "I-419 B silent 60 s: A working %llu of 600 ticks, free for people nearby %llu\n",
+                     static_cast<unsigned long long>(working), static_cast<unsigned long long>(lending));
+        CHECK(working > 300 && lending * 10 >= working * 9);
+    }
+
     f5_test::active_case = "I-322: quick statuses, Need assistance included, are taken while B is silent";
     const auto status = next_id++, help = next_id++;
     CHECK(radio_a.send(slot_a, gen_ready, status, okay.data(), okay.size()) == DirectResult::ok);
@@ -2598,6 +2646,7 @@ void radio_silent_peer() {
     CHECK(deliver(first, note, 120000));
     CHECK(got(*radio_b, slot_b, generation(*owner_b, *binding_b), first));
     CHECK(air->until_ready(owner_a, *binding_a, *owner_b, *binding_b, 120000));
+    CHECK(!radio_a.only_unanswered_start());  // I-419: B answered; nothing to lend
 
     f5_test::active_case = "bench: B silent, then restarted; the chat renews and the held texts go";
     const auto gen_before_restart = generation(owner_a, *binding_a);
