@@ -927,9 +927,22 @@ class V1DirectConversations(
         // I-335/I-351: the two devices just agreed those keys, so the other one can be reached: a text that never
         // got through under the old keys goes again now (in send order, resendDue), not when its timer says.
         val renewed = result.state == CompanionDirectState.READY && result.generation != 0uL
+        // I-419 (2026-12-18 bench): the chat came back Ready under the same keys (its device restarted or reconnected
+        // its radio): a text this phone sent before then and that has not reached the other device went again only
+        // on its own timer, about 13 s after the chat was Ready. It goes now, in send order (resendDue, D-309).
+        val cameReady = renewed && previous != null && previous.binding == binding &&
+            previous.state != CompanionDirectState.READY
         messages[binding]?.let { list ->
             for (i in list.indices) {
                 val m = list[i]
+                if (cameReady && m.outgoing && m.retrying && m.generation == result.generation &&
+                    (m.delivery == CompanionDirectDelivery.QUEUED || m.delivery == CompanionDirectDelivery.FAILED ||
+                        m.delivery == CompanionDirectDelivery.UNCONFIRMED)) {
+                    // The device took it while the chat was not Ready; whatever became of it, it goes again now.
+                    list[i] = m.copy(delivery = if (m.delivery == CompanionDirectDelivery.QUEUED)
+                        CompanionDirectDelivery.UNCONFIRMED else m.delivery, nextAttemptMillis = minOf(m.nextAttemptMillis, now))
+                    continue
+                }
                 val due = if (renewed) minOf(m.nextAttemptMillis, now) else m.nextAttemptMillis
                 if (m.outgoing && m.generation != result.generation &&
                     (m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED)

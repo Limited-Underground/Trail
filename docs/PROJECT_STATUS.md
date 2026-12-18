@@ -409,6 +409,9 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+A text sent before a chat came back Ready goes again as soon as it is Ready, oldest first (I-419; bench pending;
+[progress
+entry](PROGRESS_LOG.md#ot-0518-a-text-sent-before-a-chat-came-back-ready-goes-again-as-soon-as-it-is-ready-i-419)).
 A waiting Stop sharing goes to every chat the device lists with that device and is let go only once each took it
 (I-380; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0517-a-waiting-stop-sharing-goes-to-every-chat-the-device-lists-with-that-device-i-380)).

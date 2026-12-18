@@ -60,6 +60,14 @@ Part of #100. Desk work; no board touched. From the 2026-12-17 late bench of `04
 
 ## 2026-12-17
 
+### OT-0518 A text sent before a chat came back Ready goes again as soon as it is Ready (I-419)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-419 (2026-12-18 bench, measured by the firmware session): on the S24 a text went at 374 s, before the restarted chat was Ready; the chat was Ready at 391 s, and the text went again only on its timer at 404.5 s.
+- When the device lists a chat not Ready and then Ready again under the same keys, a text this phone sent before then that has not reached the other device (the device took it, or reported it failed or unconfirmed) now goes again at once. This saves about 13 s. The order stays oldest first (D-309, I-351): the oldest goes now and newer ones follow once it has reached the other device. A text that goes now is not sent a second time by its own timer. A chat Ready under new keys already did this (I-335).
+- Checks: `V1EndRemoveBlockTest.aTextSentBeforeTheChatCameBackReadyGoesAgainAsSoonAsItIsReadyAndOnlyOnce` (it fails without the change), the rest of `V1EndRemoveBlockTest` and `BleDirectSessionTest`; full Android matrix (see PR).
+
 ### OT-0517 A waiting Stop sharing goes to every chat the device lists with that device (I-380)
 
 Part of #100. Desk work; no board or phone touched.
