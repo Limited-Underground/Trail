@@ -4,7 +4,7 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
-### OT-0506 A chat request the device holds shows as a card on Messages (I-415 receiving side)
+### OT-0511 A chat request the device holds shows as a card on Messages (I-415 receiving side)
 
 Part of #100. Desk work; no board or phone touched.
 

@@ -396,7 +396,7 @@ The "Your device isn't connected" note in a chat now goes once the device is bac
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
 A chat request the device holds now shows as a notification and a card on Messages; Accept starts the chat with no second tap (I-415
 receiving side, D-271 request card; bench pending; [progress
-entry](PROGRESS_LOG.md#ot-0506-a-chat-request-the-device-holds-shows-as-a-card-on-messages-i-415-receiving-side)).
+entry](PROGRESS_LOG.md#ot-0511-a-chat-request-the-device-holds-shows-as-a-card-on-messages-i-415-receiving-side)).
 After a chat starts again, its waiting text goes as soon as the chat is Ready and Delivered follows within seconds
 (I-419 app side; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0508-after-a-chat-starts-again-its-waiting-text-goes-at-once-and-delivered-follows-quickly-i-419-app-side)).
