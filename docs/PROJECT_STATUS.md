@@ -328,6 +328,9 @@ host-tested in a topic, bench pending;
 The phone now sees the radio's real state (ready, degraded, fault or unavailable) instead of "unavailable" always
 (I-422; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0505-the-phone-sees-the-radios-real-state-i-422)).
+After pairing, a board no longer waits a fixed 15 s before the chat can start: it stops once the other board
+needs nothing more (I-419 board side; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0506-a-paired-board-stops-waiting-once-the-other-board-needs-nothing-i-419-board-side)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).
@@ -393,6 +396,9 @@ The "Your device isn't connected" note in a chat now goes once the device is bac
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
 Stop sharing tapped while the chat is not connected now waits, says so, and the connected-device service sends it as soon as the device lists the chat again, whatever screen is open (I-380; bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0507-stop-sharing-while-the-chat-is-not-connected-waits-and-says-so-i-380)).
+After a chat starts again, its waiting text goes as soon as the chat is Ready and Delivered follows within seconds
+(I-419 app side; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0508-after-a-chat-starts-again-its-waiting-text-goes-at-once-and-delivered-follows-quickly-i-419-app-side)).
 The asking phone now says "They declined" as soon as its device reports the other side's Decline (I-414 app side;
 board side merged in #520; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0498-the-asking-phone-says-they-declined-i-414-app-side)).

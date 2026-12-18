@@ -635,7 +635,9 @@ class V1DirectConversations(
         val now = nowMillis()
         return conversations.any { chat ->
             chat.composerEnabled && messages[chat.binding].orEmpty().any {
-                it.outgoing && it.generation == chat.generation && now - it.atMillis in 0 until DIRECT_FRESH_SEND_MILLIS &&
+                // I-419: a text sent again (under new keys after a restart) is fresh again from when the device took it.
+                it.outgoing && it.generation == chat.generation &&
+                    now - maxOf(it.atMillis, it.takenAtMillis) in 0 until DIRECT_FRESH_SEND_MILLIS &&
                     (it.delivery == null || it.delivery == CompanionDirectDelivery.QUEUED)
             }
         }

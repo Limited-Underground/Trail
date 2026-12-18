@@ -509,6 +509,11 @@ internal const val DIRECT_FRESH_SEND_MILLIS = 60_000L
 /** Every this many polls the conversations are read again (a new key, an end from the other side). */
 internal const val DIRECT_READ_EVERY_TICKS = 10
 /**
+ * I-419 (2026-12-17 pm bench): after a chat is set up (Finish), the device's chats are followed closely for this long,
+ * until the new chat is Ready, so a text waiting for it goes at once (it went 26 s after Ready).
+ */
+internal const val DIRECT_SETTLE_MILLIS = 120_000L
+/**
  * D-295: with no chat open, the device is still asked this often whether a chat should start again (the other
  * person's request to start again is answered by the device and set up by both phones without asking).
  */
@@ -566,6 +571,22 @@ internal class BleDirectSession(
     private var approvalTick = 0
     private var peopleTurn = 0
     private var startTurn = 0
+    /** I-419: until when a chat just set up is followed closely (store elapsed clock); 0: none. */
+    private var settleUntil = 0L
+    /** I-419: the chats Ready when it was set up (the new one is not among them). */
+    private var settleBefore: Set<CompanionDirectBinding> = emptySet()
+
+    /** I-419: a chat was just set up and the device does not list it Ready yet. */
+    private fun settling(): Boolean {
+        if (settleUntil == 0L) return false
+        val readyNew = store.model.conversations.any { it.composerEnabled && it.binding !in settleBefore }
+        if (store.elapsedMillis() >= settleUntil || readyNew) {
+            settleUntil = 0L
+            settleBefore = emptySet()
+            return false
+        }
+        return true
+    }
 
     val busy get() = pending != null
     val pendingExchange get() = pending?.exchange
@@ -586,6 +607,8 @@ internal class BleDirectSession(
         if (invite is V1DirectInvite.Waiting || invite is V1DirectInvite.Finishing) return DIRECT_POLL_FAST_MILLIS
         // I-395: a text just sent is followed every second until the other device has it (at most a minute).
         if (store.model.freshSendOut()) return DIRECT_POLL_FAST_MILLIS
+        // I-419: reads already asked for go one a second, not one every [DIRECT_POLL_MILLIS].
+        if (queue.isNotEmpty() || settling()) return DIRECT_POLL_FAST_MILLIS
         return when {
             store.model.conversations.isNotEmpty() -> DIRECT_POLL_MILLIS
             // D-295: a chat may be started again from the other side.
@@ -768,8 +791,10 @@ internal class BleDirectSession(
         // I-393: the position's turn is kept when a queued read takes this poll (the device's start is read on the
         // same ticks while the service runs, so the position was never asked for); it goes at the next free poll.
         if (ticks % V1DirectChatRules.LOCATION_EVERY_TICKS == 0) locationDue = true
+        // I-419: while a chat just set up is not Ready yet, the chats not Ready are read on every tick.
+        val settle = settling()
         if (ticks % DIRECT_READ_EVERY_TICKS == 0) readAll()
-        else if (ticks % 2 == 0) chats.filter { !it.composerEnabled }.forEach { queue.addLast(CompanionDirectCommand.Read(it.slot)) }
+        else if (settle || ticks % 2 == 0) chats.filter { !it.composerEnabled }.forEach { queue.addLast(CompanionDirectCommand.Read(it.slot)) }
         if (idle && store.startReads && ticks % DIRECT_START_EVERY_POLLS == 0) queue.addLast(CompanionDirectCommand.ReadStart)
         queue.removeFirstOrNull()?.let { return request(it, user = false) }
         val ready = chats.filter { it.composerEnabled }
@@ -999,7 +1024,11 @@ internal class BleDirectSession(
     private fun afterPlain(command: CompanionDirectCommand, status: CompanionDirectStatus, user: Boolean = true) {
         val ok = status == CompanionDirectStatus.OK
         when (command) {
-            is CompanionDirectCommand.Finish -> if (ok) readAll()
+            is CompanionDirectCommand.Finish -> if (ok) {
+                settleUntil = store.elapsedMillis() + DIRECT_SETTLE_MILLIS
+                settleBefore = store.model.conversations.filter { it.composerEnabled }.map { it.binding }.toSet()
+                readAll()
+            }
             is CompanionDirectCommand.End -> if (ok) {
                 // Closing a chat clears its pin and any sharing choice (V1_LOCATION_SHARING.md).
                 store.peerLocations.remove(command.binding)
