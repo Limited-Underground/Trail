@@ -253,7 +253,10 @@ public:
     // I-396: where a chat pass spends its time, for the bench log. The board
     // sets a microsecond clock; without one (host) nothing is measured.
     enum class Step : std::uint8_t {
-        owner, pick, rekey, text_setup, renew, offer, text_frames, text_session, location, count
+        owner, pick, rekey, text_setup, renew, offer, text_frames, text_session, location,
+        // I-418 (bench 2026-12-17 late): opening a chat took 480 to 700 ms in
+        // one pass; its three parts are timed apart (pick is what is left).
+        open_identity, open_trust, open_rekey, count
     };
     static constexpr std::size_t kSteps = static_cast<std::size_t>(Step::count);
     using MicrosClock = std::int64_t (*)();

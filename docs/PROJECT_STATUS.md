@@ -337,6 +337,9 @@ and checked against a scan at each attempt's end (I-418 follow-up; host-tested i
 A board's request to start a chat again now stops once the chat has started, instead of repeating for 5 minutes
 (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0510-a-request-to-start-again-stops-once-its-chat-has-started-i-419-board-side)).
+Opening a chat after pairing and its first key renewal no longer share one pass of the board's main loop
+(I-418; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0513-a-chat-opened-in-a-pass-starts-its-keys-on-the-next-pass-i-418-chat-setup)).
 A request to start again, and the link beacons, now go while a chat waits for an unanswered key renewal, instead of
 waiting about 2 minutes for it to end (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0512-a-request-to-start-again-goes-while-the-chat-waits-for-an-unanswered-renewal-i-419-board-side)).
