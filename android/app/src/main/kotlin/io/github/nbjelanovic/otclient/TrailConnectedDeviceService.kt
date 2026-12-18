@@ -169,6 +169,9 @@ class TrailConnectedDeviceService : Service() {
                 attachGroupChat { message -> notifications.showGroup(message, boardGroupState(), groupNames) }
                 // Task 6: one notification per text received in a chat outside a group.
                 attachDirectChat { chat, message -> notifications.showDirect(chat, message) }
+                // I-415: a chat request the device holds also comes as a notification ("chat popup").
+                V1DirectChatStore.process.requests.shown = notifications::showRequest
+                V1DirectChatStore.process.requests.gone = notifications::clearRequest
                 // D-271: the phone's contact memory (Known in Add a person), kept on this phone.
                 V1DirectChatStore.process.contacts.attach(AndroidV1ContactStorage(applicationContext))
                 // I-380: Stops sharing that wait for their chat are kept across an app restart.

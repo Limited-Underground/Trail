@@ -331,6 +331,9 @@ The phone now sees the radio's real state (ready, degraded, fault or unavailable
 After pairing, a board no longer waits a fixed 15 s before the chat can start: it stops once the other board
 needs nothing more (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0506-a-paired-board-stops-waiting-once-the-other-board-needs-nothing-i-419-board-side)).
+Pairing no longer scans the flash for its storage budget about 200 times per attempt: the count is kept in RAM
+and checked against a scan at each attempt's end (I-418 follow-up; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0509-the-pairing-namespaces-entry-count-is-kept-in-ram-i-418-follow-up)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).
@@ -396,6 +399,9 @@ The "Your device isn't connected" note in a chat now goes once the device is bac
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
 Stop sharing tapped while the chat is not connected now waits, says so, and the connected-device service sends it to the chat with that device as soon as the device lists one (also one started again), whatever screen is open, until the device answers (I-380; bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0507-stop-sharing-while-the-chat-is-not-connected-waits-and-says-so-i-380)).
+A chat request the device holds now shows as a notification and a card on Messages; Accept starts the chat with no second tap (I-415
+receiving side, D-271 request card; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0511-a-chat-request-the-device-holds-shows-as-a-card-on-messages-i-415-receiving-side)).
 After a chat starts again, its waiting text goes as soon as the chat is Ready and Delivered follows within seconds
 (I-419 app side; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0508-after-a-chat-starts-again-its-waiting-text-goes-at-once-and-delivered-follows-quickly-i-419-app-side)).

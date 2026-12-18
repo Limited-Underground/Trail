@@ -187,6 +187,14 @@ bool g_direct_catalog = false;
 std::optional<std::size_t> g_direct_entries;
 std::uint32_t g_direct_scans = 0;
 std::uint64_t g_direct_scan_us = 0;
+// I-418 (bench 2026-12-17 PM): the same for the pairing namespace. Each
+// pairing attempt made about 200 budget checks, each a full scan (about
+// 11.7 ms, 2.3 s per attempt). One scan sets this count; each own mutation
+// (pairing_mutation) adds the partition's used-entry change around exactly
+// that call. Each attempt's end compares it with a fresh scan
+// (audit_pairing_entries); a difference fails closed.
+std::optional<std::size_t> g_pairing_entries;
+std::uint32_t g_pairing_scans = 0;
 
 // A physical attempt is shared across all scopes, while each D-112 ledger
 // numbers its own generations. The key pins both values on retained media.
@@ -372,9 +380,44 @@ bool partition_stats(nvs_stats_t& stats) {
            stats.namespace_count == static_cast<std::size_t>(std::count(g_namespaces.begin(), g_namespaces.end(), true));
 }
 
+// I-418: one NVS mutation of the pairing namespace (a set or an erase). The
+// kept count moves by the change of the partition's used entries around this
+// call alone. Only this file writes `ot_state` (the authorization store has
+// its own partition, contacts, location choices and Bluetooth bonds are in
+// default NVS; a factory reset erases it only after the storages retire), and
+// every one of its writers (Pairing, Group and Direct NvsStorage) holds the
+// recursive storage lock (Guard) for each write, as this does: no other write
+// can fall between the two readings. If either reading fails, or the change
+// cannot be the namespace's, the count is dropped and the next check scans.
+template <class Mutation>
+esp_err_t pairing_mutation(Mutation mutation) {
+    Guard guard;
+    nvs_stats_t before{};
+    const bool measured = g_pairing_entries && nvs_get_stats(kPartition, &before) == ESP_OK;
+    const auto status = mutation();
+    nvs_stats_t after{};
+    if (!measured || nvs_get_stats(kPartition, &after) != ESP_OK) {
+        g_pairing_entries.reset();
+        return status;
+    }
+    const auto grown = after.used_entries >= before.used_entries;
+    const auto change = grown ? after.used_entries - before.used_entries : before.used_entries - after.used_entries;
+    if (!grown && change > *g_pairing_entries) g_pairing_entries.reset();
+    else g_pairing_entries = grown ? *g_pairing_entries + change : *g_pairing_entries - change;
+    return status;
+}
+
 bool within_budget(std::size_t scope, nvs_handle_t handle, const nvs_stats_t& stats) {
     std::size_t own = 0;
-    if (scope == kDirectScope) {
+    if (scope == kPairingScope && handle != 0) {
+        if (g_media_uncertain) g_pairing_entries.reset();
+        if (!g_pairing_entries) {
+            ++g_pairing_scans;
+            if (nvs_get_used_entry_count(handle, &own) != ESP_OK) return false;
+            g_pairing_entries = own;
+        }
+        own = *g_pairing_entries;
+    } else if (scope == kDirectScope) {
         if (g_media_uncertain) g_direct_entries.reset();
         if (!g_direct_entries) {
             const auto started_us = esp_timer_get_time();
@@ -423,6 +466,7 @@ void unmount_partition() {
     g_direct_attempts.fill({});
     g_direct_catalog = false;
     g_direct_entries.reset();
+    g_pairing_entries.reset();
     g_media_uncertain = false;
     g_sealed = false;
     g_pairing_tuples = 0;
@@ -495,7 +539,7 @@ bool authorize_write(std::size_t scope, nvs_handle_t handle, std::size_t bytes, 
     std::size_t size = 0;
     const bool sealed =
         nvs_get_blob(seal_handle, kSealKey, nullptr, &size) == ESP_ERR_NVS_NOT_FOUND &&
-        nvs_set_blob(seal_handle, kSealKey, kSeal.data(), kSeal.size()) == ESP_OK &&
+        pairing_mutation([&] { return nvs_set_blob(seal_handle, kSealKey, kSeal.data(), kSeal.size()); }) == ESP_OK &&
         nvs_commit(seal_handle) == ESP_OK && seal_readback(seal_handle) &&
         partition_stats(stats) && within_budget(kPairingScope, seal_handle, stats) &&
         budget::can_write(stats.used_entries, stats.available_entries, !g_namespaces[scope],
@@ -777,7 +821,7 @@ bool PairingNvsStorage::save_packet_record(unsigned slot, const PacketRecord& re
     const auto bytes = encode_packet_record(slot, record);
     if (!authorize_mutation(bytes.size(), adds)) return false;
     size = actual.size();
-    if (nvs_set_blob(handle_, key, bytes.data(), bytes.size()) != ESP_OK ||
+    if (pairing_mutation([&] { return nvs_set_blob(handle_, key, bytes.data(), bytes.size()); }) != ESP_OK ||
         nvs_commit(handle_) != ESP_OK ||
         nvs_get_blob(handle_, key, actual.data(), &size) != ESP_OK ||
         size != actual.size() || actual != bytes || !budget_ok()) {
@@ -803,7 +847,8 @@ PairingNvsStorage::LaneErase PairingNvsStorage::erase_one_packet_lane(unsigned s
             const auto status = nvs_get_blob(handle_, key, nullptr, &size);
             if (!known_[entry] && status == ESP_ERR_NVS_NOT_FOUND) continue;
             if (!known_[entry] || status != ESP_OK || size != persistence::kPersistentSlotBytes ||
-                nvs_erase_key(handle_, key) != ESP_OK || nvs_commit(handle_) != ESP_OK ||
+                pairing_mutation([&] { return nvs_erase_key(handle_, key); }) != ESP_OK ||
+                nvs_commit(handle_) != ESP_OK ||
                 nvs_get_blob(handle_, key, nullptr, &size) != ESP_ERR_NVS_NOT_FOUND) {
                 (void)fault();
                 return LaneErase::failed;
@@ -985,6 +1030,28 @@ PairingNvsStorage::Error PairingNvsStorage::PacketView::sync_slot(Domain domain,
 }
 #endif
 
+bool PairingNvsStorage::audit_entries() {
+    Guard guard;
+    if (!good_ || g_media_uncertain || handle_ == 0) return false;
+    if (!g_pairing_entries) return true;  // nothing kept: the next check scans
+    std::size_t fresh = 0;
+    ++g_pairing_scans;
+    if (nvs_get_used_entry_count(handle_, &fresh) != ESP_OK) {
+        (void)fault();
+        return false;
+    }
+    if (fresh != *g_pairing_entries) {
+        // The kept count drifted (no known cause: see pairing_mutation). It is
+        // not evidence against the pairing data, which the reads verify: the
+        // count is dropped and the next check scans again; nothing closes.
+        g_pairing_entries.reset();
+        return false;
+    }
+    return true;
+}
+
+std::uint32_t PairingNvsStorage::entry_scans() { return g_pairing_scans; }
+
 bool PairingNvsStorage::budget_ok() {
     Guard guard;
     if (!good_ || g_media_uncertain) return false;
@@ -1106,7 +1173,7 @@ PairingNvsStorage::Error PairingNvsStorage::erase_tuple(std::uint64_t g, unsigne
     if (!key_for(g, n, d, s, key)) return Error::invalid_argument;
     if (!start_mutation(key) || !authorize_mutation(0, false)) return Error::io_failure;
     cache_.drop(key);
-    const auto status = nvs_erase_key(handle_, key);
+    const auto status = pairing_mutation([&] { return nvs_erase_key(handle_, key); });
     if (status != ESP_OK && status != ESP_ERR_NVS_NOT_FOUND) return fault();
     if (status == ESP_ERR_NVS_NOT_FOUND && known_[index(key)] && !(pending_ && pending_erased_)) return fault();
     std::copy(key, key + 16, pending_key_.begin());
@@ -1148,7 +1215,10 @@ PairingNvsStorage::Error PairingNvsStorage::write_tuple(std::uint64_t g, unsigne
     }
     std::copy(in.data, in.data + in.size, bytes.begin() + offset);
     cache_.drop(key);  // flash changes now; the verified bytes return at sync
-    if (nvs_set_blob(handle_, key, bytes.data(), bytes.size()) != ESP_OK) { wipe(bytes); return fault(); }
+    if (pairing_mutation([&] { return nvs_set_blob(handle_, key, bytes.data(), bytes.size()); }) != ESP_OK) {
+        wipe(bytes);
+        return fault();
+    }
     std::copy(key, key + 16, pending_key_.begin());
     pending_bytes_ = bytes;
     wipe(bytes);
@@ -1187,6 +1257,7 @@ PairingNvsStorage::Error PairingNvsStorage::sync_tuple(std::uint64_t g, unsigned
 
 PairingNvsStorage::Error PairingNvsStorage::fault() {
     g_media_uncertain = true;
+    g_pairing_entries.reset();
     good_ = false;
     cache_.clear();
     wipe(pending_bytes_);

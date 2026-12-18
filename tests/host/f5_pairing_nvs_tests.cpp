@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -61,6 +62,9 @@ nvs_handle_t next_handle=0;
 std::size_t partition_extra_entries=0, namespace_creations=0;
 std::size_t sets=0, erases=0, commits=0, mounts=0, deinits=0;
 std::size_t gets=0, stats=0, scans=0;  // I-255: per-call storage work
+// I-418: runs inside the next nvs_set_blob, after its write (another writer
+// slipping into the middle of a pairing write), then clears itself.
+std::function<void()> during_set;
 std::optional<std::size_t> available_entries;
 esp_partition_t partition{0xf00000,0x100000,"ot_state",false,false};
 std::uint64_t time=0;
@@ -194,6 +198,7 @@ esp_err_t nvs_set_blob(nvs_handle_t handle,const char* key,const void* data,std:
   fake::snapshot(handle,location);
   fake::media[location]={std::vector<std::uint8_t>(bytes,bytes+count),NVS_TYPE_BLOB};
  }
+ if(fake::during_set) { const auto hook=fake::during_set; fake::during_set=nullptr; hook(); }
  return failed?ESP_FAIL:ESP_OK;
 }
 esp_err_t nvs_erase_key(nvs_handle_t handle,const char* key) {
@@ -1511,6 +1516,92 @@ void reject_direct_media_and_mutation_growth() {
 // live or retired, are not board-pair history and never refuse another
 // owner's first seed. The board pair's F5 state, a legacy lane or a record of
 // its own owner do. The global question still counts every record.
+// I-418 (bench 2026-12-17 PM): each pairing attempt made about 200 budget
+// checks, each a full scan of the pairing namespace (about 11.7 ms). The
+// namespace's count is now kept in RAM: one scan sets it, every own mutation
+// (seal, slot write, slot erase, packet record, lane erase) moves it by the
+// partition's change around that call. Each attempt's end compares it with a
+// fresh scan; a difference closes the storage. After a restart it scans again.
+void pairing_entries_are_kept_in_ram() {
+ fake::reset();
+ {
+  Storage s; CHECK(s.ready());
+  const auto start=fake::scans;
+  unsigned audits=0;
+  // After each kind of mutation the kept count matches a fresh scan.
+  const auto audit=[&] { ++audits; CHECK(s.audit_entries()); };
+  // The seal and a slot write (set), then a slot erase.
+  CHECK(!fake::has_seal());
+  fake::put(s.external(Store::f5_state),0x3f);
+  CHECK(fake::has_seal());
+  audit();
+  fake::put(s.external(Store::completion),0x2f,Domain::protocol_state,1);
+  audit();
+  CHECK(s.external(Store::completion).erase_slot(Domain::protocol_state,1)==Error::none);
+  CHECK(s.external(Store::completion).sync_slot(Domain::protocol_state,1)==Error::none);
+  audit();
+  // Packet records, a lane write, a retirement, and a newer claim of the same
+  // owner, which erases the leftover lane key (lane erase).
+  const auto claim=s.claim_packets(owner(7),1);
+  CHECK(claim);
+  audit();
+  PacketView lane(s,Store::packet_data_tx,*claim);
+  fake::put_packet(lane,0x5f);
+  CHECK(s.retire_packets(*claim));
+  audit();
+  const auto erases_before=fake::erases;
+  const auto again=s.claim_packets(owner(7),2);
+  CHECK(again && fake::erases>erases_before);
+  audit();
+  PacketView fresh(s,Store::packet_data_tx,*again);
+  check_blank(fresh);
+  for(unsigned i=0;i<6;++i) fake::put(s.external(Store::f5_state),static_cast<std::uint8_t>(0x1f>>(i/2)),
+                                       Domain::protocol_state,i%2);
+  audit();
+  // Besides the audits, one scan set the count for all of it (each write used
+  // to scan two to four times).
+  CHECK(fake::scans-start-audits<=1);
+  CHECK(Storage::entry_scans()>0);
+  // The kept count matches a fresh scan, and goes on matching.
+  const auto before_audit=fake::scans;
+  CHECK(s.audit_entries() && fake::scans==before_audit+1);
+  fake::put(s.external(Store::f5_state_tail),0x0f);
+  CHECK(s.audit_entries());
+  // Another namespace written in the middle of a pairing write (no writer
+  // can do that under the storage lock; simulated here): the kept count
+  // drifts, the audit says so, drops it and the next check scans again. The
+  // storage stays open and the pairing data is untouched.
+  using Direct=target::DirectNvsStorage;
+  Direct direct; CHECK(direct.ready());
+  std::array<std::uint8_t,Direct::kCatalogBytes> catalog{};
+  CHECK(direct.write_blob(kPartition,Direct::kNamespace,Direct::kCatalogKey,catalog.data(),catalog.size())==
+        Direct::KvError::none);
+  CHECK(direct.commit(kPartition,Direct::kNamespace)==Direct::KvError::none);
+  CHECK(s.audit_entries());
+  fake::during_set=[] { fake::seed("zz",64,Direct::kNamespace); };
+  fake::put(s.external(Store::f5_state_tail),0x07);
+  CHECK(!fake::during_set);
+  CHECK(!s.audit_entries() && s.ready());
+  const auto rescans=fake::scans;
+  fake::put(s.external(Store::f5_state_tail),0x03);
+  CHECK(fake::scans==rescans+1 && s.audit_entries());
+  CHECK(fake::read(s.external(Store::f5_state_tail))[0]==0x03);
+ }
+ // After a restart nothing is kept: the first check scans again.
+ fake::reset();
+ {
+  Storage s; CHECK(s.ready());
+  fake::put(s.external(Store::f5_state),0x3f);
+  CHECK(s.audit_entries());
+ }
+ {
+  const auto start=fake::scans;
+  Storage s; CHECK(s.ready());
+  fake::put(s.external(Store::f5_state),0x1f);
+  CHECK(fake::scans-start>=1 && s.audit_entries());
+ }
+}
+
 void board_pair_questions_ignore_chat_claims() {
  fake::reset();
  const auto pair=owner(0x7a);
@@ -1740,6 +1831,7 @@ int main(int argc,char** argv) {
  interrupted_reclaim(true); ++groups;
  stepped_claim_one_write_per_call(); ++groups;
  board_pair_questions_ignore_chat_claims(); ++groups;
+ pairing_entries_are_kept_in_ram(); ++groups;
  // Corrupt inventories may contain records from different versions with the
  // same physical coordinate, but must never hand out a lane or erase one.
  {

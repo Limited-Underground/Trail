@@ -134,8 +134,13 @@ internal fun V1MessagesScreen(
     LaunchedEffect(openRequest) {
         if (openRequest > handledOpenRequest) {
             handledOpenRequest = openRequest
-            selected = openTarget
-            page = V1MessagesPage.CONVERSATION
+            // I-415: a request notification opens the list, where its card is.
+            if (openTarget == V1ConversationKey.Requests.key) {
+                page = V1MessagesPage.LIST
+            } else {
+                selected = openTarget
+                page = V1MessagesPage.CONVERSATION
+            }
         }
     }
     // Task 5: one conversation per group the device holds (when its software has group messages),
@@ -416,6 +421,7 @@ internal fun V1MessagesScreen(
             onStartChat = { page = V1MessagesPage.START_CHAT },
             onEnterCode = { page = V1MessagesPage.ENTER_CODE },
             onContacts = { page = V1MessagesPage.CONTACTS },
+            onAnswerRequest = { card, answer -> onDirectAction(V1DirectAction.AnswerRequest(card, answer)) },
         )
     }
     // D-295: right after a Block, one tap each for the two protections that remain.
@@ -501,6 +507,7 @@ private fun V1ConversationList(
     onStartChat: () -> Unit = {},
     onEnterCode: () -> Unit = {},
     onContacts: () -> Unit = {},
+    onAnswerRequest: (V1ChatRequestCard, io.github.nbjelanovic.otprotocol.CompanionRequestAnswer) -> Unit = { _, _ -> },
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -513,6 +520,9 @@ private fun V1ConversationList(
             }
         }
         TextButton(onClick = onConnect) { Text(connectionStatus) }
+        // D-271 request cards (I-415): a chat request the device holds for this person.
+        directChat.requests.forEach { card -> V1ChatRequestCardView(card, directChat.busy, onAnswerRequest) }
+        directChat.generalNotice?.takeIf { it in V1ChatRequestText.NOTICES }?.let { Text(it) }
         if (hasConversation) {
             val history = textMessages.history
             val last = history.lastOrNull()
@@ -883,5 +893,28 @@ private fun V1QuickMessageEditor(
                 }) { Text("Cancel edit") }
         }
     }
+    }
+}
+
+/** D-271 request card (DESIGN 4.1): the claimed name only, no Known or Verified mark (SR-6). */
+@Composable
+internal fun V1ChatRequestCardView(
+    card: V1ChatRequestCard,
+    busy: Boolean,
+    onAnswer: (V1ChatRequestCard, io.github.nbjelanovic.otprotocol.CompanionRequestAnswer) -> Unit,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(card.title, style = MaterialTheme.typography.titleMedium)
+            Text(V1ChatRequestText.BODY, style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onAnswer(card, io.github.nbjelanovic.otprotocol.CompanionRequestAnswer.ACCEPT) },
+                    enabled = !busy) { Text(V1ChatRequestText.ACCEPT) }
+                TextButton(onClick = { onAnswer(card, io.github.nbjelanovic.otprotocol.CompanionRequestAnswer.NOT_NOW) },
+                    enabled = !busy) { Text(V1ChatRequestText.NOT_NOW) }
+                TextButton(onClick = { onAnswer(card, io.github.nbjelanovic.otprotocol.CompanionRequestAnswer.MUTE) },
+                    enabled = !busy) { Text(V1ChatRequestText.MUTE) }
+            }
+        }
     }
 }
