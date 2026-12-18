@@ -182,6 +182,13 @@ public:
     }
     std::uint64_t archive_capacity() const override { return kCapacity; }
     bool budget_ok();
+    // I-418: the pairing namespace's entry count kept in RAM against a fresh
+    // scan, at each attempt's end. False when they differ: the kept count is
+    // dropped and the next budget check scans again (the storage stays open);
+    // a scan that fails faults the storage.
+    bool audit_entries();
+    // I-418: full scans of the pairing namespace so far (diagnostics, tests).
+    static std::uint32_t entry_scans();
     // Closes the handle and unmounts the NVS instance. Terminal.
     void retire();
 
