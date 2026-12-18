@@ -30,6 +30,7 @@ import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
 import io.github.nbjelanovic.otprotocol.MeshTrailDeviceId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -181,6 +182,7 @@ class V1ChatOptionsUiTest {
     @Test fun aStopTheChatCannotTakeNowSaysSoAndGoesOnceItCan() {
         // I-380 (2026-12-17 pm bench): Stop sharing tapped 7 s after board B's reset was dropped with no word and
         // sharing stayed on. It now says it has not stopped yet, and goes by itself once the chat can take it.
+        V1PendingStops.reset()
         val board = FakeBoard().apply {
             status = V1LocationScopeStatus(V1MySharing.DEVICE_GPS, phoneNeeded = false, peerShares = false,
                 canRequest = false, requestOut = false)
@@ -199,7 +201,7 @@ class V1ChatOptionsUiTest {
         ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
         ui.mainClock.advanceTimeBy(1_100)
         ui.onNodeWithText("Stop sharing").performScrollTo().performClick()
-        val notYet = "Not stopped yet: the chat isn't connected. It stops as soon as it is, while this chat is open in the app."
+        val notYet = "Not stopped yet: the chat isn't connected. It stops as soon as it is."
         ui.onNodeWithText(notYet).performScrollTo().assertExists()
         ui.runOnIdle { assertEquals(0, board.offs) }
         // Still not connected a few seconds later: still said, nothing sent.
@@ -212,6 +214,41 @@ class V1ChatOptionsUiTest {
         ui.mainClock.advanceTimeBy(1_100)
         ui.onNodeWithText(notYet).assertDoesNotExist()
         ui.runOnIdle { assertEquals(1, board.offs) }
+    }
+
+    @Test fun aWaitingStopIsKeptForTheServiceWhenThePageIsLeft() {
+        // I-380 review: a Stop that waits must not depend on the page staying open. It is kept by the chat's
+        // location key, so the connected-device service sends it once the device lists the chat again.
+        V1PendingStops.reset()
+        val board = FakeBoard().apply {
+            status = V1LocationScopeStatus(V1MySharing.DEVICE_GPS, phoneNeeded = false, peerShares = false,
+                canRequest = false, requestOut = false)
+            takesOff = false
+        }
+        val authority = V1GroupLocationAuthority(null, board) { true }
+        val chatBinding = binding(12)
+        val ana = V1DirectChatEntry(V1DirectConversation(2, CompanionDirectState.ACCEPTED, 0uL, chatBinding),
+            listOf(V1DirectMessage(1u, false, "At the trailhead now.", null, 1_000L)))
+        var open by mutableStateOf(true)
+        ui.setContent {
+            if (open) Shown(MemoryV1ContactBook(listOf(contact(12, "Ana")))) {
+                V1MessagesScreen("Device connected", {}, nowMillis = { 2_000L }, openRequest = 1, openTarget = ana.key.key,
+                    directChat = V1DirectChatState(available = true, chats = listOf(ana)),
+                    onDirectAction = { true }, connected = true, directLocationAuthority = { authority })
+            }
+        }
+        ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        ui.mainClock.advanceTimeBy(1_100)
+        ui.onNodeWithText("Stop sharing").performScrollTo().performClick()
+        val key = checkNotNull(V1PendingStops.directKey(chatBinding))
+        ui.runOnIdle { assertTrue(key in V1PendingStops) }
+        // The person leaves the page; the device lists the chat again later: the Stop is still there, taken once.
+        open = false
+        ui.waitForIdle()
+        assertTrue(key in V1PendingStops)
+        assertEquals(listOf(key), V1PendingStops.take(listOf(key)))
+        assertFalse(key in V1PendingStops)
+        assertEquals(0, board.offs)
     }
 
     @Test fun sharingInAChatThatIsNotReadyIsSaidAndCanBeStopped() {

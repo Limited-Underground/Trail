@@ -57,7 +57,8 @@
     <string name="location_request_not_sharing">Ta osoba ne dijeli svoju lokaciju s tobom.</string>
     <string name="location_request_failed">Trenutno nije moguće pitati. Pokušaj ponovno.</string>
     <string name="location_request_no_fix">Ta osoba trenutno nema lokaciju. Pokušaj ponovno kasnije.</string>
-    <string name="location_stop_not_yet">Još nije zaustavljeno: razgovor nije povezan. Zaustavlja se čim se poveže, dok je ovaj razgovor otvoren u aplikaciji.</string>
+    <string name="location_stop_not_yet">Još nije zaustavljeno: razgovor nije povezan. Zaustavlja se čim se poveže.</string>
+    <string name="location_stop_failed">Nije zaustavljeno. Pokušaj ponovno kada je uređaj povezan.</string>
     <string name="location_share_refused">Tvoj uređaj trenutno ne može dijeliti tvoju lokaciju ovdje.</string>
     <string name="location_share_failed">Uređaj nije dostupan. Pokušaj ponovno.</string>
 </resources>

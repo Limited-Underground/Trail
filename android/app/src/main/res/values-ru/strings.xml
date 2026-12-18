@@ -57,7 +57,8 @@
     <string name="location_request_not_sharing">Этот человек не делится с вами своим местоположением.</string>
     <string name="location_request_failed">Сейчас не удалось отправить запрос. Попробуйте ещё раз.</string>
     <string name="location_request_no_fix">У этого человека сейчас нет местоположения. Попробуйте позже.</string>
-    <string name="location_stop_not_yet">Ещё не остановлено: чат не подключён. Остановится, как только подключится, пока этот чат открыт в приложении.</string>
+    <string name="location_stop_not_yet">Ещё не остановлено: чат не подключён. Остановится, как только подключится.</string>
+    <string name="location_stop_failed">Не остановлено. Попробуйте снова, когда устройство будет подключено.</string>
     <string name="location_share_refused">Ваше устройство сейчас не может передать здесь ваше местоположение.</string>
     <string name="location_share_failed">Не удалось связаться с устройством. Попробуйте ещё раз.</string>
 </resources>

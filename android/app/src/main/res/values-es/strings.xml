@@ -57,7 +57,8 @@
     <string name="location_request_not_sharing">Esta persona no comparte su ubicación contigo.</string>
     <string name="location_request_failed">No se pudo pedir ahora. Inténtalo de nuevo.</string>
     <string name="location_request_no_fix">Esta persona no tiene ubicación ahora mismo. Inténtalo más tarde.</string>
-    <string name="location_stop_not_yet">Aún no se ha detenido: el chat no está conectado. Se detiene en cuanto se conecte, mientras este chat esté abierto en la app.</string>
+    <string name="location_stop_not_yet">Aún no se ha detenido: el chat no está conectado. Se detiene en cuanto se conecte.</string>
+    <string name="location_stop_failed">No se ha detenido. Inténtalo de nuevo cuando tu dispositivo esté conectado.</string>
     <string name="location_share_refused">Tu dispositivo no puede compartir tu ubicación aquí ahora.</string>
     <string name="location_share_failed">No se pudo contactar con tu dispositivo. Inténtalo de nuevo.</string>
 </resources>

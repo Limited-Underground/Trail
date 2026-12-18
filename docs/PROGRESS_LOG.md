@@ -10,9 +10,9 @@ Part of #100. Desk work; no board or phone touched.
 
 - I-380 (2026-12-17 pm bench of `3bbd1327`, step 13): with sharing on, board B was reset and Stop sharing tapped 7 s later. The page said "Location can be shared once the chat is connected.", the tap was dropped, and sharing stayed on with no word; a second tap once connected worked.
 - Cause: the device's Share off goes only for a chat it lists on a live link. During the restart there was none, so the Stop returned without sending anything and without saying so.
-- Now a Stop the chat cannot take waits and says so in the error colour: "Not stopped yet: the chat isn't connected. It stops as soon as it is, while this chat is open in the app." (with 9 translations). The page checks each second and sends the Stop once, as soon as the chat can take it; the note then goes. A Share on tapped meanwhile replaces the waiting Stop. The waiting Stop is kept while the app runs, so opening the chat again still sends it.
+- Now a Stop the chat cannot take waits and says so in the error colour: "Not stopped yet: the chat isn't connected. It stops as soon as it is." It is kept by the chat's location key (`V1PendingStops`, in the phone's storage, so it survives an app restart). The connected-device service sends it once, as soon as the device lists the chat again, whatever screen is open (review of #526); the open page also tries each second. A Share on tapped meanwhile replaces it, and one whose chat never comes back is let go after a day. With no chat to keep it for, the page says "Not stopped. Try again when your device is connected." Both texts have 9 translations.
 - `LocationScopeBoard.shareOff` now says whether it went (false: nothing was sent).
-- Checks: `V1ChatOptionsUiTest.aStopTheChatCannotTakeNowSaysSoAndGoesOnceItCan`, the location and group panel tests; full Android matrix (see PR).
+- Checks: `BleCompanionRuntimeTest.aStopThatWaitedIsSentByTheServiceOnceTheDeviceListsTheChat`, `V1ChatOptionsUiTest.aStopTheChatCannotTakeNowSaysSoAndGoesOnceItCan` and `aWaitingStopIsKeptForTheServiceWhenThePageIsLeft`, `V1PendingStopsTest` (3), the location, language and group panel tests; full Android matrix (see PR).
 
 ### OT-0498 The asking phone says They declined (I-414 app side)
 
