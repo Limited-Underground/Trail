@@ -1827,6 +1827,34 @@ void radio_conversation() {
     air2.b_on = false;
     CHECK(radio_a.collected(slot_a, gen_a4, 90) == DirectResult::ok && radio_a.receipts_waiting() == 1);
 
+    f5_test::active_case = "I-418: a chat opened in a pass starts its keys on the next pass";
+    {
+        // Bench 2026-12-17 late: opening the chat and the first renewal's
+        // durable start shared one pass (700 to 960 ms). The opening pass now
+        // ends after the open, which is timed in its three parts.
+        const auto at = [](const auto& times, DirectConversationRadio::Step step) {
+            return times[static_cast<std::size_t>(step)];
+        };
+        static std::int64_t open_us = 0;
+        radio_a.set_step_clock(+[]() -> std::int64_t { return open_us += 1000; });
+        radio_a.service(false, false);  // the radio stops: the chat closes
+        CHECK(!radio_a.live_slot());
+        (void)radio_a.take_step_times();
+        radio_a.service(true, true);
+        CHECK(radio_a.live_slot() == std::optional<std::size_t>{slot_a});
+        const auto opening = radio_a.take_step_times();
+        CHECK(at(opening, DirectConversationRadio::Step::open_identity) == 1000);
+        CHECK(at(opening, DirectConversationRadio::Step::open_trust) == 1000);
+        CHECK(at(opening, DirectConversationRadio::Step::open_rekey) == 1000);
+        CHECK(at(opening, DirectConversationRadio::Step::rekey) == 0 && at(opening, DirectConversationRadio::Step::renew) == 0);
+        CHECK(at(opening, DirectConversationRadio::Step::text_setup) == 0 && !radio_a.has_work());
+        radio_a.service(true, true);
+        const auto next = radio_a.take_step_times();
+        CHECK(at(next, DirectConversationRadio::Step::rekey) == 1000);
+        CHECK(at(next, DirectConversationRadio::Step::open_identity) == 0);
+        radio_a.set_step_clock(nullptr);
+    }
+
     f5_test::active_case = "chat radio: End stops the chat, frees the identity and the lanes";
     const auto retires = port_a.retires;
     CHECK(owner_a.end(*binding_a) == DirectResult::ok);
