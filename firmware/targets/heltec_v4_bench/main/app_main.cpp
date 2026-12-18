@@ -927,6 +927,7 @@ extern "C" void app_main() {
                 const auto pairing_phase = g_board_pairing.phase();
                 const bool chats_allowed = g_lora.running() &&
                     g_board_messaging.phase() == Messaging::Phase::absent && !g_board_pairing.active() &&
+                    !g_board_pairing.ended_in_last_service() &&
                     pairing_phase != Pairing::Phase::running && pairing_phase != Pairing::Phase::paired &&
                     pairing_phase != Pairing::Phase::closed;
                 const bool direct_may_send = chats_allowed && pairing_size == 0 && tx_allowed &&

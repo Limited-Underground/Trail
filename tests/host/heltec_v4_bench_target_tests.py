@@ -3792,6 +3792,22 @@ def test_board_pair_phone_wait_logged():
             "an attempt that ends while waiting must close the logged wait (I-324)")
 
 
+def test_pairing_end_leaves_the_chat_to_the_next_pass():
+    """I-418 (bench 2026-12-18): ending a pairing attempt and opening the chat never share a main-loop pass."""
+    pairing = (TARGET / "main/board_pairing_runtime.cpp").read_text(encoding="utf-8")
+    end = pairing[pairing.index("void BoardPairingRuntime::end("):pairing.index("void BoardPairingRuntime::service(")]
+    service = pairing[pairing.index("void BoardPairingRuntime::service("):]
+    require("ended_in_service_ = true;" in end and "attempt end took %lu ms (session close %lu ms)" in end,
+            "ending an attempt must mark the pass and log its cost (I-418)")
+    require(service.index("ended_in_service_ = false;") < service.index("if (busy_ || phase_ == Phase::closed) return;"),
+            "each pairing service call must clear the mark first (I-418)")
+    app = (TARGET / "main/app_main.cpp").read_text(encoding="utf-8")
+    chats = app[app.index("const bool chats_allowed ="):]
+    chats = chats[:chats.index(";")]
+    require("!g_board_pairing.ended_in_last_service()" in chats,
+            "no chat may open in the pass that ended a pairing attempt (I-418)")
+
+
 def test_pairing_queued_launch_behavior():
     app = SOURCE.read_text(encoding="utf-8")
     grant = app[app.index("bool lora_transmit_permitted("):app.index("\n}\n", app.index("bool lora_transmit_permitted(")) + 2]
@@ -4122,7 +4138,8 @@ def main() -> int:
              test_factory_reset_surfaces, test_secure_random_surface,
              test_configuration_transport_and_storage_surface, test_retained_identity_runtime_surface,
              test_selected_enrollment_request_route, test_pairing_result_protected_route,
-             test_pairing_queued_launch_behavior, test_board_pair_phone_wait_logged)
+             test_pairing_queued_launch_behavior, test_board_pair_phone_wait_logged,
+             test_pairing_end_leaves_the_chat_to_the_next_pass)
     tests = (*tests, test_f5_messaging_runtime_surface, test_companion_gatt_layout_migration,
              test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface,
              test_f5_exchange_fits_status_session_cap,

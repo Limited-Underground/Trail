@@ -4,6 +4,23 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-18
 
+### OT-0516 The pass that ends a pairing attempt opens no chat (I-418 end of pairing)
+
+Part of #100. Desk work; no board touched. From the 2026-12-18 bench of `509c3001` with #529.
+
+- The slow passes left come at the end of pairing: A 2303 ms and B 1326 ms loop passes. The `direct storage this
+  attempt: writes=186 write_ms=1009-1322` line counts the whole attempt (its statistics are reset when the attempt
+  starts). Those writes are already spread: no pairing step took more than 460 ms (`service took`), and the host
+  runs show at most 12 writes in one pass.
+- What made the long pass is the work after the attempt: ending it (session close, discovery end) and, in the
+  same pass, opening the chat (#531's parts on this bench: `open_identity` 19 ms, `open_trust` 170 to 304 ms,
+  `open_rekey` 250 to 426 ms). A's pass also held the last linger pass.
+- Change: `BoardPairingRuntime::ended_in_last_service()` marks the pass in which an attempt ended. The main loop
+  opens no chat in that pass, so the chat opens on the next one. Ending an attempt now logs its cost
+  (`attempt end took … ms (session close … ms)`), and a lingering service call of 200 ms or more is logged too.
+- Checks: `heltec_v4_bench_target_tests.py` (new group: the mark is set in `end()`, cleared at each service call,
+  and the main loop allows no chat while it is set); Heltec V4 bench and Link Test builds.
+
 ### OT-0513 A chat opened in a pass starts its keys on the next pass (I-418 chat setup)
 
 Part of #100. Desk work; no board touched. From the 2026-12-17 late bench of `041ef580`.

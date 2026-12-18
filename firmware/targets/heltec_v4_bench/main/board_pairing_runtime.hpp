@@ -102,6 +102,10 @@ public:
     Phase phase() const { return phase_; }
     // True while frames may flow: running, or lingering after a local commit.
     bool active() const { return phase_ == Phase::running || lingering_; }
+    // I-418 (bench 2026-12-18): an attempt ended during the last service()
+    // call. The main loop then opens no chat in that pass: ending the attempt
+    // and opening the chat (about 750 ms) shared one pass of 1.3 to 2.3 s.
+    bool ended_in_last_service() const { return ended_in_service_; }
     bool owns_enrollment_identity() const { return identity_.has_value(); }
     security_evaluation::PairingSessionAdapter::Prompt prompt() const {
         return adapter_ ? adapter_->prompt() : security_evaluation::PairingSessionAdapter::Prompt::none;
@@ -164,6 +168,7 @@ private:
     companion::SelectedEnrollmentRequest phone_{};
     std::uint64_t last_ms_{0}, linger_until_ms_{0};
     bool clock_seen_{false}, have_phone_{false}, busy_{false}, lingering_{false};
+    bool ended_in_service_{false};
     std::optional<PairingNvsStorage> storage_;  // mounted once per boot (review R2A-8)
     std::optional<targets::heltec_v4_bench::EnrollmentIdentityNvsStorage> identity_;
     std::optional<Device> device_;
