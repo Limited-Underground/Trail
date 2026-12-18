@@ -394,6 +394,9 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 After a chat starts again, its waiting text goes as soon as the chat is Ready and Delivered follows within seconds
 (I-419 app side; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0508-after-a-chat-starts-again-its-waiting-text-goes-at-once-and-delivered-follows-quickly-i-419-app-side)).
+The asking phone now says "They declined" as soon as its device reports the other side's Decline (I-414 app side;
+board side merged in #520; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0498-the-asking-phone-says-they-declined-i-414-app-side)).
 People nearby now reads its list while a chat is being started again, so a contact who answers is listed, marked
 "In your contacts" (I-416; host-tested in a topic, bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0496-people-nearby-reads-its-list-while-a-chat-is-started-again-contacts-are-marked-i-416)).
