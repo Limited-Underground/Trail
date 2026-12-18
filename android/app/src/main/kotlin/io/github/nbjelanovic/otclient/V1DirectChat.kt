@@ -174,6 +174,7 @@ internal object V1DirectChatRules {
     fun outcomeText(outcome: V1DirectOutcome): String = when (outcome) {
         V1DirectOutcome.CONNECTED -> "Chat started. It opens for typing once both devices have a secure connection."
         V1DirectOutcome.DECLINED -> "No chat was started."
+        V1DirectOutcome.THEY_DECLINED -> "They declined. No chat was started."
         V1DirectOutcome.BLOCKED -> "No chat was started. That device is blocked."
         V1DirectOutcome.FULL -> "Your device already has 8 chats. End one before starting another."
         V1DirectOutcome.EXPIRED -> "The code ran out of time. Start again with a new code."

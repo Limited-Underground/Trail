@@ -104,7 +104,7 @@ enum class V1DirectSendGuard(val notice: String) {
  * ALREADY (I-325): this device's earlier chat with that device is still ending, so the device refused the new one
  * for now. A chat it still has (accepted or ready) is replaced once both boards commit (bench 2026-12-15).
  */
-enum class V1DirectOutcome { CONNECTED, DECLINED, BLOCKED, FULL, EXPIRED, STALE, REFUSED, UNAVAILABLE, NOT_CONNECTED, ALREADY }
+enum class V1DirectOutcome { CONNECTED, DECLINED, THEY_DECLINED, BLOCKED, FULL, EXPIRED, STALE, REFUSED, UNAVAILABLE, NOT_CONNECTED, ALREADY }
 
 data class V1DirectConversation(
     val slot: Int,
@@ -1030,6 +1030,8 @@ class V1DirectConversations(
         CompanionDirectStatus.BLOCKED -> V1DirectOutcome.BLOCKED
         CompanionDirectStatus.FULL -> V1DirectOutcome.FULL
         CompanionDirectStatus.EXPIRED -> V1DirectOutcome.EXPIRED
+        // I-414: said within seconds, not as "ran out of time" minutes later.
+        CompanionDirectStatus.DECLINED -> V1DirectOutcome.THEY_DECLINED
         CompanionDirectStatus.STALE -> V1DirectOutcome.STALE
         CompanionDirectStatus.UNAVAILABLE -> V1DirectOutcome.UNAVAILABLE
         else -> V1DirectOutcome.REFUSED

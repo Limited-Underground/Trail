@@ -394,6 +394,9 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 A chat request the device holds now shows as a notification and a card on Messages; Accept starts the chat with no second tap (I-415
 receiving side, D-271 request card; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0506-a-chat-request-the-device-holds-shows-as-a-card-on-messages-i-415-receiving-side)).
+The asking phone now says "They declined" as soon as its device reports the other side's Decline (I-414 app side;
+board side merged in #520; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0498-the-asking-phone-says-they-declined-i-414-app-side)).
 People nearby now reads its list while a chat is being started again, so a contact who answers is listed, marked
 "In your contacts" (I-416; host-tested in a topic, bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0496-people-nearby-reads-its-list-while-a-chat-is-started-again-contacts-are-marked-i-416)).

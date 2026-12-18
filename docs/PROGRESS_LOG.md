@@ -15,6 +15,19 @@ Part of #100. Desk work; no board or phone touched.
 - A new request also comes as a notification (the owner: "A gets chat popup from B"): "Chat request", with the card's words, or only "New chat request" while the phone is locked (the name is only claimed). A tap opens the Messages list; the notification goes once the request is answered or ended.
 - Checks: `V1ChatRequestsTest` (4), `V1ChatRequestCardUiTest`, `V1ChatRequestNotificationTest` (2), `V1EndRemoveBlockTest` updated (the start is read in turn with the requests); full Android matrix (see PR).
 
+### OT-0498 The asking phone says They declined (I-414 app side)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-414 (2026-12-17 bench of `22f89dec`, step 17): when the other phone declined a chat by code, the asking phone
+  stayed on "Waiting for … to accept too" (or on the review) and after about 3½ minutes said "The code ran out of
+  time".
+- App side: the device answer `CompanionDirectStatus.DECLINED` (8), added with the board side in #520, ends the
+  attempt at once with "They declined. No chat was started.", on the review or while finishing. Chat by code
+  only; people nearby still never shows a decline (SR-6).
+- Board side (the asking board returns DECLINED once the other board's Decline arrives) merged in #520 (OT-0504).
+- Checks: `V1DirectConversationsTest.theOtherSidesDeclineIsSaidAtOnce`; full Android matrix (see PR).
+
 ### OT-0496 People nearby reads its list while a chat is started again; contacts are marked (I-416)
 
 Part of #100. Desk work; no board or phone touched.
