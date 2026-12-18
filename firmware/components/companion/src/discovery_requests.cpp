@@ -137,7 +137,13 @@ bool PeerRequestOwner::on_answer(const wire::Answer& answer, std::uint64_t now_m
 bool PeerRequestOwner::confirm_paired(const PairingStart& start, std::uint64_t now_ms) {
     now_ms = observe(now_ms);
     if (start.role != PairingRole::initiator) return true;  // the target's tombstone already holds the answer
-    if (!outgoing_ || outgoing_->paired || start.peer_token != outgoing_->frame.target ||
+    // I-419 (bench 2026-12-17 PM): the start's peer token is the answering
+    // device's token under the request's probe (target_token). For a chat
+    // request that is the request's target; for a request to start again the
+    // target is the contact tag, so comparing with it never matched: the
+    // request was never settled and went on repeating for its whole window
+    // after the chat had started again.
+    if (!outgoing_ || outgoing_->paired || start.peer_token != outgoing_->target_token ||
         start.code != request_code(outgoing_->frame.own, outgoing_->frame.target, outgoing_->frame.nonce,
                                    start.answer_nonce)) return false;
     outgoing_->paired = true;

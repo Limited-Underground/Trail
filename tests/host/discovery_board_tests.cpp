@@ -1464,6 +1464,51 @@ void a_replayed_removed_request_is_not_shown_again() {
     ++groups;
 }
 
+// I-419 (bench 2026-12-17 PM): after a chat started again, the asking board
+// kept repeating its request to start again every 3 s (30 s apart once
+// answered) for its whole 5-minute window, and the other board answered each
+// copy. Its pairing reached the contact's key, but settling the request
+// compared the start with the request's target, which for a request to start
+// again is the contact tag: it never matched. Now the request is settled and
+// nothing more goes.
+void a_settled_request_to_start_again_stops() {
+    scenario = "I-419 a request to start again is settled by its pairing";
+    Board ana(61, "Ana"), bob(62, "Bob");
+    Keys ana_keys, bob_keys;
+    ContactHalf one{}, two{};
+    one.fill(0x31);
+    two.fill(0x32);
+    ContactSecret secret{};
+    CHECK(contact_secret(one, two, secret));
+    ana_keys.trusted.push_back(bob.identity);
+    ana_keys.secrets.emplace_back(bob.identity, secret);
+    bob_keys.trusted.push_back(ana.identity);
+    bob_keys.secrets.emplace_back(ana.identity, secret);
+    ana.discovery.set_policy(&ana_keys);
+    bob.discovery.set_policy(&bob_keys);
+    ana.discovery.set_phone_linked(true);
+    bob.discovery.set_phone_linked(true);
+    Air air({&ana, &bob});
+    std::uint64_t t = 10000;
+    CHECK(ana.phone(again_with(bob.identity), t).status == Status::ok);
+    air.run(t, t + 4000);
+    t += 4000;
+    const auto sa = ana.simple(Op::start, t), sb = bob.simple(Op::start, t);
+    CHECK(sa.status == Status::ok && sb.status == Status::ok);
+    const auto ca = ana.discovery.claim_start(PairingRole::initiator, sa.discovery.code, t);
+    const auto cb = bob.discovery.claim_start(PairingRole::responder, sb.discovery.code, t);
+    CHECK(ca && cb);
+    // The pairing reached Bob's key and committed: the request is settled.
+    CHECK(ana.discovery.confirm(*ca, t + 20000));
+    CHECK(ana.simple(Op::outgoing, t + 20000).discovery.state == 2);  // answered
+    // Nothing more goes from Ana for the rest of the window.
+    std::array<std::uint8_t, w::kMaxFrameBytes> out{};
+    std::size_t size = 0;
+    for (std::uint64_t at = t + 20000; at < t + 300000; at += 500)
+        CHECK(!ana.discovery.next_frame(at, out.data(), size));
+    ++groups;
+}
+
 int main() {
     ask_accept_start_claim_confirm();
     hidden_boards_and_limits();
@@ -1487,6 +1532,7 @@ int main() {
     the_holding_boards_start_waits_two_minutes_for_its_phone();
     the_holding_board_hears_the_answer_to_its_request();
     probe_outcomes_are_counted();
+    a_settled_request_to_start_again_stops();
     a_working_chat_is_not_started_again();
     a_removed_contacts_request_waits_for_the_person();
     a_replayed_removed_request_is_not_shown_again();
