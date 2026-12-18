@@ -1011,6 +1011,11 @@ extern "C" void app_main() {
             g_gnss.initialized(),
             g_gnss.fix(elapsed_ms, kGnssFreshForMs), elapsed_ms);
 #if OPENTRAIL_LORA_LINK_TEST
+        // I-422: the radio's real state for the phone's status read.
+        opentrail::target::heltec_v4_bench::publish_companion_radio_state(
+            g_lora.status().state,
+            link_test::transmit_allowed(
+                opentrail::target::heltec_v4_bench::companion_configuration_region().selection_id));
         service_location_sharing(elapsed_ms);
 #endif
         if (elapsed_ms >= next_gnss_diagnostic_ms) {
