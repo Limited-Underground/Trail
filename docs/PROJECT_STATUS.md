@@ -394,7 +394,7 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
-Stop sharing tapped while the chat is not connected now waits, says so, and the connected-device service sends it as soon as the device lists the chat again, whatever screen is open (I-380; bench pending;
+Stop sharing tapped while the chat is not connected now waits, says so, and the connected-device service sends it to the chat with that device as soon as the device lists one (also one started again), whatever screen is open, until the device answers (I-380; bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0507-stop-sharing-while-the-chat-is-not-connected-waits-and-says-so-i-380)).
 After a chat starts again, its waiting text goes as soon as the chat is Ready and Delivered follows within seconds
 (I-419 app side; bench pending; [progress

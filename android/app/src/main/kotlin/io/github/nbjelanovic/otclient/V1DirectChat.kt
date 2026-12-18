@@ -895,6 +895,7 @@ internal class BleDirectSession(
             }
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.Forget -> when (result.status) {
                 CompanionDirectStatus.OK -> {
+                    V1PendingStops.cancelPeer(command.peer)
                     store.contacts.remove(command.peer)
                     V1ContactsRevision.bump()
                     runCatching { store.contactRemoved(command.peer) }
@@ -1030,13 +1031,16 @@ internal class BleDirectSession(
                 readAll()
             }
             is CompanionDirectCommand.End -> if (ok) {
-                // Closing a chat clears its pin and any sharing choice (V1_LOCATION_SHARING.md).
+                // Closing a chat clears its pin and any sharing choice (V1_LOCATION_SHARING.md). I-380: the device ends
+                // the chat's sharing with it, so a Stop waiting for that device is done.
+                V1PendingStops.cancel(command.binding)
                 store.peerLocations.remove(command.binding)
                 store.shareWhenReady.remove(command.binding)
                 readAll()
             } else store.model.endUndone(command.binding)  // I-388: the device kept the chat
             is CompanionDirectCommand.Block -> {
                 if (ok) {
+                    V1PendingStops.cancel(command.binding)
                     store.peerLocations.remove(command.binding)
                     store.shareWhenReady.remove(command.binding)
                     if ((store.model.invite as? V1DirectInvite.Review)?.binding == command.binding) store.model.blockedInvite()
@@ -1051,6 +1055,7 @@ internal class BleDirectSession(
             }
             is CompanionDirectCommand.BlockKey -> when (status) {
                 CompanionDirectStatus.OK -> {
+                    V1PendingStops.cancelPeer(command.peer)
                     // D-295: one tap each to hide from people nearby and to take only contacts' requests.
                     store.afterBlock = true
                     readAll()

@@ -4288,13 +4288,14 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
-    fun aStopThatWaitedIsSentByTheServiceOnceTheDeviceListsTheChat() {
+    fun aStopThatWaitedIsSentByTheServiceToTheChatStartedAgainWithThatDevice() {
         // I-380 review: Stop sharing tapped while the chat was not listed (its device restarting), then the page was
-        // left. The service sends the waiting Stop as soon as the device lists the chat, with no screen open.
+        // left. Meanwhile the chat was started again with the same device, which carried the sharing choice to it
+        // (#519). The service sends the waiting Stop to that chat's new scope as soon as the device lists it, with no
+        // screen open, and lets it go once the device answered.
         V1PendingStops.reset()
-        val waiting = checkNotNull(V1PendingStops.directKey(CompanionDirectBinding(ByteArray(32) { (it + 1).toByte() },
-            ByteArray(32) { (it + 0x41).toByte() })))
-        V1PendingStops.add(waiting)
+        val before = CompanionDirectBinding(ByteArray(32) { (it + 1).toByte() }, ByteArray(32) { (it + 0x11).toByte() })
+        V1PendingStops.addChat(before)
         val store = V1DirectChatStore()
         val f = ConfigurationFixture(profile = 5, withSessionOwner = true, directChat = { _, _ -> }, directStore = store)
         f.name(); f.clock()
@@ -4356,10 +4357,10 @@ class BleCompanionRuntimeTest {
         assertEquals(binding, chat.binding)
         assertFalse(chat.composerEnabled, "the chat is not Ready")
 
-        assertEquals(waiting, V1LocationKey(LocationAudienceKind.DIRECT, scopeId))
-        assertTrue(Triple(CompanionLocationOperation.SHARE_OFF.wire, scopeId, 0L) in asked, "the waiting Stop went")
+        assertTrue(Triple(CompanionLocationOperation.SHARE_OFF.wire, scopeId, 0L) in asked, "the Stop went to the new chat")
         assertFalse(sharing)
-        assertFalse(waiting in V1PendingStops, "taken once")
+        assertFalse(V1PendingStops.waitingFor(binding), "the device answered: let go")
+        runFor(3_000)
         assertEquals(1, asked.count { it.first == CompanionLocationOperation.SHARE_OFF.wire })
         observation.close()
         owner.close()

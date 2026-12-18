@@ -207,13 +207,17 @@ class V1ChatOptionsUiTest {
         // Still not connected a few seconds later: still said, nothing sent.
         ui.mainClock.advanceTimeBy(3_100)
         ui.onNodeWithText(notYet).assertExists()
-        // The chat can take it now: the Stop goes by itself, once, and the note goes.
-        board.takesOff = true
+        // The device lists the chat again: the service sends the Stop (V1PendingStops.due) and the device takes it.
+        val chat = binding(11)
+        val key = checkNotNull(V1PendingStops.directKey(chat))
+        val due = V1PendingStops.due(listOf(chat), listOf(key))
+        assertEquals(listOf(key), due.map { it.second })
         ui.mainClock.advanceTimeBy(1_100)
-        ui.runOnIdle { assertEquals(1, board.offs) }
+        ui.onNodeWithText(notYet).assertExists()  // sent, not answered yet
+        V1PendingStops.answered(due.single().first, key, CompanionLocationStatus.OK)
         ui.mainClock.advanceTimeBy(1_100)
         ui.onNodeWithText(notYet).assertDoesNotExist()
-        ui.runOnIdle { assertEquals(1, board.offs) }
+        ui.runOnIdle { assertEquals(0, board.offs) }  // the page never sent it itself
     }
 
     @Test fun aWaitingStopIsKeptForTheServiceWhenThePageIsLeft() {
@@ -241,13 +245,13 @@ class V1ChatOptionsUiTest {
         ui.mainClock.advanceTimeBy(1_100)
         ui.onNodeWithText("Stop sharing").performScrollTo().performClick()
         val key = checkNotNull(V1PendingStops.directKey(chatBinding))
-        ui.runOnIdle { assertTrue(key in V1PendingStops) }
-        // The person leaves the page; the device lists the chat again later: the Stop is still there, taken once.
+        ui.runOnIdle { assertTrue(V1PendingStops.waitingFor(chatBinding)) }
+        // The person leaves the page; the device lists the chat again later: the Stop is still there and goes once.
         open = false
         ui.waitForIdle()
-        assertTrue(key in V1PendingStops)
-        assertEquals(listOf(key), V1PendingStops.take(listOf(key)))
-        assertFalse(key in V1PendingStops)
+        assertTrue(V1PendingStops.waitingFor(chatBinding))
+        assertEquals(listOf(key), V1PendingStops.due(listOf(chatBinding), listOf(key)).map { it.second })
+        assertTrue(V1PendingStops.due(listOf(chatBinding), listOf(key)).isEmpty())
         assertEquals(0, board.offs)
     }
 

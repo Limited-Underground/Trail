@@ -2880,13 +2880,16 @@ class BleCompanionRuntime(
     }
     fun synchronizeDisplayTime(): Boolean { requireOwnerThread(); return configurationOperation { it.synchronizeTime() } }
     // Coalesce source-clock changes; queued work never steals an occupied action/configuration lane.
-    /** I-380: each waiting Stop whose chat or group the device lists now is queued, once (Share off goes first). */
+    /**
+     * I-380: each waiting Stop whose chat (with that device, under its current keys) or group the device lists now is
+     * queued (Share off goes first). It is let go only once the device answered it.
+     */
     private fun sendPendingStops(session: BleConfigurationSession) {
-        val due = V1PendingStops.take(session.locationKeys())
+        val due = V1PendingStops.due(directChatStore.model.conversations.map { it.binding }, session.locationKeys())
         if (due.isEmpty()) return
-        for (key in due) {
+        for ((id, key) in due) {
             locationStaysOn.turnedOff(key)
-            locationCommands.queue(key, CompanionLocationOperation.SHARE_OFF) {}
+            locationCommands.queue(key, CompanionLocationOperation.SHARE_OFF) { status -> V1PendingStops.answered(id, key, status) }
         }
         updatePhoneGps()
     }

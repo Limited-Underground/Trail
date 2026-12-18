@@ -93,8 +93,8 @@ internal object V1LocationShareRules {
 /** This chat's or group's sharing as the device last said, read again while it is on screen. */
 @Stable
 internal class V1LocationShare internal constructor(
-    /** I-380: the chat's location key, so a Stop that waits is kept for it ([V1PendingStops]); null: from the scope. */
-    private val stopKey: V1LocationKey? = null,
+    /** I-380: the chat, so a Stop that waits is kept for its device ([V1PendingStops]); null: a group's scope. */
+    private val chat: io.github.nbjelanovic.otprotocol.CompanionDirectBinding? = null,
     private val authority: () -> V1GroupLocationAuthority?,
 ) {
     internal constructor(authority: () -> V1GroupLocationAuthority?) : this(null, authority)
@@ -112,26 +112,32 @@ internal class V1LocationShare internal constructor(
 
     /** The exact scope's key, the last time there was one (a group's, while the link is down). */
     private var lastKey: V1LocationKey? = null
-    private fun key(): V1LocationKey? = stopKey ?: current()?.binding?.audience?.key ?: lastKey
+    private fun key(): V1LocationKey? = current()?.binding?.audience?.key ?: lastKey
+    private fun stopWaitingNow(): Boolean = chat?.let(V1PendingStops::waitingFor) ?: key()?.let(V1PendingStops::waitingFor) ?: false
+    private fun cancelStop() { chat?.let(V1PendingStops::cancel) ?: key()?.let(V1PendingStops::cancel) }
+    /** False: nothing to keep the Stop for. */
+    private fun keepStop(): Boolean {
+        chat?.let { V1PendingStops.addChat(it); return true }
+        val key = key() ?: return false
+        V1PendingStops.addScope(key)
+        return true
+    }
 
     /**
      * I-380 (2026-12-17 pm bench): Stop sharing tapped while the chat was not connected (its device restarting) was
      * dropped with no word, and sharing stayed on. Such a Stop now waits in [V1PendingStops]: the connected-device
-     * service sends it as soon as the device lists the chat again, whatever screen is open (and after an app
-     * restart). Until then this says it has not stopped yet.
+     * service sends it as soon as the device lists a chat with that device again (the same one, or the one started
+     * again), whatever screen is open and after an app restart, and keeps it until the device answers. Until then this
+     * says it has not stopped yet.
      */
     val stopWaiting: Boolean get() = stopPending
 
-    private var stopPending by mutableStateOf(stopKey != null && stopKey in V1PendingStops)
+    private var stopPending by mutableStateOf(chat != null && V1PendingStops.waitingFor(chat))
 
     fun read() {
         current()?.binding?.audience?.key?.let { lastKey = it }
-        val key = key()
-        if (key != null && key in V1PendingStops) {
-            val board = current()?.board
-            if (board != null && board.shareOff()) V1PendingStops.remove(key)
-        }
-        stopPending = key != null && key in V1PendingStops
+        // The service sends it and lets it go once the device answered; this only says whether it still waits.
+        stopPending = stopWaitingNow()
         if (!stopPending && message == R.string.location_stop_not_yet) message = null
         if (stopPending && message == null) message = R.string.location_stop_not_yet
         status = current()?.board?.status() ?: V1LocationScopeStatus.UNKNOWN
@@ -144,7 +150,7 @@ internal class V1LocationShare internal constructor(
     fun shareOn() {
         val board = current()?.board ?: run { message = R.string.location_share_failed; return }
         // A Stop still waiting gives way to the newer tap.
-        key()?.let(V1PendingStops::remove)
+        cancelStop()
         stopPending = false
         message = null
         waiting = true
@@ -161,12 +167,12 @@ internal class V1LocationShare internal constructor(
         tap++
         waiting = false
         val sent = current()?.board?.shareOff() == true
-        val key = key()
-        if (sent) key?.let(V1PendingStops::remove) else key?.let(V1PendingStops::add)
-        stopPending = !sent && key != null
+        // Sent now: an older waiting Stop is superseded. Not sent: it waits for the service.
+        val kept = if (sent) { cancelStop(); false } else keepStop()
+        stopPending = kept
         message = when {
             sent -> null
-            key != null -> R.string.location_stop_not_yet
+            kept -> R.string.location_stop_not_yet
             // Nothing to keep it for: said plainly, never dropped silently.
             else -> R.string.location_stop_failed
         }
@@ -194,12 +200,12 @@ internal class V1LocationShare internal constructor(
 @Composable
 internal fun rememberV1LocationShare(
     key: Any,
-    /** I-380: a chat's location key, for a Stop that waits for it. */
-    stopKey: V1LocationKey? = null,
+    /** I-380: the chat, for a Stop that waits for its device. */
+    chat: io.github.nbjelanovic.otprotocol.CompanionDirectBinding? = null,
     authority: () -> V1GroupLocationAuthority?,
 ): V1LocationShare {
     val latest by rememberUpdatedState(authority)
-    val share = remember(key) { V1LocationShare(stopKey) { latest() } }
+    val share = remember(key) { V1LocationShare(chat) { latest() } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(share, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {

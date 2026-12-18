@@ -1,5 +1,7 @@
 package io.github.nbjelanovic.otclient
 
+import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
+import io.github.nbjelanovic.otprotocol.CompanionLocationStatus
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -7,7 +9,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** I-380: Stops sharing that wait for their chat, kept across an app restart and let go after a day. */
+/**
+ * I-380: Stops sharing that wait for their chat. Kept for the other device (the device carries the sharing choice to a
+ * chat started again with it), across an app restart, until the device answers or this phone ends, blocks or removes
+ * that device. No time limit.
+ */
 class V1PendingStopsTest {
     private class Memory(var lines: Set<String> = emptySet()) : V1PendingStopStorage {
         override fun load() = lines
@@ -15,45 +21,80 @@ class V1PendingStopsTest {
     }
 
     private var now = 1_000_000L
-    private val chat = V1LocationKey(LocationAudienceKind.DIRECT, 0x4241L)
+    private val peer = ByteArray(32) { (it + 1).toByte() }
+    private val other = ByteArray(32) { (it + 0x61).toByte() }
+    private val oldChat = CompanionDirectBinding(peer, ByteArray(32) { (it + 0x11).toByte() })
+    private val newChat = CompanionDirectBinding(peer, ByteArray(32) { (it + 0x41).toByte() })
+    private val otherChat = CompanionDirectBinding(other, ByteArray(32) { (it + 0x31).toByte() })
     private val group = V1LocationKey(LocationAudienceKind.GROUP, 7L)
+    private fun key(chat: CompanionDirectBinding) = checkNotNull(V1PendingStops.directKey(chat))
 
-    @BeforeTest fun clean() { V1PendingStops.reset(); V1PendingStops.nowMillis = { now } }
-    @AfterTest fun restore() { V1PendingStops.reset(); V1PendingStops.nowMillis = System::currentTimeMillis }
+    @BeforeTest fun clean() { V1PendingStops.reset(); V1PendingStops.elapsedMillis = { now } }
+    @AfterTest fun restore() { V1PendingStops.reset(); V1PendingStops.elapsedMillis = { System.nanoTime() / 1_000_000L } }
 
     @Test
-    fun aWaitingStopSurvivesARestartAndIsTakenOnlyWhenItsChatIsListed() {
-        val disk = Memory()
-        V1PendingStops.attach(disk)
-        V1PendingStops.add(chat)
-        V1PendingStops.add(group)
-        // The app restarts: the Stops come back from the phone's storage.
-        V1PendingStops.reset()
-        V1PendingStops.attach(disk)
-        assertTrue(chat in V1PendingStops && group in V1PendingStops)
-        // Only what the device lists now is taken, once.
-        assertEquals(listOf(chat), V1PendingStops.take(listOf(chat)))
-        assertEquals(emptyList(), V1PendingStops.take(listOf(chat)))
-        assertFalse(chat in V1PendingStops)
-        assertEquals(1, disk.lines.size)
+    fun aStopGoesToTheChatStartedAgainWithTheSameDevice() {
+        V1PendingStops.addChat(oldChat)
+        // Only the old chat's key is not listed; the same device's new chat is: the Stop goes there.
+        val due = V1PendingStops.due(listOf(newChat, otherChat), listOf(key(newChat), key(otherChat)))
+        assertEquals(listOf(key(newChat)), due.map { it.second })
+        assertTrue(V1PendingStops.waitingFor(newChat))
+        assertFalse(V1PendingStops.waitingFor(otherChat))
+        // Handed out once until answered; the device takes it: let go.
+        assertTrue(V1PendingStops.due(listOf(newChat), listOf(key(newChat))).isEmpty())
+        V1PendingStops.answered(due.single().first, key(newChat), CompanionLocationStatus.OK)
+        assertTrue(V1PendingStops.isEmpty())
     }
 
     @Test
-    fun aStopWhoseChatNeverCameBackIsLetGoAfterADay() {
+    fun aStopNotAnsweredGoesAgainAndIsNeverLetGoByTime() {
+        V1PendingStops.addChat(oldChat)
+        // Nothing lists it for a long time: it stays.
+        now += 7L * 24 * 60 * 60_000L
+        assertTrue(V1PendingStops.due(emptyList(), emptyList()).isEmpty())
+        assertTrue(V1PendingStops.waitingFor(oldChat))
+        // Sent, the link goes (no answer): it waits to go again.
+        val first = V1PendingStops.due(listOf(oldChat), listOf(key(oldChat))).single()
+        V1PendingStops.answered(first.first, first.second, null)
+        assertEquals(listOf(key(oldChat)), V1PendingStops.due(listOf(oldChat), listOf(key(oldChat))).map { it.second })
+        // Sent and never answered at all: it goes again after a while.
+        now += V1PendingStops.ANSWER_WAIT_MILLIS
+        assertEquals(1, V1PendingStops.due(listOf(oldChat), listOf(key(oldChat))).size)
+    }
+
+    @Test
+    fun endingBlockingOrRemovingTheDeviceLetsItGo() {
+        V1PendingStops.addChat(oldChat)
+        V1PendingStops.cancel(newChat)  // the same device's chat ended or blocked on this phone
+        assertFalse(V1PendingStops.waitingFor(oldChat))
+        V1PendingStops.addChat(oldChat)
+        V1PendingStops.cancelPeer(peer)  // removed from contacts, or blocked by key
+        assertTrue(V1PendingStops.isEmpty())
+    }
+
+    @Test
+    fun theStopsSurviveARestartAndTheirNewScopeIsKept() {
         val disk = Memory()
         V1PendingStops.attach(disk)
-        V1PendingStops.add(chat)
-        now += V1PendingStops.KEEP_MILLIS
-        assertEquals(emptyList(), V1PendingStops.take(listOf(chat)))
-        assertTrue(V1PendingStops.isEmpty())
-        assertTrue(disk.lines.isEmpty())
+        V1PendingStops.addChat(oldChat)
+        V1PendingStops.addScope(group)
+        V1PendingStops.due(listOf(newChat), listOf(key(newChat)))  // moved to the new chat, not answered
+        // The app restarts: both come back, waiting (a send not answered before the restart goes again).
+        V1PendingStops.reset()
+        V1PendingStops.attach(disk)
+        assertTrue(V1PendingStops.waitingFor(newChat) && V1PendingStops.waitingFor(group))
+        assertEquals(listOf(group), V1PendingStops.due(emptyList(), listOf(group)).map { it.second })
+        assertEquals(listOf(key(newChat)), V1PendingStops.due(listOf(newChat), listOf(key(newChat))).map { it.second })
     }
 
     @Test
     fun unreadableLinesAreIgnored() {
-        V1PendingStops.attach(Memory(setOf("nonsense", "DIRECT:0:1", "OTHER:5:1", "DIRECT:x:1", "DIRECT:5:$now")))
-        assertEquals(listOf(V1LocationKey(LocationAudienceKind.DIRECT, 5L)),
-            V1PendingStops.take(listOf(V1LocationKey(LocationAudienceKind.DIRECT, 5L))))
+        val hex = peer.joinToString("") { "%02x".format(it) }
+        V1PendingStops.attach(Memory(setOf("nonsense", "DIRECT:-:5", "DIRECT:abc:5", "OTHER:-:5", "GROUP:-:0",
+            "GROUP:-:x", "DIRECT:$hex:5")))
+        assertTrue(V1PendingStops.waitingFor(oldChat))
+        assertFalse(V1PendingStops.waitingFor(V1LocationKey(LocationAudienceKind.GROUP, 5L)))
+        V1PendingStops.cancelPeer(peer)
         assertTrue(V1PendingStops.isEmpty())
     }
 }

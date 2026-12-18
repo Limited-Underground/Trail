@@ -71,8 +71,8 @@ internal fun rememberV1DirectLocationScope(
 ): V1DirectLocationScope {
     val latestAuthority by rememberUpdatedState(locationAuthority)
     val binding = chat.binding
-    // I-380: a Stop that waits is kept by the chat's location key, so the service sends it whatever screen is open.
-    val share = rememberV1LocationShare(chat.key.key, V1PendingStops.directKey(binding)) { latestAuthority?.invoke(binding) }
+    // I-380: a Stop that waits is kept for the chat's device, so the service sends it whatever screen is open.
+    val share = rememberV1LocationShare(chat.key.key, binding) { latestAuthority?.invoke(binding) }
     val scope = androidx.compose.runtime.remember(chat.key.key, share) { V1DirectLocationScope(binding, share) }
     scope.onAction = onAction
     val ready = chat.conversation.composerEnabled

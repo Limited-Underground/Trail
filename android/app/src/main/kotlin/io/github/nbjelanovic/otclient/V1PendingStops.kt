@@ -2,6 +2,7 @@ package io.github.nbjelanovic.otclient
 
 import android.content.Context
 import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
+import io.github.nbjelanovic.otprotocol.CompanionLocationStatus
 
 /** Where the waiting Stops are kept across an app restart (one line per Stop). */
 internal interface V1PendingStopStorage {
@@ -21,53 +22,116 @@ internal class AndroidV1PendingStopStorage(context: Context) : V1PendingStopStor
 
 /**
  * I-380 (2026-12-17 pm bench): a Stop sharing the device could not take (the chat was not listed on a live link, as
- * while its device restarted) waits here, by the chat's or group's location key, until the connected-device service
- * can send it, whatever screen is open. Kept across an app restart; after [KEEP_MILLIS] it is let go (a chat that
- * never came back cannot share either: the device ends a chat's sharing with the chat).
+ * while its device restarted) waits here until the connected-device service has sent it and the device has answered,
+ * whatever screen is open, and across an app restart.
+ *
+ * #526 review: the device keeps a chat's sharing choice and carries it to the chat started again with the same device
+ * (#519, I-413). So a chat's Stop is kept for the other device, not for one chat: it goes to whichever chat with that
+ * device the device lists. It is let go only once the device answered it, or once this phone ended, blocked or removed
+ * that device (then nothing shares with it). A group's Stop is kept for the group.
  */
 internal object V1PendingStops {
-    const val KEEP_MILLIS = 24L * 60L * 60_000L
+    private class Stop(val kind: LocationAudienceKind, val peer: String?, var scopeId: Long) {
+        /** When it was handed to the service (on the elapsed clock); 0: waiting. Not kept across a restart. */
+        var sentAt = 0L
+        val id: String get() = peer?.let { "DIRECT:$it" } ?: "GROUP:$scopeId"
+        fun line() = "${kind.name}:${peer ?: "-"}:$scopeId"
+    }
 
-    private val stops = LinkedHashMap<V1LocationKey, Long>()
+    /** A Stop handed to the service and not answered this long (the link went, or the chat went meanwhile) waits again. */
+    const val ANSWER_WAIT_MILLIS = 60_000L
+
+    private val stops = LinkedHashMap<String, Stop>()
     private var storage: V1PendingStopStorage? = null
-    internal var nowMillis: () -> Long = System::currentTimeMillis
+    internal var elapsedMillis: () -> Long = { System.nanoTime() / 1_000_000L }
 
     /** The service attaches its storage once; the Stops it kept come back. */
     @Synchronized
     fun attach(storage: V1PendingStopStorage) {
         this.storage = storage
-        runCatching { storage.load() }.getOrDefault(emptySet()).forEach { line -> parse(line)?.let { (key, at) ->
-            stops.putIfAbsent(key, at)
-        } }
-        expire()
+        runCatching { storage.load() }.getOrDefault(emptySet()).mapNotNull(::parse).forEach { stops.putIfAbsent(it.id, it) }
     }
 
+    /** A chat's Stop: kept for the other device ([chat]'s peer). */
     @Synchronized
-    fun add(key: V1LocationKey) {
-        stops[key] = nowMillis()
+    fun addChat(chat: CompanionDirectBinding) {
+        val key = directKey(chat) ?: return
+        val stop = Stop(LocationAudienceKind.DIRECT, hex(chat.peer), key.scopeId)
+        stops[stop.id] = stop
         save()
     }
 
+    /** A group's Stop (or a chat's, by its key alone, when the chat is not known). */
     @Synchronized
-    fun remove(key: V1LocationKey) {
-        if (stops.remove(key) != null) save()
+    fun addScope(key: V1LocationKey) {
+        val stop = Stop(key.kind, null, key.scopeId)
+        stops[stop.id] = stop
+        save()
+    }
+
+    /** A Stop waits for this chat's device. */
+    @Synchronized
+    fun waitingFor(chat: CompanionDirectBinding): Boolean = "DIRECT:${hex(chat.peer)}" in stops
+
+    @Synchronized
+    fun waitingFor(key: V1LocationKey): Boolean = stops.values.any { it.peer == null && it.kind == key.kind && it.scopeId == key.scopeId }
+
+    /** Share on tapped, the screen sent the Stop itself, or this phone ended, blocked or removed the device. */
+    @Synchronized
+    fun cancel(chat: CompanionDirectBinding) = cancelPeer(chat.peer)
+
+    @Synchronized
+    fun cancelPeer(peer: ByteArray) {
+        if (stops.remove("DIRECT:${hex(peer)}") != null) save()
     }
 
     @Synchronized
-    operator fun contains(key: V1LocationKey): Boolean = key in stops
+    fun cancel(key: V1LocationKey) {
+        if (stops.values.removeAll { it.peer == null && it.kind == key.kind && it.scopeId == key.scopeId }) save()
+    }
 
     @Synchronized
     fun isEmpty(): Boolean = stops.isEmpty()
 
-    /** The waiting Stops whose chat or group the device lists now ([live]); they are taken (sent once). */
+    /**
+     * The Stops to send now, each to the location key it goes to: a chat's to the chat with its device that the device
+     * lists ([chats] whose key is in [live]), a group's when [live] has it. Each is handed out once until answered.
+     */
     @Synchronized
-    fun take(live: Collection<V1LocationKey>): List<V1LocationKey> {
-        expire()
-        val due = stops.keys.filter { it in live }
-        if (due.isEmpty()) return due
-        due.forEach(stops::remove)
-        save()
-        return due
+    fun due(chats: Collection<CompanionDirectBinding>, live: Collection<V1LocationKey>): List<Pair<String, V1LocationKey>> {
+        val now = elapsedMillis()
+        val out = ArrayList<Pair<String, V1LocationKey>>()
+        var moved = false
+        for (stop in stops.values) {
+            if (stop.sentAt != 0L && now - stop.sentAt in 0 until ANSWER_WAIT_MILLIS) continue
+            val key = if (stop.peer != null) {
+                // The same device's chat, under its current keys (started again: the device carried the choice there).
+                chats.filter { hex(it.peer) == stop.peer }.mapNotNull(::directKey).firstOrNull { it in live } ?: continue
+            } else {
+                V1LocationKey(stop.kind, stop.scopeId).takeIf { it in live } ?: continue
+            }
+            if (key.scopeId != stop.scopeId) { stop.scopeId = key.scopeId; moved = true }
+            stop.sentAt = now
+            out += stop.id to key
+        }
+        if (moved) save()
+        return out
+    }
+
+    /**
+     * The device answered the Stop [id] sent to [key] (null: no answer, the link went). Taken (or refused: the device's
+     * final word, which its state then shows) lets it go; anything else leaves it waiting to go again.
+     */
+    @Synchronized
+    fun answered(id: String, key: V1LocationKey, status: CompanionLocationStatus?) {
+        val stop = stops[id] ?: return
+        if (stop.scopeId != key.scopeId) return
+        if (status == CompanionLocationStatus.OK || status == CompanionLocationStatus.DENIED) {
+            stops.remove(id)
+            save()
+        } else {
+            stop.sentAt = 0L
+        }
     }
 
     /** Tests start empty. */
@@ -77,24 +141,22 @@ internal object V1PendingStops {
         storage = null
     }
 
-    private fun expire() {
-        val now = nowMillis()
-        if (stops.values.removeAll { now - it !in 0 until KEEP_MILLIS }) save()
-    }
-
     private fun save() {
-        val lines = stops.entries.map { (key, at) -> "${key.kind.name}:${key.scopeId}:$at" }.toSet()
-        runCatching { storage?.save(lines) }
+        runCatching { storage?.save(stops.values.map { it.line() }.toSet()) }
     }
 
-    private fun parse(line: String): Pair<V1LocationKey, Long>? {
+    private fun parse(line: String): Stop? {
         val parts = line.split(':')
         if (parts.size != 3) return null
         val kind = LocationAudienceKind.entries.firstOrNull { it.name == parts[0] } ?: return null
-        val id = parts[1].toLongOrNull()?.takeIf { it != 0L } ?: return null
-        val at = parts[2].toLongOrNull() ?: return null
-        return V1LocationKey(kind, id) to at
+        val peer = parts[1].takeIf { it != "-" }
+        if (peer != null && (peer.length != 64 || !peer.all { it in '0'..'9' || it in 'a'..'f' })) return null
+        if (kind == LocationAudienceKind.DIRECT && peer == null) return null
+        val id = parts[2].toLongOrNull()?.takeIf { it != 0L } ?: return null
+        return Stop(kind, peer, id)
     }
+
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 
     /** A chat's location key: the first 8 bytes of its scope, little-endian (as the device keeps it). */
     fun directKey(chat: CompanionDirectBinding): V1LocationKey? {
