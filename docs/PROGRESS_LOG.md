@@ -4,6 +4,17 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0511 A chat request the device holds shows as a card on Messages (I-415 receiving side)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-415 (2026-12-17 pm bench of main `3bbd1327`): after the S24 removed camp a from Contacts, the Note20's text correctly showed "Waiting for them to answer", and board B held camp a's request (#519, D-328), but the S24 never showed a request card. The app never read the device's waiting requests (OTDC 23) or answered them (OTDC 24): the D-271 request card (DESIGN 4.1, 4.3; build step B6) had not been built.
+- Now the service reads the device's waiting requests in turn with its start (up to 3, oldest first). Messages shows each as a card, "Someone using the name … wants to chat", with the claimed name only and no Known or Verified mark (SR-6), and Accept, Not now and Mute (SR-7: Mute is the device's 1-hour list, never Block).
+- Accept answers the request. The device's start for this phone is then asked for at once and run with no second tap (DESIGN 4.3); the device checks the other side after the handshake. Not now and Mute send nothing back, and a start the person did not accept is still never begun.
+- A card goes when its time runs out, when the device no longer holds it ("That request has already ended."), or once answered. A busy device says "Another chat is still starting. Try again in a moment." and keeps the card.
+- A new request also comes as a notification (the owner: "A gets chat popup from B"): "Chat request", with the card's words, or only "New chat request" while the phone is locked (the name is only claimed). A tap opens the Messages list; the notification goes once the request is answered or ended.
+- Checks: `V1ChatRequestsTest` (4), `V1ChatRequestCardUiTest`, `V1ChatRequestNotificationTest` (2), `V1EndRemoveBlockTest` updated (the start is read in turn with the requests); full Android matrix (see PR).
+
 ### OT-0508 After a chat starts again, its waiting text goes at once and Delivered follows quickly (I-419 app side)
 
 Part of #100. Desk work; no board or phone touched.
