@@ -4,6 +4,16 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0508 After a chat starts again, its waiting text goes at once and Delivered follows quickly (I-419 app side)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-419 (2026-12-17 pm bench of `3bbd1327`, restart after End, from the firmware session's reading of board B's log): (a) the S24's waiting text went out 26 s after the new chat was Ready; (b) Delivered showed about 60 s after the device had the receipt.
+- (a) After a chat is set up (Finish), the phone now follows it closely until the device lists it Ready (at most 2 minutes). Chats not Ready are read on every tick, and reads already asked for go one a second instead of one every 3 s, so the waiting text goes as soon as the chat is Ready.
+- (b) A text sent again (under the new keys after a restart) counts as freshly sent from when the device took it. Its receipt is then asked for every second for a minute, as for a new text, so Delivered shows within a second or two instead of at the next resend.
+- (c) The repeated start-again requests for 5 minutes are the board's: the phone sends one per restart and none to that contact for 10 minutes. The board repeats its own request for its whole window; this was sent to the firmware session.
+- Checks: `V1EndRemoveBlockTest.aRestartedChatsWaitingTextGoesOnceItIsReadyAndItsReceiptIsFollowedClosely`, the direct chat, people nearby and session tests; full Android matrix (see PR).
+
 ### OT-0498 The asking phone says They declined (I-414 app side)
 
 Part of #100. Desk work; no board or phone touched.
