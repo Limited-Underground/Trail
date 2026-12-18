@@ -4,6 +4,24 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0510 A request to start again stops once its chat has started (I-419 board side)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 afternoon bench of `3bbd1327` (step 7; the app
+session's reading).
+
+- After the chat had started again, the S24's board went on sending its request to start again every 30 to 36 s
+  for 5 minutes (B 816 s to 1135 s), and board A answered each copy from its record (`answers taken` 2 to 14;
+  B dropped them, `dropped chat works`). The app sends one request per restart; the repeats were the board's.
+- Cause: when the pairing reached the contact's key, the board settles its request (`request settled=` in the log),
+  comparing the start with the request's target. For a request to start again the target is the contact tag, not
+  the other device's token, so it never matched (`request settled=0`): the request stayed live for its window.
+- Fix: the start is compared with the other device's token under the request's probe, as the answer recorded it,
+  for both kinds of request. Once settled, nothing more goes.
+- Host test: `discovery_board_tests` (`a_settled_request_to_start_again_stops`: settled, answered, and no frame from
+  the asking board for the rest of the window); the old comparison fails it.
+- Bench: after a chat restart, `people nearby: pairing reached the picked key, request settled=1` and no more
+  `people_nearby tx type=4` from that board.
+
 ### OT-0508 After a chat starts again, its waiting text goes at once and Delivered follows quickly (I-419 app side)
 
 Part of #100. Desk work; no board or phone touched.
