@@ -412,6 +412,9 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 A text sent before a chat came back Ready goes again as soon as it is Ready, oldest first (I-419; bench pending;
 [progress
 entry](PROGRESS_LOG.md#ot-0518-a-text-sent-before-a-chat-came-back-ready-goes-again-as-soon-as-it-is-ready-i-419)).
+A code chat whose attempt ended before it was accepted says the code ran out of time or the other person stopped,
+not "Pair two boards" (I-414; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0515-a-code-chat-whose-attempt-ended-says-so-not-pair-two-boards-i-414)).
 A waiting Stop sharing goes to every chat the device lists with that device and is let go only once each took it
 (I-380; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0517-a-waiting-stop-sharing-goes-to-every-chat-the-device-lists-with-that-device-i-380)).

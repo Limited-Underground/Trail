@@ -68,6 +68,14 @@ Part of #100. Desk work; no board or phone touched.
 - When the device lists a chat not Ready and then Ready again under the same keys, a text this phone sent before then that has not reached the other device (the device took it, or reported it failed or unconfirmed) now goes again at once. This saves about 13 s. The order stays oldest first (D-309, I-351): the oldest goes now and newer ones follow once it has reached the other device. A text that goes now is not sent a second time by its own timer. A chat Ready under new keys already did this (I-335).
 - Checks: `V1EndRemoveBlockTest.aTextSentBeforeTheChatCameBackReadyGoesAgainAsSoonAsItIsReadyAndOnlyOnce` (it fails without the change), the rest of `V1EndRemoveBlockTest` and `BleDirectSessionTest`; full Android matrix (see PR).
 
+### OT-0515 A code chat whose attempt ended says so, not "Pair two boards" (I-414)
+
+Part of #100. Desk work; no board or phone touched.
+
+- Night bench of 2026-12-17 (main `041ef580`, step 7): in a code chat the Note20 tapped Accept, but the device's attempt had already ended (board A: `pairing: failed`). The device refused the Accept, and the phone said "Your device couldn't start a chat. A device paired with another device by "Pair two boards" can't start chats." That text only fits a refused Begin, when the device will not start a code chat at all.
+- Now an Accept refused after the attempt began says "No chat was started. The code ran out of time or the other person stopped. Start again with a new code." (new outcome `ENDED_EARLY`). The device does not say why it ended, so the text names both. A refused Begin keeps the "Pair two boards" text; an expired code keeps "The code ran out of time."; a Decline the device reports keeps "They declined." (#522).
+- Checks: `BleDirectSessionTest.anAcceptRefusedAfterTheAttemptEndedNeverSaysPairTwoBoards`, `enterCodeUsesJoinAndARefusedBeginExplainsBoardPair` and the rest of the direct chat tests; full Android matrix (see PR).
+
 ### OT-0517 A waiting Stop sharing goes to every chat the device lists with that device (I-380)
 
 Part of #100. Desk work; no board or phone touched.

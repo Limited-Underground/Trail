@@ -129,6 +129,25 @@ class BleDirectSessionTest {
     }
 
     @Test
+    fun anAcceptRefusedAfterTheAttemptEndedNeverSaysPairTwoBoards() {
+        // 2026-12-17 night bench (step 7): the attempt ended on the device (it ran out of time, or the other side
+        // stopped) and the Accept was refused; the phone said "Pair two boards", which only a refused Begin means.
+        val h = Harness()
+        h.session.connected(); h.drainReads()
+        assertTrue(h.session.submit(V1DirectAction.EnterCode(654321))); h.answer(plain(CompanionDirectOperation.BEGIN))
+        assertTrue(h.session.poll()); h.answer(bindingResult(CompanionDirectOperation.REVIEW))
+        assertIs<V1DirectInvite.Review>(h.store.model.invite)
+        assertTrue(h.session.submit(V1DirectAction.Accept))
+        h.answer(plain(CompanionDirectOperation.ACCEPT, CompanionDirectStatus.REFUSED))
+        assertEquals(V1DirectInvite.Ended(V1DirectOutcome.ENDED_EARLY), h.store.model.invite)
+        val text = V1DirectChatRules.outcomeText(V1DirectOutcome.ENDED_EARLY)
+        assertFalse(text.contains("Pair two boards"))
+        assertTrue(text.contains("ran out of time"))
+        // A refusal that means something else keeps its own words.
+        assertEquals("The code ran out of time. Start again with a new code.", V1DirectChatRules.outcomeText(V1DirectOutcome.EXPIRED))
+    }
+
+    @Test
     fun blockingTheReviewedDeviceEndsTheInvitationAndRereadsBlocked() {
         val h = Harness()
         h.session.connected(); h.drainReads()
