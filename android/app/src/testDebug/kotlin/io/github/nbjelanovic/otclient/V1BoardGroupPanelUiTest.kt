@@ -305,7 +305,7 @@ class V1BoardGroupPanelUiTest {
             status = status.copy(sharing = V1MySharing.DEVICE_GPS)
             result(CompanionLocationStatus.OK)
         }
-        override fun shareOff() { status = status.copy(sharing = V1MySharing.OFF) }
+        override fun shareOff(): Boolean { status = status.copy(sharing = V1MySharing.OFF); return true }
         override fun request(result: (CompanionLocationStatus?) -> Unit) = result(null)
         override fun refresh() = Unit
     }
