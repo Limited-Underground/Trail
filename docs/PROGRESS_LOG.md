@@ -4,6 +4,17 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0507 Stop sharing while the chat is not connected waits and says so (I-380)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-380 (2026-12-17 pm bench of `3bbd1327`, step 13): with sharing on, board B was reset and Stop sharing tapped 7 s later. The page said "Location can be shared once the chat is connected.", the tap was dropped, and sharing stayed on with no word; a second tap once connected worked.
+- Cause: the device's Share off goes only for a chat it lists on a live link. During the restart there was none, so the Stop returned without sending anything and without saying so.
+- Now a Stop the chat cannot take waits and says so in the error colour: "Not stopped yet: the chat isn't connected. It stops as soon as it is." It is kept for the other device (`V1PendingStops`, held by the connected-device service while the app runs; keeping it across an app restart needs a new phone store, which the release privacy boundary admits only with the owner's approval, so that is left out: see I-380 in the workspace issues). The connected-device service sends it as soon as the device lists a chat with that device, whatever screen is open: the same chat, or the chat started again with it, since the device carries the sharing choice there (#519, I-413). It is let go only once the device answered it, or once this phone ended, blocked or removed that device; there is no time limit, and a send left unanswered goes again (review of #526). A Share on tapped meanwhile replaces it. With nothing to keep it for, the page says "Not stopped. Try again when your device is connected." Both texts have 9 translations.
+- #526 bench (night of 2026-12-17, head `02c14a6b`): Stop tapped 6 s after board B's reset still failed. The device listed the chat, so the page sent the Stop at once; the device refused it (its chat not Ready yet), and that refusal let it go. Now every Stop tapped is kept in `V1PendingStops`, including one the page sends at once. Only a taken Stop lets it go (OK, which the device also answers when it was not sharing anyway). A refusal (DENIED, UNAVAILABLE) means "not now": it goes again 5 s later. A Share off for a chat the device no longer lists reports "no answer" instead of vanishing.
+- `LocationScopeBoard.shareOff` now says whether it went (false: nothing was sent).
+- Checks: `BleCompanionRuntimeTest.aStopThatWaitedIsSentByTheServiceToTheChatStartedAgainWithThatDevice`, `V1ChatOptionsUiTest.aStopTheChatCannotTakeNowSaysSoAndGoesOnceItCan` and `aWaitingStopIsKeptForTheServiceWhenThePageIsLeft`, `BleCompanionRuntimeTest.aStopTheDeviceRefusedWhileTheChatWasNotReadyGoesAgainOnceItIs`, `V1PendingStopsTest` (7), `V1EndRemoveBlockTest`, the location, language and group panel tests; full Android matrix (see PR).
+
 ### OT-0511 A chat request the device holds shows as a card on Messages (I-415 receiving side)
 
 Part of #100. Desk work; no board or phone touched.

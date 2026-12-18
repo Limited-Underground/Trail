@@ -279,8 +279,11 @@ internal interface LocationScopeBoard {
     fun status(): V1LocationScopeStatus
     /** D-286: on until the person turns it off; the device keeps it across restarts (D-291). */
     fun shareOn(result: (CompanionLocationStatus?) -> Unit)
-    /** Off always wins: it waits its turn if the link is busy and is never dropped for that. */
-    fun shareOff()
+    /**
+     * Off always wins: it waits its turn if the link is busy and is never dropped for that. False: the chat or group
+     * cannot take it now (I-380: not connected), so nothing was sent.
+     */
+    fun shareOff(): Boolean
     /** A chat only (D-291): ask the other device for a fresh position. */
     fun request(result: (CompanionLocationStatus?) -> Unit)
     /** Read this chat's or group's state again soon (a screen shows it). */
