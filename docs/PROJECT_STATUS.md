@@ -400,6 +400,9 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+A quiet restart that worked no longer holds back the next one for 10 minutes; only one that did not work does
+(I-419; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0514-a-quiet-restart-that-worked-no-longer-holds-back-the-next-one-for-10-minutes-i-419)).
 A chat request the device holds now shows as a notification and a card on Messages; Accept starts the chat with no second tap (I-415
 receiving side, D-271 request card; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0511-a-chat-request-the-device-holds-shows-as-a-card-on-messages-i-415-receiving-side)).

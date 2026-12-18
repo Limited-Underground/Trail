@@ -4,6 +4,14 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-17
 
+### OT-0514 A quiet restart that worked no longer holds back the next one for 10 minutes (I-419)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-419 (night bench of 2026-12-17): a contact removed this phone after an earlier quiet restart had worked. The new text went unanswered, but the next restart waited about 7 minutes: the phone allows one quiet restart per contact per 10 minutes (D-306), and the one that worked had used them up.
+- Now the 10 minutes count only from a restart that did not get the chat going again. After one that worked, the next may go once the texts sent again in the new chat have had a minute (`DIRECT_NO_ANSWER_MILLIS`) to be answered, so a chat that just started again is not restarted at once while its receipts are on the way.
+- Checks: `V1EndRemoveBlockTest.aQuietRestartThatWorkedDoesNotHoldBackTheNextOne` and the rest of `V1EndRemoveBlockTest`; full Android matrix (see PR).
+
 ### OT-0511 A chat request the device holds shows as a card on Messages (I-415 receiving side)
 
 Part of #100. Desk work; no board or phone touched.
