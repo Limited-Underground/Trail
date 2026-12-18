@@ -17,6 +17,26 @@ Part of #100. Desk work; no board or phone touched.
 - Board side (the asking board returns DECLINED once the other board's Decline arrives) merged in #520 (OT-0504).
 - Checks: `V1DirectConversationsTest.theOtherSidesDeclineIsSaidAtOnce`; full Android matrix (see PR).
 
+### OT-0506 A paired board stops waiting once the other board needs nothing (I-419 board side)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 afternoon bench of `3bbd1327` (step 7).
+
+- The chat restart after End took about 2.5 minutes. On the board, after `pairing: paired here` each board
+  answered the other's repeats for a fixed 15 s, its radio otherwise idle (no frame sent), before the chat radio
+  opened and the new chat could renew its keys (board B 790.9 s to 805.8 s).
+- The pairing coordinator now says when the other board needs nothing more (`linger_done`): at once when the
+  other board's last frame was the last of the exchange (the initiator, which received the responder's committed
+  vote), otherwise after 7 s with nothing heard from it (`linger_quiet_ms`, more than two of its repeat intervals,
+  so a lost final frame is still repeated and answered first). The board ends its wait then and logs
+  `linger ended after … ms`; the 15 s stays as the limit.
+- The rest of the 2.5 minutes is on the phone (the text went 26 s after the chat was ready, and Delivered showed
+  about 60 s after the board's receipt); passed to the app session.
+- Host test: `pairing_coordinator_tests` (`test_linger_ends_when_the_peer_needs_nothing`: the initiator stops
+  at once, the responder after its quiet time; the responder's lost committed and a second loss still pair both;
+  with no quiet wait the same loss leaves the initiator one-sided).
+- Bench: restart a chat after End; `linger ended` on both boards, the chat radio open within about 7 s of
+  `paired here`.
+
 ### OT-0496 People nearby reads its list while a chat is started again; contacts are marked (I-416)
 
 Part of #100. Desk work; no board or phone touched.
