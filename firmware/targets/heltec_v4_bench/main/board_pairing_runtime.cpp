@@ -286,7 +286,7 @@ void BoardPairingRuntime::end(Phase result) {
                  static_cast<unsigned long>(s.budget_ms));
         // I-418: the pairing namespace's count kept in RAM, against a fresh scan.
         const bool counted = storage_->audit_entries();
-        ESP_LOGI(kTag, "pairing entries kept count %s scans=%lu", counted ? "matches" : "DIFFERS (storage closed)",
+        ESP_LOGI(kTag, "pairing entries kept count %s scans=%lu", counted ? "matches" : "DIFFERS (count dropped, rescans)",
                  static_cast<unsigned long>(PairingNvsStorage::entry_scans()));
     }
     if (direct_ && direct_storage_ != nullptr) {

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -61,6 +62,9 @@ nvs_handle_t next_handle=0;
 std::size_t partition_extra_entries=0, namespace_creations=0;
 std::size_t sets=0, erases=0, commits=0, mounts=0, deinits=0;
 std::size_t gets=0, stats=0, scans=0;  // I-255: per-call storage work
+// I-418: runs inside the next nvs_set_blob, after its write (another writer
+// slipping into the middle of a pairing write), then clears itself.
+std::function<void()> during_set;
 std::optional<std::size_t> available_entries;
 esp_partition_t partition{0xf00000,0x100000,"ot_state",false,false};
 std::uint64_t time=0;
@@ -194,6 +198,7 @@ esp_err_t nvs_set_blob(nvs_handle_t handle,const char* key,const void* data,std:
   fake::snapshot(handle,location);
   fake::media[location]={std::vector<std::uint8_t>(bytes,bytes+count),NVS_TYPE_BLOB};
  }
+ if(fake::during_set) { const auto hook=fake::during_set; fake::during_set=nullptr; hook(); }
  return failed?ESP_FAIL:ESP_OK;
 }
 esp_err_t nvs_erase_key(nvs_handle_t handle,const char* key) {
@@ -1562,11 +1567,25 @@ void pairing_entries_are_kept_in_ram() {
   CHECK(s.audit_entries() && fake::scans==before_audit+1);
   fake::put(s.external(Store::f5_state_tail),0x0f);
   CHECK(s.audit_entries());
-  // An entry the board did not write (or a wrong count): the audit closes the storage.
-  fake::seed("pzz",64);
-  CHECK(!s.audit_entries());
-  const std::uint8_t byte=0x01;
-  CHECK(s.external(Store::f5_state).write_slot(Domain::protocol_state,0,0,{&byte,1})==Error::io_failure);
+  // Another namespace written in the middle of a pairing write (no writer
+  // can do that under the storage lock; simulated here): the kept count
+  // drifts, the audit says so, drops it and the next check scans again. The
+  // storage stays open and the pairing data is untouched.
+  using Direct=target::DirectNvsStorage;
+  Direct direct; CHECK(direct.ready());
+  std::array<std::uint8_t,Direct::kCatalogBytes> catalog{};
+  CHECK(direct.write_blob(kPartition,Direct::kNamespace,Direct::kCatalogKey,catalog.data(),catalog.size())==
+        Direct::KvError::none);
+  CHECK(direct.commit(kPartition,Direct::kNamespace)==Direct::KvError::none);
+  CHECK(s.audit_entries());
+  fake::during_set=[] { fake::seed("zz",64,Direct::kNamespace); };
+  fake::put(s.external(Store::f5_state_tail),0x07);
+  CHECK(!fake::during_set);
+  CHECK(!s.audit_entries() && s.ready());
+  const auto rescans=fake::scans;
+  fake::put(s.external(Store::f5_state_tail),0x03);
+  CHECK(fake::scans==rescans+1 && s.audit_entries());
+  CHECK(fake::read(s.external(Store::f5_state_tail))[0]==0x03);
  }
  // After a restart nothing is kept: the first check scans again.
  fake::reset();

@@ -382,11 +382,16 @@ bool partition_stats(nvs_stats_t& stats) {
 
 // I-418: one NVS mutation of the pairing namespace (a set or an erase). The
 // kept count moves by the change of the partition's used entries around this
-// call alone (RAM counters; nothing else runs under the storage lock); if
-// either reading fails, or the change cannot be the namespace's, the count is
-// dropped and the next check scans.
+// call alone. Only this file writes `ot_state` (the authorization store has
+// its own partition, contacts, location choices and Bluetooth bonds are in
+// default NVS; a factory reset erases it only after the storages retire), and
+// every one of its writers (Pairing, Group and Direct NvsStorage) holds the
+// recursive storage lock (Guard) for each write, as this does: no other write
+// can fall between the two readings. If either reading fails, or the change
+// cannot be the namespace's, the count is dropped and the next check scans.
 template <class Mutation>
 esp_err_t pairing_mutation(Mutation mutation) {
+    Guard guard;
     nvs_stats_t before{};
     const bool measured = g_pairing_entries && nvs_get_stats(kPartition, &before) == ESP_OK;
     const auto status = mutation();
@@ -1031,8 +1036,15 @@ bool PairingNvsStorage::audit_entries() {
     if (!g_pairing_entries) return true;  // nothing kept: the next check scans
     std::size_t fresh = 0;
     ++g_pairing_scans;
-    if (nvs_get_used_entry_count(handle_, &fresh) != ESP_OK || fresh != *g_pairing_entries) {
+    if (nvs_get_used_entry_count(handle_, &fresh) != ESP_OK) {
         (void)fault();
+        return false;
+    }
+    if (fresh != *g_pairing_entries) {
+        // The kept count drifted (no known cause: see pairing_mutation). It is
+        // not evidence against the pairing data, which the reads verify: the
+        // count is dropped and the next check scans again; nothing closes.
+        g_pairing_entries.reset();
         return false;
     }
     return true;

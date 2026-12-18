@@ -333,7 +333,7 @@ needs nothing more (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0506-a-paired-board-stops-waiting-once-the-other-board-needs-nothing-i-419-board-side)).
 Pairing no longer scans the flash for its storage budget about 200 times per attempt: the count is kept in RAM
 and checked against a scan at each attempt's end (I-418 follow-up; host-tested in a topic, bench pending;
-[progress entry](PROGRESS_LOG.md#ot-0507-the-pairing-namespaces-entry-count-is-kept-in-ram-i-418-follow-up)).
+[progress entry](PROGRESS_LOG.md#ot-0509-the-pairing-namespaces-entry-count-is-kept-in-ram-i-418-follow-up)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).
