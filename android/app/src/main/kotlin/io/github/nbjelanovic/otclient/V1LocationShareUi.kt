@@ -127,7 +127,7 @@ internal class V1LocationShare internal constructor(
      * I-380 (2026-12-17 pm bench): Stop sharing tapped while the chat was not connected (its device restarting) was
      * dropped with no word, and sharing stayed on. Such a Stop now waits in [V1PendingStops]: the connected-device
      * service sends it as soon as the device lists a chat with that device again (the same one, or the one started
-     * again), whatever screen is open and after an app restart, and keeps it until the device answers. Until then this
+     * again), whatever screen is open while the app runs, and keeps it until the device takes it. Until then this
      * says it has not stopped yet.
      */
     val stopWaiting: Boolean get() = stopPending
@@ -139,7 +139,7 @@ internal class V1LocationShare internal constructor(
         // The service sends it and lets it go once the device answered; this only says whether it still waits.
         stopPending = stopWaitingNow()
         if (!stopPending && message == R.string.location_stop_not_yet) message = null
-        if (stopPending && message == null) message = R.string.location_stop_not_yet
+        if (stopPending && message == null && current() == null) message = R.string.location_stop_not_yet
         status = current()?.board?.status() ?: V1LocationScopeStatus.UNKNOWN
     }
     fun refresh() { current()?.board?.refresh() }
@@ -166,9 +166,10 @@ internal class V1LocationShare internal constructor(
     fun shareOff() {
         tap++
         waiting = false
+        // #526 bench: every Stop is kept until the device took it (a refusal, as for a chat not Ready, is "not now").
+        // Sent now when the device can take it; otherwise, and after a refusal, the service sends it.
+        val kept = keepStop()
         val sent = current()?.board?.shareOff() == true
-        // Sent now: an older waiting Stop is superseded. Not sent: it waits for the service.
-        val kept = if (sent) { cancelStop(); false } else keepStop()
         stopPending = kept
         message = when {
             sent -> null

@@ -1,45 +1,46 @@
 package io.github.nbjelanovic.otclient
 
-import android.content.Context
 import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.CompanionLocationStatus
 
-/** Where the waiting Stops are kept across an app restart (one line per Stop). */
+/**
+ * Where the waiting Stops could be kept across an app restart (one line per Stop). Not attached in the app yet: a new
+ * phone store needs the owner's approval under the release privacy boundary (#526 CI); until then a Stop waits only
+ * while the app runs (the connected-device service keeps it, whatever screen is open).
+ */
 internal interface V1PendingStopStorage {
     fun load(): Set<String>
     fun save(lines: Set<String>): Boolean
 }
 
-internal class AndroidV1PendingStopStorage(context: Context) : V1PendingStopStorage {
-    private val preferences = context.applicationContext.getSharedPreferences("v1-pending-stops", Context.MODE_PRIVATE)
-    override fun load(): Set<String> = preferences.getStringSet(KEY, emptySet()).orEmpty().toSet()
-    override fun save(lines: Set<String>): Boolean = preferences.edit().putStringSet(KEY, lines).commit()
-
-    private companion object {
-        const val KEY = "stops"
-    }
-}
-
 /**
  * I-380 (2026-12-17 pm bench): a Stop sharing the device could not take (the chat was not listed on a live link, as
  * while its device restarted) waits here until the connected-device service has sent it and the device has answered,
- * whatever screen is open, and across an app restart.
+ * whatever screen is open, while the app runs.
  *
  * #526 review: the device keeps a chat's sharing choice and carries it to the chat started again with the same device
  * (#519, I-413). So a chat's Stop is kept for the other device, not for one chat: it goes to whichever chat with that
  * device the device lists. It is let go only once the device answered it, or once this phone ended, blocked or removed
  * that device (then nothing shares with it). A group's Stop is kept for the group.
+ *
+ * #526 bench (2026-12-17 night): the device refused a Stop sent while its chat was not Ready, and that refusal let it
+ * go, so sharing stayed on. Only a taken Stop (OK, which the device also says when it was not sharing anyway) lets it
+ * go now; a refusal or no answer means "not now", and it goes again. Every Stop tapped is kept here, also one the
+ * screen sends at once ([claim]).
  */
 internal object V1PendingStops {
     private class Stop(val kind: LocationAudienceKind, val peer: String?, var scopeId: Long) {
-        /** When it was handed to the service (on the elapsed clock); 0: waiting. Not kept across a restart. */
-        var sentAt = 0L
+        /** When it may go (again), on the elapsed clock; 0: now. Not kept across a restart. */
+        var nextAt = 0L
         val id: String get() = peer?.let { "DIRECT:$it" } ?: "GROUP:$scopeId"
         fun line() = "${kind.name}:${peer ?: "-"}:$scopeId"
     }
 
     /** A Stop handed to the service and not answered this long (the link went, or the chat went meanwhile) waits again. */
     const val ANSWER_WAIT_MILLIS = 60_000L
+
+    /** A Stop the device refused ("not now": the chat not Ready, the device busy) goes again this much later. */
+    const val REFUSED_WAIT_MILLIS = 5_000L
 
     private val stops = LinkedHashMap<String, Stop>()
     private var storage: V1PendingStopStorage? = null
@@ -103,7 +104,7 @@ internal object V1PendingStops {
         val out = ArrayList<Pair<String, V1LocationKey>>()
         var moved = false
         for (stop in stops.values) {
-            if (stop.sentAt != 0L && now - stop.sentAt in 0 until ANSWER_WAIT_MILLIS) continue
+            if (now < stop.nextAt) continue
             val key = if (stop.peer != null) {
                 // The same device's chat, under its current keys (started again: the device carried the choice there).
                 chats.filter { hex(it.peer) == stop.peer }.mapNotNull(::directKey).firstOrNull { it in live } ?: continue
@@ -111,7 +112,7 @@ internal object V1PendingStops {
                 V1LocationKey(stop.kind, stop.scopeId).takeIf { it in live } ?: continue
             }
             if (key.scopeId != stop.scopeId) { stop.scopeId = key.scopeId; moved = true }
-            stop.sentAt = now
+            stop.nextAt = now + ANSWER_WAIT_MILLIS
             out += stop.id to key
         }
         if (moved) save()
@@ -119,18 +120,29 @@ internal object V1PendingStops {
     }
 
     /**
-     * The device answered the Stop [id] sent to [key] (null: no answer, the link went). Taken (or refused: the device's
-     * final word, which its state then shows) lets it go; anything else leaves it waiting to go again.
+     * The screen sends the Stop for [key] itself, now: the waiting Stop that goes to [key] is marked sent and its id
+     * returned, so its answer comes to [answered]; null when none waits for it.
+     */
+    @Synchronized
+    fun claim(key: V1LocationKey): String? {
+        val stop = stops.values.firstOrNull { it.kind == key.kind && it.scopeId == key.scopeId } ?: return null
+        stop.nextAt = elapsedMillis() + ANSWER_WAIT_MILLIS
+        return stop.id
+    }
+
+    /**
+     * The device answered the Stop [id] sent to [key] (null: no answer, the link went). Only taken (OK) lets it go.
+     * Refused (DENIED, UNAVAILABLE) means "not now": it goes again [REFUSED_WAIT_MILLIS] later. No answer: at once,
+     * once the device lists the chat again.
      */
     @Synchronized
     fun answered(id: String, key: V1LocationKey, status: CompanionLocationStatus?) {
         val stop = stops[id] ?: return
         if (stop.scopeId != key.scopeId) return
-        if (status == CompanionLocationStatus.OK || status == CompanionLocationStatus.DENIED) {
-            stops.remove(id)
-            save()
-        } else {
-            stop.sentAt = 0L
+        when (status) {
+            CompanionLocationStatus.OK -> { stops.remove(id); save() }
+            null -> stop.nextAt = 0L
+            else -> stop.nextAt = elapsedMillis() + REFUSED_WAIT_MILLIS
         }
     }
 

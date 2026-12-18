@@ -7,6 +7,8 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -44,6 +46,34 @@ class V1PendingStopsTest {
         assertTrue(V1PendingStops.due(listOf(newChat), listOf(key(newChat))).isEmpty())
         V1PendingStops.answered(due.single().first, key(newChat), CompanionLocationStatus.OK)
         assertTrue(V1PendingStops.isEmpty())
+    }
+
+    @Test
+    fun aRefusedStopIsKeptAndGoesAgainOnlyATakenOneIsLetGo() {
+        // #526 bench: the device refused a Stop sent while its chat was not Ready, and the refusal let it go.
+        V1PendingStops.addChat(oldChat)
+        for (refusal in listOf(CompanionLocationStatus.DENIED, CompanionLocationStatus.UNAVAILABLE)) {
+            val sent = V1PendingStops.due(listOf(oldChat), listOf(key(oldChat))).single()
+            V1PendingStops.answered(sent.first, sent.second, refusal)
+            assertTrue(V1PendingStops.waitingFor(oldChat), "$refusal is 'not now'")
+            assertTrue(V1PendingStops.due(listOf(oldChat), listOf(key(oldChat))).isEmpty(), "not at once")
+            now += V1PendingStops.REFUSED_WAIT_MILLIS
+        }
+        val last = V1PendingStops.due(listOf(oldChat), listOf(key(oldChat))).single()
+        V1PendingStops.answered(last.first, last.second, CompanionLocationStatus.OK)
+        assertTrue(V1PendingStops.isEmpty())
+    }
+
+    @Test
+    fun aStopTheScreenSendsAtOnceIsStillKeptUntilTaken() {
+        V1PendingStops.addChat(oldChat)
+        val id = assertNotNull(V1PendingStops.claim(key(oldChat)))
+        // Sent by the screen: not handed out again while it is out.
+        assertTrue(V1PendingStops.due(listOf(oldChat), listOf(key(oldChat))).isEmpty())
+        V1PendingStops.answered(id, key(oldChat), CompanionLocationStatus.DENIED)
+        now += V1PendingStops.REFUSED_WAIT_MILLIS
+        assertEquals(1, V1PendingStops.due(listOf(oldChat), listOf(key(oldChat))).size, "refused: the service sends it again")
+        assertNull(V1PendingStops.claim(key(otherChat)))
     }
 
     @Test

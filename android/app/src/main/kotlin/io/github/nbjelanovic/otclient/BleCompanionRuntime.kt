@@ -2751,7 +2751,11 @@ class BleCompanionRuntime(
                 if (!current()) return false
                 locationStaysOn.turnedOff(key)
                 updatePhoneGps()
-                queueLocation(key, CompanionLocationOperation.SHARE_OFF, current) {}
+                // I-380: the tapped Stop waits in V1PendingStops until the device took it; this send is its first go.
+                val waiting = V1PendingStops.claim(key)
+                queueLocation(key, CompanionLocationOperation.SHARE_OFF, current) { status ->
+                    waiting?.let { V1PendingStops.answered(it, key, status) }
+                }
                 return true
             }
 
@@ -2785,7 +2789,8 @@ class BleCompanionRuntime(
     private fun sendQueuedLocation(session: BleConfigurationSession): Boolean {
         val (key, queued) = locationCommands.take() ?: return false
         val off = queued.operation == CompanionLocationOperation.SHARE_OFF
-        fun again() { if (off && key in session.locationKeys()) locationCommands.again(key, queued) }
+        // An off for a key the device no longer lists is not lost silently: its sender hears "no answer" (I-380).
+        fun again() { if (off && key in session.locationKeys()) locationCommands.again(key, queued) else if (off) queued.result(null) }
         val sent = session.sendLocation(key, queued.operation) { reply ->
             // No answer, or the device could not store the off yet ("unavailable"): it goes again. A refusal is final.
             if (off && (reply == null || reply.status == CompanionLocationStatus.UNAVAILABLE)) again()
