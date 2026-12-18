@@ -1099,12 +1099,14 @@ extern "C" void app_main() {
                 if (chat_pass_max_us >= 20000) {
                     ESP_LOGI(kLogTag,
                              "chat_steps_ms owner=%lu pick=%lu rekey=%lu text_setup=%lu renew=%lu offer=%lu "
-                             "text_frames=%lu text_session=%lu location=%lu",
+                             "text_frames=%lu text_session=%lu location=%lu open_identity=%lu open_trust=%lu "
+                             "open_rekey=%lu",
                              static_cast<unsigned long>(steps[0] / 1000), static_cast<unsigned long>(steps[1] / 1000),
                              static_cast<unsigned long>(steps[2] / 1000), static_cast<unsigned long>(steps[3] / 1000),
                              static_cast<unsigned long>(steps[4] / 1000), static_cast<unsigned long>(steps[5] / 1000),
                              static_cast<unsigned long>(steps[6] / 1000), static_cast<unsigned long>(steps[7] / 1000),
-                             static_cast<unsigned long>(steps[8] / 1000));
+                             static_cast<unsigned long>(steps[8] / 1000), static_cast<unsigned long>(steps[9] / 1000),
+                             static_cast<unsigned long>(steps[10] / 1000), static_cast<unsigned long>(steps[11] / 1000));
                 }
                 loop_pass_max_us = 0;
                 chat_pass_max_us = 0;

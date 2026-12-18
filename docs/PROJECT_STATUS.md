@@ -337,6 +337,9 @@ and checked against a scan at each attempt's end (I-418 follow-up; host-tested i
 A board's request to start a chat again now stops once the chat has started, instead of repeating for 5 minutes
 (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0510-a-request-to-start-again-stops-once-its-chat-has-started-i-419-board-side)).
+Opening a chat after pairing and its first key renewal no longer share one pass of the board's main loop
+(I-418; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0513-a-chat-opened-in-a-pass-starts-its-keys-on-the-next-pass-i-418-chat-setup)).
 A chat code that finds no device now says so after a minute, instead of looking until the code runs out
 (I-254; host-tested in a topic, phone check pending;
 [progress entry](PROGRESS_LOG.md#ot-0468-a-chat-code-that-finds-no-device-says-so-after-a-minute-i-254)).

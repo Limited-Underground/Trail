@@ -2,6 +2,26 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-18
+
+### OT-0513 A chat opened in a pass starts its keys on the next pass (I-418 chat setup)
+
+Part of #100. Desk work; no board touched. From the 2026-12-17 late bench of `041ef580`.
+
+- With pairing storage fixed (budget checks 5 to 40 ms), the slow passes left come right after pairing, when the
+  chat opens: chat 672 to 959 ms in one pass (A 906, 971, 1817 ms loop passes; B 1345 ms). The chat's step times
+  show two parts in that one pass: opening the conversation (`pick` 478 to 695 ms) and the first key renewal's
+  durable start (`renew` 177 to 249 ms). The pairing line before it (`direct storage this attempt: writes=127`
+  or 186) is the pairing commit itself, not the chat.
+- Change: a chat opened in a pass starts its keys on the next pass, so the two no longer add up in one pass.
+  Opening is now timed in three parts in the bench log (`open_identity`, `open_trust`, `open_rekey`), to show
+  where its 480 to 700 ms go before splitting it further.
+- Not explained yet: A's 1.8 s passes about 4 s after the chat opened (`chat_max_ms=15`): something outside the
+  chat; the next bench log is needed.
+- Checks: `direct_protected_text_tests` default run (new case: the opening pass times the three parts and runs no
+  renewal; the next pass does) and its silent-peer, cut-restart, cut-leave, late-ack, renewal-loss, silent-block,
+  scope-mismatch, peer-name and restart-end cases; Heltec V4 bench and Link Test builds.
+
 ## 2026-12-17
 
 ### OT-0511 A chat request the device holds shows as a card on Messages (I-415 receiving side)
