@@ -412,6 +412,9 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+The production package inspector admits the two D-287 location permissions; a fresh release package passes it,
+test-only diagnostics excluded (A8, OT-0321; [progress
+entry](PROGRESS_LOG.md#ot-0521-the-production-package-inspector-admits-the-location-permissions-d-287-added-a8-ot-0321)).
 A waiting Stop sharing is kept across an app or phone restart in one app-private file, and removed once the device
 took it (I-380, D-333; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0520-a-waiting-stop-sharing-is-kept-across-an-app-or-phone-restart-i-380-d-333)).
