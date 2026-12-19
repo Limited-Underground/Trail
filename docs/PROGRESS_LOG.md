@@ -86,6 +86,15 @@ Part of #100. Desk work; no board or phone touched.
 - The elapsed-clock timers are not kept in the chats file. After an app restart a text still to reach the other phone goes again at once, oldest first (D-309), and its 24-hour window is counted back once from the time it was sent.
 - Checks: `V1DirectResendClockTest` (clock set back an hour after a Send: the copy still goes after a minute; clock set a day forward: no early copy and no early give-up, the window still ends 24 hours after the send; the time shown is the phone's clock), `BleDirectSessionTest`, `V1EndRemoveBlockTest`, `V1DirectSavedChatsTest`, `V1DirectSendOrderTest` and the other direct chat tests; full Android matrix (see PR).
 
+### OT-0521 The production package inspector admits the location permissions D-287 added (A8, OT-0321)
+
+Part of #100. Desk work; no board or phone touched.
+
+- A8 check against main (2026-12-18, `6d3959a3`): the unsigned production package inspector (`android/Test-AndroidUnsignedReleaseArtifact.ps1 -V1Production`, OT-0321 production exclusion, OT-0177a case C09) failed on a fresh release build: "Packaged permission count differs from the exact allowlist." Location that stays on (D-287, OT-0451) added `ACCESS_BACKGROUND_LOCATION` and `FOREGROUND_SERVICE_LOCATION`. The app's manifest policy test (`ConnectedDeviceManifestPolicyTest`) admits both, but the inspector's allowlist was never updated; the inspector does not run in CI.
+- The inspector now admits exactly those two, with the reason. With that, the release package passes every check: unsigned, application ID, SDK levels, 13 permissions, backup off, the 14 test-only diagnostic classes absent (`V1_PRODUCTION_APK_SURFACES=PASS`).
+- Under Windows PowerShell 5.1 the script stops at its own unsigned check (apksigner's expected "DOES NOT VERIFY" on stderr becomes an error); it passes under PowerShell 7 (`pwsh`), which is how it was run.
+- Checks: `:app:assembleRelease` and `:app:assembleV1Test` on main, then the inspector under `pwsh` on `app-release-unsigned.apk`: PASS (SHA-256 `1225100c…`, 8,917,727 bytes); docs checks.
+
 ### OT-0520 A waiting Stop sharing is kept across an app or phone restart (I-380, D-333)
 
 Part of #100. Desk work; no board or phone touched.

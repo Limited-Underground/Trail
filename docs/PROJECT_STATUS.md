@@ -415,6 +415,9 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 Text resends and the 24-hour resend window run on the elapsed clock, so a phone clock change neither stalls nor
 rushes them (I-305 A-10; [progress
 entry](PROGRESS_LOG.md#ot-0523-text-resends-and-the-24-hour-resend-window-run-on-the-elapsed-clock-i-305-audit-a-10)).
+The production package inspector admits the two D-287 location permissions; a fresh release package passes it,
+test-only diagnostics excluded (A8, OT-0321; [progress
+entry](PROGRESS_LOG.md#ot-0521-the-production-package-inspector-admits-the-location-permissions-d-287-added-a8-ot-0321)).
 A waiting Stop sharing is kept across an app or phone restart in one app-private file, and removed once the device
 took it (I-380, D-333; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0520-a-waiting-stop-sharing-is-kept-across-an-app-or-phone-restart-i-380-d-333)).
