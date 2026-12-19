@@ -218,6 +218,60 @@ class V1EndRemoveBlockTest {
     }
 
     @Test
+    fun aTextSentBeforeTheChatCameBackReadyGoesAgainAsSoonAsItIsReadyAndOnlyOnce() {
+        // I-419 (2026-12-18 bench, S24): a text went before the chat was Ready again (its device had restarted), the
+        // chat was Ready 17 s later, and the text went again only on its timer, 13 s after that. Now it goes on the
+        // change to Ready, oldest first (D-309), and its timer does not send it a second time.
+        val h = Harness()
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "two"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        val sent = mutableListOf<String>()
+        fun readAs(state: CompanionDirectState, generation: ULong) {
+            repeat(40) {
+                if (!h.session.poll()) return@repeat
+                when (val c = h.last.second) {
+                    is CompanionDirectCommand.Read -> {
+                        h.answer(read(c.slot, state, generation, scope).takeIf { c.slot == 0 } ?: BleDirectSessionTest.readEmpty(c.slot))
+                        if (c.slot == 0) return
+                    }
+                    is CompanionDirectCommand.Send -> { sent += c.text.text; h.answer(plainOf(CompanionDirectOperation.SEND)) }
+                    else -> h.answerQuietly(c)
+                }
+            }
+            error("chat not read")
+        }
+        // The device lists the chat not Ready (reconnecting its radio), then Ready again under the same keys.
+        readAs(CompanionDirectState.ACCEPTED, 0uL)
+        h.now += 17_000L; h.elapsed += 17_000L
+        readAs(CompanionDirectState.READY, 3uL)
+        assertTrue(sent.isEmpty())
+        repeat(12) {
+            if (!h.session.poll()) return@repeat
+            when (val c = h.last.second) {
+                is CompanionDirectCommand.Send -> { sent += c.text.text; h.answer(plainOf(CompanionDirectOperation.SEND)) }
+                is CompanionDirectCommand.Read -> h.answer(read(c.slot, CompanionDirectState.READY, 3uL, scope).takeIf { c.slot == 0 }
+                    ?: BleDirectSessionTest.readEmpty(c.slot))
+                else -> h.answerQuietly(c)
+            }
+        }
+        // The oldest goes at once; the newer one follows once it reached the other device (I-351, D-309 order).
+        assertEquals(listOf("one"), sent, "the oldest again at once, once; ${h.store.model.messages(binding).map { "${it.text}:${it.delivery}:${it.nextAttemptMillis}:${it.generation}:${it.missedAck}" }} now=${h.now} cmds=${h.sent.takeLast(12).map { it.second::class.simpleName }}")
+        // Their timers (DIRECT_RESEND_FIRST_MILLIS from the first send) do not add a copy now.
+        h.now += 45_000L; h.elapsed += 45_000L
+        repeat(12) {
+            if (!h.session.poll()) return@repeat
+            when (val c = h.last.second) {
+                is CompanionDirectCommand.Send -> { sent += c.text.text; h.answer(plainOf(CompanionDirectOperation.SEND)) }
+                is CompanionDirectCommand.Read -> h.answer(read(c.slot, CompanionDirectState.READY, 3uL, scope).takeIf { c.slot == 0 }
+                    ?: BleDirectSessionTest.readEmpty(c.slot))
+                else -> h.answerQuietly(c)
+            }
+        }
+        assertEquals(listOf("one"), sent)
+    }
+
+    @Test
     fun aQuietRestartBeginsOnceTheOtherDeviceAnswersWhileTheServiceReadsStarts() {
         // I-373 / I-391 (2026-12-16 bench, R1): board B sent the restart and board A answered at once, but board B
         // never got the people-nearby Begin. Here as in the app: the service reads the device's start on its own
