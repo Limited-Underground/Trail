@@ -3808,6 +3808,17 @@ def test_pairing_end_leaves_the_chat_to_the_next_pass():
             "no chat may open in the pass that ended a pairing attempt (I-418)")
 
 
+def test_loop_sections_timed():
+    """I-418 (bench 2026-12-18): each part of a main-loop pass is timed and logged with long passes."""
+    app = (TARGET / "main/app_main.cpp").read_text(encoding="utf-8")
+    loop = app[app.index("    while (true) {"):]
+    parts = ("phone", "radio", "pairing", "join", "group", "chat", "nearby", "gnss", "display", "rest")
+    marks = [loop.index(f"sections.mark(LoopSections::{part});") for part in parts]
+    require(marks == sorted(marks), "the loop sections must be marked in pass order (I-418)")
+    require("loop_sections_ms phone=%lu" in app and "if (loop_pass_max_us >= 200000)" in app,
+            "long passes must log their sections (I-418)")
+
+
 def test_pairing_queued_launch_behavior():
     app = SOURCE.read_text(encoding="utf-8")
     grant = app[app.index("bool lora_transmit_permitted("):app.index("\n}\n", app.index("bool lora_transmit_permitted(")) + 2]
@@ -4139,7 +4150,7 @@ def main() -> int:
              test_configuration_transport_and_storage_surface, test_retained_identity_runtime_surface,
              test_selected_enrollment_request_route, test_pairing_result_protected_route,
              test_pairing_queued_launch_behavior, test_board_pair_phone_wait_logged,
-             test_pairing_end_leaves_the_chat_to_the_next_pass)
+             test_pairing_end_leaves_the_chat_to_the_next_pass, test_loop_sections_timed)
     tests = (*tests, test_f5_messaging_runtime_surface, test_companion_gatt_layout_migration,
              test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface,
              test_f5_exchange_fits_status_session_cap,

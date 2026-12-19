@@ -4,6 +4,23 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-18
 
+### OT-0519 Each part of a long main-loop pass is timed (I-418 board A)
+
+Part of #100. Desk work; no board touched. From the 2026-12-18 evening bench of `af79c96e` (with #533).
+
+- #533 worked: ending the attempt took 173 ms on A and 126 ms on B, and the chat opened on the next pass. Board A
+  still had passes of about 1 s outside the chat: 1548 ms with the chat open (chat 723 ms), then 1034 and 1026 ms
+  with the chat at 16 to 20 ms, and such passes all through its log (970 to 1103 ms, before pairing too).
+- Reading of the log: 26 of A's 32 heartbeat windows with a pass of 500 ms or more also sent a group message
+  (A shares its position with its group, about every 5 s), against 64 of its 200 quieter windows. B, in no group,
+  had 10 such windows in 235. The group's sending is the first suspect, not the pairing's 186 writes (an attempt
+  total, already spread).
+- Change: the Link Test build times each part of a main-loop pass (phone, radio, pairing, join, group, chat,
+  people nearby, GNSS, display, rest) and logs the longest of each (`loop_sections_ms`) with the heartbeat when the
+  longest pass reached 200 ms. The next bench names the part; the fix follows in its own change.
+- Checks: `heltec_v4_bench_target_tests.py` (new group: the sections are marked in pass order and logged with a
+  long pass); Heltec V4 bench and Link Test builds.
+
 ### OT-0516 The pass that ends a pairing attempt opens no chat (I-418 end of pairing)
 
 Part of #100. Desk work; no board touched. From the 2026-12-18 bench of `509c3001` with #529.
