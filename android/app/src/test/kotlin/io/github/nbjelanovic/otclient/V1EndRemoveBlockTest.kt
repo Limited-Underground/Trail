@@ -34,7 +34,8 @@ class V1EndRemoveBlockTest {
     private class Harness {
         var now = 1_000L
         var elapsed = 10_000L
-        val store = V1DirectChatStore { now }.also { it.elapsedMillis = { elapsed } }
+        // A-10: resends run on the elapsed clock; here it moves with either test clock.
+        val store = V1DirectChatStore { now }.also { it.elapsedMillis = { elapsed + now } }
         val sent = mutableListOf<Pair<UInt, CompanionDirectCommand>>()
         val removed = mutableListOf<ByteArray>().also { list -> store.contactRemoved = { list += it } }
         private var next = 1u
@@ -243,7 +244,7 @@ class V1EndRemoveBlockTest {
         }
         // The device lists the chat not Ready (reconnecting its radio), then Ready again under the same keys.
         readAs(CompanionDirectState.ACCEPTED, 0uL)
-        h.now += 17_000L; h.elapsed += 17_000L
+        h.now += 17_000L
         readAs(CompanionDirectState.READY, 3uL)
         assertTrue(sent.isEmpty())
         repeat(12) {
@@ -258,7 +259,7 @@ class V1EndRemoveBlockTest {
         // The oldest goes at once; the newer one follows once it reached the other device (I-351, D-309 order).
         assertEquals(listOf("one"), sent, "the oldest again at once, once; ${h.store.model.messages(binding).map { "${it.text}:${it.delivery}:${it.nextAttemptMillis}:${it.generation}:${it.missedAck}" }} now=${h.now} cmds=${h.sent.takeLast(12).map { it.second::class.simpleName }}")
         // Their timers (DIRECT_RESEND_FIRST_MILLIS from the first send) do not add a copy now.
-        h.now += 45_000L; h.elapsed += 45_000L
+        h.now += 45_000L
         repeat(12) {
             if (!h.session.poll()) return@repeat
             when (val c = h.last.second) {

@@ -173,6 +173,8 @@ class TrailConnectedDeviceService : Service() {
                 V1DirectChatStore.process.requests.shown = notifications::showRequest
                 V1DirectChatStore.process.requests.gone = notifications::clearRequest
                 // D-271: the phone's contact memory (Known in Add a person), kept on this phone.
+                // I-305 (audit A-10): the elapsed clock that keeps running while the phone sleeps.
+                V1DirectChatStore.process.elapsedMillis = android.os.SystemClock::elapsedRealtime
                 V1DirectChatStore.process.contacts.attach(AndroidV1ContactStorage(applicationContext))
                 // D-333 (I-380): a Stop sharing that waits for the device is kept across an app or phone restart.
                 V1PendingStops.attach(AndroidV1PendingStopStorage(applicationContext))
