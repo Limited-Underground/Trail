@@ -4,6 +4,23 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-18
 
+### OT-0519 Each part of a long main-loop pass is timed (I-418 board A)
+
+Part of #100. Desk work; no board touched. From the 2026-12-18 evening bench of `af79c96e` (with #533).
+
+- #533 worked: ending the attempt took 173 ms on A and 126 ms on B, and the chat opened on the next pass. Board A
+  still had passes of about 1 s outside the chat: 1548 ms with the chat open (chat 723 ms), then 1034 and 1026 ms
+  with the chat at 16 to 20 ms, and such passes all through its log (970 to 1103 ms, before pairing too).
+- Reading of the log: 26 of A's 32 heartbeat windows with a pass of 500 ms or more also sent a group message
+  (A shares its position with its group, about every 5 s), against 64 of its 200 quieter windows. B, in no group,
+  had 10 such windows in 235. The group's sending is the first suspect, not the pairing's 186 writes (an attempt
+  total, already spread).
+- Change: the Link Test build times each part of a main-loop pass (phone, radio, pairing, join, group, chat,
+  people nearby, GNSS, display, rest) and logs the longest of each (`loop_sections_ms`) with the heartbeat when the
+  longest pass reached 200 ms. The next bench names the part; the fix follows in its own change.
+- Checks: `heltec_v4_bench_target_tests.py` (new group: the sections are marked in pass order and logged with a
+  long pass); Heltec V4 bench and Link Test builds.
+
 ### OT-0516 The pass that ends a pairing attempt opens no chat (I-418 end of pairing)
 
 Part of #100. Desk work; no board touched. From the 2026-12-18 bench of `509c3001` with #529.
@@ -68,6 +85,16 @@ Part of #100. Desk work; no board or phone touched.
 - The inspector now admits exactly those two, with the reason. With that, the release package passes every check: unsigned, application ID, SDK levels, 13 permissions, backup off, the 14 test-only diagnostic classes absent (`V1_PRODUCTION_APK_SURFACES=PASS`).
 - Under Windows PowerShell 5.1 the script stops at its own unsigned check (apksigner's expected "DOES NOT VERIFY" on stderr becomes an error); it passes under PowerShell 7 (`pwsh`), which is how it was run.
 - Checks: `:app:assembleRelease` and `:app:assembleV1Test` on main, then the inspector under `pwsh` on `app-release-unsigned.apk`: PASS (SHA-256 `1225100c…`, 8,917,727 bytes); docs checks.
+
+### OT-0520 A waiting Stop sharing is kept across an app or phone restart (I-380, D-333)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-380 follow-up: a Stop sharing that waits for the device was held only while the app ran (#526 had to drop its first store, which the release privacy boundary did not admit). D-333 (owner, 2026-12-18, "Yes, save it (Recommended)") approves keeping it on the phone.
+- Now each waiting Stop is kept in one app-private file outside Android backups (`v1-pending-stops` in the app's no-backup folder), written whole and atomically. It holds only the waiting Stop: which other device (its public identity key) or group, and the chat or group ID. No position, message or other location data is stored. At most 64 Stops (8 KB). A Stop is removed from the file once every chat with that device has taken it. An unreadable file counts as empty.
+- While a new file is written the previous one steps aside, so a write cut short leaves the previous file to be read.
+- The release privacy boundary (`tests/host/android_release_admission_tests.py`) admits exactly this file, its line format, its size limits and its single write, and rejects position or message fields in it.
+- Checks: `AndroidV1PendingStopStorageTest` (an app restart while the chat reconnects, a phone restart with the elapsed clock starting again, only the Stop written and gone once taken, an unreadable file, a write cut short, at most 64), `V1PendingStopsTest`, the I-380 runtime and chat options tests, the Android release admission tests; full Android matrix (see PR).
 
 ### OT-0518 A text sent before a chat came back Ready goes again as soon as it is Ready (I-419)
 

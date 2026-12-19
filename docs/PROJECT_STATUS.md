@@ -343,6 +343,9 @@ Opening a chat after pairing and its first key renewal no longer share one pass 
 The end of a pairing attempt and the opening of its chat no longer share one pass either (I-418; source-checked in
 a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0516-the-pass-that-ends-a-pairing-attempt-opens-no-chat-i-418-end-of-pairing)).
+The Link Test build now times each part of a long main-loop pass, to find the 1 s passes board A still has outside
+the chat (I-418; source-checked in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0519-each-part-of-a-long-main-loop-pass-is-timed-i-418-board-a)).
 A request to start again, and the link beacons, now go while a chat waits for an unanswered key renewal, instead of
 waiting about 2 minutes for it to end (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0512-a-request-to-start-again-goes-while-the-chat-waits-for-an-unanswered-renewal-i-419-board-side)).
@@ -412,6 +415,9 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 The production package inspector admits the two D-287 location permissions; a fresh release package passes it,
 test-only diagnostics excluded (A8, OT-0321; [progress
 entry](PROGRESS_LOG.md#ot-0521-the-production-package-inspector-admits-the-location-permissions-d-287-added-a8-ot-0321)).
+A waiting Stop sharing is kept across an app or phone restart in one app-private file, and removed once the device
+took it (I-380, D-333; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0520-a-waiting-stop-sharing-is-kept-across-an-app-or-phone-restart-i-380-d-333)).
 A text sent before a chat came back Ready goes again as soon as it is Ready, oldest first (I-419; bench pending;
 [progress
 entry](PROGRESS_LOG.md#ot-0518-a-text-sent-before-a-chat-came-back-ready-goes-again-as-soon-as-it-is-ready-i-419)).
