@@ -1,16 +1,81 @@
 package io.github.nbjelanovic.otclient
 
+import android.content.Context
+import android.util.AtomicFile
 import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.CompanionLocationStatus
 
 /**
- * Where the waiting Stops could be kept across an app restart (one line per Stop). Not attached in the app yet: a new
- * phone store needs the owner's approval under the release privacy boundary (#526 CI); until then a Stop waits only
- * while the app runs (the connected-device service keeps it, whatever screen is open).
+ * Where the waiting Stops are kept across an app or phone restart (one line per Stop: "DIRECT:<other device's public
+ * key>:<chat ID>" or "GROUP:-:<group ID>"). D-333 (owner, 2026-12-18): only the waiting Stop itself is kept, and it is
+ * removed once the device took it; never a position, message or other location data.
  */
 internal interface V1PendingStopStorage {
     fun load(): Set<String>
     fun save(lines: Set<String>): Boolean
+}
+
+/**
+ * D-333: one app-private file outside Android backups, written whole and atomically, at most [MAX_BYTES]. A file that
+ * cannot be read whole counts as empty (a waiting Stop is lost then, as before D-333; the device's state still shows
+ * sharing on, so Stop can be tapped again).
+ */
+internal class AndroidV1PendingStopStorage(context: Context) : V1PendingStopStorage {
+    private val file = AtomicFile(context.noBackupFilesDir.resolve(FILE_NAME))
+    /**
+     * The previous file while a new one is written. A rename never replaces an existing file on every platform the
+     * app's tests run on, so the old file steps aside first; a write cut short leaves it to be read instead.
+     */
+    private val previous = file.baseFile.resolveSibling(PREVIOUS_NAME)
+
+    override fun load(): Set<String> = synchronized(LOCK) {
+        try {
+            val source = if (file.baseFile.exists() || !previous.exists()) file.baseFile else previous
+            if (source.length() > MAX_BYTES) return@synchronized emptySet()
+            val bytes = if (source === previous) previous.readBytes() else file.readFully()
+            val lines = bytes.toString(Charsets.US_ASCII).split('\n')
+            if (lines.firstOrNull() != HEADER) return@synchronized emptySet()
+            lines.drop(1).filter { it.isNotEmpty() }.take(V1PendingStops.MAX_STOPS).toSet()
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
+    override fun save(lines: Set<String>): Boolean = synchronized(LOCK) {
+        if (lines.size > V1PendingStops.MAX_STOPS || lines.any { it.isEmpty() || '\n' in it }) return@synchronized false
+        val bytes = (listOf(HEADER) + lines.sorted()).joinToString("\n").toByteArray(Charsets.US_ASCII)
+        if (bytes.size > MAX_BYTES) return@synchronized false
+        try {
+            if (file.baseFile.exists()) {
+                previous.delete()
+                if (!file.baseFile.renameTo(previous)) return@synchronized false
+            }
+        } catch (_: Exception) {
+            return@synchronized false
+        }
+        val stream = try { file.startWrite() } catch (_: Exception) { return@synchronized false }
+        try {
+            stream.write(bytes)
+            stream.fd.sync()
+            file.finishWrite(stream)
+        } catch (_: Exception) {
+            try { file.failWrite(stream) } catch (_: Exception) { /* nothing more to do */ }
+            return@synchronized false
+        }
+        // AtomicFile.finishWrite can return after a failed rename, so the stored bytes are checked.
+        val stored = try { file.readFully().contentEquals(bytes) } catch (_: Exception) { false }
+        if (stored) previous.delete()
+        stored
+    }
+
+    private companion object {
+        const val FILE_NAME = "v1-pending-stops"
+        const val PREVIOUS_NAME = "v1-pending-stops.previous"
+        const val HEADER = "MTS1"
+        /** [V1PendingStops.MAX_STOPS] lines of at most 64 + 30 characters, and the header. */
+        const val MAX_BYTES = 8 * 1024L
+        val LOCK = Any()
+    }
 }
 
 /**
@@ -48,6 +113,9 @@ internal object V1PendingStops {
     /** A Stop handed to the service and not answered this long (the link went, or the chat went meanwhile) waits again. */
     const val ANSWER_WAIT_MILLIS = 60_000L
 
+    /** At most this many Stops wait (one per other device or group); the oldest makes room. */
+    const val MAX_STOPS = 64
+
     /** A Stop the device refused ("not now": the chat not Ready, the device busy) goes again this much later. */
     const val REFUSED_WAIT_MILLIS = 5_000L
 
@@ -67,7 +135,9 @@ internal object V1PendingStops {
     fun addChat(chat: CompanionDirectBinding) {
         val key = directKey(chat) ?: return
         val stop = Stop(LocationAudienceKind.DIRECT, hex(chat.peer), key.scopeId)
+        stops.remove(stop.id)
         stops[stop.id] = stop
+        while (stops.size > MAX_STOPS) stops.remove(stops.keys.first())
         save()
     }
 
@@ -75,7 +145,9 @@ internal object V1PendingStops {
     @Synchronized
     fun addScope(key: V1LocationKey) {
         val stop = Stop(key.kind, null, key.scopeId)
+        stops.remove(stop.id)
         stops[stop.id] = stop
+        while (stops.size > MAX_STOPS) stops.remove(stops.keys.first())
         save()
     }
 

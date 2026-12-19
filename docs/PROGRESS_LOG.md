@@ -60,6 +60,16 @@ Part of #100. Desk work; no board touched. From the 2026-12-17 late bench of `04
 
 ## 2026-12-17
 
+### OT-0520 A waiting Stop sharing is kept across an app or phone restart (I-380, D-333)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-380 follow-up: a Stop sharing that waits for the device was held only while the app ran (#526 had to drop its first store, which the release privacy boundary did not admit). D-333 (owner, 2026-12-18, "Yes, save it (Recommended)") approves keeping it on the phone.
+- Now each waiting Stop is kept in one app-private file outside Android backups (`v1-pending-stops` in the app's no-backup folder), written whole and atomically. It holds only the waiting Stop: which other device (its public identity key) or group, and the chat or group ID. No position, message or other location data is stored. At most 64 Stops (8 KB). A Stop is removed from the file once every chat with that device has taken it. An unreadable file counts as empty.
+- While a new file is written the previous one steps aside, so a write cut short leaves the previous file to be read.
+- The release privacy boundary (`tests/host/android_release_admission_tests.py`) admits exactly this file, its line format, its size limits and its single write, and rejects position or message fields in it.
+- Checks: `AndroidV1PendingStopStorageTest` (an app restart while the chat reconnects, a phone restart with the elapsed clock starting again, only the Stop written and gone once taken, an unreadable file, a write cut short, at most 64), `V1PendingStopsTest`, the I-380 runtime and chat options tests, the Android release admission tests; full Android matrix (see PR).
+
 ### OT-0518 A text sent before a chat came back Ready goes again as soon as it is Ready (I-419)
 
 Part of #100. Desk work; no board or phone touched.
