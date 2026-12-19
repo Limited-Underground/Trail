@@ -121,8 +121,12 @@ foreach ($line in $permissionLines) {
 }
 $permissions = @($permissions | Sort-Object)
 $expectedPermissions = @(
+    # D-287 (location stays on): this phone's GPS feeds the device in the background, under a location-type
+    # foreground service; admitted by ConnectedDeviceManifestPolicyTest since OT-0451.
+    'android.permission.ACCESS_BACKGROUND_LOCATION',
     'android.permission.ACCESS_COARSE_LOCATION',
     'android.permission.ACCESS_FINE_LOCATION',
+    'android.permission.FOREGROUND_SERVICE_LOCATION',
     'android.permission.BLUETOOTH_CONNECT',
     'android.permission.BLUETOOTH_SCAN',
     'android.permission.CAMERA',
