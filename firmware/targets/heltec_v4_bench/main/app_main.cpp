@@ -675,6 +675,20 @@ extern "C" void app_main() {
     // and to be read, so the passes bound how late an ACK can be.
 #if OPENTRAIL_LORA_LINK_TEST
     std::int64_t loop_pass_max_us = 0, chat_pass_max_us = 0;
+    // I-418 (bench 2026-12-18): board A still had passes of about 1 s outside
+    // the chat. Each part of the pass is timed; the longest of each is logged
+    // with the heartbeat when the longest pass reached 200 ms.
+    struct LoopSections {
+        enum : std::size_t { phone, radio, pairing, join, group, chat, nearby, gnss, display, rest, count };
+        std::int64_t at{0};
+        std::array<std::int64_t, count> most{};
+        void begin() { at = esp_timer_get_time(); }
+        void mark(std::size_t part) {
+            const auto now = esp_timer_get_time();
+            most[part] = std::max<std::int64_t>(most[part], now - at);
+            at = now;
+        }
+    } sections;
     // I-396: and where the chat pass spends it, step by step.
     opentrail::target::heltec_v4_bench::direct_radio().set_step_clock(
         +[]() -> std::int64_t { return esp_timer_get_time(); });
@@ -682,6 +696,7 @@ extern "C" void app_main() {
     while (true) {
 #if OPENTRAIL_LORA_LINK_TEST
         const auto pass_started_us = esp_timer_get_time();
+        sections.begin();
 #endif
 #if OPENTRAIL_CONNECTION_DIAGNOSTICS
         const auto observed_ms =
@@ -778,6 +793,7 @@ extern "C" void app_main() {
         }
 #endif
 #if OPENTRAIL_LORA_LINK_TEST
+        sections.mark(LoopSections::phone);
         // D-271 checkpoint 2: people nearby checks its phone once per tick,
         // whatever the radio is doing, so a disconnect or another phone session
         // is seen at once (and on every other use too).
@@ -855,6 +871,7 @@ extern "C" void app_main() {
                              static_cast<unsigned>(got.received_bytes));
                 }
             }
+            sections.mark(LoopSections::radio);
             opentrail::protocol::pairing::FrameBuffer pairing_out{};
             std::size_t pairing_size = 0;
             if (g_board_messaging.owns_radio()) {
@@ -862,6 +879,7 @@ extern "C" void app_main() {
             } else {
                 g_board_pairing.service(elapsed_ms, tx_allowed && g_lora.running(), pairing_out, pairing_size);
             }
+            sections.mark(LoopSections::pairing);
             if (g_pairing_frame_queued && !g_board_pairing.active()) g_lora.discard_queued();
             // Give any received frame the poll to itself. Launch previously
             // queued work only after pairing has serviced the receive phase.
@@ -918,7 +936,9 @@ extern "C" void app_main() {
                 !g_pairing_frame_queued && !g_group_join.active() && !g_join_frame_queued &&
                 g_lora.status().transmit_queue_depth == 0 &&
                 g_lora.status().state != opentrail::radio::RadioState::transmitting;
+            sections.mark(LoopSections::join);
             g_group_messages.service(elapsed_ms, group_may_send);
+            sections.mark(LoopSections::group);
             // F9 direct chats (D-232): only on a board with no board pair and
             // no pairing attempt; frames as F8, after group messages.
             {
@@ -946,6 +966,7 @@ extern "C" void app_main() {
                 }
                 opentrail::target::heltec_v4_bench::log_direct_location();
             }
+            sections.mark(LoopSections::chat);
             // D-271 checkpoint 2: people nearby. One frame at a time into an
             // empty queue, never during a QR join or a board pair, and never
             // ahead of another owner's waiting frame or work (a chat or group
@@ -1009,6 +1030,7 @@ extern "C" void app_main() {
             pairing_phase == PairingPhase::running ? PairingLine::in_progress :
             pairing_phase == PairingPhase::paired ? PairingLine::paired_here :
             pairing_phase == PairingPhase::failed ? PairingLine::failed : PairingLine::none);
+        sections.mark(LoopSections::nearby);
 #endif
         g_gnss.service(elapsed_ms);
         opentrail::target::heltec_v4_bench::publish_companion_gnss_observation(
@@ -1032,6 +1054,9 @@ extern "C" void app_main() {
                      static_cast<unsigned long long>(counts.uart_read_errors));
             next_gnss_diagnostic_ms = elapsed_ms + 30'000;
         }
+#if OPENTRAIL_LORA_LINK_TEST
+        sections.mark(LoopSections::gnss);
+#endif
         if (elapsed_ms >= next_battery_sample_ms) {
             const auto reading = opentrail::heltec_v4::battery_read();
             const auto sampled_at_ms =
@@ -1071,6 +1096,9 @@ extern "C" void app_main() {
             if (bounded > display_max_us) display_max_us = bounded;
 #endif
         }
+#if OPENTRAIL_LORA_LINK_TEST
+        sections.mark(LoopSections::display);
+#endif
         if (elapsed_ms >= next_heartbeat_ms) {
             ESP_LOGI(kLogTag, "heartbeat elapsed_ms=%llu",
                      static_cast<unsigned long long>(elapsed_ms));
@@ -1112,6 +1140,19 @@ extern "C" void app_main() {
                              static_cast<unsigned long>(steps[8] / 1000), static_cast<unsigned long>(steps[9] / 1000),
                              static_cast<unsigned long>(steps[10] / 1000), static_cast<unsigned long>(steps[11] / 1000));
                 }
+                if (loop_pass_max_us >= 200000) {
+                    const auto ms = [&](std::size_t part) {
+                        return static_cast<unsigned long>(sections.most[part] / 1000);
+                    };
+                    ESP_LOGI(kLogTag,
+                             "loop_sections_ms phone=%lu radio=%lu pairing=%lu join=%lu group=%lu chat=%lu "
+                             "nearby=%lu gnss=%lu display=%lu rest=%lu",
+                             ms(LoopSections::phone), ms(LoopSections::radio), ms(LoopSections::pairing),
+                             ms(LoopSections::join), ms(LoopSections::group), ms(LoopSections::chat),
+                             ms(LoopSections::nearby), ms(LoopSections::gnss), ms(LoopSections::display),
+                             ms(LoopSections::rest));
+                }
+                sections.most = {};
                 loop_pass_max_us = 0;
                 chat_pass_max_us = 0;
             }
@@ -1176,6 +1217,7 @@ extern "C" void app_main() {
             next_parameters_ms = collected_at_ms + kParameterCollectionPeriodMs;
         }
 #if OPENTRAIL_LORA_LINK_TEST
+        sections.mark(LoopSections::rest);
         loop_pass_max_us = std::max<std::int64_t>(loop_pass_max_us, esp_timer_get_time() - pass_started_us);
 #endif
         vTaskDelay(pdMS_TO_TICKS(100));
