@@ -34,7 +34,13 @@ public:
     using Key = std::array<std::uint8_t, 32>;
     using View = protocol::v1::View;
     using Admission = protocol::v1::selected_packet_detail::Node::DataAdmission;
-    static constexpr std::uint32_t kLeaseSize = 16;
+    // Send counters reserved per durable write. I-418 (bench 2026-12-19):
+    // with 16, a board sharing its position every 5 s renewed a lease about
+    // every 40 s (data and ACK lanes), and each renewal (erase, two writes and
+    // syncs, a read back) took 700 to 760 ms of one main-loop pass. A restart
+    // skips the rest of a lease; the counter is 64-bit and receivers take any
+    // higher counter, so skipping up to 256 costs nothing.
+    static constexpr std::uint32_t kLeaseSize = 256;
     static constexpr std::size_t kFrameMtu = 163;  // the selected engine's frame limit
     static constexpr std::size_t kPlaintextBytes = protocol::v1::capacity(kFrameMtu);
     static_assert(kPlaintextBytes == 103);
