@@ -26,7 +26,8 @@ class BleDirectSessionTest {
 
     private class Harness(code: Int = 123456) {
         var now = 1_000L
-        val store = V1DirectChatStore { now }
+        // A-10: the elapsed clock (resends) moves with the test's clock.
+        val store = V1DirectChatStore { now }.also { it.elapsedMillis = { now } }
         val sent = mutableListOf<Pair<UInt, CompanionDirectCommand>>()
         val received = mutableListOf<V1DirectMessage>()
         var current = true

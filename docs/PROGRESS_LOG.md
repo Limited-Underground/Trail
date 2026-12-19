@@ -98,6 +98,15 @@ Part of #100. Desk work; no board touched. From the 2026-12-17 late bench of `04
 
 ## 2026-12-17
 
+### OT-0523 Text resends and the 24-hour resend window run on the elapsed clock (I-305, audit A-10)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-305, audit A-10 (2026-12-10): in chats outside a group, the resend timers and the 24-hour resend window ran on the phone's clock. A clock set back after a Send held the next copy back by that much and stretched the window; a clock set forward could send copies early or give a text up at once.
+- Now every resend, receipt and wait timer of a sent text (its next copy, "taken by the device", "held back as busy", the receipt pause and the 24-hour window) runs on the elapsed clock. The app's store uses `SystemClock.elapsedRealtime()`, which keeps counting while the phone sleeps. The phone's clock is still used for the time shown and for "Not answering since".
+- The elapsed-clock timers are not kept in the chats file. After an app restart a text still to reach the other phone goes again at once, oldest first (D-309), and its 24-hour window is counted back once from the time it was sent.
+- Checks: `V1DirectResendClockTest` (clock set back an hour after a Send: the copy still goes after a minute; clock set a day forward: no early copy and no early give-up, the window still ends 24 hours after the send; the time shown is the phone's clock), `BleDirectSessionTest`, `V1EndRemoveBlockTest`, `V1DirectSavedChatsTest`, `V1DirectSendOrderTest` and the other direct chat tests; full Android matrix (see PR).
+
 ### OT-0521 The production package inspector admits the location permissions D-287 added (A8, OT-0321)
 
 Part of #100. Desk work; no board or phone touched.

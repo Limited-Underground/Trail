@@ -4069,7 +4069,7 @@ class BleCompanionRuntimeTest {
         // snapshot and two parameter pages, about 3 s every half minute), and the runtime turned the chat's request
         // away. I'm OK (16:18:23) and the next Send (16:19:34) came between two reads and went.
         var clock: () -> Long = { 0L }
-        val store = V1DirectChatStore { clock() }
+        val store = V1DirectChatStore { clock() }.also { it.elapsedMillis = { clock() } }
         val refused = mutableListOf<V1DirectSendGuard>()
         store.sendRefused = { refused += it }
         val f = ConfigurationFixture(profile = 5, withSessionOwner = true, directChat = { _, _ -> }, directStore = store)
