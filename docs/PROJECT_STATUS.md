@@ -346,6 +346,9 @@ a topic, bench pending;
 The Link Test build now times each part of a long main-loop pass, to find the 1 s passes board A still has outside
 the chat (I-418; source-checked in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0519-each-part-of-a-long-main-loop-pass-is-timed-i-418-board-a)).
+A group pair now reserves its send counters 256 at a time, so a board sharing its position no longer stalls about
+700 ms every 40 s renewing them (I-418; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0522-a-group-pair-reserves-its-send-counters-256-at-a-time-i-418-group-sending)).
 A request to start again, and the link beacons, now go while a chat waits for an unanswered key renewal, instead of
 waiting about 2 minutes for it to end (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0512-a-request-to-start-again-goes-while-the-chat-waits-for-an-unanswered-renewal-i-419-board-side)).

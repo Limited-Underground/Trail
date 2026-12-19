@@ -2,6 +2,27 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-19
+
+### OT-0522 A group pair reserves its send counters 256 at a time (I-418 group sending)
+
+Part of #100. Desk work; no board touched. From the 2026-12-19 bench of `5cef7c03` (#537), board A sharing its
+position with its group.
+
+- The new `loop_sections_ms` lines named the part: `group` took 699 to 758 ms in one pass about every 35 to 50 s,
+  and 49 to 54 ms otherwise. A group pair reserved its send counters 16 at a time; with a position every 5 s and
+  the ACK lane beside it, a lease ran out about every 40 s, and each renewal (an erase, two writes and syncs, and a
+  read back) took about 700 ms of the pass.
+- Change: `GroupPairChannel::kLeaseSize` is 256. A renewal now comes about every 21 minutes of sharing. A restart
+  skips the rest of a lease; the counter is 64-bit and receivers take any higher counter, so the skip costs
+  nothing.
+- Not changed: the `radio` section's 250 to 981 ms passes. Each received group frame moves its replay floor with
+  the same durable write (erase, two writes and syncs, read back) before the message is released; that write is
+  what keeps a restarted board from taking an old frame again. Reducing it is a security design change, left for
+  a decision.
+- Checks: `group_member_messages_tests`, `group_introduced_pairs_tests` and `f12_cut_point_tests` (the
+  SecurityNative shard); Heltec V4 bench and Link Test builds.
+
 ## 2026-12-18
 
 ### OT-0519 Each part of a long main-loop pass is timed (I-418 board A)
