@@ -44,9 +44,10 @@ class V1GroupRulesTest {
     }
 
     @Test fun joinTextFollowsTheLocationRule() {
-        assertEquals("Location sharing is off in this group.", joinRuleText(0))
-        assertTrue(joinRuleText(1).contains("You can join either way"))
-        assertTrue(joinRuleText(2).startsWith("This group requires location sharing."))
+        assertEquals(R.string.group_join_rule_off, joinRuleText(0))
+        assertEquals(R.string.group_join_rule_preferred, joinRuleText(1))
+        assertEquals(R.string.group_join_rule_required, joinRuleText(2))
+        assertEquals(R.string.group_join_rule_unknown, joinRuleText(9))
     }
 
     @Test fun distanceAndDirectionFromThePhone() {

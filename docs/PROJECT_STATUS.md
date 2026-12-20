@@ -418,6 +418,9 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 A group's sharing stays reachable while the Group tab reads join progress or pair states, so the share chosen with
 a join goes at once (I-424; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0525-a-groups-sharing-stays-reachable-while-the-group-tab-reads-join-progress-and-pair-states-i-424)).
+The Required group join text says sharing stays on while MeshTrail is closed, in all ten languages (I-428; bench
+pending; [progress
+entry](PROGRESS_LOG.md#ot-0524-the-required-group-join-text-says-sharing-stays-on-while-meshtrail-is-closed-i-428)).
 Text resends and the 24-hour resend window run on the elapsed clock, so a phone clock change neither stalls nor
 rushes them (I-305 A-10; [progress
 entry](PROGRESS_LOG.md#ot-0523-text-resends-and-the-24-hour-resend-window-run-on-the-elapsed-clock-i-305-audit-a-10)).

@@ -64,4 +64,8 @@
     <string name="location_stop_failed">Not stopped. Try again when your device is connected.</string>
     <string name="location_share_refused">Your device can\'t share your location here right now.</string>
     <string name="location_share_failed">Couldn\'t reach your device. Try again.</string>
+    <string name="group_join_rule_off">Location sharing is off in this group.</string>
+    <string name="group_join_rule_preferred">People in this group are asked to share their location. You can join either way and change it later.</string>
+    <string name="group_join_rule_required">This group requires location sharing. Your device shares your location with the group, also while MeshTrail is closed, until you turn it off or leave the group. To join, agree and let your phone find its GPS position.</string>
+    <string name="group_join_rule_unknown">This group\'s location rule is unknown.</string>
 </resources>

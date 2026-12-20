@@ -313,6 +313,9 @@ class V1BoardGroupPanelUiTest {
     @Test fun requiredRuleNeedsAgreementAndAPhoneFixAndCancelNeverJoins() {
         val (bytes, actions) = review(rule = 2)
         ui.onNodeWithText("This group requires location sharing.", substring = true).assertExists()
+        // I-428: the device keeps sharing while the app is closed (D-286); never "while MeshTrail is open".
+        ui.onNodeWithText("also while MeshTrail is closed, until you turn it off or leave the group", substring = true).assertExists()
+        ui.onNodeWithText("while MeshTrail is open", substring = true).assertDoesNotExist()
         ui.onNodeWithText("Join group").assertDoesNotExist()
         ui.onNodeWithText("Agree to share").performClick()
         ui.onNodeWithText("Waiting for phone GPS.").assertExists()
