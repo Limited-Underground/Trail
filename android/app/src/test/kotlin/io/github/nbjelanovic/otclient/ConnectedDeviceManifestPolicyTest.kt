@@ -223,10 +223,15 @@ class ConnectedDeviceManifestPolicyTest {
             artworkSha256,
         )
         val homeSource = projectFile("src/main/kotlin/io/github/nbjelanovic/otclient/V1HomeScreen.kt").readText()
-        assertTrue(homeSource.contains("R.drawable.limited_underground_trail"))
-        assertTrue(homeSource.contains("contentDescription = \"Limited Underground MeshTrail\""))
-        assertTrue(homeSource.contains("delay(1_800)"))
         assertTrue(homeSource.contains("splashFinished by rememberSaveable"))
+        assertTrue(homeSource.contains("V1LaunchScreen("))
+        // D-339 item 1.2: the logo screen, at least 1.8 s as before, at most 5 s.
+        val launchSource = projectFile("src/main/kotlin/io/github/nbjelanovic/otclient/V1LaunchChecks.kt").readText()
+        assertTrue(launchSource.contains("R.drawable.limited_underground_trail"))
+        assertTrue(launchSource.contains("contentDescription = \"Limited Underground MeshTrail\""))
+        assertTrue(launchSource.contains("LAUNCH_MIN_MILLIS = 1_800L"))
+        assertTrue(launchSource.contains("delay(LAUNCH_MIN_MILLIS)"))
+        assertTrue(launchSource.contains("LAUNCH_CAP_MILLIS = 5_000L"))
         assertFalse(activitySource.contains("Text(\"Limited Underground\""))
         listOf("Thread.sleep", "delay(", "postDelayed", "SplashScreen").forEach {
             assertFalse(activitySource.contains(it))

@@ -27,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -218,18 +217,4 @@ internal fun V1LaunchScreen(state: TrailAppUiState, bluetoothOn: Boolean?, onDon
             }
         }
     }
-}
-
-/** R1: Android's "Remove animations" (animator duration scale 0). */
-@Composable
-internal fun rememberReduceMotion(): Boolean {
-    val context = LocalContext.current
-    return remember(context) { reduceMotion(context) }
-}
-
-internal fun reduceMotion(context: Context): Boolean = try {
-    android.provider.Settings.Global.getFloat(context.contentResolver,
-        android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-} catch (_: Exception) {
-    false
 }
