@@ -223,37 +223,61 @@ void lanes_started_mark() {
     CHECK(reopened.store(8, entry(3)) == Error::none && reopened.at(0, 0, group, found) && !found.lanes_started);
 }
 
-// D-338 (I-427): a newer committed join of the same two boards replaces the
-// pair's keys in place (same position, lanes not started); the same entry is a
-// no-op; the same transaction with other keys is refused; a pair not kept is
-// stored as by store(); a cut write keeps the old keys.
-void replace_on_rejoin() {
+// D-338 (I-427), #546 review: a join's keys are staged before this board's
+// prepared receipt and promoted after its committed receipt (and again at a
+// start). A newer join of the same two boards takes the pair's place with
+// new keys (lanes not started); only the staged transaction is promoted; a
+// promote repeated after a cut changes nothing; keys that will not fit are
+// refused at stage(), before any commit; a cut write keeps the old state.
+void stage_and_promote() {
     MemoryKv kv;
     Keys keys{kv, kLocal};
     CHECK(keys.reopen() == Error::missing);
-    CHECK(keys.store(7, entry(2)) == Error::none && keys.store(7, entry(3)) == Error::none);
-    CHECK(keys.mark_lanes_started(0, 0, entry(2).transaction) == Error::none);
-    auto again = entry(2, 5);
-    again.transaction.fill(0x5a);  // the rejoin's own transaction
-    CHECK(keys.store(7, again) == Error::refused);  // store() still refuses
-    const auto commits = kv.commits;
-    CHECK(keys.replace(7, entry(2)) == Error::none && kv.commits == commits);  // the same keys: nothing written
-    auto clash = entry(2, 9);  // other keys under the kept transaction
-    CHECK(keys.replace(7, clash) == Error::refused && kv.commits == commits);
-    kv.cut = MemoryKv::Cut::before_commit;
-    CHECK(keys.replace(7, again) == Error::storage_failure);
-    Keys after_cut{kv, kLocal};
     std::uint64_t group = 0;
     Keys::Entry found{};
-    CHECK(after_cut.reopen() == Error::none && after_cut.at(0, 0, group, found) && same(found, entry(2)) &&
-          found.lanes_started);
-    CHECK(after_cut.replace(7, again) == Error::none);
-    CHECK(after_cut.at(0, 0, group, found) && group == 7 && same(found, again) && !found.lanes_started);
-    CHECK(after_cut.at(0, 1, group, found) && same(found, entry(3)));  // the other pair untouched
-    CHECK(after_cut.count(7) == 2);
-    Keys reopened{kv, kLocal};
-    CHECK(reopened.reopen() == Error::none && reopened.find(7, key(2), found) && same(found, again));
-    CHECK(reopened.replace(9, entry(4)) == Error::none && reopened.count(9) == 1);  // not kept yet: stored
+    CHECK(!keys.staged(group, found));
+    // A new pair: staged, then promoted into place.
+    CHECK(keys.can_take(7, key(2)) && keys.stage(7, entry(2)) == Error::none);
+    CHECK(keys.staged(group, found) && group == 7 && same(found, entry(2)) && keys.count(7) == 0);
+    Keys reopened{kv, kLocal};  // kept across a restart
+    CHECK(reopened.reopen() == Error::none && reopened.staged(group, found) && same(found, entry(2)));
+    CHECK(keys.promote(entry(3).transaction) == Error::invalid);  // not the staged join
+    CHECK(keys.promote(entry(2).transaction) == Error::none && keys.count(7) == 1 && !keys.staged(group, found));
+    const auto commits = kv.commits;
+    CHECK(keys.promote(entry(2).transaction) == Error::none && kv.commits == commits);  // a repeat: nothing
+    CHECK(keys.store(7, entry(3)) == Error::none);
+    CHECK(keys.mark_lanes_started(0, 0, entry(2).transaction) == Error::none);
+
+    // The same peer joins again (it lost the group): its place takes the new keys.
+    auto again = entry(2, 5);
+    again.transaction.fill(0x5a);
+    CHECK(keys.store(7, again) == Error::refused);  // store() never replaces
+    CHECK(keys.stage(7, entry(2, 9)) == Error::refused);  // other keys under the kept transaction
+    kv.cut = MemoryKv::Cut::before_commit;
+    CHECK(keys.stage(7, again) == Error::storage_failure);
+    Keys after_cut{kv, kLocal};
+    CHECK(after_cut.reopen() == Error::none && !after_cut.staged(group, found));
+    CHECK(after_cut.stage(7, again) == Error::none);
+    kv.cut = MemoryKv::Cut::before_commit;
+    CHECK(after_cut.promote(again.transaction) == Error::storage_failure);
+    Keys restarted{kv, kLocal};  // the start promotes again from the stage
+    CHECK(restarted.reopen() == Error::none && restarted.at(0, 0, group, found) && same(found, entry(2)) &&
+          found.lanes_started && restarted.staged(group, found));
+    CHECK(restarted.promote(again.transaction) == Error::none);
+    CHECK(restarted.at(0, 0, group, found) && group == 7 && same(found, again) && !found.lanes_started);
+    CHECK(restarted.at(0, 1, group, found) && same(found, entry(3)) && restarted.count(7) == 2);
+    CHECK(!restarted.staged(group, found));
+
+    // Room: a fifth group, or a sixth peer in a full group, never fits.
+    for (std::uint64_t g = 8; g <= 10; ++g) CHECK(restarted.store(g, entry(4)) == Error::none);
+    CHECK(!restarted.can_take(11, key(4)) && restarted.stage(11, entry(4)) == Error::refused);
+    CHECK(!restarted.staged(group, found));
+    for (std::uint8_t p = 5; p <= 7; ++p) CHECK(restarted.store(7, entry(p)) == Error::none);
+    CHECK(restarted.count(7) == 5 && !restarted.can_take(7, key(8)) && restarted.can_take(7, key(3)));
+    CHECK(restarted.stage(7, entry(8)) == Error::refused);
+    // An aborted join drops its stage.
+    CHECK(restarted.stage(8, entry(9)) == Error::none && restarted.drop_staged() == Error::none);
+    CHECK(!restarted.staged(group, found) && restarted.count(8) == 1);
 }
 
 }  // namespace
@@ -264,7 +288,7 @@ int main() {
     stop_trust_overwrites_the_group();
     interrupted_writes_drop_the_cache();
     lanes_started_mark();
-    replace_on_rejoin();
+    stage_and_promote();
     std::cout << "PASS: 6 QR pair key groups\n";
     return EXIT_SUCCESS;
 }

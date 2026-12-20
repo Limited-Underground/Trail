@@ -48,6 +48,9 @@ public:
     static_assert(kEntryBytes == 133 && kRecordBytes == 717);
     static constexpr const char* kNamespace = "ot_group_pair";
     static constexpr std::array<const char*, kGroups> kKeys{"qk0", "qk1", "qk2", "qk3"};
+    // #546 review: the keys of the one QR join in progress, kept before this
+    // board's prepared receipt (same record format, one entry).
+    static constexpr const char* kStageKey = "qks";
 
     struct Entry {
         identity::roster::PublicKey peer{};
@@ -67,12 +70,25 @@ public:
 
     [[nodiscard]] GroupQrPairKeyError reopen();
     [[nodiscard]] GroupQrPairKeyError store(std::uint64_t group, const Entry&);
-    // D-338 (I-427): as store(), but a pair already kept with other keys takes
-    // the new ones (a member let back in after its board lost the group). Only
-    // for a newer committed QR join of the same two boards, after its receipt
-    // reads back. The new transaction rebinds the pair's lanes (fresh records),
-    // and its lanes count as not started.
-    [[nodiscard]] GroupQrPairKeyError replace(std::uint64_t group, const Entry&);
+    // #546 review (D-338, I-427): a QR join's keys are kept in two steps, so a
+    // power cut can never leave one board with the new keys and the other with
+    // none or the old ones.
+    // - can_take(): whether the join's keys will fit (the group's record, or a
+    //   free one, and the peer's place, or a free one). Checked by stage().
+    // - stage(): before this board's prepared receipt, the keys go into the
+    //   stage record. Refused when they would not fit: the join aborts then,
+    //   before either board can commit.
+    // - promote(): after this board's committed receipt reads back (and again
+    //   at every start, from the kept committed receipt), the staged keys take
+    //   their place: a new pair, or (a member let back in after its board lost
+    //   the group) the same peer's place with its new keys, lanes not started.
+    //   Only the staged transaction is ever promoted. Idempotent.
+    // - drop_staged(): the join aborted.
+    [[nodiscard]] bool can_take(std::uint64_t group, const identity::roster::PublicKey& peer) const;
+    [[nodiscard]] GroupQrPairKeyError stage(std::uint64_t group, const Entry&);
+    [[nodiscard]] bool staged(std::uint64_t& group, Entry& out) const;
+    [[nodiscard]] GroupQrPairKeyError promote(const identity::roster::Digest& transaction);
+    [[nodiscard]] GroupQrPairKeyError drop_staged();
     // The kept keys of one pair, in the loaded image.
     [[nodiscard]] bool find(std::uint64_t group, const identity::roster::PublicKey& peer, Entry& out) const;
     [[nodiscard]] std::size_t count(std::uint64_t group) const;
@@ -102,11 +118,15 @@ private:
     void encode(const Group&, Record&) const;
     [[nodiscard]] bool decode(const Record&, Group&) const;
     [[nodiscard]] GroupQrPairKeyError write(std::size_t index, const Group&);
+    [[nodiscard]] GroupQrPairKeyError write_key(const char* key, const Group&);
+    // The same peer's place takes newer keys (from promote() only).
+    [[nodiscard]] GroupQrPairKeyError replace(std::uint64_t group, const Entry&);
     void drop();
 
     PersistentKvBackend& backend_;
     const identity::roster::PublicKey local_;
     Groups groups_{};
+    Group staged_{};
     bool loaded_{false};
 };
 

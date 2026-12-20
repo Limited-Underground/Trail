@@ -20,13 +20,26 @@ while board A (admin) still listed it.
 - `GroupQrPairKeys::replace()`: after this join's committed receipt reads back, a pair already kept with other keys
   takes the new ones in place (its lanes count as not started; the new transaction gives fresh lane records). The
   same keys are a no-op, and other keys under the kept transaction are refused. Both boards' join runtime uses it.
+- Review of #546 (and the 2026-12-20 bench: a fresh member's join to a fourth group shared with its admin left
+  the admin with `pair keys: kept=0` and the joiner with `kept=1`): a join's pair keys are now part of its commit.
+  Each board stages them durably (`GroupQrPairKeys::stage`, stage record `qks`) before its prepared receipt; keys
+  that will not fit (a fifth group, or a sixth peer in a group: `can_take`) or a failed write abort the join
+  there, before either board can commit. After the committed receipt reads back, `promote()` puts the staged keys
+  in place (the same peer's place for a rejoin), before roster N+1; at every start the staged keys of a kept
+  committed receipt are promoted and those of an aborted one dropped, so a power cut between the steps repairs
+  itself. Only the staged transaction is ever promoted (`replace()` is private), and a promote repeated after a
+  cut changes nothing. The pair key namespace gains one record: the storage plan is 14,124 of 16,128 entries.
 - **Security review needed before merge (D-338):** the successor and membership checks in
   `firmware/components/identity/src/group_qr_invite.cpp` (`Session::shape_successor`), `readmit_member()` in
   `group_roster.cpp`, `add_qr_join_member()` in `companion_group_owner.cpp`, and `GroupQrPairKeys::replace()`.
   The rejoining board proves its key in the QR handshake as any joiner does; nothing else changes who may join.
 - Checks: `group_qr_invite_tests` (new: a listed joiner's roster N+1 and its membership check; the admin and an
-  unlisted key refused), `group_qr_pair_keys_tests` (new: replace in place, no-op, clash refused, cut write keeps
-  the old keys), `companion_group_owner_tests` (new: a second invite lets the listed joiner back in as roster 3);
+  unlisted key refused; also with pinned Ed25519/SHA-256), `group_qr_join_conversation_tests` with pinned libsodium
+  (new: each board stages exactly its final keys once; no room on either board aborts the join with no commit),
+  `group_qr_pair_keys_tests` (new: stage, promote, rejoin in place, only the staged transaction, a repeat changes
+  nothing, cuts at stage and promote, no room for a fifth group or sixth peer, drop), `companion_group_owner_tests`
+  (new: a second invite lets the listed joiner back in as roster 3), `board_storage_budget_tests`,
+  `heltec_v4_bench_target_tests.py` (new group: staging, promote from the committed receipt, start-up repair);
   Native and SecurityNative shards; Heltec V4 bench and Link Test builds.
 
 ### OT-0531 Text with no colour of its own draws in the look's text colour, not black (I-429)

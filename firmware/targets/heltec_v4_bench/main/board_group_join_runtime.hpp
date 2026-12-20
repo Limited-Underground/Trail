@@ -69,6 +69,9 @@ private:
     void add_member(companion::ConfigurationGroupOwner& group, Parts& parts);
     void publish(std::uint64_t now_ms);
     void advance(std::uint64_t now_ms);
+    // #546 review: staged pair keys whose committed receipt is kept go into
+    // place (an aborted join's go); run between joins, at start too.
+    void reconcile_staged_keys(Parts& parts);
     void activate_pair(Parts& parts, const std::array<std::uint8_t, 32>& transmit,
                        const std::array<std::uint8_t, 32>& receive);
 
