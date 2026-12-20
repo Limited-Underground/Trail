@@ -75,9 +75,15 @@ internal fun V1BoardGroupPanel(
     // After a join with sharing chosen, sharing starts once the group shows on the device.
     var shareAfterJoin by rememberSaveable { mutableStateOf<Long?>(null) }
     // A confirmation never moves to a different attachment or roster snapshot.
-    var removing by remember(state, connected) { mutableStateOf<V1BoardGroupSummary?>(null) }
+    // I-426, I-425 (2026-12-18 bench): the dialogs were tied to the whole group state, so the join-progress and
+    // pair-state reads every few seconds (which change no group) closed them; Clear on an ended group then did
+    // nothing. They now follow the group itself (slot, ID and roster version): a read that keeps the group keeps the
+    // dialog, a different roster or a new connection still closes it.
+    var removingKey by remember(connected) { mutableStateOf<V1GroupDialogKey?>(null) }
+    val removing = removingKey?.let { key -> groups.firstOrNull(key::matches) }
     // I-199 (D-307): a removed group's Clear asks first, on the same terms.
-    var clearing by remember(state, connected) { mutableStateOf<V1BoardGroupSummary?>(null) }
+    var clearingKey by remember(connected) { mutableStateOf<V1GroupDialogKey?>(null) }
+    val clearing = clearingKey?.let { key -> groups.firstOrNull(key::matches) }
     var actionDidNotStart by remember(state, connected) { mutableStateOf(false) }
     fun send(action: V1BoardGroupAction) {
         actionDidNotStart = !onAction(action)
@@ -217,8 +223,8 @@ internal fun V1BoardGroupPanel(
                     send(V1BoardGroupAction.AcceptMember(group, member))
                     if (!actionDidNotStart) watchPair = group.groupId to member.senderTag
                 },
-                onRemove = { removing = group },
-                onClear = { clearing = group },
+                onRemove = { removingKey = V1GroupDialogKey(group) },
+                onClear = { clearingKey = V1GroupDialogKey(group) },
                 onOpenChat = onOpenChat?.let { open -> { open(group) } },
             ) {
                 if (group.active && group.locationRule in 1..2 && locationAuthority != null) {
@@ -295,26 +301,26 @@ internal fun V1BoardGroupPanel(
         GroupScreenVariantContent()
     }
 
-    removing?.takeIf { group -> canChange && group.active && groups.any { it === group } }?.let { group ->
+    removing?.takeIf { group -> canChange && group.active }?.let { group ->
         val name = nameOf(group)
         // I-158 / D-231: the administrator ends the group for everyone; a member leaves it.
         val end = known[group.groupId]?.administrator == true
         AlertDialog(
-            onDismissRequest = { removing = null },
+            onDismissRequest = { removingKey = null },
             title = { Text(if (end) "End $name for everyone?" else "Leave $name?") },
             text = { V1DialogText(if (end) GROUP_END_TEXT else GROUP_LEAVE_TEXT) },
             confirmButton = {
                 TextButton(onClick = {
-                    removing = null
+                    removingKey = null
                     send(if (end) V1BoardGroupAction.EndGroup(group) else V1BoardGroupAction.StopTrust(group))
                 }) { Text(if (end) GROUP_END else "Leave group") }
             },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { removingKey = null }) { Text("Cancel") } },
         )
     }
-    clearing?.takeIf { group -> canChange && !group.active && groups.any { it === group } }?.let { group ->
+    clearing?.takeIf { group -> canChange && !group.active }?.let { group ->
         AlertDialog(
-            onDismissRequest = { clearing = null },
+            onDismissRequest = { clearingKey = null },
             title = { Text("Clear ${nameOf(group)}?") },
             // #485 review: an ended group this device ran is still being told to members not reached yet.
             text = {
@@ -323,13 +329,19 @@ internal fun V1BoardGroupPanel(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    clearing = null
+                    clearingKey = null
                     send(V1BoardGroupAction.Forget(group))
                 }) { Text("Clear") }
             },
-            dismissButton = { TextButton(onClick = { clearing = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { clearingKey = null }) { Text("Cancel") } },
         )
     }
+}
+
+/** I-426: which group a Leave, End or Clear dialog is about: the same place, group and roster version. */
+internal data class V1GroupDialogKey(val slot: Int, val groupId: ULong, val version: UInt) {
+    constructor(group: V1BoardGroupSummary) : this(group.slot, group.groupId, group.version)
+    fun matches(group: V1BoardGroupSummary) = group.slot == slot && group.groupId == groupId && group.version == version
 }
 
 /** I-199 (D-307): what Clear does, in the confirmation. */

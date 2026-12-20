@@ -29,6 +29,26 @@ while board A (admin) still listed it.
   the old keys), `companion_group_owner_tests` (new: a second invite lets the listed joiner back in as roster 3);
   Native and SecurityNative shards; Heltec V4 bench and Link Test builds.
 
+### OT-0528 Group rosters are read when they change, not every 10 s (I-418 group re-reads)
+
+Part of #100. Desk work; no board touched. From the 2026-12-19 late bench of `1ed1c287` (#539): board A shared its
+position in two groups (Preferred and Required) and ran a third (Off).
+
+- The group part of A's pass alternated in every 5 s window: about 830 ms (720 to 982) in one, about 220 ms in the
+  next. Board B on 12-19 showed the same rhythm (group 260 and 1010 ms, and `gnss` about 228 ms every other
+  window). Three readings every 10 s caused it: the messenger's roster views (each reads and verifies a group's
+  roster), its admin question (each opens the group catalog; every 2 s before #542), and the location owner's
+  upkeep (`maintain()`, in the GNSS part of the pass), which reads each kept group's roster to see whether it still
+  allows sharing.
+- Every roster the board stores already tells both at once (the group owner's `roster_stored`: the messenger's
+  `invalidate()` and the location owner's `group_roster_changed()`), except the admin's QR join roster N+1, which
+  now does too (`add_qr_join_member`). So the periodic readings are only a safety net: the messenger's views and
+  the location upkeep now run every 60 s (`kViewMs`, `kMaintainMs`).
+- Checks: Native shard (protected location owner 16 groups, companion group owner 37 cases), SecurityNative shard
+  (F8 member messages 23 groups, I-159 introduced pairs 10 groups, whose fixture now invalidates the admin's
+  messenger when it publishes a roster and both owners on a tap, as the board does); Heltec V4 bench and Link
+  Test builds.
+
 ### OT-0527 The group part of a pass asks less and opens fewer links (I-418 group refresh and receive)
 
 Part of #100. Desk work; no board touched. From the full 2026-12-19 bench log of `5cef7c03` (#537, #539 pending).
@@ -147,6 +167,15 @@ Part of #100. Desk work; no board touched. From the 2026-12-17 late bench of `04
   for people nearby in all of them; none once B answers) and the default run; Heltec V4 bench and Link Test builds.
 
 ## 2026-12-17
+
+### OT-0526 Leave, End and Clear dialogs stay open through the Group tab's background reads (I-426)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-426 (2026-12-18 bench): Clear on a group the administrator had ended (bench 17) did nothing on the Note20, and board A logged nothing for it.
+- Cause: the Leave, End and Clear confirmations were tied to the whole Group tab state. While an invitation is live or a join is under way the tab reads the join's progress every 2 s, and after an Accept it reads the pair states every 3 s. Each answer is a new state, so the dialog closed itself within seconds and the Clear was never sent. The same could close a Leave dialog (I-425's Leave was confirmed, so it is not the whole story there).
+- Now each dialog follows its group: the same place, group ID and roster version. A read that keeps the group keeps the dialog open; a different roster version or a new connection still closes it, so a confirmation never moves to another roster.
+- Checks: `V1BoardGroupPanelUiTest.theClearAndLeaveDialogsStayThroughReadsThatChangeNoGroup` and the other group panel tests, `BleGroupRosterSessionTest`; full Android matrix (see PR).
 
 ### OT-0525 A group's sharing stays reachable while the Group tab reads join progress and pair states (I-424)
 

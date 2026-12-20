@@ -140,7 +140,12 @@ public:
     static constexpr std::size_t kSent = 8;      // sent texts tracked
     static constexpr std::size_t kInbox = 16;    // received texts kept for the phone
     static constexpr std::uint64_t kRefreshMs = 2000;
-    static constexpr std::uint64_t kViewMs = 10000;
+    // I-418 (bench 2026-12-19/20): each roster view reads and verifies the
+    // group's roster on the board (with the admin question beside it), about
+    // 250 ms per group; with three groups every 10 s that was an 830 ms pass.
+    // Every roster the board stores calls invalidate() (the group owner's
+    // roster_stored), so this period is only a safety net.
+    static constexpr std::uint64_t kViewMs = 60000;
     static constexpr std::uint64_t kRetryMs = 15000;
     // I-212 positions (GROUP_PAIRWISE_V1.md rules 4 and 6): the first at once,
     // then one per interval while sharing is on and there is a fresh fix (none:
