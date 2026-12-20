@@ -3817,6 +3817,12 @@ def test_loop_sections_timed():
     require(marks == sorted(marks), "the loop sections must be marked in pass order (I-418)")
     require("loop_sections_ms phone=%lu" in app and "if (loop_pass_max_us >= 200000)" in app,
             "long passes must log their sections (I-418)")
+    require("group_steps_ms introduced=%lu messenger=%lu" in app and
+            "if (sections.most[LoopSections::group] >= 200000)" in app,
+            "a long group part must log its steps (I-418)")
+    group = (TARGET / "main/board_group_messages_runtime.cpp").read_text(encoding="utf-8")
+    for step in ("introduced", "messenger", "local", "pairs", "owns", "views", "rosters", "positions", "links"):
+        require(f"Timed timed(*this, Step::{step});" in group, f"the group step {step} must be timed (I-418)")
 
 
 def test_pairing_queued_launch_behavior():

@@ -341,6 +341,12 @@ private:
         GroupMemberView view{};
     };
     std::array<ViewCache, persistence::GroupQrPairKeys::kGroups> views_{};
+    // I-418 (bench 2026-12-19): whether this board administers each group,
+    // kept with the views (read again every kViewMs or after invalidate()).
+    // Asking on every refresh opened the board's group catalog and roster
+    // slots for each group every 2 s, and the group part of a main-loop pass
+    // grew with each group joined (about 600 to 780 ms with four).
+    std::array<std::pair<std::uint64_t, bool>, persistence::GroupQrPairKeys::kGroups> owned_{};
     std::array<std::uint8_t, identity::roster::kMaximumRosterBytes> roster_scratch_{};
     identity::roster::PublicKey local_{};
     bool have_local_{false};
