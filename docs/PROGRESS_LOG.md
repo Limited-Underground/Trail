@@ -107,6 +107,14 @@ Part of #100. Desk work; no board or phone touched.
 - Now each dialog follows its group: the same place, group ID and roster version. A read that keeps the group keeps the dialog open; a different roster version or a new connection still closes it, so a confirmation never moves to another roster.
 - Checks: `V1BoardGroupPanelUiTest.theClearAndLeaveDialogsStayThroughReadsThatChangeNoGroup` and the other group panel tests, `BleGroupRosterSessionTest`; full Android matrix (see PR).
 
+### OT-0524 The Required group join text says sharing stays on while MeshTrail is closed (I-428)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-428 (2026-12-18 bench): the join text for a group that requires location sharing said "Your location is shared with the group while MeshTrail is open." Since D-286 the device keeps sharing while the app is closed, until the person turns it off or leaves.
+- Now: "This group requires location sharing. Your device shares your location with the group, also while MeshTrail is closed, until you turn it off or leave the group. To join, agree and let your phone find its GPS position." The four join-rule texts (off, asked, required, unknown) moved from code to string resources, translated into the nine other languages the app has (German, Spanish, French, Italian, Russian, Ukrainian, Croatian, Serbian Latin and Cyrillic).
+- Checks: `V1GroupRulesTest`, `V1BoardGroupPanelUiTest` (the Required text says it, never "while MeshTrail is open"), `AppLanguageSerbianScriptsTest`; full Android matrix (see PR).
+
 ### OT-0523 Text resends and the 24-hour resend window run on the elapsed clock (I-305, audit A-10)
 
 Part of #100. Desk work; no board or phone touched.

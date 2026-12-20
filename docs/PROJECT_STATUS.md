@@ -417,6 +417,9 @@ The "Your device isn't connected" note in a chat now goes once the device is bac
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
 Leave, End and Clear dialogs stay open through the Group tab's background reads (I-426; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0526-leave-end-and-clear-dialogs-stay-open-through-the-group-tabs-background-reads-i-426)).
+The Required group join text says sharing stays on while MeshTrail is closed, in all ten languages (I-428; bench
+pending; [progress
+entry](PROGRESS_LOG.md#ot-0524-the-required-group-join-text-says-sharing-stays-on-while-meshtrail-is-closed-i-428)).
 Text resends and the 24-hour resend window run on the elapsed clock, so a phone clock change neither stalls nor
 rushes them (I-305 A-10; [progress
 entry](PROGRESS_LOG.md#ot-0523-text-resends-and-the-24-hour-resend-window-run-on-the-elapsed-clock-i-305-audit-a-10)).
