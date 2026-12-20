@@ -234,6 +234,10 @@ struct Group {
         current = next;
         bytes = encoded(current);
         a.roster_bytes = bytes;
+        // As on the board: the group owner's roster_stored looks again at once
+        // (I-418: the 60 s view period is only a safety net).
+        a.intro->invalidate();
+        a.messenger->invalidate();
         for (auto* m : members) deliver(*m);
     }
     void deliver(Node& m) {
@@ -280,7 +284,9 @@ struct Group {
 void accept(Node& who, Node& newer, const roster::PublicKey& admin_key) {
     auto o = who.owner(admin_key, 2, false);
     expect(o->roster.accept_member(newer.key) == roster::DurableRosterError::none, "tap stored");
+    // The board's member_accepted handler invalidates both.
     who.intro->invalidate();
+    who.messenger->invalidate();
 }
 
 struct World {

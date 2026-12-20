@@ -4,6 +4,26 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-20
 
+### OT-0528 Group rosters are read when they change, not every 10 s (I-418 group re-reads)
+
+Part of #100. Desk work; no board touched. From the 2026-12-19 late bench of `1ed1c287` (#539): board A shared its
+position in two groups (Preferred and Required) and ran a third (Off).
+
+- The group part of A's pass alternated in every 5 s window: about 830 ms (720 to 982) in one, about 220 ms in the
+  next. Board B on 12-19 showed the same rhythm (group 260 and 1010 ms, and `gnss` about 228 ms every other
+  window). Three readings every 10 s caused it: the messenger's roster views (each reads and verifies a group's
+  roster), its admin question (each opens the group catalog; every 2 s before #542), and the location owner's
+  upkeep (`maintain()`, in the GNSS part of the pass), which reads each kept group's roster to see whether it still
+  allows sharing.
+- Every roster the board stores already tells both at once (the group owner's `roster_stored`: the messenger's
+  `invalidate()` and the location owner's `group_roster_changed()`), except the admin's QR join roster N+1, which
+  now does too (`add_qr_join_member`). So the periodic readings are only a safety net: the messenger's views and
+  the location upkeep now run every 60 s (`kViewMs`, `kMaintainMs`).
+- Checks: Native shard (protected location owner 16 groups, companion group owner 37 cases), SecurityNative shard
+  (F8 member messages 23 groups, I-159 introduced pairs 10 groups, whose fixture now invalidates the admin's
+  messenger when it publishes a roster and both owners on a tap, as the board does); Heltec V4 bench and Link
+  Test builds.
+
 ### OT-0527 The group part of a pass asks less and opens fewer links (I-418 group refresh and receive)
 
 Part of #100. Desk work; no board touched. From the full 2026-12-19 bench log of `5cef7c03` (#537, #539 pending).

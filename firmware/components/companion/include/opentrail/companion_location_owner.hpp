@@ -63,7 +63,11 @@ public:
     // A gone chat or group is looked for, and a failed write tried again, at
     // most this often (the group check reads the roster store; sending to a
     // group this board left already stops at once on the roster checks).
-    static constexpr std::uint64_t kMaintainMs = 10000;
+    // I-418 (bench 2026-12-19): each look reads the group's roster for every
+    // kept group choice (about 230 ms of a pass every 10 s on the bench). A
+    // stored roster (group_roster_changed) and an ended chat look at once, so
+    // this period is a safety net and the retry of a failed write.
+    static constexpr std::uint64_t kMaintainMs = 60000;
 
     struct Diagnostics {
         std::uint32_t loads{0}, load_failures{0}, writes{0}, write_failures{0}, pruned{0}, cleared{0};
