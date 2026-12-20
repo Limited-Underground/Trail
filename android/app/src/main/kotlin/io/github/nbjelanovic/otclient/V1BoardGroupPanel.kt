@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -579,13 +580,17 @@ internal class V1GroupJoinRequest(bytes: ByteArray, val invite: CompanionGroupIn
     override fun toString() = "V1GroupJoinRequest(share=$share, fields=redacted)"
 }
 
-/** What joining means under the group's location rule (requirement 6). */
-internal fun joinRuleText(rule: Int): String = when (rule) {
-    0 -> "Location sharing is off in this group."
-    1 -> "People in this group are asked to share their location. You can join either way and change it later."
-    2 -> "This group requires location sharing. Your location is shared with the group while MeshTrail is open. " +
-        "To join, agree and let your phone find its GPS position."
-    else -> "This group's location rule is unknown."
+/**
+ * What joining means under the group's location rule (requirement 6). I-428 (2026-12-18 bench): the Required text said
+ * the location is shared "while MeshTrail is open"; the device keeps sharing while the app is closed (D-286) until the
+ * person turns it off or leaves. Now in every language the app has.
+ */
+@androidx.annotation.StringRes
+internal fun joinRuleText(rule: Int): Int = when (rule) {
+    0 -> R.string.group_join_rule_off
+    1 -> R.string.group_join_rule_preferred
+    2 -> R.string.group_join_rule_required
+    else -> R.string.group_join_rule_unknown
 }
 
 @Composable
@@ -649,7 +654,7 @@ private fun V1GroupJoinDialog(
         title = { Text("Join ${invite.label}?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(joinRuleText(invite.locationRule))
+                Text(stringResource(joinRuleText(invite.locationRule)))
                 if (required && agreed) {
                     when (gps.state) {
                         V1PhoneGpsState.ALLOW -> {
