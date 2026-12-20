@@ -144,8 +144,10 @@ public:
     // group's roster on the board (with the admin question beside it), about
     // 250 ms per group; with three groups every 10 s that was an 830 ms pass.
     // Every roster the board stores calls invalidate() (the group owner's
-    // roster_stored), so this period is only a safety net.
-    static constexpr std::uint64_t kViewMs = 60000;
+    // roster_stored), so this period is only a safety net. Bench 2026-12-20:
+    // at 60 s each board still had one ~0.9 s pass a minute (views 675-710 ms,
+    // the admin question 223-240 ms with four groups): 10 minutes now.
+    static constexpr std::uint64_t kViewMs = 600000;
     static constexpr std::uint64_t kRetryMs = 15000;
     // I-212 positions (GROUP_PAIRWISE_V1.md rules 4 and 6): the first at once,
     // then one per interval while sharing is on and there is a fresh fix (none:
