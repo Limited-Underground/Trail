@@ -24,13 +24,8 @@
     <string name="background_connection_off">Disattivata: MeshTrail è collegato solo mentre è aperto. Attivala per ricevere messaggi e avvisi in background.</string>
     <string name="background_connection_failed">Impossibile attivare la connessione in background. Riprova.</string>
     <string name="look_title">Aspetto</string>
-    <string name="look_choose_title">Scegli l\'aspetto di MeshTrail</string>
     <string name="look_dark">Scuro</string>
-    <string name="look_dark_body">Riposante per gli occhi, ideale di notte.</string>
     <string name="look_light">Chiaro</string>
-    <string name="look_light_body">Più leggibile in pieno sole.</string>
-    <string name="look_continue">Continua</string>
-    <string name="look_change_later">Puoi cambiarlo più tardi nelle impostazioni.</string>
     <string name="location_mine_unknown">La tua posizione: verifica con il tuo dispositivo…</string>
     <string name="location_mine_off">La tua posizione: non condivisa</string>
     <string name="location_mine_device_gps">La tua posizione: condivisa ogni 5 minuti dal GPS del tuo dispositivo</string>
@@ -65,4 +60,12 @@
     <string name="group_join_rule_preferred">Ai membri di questo gruppo viene chiesto di condividere la posizione. Puoi unirti in ogni caso e cambiare idea più tardi.</string>
     <string name="group_join_rule_required">Questo gruppo richiede la condivisione della posizione. Il tuo dispositivo condivide la tua posizione con il gruppo, anche con MeshTrail chiuso, finché non la disattivi o lasci il gruppo. Per unirti, accetta e lascia che il telefono trovi la sua posizione GPS.</string>
     <string name="group_join_rule_unknown">La regola di posizione di questo gruppo è sconosciuta.</string>
+    <string name="launch_heading_first">Preparazione di MeshTrail</string>
+    <string name="launch_heading_updated">Aggiornato a %1$s</string>
+    <string name="launch_check_stores">Apertura di messaggi e contatti</string>
+    <string name="launch_check_bluetooth">Controllo del Bluetooth</string>
+    <string name="launch_check_device">Ricerca del tuo dispositivo</string>
+    <string name="launch_failed_stores">Non è stato possibile aprire alcuni messaggi salvati.</string>
+    <string name="launch_failed_bluetooth_off">Il Bluetooth è disattivato. Attivalo dalla scheda Dispositivo.</string>
+    <string name="launch_failed_nearby">L\'accesso ai Dispositivi nelle vicinanze è disattivato. Consentilo dalla scheda Dispositivo.</string>
 </resources>

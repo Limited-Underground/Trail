@@ -24,13 +24,8 @@
     <string name="background_connection_off">Вимк.: MeshTrail підключений, лише поки він відкритий. Увімкніть, щоб отримувати повідомлення й сповіщення у фоні.</string>
     <string name="background_connection_failed">Не вдалося ввімкнути фонове підключення. Спробуйте ще раз.</string>
     <string name="look_title">Вигляд</string>
-    <string name="look_choose_title">Оберіть вигляд MeshTrail</string>
     <string name="look_dark">Темний</string>
-    <string name="look_dark_body">Береже очі, зручно вночі.</string>
     <string name="look_light">Світлий</string>
-    <string name="look_light_body">Легше читати на яскравому сонці.</string>
-    <string name="look_continue">Продовжити</string>
-    <string name="look_change_later">Це можна змінити пізніше в налаштуваннях.</string>
     <string name="location_mine_unknown">Ваше місцезнаходження: перевірка на вашому пристрої…</string>
     <string name="location_mine_off">Ваше місцезнаходження: не передається</string>
     <string name="location_mine_device_gps">Ваше місцезнаходження: передається кожні 5 хвилин з GPS вашого пристрою</string>
@@ -65,4 +60,12 @@
     <string name="group_join_rule_preferred">Учасників цієї групи просять передавати своє місцезнаходження. Приєднатися можна в будь-якому разі, а змінити це — пізніше.</string>
     <string name="group_join_rule_required">Ця група вимагає передачі місцезнаходження. Ваш пристрій передає його групі, зокрема коли MeshTrail закрито, доки ви не вимкнете передачу або не вийдете з групи. Щоб приєднатися, погодьтеся й дайте телефону визначити свою позицію за GPS.</string>
     <string name="group_join_rule_unknown">Правило місцезнаходження цієї групи невідоме.</string>
+    <string name="launch_heading_first">Готуємо MeshTrail</string>
+    <string name="launch_heading_updated">Оновлено до %1$s</string>
+    <string name="launch_check_stores">Відкриваємо ваші повідомлення та контакти</string>
+    <string name="launch_check_bluetooth">Перевіряємо Bluetooth</string>
+    <string name="launch_check_device">Шукаємо ваш пристрій</string>
+    <string name="launch_failed_stores">Не вдалося відкрити деякі збережені повідомлення.</string>
+    <string name="launch_failed_bluetooth_off">Bluetooth вимкнено. Увімкніть його на вкладці «Пристрій».</string>
+    <string name="launch_failed_nearby">Доступ до пристроїв поблизу вимкнено. Дозвольте його на вкладці «Пристрій».</string>
 </resources>

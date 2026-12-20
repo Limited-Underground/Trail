@@ -24,13 +24,8 @@
     <string name="background_connection_off">Выкл.: MeshTrail подключён, только пока он открыт. Включите, чтобы получать сообщения и оповещения в фоне.</string>
     <string name="background_connection_failed">Не удалось включить фоновое подключение. Попробуйте ещё раз.</string>
     <string name="look_title">Оформление</string>
-    <string name="look_choose_title">Выберите оформление MeshTrail</string>
     <string name="look_dark">Тёмное</string>
-    <string name="look_dark_body">Бережёт глаза, удобно ночью.</string>
     <string name="look_light">Светлое</string>
-    <string name="look_light_body">Легче читать на ярком солнце.</string>
-    <string name="look_continue">Продолжить</string>
-    <string name="look_change_later">Это можно изменить позже в настройках.</string>
     <string name="location_mine_unknown">Ваше местоположение: проверка на вашем устройстве…</string>
     <string name="location_mine_off">Ваше местоположение: не передаётся</string>
     <string name="location_mine_device_gps">Ваше местоположение: передаётся каждые 5 минут с GPS вашего устройства</string>
@@ -65,4 +60,12 @@
     <string name="group_join_rule_preferred">Участников этой группы просят передавать своё местоположение. Вступить можно в любом случае, а изменить это — позже.</string>
     <string name="group_join_rule_required">Эта группа требует передачи местоположения. Ваше устройство передаёт его группе, в том числе когда MeshTrail закрыт, пока вы не выключите передачу или не выйдете из группы. Чтобы вступить, согласитесь и дайте телефону определить свою позицию по GPS.</string>
     <string name="group_join_rule_unknown">Правило местоположения этой группы неизвестно.</string>
+    <string name="launch_heading_first">Подготовка MeshTrail</string>
+    <string name="launch_heading_updated">Обновлено до %1$s</string>
+    <string name="launch_check_stores">Открываем ваши сообщения и контакты</string>
+    <string name="launch_check_bluetooth">Проверяем Bluetooth</string>
+    <string name="launch_check_device">Ищем ваше устройство</string>
+    <string name="launch_failed_stores">Не удалось открыть некоторые сохранённые сообщения.</string>
+    <string name="launch_failed_bluetooth_off">Bluetooth выключен. Включите его на вкладке «Устройство».</string>
+    <string name="launch_failed_nearby">Доступ к устройствам поблизости выключен. Разрешите его на вкладке «Устройство».</string>
 </resources>
