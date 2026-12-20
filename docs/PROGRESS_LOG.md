@@ -123,6 +123,15 @@ Part of #100. Desk work; no board touched. From the 2026-12-17 late bench of `04
 
 ## 2026-12-17
 
+### OT-0525 A group's sharing stays reachable while the Group tab reads join progress and pair states (I-424)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-424 (2026-12-18 bench G4): after a Required group join with Agree to share, the S24's group sections showed "Your location: checking with your device…" with Share my location for several minutes, and board B sent no group location; sharing showed later. The same stuck "checking" showed on the group with sharing asked and on the one with sharing off.
+- Cause: after a join the Group tab reads the join's progress every 2 s for 5 minutes, and the members' pair states after an Accept. While either read was out, the phone treated every group's sharing as unreachable: the device's sharing was not read (so "checking" stayed), and the share chosen with the join (which waits for the group's sharing to be reachable) could not go. Those reads change no group.
+- Now a group's sharing stays reachable during them; only a change of the person's own (Create, Join, Leave, End, Clear, Invite, Accept) or a full read of the groups holds it back.
+- Checks: `BleConfigurationSessionTest.aGroupsSharingStaysReachableWhileTheJoinProgressIsRead`, the rest of `BleConfigurationSessionTest`, `BleGroupInviteJoinSessionTest`, the group panel UI tests and `BleCompanionRuntimeTest`; full Android matrix (see PR).
+
 ### OT-0524 The Required group join text says sharing stays on while MeshTrail is closed (I-428)
 
 Part of #100. Desk work; no board or phone touched.

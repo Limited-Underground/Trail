@@ -58,8 +58,15 @@ internal class BleGroupRosterSession(
     val busy get() = intent != null
     val pendingExchange get() = pending?.exchange
 
+    /**
+     * I-424 (2026-12-18 bench G4): after a Required join the Group tab reads the join's progress every 2 s and the
+     * members' pair states, and while either read was out every group's sharing was unreachable: "checking with your
+     * device…" stayed for minutes and the share chosen with the join never went. Those reads change no group, so the
+     * confirmed groups stay usable for location during them; only a change of the person's own (or a full read)
+     * holds location back.
+     */
     fun locationGroup(selected: V1BoardGroupSummary): Group? =
-        if (!isCurrent() || busy) null else confirmed.firstOrNull {
+        if (!isCurrent() || (busy && !backgroundRead())) null else confirmed.firstOrNull {
             it.summary === selected && selected.active && selected.locationRule in 1..2
         }
 
