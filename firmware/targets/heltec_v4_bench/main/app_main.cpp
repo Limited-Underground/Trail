@@ -1152,6 +1152,20 @@ extern "C" void app_main() {
                              ms(LoopSections::nearby), ms(LoopSections::gnss), ms(LoopSections::display),
                              ms(LoopSections::rest));
                 }
+                // I-418 (bench 2026-12-19): and where a long group part went.
+                const auto group_steps = g_group_messages.take_step_times();
+                if (sections.most[LoopSections::group] >= 200000) {
+                    using GroupStep = opentrail::target::heltec_v4_bench::BoardGroupMessagesRuntime::Step;
+                    const auto at = [&](GroupStep step) {
+                        return static_cast<unsigned long>(group_steps[static_cast<std::size_t>(step)] / 1000);
+                    };
+                    ESP_LOGI(kLogTag,
+                             "group_steps_ms introduced=%lu messenger=%lu local=%lu pairs=%lu owns=%lu views=%lu "
+                             "rosters=%lu positions=%lu links=%lu",
+                             at(GroupStep::introduced), at(GroupStep::messenger), at(GroupStep::local),
+                             at(GroupStep::pairs), at(GroupStep::owns), at(GroupStep::views), at(GroupStep::rosters),
+                             at(GroupStep::positions), at(GroupStep::links));
+                }
                 sections.most = {};
                 loop_pass_max_us = 0;
                 chat_pass_max_us = 0;

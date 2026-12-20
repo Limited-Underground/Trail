@@ -2,6 +2,31 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-20
+
+### OT-0527 The group part of a pass asks less and opens fewer links (I-418 group refresh and receive)
+
+Part of #100. Desk work; no board touched. From the full 2026-12-19 bench log of `5cef7c03` (#537, #539 pending).
+
+- Board A's group part grew with each group it joined: 400 to 500 ms with one group, then about 575 ms with three and
+  780 ms with four, every heartbeat window. Board B, in the same groups, showed `group` near 260 ms every
+  window and near 1010 ms every other one (its 2 s refresh and its 10 s roster views), and `radio` at 813 to
+  833 ms on 163-byte frames no owner took (`rx other`).
+- The messenger asked whether this board administers each group on every 2 s refresh. On the board each
+  answer opens the group catalog and reads every roster slot. It is now kept with the roster views (read again
+  every 10 s, or at once after `invalidate()`). Host check: 6 questions in 60 s, where there were 30.
+- A received frame names its sender, not its group, and two boards in several groups have a pair per group. The
+  messenger opened the sender's pair links in slot order, closing others, and each open reserves both send
+  counters (about 700 ms). The links already open now try the frame first; a closed link opens only when none
+  of them took it.
+- The Link Test build logs `group_steps_ms` (introduced pairs, the messenger, and its calls for the local key,
+  pair keys, admin question, roster views, signed rosters, positions and introduced links) whenever the group
+  part of a pass reached 200 ms.
+- Left: a frame no link takes still opens the sender's closed links. On this bench those were most likely board
+  A's frames for the group board B had lost (I-427); that needs I-427's fix.
+- Checks: the SecurityNative shard (F8 member messages 23 groups, with the new 60 s count; introduced pairs 10;
+  F12 cut points 3), `heltec_v4_bench_target_tests.py` (34 groups); Heltec V4 bench and Link Test builds.
+
 ## 2026-12-19
 
 ### OT-0522 A group pair reserves its send counters 256 at a time (I-418 group sending)
@@ -106,6 +131,15 @@ Part of #100. Desk work; no board or phone touched.
 - Cause: the Leave, End and Clear confirmations were tied to the whole Group tab state. While an invitation is live or a join is under way the tab reads the join's progress every 2 s, and after an Accept it reads the pair states every 3 s. Each answer is a new state, so the dialog closed itself within seconds and the Clear was never sent. The same could close a Leave dialog (I-425's Leave was confirmed, so it is not the whole story there).
 - Now each dialog follows its group: the same place, group ID and roster version. A read that keeps the group keeps the dialog open; a different roster version or a new connection still closes it, so a confirmation never moves to another roster.
 - Checks: `V1BoardGroupPanelUiTest.theClearAndLeaveDialogsStayThroughReadsThatChangeNoGroup` and the other group panel tests, `BleGroupRosterSessionTest`; full Android matrix (see PR).
+
+### OT-0525 A group's sharing stays reachable while the Group tab reads join progress and pair states (I-424)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-424 (2026-12-18 bench G4): after a Required group join with Agree to share, the S24's group sections showed "Your location: checking with your device…" with Share my location for several minutes, and board B sent no group location; sharing showed later. The same stuck "checking" showed on the group with sharing asked and on the one with sharing off.
+- Cause: after a join the Group tab reads the join's progress every 2 s for 5 minutes, and the members' pair states after an Accept. While either read was out, the phone treated every group's sharing as unreachable: the device's sharing was not read (so "checking" stayed), and the share chosen with the join (which waits for the group's sharing to be reachable) could not go. Those reads change no group.
+- Now a group's sharing stays reachable during them; only a change of the person's own (Create, Join, Leave, End, Clear, Invite, Accept) or a full read of the groups holds it back.
+- Checks: `BleConfigurationSessionTest.aGroupsSharingStaysReachableWhileTheJoinProgressIsRead`, the rest of `BleConfigurationSessionTest`, `BleGroupInviteJoinSessionTest`, the group panel UI tests and `BleCompanionRuntimeTest`; full Android matrix (see PR).
 
 ### OT-0524 The Required group join text says sharing stays on while MeshTrail is closed (I-428)
 

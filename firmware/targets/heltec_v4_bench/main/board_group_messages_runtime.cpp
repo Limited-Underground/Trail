@@ -6,6 +6,7 @@
 
 #include "companion_group_runtime.hpp"
 #include "esp_heap_caps.h"
+#include "esp_timer.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -127,6 +128,7 @@ persistence::PersistentKvBackend& BoardGroupMessagesRuntime::rosters() { return 
 persistence::PersistentKvBackend& BoardGroupMessagesRuntime::catalog() { return *catalog_; }
 
 bool BoardGroupMessagesRuntime::introduced_at(std::size_t index, bool lanes, Introducer::Link& out) {
+    Timed timed(*this, Step::links);
     return introduced_ != nullptr && introduced_->link(index, out, lanes);
 }
 
@@ -258,17 +260,32 @@ bool BoardGroupMessagesRuntime::on_receive(const std::uint8_t* frame, std::size_
     return taken;
 }
 
+BoardGroupMessagesRuntime::Timed::Timed(BoardGroupMessagesRuntime& o, Step s)
+    : owner(o), step(s), started(esp_timer_get_time()) {}
+
+BoardGroupMessagesRuntime::Timed::~Timed() {
+    if (owner.in_service_) owner.step_pass_[static_cast<std::size_t>(step)] += esp_timer_get_time() - started;
+}
+
 void BoardGroupMessagesRuntime::service(std::uint64_t now_ms, bool may_send) {
     now_ms_ = now_ms;
     if (!begin()) return;
     may_send_ = may_send;
+    step_pass_ = {};
+    in_service_ = true;
     {
+        Timed timed(*this, Step::introduced);
         const auto before = introduced_->counters();
         introduced_->service(now_ms);
         log_introduced(before);
     }
     const auto before = messenger_->counters().positions_sent;
-    messenger_->service(now_ms);
+    {
+        Timed timed(*this, Step::messenger);
+        messenger_->service(now_ms);
+    }
+    in_service_ = false;
+    for (std::size_t i = 0; i < kSteps; ++i) step_most_[i] = std::max(step_most_[i], step_pass_[i]);
     may_send_ = false;
     // I-212: a position (or "stopped") went to a member's pair link.
     const auto after = messenger_->counters().positions_sent;
@@ -412,11 +429,15 @@ companion::GroupConfigurationResult BoardGroupMessagesRuntime::group_pairs(
 }
 
 location::v1::Share BoardGroupMessagesRuntime::position(std::uint64_t group, std::uint64_t now_ms) {
+    Timed timed(*this, Step::positions);
     auto* owner = companion_location_owner_started();
     return owner ? owner->group_share(group, now_ms) : location::v1::Share{};
 }
 
-bool BoardGroupMessagesRuntime::local(roster::PublicKey& out) { return companion_group_local_key(out); }
+bool BoardGroupMessagesRuntime::local(roster::PublicKey& out) {
+    Timed timed(*this, Step::local);
+    return companion_group_local_key(out);
+}
 
 bool BoardGroupMessagesRuntime::fingerprint(const roster::PublicKey& key, roster::Fingerprint& out) {
     return crypto_.fingerprint(key, out);
@@ -424,6 +445,7 @@ bool BoardGroupMessagesRuntime::fingerprint(const roster::PublicKey& key, roster
 
 bool BoardGroupMessagesRuntime::pair_at(std::size_t group_slot, std::size_t peer_slot, std::uint64_t& group,
                                         persistence::GroupQrPairKeys::Entry& out) {
+    Timed timed(*this, Step::pairs);
     auto* keys = companion_group_pair_keys();
     return keys && keys->at(group_slot, peer_slot, group, out);
 }
@@ -440,11 +462,13 @@ bool BoardGroupMessagesRuntime::mark_lanes_started(std::size_t group_slot, std::
 }
 
 bool BoardGroupMessagesRuntime::owns_group(std::uint64_t group) {
+    Timed timed(*this, Step::owns);
     auto* owner = companion_group_owner_started();
     return owner && owner->messaging_owns_group(group);
 }
 
 bool BoardGroupMessagesRuntime::view(std::uint64_t group, companion::GroupMemberView& out) {
+    Timed timed(*this, Step::views);
     auto* owner = companion_group_owner_started();
     roster::Roster held{};
     roster::Digest digest{};
@@ -465,6 +489,7 @@ bool BoardGroupMessagesRuntime::view(std::uint64_t group, companion::GroupMember
 }
 
 std::size_t BoardGroupMessagesRuntime::signed_roster(std::uint64_t group, std::uint8_t* out, std::size_t capacity) {
+    Timed timed(*this, Step::rosters);
     auto* owner = companion_group_owner_started();
     return owner ? owner->messaging_signed_roster(group, out, capacity) : 0;
 }
