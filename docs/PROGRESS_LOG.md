@@ -4,6 +4,31 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-20
 
+### OT-0530 A member can leave its group: the admin takes it off the roster (I-425 board side, D-337)
+
+Part of #100. Desk work; no board touched. From the 2026-12-19 bench: the S24's Leave of group greq removed it on
+neither board.
+
+- The board had no member Leave: the app's "Leave group" sent Stop Trust, which only marks the group distrusted on
+  the member's own board. Nothing went to the admin, whose roster kept the member.
+- Owner decision D-337 (V1): the member's board sends a signed leave to the admin over their group pair, and the
+  admin signs roster N+1 without the member.
+- New group command Leave (OTGC operation 17, scope in and out) on a member board: the group messenger queues the
+  leave for the pair with the admin, ahead of texts and positions, until acknowledged. The leave
+  (`group_member_wire::kLeave`, 77 bytes) carries the group, the roster version left and the member's Ed25519
+  signature over `OpenTrail Group Leave v1` | group | admin | member | version. The board identity signs only that
+  exact shape (`leave_signing_input`).
+- The admin board admits a leave only from its QR pair with that member, for that pair's group, with a valid
+  signature (else no ACK and the refusal is counted). It then signs and stores roster N+1 without the member
+  (`ConfigurationGroupOwner::messaging_remove_member`), which reaches every pair, the leaving member's too; that
+  board then shows the group as removed and can clear it. A repeat after the removal changes nothing.
+- Each group command that changes groups (Create, Stop Trust, Invite, Join, End, Accept, Forget, Leave) is now
+  logged on the board (`group_cmd: op= status= group=`), so a bench log shows what the phone asked.
+- App side (pending): "Leave group" on a member must send Leave (17) instead of Stop Trust.
+- Checks: `group_member_messages_tests` (new: B's leave, a forged one refused without an ACK, A takes B off roster
+  3 once, roster 3 reaches B; the admin cannot leave), `heltec_v4_bench_target_tests.py` (new group: the Leave
+  path and the command log); Native and SecurityNative shards; Heltec V4 bench and Link Test builds.
+
 ### OT-0527 The group part of a pass asks less and opens fewer links (I-418 group refresh and receive)
 
 Part of #100. Desk work; no board touched. From the full 2026-12-19 bench log of `5cef7c03` (#537, #539 pending).

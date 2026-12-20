@@ -164,6 +164,44 @@ public:
         held = true;
         return true;
     }
+    // D-337 (I-425): a stand-in signature (SHA-256 of key | body, twice), so a
+    // leave names who signed it; the board's real Ed25519 path is tested with
+    // the identity owner.
+    static roster::Signature fake_signature(const roster::PublicKey& key, const std::uint8_t* body,
+                                            std::size_t size) {
+        std::vector<std::uint8_t> in(key.begin(), key.end());
+        in.insert(in.end(), body, body + size);
+        roster::Signature out{};
+        crypto_hash_sha256(out.data(), in.data(), in.size());
+        crypto_hash_sha256(out.data() + 32, out.data(), 32);
+        return out;
+    }
+    bool forge_leave{false};
+    unsigned removals{0};
+    bool sign_leave(const std::uint8_t* body, std::size_t size, roster::Signature& out) override {
+        out = fake_signature(self_, body, size);
+        if (forge_leave) out[5] ^= 1;
+        return companion::group_member_wire::leave_signing_input(body, size);
+    }
+    bool verify_leave(const roster::PublicKey& member, const std::uint8_t* body, std::size_t size,
+                      const roster::Signature& signature) override {
+        return signature == fake_signature(member, body, size);
+    }
+    bool remove_member(std::uint64_t group, const roster::PublicKey& member) override {
+        roster::Roster r{};
+        if (!admin || !held || group != kGroup ||
+            roster::decode(roster_bytes.data(), roster_bytes.size(), r) != roster::FormatError::none)
+            return false;
+        roster::Roster next = r;
+        next.member_count = 0;
+        for (std::size_t i = 0; i < r.member_count; ++i)
+            if (r.members[i].key != member) next.members[next.member_count++] = r.members[i];
+        if (next.member_count == r.member_count) return true;
+        next.version = r.version + 1;
+        hold(next);
+        ++removals;
+        return true;
+    }
     persistence::PersistentKvBackend& lane_storage() override { return kv_; }
     persistence::PersistentKvBackend& number_storage() override { return kv_; }
     persistence::PersistentKvBackend& receive_storage() override { return kv_; }
@@ -1229,6 +1267,41 @@ void test_position_with_texts() {
 
 }  // namespace
 
+// D-337 (I-425): member B leaves. Its signed leave goes to the admin's pair;
+// A takes B off its roster once (a forged leave changes nothing), and roster
+// N+1 reaches B, which no longer lists itself. The admin cannot leave.
+void test_member_leave() {
+    Board a(70), b(80);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    expect(b.port->held, "B holds the roster");
+    expect(!a.messenger->request_leave(kGroup), "the admin ends, it does not leave");
+    expect(!b.messenger->request_leave(kGroup + 1), "no such group");
+
+    b.port->forge_leave = true;
+    expect(b.messenger->request_leave(kGroup), "B's leave waits");
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::waiting, "waiting");
+    const auto refused = a.messenger->counters().refused;
+    w.run(30);
+    expect(a.port->removals == 0 && a.messenger->counters().refused > refused, "a forged leave is refused, no ACK");
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::waiting, "still waiting");
+
+    b.port->forge_leave = false;
+    w.run(400);  // the next try, after kRetryMs
+    expect(a.port->removals == 1 && a.messenger->counters().leaves_taken == 1, "A took B off its roster once");
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::acknowledged, "B's leave acknowledged");
+    expect(b.messenger->counters().leaves_acknowledged == 1, "counted");
+    companion::GroupMemberView view{};
+    expect(a.port->view(kGroup, view) && view.version == 3 && view.member_count == 1, "A's roster 3: the admin only");
+    w.run(100);
+    expect(b.port->view(kGroup, view) && view.version == 3 && view.member_count == 1 && view.members[0] == a.key,
+           "roster 3 reached B: B is no longer listed");
+    std::fprintf(stderr, "  member leave: ok\n");
+}
+
 int main() {
     test_lanes();
     test_lost_lanes();
@@ -1253,6 +1326,7 @@ int main() {
     test_position_kept_choice_follows_the_roster();
     test_position_stop_wins_at_launch();
     test_position_with_texts();
-    std::printf("PASS 23 F8 member message groups\n");
+    test_member_leave();
+    std::printf("PASS 24 F8 member message groups\n");
     return 0;
 }

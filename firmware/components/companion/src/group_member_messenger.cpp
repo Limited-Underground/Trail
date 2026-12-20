@@ -317,6 +317,23 @@ bool GroupMemberMessenger::admit_plain(std::size_t pair, protocol::v1::View plai
     // roster it has not taken goes at once.
     state.roster_retry_at = 0;
     const auto kind = plain.data[0];
+    if (kind == wire::kLeave) {
+        // D-337 (I-425): only the admin board takes a leave, only from its QR
+        // pair with that member, for this pair's group, signed by that member.
+        if (!state.local_is_admin || state.introduced || plain.size != wire::kLeavePlaintext ||
+            get_be(plain.data + 1, 8) != state.group || !have_local_)
+            return false;
+        const auto version = static_cast<std::uint32_t>(get_be(plain.data + 9, 4));
+        std::array<std::uint8_t, wire::kLeaveBodyBytes> body{};
+        roster::Signature signature{};
+        std::copy_n(plain.data + 13, signature.size(), signature.begin());
+        if (!leave_body(state.group, local_, state.peer, version, body) ||
+            !port_.verify_leave(state.peer, body.data(), body.size(), signature)) {
+            ++counters_.refused;
+            return false;
+        }
+        return true;
+    }
     if (kind == wire::kText) {
         GroupMemberView view{};
         delivery::DecodedGroupFrame frame{};
@@ -431,6 +448,20 @@ void GroupMemberMessenger::delivered(std::size_t pair, protocol::v1::View plain)
         ++counters_.positions_received;
         return;
     }
+    if (plain.data[0] == wire::kLeave && state.local_is_admin && !state.introduced) {
+        // D-337: admitted above (signed by this member). Roster N+1 without it
+        // goes to every pair, the leaving member's too (its board then holds
+        // the group as left). A repeat after the removal changes nothing.
+        GroupMemberView view{};
+        if (cached_view(state.group, view) && !listed(view, state.peer)) return;
+        if (port_.remove_member(state.group, state.peer)) {
+            ++counters_.leaves_taken;
+            invalidate();
+        } else {
+            ++counters_.storage_errors;
+        }
+        return;
+    }
     if (plain.data[0] == wire::kRosterPiece && !state.local_is_admin && !state.introduced) {
         auto* assembly = assembly_for(state.group);
         if (!assembly) return;
@@ -530,6 +561,64 @@ bool GroupMemberMessenger::on_receive(const std::uint8_t* frame, std::size_t siz
     return false;
 }
 
+// ---- Leaving (D-337, I-425) ----
+
+bool GroupMemberMessenger::leave_body(std::uint64_t group, const roster::PublicKey& admin,
+                                      const roster::PublicKey& member, std::uint32_t version,
+                                      std::array<std::uint8_t, wire::kLeaveBodyBytes>& out) const {
+    if (group == 0 || version == 0) return false;
+    constexpr std::size_t domain = sizeof(wire::kLeaveDomain) - 1;
+    std::copy_n(wire::kLeaveDomain, domain, out.begin());
+    put_be(out.data() + domain, 8, group);
+    std::copy(admin.begin(), admin.end(), out.begin() + domain + 8);
+    std::copy(member.begin(), member.end(), out.begin() + domain + 8 + 32);
+    put_be(out.data() + domain + 8 + 64, 4, version);
+    return true;
+}
+
+bool GroupMemberMessenger::request_leave(std::uint64_t group) {
+    refresh(now_ms_);
+    if (group == 0 || !have_local_) return false;
+    if (leave_.state == LeaveState::waiting && leave_.group != group) return false;
+    GroupMemberView view{};
+    if (!cached_view(group, view) || view.admin == local_ || !listed(view, local_)) return false;
+    const bool paired_with_admin = std::any_of(pairs_.begin(), pairs_.begin() + kQrPairs, [&](const Pair& p) {
+        return p.used && !p.introduced && p.group == group && p.peer == view.admin;
+    });
+    if (!paired_with_admin) return false;
+    leave_ = {group, LeaveState::waiting};
+    return true;
+}
+
+GroupMemberMessenger::LeaveState GroupMemberMessenger::leave_state(std::uint64_t group) const {
+    return group != 0 && leave_.group == group ? leave_.state : LeaveState::none;
+}
+
+bool GroupMemberMessenger::send_leave(std::size_t pair, Live& live, const GroupMemberView& view,
+                                      std::uint64_t now_ms) {
+    auto& state = pairs_[pair];
+    std::array<std::uint8_t, wire::kLeaveBodyBytes> body{};
+    roster::Signature signature{};
+    if (!leave_body(state.group, view.admin, local_, view.version, body) ||
+        !port_.sign_leave(body.data(), body.size(), signature)) {
+        ++counters_.storage_errors;
+        state.retry_at = now_ms + kRetryMs;
+        return false;
+    }
+    std::array<std::uint8_t, wire::kLeavePlaintext> plain{};
+    plain[0] = wire::kLeave;
+    put_be(plain.data() + 1, 8, state.group);
+    put_be(plain.data() + 9, 4, view.version);
+    std::copy(signature.begin(), signature.end(), plain.begin() + 13);
+    const auto id = next_id_++;
+    if (next_id_ == 0) next_id_ = 1;
+    if (!live.channel->send(id, {plain.data(), plain.size()}, now_ms)) return false;
+    state.flight = Flight::leave;
+    state.flight_id = id;
+    ++counters_.leaves_sent;
+    return true;
+}
+
 // ---- Sending ----
 
 void GroupMemberMessenger::finish(std::size_t pair, bool acknowledged) {
@@ -553,6 +642,15 @@ void GroupMemberMessenger::finish(std::size_t pair, bool acknowledged) {
         if (!acknowledged) {
             state.roster_done = 0;
             state.roster_offset = 0;
+        }
+    } else if (flight == Flight::leave) {
+        // D-337: once acknowledged, the admin holds the request; its roster
+        // N+1 follows. Unanswered: tried again after kRetryMs.
+        if (acknowledged && leave_.group == state.group) {
+            leave_.state = LeaveState::acknowledged;
+            ++counters_.leaves_acknowledged;
+        } else if (!acknowledged) {
+            state.retry_at = now_ms_ + kRetryMs;
         }
     } else if (flight == Flight::position) {
         // A delivered position stays shown there until replaced or stopped;
@@ -664,6 +762,13 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
     const bool held = cached_view(state.group, view);
     const bool roster_work = state.local_is_admin && !state.introduced && held && view.version != state.roster_done &&
                              (state.roster_retry_at == 0 || now_ms >= state.roster_retry_at);
+    // D-337: a waiting leave goes first, to the admin's pair only.
+    if (leave_.state == LeaveState::waiting && leave_.group == state.group && held && !state.local_is_admin &&
+        !state.introduced && state.peer == view.admin) {
+        auto* leaving = live_for(pair, now_ms, true);
+        if (leaving && !leaving->channel->busy()) (void)send_leave(pair, *leaving, view, now_ms);
+        return;
+    }
     const auto bit = bit_of(pair);
     Sent* text = nullptr;
     for (auto& sent : sent_) {

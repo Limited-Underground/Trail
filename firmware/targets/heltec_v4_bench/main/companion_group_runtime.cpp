@@ -1,5 +1,7 @@
 #include "companion_group_runtime.hpp"
 
+#include "esp_log.h"
+
 #include <algorithm>
 #include <optional>
 #include <string_view>
@@ -25,6 +27,8 @@ GroupMessageHandler g_message_handler = nullptr;
 void* g_message_context = nullptr;
 MemberAcceptedHandler g_accepted_handler = nullptr;
 void* g_accepted_context = nullptr;
+LeaveHandler g_leave_handler = nullptr;
+void* g_leave_context = nullptr;
 GroupRecordsRoomHandler g_room_handler = nullptr;
 void* g_room_context = nullptr;
 GroupForgetRecordsHandler g_forget_records_handler = nullptr;
@@ -94,6 +98,10 @@ public:
             return direct->sign_qr_join_frame(bytes, size, out);
 #endif
         return ::opentrail::targets::heltec_v4_bench::sign_retained_qr_join_frame(bytes, size, out);
+    }
+
+    bool request_leave(std::uint64_t group) noexcept override {
+        return g_leave_handler != nullptr && g_leave_handler(g_leave_context, group);
     }
 
     void member_accepted(std::uint64_t group) noexcept override {
@@ -277,9 +285,39 @@ private:
 
 }  // namespace
 
+// D-337 (I-425): each phone command that changes groups (not the reads and
+// polls) is logged with its outcome, so a bench log shows Stop Trust, Leave,
+// End and the others.
+class LoggedGroupBackend final : public companion::ConfigurationGroupBackend {
+public:
+    explicit LoggedGroupBackend(companion::ConfigurationGroupOwner& owner) : owner_(owner) {}
+    bool available() const noexcept override { return owner_.available(); }
+    companion::GroupConfigurationResult execute(const companion::DeviceNameContext& context,
+                                                const companion::GroupConfigurationCommand& command,
+                                                std::uint64_t admitted_ms) noexcept override {
+        const auto result = owner_.execute(context, command, admitted_ms);
+        using Op = companion::GroupConfigurationOperation;
+        switch (command.operation) {
+        case Op::create: case Op::stop_trust: case Op::invite: case Op::join: case Op::end_group:
+        case Op::accept_member: case Op::forget_group: case Op::leave_group:
+            ESP_LOGI("group_cmd", "op=%u status=%u group=%08lx", static_cast<unsigned>(command.operation),
+                     static_cast<unsigned>(result.status),
+                     static_cast<unsigned long>(command.scope.group_id & 0xffffffffU));
+            break;
+        default:
+            break;
+        }
+        return result;
+    }
+
+private:
+    companion::ConfigurationGroupOwner& owner_;
+};
+
 companion::ConfigurationGroupBackend& companion_group_backend(
     companion::DeviceNameAuthoritySource& authority) {
-    return group_owner(authority);
+    static LoggedGroupBackend logged{group_owner(authority)};
+    return logged;
 }
 
 companion::ConfigurationGroupOwner* companion_group_owner_started() { return g_started_owner; }
@@ -309,6 +347,11 @@ void register_group_records_room_handler(GroupRecordsRoomHandler handler, void* 
 void register_group_forget_records_handler(GroupForgetRecordsHandler handler, void* context) {
     g_forget_records_context = context;
     g_forget_records_handler = handler;
+}
+
+void register_leave_handler(LeaveHandler handler, void* context) {
+    g_leave_context = context;
+    g_leave_handler = handler;
 }
 
 void register_member_accepted_handler(MemberAcceptedHandler handler, void* context) {

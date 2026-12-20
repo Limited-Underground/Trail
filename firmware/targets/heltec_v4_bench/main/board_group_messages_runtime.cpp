@@ -127,6 +127,22 @@ persistence::PersistentKvBackend& BoardGroupMessagesRuntime::rosters() { return 
 
 persistence::PersistentKvBackend& BoardGroupMessagesRuntime::catalog() { return *catalog_; }
 
+bool BoardGroupMessagesRuntime::sign_leave(const std::uint8_t* body, std::size_t size, roster::Signature& out) {
+    return companion_group_sign_pair(body, size, out);
+}
+
+bool BoardGroupMessagesRuntime::verify_leave(const roster::PublicKey& member, const std::uint8_t* body,
+                                             std::size_t size, const roster::Signature& signature) {
+    return crypto_.verify(signature, body, size, member);
+}
+
+bool BoardGroupMessagesRuntime::remove_member(std::uint64_t group, const roster::PublicKey& member) {
+    auto* owner = companion_group_owner_started();
+    const bool removed = owner && owner->messaging_remove_member(group, member);
+    ESP_LOGI(kTag, "leave taken: member removed=%u", static_cast<unsigned>(removed));
+    return removed;
+}
+
 bool BoardGroupMessagesRuntime::introduced_at(std::size_t index, bool lanes, Introducer::Link& out) {
     Timed timed(*this, Step::links);
     return introduced_ != nullptr && introduced_->link(index, out, lanes);
@@ -230,6 +246,15 @@ bool BoardGroupMessagesRuntime::begin() {
             if (owner.messenger_ != nullptr) owner.messenger_->invalidate();
         },
         this);
+    // D-337 (I-425): a member's Leave from the phone.
+    register_leave_handler(
+        [](void* context, std::uint64_t group) {
+            auto& owner = *static_cast<BoardGroupMessagesRuntime*>(context);
+            const bool waiting = owner.messenger_ != nullptr && owner.messenger_->request_leave(group);
+            ESP_LOGI(kTag, "leave requested waiting=%u", static_cast<unsigned>(waiting));
+            return waiting;
+        },
+        this);
     ESP_LOGI(kTag, "ready bytes=%u introduced_bytes=%u", static_cast<unsigned>(sizeof(companion::GroupMemberMessenger)),
              static_cast<unsigned>(sizeof(Introducer)));
     return true;
@@ -303,6 +328,7 @@ void BoardGroupMessagesRuntime::close() {
     closed_ = true;
     queued_ = false;
     register_member_accepted_handler(nullptr, nullptr);
+    register_leave_handler(nullptr, nullptr);
     // The messenger first: its open introduced links borrow the introducer's lanes.
     if (messenger_ != nullptr) {
         messenger_->reset();

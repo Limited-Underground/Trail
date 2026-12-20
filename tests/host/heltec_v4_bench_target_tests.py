@@ -3825,6 +3825,21 @@ def test_loop_sections_timed():
         require(f"Timed timed(*this, Step::{step});" in group, f"the group step {step} must be timed (I-418)")
 
 
+def test_group_leave_and_command_log():
+    """D-337 (I-425): a member's Leave reaches the messenger, the admin removes it, and group commands are logged."""
+    runtime = (TARGET / "main/companion_group_runtime.cpp").read_text(encoding="utf-8")
+    require("class LoggedGroupBackend" in runtime and "\"op=%u status=%u group=%08lx\"" in runtime and
+            "case Op::leave_group:" in runtime, "group commands that change groups must be logged (D-337)")
+    require("bool request_leave(std::uint64_t group) noexcept override" in runtime,
+            "the group platform must pass a Leave to the messenger (D-337)")
+    messages = (TARGET / "main/board_group_messages_runtime.cpp").read_text(encoding="utf-8")
+    require("register_leave_handler(" in messages and "messaging_remove_member(group, member)" in messages,
+            "the group messages runtime must take Leaves and remove a leaving member (D-337)")
+    identity = (TARGET / "main/heltec_group_roster_identity.cpp").read_text(encoding="utf-8")
+    require("group_member_wire::leave_signing_input(bytes, size)" in identity,
+            "the board identity signs a leave body only in its exact shape (D-337)")
+
+
 def test_pairing_queued_launch_behavior():
     app = SOURCE.read_text(encoding="utf-8")
     grant = app[app.index("bool lora_transmit_permitted("):app.index("\n}\n", app.index("bool lora_transmit_permitted(")) + 2]
@@ -4156,7 +4171,8 @@ def main() -> int:
              test_configuration_transport_and_storage_surface, test_retained_identity_runtime_surface,
              test_selected_enrollment_request_route, test_pairing_result_protected_route,
              test_pairing_queued_launch_behavior, test_board_pair_phone_wait_logged,
-             test_pairing_end_leaves_the_chat_to_the_next_pass, test_loop_sections_timed)
+             test_pairing_end_leaves_the_chat_to_the_next_pass, test_loop_sections_timed,
+             test_group_leave_and_command_log)
     tests = (*tests, test_f5_messaging_runtime_surface, test_companion_gatt_layout_migration,
              test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface,
              test_f5_exchange_fits_status_session_cap,

@@ -7,6 +7,7 @@
 #include <sodium/crypto_core_ed25519.h>
 
 #include "opentrail/enrollment_identity_store.hpp"
+#include "opentrail/group_member_leave.hpp"
 
 namespace opentrail::target::heltec_v4_bench {
 namespace {
@@ -134,7 +135,9 @@ bool sign_qr_join_frame_with_enrollment_identity(const security_evaluation::Enro
                                                  group_roster::Signature& output) {
     // QR session frames (F8 join) and introduced-pair starts and bindings
     // (I-159): each only as its exact, domain-separated signing input.
-    return (group_roster::qr::frame_signing_input(bytes, size) || group_roster::pair_signing_input(bytes, size)) &&
+    // D-337 (I-425): and a member's leave request (its exact body).
+    return (group_roster::qr::frame_signing_input(bytes, size) || group_roster::pair_signing_input(bytes, size) ||
+            companion::group_member_wire::leave_signing_input(bytes, size)) &&
            identity.sign(bytes, size, output);
 }
 
