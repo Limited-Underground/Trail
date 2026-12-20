@@ -880,6 +880,9 @@ GroupConfigurationStatus ConfigurationGroupOwner::add_qr_join_member(const roste
     if (kept != bytes || !std::equal(wire.begin(), wire.begin() + bytes, readback.begin())) return Status::uncertain;
     std::copy_n(wire.begin(), bytes, out);
     size = bytes;
+    // I-418: the new member is seen at once (the messenger's roster views and
+    // the location owner no longer read every group every 10 s).
+    platform_.roster_stored(d.group);
     return Status::ok;
 }
 
