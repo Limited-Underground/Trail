@@ -123,6 +123,15 @@ Part of #100. Desk work; no board touched. From the 2026-12-17 late bench of `04
 
 ## 2026-12-17
 
+### OT-0526 Leave, End and Clear dialogs stay open through the Group tab's background reads (I-426)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-426 (2026-12-18 bench): Clear on a group the administrator had ended (bench 17) did nothing on the Note20, and board A logged nothing for it.
+- Cause: the Leave, End and Clear confirmations were tied to the whole Group tab state. While an invitation is live or a join is under way the tab reads the join's progress every 2 s, and after an Accept it reads the pair states every 3 s. Each answer is a new state, so the dialog closed itself within seconds and the Clear was never sent. The same could close a Leave dialog (I-425's Leave was confirmed, so it is not the whole story there).
+- Now each dialog follows its group: the same place, group ID and roster version. A read that keeps the group keeps the dialog open; a different roster version or a new connection still closes it, so a confirmation never moves to another roster.
+- Checks: `V1BoardGroupPanelUiTest.theClearAndLeaveDialogsStayThroughReadsThatChangeNoGroup` and the other group panel tests, `BleGroupRosterSessionTest`; full Android matrix (see PR).
+
 ### OT-0525 A group's sharing stays reachable while the Group tab reads join progress and pair states (I-424)
 
 Part of #100. Desk work; no board or phone touched.
