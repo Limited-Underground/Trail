@@ -132,8 +132,13 @@ class V1BoardGroupPanelUiTest {
         // Until the administrator's device takes this one off, the card says so and offers no second Leave.
         state.value = readState(group).copy(leaving = setOf(group.groupId))
         ui.waitForIdle()
-        ui.onNodeWithText(GROUP_LEAVING).performScrollTo().assertExists()
+        ui.onNodeWithText("Leaving. The group shows as removed once the administrator's device takes you off it.")
+            .performScrollTo().assertExists()
         ui.onNodeWithText("Leave group").assertDoesNotExist()
+        // D-340: stop here at once with Stop Trust, while the device keeps sending the leave.
+        ui.runOnIdle { actions.clear() }
+        ui.onNodeWithText("Stop using this group on this phone now").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(listOf<V1BoardGroupAction>(V1BoardGroupAction.StopTrust(group)), actions) }
     }
 
     @Test fun administratorEndsTheGroupForEveryone() {

@@ -136,6 +136,29 @@ class BleGroupRosterSessionTest {
     }
 
     @Test
+    fun aLeavingGroupCanStillBeStoppedHereAtOnce() {
+        // D-340: while the leave waits for the administrator's device, Stop Trust stops messages and sharing here.
+        val h = Harness()
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        assertTrue(h.session.submit(V1BoardGroupAction.Leave(h.session.state.groups.single())))
+        h.deliver(wire.message(wire.LEAVE_GROUP) + wire.scope())
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        val leaving = h.session.state.groups.single()
+        assertEquals(setOf(wire.GROUP_ID), h.session.state.leaving)
+        assertTrue(h.session.submit(V1BoardGroupAction.StopTrust(leaving)))
+        h.expect(wire.message(wire.STOP_TRUST) + wire.scope())
+        h.deliver(wire.message(wire.STOP_TRUST) + wire.scope())
+        h.roster(0, state = wire.DISTRUSTED)
+        (1..3).forEach(h::missing)
+        assertTrue(h.session.state.groups.single().distrusted)
+        assertTrue(h.session.state.leaving.isEmpty())
+        assertEquals("The group was removed from this device.", h.session.state.notice)
+    }
+
+    @Test
     fun aLeaveTheDeviceCannotSendNowSaysWhy() {
         val h = Harness()
         h.refresh()

@@ -65,4 +65,6 @@
     <string name="group_join_rule_preferred">Mitglieder dieser Gruppe werden gebeten, ihren Standort zu teilen. Du kannst so oder so beitreten und es später ändern.</string>
     <string name="group_join_rule_required">Diese Gruppe verlangt, dass du deinen Standort teilst. Dein Gerät teilt ihn mit der Gruppe – auch wenn MeshTrail geschlossen ist –, bis du es ausschaltest oder die Gruppe verlässt. Stimme zum Beitreten zu und lass dein Telefon seine GPS-Position finden.</string>
     <string name="group_join_rule_unknown">Die Standortregel dieser Gruppe ist unbekannt.</string>
+    <string name="group_leaving">Austritt läuft. Die Gruppe wird als entfernt angezeigt, sobald das Gerät des Administrators dich entfernt.</string>
+    <string name="group_stop_here_now">Diese Gruppe auf diesem Telefon jetzt nicht mehr verwenden</string>
 </resources>

@@ -225,6 +225,9 @@ internal fun V1BoardGroupPanel(
                     if (!actionDidNotStart) watchPair = group.groupId to member.senderTag
                 },
                 onRemove = { removingKey = V1GroupDialogKey(group) },
+                // D-340: while the leave waits for the administrator's device, stop here at once (Stop Trust); the
+                // device keeps sending the leave, so the administrator still removes this one when next in range.
+                onStopHere = { send(V1BoardGroupAction.StopTrust(group)) },
                 onClear = { clearingKey = V1GroupDialogKey(group) },
                 onOpenChat = onOpenChat?.let { open -> { open(group) } },
             ) {
@@ -363,8 +366,6 @@ internal const val GROUP_END_TEXT = "Every member's device is told the group has
 internal const val GROUP_LEAVE_TEXT = "Your device tells the administrator's device that you left, and it takes you " +
     "off the group. Then your device stops using this group and stops sharing your location with it. To come back, " +
     "ask the administrator for a new invitation."
-/** I-425: on the group's card after Leave, until the administrator's device takes this one off the group. */
-internal const val GROUP_LEAVING = "Leaving. The group shows as removed once the administrator's device takes you off it."
 internal const val GROUP_ENDED_NOTICE = "Group ended. Each member's device is told when it next reaches yours."
 /** On the group's card once it has ended: on the administrator's phone, and on a member's. */
 internal const val GROUP_ENDED_BY_YOU = "You ended this group. Members' devices are told when they reach yours. " +
@@ -412,6 +413,7 @@ private fun V1BoardGroupRoster(
     onInvite: () -> Unit,
     onAccept: (V1BoardGroupMember) -> Unit,
     onRemove: () -> Unit,
+    onStopHere: () -> Unit = {},
     onClear: () -> Unit,
     onOpenChat: (() -> Unit)?,
     locationContent: @Composable () -> Unit,
@@ -455,8 +457,10 @@ private fun V1BoardGroupRoster(
             }
             locationContent()
             // I-425: a leave the device took waits until the administrator's device takes this one off the group.
-            if (leaving) Text(GROUP_LEAVING)
-            else OutlinedButton(enabled = canChange, onClick = onRemove) {
+            if (leaving) {
+                Text(stringResource(R.string.group_leaving))
+                TextButton(enabled = canChange, onClick = onStopHere) { Text(stringResource(R.string.group_stop_here_now)) }
+            } else OutlinedButton(enabled = canChange, onClick = onRemove) {
                 Text(if (administrator == true) GROUP_END else "Leave group")
             }
         }
