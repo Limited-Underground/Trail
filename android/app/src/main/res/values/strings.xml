@@ -68,4 +68,14 @@
     <string name="group_join_rule_preferred">People in this group are asked to share their location. You can join either way and change it later.</string>
     <string name="group_join_rule_required">This group requires location sharing. Your device shares your location with the group, also while MeshTrail is closed, until you turn it off or leave the group. To join, agree and let your phone find its GPS position.</string>
     <string name="group_join_rule_unknown">This group\'s location rule is unknown.</string>
+    <string name="strip_link_disconnected">Device not connected</string>
+    <string name="strip_link_connecting">Connecting to device</string>
+    <string name="strip_link_connected">Device connected</string>
+    <string name="strip_gps_unknown">Device GPS unknown</string>
+    <string name="strip_gps_searching">Device GPS searching</string>
+    <string name="strip_gps_fix">Device GPS has a fix</string>
+    <string name="strip_gps_old">Device GPS fix is old</string>
+    <string name="strip_gps_fault">Device GPS fault</string>
+    <string name="strip_satellites">satellites %1$d</string>
+    <string name="strip_satellites_unavailable">satellites unavailable</string>
 </resources>

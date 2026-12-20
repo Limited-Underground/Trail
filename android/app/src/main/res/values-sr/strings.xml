@@ -65,4 +65,14 @@
     <string name="group_join_rule_preferred">Чланове ове групе молимо да деле своју локацију. Можеш да се придружиш у сваком случају и то касније промениш.</string>
     <string name="group_join_rule_required">Ова група тражи дељење локације. Твој уређај дели твоју локацију са групом, и кад је MeshTrail затворен, док га не искључиш или не напустиш групу. За придруживање пристани и пусти да телефон пронађе свој GPS положај.</string>
     <string name="group_join_rule_unknown">Правило локације ове групе није познато.</string>
+    <string name="strip_link_disconnected">Уређај није повезан</string>
+    <string name="strip_link_connecting">Повезивање са уређајем</string>
+    <string name="strip_link_connected">Уређај је повезан</string>
+    <string name="strip_gps_unknown">GPS уређаја непознат</string>
+    <string name="strip_gps_searching">GPS уређаја тражи</string>
+    <string name="strip_gps_fix">GPS уређаја има положај</string>
+    <string name="strip_gps_old">Положај GPS уређаја је стар</string>
+    <string name="strip_gps_fault">Квар GPS уређаја</string>
+    <string name="strip_satellites">сателити: %1$d</string>
+    <string name="strip_satellites_unavailable">сателити нису доступни</string>
 </resources>

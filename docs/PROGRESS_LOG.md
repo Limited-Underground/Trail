@@ -4,6 +4,17 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-20
 
+### OT-0534 The strip shows a satellite, a device-phone link with real Bluetooth traffic, and LoRa arrows from the radio counters (visual Batch 1, items 1.3-1.5, D-339)
+
+Part of #100. Desk work; no board or phone touched. Owner decisions D-339 (2026-12-20); Portfolio/requirements/APP-VISUAL-CHANGES.md, Batch 1.
+
+- 1.3: the GPS crosshair is now an 18 dp satellite. It is muted while searching (or unknown), primary with two waves once the device has a fix, muted with one wave when the fix is old, and hidden when the device has no GPS (as before). The waves do not move. The count beside it uses the muted text colour. Spoken: "Device GPS has a fix; satellites 9" and so on.
+- 1.4: the Bluetooth rune is now the device (the Device tab's drawing), a line and a phone. Not connected: muted with a broken line. Connecting or reconnecting: a dotted line. Connected: primary with a solid line. For about 1 s after a Bluetooth message, three dots move along the line, toward the device when the phone sends and toward the phone when it receives. Under Remove animations the line brightens instead. The Bluetooth layer reports each write and each message heard (`V1LinkActivity`, at most one update per direction every 250 ms). Spoken: "Device not connected", "Connecting to device" or "Device connected".
+- 1.5: the LoRa arrows now light. `↑` lights when the device's completed LoRa sends went up since the previous reading on the same link, and `↓` when its received frames did. Any change counts, because the 32-bit counters may wrap; the first reading of a link has no baseline. Each arrow stays lit 1.5 s, like the device's own screen. With no radio counters it shows `↑↓—` as before.
+- Reads: while an app screen is in front and the device reports radio counters, the readings come every 3 s, through the same status lane as Diagnostics. That lane waits while a text, chat, group or configuration request is out (`textLaneBusy`), and a text waits at most for one reading in flight. A device that reports no counters keeps the 30 s pace, so release firmware without the counters gets no extra reads. Today only Link Test firmware fills the counters; release firmware needs the firmware change the coordinator gave the firmware session.
+- Ten new spoken labels in all ten languages.
+- Checks: `V1StatusStripUiTest` (link labels, the satellite's label and count colour, each arrow lit 1.5 s after a reading that saw its counter go up, the dash without counters), `V1DeviceStatusStripStateTest` (connecting, arrows from completed sends and received frames, wrap, no baseline, no counters), `BleCompanionRuntimeTest.theStripReadsTheRadioEveryFewSecondsOnlyWhenTheDeviceReportsIt`, `AppBuildLabelLayoutTest`; full Android matrix (see PR).
+
 ### OT-0531 Text with no colour of its own draws in the look's text colour, not black (I-429)
 
 Part of #100. Desk work; no board or phone touched.

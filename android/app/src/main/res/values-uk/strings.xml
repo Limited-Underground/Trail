@@ -65,4 +65,14 @@
     <string name="group_join_rule_preferred">Учасників цієї групи просять передавати своє місцезнаходження. Приєднатися можна в будь-якому разі, а змінити це — пізніше.</string>
     <string name="group_join_rule_required">Ця група вимагає передачі місцезнаходження. Ваш пристрій передає його групі, зокрема коли MeshTrail закрито, доки ви не вимкнете передачу або не вийдете з групи. Щоб приєднатися, погодьтеся й дайте телефону визначити свою позицію за GPS.</string>
     <string name="group_join_rule_unknown">Правило місцезнаходження цієї групи невідоме.</string>
+    <string name="strip_link_disconnected">Пристрій не підключено</string>
+    <string name="strip_link_connecting">Підключення до пристрою</string>
+    <string name="strip_link_connected">Пристрій підключено</string>
+    <string name="strip_gps_unknown">GPS пристрою: невідомо</string>
+    <string name="strip_gps_searching">GPS пристрою: пошук</string>
+    <string name="strip_gps_fix">GPS пристрою: є позиція</string>
+    <string name="strip_gps_old">GPS пристрою: позиція застаріла</string>
+    <string name="strip_gps_fault">GPS пристрою: несправність</string>
+    <string name="strip_satellites">супутників: %1$d</string>
+    <string name="strip_satellites_unavailable">супутники недоступні</string>
 </resources>

@@ -55,7 +55,7 @@ class AppBuildLabelLayoutTest {
     }
 
     private fun statusIcons() = listOf(
-        compose.onNodeWithContentDescription("Bluetooth disconnected"),
+        compose.onNodeWithContentDescription("Device not connected"),
         compose.onNodeWithContentDescription("Device GPS unknown; satellites unavailable"),
         compose.onNodeWithContentDescription("Device battery unavailable"),
         compose.onNodeWithContentDescription("Device sending unavailable. Receiving unavailable"),

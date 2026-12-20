@@ -65,4 +65,14 @@
     <string name="group_join_rule_preferred">Les membres de ce groupe sont invités à partager leur position. Tu peux rejoindre dans tous les cas et changer d\'avis plus tard.</string>
     <string name="group_join_rule_required">Ce groupe exige le partage de position. Ton appareil partage ta position avec le groupe, même quand MeshTrail est fermé, jusqu\'à ce que tu le désactives ou quittes le groupe. Pour rejoindre, accepte et laisse ton téléphone trouver sa position GPS.</string>
     <string name="group_join_rule_unknown">La règle de position de ce groupe est inconnue.</string>
+    <string name="strip_link_disconnected">Appareil non connecté</string>
+    <string name="strip_link_connecting">Connexion à l\'appareil</string>
+    <string name="strip_link_connected">Appareil connecté</string>
+    <string name="strip_gps_unknown">GPS de l\'appareil inconnu</string>
+    <string name="strip_gps_searching">GPS de l\'appareil en recherche</string>
+    <string name="strip_gps_fix">GPS de l\'appareil positionné</string>
+    <string name="strip_gps_old">La position du GPS de l\'appareil est ancienne</string>
+    <string name="strip_gps_fault">Panne du GPS de l\'appareil</string>
+    <string name="strip_satellites">satellites : %1$d</string>
+    <string name="strip_satellites_unavailable">satellites indisponibles</string>
 </resources>

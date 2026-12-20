@@ -1,6 +1,8 @@
 package io.github.nbjelanovic.otclient
 
+import io.github.nbjelanovic.otprotocol.CompanionDeviceParametersCodec
 import io.github.nbjelanovic.otprotocol.CompanionGnssState
+import io.github.nbjelanovic.otprotocol.DeviceParameterRadioCounters
 import io.github.nbjelanovic.otprotocol.CompanionPositionSharingState
 import io.github.nbjelanovic.otprotocol.CompanionPowerState
 import io.github.nbjelanovic.otprotocol.CompanionProtocolInfo
@@ -90,6 +92,41 @@ class V1DeviceStatusStripStateTest {
         }
     }
 
+    // D-339 item 1.4: the link icon tells connecting apart from not connected.
+    @Test
+    fun connectingStatesShowTheLinkConnecting() {
+        assertTrue(V1DeviceStatusStripProjector.from(bluetooth(BleRuntimeState.Reconnecting(companion, 1, 3))).linkConnecting)
+        assertTrue(V1DeviceStatusStripProjector.from(bluetooth(BleRuntimeState.FindingReturningOwner)).linkConnecting)
+        assertFalse(V1DeviceStatusStripProjector.from(bluetooth(BleRuntimeState.Idle)).linkConnecting)
+        assertFalse(V1DeviceStatusStripProjector.from(TrailAppUiState.ChooseMode).linkConnecting)
+        assertFalse(V1DeviceStatusStripProjector.from(bluetooth(ready(CompanionGnssState.CURRENT))).linkConnecting)
+    }
+
+    // D-339 item 1.5: the LoRa arrows from the radio counters of two readings on one link.
+    @Test
+    fun loraArrowsFollowCompletedSendsAndReceivedFrames() {
+        fun strip(now: DeviceParameterRadioCounters?, before: DeviceParameterRadioCounters?, sequence: Int = 2) =
+            V1DeviceStatusStripProjector.from(bluetooth(withParameters(now, before, sequence)))
+        // The device reports no radio counters: no reading (the strip shows its dash).
+        strip(null, null).let { assertNull(it.transmitting); assertNull(it.receiving); assertNull(it.radioReading) }
+        // The first reading of a link has no baseline: nothing lit.
+        strip(radio(tx = 5, rx = 7), null).let { assertEquals(false, it.transmitting); assertEquals(false, it.receiving) }
+        strip(radio(tx = 6, rx = 7), radio(tx = 5, rx = 7)).let {
+            assertEquals(true, it.transmitting); assertEquals(false, it.receiving); assertEquals(2L, it.radioReading)
+        }
+        strip(radio(tx = 5, rx = 9), radio(tx = 5, rx = 7)).let {
+            assertEquals(false, it.transmitting); assertEquals(true, it.receiving)
+        }
+        // An attempt that never went on air lights nothing.
+        strip(radio(tx = 5, rx = 7, attempts = 9), radio(tx = 5, rx = 7, attempts = 8)).let {
+            assertEquals(false, it.transmitting)
+        }
+        // The 32-bit counters wrap: a smaller value is still activity.
+        strip(radio(tx = 1, rx = 0), radio(tx = 0xffff_ffffL, rx = 0xffff_fffeL)).let {
+            assertEquals(true, it.transmitting); assertEquals(true, it.receiving)
+        }
+    }
+
     @Test
     fun metricRangesFailClosed() {
         listOf(-1, 100).forEach { invalid ->
@@ -149,6 +186,27 @@ class V1DeviceStatusStripStateTest {
             ),
         ),
     )
+
+    private fun radio(tx: Long, rx: Long, attempts: Long = tx) =
+        DeviceParameterRadioCounters(attempts, tx, rx, 0, 0, 0, 0, 0)
+
+    /** A Ready link whose latest parameter reading has [now] radio counters (or none), after [before]. */
+    private fun withParameters(now: DeviceParameterRadioCounters?, before: DeviceParameterRadioCounters?,
+                               sequence: Int): BleRuntimeState.Ready {
+        val bytes = java.nio.ByteBuffer.allocate(212).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+            put(byteArrayOf(0x4f, 0x54, 0x44, 0x50, 1, 0))
+            putShort(6, 212)
+            putInt(8, sequence)
+            if (now != null) {
+                putInt(24, 0b1000)
+                putInt(64, now.txAttempts.toInt()); putInt(68, now.txCompleted.toInt()); putInt(72, now.rxFrames.toInt())
+            }
+        }.array()
+        val record = requireNotNull(CompanionDeviceParametersCodec.decode(bytes))
+        val ready = ready(CompanionGnssState.CURRENT)
+        return BleRuntimeState.Ready(ready.session.copy(
+            deviceParameters = BleDeviceParameterReading(record, 0, 0, previousRadio = before)))
+    }
 
     private fun bluetooth(runtime: BleRuntimeState) = TrailAppUiState.BluetoothDevice(
         runtimeState = runtime,
