@@ -2,6 +2,31 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-20
+
+### OT-0527 The group part of a pass asks less and opens fewer links (I-418 group refresh and receive)
+
+Part of #100. Desk work; no board touched. From the full 2026-12-19 bench log of `5cef7c03` (#537, #539 pending).
+
+- Board A's group part grew with each group it joined: 400 to 500 ms with one group, then about 575 ms with three and
+  780 ms with four, every heartbeat window. Board B, in the same groups, showed `group` near 260 ms every
+  window and near 1010 ms every other one (its 2 s refresh and its 10 s roster views), and `radio` at 813 to
+  833 ms on 163-byte frames no owner took (`rx other`).
+- The messenger asked whether this board administers each group on every 2 s refresh. On the board each
+  answer opens the group catalog and reads every roster slot. It is now kept with the roster views (read again
+  every 10 s, or at once after `invalidate()`). Host check: 6 questions in 60 s, where there were 30.
+- A received frame names its sender, not its group, and two boards in several groups have a pair per group. The
+  messenger opened the sender's pair links in slot order, closing others, and each open reserves both send
+  counters (about 700 ms). The links already open now try the frame first; a closed link opens only when none
+  of them took it.
+- The Link Test build logs `group_steps_ms` (introduced pairs, the messenger, and its calls for the local key,
+  pair keys, admin question, roster views, signed rosters, positions and introduced links) whenever the group
+  part of a pass reached 200 ms.
+- Left: a frame no link takes still opens the sender's closed links. On this bench those were most likely board
+  A's frames for the group board B had lost (I-427); that needs I-427's fix.
+- Checks: the SecurityNative shard (F8 member messages 23 groups, with the new 60 s count; introduced pairs 10;
+  F12 cut points 3), `heltec_v4_bench_target_tests.py` (34 groups); Heltec V4 bench and Link Test builds.
+
 ## 2026-12-19
 
 ### OT-0522 A group pair reserves its send counters 256 at a time (I-418 group sending)

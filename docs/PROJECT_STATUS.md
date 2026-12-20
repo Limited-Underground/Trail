@@ -349,6 +349,9 @@ the chat (I-418; source-checked in a topic, bench pending;
 A group pair now reserves its send counters 256 at a time, so a board sharing its position no longer stalls about
 700 ms every 40 s renewing them (I-418; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0522-a-group-pair-reserves-its-send-counters-256-at-a-time-i-418-group-sending)).
+The group messenger now asks whether it administers each group every 10 s instead of every 2 s, and a received
+frame tries the open links before opening another (I-418; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0527-the-group-part-of-a-pass-asks-less-and-opens-fewer-links-i-418-group-refresh-and-receive)).
 A request to start again, and the link beacons, now go while a chat waits for an unanswered key renewal, instead of
 waiting about 2 minutes for it to end (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0512-a-request-to-start-again-goes-while-the-chat-waits-for-an-unanswered-renewal-i-419-board-side)).

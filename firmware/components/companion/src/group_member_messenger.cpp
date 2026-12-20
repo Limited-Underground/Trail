@@ -482,8 +482,19 @@ bool GroupMemberMessenger::on_receive(const std::uint8_t* frame, std::size_t siz
     refresh(now_ms);
     if (!have_local_ || get_be(frame + 22, 8) != alias(local_)) return false;
     const auto sender = get_be(frame + 14, 8);
+    // I-418 (bench 2026-12-19): the header names the sender, not the group,
+    // and two boards in several groups share a pair per group. The links
+    // already open try the frame first; a closed link opens (lanes read, both
+    // send counters reserved: about 700 ms on the board) only when none of
+    // them took it. Each frame used to open the sender's links in slot order,
+    // closing others, so frames that no link takes cost a pass of 800 ms.
+    for (int open_pass = 0; open_pass < 2; ++open_pass)
     for (std::size_t pair = 0; pair < pairs_.size(); ++pair) {
         if (!pairs_[pair].used || alias(pairs_[pair].peer) != sender) continue;
+        const bool open_now = std::any_of(live_.begin(), live_.end(), [&](const std::optional<Live>& l) {
+            return l && l->pair == pair && l->channel && l->channel->usable();
+        });
+        if (open_now != (open_pass == 0)) continue;
         auto* live = live_for(pair, now_ms, true);
         if (!live) continue;
         const auto result = live->channel->receive({frame, size}, now_ms);
