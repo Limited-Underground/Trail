@@ -425,6 +425,9 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+Text with no colour of its own draws in the look's text colour, not black (I-429; phone look check pending;
+[progress
+entry](PROGRESS_LOG.md#ot-0531-text-with-no-colour-of-its-own-draws-in-the-looks-text-colour-not-black-i-429)).
 Leave, End and Clear dialogs stay open through the Group tab's background reads (I-426; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0526-leave-end-and-clear-dialogs-stay-open-through-the-group-tabs-background-reads-i-426)).
 A group's sharing stays reachable while the Group tab reads join progress or pair states, so the share chosen with
