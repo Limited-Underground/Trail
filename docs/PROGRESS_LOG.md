@@ -29,6 +29,35 @@ neither board.
   3 once, roster 3 reaches B; the admin cannot leave), `heltec_v4_bench_target_tests.py` (new group: the Leave
   path and the command log); Native and SecurityNative shards; Heltec V4 bench and Link Test builds.
 
+### OT-0531 Text with no colour of its own draws in the look's text colour, not black (I-429)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-429 (2026-12-20, app visual design canvas): on the Dark look the first-launch look chooser (its title, the Dark and Light labels and their descriptions) and the status strip's satellite count and battery % drew black on near-black, so a fresh install's first screen could not be read.
+- Cause: Material's theme sets no content colour. A Text with no colour of its own that is not inside a Surface falls back to Compose's default, black. The chooser and the strip sit above the app's main Surface.
+- Now `TrailTheme` gives everything under it the background's text colour (`onBackground`), the colour a Surface on the background gives. This covers every such Text in the app and in the Need assistance alert, which uses the same theme. Surfaces, buttons, fields and texts with their own colour are unchanged.
+- Checks: `TrailTextColourTest` renders the app with a colour no screen uses set outside the theme and fails if any text on the look chooser, the strip, Messages, Group or Device (Dark and Light) is drawn in it. It failed on main before the change and passes after. Full Android matrix (see PR).
+
+### OT-0528 Group rosters are read when they change, not every 10 s (I-418 group re-reads)
+
+Part of #100. Desk work; no board touched. From the 2026-12-19 late bench of `1ed1c287` (#539): board A shared its
+position in two groups (Preferred and Required) and ran a third (Off).
+
+- The group part of A's pass alternated in every 5 s window: about 830 ms (720 to 982) in one, about 220 ms in the
+  next. Board B on 12-19 showed the same rhythm (group 260 and 1010 ms, and `gnss` about 228 ms every other
+  window). Three readings every 10 s caused it: the messenger's roster views (each reads and verifies a group's
+  roster), its admin question (each opens the group catalog; every 2 s before #542), and the location owner's
+  upkeep (`maintain()`, in the GNSS part of the pass), which reads each kept group's roster to see whether it still
+  allows sharing.
+- Every roster the board stores already tells both at once (the group owner's `roster_stored`: the messenger's
+  `invalidate()` and the location owner's `group_roster_changed()`), except the admin's QR join roster N+1, which
+  now does too (`add_qr_join_member`). So the periodic readings are only a safety net: the messenger's views and
+  the location upkeep now run every 60 s (`kViewMs`, `kMaintainMs`).
+- Checks: Native shard (protected location owner 16 groups, companion group owner 37 cases), SecurityNative shard
+  (F8 member messages 23 groups, I-159 introduced pairs 10 groups, whose fixture now invalidates the admin's
+  messenger when it publishes a roster and both owners on a tap, as the board does); Heltec V4 bench and Link
+  Test builds.
+
 ### OT-0527 The group part of a pass asks less and opens fewer links (I-418 group refresh and receive)
 
 Part of #100. Desk work; no board touched. From the full 2026-12-19 bench log of `5cef7c03` (#537, #539 pending).

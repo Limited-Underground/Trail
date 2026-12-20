@@ -355,6 +355,9 @@ frame tries the open links before opening another (I-418; host-tested in a topic
 A member board can now leave its group: it sends a signed leave to the admin, which takes it off the roster
 (I-425 board side, D-337; host-tested in a topic, app side and bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0530-a-member-can-leave-its-group-the-admin-takes-it-off-the-roster-i-425-board-side-d-337)).
+Group rosters are now read again when they change (and every 60 s as a safety net), not every 10 s (I-418;
+host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0528-group-rosters-are-read-when-they-change-not-every-10-s-i-418-group-re-reads)).
 A request to start again, and the link beacons, now go while a chat waits for an unanswered key renewal, instead of
 waiting about 2 minutes for it to end (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0512-a-request-to-start-again-goes-while-the-chat-waits-for-an-unanswered-renewal-i-419-board-side)).
@@ -421,6 +424,9 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+Text with no colour of its own draws in the look's text colour, not black (I-429; phone look check pending;
+[progress
+entry](PROGRESS_LOG.md#ot-0531-text-with-no-colour-of-its-own-draws-in-the-looks-text-colour-not-black-i-429)).
 Leave, End and Clear dialogs stay open through the Group tab's background reads (I-426; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0526-leave-end-and-clear-dialogs-stay-open-through-the-group-tabs-background-reads-i-426)).
 A group's sharing stays reachable while the Group tab reads join progress or pair states, so the share chosen with
