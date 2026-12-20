@@ -120,14 +120,20 @@ class V1BoardGroupPanelUiTest {
         ui.onNodeWithText("Invite someone").assertDoesNotExist()
         ui.onNodeWithText("Leave group").performScrollTo().performClick()
         ui.onNodeWithText("Leave Crew?").assertExists()
-        ui.onNodeWithText("Your device stops using this group", substring = true).assertExists()
+        ui.onNodeWithText("Your device tells the administrator's device that you left", substring = true).assertExists()
         ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithText("Leave Crew?").assertDoesNotExist()
         ui.onNodeWithText("Leave group").performScrollTo().performClick()
         ui.runOnIdle { actions.clear() }
-        ui.onNodeWithText("Your device stops using this group", substring = true).assertExists()
+        ui.onNodeWithText("Your device tells the administrator's device that you left", substring = true).assertExists()
         ui.onNode(hasText("Leave group") and hasAnyAncestor(isDialog())).performClick()
-        ui.runOnIdle { assertEquals(listOf<V1BoardGroupAction>(V1BoardGroupAction.StopTrust(group)), actions) }
+        // I-425 / D-337: Leave goes to the administrator's device; Stop Trust would only mark it here.
+        ui.runOnIdle { assertEquals(listOf<V1BoardGroupAction>(V1BoardGroupAction.Leave(group)), actions) }
+        // Until the administrator's device takes this one off, the card says so and offers no second Leave.
+        state.value = readState(group).copy(leaving = setOf(group.groupId))
+        ui.waitForIdle()
+        ui.onNodeWithText(GROUP_LEAVING).performScrollTo().assertExists()
+        ui.onNodeWithText("Leave group").assertDoesNotExist()
     }
 
     @Test fun administratorEndsTheGroupForEveryone() {
@@ -195,7 +201,7 @@ class V1BoardGroupPanelUiTest {
         state.value = readState(live.copy())
         ui.waitForIdle()
         ui.onNode(hasText("Leave group") and hasAnyAncestor(isDialog())).performClick()
-        ui.runOnIdle { assertEquals(1, actions.filterIsInstance<V1BoardGroupAction.StopTrust>().size) }
+        ui.runOnIdle { assertEquals(1, actions.filterIsInstance<V1BoardGroupAction.Leave>().size) }
         // A different roster (a new version) still closes the dialog.
         ui.onNodeWithText("Leave group").performScrollTo().performClick()
         state.value = readState(live.copy(version = live.version + 1u))

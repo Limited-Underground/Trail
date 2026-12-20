@@ -47,6 +47,25 @@ class CompanionGroupConfigurationTest {
         assertNull(codec.forgetGroup(CompanionGroupScope(admin, 0uL, digest)))
     }
 
+    // I-425 / D-337: a member's Leave is operation 17 with Stop Trust's scope bytes, and its result echoes the scope.
+    @Test
+    fun leaveIsOperationSeventeenWithStopTrustsScopeBytes() {
+        val admin = ByteArray(32) { 0x23 }
+        val digest = ByteArray(32) { 7 }
+        val scope = CompanionGroupScope(admin, 0xf102030405060708uL, digest)
+        val leave = assertNotNull(codec.leaveGroup(scope))
+        val stop = assertNotNull(codec.stopTrust(scope))
+        assertContentEquals(hex("4f54474301110000"), leave.copyOfRange(0, 8))
+        assertContentEquals(stop.copyOfRange(8, stop.size), leave.copyOfRange(8, leave.size))
+        assertNull(codec.leaveGroup(CompanionGroupScope(admin, 0uL, digest)))
+        val left = assertNotNull(codec.decodeResult(hex("4f54474301110000") + leave.copyOfRange(8, leave.size)))
+        assertEquals(CompanionGroupOperation.LEAVE_GROUP, left.operation)
+        assertEquals(CompanionGroupStatus.OK, left.status)
+        assertEquals(scope, left.scope)
+        assertEquals(CompanionGroupStatus.UNAVAILABLE, assertNotNull(codec.decodeResult(hex("4f54474301110100"))).status)
+        assertNull(codec.decodeResult(hex("4f54474301110000")))
+    }
+
     @Test
     fun forgetResultEchoesTheScopeAndRecordsFullIsCreateOrJoinOnly() {
         val scope = CompanionGroupScope(ByteArray(32) { 0x23 }, 0xf102030405060708uL, ByteArray(32) { 7 })

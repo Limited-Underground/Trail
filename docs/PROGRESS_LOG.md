@@ -4,6 +4,17 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-20
 
+### OT-0532 A member's Leave group sends Leave to the administrator's device (I-425 app side, D-337)
+
+Part of #100. Desk work; no board or phone touched. Needs the firmware's Leave (OTGC 17, OT-0530, branch feat/i425-member-leave); merge after that.
+
+- I-425 (2026-12-19 bench): the S24's Leave of group greq removed it on neither board. The app's Leave group sent Stop Trust, which only marks the group distrusted on the member's own board; nothing reached the administrator.
+- D-337: the member's board sends a signed leave to the administrator, whose roster N+1 drops the member and reaches the leaver, whose board then shows the group as removed.
+- The app now sends Leave (operation 17, the same scope bytes as Stop Trust) from the member's Leave group confirmation. Stop Trust stays in the protocol and session for other uses; no screen sends it now.
+- After the device takes the Leave, the group stays live until the administrator's roster arrives. Its card says "Leaving. The group shows as removed once the administrator's device takes you off it." and offers no second Leave; a read that shows the group removed (or gone) drops the mark. The removed group shows as before (Removed from this device, Clear).
+- A device that can't send the leave now (no pair with the administrator yet, or a leave already waiting) says so. The leave confirmation text now says the administrator's device is told.
+- Checks: `CompanionGroupConfigurationTest.leaveIsOperationSeventeenWithStopTrustsScopeBytes`, `BleGroupRosterSessionTest.leaveSendsOperationSeventeenAndTheGroupStaysLeavingUntilTheDeviceReadsItRemoved` and `aLeaveTheDeviceCannotSendNowSaysWhy`, `V1BoardGroupPanelUiTest`; full Android matrix (see PR).
+
 ### OT-0528 Group rosters are read when they change, not every 10 s (I-418 group re-reads)
 
 Part of #100. Desk work; no board touched. From the 2026-12-19 late bench of `1ed1c287` (#539): board A shared its

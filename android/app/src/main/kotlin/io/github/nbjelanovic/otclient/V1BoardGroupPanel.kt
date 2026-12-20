@@ -218,6 +218,7 @@ internal fun V1BoardGroupPanel(
                 nameOf(group),
                 administrator = known[group.groupId]?.administrator,
                 canChange = canChange,
+                leaving = group.groupId in state.leaving,
                 onInvite = { send(V1BoardGroupAction.Invite(group, nameOf(group))) },
                 onAccept = { member ->
                     send(V1BoardGroupAction.AcceptMember(group, member))
@@ -312,7 +313,8 @@ internal fun V1BoardGroupPanel(
             confirmButton = {
                 TextButton(onClick = {
                     removingKey = null
-                    send(if (end) V1BoardGroupAction.EndGroup(group) else V1BoardGroupAction.StopTrust(group))
+                    // I-425 / D-337: a member's Leave goes to the administrator's device, which takes it off the roster.
+                    send(if (end) V1BoardGroupAction.EndGroup(group) else V1BoardGroupAction.Leave(group))
                 }) { Text(if (end) GROUP_END else "Leave group") }
             },
             dismissButton = { TextButton(onClick = { removingKey = null }) { Text("Cancel") } },
@@ -358,8 +360,11 @@ internal const val GROUP_CLEAR_ENDED_TEXT = "Members whose devices have not reac
 internal const val GROUP_END = "End group"
 internal const val GROUP_END_TEXT = "Every member's device is told the group has ended the next time it reaches yours. " +
     "Messages and location sharing stop for everyone. You can't undo this."
-internal const val GROUP_LEAVE_TEXT = "Your device stops using this group and stops sharing your location with it. To " +
-    "come back, ask the administrator for a new invitation."
+internal const val GROUP_LEAVE_TEXT = "Your device tells the administrator's device that you left, and it takes you " +
+    "off the group. Then your device stops using this group and stops sharing your location with it. To come back, " +
+    "ask the administrator for a new invitation."
+/** I-425: on the group's card after Leave, until the administrator's device takes this one off the group. */
+internal const val GROUP_LEAVING = "Leaving. The group shows as removed once the administrator's device takes you off it."
 internal const val GROUP_ENDED_NOTICE = "Group ended. Each member's device is told when it next reaches yours."
 /** On the group's card once it has ended: on the administrator's phone, and on a member's. */
 internal const val GROUP_ENDED_BY_YOU = "You ended this group. Members' devices are told when they reach yours. " +
@@ -403,6 +408,7 @@ private fun V1BoardGroupRoster(
     name: String,
     administrator: Boolean?,
     canChange: Boolean,
+    leaving: Boolean = false,
     onInvite: () -> Unit,
     onAccept: (V1BoardGroupMember) -> Unit,
     onRemove: () -> Unit,
@@ -448,7 +454,9 @@ private fun V1BoardGroupRoster(
                 }
             }
             locationContent()
-            OutlinedButton(enabled = canChange, onClick = onRemove) {
+            // I-425: a leave the device took waits until the administrator's device takes this one off the group.
+            if (leaving) Text(GROUP_LEAVING)
+            else OutlinedButton(enabled = canChange, onClick = onRemove) {
                 Text(if (administrator == true) GROUP_END else "Leave group")
             }
         }

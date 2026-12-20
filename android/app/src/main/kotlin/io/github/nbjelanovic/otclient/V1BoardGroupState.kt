@@ -19,6 +19,11 @@ data class V1BoardGroupState(
     val createdGroup: ULong? = null,
     /** I-212: the members' positions this device received, for "Where people are". */
     val locations: List<V1GroupMemberLocation> = emptyList(),
+    /**
+     * I-425 / D-337: live groups this device was asked to leave on this connection. The leave waits on the device
+     * until the administrator's device takes it; its new roster then shows the group as removed here.
+     */
+    val leaving: Set<ULong> = emptySet(),
 )
 
 /** The step a device's QR group join is at. The comparison values stay on the device's screen. */
@@ -70,7 +75,13 @@ sealed interface V1BoardGroupAction {
     data class Create(val locationRule: Int, val name: String? = null) : V1BoardGroupAction
     /** I-158 / D-231: the administrator's device ends the group for everyone. */
     data class EndGroup(val group: V1BoardGroupSummary) : V1BoardGroupAction
+    /** This device stops using the group on its own; nothing goes to the administrator. */
     data class StopTrust(val group: V1BoardGroupSummary) : V1BoardGroupAction
+    /**
+     * I-425 / D-337: a member's Leave. The device sends a signed leave to the administrator's device, which takes it
+     * off the roster; that roster then reaches this device, which shows the group as removed.
+     */
+    data class Leave(val group: V1BoardGroupSummary) : V1BoardGroupAction
     /** I-199 / D-307: the device forgets a group already removed from it and frees its place. */
     data class Forget(val group: V1BoardGroupSummary) : V1BoardGroupAction
     /** Admin board issues (or repeats) the live invite; [label] is what the joiner sees. */
