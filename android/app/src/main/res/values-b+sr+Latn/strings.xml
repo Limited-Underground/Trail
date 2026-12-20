@@ -61,4 +61,8 @@
     <string name="location_stop_failed">Nije zaustavljeno. Pokušaj ponovo kada je uređaj povezan.</string>
     <string name="location_share_refused">Tvoj uređaj trenutno ne može da deli tvoju lokaciju ovde.</string>
     <string name="location_share_failed">Uređaj nije dostupan. Pokušaj ponovo.</string>
+    <string name="group_join_rule_off">U ovoj grupi deljenje lokacije je isključeno.</string>
+    <string name="group_join_rule_preferred">Članove ove grupe molimo da dele svoju lokaciju. Možeš da se pridružiš u svakom slučaju i to kasnije promeniš.</string>
+    <string name="group_join_rule_required">Ova grupa traži deljenje lokacije. Tvoj uređaj deli tvoju lokaciju sa grupom, i kad je MeshTrail zatvoren, dok ga ne isključiš ili ne napustiš grupu. Za pridruživanje pristani i pusti da telefon pronađe svoj GPS položaj.</string>
+    <string name="group_join_rule_unknown">Pravilo lokacije ove grupe nije poznato.</string>
 </resources>
