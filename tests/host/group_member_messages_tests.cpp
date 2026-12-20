@@ -82,6 +82,7 @@ public:
                "pair keys open");
     }
     bool admin{false};
+    unsigned owns_calls{0};  // I-418: how often the messenger asks
     bool held{false};
     std::vector<std::uint8_t> roster_bytes;
     unsigned offers{0};
@@ -129,7 +130,10 @@ public:
         expect(keys_.reopen() == persistence::GroupQrPairKeyError::none, "pair keys reopen");
         return false;
     }
-    bool owns_group(std::uint64_t group) override { return admin && group == kGroup; }
+    bool owns_group(std::uint64_t group) override {
+        ++owns_calls;
+        return admin && group == kGroup;
+    }
     bool view(std::uint64_t group, companion::GroupMemberView& out) override {
         if (!held || group != kGroup) return false;
         roster::Roster r{};
@@ -839,6 +843,13 @@ void test_position_reaches_member() {
     expect(pins(a, w.now) == 1 && a.messenger->pin_at(kGroup, 0, w.now, pin) && pin.member == b.key &&
                pin.position.latitude_e4 == 334400,
            "admin holds the member position");
+
+    // I-418 (bench 2026-12-19): whether the board administers the group is
+    // asked once per view reading (10 s), not on every 2 s refresh.
+    const auto asked = a.port->owns_calls;
+    w.run(600);  // 60 s
+    std::fprintf(stderr, "  I-418 admin asked %u times in 60 s\n", a.port->owns_calls - asked);
+    expect(a.port->owns_calls - asked <= 7, "the admin question follows the view readings");
     std::fprintf(stderr, "  position reaches member: ok\n");
 }
 

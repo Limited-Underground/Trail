@@ -78,11 +78,13 @@ void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
     // arrives (invalidate()).
     if (views_at_ == 0 || now_ms >= views_at_) {
         for (auto& cached : views_) cached = {};
+        owned_ = {};
         views_at_ = now_ms + kViewMs;
     }
     have_local_ = port_.local(local_);
-    // Whether this board administers each group: once per group, not per pair.
-    std::array<std::pair<std::uint64_t, bool>, Pairs::kGroups> owned{};
+    // Whether this board administers each group: once per group, not per pair,
+    // and (I-418) kept with the views between their readings.
+    auto& owned = owned_;
     for (std::size_t g = 0; g < Pairs::kGroups; ++g) {
         for (std::size_t p = 0; p < Pairs::kPeers; ++p) {
             const auto index = g * Pairs::kPeers + p;

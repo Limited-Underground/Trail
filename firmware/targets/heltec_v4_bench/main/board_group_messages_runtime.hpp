@@ -18,6 +18,7 @@
 // I-159: it also runs the board's introduced pairs (GroupIntroducedPairs):
 // their handshake frames are routed to it first, its committed pairs are
 // links of the messenger, and it answers Group Pairs (OTGC 15).
+#include <array>
 #include <cstdint>
 #include <optional>
 
@@ -42,6 +43,21 @@ public:
     bool on_receive(const std::uint8_t* frame, std::size_t size, std::uint64_t now_ms);
     // `may_send`: the app may queue a group frame on this poll.
     void service(std::uint64_t now_ms, bool may_send);
+    // I-418 (bench 2026-12-19): where a service() call spends its time, for
+    // the bench log: the introduced pairs' service, then the messenger's calls
+    // into this runtime (its local key, pair keys, admin question, roster
+    // views, signed rosters, positions and introduced links), and the whole
+    // messenger service. The longest of each in one call since the last
+    // take, in microseconds; taking clears them.
+    enum class Step : std::uint8_t {
+        introduced, local, pairs, owns, views, rosters, positions, links, messenger, count
+    };
+    static constexpr std::size_t kSteps = static_cast<std::size_t>(Step::count);
+    std::array<std::int64_t, kSteps> take_step_times() {
+        const auto most = step_most_;
+        step_most_ = {};
+        return most;
+    }
     // A group frame this runtime queued is still in the radio queue.
     [[nodiscard]] bool frame_queued() const { return queued_; }
     void queue_drained() {
@@ -160,6 +176,16 @@ private:
     // per group), made once in PSRAM next to the messenger. Their keys live in
     // memory only and are wiped on close.
     companion::GroupIntroducedPairs* introduced_{nullptr};
+    // I-418: step timing (see take_step_times).
+    struct Timed {
+        BoardGroupMessagesRuntime& owner;
+        Step step;
+        std::int64_t started;
+        Timed(BoardGroupMessagesRuntime& o, Step s);
+        ~Timed();
+    };
+    std::array<std::int64_t, kSteps> step_pass_{}, step_most_{};
+    bool in_service_{false};
     std::uint64_t now_ms_{0}, retry_at_{0};
     std::uint32_t boot_{0};
     bool may_send_{false}, queued_{false}, closed_{false};
