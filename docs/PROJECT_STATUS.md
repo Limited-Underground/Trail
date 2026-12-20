@@ -346,6 +346,9 @@ a topic, bench pending;
 The Link Test build now times each part of a long main-loop pass, to find the 1 s passes board A still has outside
 the chat (I-418; source-checked in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0519-each-part-of-a-long-main-loop-pass-is-timed-i-418-board-a)).
+A group pair now reserves its send counters 256 at a time, so a board sharing its position no longer stalls about
+700 ms every 40 s renewing them (I-418; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0522-a-group-pair-reserves-its-send-counters-256-at-a-time-i-418-group-sending)).
 A request to start again, and the link beacons, now go while a chat waits for an unanswered key renewal, instead of
 waiting about 2 minutes for it to end (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0512-a-request-to-start-again-goes-while-the-chat-waits-for-an-unanswered-renewal-i-419-board-side)).
@@ -412,6 +415,9 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+Text resends and the 24-hour resend window run on the elapsed clock, so a phone clock change neither stalls nor
+rushes them (I-305 A-10; [progress
+entry](PROGRESS_LOG.md#ot-0523-text-resends-and-the-24-hour-resend-window-run-on-the-elapsed-clock-i-305-audit-a-10)).
 The production package inspector admits the two D-287 location permissions; a fresh release package passes it,
 test-only diagnostics excluded (A8, OT-0321; [progress
 entry](PROGRESS_LOG.md#ot-0521-the-production-package-inspector-admits-the-location-permissions-d-287-added-a8-ot-0321)).

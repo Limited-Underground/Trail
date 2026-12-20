@@ -2,6 +2,27 @@
 
 MeshTrail was called OpenTrail during early development. Older entries keep the names used at the time.
 
+## 2026-12-19
+
+### OT-0522 A group pair reserves its send counters 256 at a time (I-418 group sending)
+
+Part of #100. Desk work; no board touched. From the 2026-12-19 bench of `5cef7c03` (#537), board A sharing its
+position with its group.
+
+- The new `loop_sections_ms` lines named the part: `group` took 699 to 758 ms in one pass about every 35 to 50 s,
+  and 49 to 54 ms otherwise. A group pair reserved its send counters 16 at a time; with a position every 5 s and
+  the ACK lane beside it, a lease ran out about every 40 s, and each renewal (an erase, two writes and syncs, and a
+  read back) took about 700 ms of the pass.
+- Change: `GroupPairChannel::kLeaseSize` is 256. A renewal now comes about every 21 minutes of sharing. A restart
+  skips the rest of a lease; the counter is 64-bit and receivers take any higher counter, so the skip costs
+  nothing.
+- Not changed: the `radio` section's 250 to 981 ms passes. Each received group frame moves its replay floor with
+  the same durable write (erase, two writes and syncs, read back) before the message is released; that write is
+  what keeps a restarted board from taking an old frame again. Reducing it is a security design change, left for
+  a decision.
+- Checks: `group_member_messages_tests`, `group_introduced_pairs_tests` and `f12_cut_point_tests` (the
+  SecurityNative shard); Heltec V4 bench and Link Test builds.
+
 ## 2026-12-18
 
 ### OT-0519 Each part of a long main-loop pass is timed (I-418 board A)
@@ -76,6 +97,15 @@ Part of #100. Desk work; no board touched. From the 2026-12-17 late bench of `04
   for people nearby in all of them; none once B answers) and the default run; Heltec V4 bench and Link Test builds.
 
 ## 2026-12-17
+
+### OT-0523 Text resends and the 24-hour resend window run on the elapsed clock (I-305, audit A-10)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-305, audit A-10 (2026-12-10): in chats outside a group, the resend timers and the 24-hour resend window ran on the phone's clock. A clock set back after a Send held the next copy back by that much and stretched the window; a clock set forward could send copies early or give a text up at once.
+- Now every resend, receipt and wait timer of a sent text (its next copy, "taken by the device", "held back as busy", the receipt pause and the 24-hour window) runs on the elapsed clock. The app's store uses `SystemClock.elapsedRealtime()`, which keeps counting while the phone sleeps. The phone's clock is still used for the time shown and for "Not answering since".
+- The elapsed-clock timers are not kept in the chats file. After an app restart a text still to reach the other phone goes again at once, oldest first (D-309), and its 24-hour window is counted back once from the time it was sent.
+- Checks: `V1DirectResendClockTest` (clock set back an hour after a Send: the copy still goes after a minute; clock set a day forward: no early copy and no early give-up, the window still ends 24 hours after the send; the time shown is the phone's clock), `BleDirectSessionTest`, `V1EndRemoveBlockTest`, `V1DirectSavedChatsTest`, `V1DirectSendOrderTest` and the other direct chat tests; full Android matrix (see PR).
 
 ### OT-0521 The production package inspector admits the location permissions D-287 added (A8, OT-0321)
 

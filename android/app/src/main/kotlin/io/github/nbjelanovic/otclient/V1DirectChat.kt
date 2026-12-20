@@ -394,7 +394,8 @@ sealed interface V1DirectAction {
 class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long = System::currentTimeMillis) {
     /** I-267: the clock of the pairing window (the runtime's monotonic clock); tests set their own. */
     internal var elapsedMillis: () -> Long = { System.nanoTime() / 1_000_000L }
-    internal val model = V1DirectConversations(nowMillis)
+    // I-305 (audit A-10): resends and waits run on the elapsed clock; the phone clock is only for times shown.
+    internal val model = V1DirectConversations(nowMillis, elapsedMillis = { elapsedMillis() })
     internal val peerLocations = HashMap<CompanionDirectBinding, V1DirectPeerLocation>()
     /** Chosen during the current invitation (requirement 7); moves to [shareWhenReady] when it connects. */
     internal var shareChoice = false

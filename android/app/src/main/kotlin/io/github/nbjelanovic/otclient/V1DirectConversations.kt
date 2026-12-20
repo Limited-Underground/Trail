@@ -152,6 +152,12 @@ data class V1DirectMessage(
     val takenAtMillis: Long = 0L,
     /** Sent: since when the device has refused every copy as busy (0: it isn't held back). */
     val heldSinceMillis: Long = 0L,
+    /**
+     * I-305 (audit A-10): when it was first sent on the elapsed clock, for the resend window. [atMillis] is the phone's
+     * clock, shown in the chat; a clock change must neither stall resends nor end them early. Not kept in the file:
+     * after an app restart it is counted back from [atMillis] once.
+     */
+    val sentElapsedMillis: Long = 0L,
 ) {
     /** Sent and not yet collected by the other phone: it goes again later. */
     val retrying: Boolean get() = outgoing && !gaveUp && delivery != CompanionDirectDelivery.COLLECTED
@@ -165,9 +171,16 @@ data class V1DirectMessage(
  * conversation (peer and scope) is Ready; a different peer in a slot drops them.
  */
 class V1DirectConversations(
+    /** The phone's clock: the times shown in the chat, and "not answering since". */
     private val nowMillis: () -> Long = System::currentTimeMillis,
     /** Ids start at a random place so a restarted app does not reuse the ids the other phone has seen. */
     firstMessageId: UInt = (java.security.SecureRandom().nextInt(TEXT_ID_MAX.toInt()) + 1).toUInt(),
+    /**
+     * I-305 (audit A-10): the elapsed clock for every resend, receipt and wait timer ([V1DirectMessage.nextAttemptMillis],
+     * takenAtMillis, heldSinceMillis, the resend window), so a phone clock change never stalls or rushes them. The
+     * app's store passes its elapsed clock; a model made on its own (tests) runs both on one clock.
+     */
+    private val elapsedMillis: () -> Long = nowMillis,
 ) {
     var invite: V1DirectInvite = V1DirectInvite.None
         private set
@@ -242,7 +255,7 @@ class V1DirectConversations(
     fun messages(binding: CompanionDirectBinding): List<V1DirectMessage> {
         // I-238: the resend window also ends for a chat that is not Ready (the other device stays off, the chat
         // never reconnects), so its texts stop saying "Trying again" after 24 hours.
-        messages[binding]?.let { giveUpOld(it, nowMillis()) }
+        messages[binding]?.let { giveUpOld(it, elapsedMillis()) }
         return messages[binding].orEmpty().toList()
     }
 
@@ -255,7 +268,7 @@ class V1DirectConversations(
         for (i in list.indices) {
             val m = list[i]
             if (!m.retrying || m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED) continue
-            if (now - m.atMillis >= DIRECT_RESEND_WINDOW_MILLIS) list[i] = m.copy(gaveUp = true, missedAck = true)
+            if (now - m.sentElapsedMillis >= DIRECT_RESEND_WINDOW_MILLIS) list[i] = m.copy(gaveUp = true, missedAck = true)
         }
     }
 
@@ -297,7 +310,8 @@ class V1DirectConversations(
      * A message already in memory keeps its newer state; the kept ones go before it.
      */
     private fun restore(kept: V1DirectChatSnapshot) {
-        val now = nowMillis()
+        val now = elapsedMillis()
+        val wall = nowMillis()
         // Ids go on where they stopped, so a kept text and a new one never share one.
         if (kept.nextMessageId in 1u..TEXT_ID_MAX &&
             (messages.values.none { list -> list.any { it.outgoing } } || kept.nextMessageId > nextMessageId)
@@ -305,7 +319,11 @@ class V1DirectConversations(
         fun same(m: V1DirectMessage) = Triple(m.outgoing, m.messageId, if (m.outgoing) 0u else m.senderId)
         for (chat in kept.chats) {
             val binding = CompanionDirectBinding(V1DirectChatSnapshotCodec.bytes(chat.peer), V1DirectChatSnapshotCodec.bytes(chat.scope))
-            val fromFile = chat.messages.map { m ->
+            val fromFile = chat.messages.map { kept ->
+                // A-10: the resend window counts from the first send, counted back once on the phone's clock; a text
+                // still to reach the other phone goes again at once (its timer was not kept).
+                val m = if (!kept.outgoing) kept else kept.copy(nextAttemptMillis = now,
+                    sentElapsedMillis = now - (wall - kept.atMillis).coerceIn(0L, DIRECT_RESEND_WINDOW_MILLIS))
                 when {
                     !m.outgoing -> m
                     // The app stopped before the device answered this send. It goes again with its id; the other
@@ -340,7 +358,9 @@ class V1DirectConversations(
         }
         val chats = known.mapNotNull { binding ->
             val kept = messages[binding].orEmpty().takeLast(DIRECT_SAVED_MESSAGES)
-                .map { if (it.takenAtMillis == 0L && it.heldSinceMillis == 0L) it else it.copy(takenAtMillis = 0L, heldSinceMillis = 0L) }
+                // A-10: the elapsed-clock timers mean nothing after a phone restart; none is kept.
+                .map { if (it.takenAtMillis == 0L && it.heldSinceMillis == 0L && it.nextAttemptMillis == 0L && it.sentElapsedMillis == 0L) it
+                    else it.copy(takenAtMillis = 0L, heldSinceMillis = 0L, nextAttemptMillis = 0L, sentElapsedMillis = 0L) }
             val shown = seen[binding].orEmpty().toList()
             val receipts = collected[binding].orEmpty().toList()
             val cursor = cursors[binding]
@@ -456,7 +476,7 @@ class V1DirectConversations(
             val index = list.indexOfFirst { V1DirectChatPause.unanswered(it) }
             if (index < 0) return no(V1DirectSendGuard.PAUSED)
             if (lastSend == binding to list[index].messageId) return no(V1DirectSendGuard.TRYING)
-            return resend(conversation, binding, list, index, nowMillis()) ?: no(V1DirectSendGuard.NOT_ENCODABLE)
+            return resend(conversation, binding, list, index, elapsedMillis()) ?: no(V1DirectSendGuard.NOT_ENCODABLE)
         }
         // D-309 (I-030): a new text fits one radio frame (86 bytes); the wire would take up to 90.
         if (text.encodeToByteArray().size > CompanionDirectConfigurationCodec.SEND_TEXT_BYTES) {
@@ -467,9 +487,9 @@ class V1DirectConversations(
         if (CompanionDirectConfigurationCodec.encode(command) == null) return no(V1DirectSendGuard.NOT_ENCODABLE)
         // The board keeps ids with the top bit set for location frames (requirement 7): text stays below.
         nextMessageId = if (id >= TEXT_ID_MAX) 1u else id + 1u
-        val now = nowMillis()
-        messages.getOrPut(binding) { mutableListOf() } +=
-            V1DirectMessage(id, true, text, null, now, conversation.generation, nextAttemptMillis = now + DIRECT_RESEND_FIRST_MILLIS)
+        val now = elapsedMillis()
+        messages.getOrPut(binding) { mutableListOf() } += V1DirectMessage(id, true, text, null, nowMillis(),
+            conversation.generation, nextAttemptMillis = now + DIRECT_RESEND_FIRST_MILLIS, sentElapsedMillis = now)
         drafts.remove(binding)
         lastSend = binding to id
         return command
@@ -492,7 +512,7 @@ class V1DirectConversations(
     private fun resendDueNow(binding: CompanionDirectBinding): CompanionDirectCommand? {
         val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
         val list = messages[binding] ?: return null
-        val now = nowMillis()
+        val now = elapsedMillis()
         // I-322: while the device holds back a quick status, other texts wait, so the status is the
         // first thing the device takes once it is free.
         val statusHeld = list.any { it.retrying && it.heldSinceMillis > 0L && V1SendPause.alwaysSent(it.text) }
@@ -539,7 +559,7 @@ class V1DirectConversations(
      */
     fun noteUnanswered(binding: CompanionDirectBinding): Boolean {
         val list = messages[binding] ?: return false
-        val now = nowMillis()
+        val now = elapsedMillis()
         var marked = false
         for (i in list.indices) {
             val m = list[i]
@@ -569,7 +589,7 @@ class V1DirectConversations(
     fun pollCollected(binding: CompanionDirectBinding): CompanionDirectCommand? {
         val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
         val id = collected[binding]?.firstOrNull() ?: return null
-        if (nowMillis() < (collectedPause[binding] ?: 0L)) return null
+        if (elapsedMillis() < (collectedPause[binding] ?: 0L)) return null
         return CompanionDirectCommand.Collected(conversation.slot, conversation.generation, id)
     }
 
@@ -577,7 +597,7 @@ class V1DirectConversations(
     fun collectedAnswered(binding: CompanionDirectBinding, messageId: UInt, keep: Boolean) {
         val waiting = collected[binding] ?: return
         if (keep) {
-            collectedPause[binding] = nowMillis() + DIRECT_BUSY_RETRY_MILLIS
+            collectedPause[binding] = elapsedMillis() + DIRECT_BUSY_RETRY_MILLIS
             return
         }
         collectedPause.remove(binding)
@@ -636,12 +656,12 @@ class V1DirectConversations(
      * happens instead of after "Sent to your device" stayed for a while.
      */
     fun freshSendOut(): Boolean {
-        val now = nowMillis()
+        val now = elapsedMillis()
         return conversations.any { chat ->
             chat.composerEnabled && messages[chat.binding].orEmpty().any {
                 // I-419: a text sent again (under new keys after a restart) is fresh again from when the device took it.
                 it.outgoing && it.generation == chat.generation &&
-                    now - maxOf(it.atMillis, it.takenAtMillis) in 0 until DIRECT_FRESH_SEND_MILLIS &&
+                    now - maxOf(it.sentElapsedMillis, it.takenAtMillis) in 0 until DIRECT_FRESH_SEND_MILLIS &&
                     (it.delivery == null || it.delivery == CompanionDirectDelivery.QUEUED)
             }
         }
@@ -715,7 +735,7 @@ class V1DirectConversations(
             val index = list.indexOfFirst { it.outgoing && it.messageId == messageId }
             if (index >= 0 && list[index].delivery == null) {
                 list[index] = list[index].copy(delivery = CompanionDirectDelivery.FAILED, attempts = 0,
-                    nextAttemptMillis = nowMillis())
+                    nextAttemptMillis = elapsedMillis())
             }
         }
         if (lastSend == binding to messageId) lastSend = null
@@ -763,7 +783,7 @@ class V1DirectConversations(
                     cursors[binding] = conversation.generation to result.text.messageId
                     heard(binding)
                     // I-351: the other device was just heard: texts held for it go again now, in order.
-                    messages[binding]?.let { dueNow(it, nowMillis()) }
+                    messages[binding]?.let { dueNow(it, elapsedMillis()) }
                     val sender = result.senderId
                     val known = seen.getOrPut(binding) { LinkedHashSet() }
                     // D-264: the same text came again (the other phone had no receipt yet): show it once.
@@ -797,7 +817,7 @@ class V1DirectConversations(
                         // can be reached: messages already unanswered no longer count toward a send pause, and the
                         // minute of the ones still waiting starts again (I-320).
                         if (!V1DirectChatPause.acknowledged(before) && V1DirectChatPause.acknowledged(list[index])) {
-                            val at = nowMillis()
+                            val at = elapsedMillis()
                             for (i in list.indices) {
                                 val m = list[i]
                                 if (m.missedAck || m.takenAtMillis > 0L || m.heldSinceMillis > 0L) list[i] = m.copy(
@@ -871,7 +891,7 @@ class V1DirectConversations(
                         if (status == CompanionDirectStatus.OK) phase else now
                     else -> now
                 }
-                val at = nowMillis()
+                val at = elapsedMillis()
                 list[index] = when (status) {
                     // The device took this copy: the other device's answer is awaited from now (I-320).
                     CompanionDirectStatus.OK -> m.copy(delivery = next, takenAtMillis = at, heldSinceMillis = 0L)
@@ -892,7 +912,7 @@ class V1DirectConversations(
     private fun onConversation(result: CompanionDirectResult.Conversation) {
         val previous = slots[result.slot]
         val binding = result.binding
-        val now = nowMillis()
+        val now = elapsedMillis()
         carried.entries.removeAll { (_, held) -> (now - held.second !in 0..DIRECT_CARRY_MILLIS).also { old -> if (old) forget(held.first) } }
         slotsRead[result.slot] = true
         if (binding == null) {
