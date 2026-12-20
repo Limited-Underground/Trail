@@ -223,6 +223,39 @@ void lanes_started_mark() {
     CHECK(reopened.store(8, entry(3)) == Error::none && reopened.at(0, 0, group, found) && !found.lanes_started);
 }
 
+// D-338 (I-427): a newer committed join of the same two boards replaces the
+// pair's keys in place (same position, lanes not started); the same entry is a
+// no-op; the same transaction with other keys is refused; a pair not kept is
+// stored as by store(); a cut write keeps the old keys.
+void replace_on_rejoin() {
+    MemoryKv kv;
+    Keys keys{kv, kLocal};
+    CHECK(keys.reopen() == Error::missing);
+    CHECK(keys.store(7, entry(2)) == Error::none && keys.store(7, entry(3)) == Error::none);
+    CHECK(keys.mark_lanes_started(0, 0, entry(2).transaction) == Error::none);
+    auto again = entry(2, 5);
+    again.transaction.fill(0x5a);  // the rejoin's own transaction
+    CHECK(keys.store(7, again) == Error::refused);  // store() still refuses
+    const auto commits = kv.commits;
+    CHECK(keys.replace(7, entry(2)) == Error::none && kv.commits == commits);  // the same keys: nothing written
+    auto clash = entry(2, 9);  // other keys under the kept transaction
+    CHECK(keys.replace(7, clash) == Error::refused && kv.commits == commits);
+    kv.cut = MemoryKv::Cut::before_commit;
+    CHECK(keys.replace(7, again) == Error::storage_failure);
+    Keys after_cut{kv, kLocal};
+    std::uint64_t group = 0;
+    Keys::Entry found{};
+    CHECK(after_cut.reopen() == Error::none && after_cut.at(0, 0, group, found) && same(found, entry(2)) &&
+          found.lanes_started);
+    CHECK(after_cut.replace(7, again) == Error::none);
+    CHECK(after_cut.at(0, 0, group, found) && group == 7 && same(found, again) && !found.lanes_started);
+    CHECK(after_cut.at(0, 1, group, found) && same(found, entry(3)));  // the other pair untouched
+    CHECK(after_cut.count(7) == 2);
+    Keys reopened{kv, kLocal};
+    CHECK(reopened.reopen() == Error::none && reopened.find(7, key(2), found) && same(found, again));
+    CHECK(reopened.replace(9, entry(4)) == Error::none && reopened.count(9) == 1);  // not kept yet: stored
+}
+
 }  // namespace
 
 int main() {
@@ -231,6 +264,7 @@ int main() {
     stop_trust_overwrites_the_group();
     interrupted_writes_drop_the_cache();
     lanes_started_mark();
-    std::cout << "PASS: 5 QR pair key groups\n";
+    replace_on_rejoin();
+    std::cout << "PASS: 6 QR pair key groups\n";
     return EXIT_SUCCESS;
 }

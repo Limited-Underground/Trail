@@ -4,6 +4,31 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-20
 
+### OT-0529 A member whose board lost the group can join again (I-427, D-338)
+
+Part of #100. Desk work; no board touched. From the 2026-12-19 bench: the S24's board B had lost group bench 17,
+while board A (admin) still listed it.
+
+- B's new QR join committed on both boards and B kept new pair keys, but A refused roster N+1 (`roster N+1:
+  session refused`, because `add_member` refuses a key already listed) and refused the new pair keys (`pair keys:
+  kept=0`, because the pair key store refuses other keys for a kept pair). The two boards then held different keys
+  for each other, and A kept sending B frames B could not read.
+- Owner decision D-338: let the member back in. A joiner the admin's roster already lists is a rejoin:
+  `roster::readmit_member()` makes roster N+1 with the same members as listed (the rejoining member keeps its
+  alias and `added_in`), and the QR session (`Session::shape_successor`) and the group owner
+  (`add_qr_join_member`) both use it. The admin itself is never let in again; a key not listed is still added.
+- `GroupQrPairKeys::replace()`: after this join's committed receipt reads back, a pair already kept with other keys
+  takes the new ones in place (its lanes count as not started; the new transaction gives fresh lane records). The
+  same keys are a no-op, and other keys under the kept transaction are refused. Both boards' join runtime uses it.
+- **Security review needed before merge (D-338):** the successor and membership checks in
+  `firmware/components/identity/src/group_qr_invite.cpp` (`Session::shape_successor`), `readmit_member()` in
+  `group_roster.cpp`, `add_qr_join_member()` in `companion_group_owner.cpp`, and `GroupQrPairKeys::replace()`.
+  The rejoining board proves its key in the QR handshake as any joiner does; nothing else changes who may join.
+- Checks: `group_qr_invite_tests` (new: a listed joiner's roster N+1 and its membership check; the admin and an
+  unlisted key refused), `group_qr_pair_keys_tests` (new: replace in place, no-op, clash refused, cut write keeps
+  the old keys), `companion_group_owner_tests` (new: a second invite lets the listed joiner back in as roster 3);
+  Native and SecurityNative shards; Heltec V4 bench and Link Test builds.
+
 ### OT-0527 The group part of a pass asks less and opens fewer links (I-418 group refresh and receive)
 
 Part of #100. Desk work; no board touched. From the full 2026-12-19 bench log of `5cef7c03` (#537, #539 pending).

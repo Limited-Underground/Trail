@@ -332,7 +332,9 @@ void BoardGroupJoinRuntime::activate_pair(Parts& parts, const std::array<std::ui
     entry.transaction = kept->decision.transaction;
     entry.transmit = transmit;
     entry.receive = receive;
-    const auto stored = keys->store(d.group, entry);
+    // D-338 (I-427): a board let back in after it lost the group replaces the
+    // pair's old keys (this join's receipt read back above).
+    const auto stored = keys->replace(d.group, entry);
     sodium_memzero(&entry, sizeof entry);
     if (stored != persistence::GroupQrPairKeyError::none) companion_group_pair_keys_reopen();
     ESP_LOGI(kTag, "pair keys: kept=%u", static_cast<unsigned>(stored == persistence::GroupQrPairKeyError::none));

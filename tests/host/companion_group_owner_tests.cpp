@@ -872,6 +872,24 @@ void qr_join_adds_signed_roster_successor() {
     // A fresh owner after restart reads the same roster N+1.
     ConfigurationGroupOwner rebooted{f.authority, f.rosters, f.catalog, f.joins, f.crypto, f.platform};
     CHECK(rebooted.qr_join_successor_readback(d, out.data(), size));
+
+    // D-338 (I-427): the joiner's board lost the group, but this roster still
+    // lists it. A new invite lets it back in: roster 3 keeps both members as
+    // listed (its alias too), signed again.
+    CHECK(f.owner.revoke_qr_join_invite(d));  // the first join used its invite
+    const auto listed = f.execute(f.owner, read_roster(0));
+    CHECK(listed.status == Status::ok);
+    const auto d2 = issued_descriptor(f, listed.scope);
+    std::size_t back = 0;
+    CHECK(f.owner.add_qr_join_member(d2, joiner, "Other Name", out.data(), out.size(), back) == Status::ok);
+    roster::Roster rejoined{};
+    CHECK(roster::decode(out.data(), back, rejoined) == roster::FormatError::none);
+    CHECK(rejoined.version == 3 && rejoined.member_count == 2 && rejoined.members[1].key == joiner &&
+          rejoined.members[1].added_in == 2);
+    CHECK(std::string(rejoined.members[1].alias.begin(),
+                      rejoined.members[1].alias.begin() + rejoined.members[1].alias_bytes) == "Member 2");
+    CHECK(roster::verify_signature(rejoined, f.platform.signer.key, f.crypto));
+    CHECK(f.owner.qr_join_successor_readback(d2, out.data(), back));
 }
 
 void qr_join_successor_refusals() {
@@ -889,7 +907,7 @@ void qr_join_successor_refusals() {
               Status::unavailable && size == 0 && f.rosters.commit_attempts == commits);
     }
     {
-        // The admin itself, a current member, or another group.
+        // The admin itself or another group (D-338: a current member is let back in).
         Fixture f;
         const auto created = f.create(f.owner);
         const auto d = issued_descriptor(f, created.scope);

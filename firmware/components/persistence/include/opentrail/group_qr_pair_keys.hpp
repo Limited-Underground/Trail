@@ -26,7 +26,8 @@ enum class GroupQrPairKeyError : std::uint8_t {
 // (plain ot_state, no flash encryption).
 // - A pair's keys are written once, by the caller only after the committed
 //   QR receipt reads back. Writing the same entry again is a no-op; any
-//   other entry for that pair is refused.
+//   other entry for that pair is refused by store(). replace() (D-338) lets a
+//   newer committed join of the same two boards take that pair's place.
 // - Stop Trust overwrites the group's record with an empty one (group
 //   storage never erases). Factory reset erases the whole partition.
 // - After any failed write the cache is dropped; the caller must reopen.
@@ -66,6 +67,12 @@ public:
 
     [[nodiscard]] GroupQrPairKeyError reopen();
     [[nodiscard]] GroupQrPairKeyError store(std::uint64_t group, const Entry&);
+    // D-338 (I-427): as store(), but a pair already kept with other keys takes
+    // the new ones (a member let back in after its board lost the group). Only
+    // for a newer committed QR join of the same two boards, after its receipt
+    // reads back. The new transaction rebinds the pair's lanes (fresh records),
+    // and its lanes count as not started.
+    [[nodiscard]] GroupQrPairKeyError replace(std::uint64_t group, const Entry&);
     // The kept keys of one pair, in the loaded image.
     [[nodiscard]] bool find(std::uint64_t group, const identity::roster::PublicKey& peer, Entry& out) const;
     [[nodiscard]] std::size_t count(std::uint64_t group) const;

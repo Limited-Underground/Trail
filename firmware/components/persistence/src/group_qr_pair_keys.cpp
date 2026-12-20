@@ -156,6 +156,34 @@ GroupQrPairKeyError GroupQrPairKeys::write(std::size_t index, const Group& group
     return reopen() == Error::invalid_record ? Error::storage_failure : Error::none;
 }
 
+GroupQrPairKeyError GroupQrPairKeys::replace(std::uint64_t group, const Entry& entry) {
+    if (!loaded_) return Error::storage_failure;
+    if (group == 0 || !entry_valid(entry, local_)) return Error::invalid;
+    const auto at = std::find_if(groups_.begin(), groups_.end(), [&](const Group& g) { return g.id == group; });
+    if (at == groups_.end()) return store(group, entry);
+    Group next = *at;
+    for (auto& slot : next.peers) {
+        if (!slot.used || slot.entry.peer != entry.peer) continue;
+        if (same_entry(slot.entry, entry)) {
+            wipe(next.peers.data(), sizeof(next.peers));
+            return Error::none;
+        }
+        // The same peer under a different transaction only: never another
+        // board's keys in this place.
+        if (slot.entry.transaction == entry.transaction) {
+            wipe(next.peers.data(), sizeof(next.peers));
+            return Error::refused;
+        }
+        slot.entry = entry;
+        slot.entry.lanes_started = false;
+        const auto result = write(static_cast<std::size_t>(at - groups_.begin()), next);
+        wipe(next.peers.data(), sizeof(next.peers));
+        return result;
+    }
+    wipe(next.peers.data(), sizeof(next.peers));
+    return store(group, entry);
+}
+
 GroupQrPairKeyError GroupQrPairKeys::store(std::uint64_t group, const Entry& entry) {
     if (!loaded_) return Error::storage_failure;
     if (group == 0 || !entry_valid(entry, local_)) return Error::invalid;
