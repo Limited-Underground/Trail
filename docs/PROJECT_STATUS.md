@@ -415,6 +415,9 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+A group's sharing stays reachable while the Group tab reads join progress or pair states, so the share chosen with
+a join goes at once (I-424; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0525-a-groups-sharing-stays-reachable-while-the-group-tab-reads-join-progress-and-pair-states-i-424)).
 Text resends and the 24-hour resend window run on the elapsed clock, so a phone clock change neither stalls nor
 rushes them (I-305 A-10; [progress
 entry](PROGRESS_LOG.md#ot-0523-text-resends-and-the-24-hour-resend-window-run-on-the-elapsed-clock-i-305-audit-a-10)).

@@ -232,6 +232,18 @@ class BleConfigurationSessionTest {
     }
 
     /** [kept]: the Refresh was tapped while the lane was held and waits (I-202); it is sent here. */
+    @Test fun aGroupsSharingStaysReachableWhileTheJoinProgressIsRead() {
+        // I-424 (2026-12-18 bench G4): while the Group tab read the join's progress (every 2 s after a join), every
+        // group's sharing was unreachable, so "checking with your device…" stayed and the chosen share never went.
+        val f = Fixture(CompanionPublicProfileCodec.PROFILE)
+        val group = f.readLocationRoster(1)
+        val binding = assertNotNull(f.session.groupLocationBinding(group))
+        assertTrue(f.session.submitBoardGroupAction(V1BoardGroupAction.JoinProgress))
+        assertTrue(f.session.busy, "the join progress read is out")
+        assertEquals(binding, f.session.groupLocationBinding(group), "a background read changes no group")
+        assertEquals(listOf(binding.audience.key), f.session.locationKeys())
+    }
+
     private fun Fixture.readLocationRoster(slot: Int, kept: Boolean = false): V1BoardGroupSummary {
         val wire = GroupRosterResponseFixture
         fun receive(payload: ByteArray) {
