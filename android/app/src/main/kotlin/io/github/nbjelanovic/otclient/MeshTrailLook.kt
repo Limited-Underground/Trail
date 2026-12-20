@@ -2,6 +2,7 @@ package io.github.nbjelanovic.otclient
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -186,16 +187,24 @@ internal fun meshTrailShapes(look: MeshTrailLook): Shapes = when (look) {
     )
 }
 
-/** The app theme. Screens use theme values only; no colour literals in screen code. */
+/**
+ * The app theme. Screens use theme values only; no colour literals in screen code.
+ *
+ * I-429: MaterialTheme sets no content colour, so a Text outside a Surface (the look chooser,
+ * the status strip's satellite count and battery) drew in Compose's default black, unreadable on
+ * Dark. Everything under the theme starts on the background, so its text uses onBackground.
+ */
 @Composable
 internal fun TrailTheme(look: MeshTrailLook = MeshTrailLook.DARK, content: @Composable () -> Unit) {
+    val scheme = MeshTrailPalette.scheme(look)
     CompositionLocalProvider(LocalMeshTrailLook provides meshTrailExtras(look)) {
         MaterialTheme(
-            colorScheme = MeshTrailPalette.scheme(look),
+            colorScheme = scheme,
             typography = meshTrailTypography(look),
             shapes = meshTrailShapes(look),
-            content = content,
-        )
+        ) {
+            CompositionLocalProvider(LocalContentColor provides scheme.onBackground, content = content)
+        }
     }
 }
 
