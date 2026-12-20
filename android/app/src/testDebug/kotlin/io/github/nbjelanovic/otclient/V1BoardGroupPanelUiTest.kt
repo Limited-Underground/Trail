@@ -170,6 +170,39 @@ class V1BoardGroupPanelUiTest {
         }
     }
 
+    @Test fun theClearAndLeaveDialogsStayThroughReadsThatChangeNoGroup() {
+        // I-426, I-425 (2026-12-18 bench): Clear on an ended group did nothing. The dialog was tied to the whole group
+        // state, so the reads every few seconds (join progress, pair states) closed it before it could be confirmed.
+        names.save(GROUP, "Crew", administrator = false)
+        val ended = sampleRoster().copy(ended = true)
+        val state = mutableStateOf(readState(ended))
+        val actions = mutableListOf<V1BoardGroupAction>()
+        show(state, actions)
+        ui.onNodeWithText("Clear").performScrollTo().performClick()
+        ui.onNodeWithText(GROUP_CLEAR_TEXT).assertExists()
+        // A pair-state read: the same group as a new copy, and a join progress answer.
+        state.value = readState(ended.copy()).copy(joinProgress = V1BoardGroupJoinProgress(CompanionGroupJoinStep.NONE, false, 0uL))
+        ui.waitForIdle()
+        ui.onNodeWithText(GROUP_CLEAR_TEXT).assertExists()
+        ui.onNode(hasText("Clear") and hasAnyAncestor(isDialog())).performClick()
+        ui.runOnIdle { assertEquals(1, actions.filterIsInstance<V1BoardGroupAction.Forget>().size) }
+
+        // Leave on a live group, the same way.
+        val live = sampleRoster()
+        state.value = readState(live)
+        ui.waitForIdle()
+        ui.onNodeWithText("Leave group").performScrollTo().performClick()
+        state.value = readState(live.copy())
+        ui.waitForIdle()
+        ui.onNode(hasText("Leave group") and hasAnyAncestor(isDialog())).performClick()
+        ui.runOnIdle { assertEquals(1, actions.filterIsInstance<V1BoardGroupAction.StopTrust>().size) }
+        // A different roster (a new version) still closes the dialog.
+        ui.onNodeWithText("Leave group").performScrollTo().performClick()
+        state.value = readState(live.copy(version = live.version + 1u))
+        ui.waitForIdle()
+        ui.onNode(hasText("Leave group") and hasAnyAncestor(isDialog())).assertDoesNotExist()
+    }
+
     @Test fun clearingAGroupYouEndedWarnsAboutMembersNotReached() {
         // #485 review: the administrator's Clear stops telling members who have not been reached yet.
         names.save(GROUP, "Crew", administrator = true)
