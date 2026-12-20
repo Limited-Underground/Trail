@@ -136,6 +136,19 @@ bool BoardGroupMessagesRuntime::verify_leave(const roster::PublicKey& member, co
     return crypto_.verify(signature, body, size, member);
 }
 
+bool BoardGroupMessagesRuntime::keep_leave(std::uint64_t group, std::uint32_t version) {
+    return group_leave_keep(group, version);
+}
+
+bool BoardGroupMessagesRuntime::kept_leave(std::uint64_t& group, std::uint32_t& version) {
+    return group_leave_kept(group, version);
+}
+
+void BoardGroupMessagesRuntime::leave_done(std::uint64_t group) {
+    ESP_LOGI(kTag, "leave acknowledged");
+    group_leave_done(group);
+}
+
 bool BoardGroupMessagesRuntime::remove_member(std::uint64_t group, const roster::PublicKey& member) {
     auto* owner = companion_group_owner_started();
     const bool removed = owner && owner->messaging_remove_member(group, member);
@@ -510,7 +523,10 @@ bool BoardGroupMessagesRuntime::view(std::uint64_t group, companion::GroupMember
     out.rule = held.location_rule;
     out.member_count = held.member_count;
     out.ended = ended;
-    for (std::size_t i = 0; i < held.member_count; ++i) out.members[i] = held.members[i].key;
+    for (std::size_t i = 0; i < held.member_count; ++i) {
+        out.members[i] = held.members[i].key;
+        out.added_in[i] = held.members[i].added_in;
+    }
     return true;
 }
 

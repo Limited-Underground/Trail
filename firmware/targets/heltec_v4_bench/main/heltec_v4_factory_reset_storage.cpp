@@ -1,6 +1,7 @@
 #include "heltec_v4_factory_reset_storage.hpp"
 #include "companion_public_profile_storage.hpp"
 #include "companion_location_sharing_storage.hpp"
+#include "group_leave_storage.hpp"
 #include "direct_trust_storage.hpp"
 
 #include <array>
@@ -59,11 +60,12 @@ struct KeyPresence {
 // reset intent, peer bonds and factory-only namespaces have separate owners.
 // D-291: the location sharing choices (a Link Test image writes them) too.
 // D-295: the trusted devices and the contacts-only choice too.
-constexpr std::array<const char*, 10> kConfirmationResetNamespaces{
+// D-337: a member board's waiting group leave too.
+constexpr std::array<const char*, 11> kConfirmationResetNamespaces{
     kCompanionPublicProfileNvsNamespace,
     "ot216_ia", "ot216_ib", "ot216_ta", "ot216_tb",
     "ot216_ra", "ot216_rb", "ot216_boot",
-    kCompanionLocationSharingNvsNamespace, kDirectTrustNvsNamespace};
+    kCompanionLocationSharingNvsNamespace, kDirectTrustNvsNamespace, kGroupLeaveNvsNamespace};
 
 KeyPresence find_key(nvs_handle_t handle, const char* key) {
     nvs_type_t type = NVS_TYPE_ANY;

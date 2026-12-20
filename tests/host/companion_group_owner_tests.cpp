@@ -192,6 +192,13 @@ public:
     std::vector<std::uint64_t> accepted_groups;
     // I-158: rosters the owner stored for messaging (the views go stale).
     void roster_stored(std::uint64_t) noexcept override { ++stored; }
+    // D-337: the messenger takes a Leave when it can.
+    bool leave_ok{true};
+    std::vector<std::uint64_t> leaves;
+    bool request_leave(std::uint64_t group) noexcept override {
+        leaves.push_back(group);
+        return leave_ok;
+    }
     unsigned stored{0};
     // I-160: the cleared groups whose message records were freed, and whether
     // their sender-number record went too.
@@ -1785,6 +1792,57 @@ void a_group_this_board_was_removed_from_shows_removed_and_is_forgotten() {
     CHECK(joiner.rosters.records.empty() && joiner.execute(joiner.owner, read_roster(0)).status == Status::missing);
 }
 
+// D-337 (I-425): Leave on a member board goes to the messenger (OK, or
+// UNAVAILABLE when it cannot take it); the admin board is refused; a wrong
+// scope is stale. On the admin, a member's leave signs roster N+1 without it
+// (stored and read back, roster_stored told), once.
+void member_leave_and_removal() {
+    Fixture admin;
+    const auto created = admin.create(admin.owner);
+    const auto group = created.scope.group_id;
+    const auto d = issued_descriptor(admin, created.scope);
+    const roster::PublicKey joiner_key{9, 9, 9};
+    std::array<std::uint8_t, roster::kMaximumRosterBytes> v2{};
+    std::size_t v2_size = 0;
+    CHECK(admin.owner.add_qr_join_member(d, joiner_key, "Member 2", v2.data(), v2.size(), v2_size) == Status::ok);
+    Fixture joiner;
+    joiner.platform.signer.key = joiner_key;
+    CHECK(joiner.owner.offer_member_roster(group, admin.platform.signer.key, v2.data(), v2_size));
+    const auto held = joiner.execute(joiner.owner, read_roster(0));
+    CHECK(held.status == Status::ok && held.fragment.state == ReadState::active);
+
+    const GroupConfigurationCommand leave{Operation::leave_group, 0, held.scope};
+    const auto asked = joiner.execute(joiner.owner, leave);
+    CHECK(asked.status == Status::ok && asked.scope == held.scope);
+    CHECK(joiner.platform.leaves == std::vector<std::uint64_t>{group});
+    joiner.platform.leave_ok = false;
+    CHECK(joiner.execute(joiner.owner, leave).status == Status::unavailable);
+    auto wrong = held.scope;
+    wrong.roster_digest.front() ^= 1;
+    CHECK(joiner.execute(joiner.owner, {Operation::leave_group, 0, wrong}).status == Status::stale);
+    // The admin cannot leave its own group.
+    const auto own = admin.execute(admin.owner, read_roster(0));
+    CHECK(admin.execute(admin.owner, {Operation::leave_group, 0, own.scope}).status == Status::refused);
+    CHECK(admin.platform.leaves.empty());
+
+    // The admin takes the member off: roster 3, read back, roster_stored told.
+    const auto stored_before = admin.platform.stored;
+    CHECK(admin.owner.messaging_remove_member(group, joiner_key));
+    CHECK(admin.platform.stored == stored_before + 1);
+    std::array<std::uint8_t, roster::kMaximumRosterBytes> bytes{};
+    const auto size = admin.owner.messaging_signed_roster(group, bytes.data(), bytes.size());
+    roster::Roster after{};
+    CHECK(size != 0 && roster::decode(bytes.data(), size, after) == roster::FormatError::none);
+    CHECK(after.version == 3 && after.member_count == 1 && roster::verify_signature(after, admin.platform.signer.key, admin.crypto));
+    // Again: nothing more (already off), no other roster stored.
+    CHECK(admin.owner.messaging_remove_member(group, joiner_key) && admin.platform.stored == stored_before + 1);
+    // The member board itself cannot remove anyone.
+    CHECK(!joiner.owner.messaging_remove_member(group, admin.platform.signer.key));
+    // Roster 3 reaches the member: it shows the group removed.
+    CHECK(joiner.owner.offer_member_roster(group, admin.platform.signer.key, bytes.data(), size));
+    CHECK(joiner.execute(joiner.owner, read_roster(0)).fragment.state == ReadState::distrusted);
+}
+
 // I-158 (D-231): the admin ends the group; its board still hands the signed
 // "group ended" roster to messaging, the member's board keeps it, both see
 // the group as ended for messaging, and the member can clear it.
@@ -1957,8 +2015,9 @@ int main() {
     forget_cut_after_the_erase_frees_the_place_later();
     forget_keeps_message_numbers_and_a_rejoin_continues_them();
     a_group_this_board_was_removed_from_shows_removed_and_is_forgotten();
+    member_leave_and_removal();
     create_and_join_refuse_when_the_message_records_are_full();
     the_records_check_counts_every_live_group();
     forget_and_records_full_codec();
-    std::cout << "PASS: 37 concrete companion group owner cases\n";
+    std::cout << "PASS: 38 concrete companion group owner cases\n";
 }

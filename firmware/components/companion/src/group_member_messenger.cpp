@@ -82,6 +82,7 @@ void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
         views_at_ = now_ms + kViewMs;
     }
     have_local_ = port_.local(local_);
+    follow_leave();
     // Whether this board administers each group: once per group, not per pair,
     // and (I-418) kept with the views between their readings.
     auto& owned = owned_;
@@ -331,6 +332,23 @@ bool GroupMemberMessenger::admit_plain(std::size_t pair, protocol::v1::View plai
             !port_.verify_leave(state.peer, body.data(), body.size(), signature)) {
             ++counters_.refused;
             return false;
+        }
+        // #549 review: a leave counts only for the member's current membership:
+        // signed at a roster version from the one that (re)added it up to the
+        // one this board holds. A leave signed before a removal and a rejoin is
+        // refused (no ACK). One from a member no longer listed is taken (ACK)
+        // and changes nothing.
+        GroupMemberView view{};
+        if (!cached_view(state.group, view) || version > view.version) {
+            ++counters_.refused;
+            return false;
+        }
+        for (std::size_t i = 0; i < view.member_count && i < view.members.size(); ++i) {
+            if (view.members[i] != state.peer) continue;
+            if (version < view.added_in[i]) {
+                ++counters_.refused;
+                return false;
+            }
         }
         return true;
     }
@@ -586,20 +604,58 @@ bool GroupMemberMessenger::request_leave(std::uint64_t group) {
         return p.used && !p.introduced && p.group == group && p.peer == view.admin;
     });
     if (!paired_with_admin) return false;
-    leave_ = {group, LeaveState::waiting};
+    // #549 review: kept across a restart before it counts as waiting.
+    if (!port_.keep_leave(group, view.version)) return false;
+    leave_ = {};
+    leave_.loaded = true;
+    leave_.group = group;
+    leave_.version = view.version;
+    leave_.state = LeaveState::waiting;
     return true;
+}
+
+// #549 review: the kept leave comes back after a restart; the admin's roster
+// that no longer lists this board ends it; a later roster that lists it again
+// (a rejoin) clears it.
+void GroupMemberMessenger::follow_leave() {
+    if (!leave_.loaded) {
+        leave_.loaded = true;
+        std::uint64_t group = 0;
+        std::uint32_t version = 0;
+        if (port_.kept_leave(group, version) && group != 0 && version != 0) {
+            leave_.group = group;
+            leave_.version = version;
+            leave_.state = LeaveState::waiting;
+        }
+    }
+    if (leave_.group == 0 || !have_local_) return;
+    GroupMemberView view{};
+    if (!cached_view(leave_.group, view)) return;  // e.g. a Stop Trust: the leave goes on (D-340)
+    if (!listed(view, local_)) {
+        if (!leave_.removed && leave_.state == LeaveState::waiting) {
+            // Removed before the ACK came: the admin holds the leave.
+            leave_.state = LeaveState::acknowledged;
+            port_.leave_done(leave_.group);
+        }
+        leave_.removed = true;
+        return;
+    }
+    if (leave_.removed) {
+        const auto loaded = leave_.loaded;
+        leave_ = {};
+        leave_.loaded = loaded;
+    }
 }
 
 GroupMemberMessenger::LeaveState GroupMemberMessenger::leave_state(std::uint64_t group) const {
     return group != 0 && leave_.group == group ? leave_.state : LeaveState::none;
 }
 
-bool GroupMemberMessenger::send_leave(std::size_t pair, Live& live, const GroupMemberView& view,
-                                      std::uint64_t now_ms) {
+bool GroupMemberMessenger::send_leave(std::size_t pair, Live& live, std::uint64_t now_ms) {
     auto& state = pairs_[pair];
     std::array<std::uint8_t, wire::kLeaveBodyBytes> body{};
     roster::Signature signature{};
-    if (!leave_body(state.group, view.admin, local_, view.version, body) ||
+    if (!leave_body(state.group, state.peer, local_, leave_.version, body) ||
         !port_.sign_leave(body.data(), body.size(), signature)) {
         ++counters_.storage_errors;
         state.retry_at = now_ms + kRetryMs;
@@ -608,7 +664,7 @@ bool GroupMemberMessenger::send_leave(std::size_t pair, Live& live, const GroupM
     std::array<std::uint8_t, wire::kLeavePlaintext> plain{};
     plain[0] = wire::kLeave;
     put_be(plain.data() + 1, 8, state.group);
-    put_be(plain.data() + 9, 4, view.version);
+    put_be(plain.data() + 9, 4, leave_.version);
     std::copy(signature.begin(), signature.end(), plain.begin() + 13);
     const auto id = next_id_++;
     if (next_id_ == 0) next_id_ = 1;
@@ -646,9 +702,10 @@ void GroupMemberMessenger::finish(std::size_t pair, bool acknowledged) {
     } else if (flight == Flight::leave) {
         // D-337: once acknowledged, the admin holds the request; its roster
         // N+1 follows. Unanswered: tried again after kRetryMs.
-        if (acknowledged && leave_.group == state.group) {
+        if (acknowledged && leave_.group == state.group && leave_.state == LeaveState::waiting) {
             leave_.state = LeaveState::acknowledged;
             ++counters_.leaves_acknowledged;
+            port_.leave_done(state.group);  // the kept record goes (and D-340 keys)
         } else if (!acknowledged) {
             state.retry_at = now_ms_ + kRetryMs;
         }
@@ -763,10 +820,12 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
     const bool roster_work = state.local_is_admin && !state.introduced && held && view.version != state.roster_done &&
                              (state.roster_retry_at == 0 || now_ms >= state.roster_retry_at);
     // D-337: a waiting leave goes first, to the admin's pair only.
-    if (leave_.state == LeaveState::waiting && leave_.group == state.group && held && !state.local_is_admin &&
-        !state.introduced && state.peer == view.admin) {
+    // A member board's only QR pair in a group is the one with its admin. The
+    // leave needs no roster view: D-340, it goes on after a Stop Trust too.
+    if (leave_.state == LeaveState::waiting && leave_.group == state.group && !state.local_is_admin &&
+        !state.introduced) {
         auto* leaving = live_for(pair, now_ms, true);
-        if (leaving && !leaving->channel->busy()) (void)send_leave(pair, *leaving, view, now_ms);
+        if (leaving && !leaving->channel->busy()) (void)send_leave(pair, *leaving, now_ms);
         return;
     }
     const auto bit = bit_of(pair);

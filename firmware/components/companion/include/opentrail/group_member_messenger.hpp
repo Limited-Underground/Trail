@@ -73,6 +73,8 @@ struct GroupMemberView {
     identity::roster::LocationRule rule{identity::roster::LocationRule::off};
     std::size_t member_count{0};
     std::array<identity::roster::PublicKey, identity::roster::kMaximumMembers> members{};
+    // The roster version each member was added in (its current membership).
+    std::array<std::uint32_t, identity::roster::kMaximumMembers> added_in{};
     // I-158 (D-231): the admin ended the group. The admin board still delivers
     // this roster to each member; no text or position goes or is taken, and a
     // "stopped" still goes so the others' pins clear.
@@ -152,6 +154,22 @@ public:
         (void)member;
         return false;
     }
+    // D-337 review: a member board's waiting leave is kept across a restart (one
+    // at a time): the group and the roster version it signs. True once kept.
+    [[nodiscard]] virtual bool keep_leave(std::uint64_t group, std::uint32_t version) {
+        (void)group;
+        (void)version;
+        return false;
+    }
+    // The kept leave, if any.
+    [[nodiscard]] virtual bool kept_leave(std::uint64_t& group, std::uint32_t& version) {
+        (void)group;
+        (void)version;
+        return false;
+    }
+    // The admin acknowledged the leave (or it is no longer needed): the kept
+    // record goes, and (D-340) pair keys a Stop Trust left for the leave go too.
+    virtual void leave_done(std::uint64_t group) { (void)group; }
 };
 
 class GroupMemberMessenger final {
@@ -383,12 +401,19 @@ private:
         GroupMemberView view{};
     };
     std::array<ViewCache, persistence::GroupQrPairKeys::kGroups> views_{};
-    // D-337: the one leave this board asks for at a time.
+    // D-337: the one leave this board asks for at a time. `version` is the
+    // roster version it signs (kept with it across a restart); `removed` is set
+    // once this board's roster no longer lists it, so a later roster that lists
+    // it again (a rejoin) clears the leave.
     struct Leave {
+        std::uint32_t version{0};
+        bool removed{false};
+        bool loaded{false};
         std::uint64_t group{0};
         LeaveState state{LeaveState::none};
     } leave_{};
-    bool send_leave(std::size_t pair, Live& live, const GroupMemberView& view, std::uint64_t now_ms);
+    bool send_leave(std::size_t pair, Live& live, std::uint64_t now_ms);
+    void follow_leave();
     bool leave_body(std::uint64_t group, const identity::roster::PublicKey& admin,
                     const identity::roster::PublicKey& member, std::uint32_t version,
                     std::array<std::uint8_t, group_member_wire::kLeaveBodyBytes>& out) const;

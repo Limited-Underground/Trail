@@ -355,6 +355,8 @@ def test_contract() -> None:
         # D-295: the trusted devices and contacts-only (Link Test only).
         "main/direct_trust_storage.cpp",
         "main/direct_trust_storage.hpp",
+        # D-337: a member board's waiting group leave.
+        "main/group_leave_storage.hpp",
         "main/companion_public_profile_storage.cpp",
         "main/companion_public_profile_storage.hpp",
         "main/companion_v1_heltec_adapters.cpp",
@@ -3838,6 +3840,12 @@ def test_group_leave_and_command_log():
     identity = (TARGET / "main/heltec_group_roster_identity.cpp").read_text(encoding="utf-8")
     require("group_member_wire::leave_signing_input(bytes, size)" in identity,
             "the board identity signs a leave body only in its exact shape (D-337)")
+    wipe = runtime[runtime.index("bool wipe_group_pair_keys(std::uint64_t group) noexcept override"):]
+    wipe = wipe[:wipe.index("    }\n\n")]
+    require("load_leave(leave) && leave.group == group" in wipe and "leave.keys_held = true;" in wipe,
+            "a Stop Trust keeps the pair keys a waiting leave goes over (D-340)")
+    require("kGroupLeaveNvsNamespace" in (TARGET / "main/heltec_v4_factory_reset_storage.cpp").read_text(encoding="utf-8"),
+            "factory reset erases the kept group leave (D-337)")
 
 
 def test_pairing_queued_launch_behavior():

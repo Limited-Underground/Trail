@@ -24,10 +24,22 @@ neither board.
   board then shows the group as removed and can clear it. A repeat after the removal changes nothing.
 - Each group command that changes groups (Create, Stop Trust, Invite, Join, End, Accept, Forget, Leave) is now
   logged on the board (`group_cmd: op= status= group=`), so a bench log shows what the phone asked.
+- Review of #549: the admin takes a leave only when it was signed at a roster version from the one that (re)added
+  the member up to its current one, so a leave signed before a removal and a rejoin is refused (no ACK). The
+  waiting leave is kept in its own NVS record (`ot_grpleave_v1`, erased by factory reset) and comes back after a
+  restart; a roster that lists the member again (a rejoin) clears it. D-340: it keeps trying while the admin is
+  out of range, also after a Stop Trust of that group, whose pair keys stay until the admin acknowledges the
+  leave. The phone gets UNAVAILABLE when the messenger cannot take the Leave, STALE for another scope, and REFUSED
+  on the admin board. The admin's roster N+1 goes to every pair it keeps, the leaver's too, and is sent again
+  after a failure.
 - App side (pending): "Leave group" on a member must send Leave (17) instead of Stop Trust.
 - Checks: `group_member_messages_tests` (new: B's leave, a forged one refused without an ACK, A takes B off roster
-  3 once, roster 3 reaches B; the admin cannot leave), `heltec_v4_bench_target_tests.py` (new group: the Leave
-  path and the command log); Native and SecurityNative shards; Heltec V4 bench and Link Test builds.
+  3 once, roster 3 reaches B, the admin cannot leave; an old leave replayed after a removal and rejoin is refused;
+  a kept leave survives a restart and goes without the roster view), `companion_group_owner_tests` (new: Leave
+  statuses, admin refused, the admin's removal signs roster 3 once), `heltec_v4_bench_target_tests.py` (new group:
+  the Leave path, the command log, Stop Trust keeping the leave's keys, factory reset of the kept leave),
+  `factory_reset_target_composition_tests.py`; Native and SecurityNative shards; Heltec V4 bench and Link Test
+  builds.
 
 ### OT-0531 Text with no colour of its own draws in the look's text colour, not black (I-429)
 
