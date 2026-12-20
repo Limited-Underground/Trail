@@ -15,6 +15,15 @@ Part of #100. Desk work; no board or phone touched. Needs the firmware's Leave (
 - A device that can't send the leave now (no pair with the administrator yet, or a leave already waiting) says so. The leave confirmation text now says the administrator's device is told.
 - Checks: `CompanionGroupConfigurationTest.leaveIsOperationSeventeenWithStopTrustsScopeBytes`, `BleGroupRosterSessionTest.leaveSendsOperationSeventeenAndTheGroupStaysLeavingUntilTheDeviceReadsItRemoved` and `aLeaveTheDeviceCannotSendNowSaysWhy`, `V1BoardGroupPanelUiTest`; full Android matrix (see PR).
 
+### OT-0531 Text with no colour of its own draws in the look's text colour, not black (I-429)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-429 (2026-12-20, app visual design canvas): on the Dark look the first-launch look chooser (its title, the Dark and Light labels and their descriptions) and the status strip's satellite count and battery % drew black on near-black, so a fresh install's first screen could not be read.
+- Cause: Material's theme sets no content colour. A Text with no colour of its own that is not inside a Surface falls back to Compose's default, black. The chooser and the strip sit above the app's main Surface.
+- Now `TrailTheme` gives everything under it the background's text colour (`onBackground`), the colour a Surface on the background gives. This covers every such Text in the app and in the Need assistance alert, which uses the same theme. Surfaces, buttons, fields and texts with their own colour are unchanged.
+- Checks: `TrailTextColourTest` renders the app with a colour no screen uses set outside the theme and fails if any text on the look chooser, the strip, Messages, Group or Device (Dark and Light) is drawn in it. It failed on main before the change and passes after. Full Android matrix (see PR).
+
 ### OT-0528 Group rosters are read when they change, not every 10 s (I-418 group re-reads)
 
 Part of #100. Desk work; no board touched. From the 2026-12-19 late bench of `1ed1c287` (#539): board A shared its
