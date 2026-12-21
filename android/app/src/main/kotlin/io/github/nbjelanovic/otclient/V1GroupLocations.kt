@@ -87,34 +87,44 @@ internal object V1GroupLocationRules {
 
 @Composable
 internal fun V1GroupWhereSection(snapshot: GroupLocationSnapshot) {
-    val located = snapshot.peers.any { it.position.coordinate != null }
-    val gps = rememberV1PhoneGps(active = located)
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Where people are", style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { heading() })
-            if (snapshot.peers.isEmpty()) {
-                Text("Nobody in your groups has shared a location yet.")
-                return@Column
-            }
-            snapshot.peers.forEach { peer ->
-                Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
-                    Text(peer.displayAlias.value, style = MaterialTheme.typography.titleSmall)
-                    Text(V1GroupLocationRules.line(peer.position, gps.position))
-                }
-            }
-            if (located) when (gps.state) {
-                V1PhoneGpsState.ALLOW -> {
-                    Text("Allow phone location to see how far away people are and in which direction.")
-                    OutlinedButton(onClick = gps.askPermission) { Text("Allow phone location") }
-                }
-                V1PhoneGpsState.TURN_ON -> {
-                    Text("Turn on phone location to see how far away people are and in which direction.")
-                    OutlinedButton(onClick = gps.openSettings) { Text("Turn on phone location") }
-                }
-                V1PhoneGpsState.WAITING -> Text("Waiting for phone GPS to show distance and direction.")
-                V1PhoneGpsState.OFF, V1PhoneGpsState.READY -> Unit
-            }
+            V1GroupWhereContent(snapshot, "Nobody in your groups has shared a location yet.")
         }
+    }
+}
+
+/**
+ * Visual Batch 2 item 2.7: "Where people are" inside a card of the caller's, so a group's Location tab can show it
+ * under its own sharing controls. [emptyText] when nobody has shared a location.
+ */
+@Composable
+internal fun V1GroupWhereContent(snapshot: GroupLocationSnapshot?, emptyText: String) {
+    val peers = snapshot?.peers.orEmpty()
+    val located = peers.any { it.position.coordinate != null }
+    val gps = rememberV1PhoneGps(active = located)
+    Text("Where people are", style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() })
+    if (peers.isEmpty()) {
+        Text(emptyText)
+        return
+    }
+    peers.forEach { peer ->
+        Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+            Text(peer.displayAlias.value, style = MaterialTheme.typography.titleSmall)
+            Text(V1GroupLocationRules.line(peer.position, gps.position))
+        }
+    }
+    if (located) when (gps.state) {
+        V1PhoneGpsState.ALLOW -> {
+            Text("Allow phone location to see how far away people are and in which direction.")
+            OutlinedButton(onClick = gps.askPermission) { Text("Allow phone location") }
+        }
+        V1PhoneGpsState.TURN_ON -> {
+            Text("Turn on phone location to see how far away people are and in which direction.")
+            OutlinedButton(onClick = gps.openSettings) { Text("Turn on phone location") }
+        }
+        V1PhoneGpsState.WAITING -> Text("Waiting for phone GPS to show distance and direction.")
+        V1PhoneGpsState.OFF, V1PhoneGpsState.READY -> Unit
     }
 }
