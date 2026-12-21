@@ -78,8 +78,10 @@ public:
         for (const auto& invite : state_.issued_invites()) {
             std::uint64_t end = 0;
             qr::Descriptor live{};
+            // A join started inside the invite's window runs to its own limit
+            // (kJoinMs past the invite's end at most); its Session bounds it.
             if (invite.issued == nullptr || !invite.timing.deadline(end) ||
-                now < invite.timing.invitation_issued || now >= end) continue;
+                now < invite.timing.invitation_issued || (now >= end && now - end >= qr::kJoinMs)) continue;
             if (qr::verify_descriptor(*invite.issued, crypto_, live) && same(live, d)) return true;
         }
         return false;
