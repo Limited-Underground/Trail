@@ -24,7 +24,8 @@ internal object V1LinkActivity {
 
     private fun mark(flow: MutableStateFlow<Long>) {
         val now = clock()
-        if (now - flow.value >= STEP_MILLIS) flow.value = now
+        // 0 is "no traffic yet": the first message always counts, however early after boot.
+        if (flow.value == 0L || now - flow.value >= STEP_MILLIS) flow.value = now.coerceAtLeast(1L)
     }
 
     /** Tests start from no traffic. */

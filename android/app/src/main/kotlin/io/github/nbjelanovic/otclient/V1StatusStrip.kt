@@ -204,7 +204,13 @@ private fun V1LinkIcon(metrics: V1DeviceStatusStripState, active: Color, muted: 
             val y = size.height / 2
             val stroke = 1.5.dp.toPx()
             val bright = connected && (sending || receiving) && reduceMotion
-            val line = if (bright) colour else colour.copy(alpha = if (connected) 0.6f else colour.alpha)
+            // While dots move the line dims, so the dots stand out; under Remove animations it brightens instead.
+            val line = when {
+                bright -> colour
+                moving -> colour.copy(alpha = 0.3f)
+                connected -> colour.copy(alpha = 0.6f)
+                else -> colour
+            }
             when {
                 connected -> drawLine(line, Offset(0f, y), Offset(size.width, y), stroke)
                 metrics.linkConnecting -> drawLine(line, Offset(0f, y), Offset(size.width, y), stroke,
@@ -220,7 +226,7 @@ private fun V1LinkIcon(metrics: V1DeviceStatusStripState, active: Color, muted: 
                 for (i in 0 until 3) {
                     val t = (phase + i / 3f) % 1f
                     val x = if (towardPhone) t * size.width else (1f - t) * size.width
-                    drawCircle(colour, radius = 1.5.dp.toPx(), center = Offset(x, y))
+                    drawCircle(colour, radius = 2.dp.toPx(), center = Offset(x, y))
                 }
             }
         }
