@@ -1,7 +1,6 @@
 package io.github.nbjelanovic.otclient
 
 import android.os.Build
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -11,13 +10,11 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 
 /** The real entry shell. Missing transport capabilities remain visibly unavailable. */
 @Composable
@@ -40,6 +37,8 @@ internal fun V1HomeScreen(
     /** D-295: writes the name people nearby see and Discoverable (after a Block: hide). */
     onWritePublicProfile: (String, Boolean) -> Boolean = { _, _ -> false },
     onReadPublicProfile: () -> Boolean = { false },
+    /** D-339 item 1.2: the phone's Bluetooth for the launch check; null when unknown. */
+    phoneBluetoothOn: Boolean? = null,
     deviceContent: @Composable (onSetupComplete: (V1OnboardingScope) -> Unit, onSetUpLater: () -> Unit) -> Unit,
 ) {
     val launchSaver=remember { Saver<V1HomeLaunchState,Any>(
@@ -52,13 +51,9 @@ internal fun V1HomeScreen(
         LaunchedEffect(state) { navigation = navigation.resolveInitialSetup(state) }
     }
     var splashFinished by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) { delay(1_800); splashFinished = true }
     if (!splashFinished) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Image(painterResource(R.drawable.limited_underground_trail),
-                contentDescription = "Limited Underground MeshTrail",
-                modifier = Modifier.fillMaxWidth().padding(24.dp))
-        }
+        // D-339 item 1.2: the logo with what the app checks now, 1.8 to 5 s.
+        V1LaunchScreen(state, phoneBluetoothOn) { splashFinished = true }
         return
     }
     val destination = navigation.destination

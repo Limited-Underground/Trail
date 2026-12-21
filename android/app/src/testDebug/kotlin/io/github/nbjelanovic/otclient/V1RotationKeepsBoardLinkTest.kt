@@ -41,8 +41,9 @@ class V1RotationKeepsBoardLinkTest {
         RotationLink.reset()
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app).grantPermissions(*AndroidBlePermissionContract.runtimePermissions.toTypedArray())
-        // D-274: a phone that has already chosen its look (the first-open chooser has its own test).
         AppDisplayPreferences(app).setLook(MeshTrailLook.DARK)
+        // D-339 item 1.2: the logo screen checks the phone's Bluetooth; here it is on, as with a live board link.
+        setTestPhoneBluetoothOn()
         screen = Robolectric.buildActivity(RotationLinkActivity::class.java).setup()
         settle()
         assertEquals("the app attaches to the running board link once", 1, RotationLink.binds)
@@ -120,6 +121,8 @@ class V1RotationKeepsBoardLinkTest {
 /** The real app screen, in front of the stand-in connected-device service below. */
 class RotationLinkActivity : MainActivity() {
     override fun createConnectedDeviceServiceConnector(): ConnectedDeviceServiceConnector = RotationLink.Connector()
+    // The stand-in service keeps no chats: the process-wide stores stay unopened for other tests.
+    override fun openPhoneStores(): Boolean = true
 }
 
 /** Stand-in for a running connected-device service that holds one live board session. */

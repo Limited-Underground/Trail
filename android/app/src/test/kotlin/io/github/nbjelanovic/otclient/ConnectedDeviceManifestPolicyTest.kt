@@ -210,23 +210,33 @@ class ConnectedDeviceManifestPolicyTest {
         val activitySource = projectFile(
             "src/main/kotlin/io/github/nbjelanovic/otclient/MainActivity.kt",
         ).readText()
-        val artwork = projectFile(
-            "src/main/res/drawable-nodpi/limited_underground_trail.png",
-        )
-
-        assertEquals(34_870L, artwork.length())
-        val artworkSha256 = MessageDigest.getInstance("SHA-256")
-            .digest(artwork.readBytes())
-            .joinToString("") { byte -> "%02X".format(byte) }
-        assertEquals(
-            "10D9729BC3965CDC96D7B55839E85BF82B0EDA4BFAAD186136BBEB90F47FB89E", // D-091 Linked Route
-            artworkSha256,
-        )
+        // The D-091 Linked Route artwork (SHA-256 10D9729BC3965CDC96D7B55839E85BF82B0EDA4BFAAD186136BBEB90F47FB89E)
+        // ships as two variants after the owner's Batch 1 review: its box made transparent (Dark), and a light
+        // version (Light), each pinned below. The boxed original is no longer packaged.
         val homeSource = projectFile("src/main/kotlin/io/github/nbjelanovic/otclient/V1HomeScreen.kt").readText()
-        assertTrue(homeSource.contains("R.drawable.limited_underground_trail"))
-        assertTrue(homeSource.contains("contentDescription = \"Limited Underground MeshTrail\""))
-        assertTrue(homeSource.contains("delay(1_800)"))
         assertTrue(homeSource.contains("splashFinished by rememberSaveable"))
+        assertTrue(homeSource.contains("V1LaunchScreen("))
+        // D-339 item 1.2: the logo screen, at least 1.8 s as before, at most 5 s.
+        val launchSource = projectFile("src/main/kotlin/io/github/nbjelanovic/otclient/V1LaunchChecks.kt").readText()
+        // The owner's Batch 1 review: the same artwork with no box, a light version on the Light look.
+        assertTrue(launchSource.contains("R.drawable.limited_underground_trail_dark"))
+        assertTrue(launchSource.contains("R.drawable.limited_underground_trail_light"))
+        mapOf(
+            "dark" to "C225DBE48FBED0C5A7D46C3F7EF20A6BDA0B6749BF4206D7641435BFCFEDEB3B",
+            "light" to "27F93763F4655CBEEA4F2468F722F39058765492751C43CF9EAA5F738E19013A",
+        ).forEach { (look, sha256) ->
+            val bytes = projectFile("src/main/res/drawable-nodpi/limited_underground_trail_$look.png").readBytes()
+            // The same 1774 x 887 canvas, with an alpha channel (PNG colour type 6): the box is transparent.
+            val header = java.nio.ByteBuffer.wrap(bytes, 16, 8)
+            assertEquals(1774, header.int)
+            assertEquals(887, header.int)
+            assertEquals(6, bytes[25].toInt())
+            assertEquals(sha256, MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02X".format(it) })
+        }
+        assertTrue(launchSource.contains("contentDescription = \"Limited Underground MeshTrail\""))
+        assertTrue(launchSource.contains("LAUNCH_MIN_MILLIS = 1_800L"))
+        assertTrue(launchSource.contains("delay(LAUNCH_MIN_MILLIS)"))
+        assertTrue(launchSource.contains("LAUNCH_CAP_MILLIS = 5_000L"))
         assertFalse(activitySource.contains("Text(\"Limited Underground\""))
         listOf("Thread.sleep", "delay(", "postDelayed", "SplashScreen").forEach {
             assertFalse(activitySource.contains(it))

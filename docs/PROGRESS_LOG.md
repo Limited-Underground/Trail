@@ -4,6 +4,17 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-20
 
+### OT-0533 The app opens on the logo with its launch checks; no look chooser (visual Batch 1, items 1.1-1.2, D-339)
+
+Part of #100. Desk work; no board or phone touched. Owner decisions D-339 (2026-12-20); the change list is Portfolio/requirements/APP-VISUAL-CHANGES.md, Batch 1.
+
+- 1.1: "Choose how MeshTrail looks" is gone. A new install opens on the logo in Dark; Light stays in Settings > This app > Look. The chooser's first-open state (asked, chosen) and its five strings in every language are removed. This changes the first-open part of D-274; the Settings part stays.
+- 1.2: the logo screen shows a check line near the bottom: a heading ("Getting MeshTrail ready" on a new install, "Updated to <version>" on the first launch of a newer version, none otherwise), the check running now, and a thin bar that stands still under Android's Remove animations. Only real checks: opening this phone's saved chats and contacts (the same open the connected-device service does; the first one wins), the phone's Bluetooth, Nearby devices access once a device is saved, and "Looking for your device" when one is saved (it never waits for the connection). No update-check line (D-339 Q2) and no "what's new" step, since no such work exists.
+- The logo stays at least 1.8 s, as before, and no longer than the checks (capped at 5 s). A failed check turns its line red with what to do, and the app moves on 3 s later or at once on a tap. The version the logo last finished for is kept in the app's display settings.
+- The owner's review of the renders: no box around the logo. Dark now uses the D-091 artwork with its box made transparent; Light uses a light version of it (dark wordmark and curve, the mark's dots in the Light look's green). Both are derived from the same artwork at the same size and pinned by SHA-256; the boxed original is no longer packaged.
+- Eight new strings in all ten languages.
+- Checks: `V1LaunchScreenTest` (heading per launch kind, timing, failure and tap, the device line, Nearby only once a device is saved, no checks where none is provided), `MeshTrailLookUiTest` (Dark by default, no chooser, Settings), `TrailTextColourTest` (the logo screen's texts in theme colours), `V1RotationKeepsBoardLinkTest`; full Android matrix (see PR).
+
 ### OT-0529 A member whose board lost the group can join again (I-427, D-338)
 
 Part of #100. Desk work; no board touched. From the 2026-12-19 bench: the S24's board B had lost group bench 17,

@@ -104,10 +104,13 @@ open class MainActivity : ComponentActivity() {
     @Composable
     protected open fun AdditionalTools() = Unit
 
+    /** D-339 item 1.2: the logo screen's first check opens this phone's saved chats and contacts. */
+    protected open fun openPhoneStores(): Boolean = V1PhoneStores.open(applicationContext)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureTrailWindow(this, AppDisplayPreferences(applicationContext).look())
-        // D-274: read before this launch writes the operation log.
+        // D-339 item 1.2: read before this launch writes the operation log.
         val freshInstall = isFreshInstall()
         val operationLog = MeshTrailOperationLogging.from(applicationContext)
         // I-150: turning the phone rebuilds this Activity. The controller (and with it the binding
@@ -136,10 +139,18 @@ open class MainActivity : ComponentActivity() {
         operationLog.appOpened()
         // A tapped message notification opens the conversation (task 3); not again after a rotation.
         if (savedInstanceState == null) V1ConversationOpenRequests.from(intent)
-        val lookChoice = MeshTrailLookChoice(AppDisplayPreferences(applicationContext), freshInstall)
+        val displayPreferences = AppDisplayPreferences(applicationContext)
+        val lookChoice = MeshTrailLookChoice(displayPreferences)
+        // D-339 item 1.2: the logo screen's heading and checks.
+        val version = BuildConfig.VERSION_NAME
+        val launch = V1Launch(
+            V1LaunchKind.of(freshInstall, displayPreferences.lastVersionRun(), version),
+            openStores = ::openPhoneStores,
+            finished = { displayPreferences.setLastVersionRun(version) },
+        )
         setContent {
             LaunchedEffect(lookChoice.look) { configureTrailWindow(this@MainActivity, lookChoice.look) }
-            CompositionLocalProvider(LocalLookChoice provides lookChoice) {
+            CompositionLocalProvider(LocalLookChoice provides lookChoice, LocalV1Launch provides launch) {
                 TrailTheme(lookChoice.look) { TrailApp(appController) { AdditionalTools() } }
             }
         }
@@ -306,18 +317,8 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
     // the navigation bar, a camera cut-out and the keyboard.
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .windowInsetsPadding(WindowInsets.safeDrawing)) {
-      // D-274: "Choose how MeshTrail looks" once, before anything else; never over a tapped
-      // conversation notification.
-      val lookChoice = LocalLookChoice.current
-      androidx.compose.runtime.SideEffect {
-          if (lookChoice != null && !lookChoice.chosen && conversationRequest != null) lookChoice.skipThisSession()
-      }
-      if (lookChoice != null && !lookChoice.chosen && conversationRequest == null) {
-          MeshTrailLookChooser(lookChoice)
-          return@Column
-      }
+      // D-339 item 1.1: no look chooser; a new install opens in Dark, Light is in Settings.
       V1StatusStrip(state, showBuildLabel = showBuildLabel)
-      lookChoice?.let { MeshTrailLookSaveFailedNotice(it) }
       if (bluetoothOff) V1BluetoothOffBanner(onTurnOn = turnOnBluetooth)
       if (!landscape) additionalTools()
       androidx.compose.foundation.layout.Box(modifier = Modifier.weight(1f)) {
@@ -371,6 +372,7 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
             } },
             onWritePublicProfile = controller::writePublicProfile,
             onReadPublicProfile = controller::readPublicProfile,
+            phoneBluetoothOn = bluetoothPower,
             additionalDeviceTools = { if (landscape) additionalTools() },
         ) { onSetupComplete, onSetUpLater ->
           if (bluetoothOff) {

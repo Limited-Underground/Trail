@@ -14,14 +14,12 @@ internal class AppDisplayPreferences(context: Context) : LookStore {
     /** D-274: Dark (the default) or Light. */
     override fun look(): MeshTrailLook = MeshTrailLook.fromStored(preferences.getString("look", null))
 
-    /** Whether the person went through "Choose how MeshTrail looks" (Continue). */
-    override fun lookChosen(): Boolean = preferences.getBoolean("look-chosen", false)
+    override fun setLook(look: MeshTrailLook): Boolean =
+        preferences.edit().putString("look", look.storedValue).commit()
 
-    /** Whether the chooser was shown on this phone (showing it stores the default look). */
-    override fun lookAsked(): Boolean = preferences.contains("look")
+    /** D-339 item 1.2: the app version the logo screen last finished for, so an update says "Updated to". */
+    fun lastVersionRun(): String? = preferences.getString("last-version-run", null)
 
-    override fun markLookAsked(): Boolean = preferences.edit().putString("look", look().storedValue).commit()
-
-    override fun setLook(look: MeshTrailLook, chosen: Boolean): Boolean =
-        preferences.edit().putString("look", look.storedValue).putBoolean("look-chosen", chosen).commit()
+    fun setLastVersionRun(version: String): Boolean =
+        preferences.edit().putString("last-version-run", version).commit()
 }
