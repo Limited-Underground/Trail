@@ -352,14 +352,13 @@ A group pair now reserves its send counters 256 at a time, so a board sharing it
 The group messenger now asks whether it administers each group every 10 s instead of every 2 s, and a received
 frame tries the open links before opening another (I-418; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0527-the-group-part-of-a-pass-asks-less-and-opens-fewer-links-i-418-group-refresh-and-receive)).
+A member board can now leave its group: it sends a signed leave to the admin, which takes it off the roster
+(I-425 board side, D-337; host-tested in a topic, app side and bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0530-a-member-can-leave-its-group-the-admin-takes-it-off-the-roster-i-425-board-side-d-337)).
 A member whose board lost a group can join it again while the admin still lists it: the admin signs the same
 members again and both boards take the new pair keys (I-427, D-338; host-tested in a topic, security review and
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0529-a-member-whose-board-lost-the-group-can-join-again-i-427-d-338)).
-Stop Trust also drops a join of that group still staged, and the start-up repair of staged keys backs off after a
-failed write; the commit window (one board committed, the other only prepared) is repaired by a rejoin (I-427
-follow-ups; host-tested in a topic, bench pending;
-[progress entry](PROGRESS_LOG.md#ot-0537-stop-trust-drops-a-staged-join-of-that-group-the-staged-key-repair-backs-off-i-427-follow-ups)).
 End now ends only the chat: its location sharing choice is left as it is and lapses with the chat (I-431 board
 side, D-335, D-346; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0536-end-leaves-the-chats-location-sharing-choice-as-it-is-i-431-board-side-d-335-d-346)).
