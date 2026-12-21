@@ -92,6 +92,22 @@ class V1DeviceStatusStripStateTest {
         }
     }
 
+    // The owner's GPS icon: signal arcs by satellites with a fix, one for an old fix, cycling while searching, none
+    // with no GPS data.
+    @Test
+    fun gpsArcsFollowTheFixAndItsSatellites() {
+        assertEquals(3, v1GpsBars(V1DeviceGpsStatus.CURRENT, 7))
+        assertEquals(3, v1GpsBars(V1DeviceGpsStatus.CURRENT, 12))
+        assertEquals(2, v1GpsBars(V1DeviceGpsStatus.CURRENT, 6))
+        assertEquals(2, v1GpsBars(V1DeviceGpsStatus.CURRENT, 4))
+        assertEquals(1, v1GpsBars(V1DeviceGpsStatus.CURRENT, 3))
+        assertEquals(1, v1GpsBars(V1DeviceGpsStatus.CURRENT, null))
+        assertEquals(1, v1GpsBars(V1DeviceGpsStatus.STALE, 9))
+        assertNull(v1GpsBars(V1DeviceGpsStatus.SEARCHING, 2))
+        assertEquals(0, v1GpsBars(V1DeviceGpsStatus.UNKNOWN, null))
+        assertEquals(0, v1GpsBars(V1DeviceGpsStatus.FAULT, null))
+    }
+
     // D-339 item 1.4: the link icon tells connecting apart from not connected.
     @Test
     fun connectingStatesShowTheLinkConnecting() {

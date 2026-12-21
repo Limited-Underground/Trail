@@ -68,11 +68,12 @@
     <string name="strip_link_disconnected">Appareil non connecté</string>
     <string name="strip_link_connecting">Connexion à l\'appareil</string>
     <string name="strip_link_connected">Appareil connecté</string>
-    <string name="strip_gps_unknown">GPS de l\'appareil inconnu</string>
-    <string name="strip_gps_searching">GPS de l\'appareil en recherche</string>
-    <string name="strip_gps_fix">GPS de l\'appareil positionné</string>
-    <string name="strip_gps_old">La position du GPS de l\'appareil est ancienne</string>
-    <string name="strip_gps_fault">Panne du GPS de l\'appareil</string>
-    <string name="strip_satellites">satellites : %1$d</string>
+    <string name="strip_gps_strong">GPS : signal fort</string>
+    <string name="strip_gps_good">GPS : bon signal</string>
+    <string name="strip_gps_weak">GPS : signal faible</string>
+    <string name="strip_gps_old">GPS : position ancienne</string>
+    <string name="strip_gps_searching">GPS : recherche</string>
+    <string name="strip_gps_none">GPS : aucune donnée</string>
+    <string name="strip_satellites">%1$d satellites</string>
     <string name="strip_satellites_unavailable">satellites indisponibles</string>
 </resources>

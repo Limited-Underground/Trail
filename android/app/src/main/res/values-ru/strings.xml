@@ -68,11 +68,12 @@
     <string name="strip_link_disconnected">Устройство не подключено</string>
     <string name="strip_link_connecting">Подключение к устройству</string>
     <string name="strip_link_connected">Устройство подключено</string>
-    <string name="strip_gps_unknown">GPS устройства: неизвестно</string>
-    <string name="strip_gps_searching">GPS устройства: поиск</string>
-    <string name="strip_gps_fix">GPS устройства: есть позиция</string>
-    <string name="strip_gps_old">GPS устройства: позиция устарела</string>
-    <string name="strip_gps_fault">GPS устройства: неисправность</string>
+    <string name="strip_gps_strong">GPS: сильный сигнал</string>
+    <string name="strip_gps_good">GPS: хороший сигнал</string>
+    <string name="strip_gps_weak">GPS: слабый сигнал</string>
+    <string name="strip_gps_old">GPS: позиция устарела</string>
+    <string name="strip_gps_searching">GPS: поиск</string>
+    <string name="strip_gps_none">GPS: нет данных</string>
     <string name="strip_satellites">спутников: %1$d</string>
     <string name="strip_satellites_unavailable">спутники недоступны</string>
 </resources>

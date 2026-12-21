@@ -68,11 +68,12 @@
     <string name="strip_link_disconnected">Уређај није повезан</string>
     <string name="strip_link_connecting">Повезивање са уређајем</string>
     <string name="strip_link_connected">Уређај је повезан</string>
-    <string name="strip_gps_unknown">GPS уређаја непознат</string>
-    <string name="strip_gps_searching">GPS уређаја тражи</string>
-    <string name="strip_gps_fix">GPS уређаја има положај</string>
-    <string name="strip_gps_old">Положај GPS уређаја је стар</string>
-    <string name="strip_gps_fault">Квар GPS уређаја</string>
+    <string name="strip_gps_strong">GPS: јак сигнал</string>
+    <string name="strip_gps_good">GPS: добар сигнал</string>
+    <string name="strip_gps_weak">GPS: слаб сигнал</string>
+    <string name="strip_gps_old">GPS: положај је стар</string>
+    <string name="strip_gps_searching">GPS: тражи</string>
+    <string name="strip_gps_none">GPS: нема података</string>
     <string name="strip_satellites">сателити: %1$d</string>
     <string name="strip_satellites_unavailable">сателити нису доступни</string>
 </resources>
