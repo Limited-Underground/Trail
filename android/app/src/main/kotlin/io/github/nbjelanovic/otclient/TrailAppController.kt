@@ -341,7 +341,10 @@ class TrailAppController(
     }
     override fun submitDirectAction(action: V1DirectAction): Boolean {
         requireOwnerThread()
-        return mode == TrailConnectionMode.BLUETOOTH_DEVICE && canMutate() && bluetoothRuntime.submitDirectAction(action)
+        val accepted = mode == TrailConnectionMode.BLUETOOTH_DEVICE && canMutate() && bluetoothRuntime.submitDirectAction(action)
+        // I-442: a text kept while the device is off changes the chat with no runtime state change to carry it.
+        if (accepted && action is V1DirectAction.Send && bluetoothRuntime.state !is BleRuntimeState.Ready) publishBluetooth()
+        return accepted
     }
     override fun directLocationAuthority(chat: io.github.nbjelanovic.otprotocol.CompanionDirectBinding): V1GroupLocationAuthority? {
         requireOwnerThread()
