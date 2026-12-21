@@ -425,6 +425,8 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+The logo screen shows again when Android reopens the app in a new process (I-433; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0540-the-logo-screen-shows-again-when-android-reopens-the-app-in-a-new-process-as-after-an-update-i-433)).
 A QR join the devices stopped says it didn't happen and what to do (I-432; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0539-a-qr-join-the-devices-stopped-says-it-didnt-happen-and-what-to-do-i-432)).
 End chat leaves this phone's location sharing as it was (I-431 app side, D-335; bench D9 recheck pending; [progress

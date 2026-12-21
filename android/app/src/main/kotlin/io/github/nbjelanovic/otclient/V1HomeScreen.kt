@@ -50,10 +50,15 @@ internal fun V1HomeScreen(
     if (navigation.awaitingSetupReadback) {
         LaunchedEffect(state) { navigation = navigation.resolveInitialSetup(state) }
     }
-    var splashFinished by rememberSaveable { mutableStateOf(false) }
+    // I-433 (2026-12-20 bench): after an update the Note20 opened straight on the Device tab. The logo's "done" was in
+    // saved state, which Android restores when it reopens the app's task in a new process, so the logo was skipped.
+    // With the activity's launch it now follows the process; without one (single screens in tests) saved state as before.
+    val launch = LocalV1Launch.current
+    var savedFinished by rememberSaveable { mutableStateOf(false) }
+    var splashFinished by remember(launch) { mutableStateOf(launch?.alreadyShown ?: savedFinished) }
     if (!splashFinished) {
         // D-339 item 1.2: the logo with what the app checks now, 1.8 to 5 s.
-        V1LaunchScreen(state, phoneBluetoothOn) { splashFinished = true }
+        V1LaunchScreen(state, phoneBluetoothOn) { splashFinished = true; savedFinished = true }
         return
     }
     val destination = navigation.destination

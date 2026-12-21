@@ -214,7 +214,9 @@ class ConnectedDeviceManifestPolicyTest {
         // ships as two variants after the owner's Batch 1 review: its box made transparent (Dark), and a light
         // version (Light), each pinned below. The boxed original is no longer packaged.
         val homeSource = projectFile("src/main/kotlin/io/github/nbjelanovic/otclient/V1HomeScreen.kt").readText()
-        assertTrue(homeSource.contains("splashFinished by rememberSaveable"))
+        // I-433: once per app process (a rotation keeps it closed); never skipped by restored saved state alone.
+        assertTrue(homeSource.contains("splashFinished by remember(launch)"))
+        assertTrue(activitySource.contains("alreadyShown = V1LaunchShown.done"))
         assertTrue(homeSource.contains("V1LaunchScreen("))
         // D-339 item 1.2: the logo screen, at least 1.8 s as before, at most 5 s.
         val launchSource = projectFile("src/main/kotlin/io/github/nbjelanovic/otclient/V1LaunchChecks.kt").readText()
