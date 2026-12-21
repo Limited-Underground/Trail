@@ -596,6 +596,8 @@ class BleCompanionRuntime(
     private var directChatTimer: BleReconnectLease? = null
     private var directChatDue = false
     private var automaticGroupReadPending = false
+    /** D-352: the version check is still to be asked on this link. */
+    private var automaticCompatibilityPending = false
     // D-286 to D-291: the device keeps location sharing; the phone reads it and feeds its own fix when needed.
     private val locationStaysOn = V1LocationStaysOn(confirmationClockMillis)
     private val locationCommands = V1LocationTaps(confirmationClockMillis)
@@ -1134,9 +1136,11 @@ class BleCompanionRuntime(
         val failure = (state as? BleRuntimeState.Failed)?.reason
         // A recoverable saved-board failure keeps the saved-board route: Add Device (D1) would
         // never show a board that is already paired.
+        // I-443 (2026-12-21 bench): "Couldn't ask your device to approve this phone" on a saved board is a refused
+        // request, not a lost pairing; Scan again found nothing because Add Device skips a paired board.
         val retryReturningOwner = retryDiscoveryRoute == DiscoveryRoute.RETURNING_OWNER &&
             (failure == BleRuntimeFailure.CONNECTION_START_FAILED || failure == BleRuntimeFailure.RECONNECT_EXHAUSTED ||
-                (failure != null && savedBoardRetryEligible))
+                failure == BleRuntimeFailure.AUTHORIZATION_UNAVAILABLE || (failure != null && savedBoardRetryEligible))
         if (!retryReturningOwner) retryDiscoveryRoute = DiscoveryRoute.ADD_DEVICE
         // An explicit user action resets the saved-board backoff and any earlier stop.
         savedBoardRetryStopped = false
@@ -1838,10 +1842,12 @@ class BleCompanionRuntime(
         textOutbox?.finishAttempt(id, result)
     }
 
-    // #581 review: the version check holds only the configuration lane, never the paired conversation.
+    // I-443 (2026-12-21 bench): the device takes one command at a time, the version check included. A status read sent
+    // while the check was out was refused ("selected command refused kind=0x01 reason=1"), and the refusal ended the
+    // link. The check holds the lane like any command; it is answered (or refused, by a device from before it) at once.
     private fun textLaneBusy() = textConversation.busy || pendingAction != null ||
         pendingStatusRefresh != null || packetReceiver.pendingRequest || packetReceiver.activeEvent != null ||
-        configurationSession?.busyExceptCompatibility == true || groupConfirmationSession?.busy == true
+        configurationSession?.busy == true || groupConfirmationSession?.busy == true
 
     /** Text never supplies peer, identity, group, epoch or authority. */
     private fun sendTextNow(recipient: V1QuickStatusRecipient, text: String, outboxId: Long? = null): Boolean {
@@ -2041,9 +2047,9 @@ class BleCompanionRuntime(
         if (deliveringObserver) return false
         val ready = state as? BleRuntimeState.Ready ?: return false
         val lease = gattLease ?: return false
-        // #581 review: factory reset and status actions stay allowed while the version check waits (D-354).
+        // I-443: one command at a time, the version check included (it is answered or refused at once).
         if (pendingAction != null || pendingStatusRefresh != null || textConversation.busy ||
-            configurationSession?.busyExceptCompatibility == true || groupConfirmationSession?.busy == true) return false
+            configurationSession?.busy == true || groupConfirmationSession?.busy == true) return false
         if (
             request.kind == CompanionActionKind.FACTORY_RESET &&
             (
@@ -3005,6 +3011,15 @@ class BleCompanionRuntime(
         if(pumpingAutomaticConfiguration || deliveringObserver || state !is BleRuntimeState.Ready ||
             pendingAction!=null || pendingStatusRefresh!=null || groupConfirmationSession?.busy==true) return
         val session=configurationSession ?: return
+        // D-352, I-443: the version check first, on a free lane, before any other configuration command.
+        if (automaticCompatibilityPending) {
+            if (session.busy) return
+            automaticCompatibilityPending = false
+            if (session.checkCompatibility()) {
+                armConfigurationTimeout()
+                return
+            }
+        }
         // D-352: once the version check says the app or the device must be updated, only the name and time reads
         // go on (the device still answers them); nothing else is sent.
         val updateNeeded = session.updateNeeded
@@ -3141,9 +3156,9 @@ class BleCompanionRuntime(
             }
         }
         if(accepts(callbackGeneration) && configurationSession===session) displayTimeChanges=watcher else watcher?.close()
-        // D-352: the version check is the first command on a profile 5 link; the others wait for its answer (or,
-        // from a device before the version check, for the configuration timeout).
-        if(accepts(callbackGeneration) && configurationSession===session && session.checkCompatibility()) armConfigurationTimeout()
+        // D-352: the version check is the first configuration command on a profile 5 link; the others wait for its
+        // answer. I-443: it goes from the pump, so it never overlaps a status read or an action still out.
+        automaticCompatibilityPending=info.minorVersion==CompanionPublicProfileCodec.PROFILE
         pumpAutomaticConfiguration()
     }
     private fun armConfigurationTimeout() {
@@ -4582,6 +4597,7 @@ class BleCompanionRuntime(
         automaticNameReadPending=false
         automaticTimeSyncPending=false
         automaticGroupReadPending=false
+        automaticCompatibilityPending=false
         groupChatDue=false
         groupLocationDue=false
         groupChatTimer?.close()

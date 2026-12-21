@@ -136,13 +136,7 @@ internal class BleConfigurationSession(
         return !closed && !busy && groupLocationsPollable && groupLocations?.poll(locationGroupIds()) == true
     }
 
-    val busy: Boolean get() = compatibilityExchange != null || busyExceptCompatibility
-
-    /**
-     * #581 review: the version check holds only this session's own commands. Factory reset, status actions and the
-     * paired conversation go on while it waits (up to 6 s on a device that never answers it).
-     */
-    val busyExceptCompatibility: Boolean get() = namePending != null || timeExchange != null || regionPending != null ||
+    val busy: Boolean get() = compatibilityExchange != null || namePending != null || timeExchange != null || regionPending != null ||
         publicPending != null || groups?.busy == true || locationPending != null || groupMessages?.busy == true ||
             groupLocations?.busy == true || direct?.busy == true
 
