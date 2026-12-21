@@ -545,6 +545,20 @@ def run(output, cached_component=None, part="all"):
                    *[ROOT / "firmware/components" / name / "include" for name in
                      ("companion", "identity", "radio", "protocol", "location", "time")]],
                   (), " actual retained identity owner groups", cases=("boot-and-sign", "roster-handoff", "roster-early-handoff"))
+            # I-397: the QR group join over the radio (Noise XK, admission,
+            # confirmation, receipts, staged pair keys), real pinned libsodium
+            # and its Ed25519 points, as f5_rekey_status_ci.py --suite qr-join.
+            suite("group_qr_join_conversation_tests",
+                  [ROOT / "firmware/components/identity/src/group_roster.cpp",
+                   ROOT / "firmware/components/identity/src/group_qr_invite.cpp",
+                   ROOT / "firmware/components/identity/src/group_pair.cpp",
+                   ROOT / "firmware/components/identity/src/durable_group_roster.cpp",
+                   ROOT / "firmware/components/persistence/src/group_pair_index.cpp",
+                   ROOT / "firmware/components/persistence/src/configuration_store.cpp",
+                   ROOT / "firmware/components/persistence/src/group_qr_receipts.cpp",
+                   ROOT / "tests/host/group_qr_join_conversation_tests.cpp"],
+                  [*base, ROOT / "firmware/components/identity/include", ROOT / "firmware/components/companion/include"],
+                  (), " QR join conversation groups (pinned libsodium)", defines=("-DOPENTRAIL_QR_REAL_CRYPTO=1",))
             crypto_objects.pop()
             suite("enrollment_possession_proof_tests", [*common, ROOT / "tests/host/enrollment_possession_proof_tests.cpp"],
                   base, (), " enrollment possession:")
