@@ -443,6 +443,7 @@ def test_contract() -> None:
         "main/board_messaging_runtime.hpp",
         "main/board_group_join_runtime.cpp",  # F8 QR join over LoRa, Link Test only (D-170 b)
         "main/board_group_join_runtime.hpp",
+        "main/board_device_features.hpp",
         "main/board_group_messages_runtime.cpp",  # F8 member messages, Link Test only (D-170 b)
         "main/board_group_messages_runtime.hpp",
         "main/board_direct_runtime.cpp",  # F9 direct conversations, Link Test only (D-232)

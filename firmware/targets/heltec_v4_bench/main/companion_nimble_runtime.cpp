@@ -1,3 +1,4 @@
+#include "board_device_features.hpp"
 #include "companion_public_profile_storage.hpp"
 #include "companion_nimble_runtime.hpp"
 
@@ -1580,7 +1581,9 @@ CompanionBleRuntimeError start_companion_nimble_runtime(
         companion_nimble_gatt_indication_port(),
         bond_adapter,
         correlation_issuer,
-        authorization_authority};
+        authorization_authority,
+        // D-353: the feature bits in the Protocol Info.
+        CompanionGattAuthorizationPolicy{5000, 30000, ::opentrail::target::heltec_v4_bench::kBoardDeviceFeatures}};
     g_v1_bond_adapter = &bond_adapter;
     g_v1_owner_bridge = &owner_bridge;
     g_callback_adapter = &callback_adapter;
