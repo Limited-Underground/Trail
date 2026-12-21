@@ -352,6 +352,10 @@ A group pair now reserves its send counters 256 at a time, so a board sharing it
 The group messenger now asks whether it administers each group every 10 s instead of every 2 s, and a received
 frame tries the open links before opening another (I-418; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0527-the-group-part-of-a-pass-asks-less-and-opens-fewer-links-i-418-group-refresh-and-receive)).
+A member whose board lost a group can join it again while the admin still lists it: the admin signs the same
+members again and both boards take the new pair keys (I-427, D-338; host-tested in a topic, security review and
+bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0529-a-member-whose-board-lost-the-group-can-join-again-i-427-d-338)).
 Group rosters are now read again when they change (and every 60 s as a safety net), not every 10 s (I-418;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0528-group-rosters-are-read-when-they-change-not-every-10-s-i-418-group-re-reads)).

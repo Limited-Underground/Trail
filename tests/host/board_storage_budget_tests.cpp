@@ -30,9 +30,9 @@ static_assert(budget::kQrLaneEntries == 880 && budget::kMessagingEntries == 651)
 // I-158: roster format 2 records (+20).
 // I-159: introduced pair records fill the group pair reserve; the QR pair keys
 // and lanes are counted on their own (+986).
-static_assert(budget::kQrPairEntries == 985);
-static_assert(budget::kResidentEntries == 13'226 && budget::kPlanningEntries == 14'098);
-static_assert(kRoomAtPlanningLimit == 2'029);
+static_assert(budget::kQrPairEntries == 1'011);  // #546: the pair key stage record
+static_assert(budget::kResidentEntries == 13'252 && budget::kPlanningEntries == 14'124);
+static_assert(kRoomAtPlanningLimit == 2'003);
 
 static_assert(budget::can_write(budget::kPlanningEntries, kRoomAtPlanningLimit,
                                 0, kRoomAtPlanningLimit, kRoomAtPlanningLimit));
