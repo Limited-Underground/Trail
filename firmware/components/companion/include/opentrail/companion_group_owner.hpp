@@ -164,6 +164,10 @@ public:
                                         identity::roster::Digest& digest, bool& owned, bool& ended) noexcept;
     // True when this board holds a roster slot for `group` that it administers.
     [[nodiscard]] bool messaging_owns_group(std::uint64_t group) noexcept;
+    // I-424: every group this board holds a roster slot for, in any state
+    // (active, left, distrusted, ended). False when the slots cannot be read.
+    [[nodiscard]] bool messaging_held_groups(std::array<std::uint64_t, kConfigurationGroupSlots>& out,
+                                             std::size_t& count) noexcept;
     // D-337 (I-425), admin board: a member's signed leave arrived (checked by
     // the messenger). Signs and stores roster N+1 without `member`, read back,
     // and tells the platform (roster_stored). True once stored, or when the
