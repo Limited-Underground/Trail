@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, visual Batch 2, D-349), converted letter by letter from values-b+sr+Latn. Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="group_list_refresh">Освежи</string>
+    <string name="group_list_join">Придружи се</string>
+    <string name="group_list_create">Направи групу</string>
+    <string name="group_list_empty">Још ниси ни у једној групи. Придружи се некој или направи нову.</string>
+    <string name="group_join_title">Придружи се групи</string>
+    <string name="group_create_title">Направи групу</string>
+    <string name="group_back_to_groups">Назад на групе</string>
+    <string name="group_tab_members">Чланови</string>
+    <string name="group_tab_location">Локација</string>
+    <string name="group_tab_map">Мапа (ускоро)</string>
+    <string name="group_tab_map_spoken">Мапа, ускоро</string>
+    <string name="group_location_nobody">Нико у овој групи још није поделио локацију.</string>
+</resources>

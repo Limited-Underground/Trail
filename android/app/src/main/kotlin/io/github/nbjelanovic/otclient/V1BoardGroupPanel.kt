@@ -2,12 +2,16 @@
 
 package io.github.nbjelanovic.otclient
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -17,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -191,116 +196,136 @@ internal fun V1BoardGroupPanel(
     // The join check compares codes on two device screens (D-221 Q-13).
     V1KeepScreenOnWhile(watching)
 
+    // Visual Batch 2 items 2.6 and 2.7 (D-349): a list of groups; Join, Create and each group open their own page.
+    var pageKey by rememberSaveable { mutableStateOf(V1GroupPage.List.key) }
+    val page = V1GroupPage.parse(pageKey)
+    fun open(target: V1GroupPage) { pageKey = target.key }
+    BackHandler(enabled = page != V1GroupPage.List) { open(page.parent) }
+    val opened = (page as? V1GroupPage.Group)?.let { target -> groups.firstOrNull(target::matches) }
+    // A group that left the device (cleared, or the read no longer lists it) closes its page.
+    LaunchedEffect(page, opened, currentRoster) {
+        if (page is V1GroupPage.Group && currentRoster && opened == null) open(V1GroupPage.List)
+    }
+    // Create waits on its page for the device's answer, then the new group shows on the list.
+    LaunchedEffect(state.createdGroup) {
+        if (state.createdGroup != null && page == V1GroupPage.Create) open(V1GroupPage.List)
+    }
+    val notice = state.notice ?: when {
+        !connected -> "Connect to your device to see groups."
+        state.busy -> "Waiting for your device."
+        !currentRoster -> "Reading groups from your device."
+        readingJoined && joinedGroupMissing(state) -> "Reading the new group from your device."
+        groups.isEmpty() && page == V1GroupPage.List -> stringResource(R.string.group_list_empty)
+        else -> null
+    }
+    val notices: @Composable () -> Unit = {
+        notice?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+        if (actionDidNotStart) Text(GROUP_ACTION_NOT_STARTED)
+    }
+    val joinNote: @Composable () -> Unit = {
+        state.joinProgress?.takeIf { currentRoster && joinNoteShown(state, readingJoined) }?.let { V1BoardGroupJoinProgressCard(it) }
+    }
+    val canJoinCreate = currentRoster && state.canCreate
+
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Groups", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
-        val notice = state.notice ?: when {
-            !connected -> "Connect to your device to see groups."
-            state.busy -> "Waiting for your device."
-            !currentRoster -> "Reading groups from your device."
-            readingJoined && joinedGroupMissing(state) -> "Reading the new group from your device."
-            groups.isEmpty() -> "You're not in a group yet. Create one or join one below."
-            else -> null
-        }
-        notice?.let { Text(it) }
-        if (actionDidNotStart) Text(GROUP_ACTION_NOT_STARTED)
-        OutlinedButton(onClick = { send(V1BoardGroupAction.Refresh) }, enabled = canRead) {
-            Text("Refresh groups")
-        }
-        confirmationContent()
-        state.joinProgress?.takeIf { currentRoster && joinNoteShown(state, readingJoined) }?.let { V1BoardGroupJoinProgressCard(it) }
-        state.invite?.takeIf { currentRoster }?.let { V1BoardGroupInviteCard(it) }
-        groups.forEach { group ->
-            V1BoardGroupRoster(
-                group,
-                nameOf(group),
-                administrator = known[group.groupId]?.administrator,
-                canChange = canChange,
-                leaving = group.groupId in state.leaving,
-                onInvite = { send(V1BoardGroupAction.Invite(group, nameOf(group))) },
-                onAccept = { member ->
-                    send(V1BoardGroupAction.AcceptMember(group, member))
-                    if (!actionDidNotStart) watchPair = group.groupId to member.senderTag
-                },
-                onRemove = { removingKey = V1GroupDialogKey(group) },
-                // D-340: while the leave waits for the administrator's device, stop here at once (Stop Trust); the
-                // device keeps sending the leave, so the administrator still removes this one when next in range.
-                onStopHere = { send(V1BoardGroupAction.StopTrust(group)) },
-                onClear = { clearingKey = V1GroupDialogKey(group) },
-                onOpenChat = onOpenChat?.let { open -> { open(group) } },
-            ) {
-                if (group.active && group.locationRule in 1..2 && locationAuthority != null) {
-                    // D-286 to D-291: the device keeps this group's sharing until the person turns it off; an admin's
-                    // Off clears it and the person turns it on again.
-                    val id = group.groupId
-                    val share = rememberV1LocationShare(id) {
-                        groups.firstOrNull { it.groupId == id }?.let { locationAuthority(it) }
-                    }
-                    V1LocationShareControls(share, connected = currentRoster, chat = false)
+        when (page) {
+            V1GroupPage.List -> {
+                Text("Groups", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
+                notices()
+                V1GroupListButtons(
+                    canRefresh = canRead,
+                    showJoinCreate = canJoinCreate,
+                    canJoinCreate = canChange,
+                    onRefresh = { send(V1BoardGroupAction.Refresh) },
+                    onJoin = { open(V1GroupPage.Join) },
+                    onCreate = { open(V1GroupPage.Create) },
+                )
+                confirmationContent()
+                joinNote()
+                groups.forEach { group -> V1GroupListRow(nameOf(group)) { open(V1GroupPage.Group(group)) } }
+            }
+            V1GroupPage.Join -> {
+                V1PageHeader(stringResource(R.string.group_join_title), stringResource(R.string.group_back_to_groups),
+                    onBack = { open(V1GroupPage.List) })
+                notices()
+                joinNote()
+                if (canJoinCreate) V1BoardGroupJoin(canChange, heading = false) { request ->
+                    // Never relabel a group this phone's device administers.
+                    if (names.administrator(request.invite.groupId) != true &&
+                        names.save(request.invite.groupId, request.invite.label, administrator = false)
+                    ) namesChanged++
+                    // Each join sets the choice afresh, so an earlier "Share and join" never carries over.
+                    shareAfterJoin = if (request.share) request.invite.groupId.toLong() else null
+                    watchJoinUntil = System.currentTimeMillis() + JOIN_WATCH_MS
+                    send(V1BoardGroupAction.Join(request.bytes))
+                    // The join's progress and then the new group show on the list.
+                    if (!actionDidNotStart) open(V1GroupPage.List)
                 }
             }
-        }
-        if (locations != null && groups.any { it.active && it.locationRule in 1..2 }) {
-            V1GroupWhereSection(locations)
-        }
-        if (currentRoster && state.canCreate) V1BoardGroupJoin(canChange) { request ->
-            // Never relabel a group this phone's device administers.
-            if (names.administrator(request.invite.groupId) != true &&
-                names.save(request.invite.groupId, request.invite.label, administrator = false)
-            ) namesChanged++
-            // Each join sets the choice afresh, so an earlier "Share and join" never carries over.
-            shareAfterJoin = if (request.share) request.invite.groupId.toLong() else null
-            watchJoinUntil = System.currentTimeMillis() + JOIN_WATCH_MS
-            send(V1BoardGroupAction.Join(request.bytes))
-        }
-        if (currentRoster && state.canCreate) {
-            Text("Create a group", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-            val tooLong = V1GroupNameRules.tooLong(newName)
-            val typed = newName.trim().let { it.codePointCount(0, it.length) }
-            OutlinedTextField(
-                value = newName,
-                onValueChange = { newName = V1GroupNameRules.limit(it) },
-                label = { Text("Group name") },
-                supportingText = {
-                    Text(if (tooLong) "Use a shorter name." else "$typed/${V1GroupNameRules.MAX_CHARS}")
-                },
-                isError = tooLong,
-                singleLine = true,
-                enabled = canChange,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text("New group's location rule")
-            Column(Modifier.selectableGroup()) {
-                V1BoardGroupLocation.entries.forEach { option ->
-                    Row(
-                        Modifier.fillMaxWidth().selectable(
-                            selected = rule == option,
-                            enabled = canChange,
-                            role = Role.RadioButton,
-                            onClick = { rule = option },
-                        ).padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+            V1GroupPage.Create -> {
+                V1PageHeader(stringResource(R.string.group_create_title), stringResource(R.string.group_back_to_groups),
+                    onBack = { open(V1GroupPage.List) })
+                notices()
+                if (canJoinCreate) V1BoardGroupCreate(
+                    name = newName,
+                    onNameChange = { newName = V1GroupNameRules.limit(it) },
+                    rule = rule,
+                    onRuleChange = { rule = it },
+                    canChange = canChange,
+                ) {
+                    pendingName = V1GroupNameRules.clean(newName)
+                    // I-158: the device keeps the name in the signed roster, so every member sees it.
+                    send(V1BoardGroupAction.Create(rule.wireValue, pendingName))
+                }
+            }
+            is V1GroupPage.Group -> {
+                val group = opened
+                V1PageHeader(group?.let(::nameOf) ?: names.name(page.groupId) ?: V1GroupNameRules.FALLBACK,
+                    stringResource(R.string.group_back_to_groups), onBack = { open(V1GroupPage.List) })
+                // What the device said about this group's last action (Invite, Accept, End, Leave) shows here too.
+                notices()
+                if (group != null) {
+                    V1BoardGroupScreen(
+                        group,
+                        administrator = known[group.groupId]?.administrator,
+                        canChange = canChange,
+                        leaving = group.groupId in state.leaving,
+                        invite = state.invite?.takeIf { currentRoster && it.groupId == group.groupId },
+                        joinProgress = state.joinProgress?.takeIf {
+                            currentRoster && it.admin && it.groupId == group.groupId && joinNoteShown(state, readingJoined)
+                        },
+                        locations = locations?.let { base ->
+                            V1GroupLocationPeers.snapshot(state.copy(groups = listOf(group),
+                                locations = state.locations.filter { it.groupId == group.groupId }), base)
+                        },
+                        onInvite = { send(V1BoardGroupAction.Invite(group, nameOf(group))) },
+                        onAccept = { member ->
+                            send(V1BoardGroupAction.AcceptMember(group, member))
+                            if (!actionDidNotStart) watchPair = group.groupId to member.senderTag
+                        },
+                        onRemove = { removingKey = V1GroupDialogKey(group) },
+                        // D-340: while the leave waits for the administrator's device, stop here at once (Stop Trust);
+                        // the device keeps sending the leave, so the administrator still removes this one when next in range.
+                        onStopHere = { send(V1BoardGroupAction.StopTrust(group)) },
+                        onClear = { clearingKey = V1GroupDialogKey(group) },
+                        onOpenChat = onOpenChat?.let { openChat -> { openChat(group) } },
                     ) {
-                        RadioButton(selected = rule == option, onClick = null, enabled = canChange)
-                        Column {
-                            Text(option.label)
-                            Text(option.description, style = MaterialTheme.typography.bodySmall)
+                        if (group.active && group.locationRule in 1..2 && locationAuthority != null) {
+                            // D-286 to D-291: the device keeps this group's sharing until the person turns it off; an
+                            // admin's Off clears it and the person turns it on again.
+                            val id = group.groupId
+                            val share = rememberV1LocationShare(id) {
+                                groups.firstOrNull { it.groupId == id }?.let { locationAuthority(it) }
+                            }
+                            V1LocationShareControls(share, connected = currentRoster, chat = false)
+                            HorizontalDivider()
                         }
                     }
                 }
             }
-            Text("You will be the group's administrator. A group holds up to six people.")
-            Button(
-                enabled = canChange && V1GroupNameRules.clean(newName) != null,
-                onClick = {
-                    pendingName = V1GroupNameRules.clean(newName)
-                    // I-158: the device keeps the name in the signed roster, so every member sees it.
-                    send(V1BoardGroupAction.Create(rule.wireValue, pendingName))
-                },
-            ) { Text("Create group") }
         }
         GroupScreenVariantContent()
     }
@@ -404,69 +429,147 @@ internal fun groupPairText(state: CompanionGroupPairState?): String = when (stat
 }
 
 @Composable
-private fun V1BoardGroupRoster(
+private fun V1BoardGroupScreen(
     group: V1BoardGroupSummary,
-    name: String,
     administrator: Boolean?,
     canChange: Boolean,
-    leaving: Boolean = false,
+    leaving: Boolean,
+    invite: V1BoardGroupInvite?,
+    joinProgress: V1BoardGroupJoinProgress?,
+    locations: GroupLocationSnapshot?,
     onInvite: () -> Unit,
     onAccept: (V1BoardGroupMember) -> Unit,
     onRemove: () -> Unit,
-    onStopHere: () -> Unit = {},
+    onStopHere: () -> Unit,
     onClear: () -> Unit,
     onOpenChat: (() -> Unit)?,
     locationContent: @Composable () -> Unit,
 ) {
+    if (group.distrusted) {
+        Text("Removed from this device.", style = MaterialTheme.typography.bodyLarge)
+        // I-199 (D-307): its place on the device is freed for another group.
+        OutlinedButton(enabled = canChange, onClick = onClear) { Text("Clear") }
+        return
+    }
+    if (group.ended) {
+        // I-158 / D-231: ended for everyone; Clear frees its place (and stops telling the members).
+        Text(if (administrator == true) GROUP_ENDED_BY_YOU else GROUP_ENDED_BY_ADMIN, style = MaterialTheme.typography.bodyLarge)
+        OutlinedButton(enabled = canChange, onClick = onClear) { Text("Clear") }
+        return
+    }
+    // I-151: the group's rule, the new-group choice and this device's status are labelled apart.
     val location = V1BoardGroupLocation.entries.firstOrNull { it.wireValue == group.locationRule }?.label ?: "Unknown"
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-            if (group.distrusted) {
-                Text("Removed from this device.")
-                // I-199 (D-307): its place on the device is freed for another group.
-                OutlinedButton(enabled = canChange, onClick = onClear) { Text("Clear") }
-                return@Column
-            }
-            if (group.ended) {
-                // I-158 / D-231: ended for everyone; Clear frees its place (and stops telling the members).
-                Text(if (administrator == true) GROUP_ENDED_BY_YOU else GROUP_ENDED_BY_ADMIN)
-                OutlinedButton(enabled = canChange, onClick = onClear) { Text("Clear") }
-                return@Column
-            }
-            // I-151: the group's rule, the new-group choice and this device's status are labelled apart.
-            Text("Group rule: location sharing ${location.lowercase()}")
-            if (onOpenChat != null) Button(onClick = onOpenChat) { Text("Open group chat") }
-            Text("Members (${group.members.size} of $MAX_GROUP_MEMBERS)", style = MaterialTheme.typography.titleSmall)
-            group.members.forEach { member ->
-                val pair = groupPairText(member.pairState)
-                Text(if (pair.isEmpty()) groupMemberLine(member, administrator)
-                else "${groupMemberLine(member, administrator)} · $pair")
-                // I-159 / D-059: one tap lets this device pair with a member who joined after it.
-                if (member.pairState == CompanionGroupPairState.NEEDS_YOUR_OK) {
-                    OutlinedButton(enabled = canChange, onClick = { onAccept(member) }) { Text("Accept ${member.alias}") }
-                }
-            }
-            // Only the administrator's device can invite; a member's phone hides the button.
-            if (administrator != false) {
-                if (group.members.size < MAX_GROUP_MEMBERS) {
-                    Button(enabled = canChange, onClick = onInvite) { Text("Invite someone") }
-                } else {
-                    Text("This group is full.")
-                }
-            }
-            locationContent()
-            // I-425: a leave the device took waits until the administrator's device takes this one off the group.
-            if (leaving) {
-                Text(stringResource(R.string.group_leaving))
-                TextButton(enabled = canChange, onClick = onStopHere) { Text(stringResource(R.string.group_stop_here_now)) }
-            } else OutlinedButton(enabled = canChange, onClick = onRemove) {
-                Text(if (administrator == true) GROUP_END else "Leave group")
+    Text("Group rule: location sharing ${location.lowercase()}", style = MaterialTheme.typography.bodyLarge)
+    if (onOpenChat != null) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onOpenChat) { Text("Open group chat") }
+        }
+    }
+    var tab by rememberSaveable(group.slot, group.groupId) { mutableIntStateOf(0) }
+    V1PillTabs(
+        selected = tab,
+        labels = listOf(stringResource(R.string.group_tab_members), stringResource(R.string.group_tab_location),
+            stringResource(R.string.group_tab_map)),
+        onSelect = { if (it != GROUP_TAB_MAP) tab = it },
+        disabled = setOf(GROUP_TAB_MAP),
+        spoken = mapOf(GROUP_TAB_MAP to stringResource(R.string.group_tab_map_spoken)),
+    )
+    if (tab == GROUP_TAB_LOCATION) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // The sharing block shows only for a group whose rule is Preferred or Required, as before.
+                locationContent()
+                V1GroupWhereContent(locations, stringResource(R.string.group_location_nobody))
             }
         }
+    } else {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Members (${group.members.size} of $MAX_GROUP_MEMBERS)", style = MaterialTheme.typography.titleSmall)
+                group.members.forEach { member ->
+                    val pair = groupPairText(member.pairState)
+                    Text(if (pair.isEmpty()) groupMemberLine(member, administrator)
+                        else "${groupMemberLine(member, administrator)} · $pair",
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically))
+                    // I-159 / D-059: one tap lets this device pair with a member who joined after it.
+                    if (member.pairState == CompanionGroupPairState.NEEDS_YOUR_OK) {
+                        OutlinedButton(enabled = canChange, onClick = { onAccept(member) }) { Text("Accept ${member.alias}") }
+                    }
+                }
+                // Only the administrator's device can invite; a member's phone hides the button.
+                if (administrator != false) {
+                    if (group.members.size < MAX_GROUP_MEMBERS) {
+                        Button(enabled = canChange, onClick = onInvite) { Text("Invite someone") }
+                    } else {
+                        Text("This group is full.")
+                    }
+                }
+            }
+        }
+        invite?.let { V1BoardGroupInviteCard(it) }
+        joinProgress?.let { V1BoardGroupJoinProgressCard(it) }
+    }
+    // I-425: a leave the device took waits until the administrator's device takes this one off the group.
+    if (leaving) {
+        Text(stringResource(R.string.group_leaving))
+        TextButton(enabled = canChange, onClick = onStopHere) { Text(stringResource(R.string.group_stop_here_now)) }
+    } else OutlinedButton(enabled = canChange, onClick = onRemove) {
+        Text(if (administrator == true) GROUP_END else "Leave group")
     }
 }
 
+/** 2.6: the Create a group page's form, unchanged from the old section. */
+@Composable
+private fun V1BoardGroupCreate(
+    name: String,
+    onNameChange: (String) -> Unit,
+    rule: V1BoardGroupLocation,
+    onRuleChange: (V1BoardGroupLocation) -> Unit,
+    canChange: Boolean,
+    onCreate: () -> Unit,
+) {
+    val tooLong = V1GroupNameRules.tooLong(name)
+    val typed = name.trim().let { it.codePointCount(0, it.length) }
+    OutlinedTextField(
+        value = name,
+        onValueChange = onNameChange,
+        label = { Text("Group name") },
+        supportingText = {
+            Text(if (tooLong) "Use a shorter name." else "$typed/${V1GroupNameRules.MAX_CHARS}")
+        },
+        isError = tooLong,
+        singleLine = true,
+        enabled = canChange,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Text("New group's location rule")
+    Column(Modifier.selectableGroup()) {
+        V1BoardGroupLocation.entries.forEach { option ->
+            Row(
+                Modifier.fillMaxWidth().selectable(
+                    selected = rule == option,
+                    enabled = canChange,
+                    role = Role.RadioButton,
+                    onClick = { onRuleChange(option) },
+                ).padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = rule == option, onClick = null, enabled = canChange)
+                Column {
+                    Text(option.label)
+                    Text(option.description, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+    Text("You will be the group's administrator. A group holds up to six people.")
+    Button(enabled = canChange && V1GroupNameRules.clean(name) != null, onClick = onCreate) { Text("Create group") }
+}
+
+private const val GROUP_TAB_LOCATION = 1
+private const val GROUP_TAB_MAP = 2
 private const val MAX_GROUP_MEMBERS = 6
 private const val PAIR_POLL_MS = 3_000L
 private const val PAIR_WATCH_MS = 30_000L
@@ -626,7 +729,7 @@ internal fun joinRuleText(rule: Int): Int = when (rule) {
 }
 
 @Composable
-internal fun V1BoardGroupJoin(canChange: Boolean, onJoin: (V1GroupJoinRequest) -> Unit) {
+internal fun V1BoardGroupJoin(canChange: Boolean, heading: Boolean = true, onJoin: (V1GroupJoinRequest) -> Unit) {
     // D-219: a pasted one-time invite code survives a rotation in memory only.
     var text by rememberAcrossRotation { "" }
     var reviewing by remember { mutableStateOf<Pair<ByteArray, CompanionGroupInvite>?>(null) }
@@ -638,7 +741,7 @@ internal fun V1BoardGroupJoin(canChange: Boolean, onJoin: (V1GroupJoinRequest) -
         invalid = invite == null
         reviewing = if (bytes != null && invite != null) bytes to invite else null
     }
-    Text("Join a group", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    if (heading) Text("Join a group", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
     // I-200: the scanned code waits on the scanner binding, not on this card, so it is reviewed
     // even if the card left the screen while the scanner was open.
     val scannedCode = qr?.scanned
