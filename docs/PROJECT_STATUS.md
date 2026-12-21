@@ -356,6 +356,9 @@ A member whose board lost a group can join it again while the admin still lists 
 members again and both boards take the new pair keys (I-427, D-338; host-tested in a topic, security review and
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0529-a-member-whose-board-lost-the-group-can-join-again-i-427-d-338)).
+End now ends only the chat: its location sharing choice is left as it is and lapses with the chat (I-431 board
+side, D-335, D-346; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0536-end-leaves-the-chats-location-sharing-choice-as-it-is-i-431-board-side-d-335-d-346)).
 Group rosters are now read again when they change (and every 60 s as a safety net), not every 10 s (I-418;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0528-group-rosters-are-read-when-they-change-not-every-10-s-i-418-group-re-reads)).
