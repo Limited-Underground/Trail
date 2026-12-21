@@ -7,6 +7,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.graphicsLayer
 import android.content.res.Configuration
@@ -314,7 +315,10 @@ internal fun V1SatelliteIcon(gps: V1DeviceGpsStatus, bars: Int?, active: Color, 
         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
     }) {
         val colour = solid
-        val u = size.minDimension / 18f
+        // Drawn on an 18-unit plan in a 21-unit box, moved right and down, so the third arc and the panel bar's
+        // ends stay whole inside the icon.
+        val u = size.minDimension / 21f
+        translate(2.6f * u, 0.4f * u) {
         // The solar-panel bar on the diagonal, and the body across it.
         drawLine(colour, Offset(6.5f * u, 1.5f * u), Offset(16.5f * u, 11.5f * u), 2.6f * u)
         rotate(45f, pivot = Offset(11.5f * u, 6.5f * u)) {
@@ -332,6 +336,7 @@ internal fun V1SatelliteIcon(gps: V1DeviceGpsStatus, bars: Int?, active: Color, 
             drawArc(arcColour, startAngle = 90f, sweepAngle = 90f, useCenter = false,
                 topLeft = Offset(centre.x - r, centre.y - r), size = androidx.compose.ui.geometry.Size(2 * r, 2 * r),
                 style = Stroke(1.4f * u, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+        }
         }
     }
 }
