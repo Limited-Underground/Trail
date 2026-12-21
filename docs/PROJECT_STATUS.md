@@ -356,6 +356,10 @@ A member whose board lost a group can join it again while the admin still lists 
 members again and both boards take the new pair keys (I-427, D-338; host-tested in a topic, security review and
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0529-a-member-whose-board-lost-the-group-can-join-again-i-427-d-338)).
+Stop Trust also drops a join of that group still staged, and the start-up repair of staged keys backs off after a
+failed write; the commit window (one board committed, the other only prepared) is repaired by a rejoin (I-427
+follow-ups; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0537-stop-trust-drops-a-staged-join-of-that-group-the-staged-key-repair-backs-off-i-427-follow-ups)).
 Group rosters are now read again when they change (and every 60 s as a safety net), not every 10 s (I-418;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0528-group-rosters-are-read-when-they-change-not-every-10-s-i-418-group-re-reads)).
