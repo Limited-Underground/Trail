@@ -360,6 +360,9 @@ Stop Trust also drops a join of that group still staged, and the start-up repair
 failed write; the commit window (one board committed, the other only prepared) is repaired by a rejoin (I-427
 follow-ups; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0537-stop-trust-drops-a-staged-join-of-that-group-the-staged-key-repair-backs-off-i-427-follow-ups)).
+End now ends only the chat: its location sharing choice is left as it is and lapses with the chat (I-431 board
+side, D-335, D-346; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0536-end-leaves-the-chats-location-sharing-choice-as-it-is-i-431-board-side-d-335-d-346)).
 Group rosters are now read again when they change (and every 60 s as a safety net), not every 10 s (I-418;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0528-group-rosters-are-read-when-they-change-not-every-10-s-i-418-group-re-reads)).
