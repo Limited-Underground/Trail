@@ -505,6 +505,19 @@ void original_deadlines_and_copy_budgets() {
     CHECK((!qr::Timing{1000, 999}.deadline(value)));
     CHECK((!qr::Timing{std::numeric_limits<std::uint64_t>::max() - 1,
                        std::numeric_limits<std::uint64_t>::max()}.deadline(value)));
+    // #579: a join started inside the invite's window runs kJoinMs from its
+    // start, never shorter than the invite; a start before the invite was
+    // issued, at or after its end, or near the overflow limit is refused.
+    CHECK((qr::Timing{1000, 2000, 2000}.deadline(value) && value == 182000));
+    CHECK((qr::Timing{1000, 2000, 181999}.deadline(value) && value == 181999 + qr::kJoinMs));
+    CHECK((qr::Timing{1000, 280000, 300000}.deadline(value) && value == 300000 + qr::kJoinMs));
+    CHECK((!qr::Timing{1000, 2000, 1999}.deadline(value)));
+    CHECK((!qr::Timing{1000, 2000, 182000}.deadline(value)));
+    CHECK((!qr::Timing{1000, 280000, 301000}.deadline(value)));
+    constexpr auto top = std::numeric_limits<std::uint64_t>::max();
+    CHECK((!qr::Timing{top - qr::kRequestMs - 10, top - qr::kRequestMs - 10, top - qr::kJoinMs + 1}.deadline(value)));
+    CHECK((qr::Timing{top - qr::kRequestMs - 10, top - qr::kRequestMs - 10, top - qr::kJoinMs - 1}.deadline(value) &&
+           value == top - 1));
     Pair late;
     late.through_handshake();
     late.a.tick = 167001;

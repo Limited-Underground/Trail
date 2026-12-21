@@ -70,6 +70,10 @@ public:
     // signed leave to the admin. False when it cannot (no such group, no pair
     // with the admin, another leave waiting). The default cannot.
     [[nodiscard]] virtual bool request_leave(std::uint64_t /*group*/) noexcept { return false; }
+    // #579 review: true while this admin board's QR join of `group` has
+    // started and not finished. A started join may outlive its invite; a new
+    // Invite then would take the invite's place and end the running join.
+    [[nodiscard]] virtual bool qr_join_running(std::uint64_t /*group*/) noexcept { return false; }
     // I-158: this board's roster alias, from its public name (cut to a whole
     // character within the alias limit). False when no usable name is set.
     [[nodiscard]] virtual bool local_alias(std::array<char, identity::roster::kMaximumAliasBytes>& /*out*/,

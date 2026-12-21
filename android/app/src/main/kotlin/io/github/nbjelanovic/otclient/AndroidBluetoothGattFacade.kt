@@ -993,6 +993,24 @@ class AndroidBluetoothGattFacade(
                     if (!owns(callbackGatt)) return@postToMain
                     if (!requireProtectedCallbackPrerequisites()) return@postToMain
                     val statusFailure = AndroidGattStatusPolicy.failure(status)
+                    // #581 bench (2026-12-21): a device from before the version check refuses its unknown kind 0x0d
+                    // with an ATT error. That write alone is refused: the link and its queue go on.
+                    val versionCheckRefused = AndroidVersionCheckRefusalPolicy.refused(status,
+                        commandQueue.inFlightVersionCheck,
+                        AndroidGattCharacteristicOwnershipPolicy.owns(command, characteristic),
+                        queuedWriteDeadline?.let { SystemClock.elapsedRealtime() >= it } == true)
+                    if (versionCheckRefused) {
+                        if (commandQueue.acknowledge { bytes ->
+                                beginGattOperation(AndroidBlePlatformOperation.WRITE_COMMAND, { true }) { current ->
+                                    val target = command ?: return@beginGattOperation false
+                                    writeCommand(current, target, bytes)
+                                }
+                            }) {
+                            updateQueuedWriteTimeout()
+                            observer(BleGattEvent.VersionCheckRefused)
+                        } else fail(BleGattFailure.TRANSIENT_LINK)
+                        return@postToMain
+                    }
                     if (
                         !AndroidGattCharacteristicOwnershipPolicy.owns(command, characteristic) ||
                         statusFailure != null ||

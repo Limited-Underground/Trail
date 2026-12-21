@@ -378,24 +378,54 @@ struct Harness {
 };
 
 void test_protocol_info_exact_vector_and_strict_decode() {
-    static_assert(kCompanionAuthorizationProtocolInfoBytes == 20);
+    // D-353: major 1, 32 bytes: the 20 of before, then the protocol step, the
+    // oldest app step served and the feature bits.
+    static_assert(kCompanionAuthorizationProtocolInfoBytes == 32);
     static_assert(kCompanionAuthorizationMaxResponseBytes == 48);
     static_assert(kCompanionAuthorizationMinimumAttMtu == 51);
-    const CompanionAuthorizationProtocolInfo info{
+    CompanionAuthorizationProtocolInfo info{
         CompanionDeviceRole::screenless_client, 0x3F, 128, 151, 16, 1,
         kSession};
-    std::array<std::uint8_t, 20> encoded{};
+    info.device_features = 0x0102030405060708ULL;
+    std::array<std::uint8_t, 32> encoded{};
     EXPECT(encode_companion_authorization_protocol_info(
                info, {encoded.data(), encoded.size()}).encoded());
-    const std::array<std::uint8_t, 20> expected{
-        0x4F, 0x54, 0x42, 0x30, 0x00, 0x01, 0x01, 0x3F,
+    const std::array<std::uint8_t, 32> expected{
+        0x4F, 0x54, 0x42, 0x30, 0x01, 0x00, 0x01, 0x3F,
         0x80, 0x00, 0x97, 0x00, 0x10, 0x01, 0x44, 0x33,
-        0x22, 0x11, 0x00, 0x00};
+        0x22, 0x11, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+        0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01};
     EXPECT(encoded == expected);
     const auto decoded = decode_companion_authorization_protocol_info(
         {encoded.data(), encoded.size()});
     EXPECT(decoded.decoded());
     EXPECT(decoded.info.provisional_session_nonce == kSession);
+    EXPECT(decoded.info.device_step == kProtocolStep && decoded.info.oldest_app_step == kOldestAppStep &&
+           decoded.info.device_features == 0x0102030405060708ULL);
+    // From V1 on the layout only grows: a longer value is read, its tail and
+    // the minor ignored; a shorter one (the pre-V1 20 bytes) or another major
+    // is refused.
+    std::array<std::uint8_t, 40> longer{};
+    std::copy(expected.begin(), expected.end(), longer.begin());
+    longer[5] = 7;
+    longer[35] = 0xEE;
+    EXPECT(decode_companion_authorization_protocol_info({longer.data(), longer.size()}).decoded());
+    EXPECT(decode_companion_authorization_protocol_info({expected.data(), 20}).error ==
+           CompanionAuthorizationProtocolInfoError::malformed);
+    encoded = expected;
+    encoded[4] = 0;
+    EXPECT(decode_companion_authorization_protocol_info({encoded.data(), encoded.size()}).error ==
+           CompanionAuthorizationProtocolInfoError::unsupported_version);
+    // A zero step, or an oldest app step above the board's own, is refused.
+    encoded = expected;
+    encoded[20] = 0;
+    EXPECT(decode_companion_authorization_protocol_info({encoded.data(), encoded.size()}).error ==
+           CompanionAuthorizationProtocolInfoError::invalid_limit);
+    encoded = expected;
+    encoded[22] = 2;
+    EXPECT(decode_companion_authorization_protocol_info({encoded.data(), encoded.size()}).error ==
+           CompanionAuthorizationProtocolInfoError::invalid_limit);
+    encoded = expected;
     encoded[7] = 0x0F;
     EXPECT(decode_companion_authorization_protocol_info(
                {encoded.data(), encoded.size()}).error ==
@@ -410,7 +440,7 @@ void test_protocol_info_exact_vector_and_strict_decode() {
     too_small.max_fragment_payload_bytes =
         static_cast<std::uint16_t>(
             kCompanionAuthorizationMinimumFragmentPayloadBytes - 1U);
-    std::array<std::uint8_t, 20> output{};
+    std::array<std::uint8_t, 32> output{};
     EXPECT(encode_companion_authorization_protocol_info(
                too_small, {output.data(), output.size()}).error ==
            CompanionAuthorizationProtocolInfoError::invalid_limit);
@@ -453,7 +483,7 @@ void test_secure_protocol_read_and_exact_handle_gate() {
     EXPECT(harness.lifecycle.update_connection_evidence(
                kConnection, kGeneration, evidence(23)) ==
            CompanionGattAuthorizationError::none);
-    std::array<std::uint8_t, 20> info{};
+    std::array<std::uint8_t, kCompanionAuthorizationProtocolInfoBytes> info{};
     EXPECT(harness.lifecycle.read_protocol_info(
                kConnection, kGeneration, 99,
                {info.data(), info.size()}).error ==
@@ -474,7 +504,7 @@ void test_secure_protocol_read_and_exact_handle_gate() {
 void test_mtu_50_rejects_and_51_accepts_before_mutation() {
     Harness too_small;
     too_small.register_and_connect(50);
-    std::array<std::uint8_t, 20> info{};
+    std::array<std::uint8_t, kCompanionAuthorizationProtocolInfoBytes> info{};
     EXPECT(too_small.lifecycle.read_protocol_info(
                kConnection, kGeneration, kHandles.protocol_info_value,
                {info.data(), info.size()}).error ==

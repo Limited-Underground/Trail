@@ -319,6 +319,17 @@ void BoardGroupJoinRuntime::advance(std::uint64_t now_ms) {
         const auto phase = conversation.phase();
         if (phase != before) ESP_LOGI(kTag, "phase %s -> %s", phase_name(before), phase_name(phase));
         const bool finished = phase == Phase::committed || phase == Phase::aborted || phase == Phase::failed;
+        // #579 review: while this admin's started join runs, no new Invite for
+        // its group (the descriptor is checked once per join).
+        if (conversation.side() == qr::Side::admin && phase != Phase::idle && !finished) {
+            if (running_group_ == 0) {
+                qr::Descriptor d{};
+                if (qr::verify_descriptor(conversation.invite(), parts.crypto, d)) running_group_ = d.group;
+            }
+        } else {
+            running_group_ = 0;
+        }
+        group_qr_join_running(running_group_);
         if (finished && linger_until_ == 0) {
             linger_until_ = now_ms + kLingerMs;
             GroupQrJoinConversation::Key transmit{}, receive{};
@@ -339,6 +350,8 @@ void BoardGroupJoinRuntime::advance(std::uint64_t now_ms) {
             }
             parts.desk->reset();
             parts.conversation.reset();
+            running_group_ = 0;
+            group_qr_join_running(0);
             linger_until_ = 0;
             awaiting_launch_ = false;
         }
@@ -568,6 +581,8 @@ void BoardGroupJoinRuntime::close() {
     closed_ = true;
     awaiting_launch_ = false;
     publish_group_join_progress({});
+    running_group_ = 0;
+    group_qr_join_running(0);
     if (!parts_) return;
     if (parts_->desk) parts_->desk->reset();
     parts_->conversation.reset();

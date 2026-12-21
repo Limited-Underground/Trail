@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, D-352 version check). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="version_update_app_title">Оновіть застосунок MeshTrail</string>
+    <string name="version_update_app_body">Вашому пристрою потрібен новіший застосунок MeshTrail. Доти повідомлення можна читати, але нічого не можна надіслати.</string>
+    <string name="version_update_device_title">Оновіть пристрій</string>
+    <string name="version_update_device_body">Цьому застосунку потрібне новіше програмне забезпечення на пристрої. Доти повідомлення можна читати, але нічого не можна надіслати.</string>
+    <string name="version_app_step">Рівень протоколу застосунку: %1$d</string>
+    <string name="version_device_step">Рівень протоколу пристрою: %1$d</string>
+    <string name="version_device_step_unknown">Рівень протоколу пристрою: не повідомлено</string>
+</resources>

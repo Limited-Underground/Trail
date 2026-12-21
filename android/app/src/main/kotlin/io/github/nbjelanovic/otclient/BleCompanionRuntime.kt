@@ -29,6 +29,7 @@ import io.github.nbjelanovic.otprotocol.CompanionAuthorizationClaimOutcome
 import io.github.nbjelanovic.otprotocol.CompanionAuthorizationClaimStart
 import io.github.nbjelanovic.otprotocol.CompanionAuthorizationProtocolInfo
 import io.github.nbjelanovic.otprotocol.CompanionAuthorizationProtocolInfoCodec
+import io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec
 import io.github.nbjelanovic.otprotocol.CompanionAuthorizationProvisionalEvidence
 import io.github.nbjelanovic.otprotocol.CompanionAuthorizationPurpose
 import io.github.nbjelanovic.otprotocol.CompanionAuthorizationResponsePhase
@@ -230,6 +231,11 @@ sealed interface BleGattEvent {
     data class StreamIndication(val value: ByteArray) : BleGattEvent
     /** I-242: the phone's received signal strength for this link, in dBm, as Android reports it. */
     data class RemoteSignalRead(val rssiDbm: Int) : BleGattEvent
+    /**
+     * #581 bench: the device refused the version check's write (an ATT error). A device from before the version check
+     * refuses the unknown kind 0x0d; the link goes on.
+     */
+    data object VersionCheckRefused : BleGattEvent
     data class Failed(val failure: BleGattFailure) : BleGattEvent
     data object Disconnected : BleGattEvent
 }
@@ -646,6 +652,10 @@ class BleCompanionRuntime(
             groupChatStore.refuse(guard ?: V1GroupSendGuard.NOT_CONNECTED, groupId)
             return false
         }
+        if (session.updateNeeded) {
+            groupChatStore.refuse(V1GroupSendGuard.UPDATE_NEEDED, groupId)
+            return false
+        }
         val laneHeld = pendingAction != null || pendingStatusRefresh != null || groupConfirmationSession?.busy == true
         if (!laneHeld) return configurationOperation { it.sendGroupText(groupId, text) }
         return session.sendGroupText(groupId, text, laneFree = false).also { scheduleGroupChat() }
@@ -703,10 +713,13 @@ class BleCompanionRuntime(
      */
     private fun submitDirectOther(action: V1DirectAction): Boolean {
         val session = configurationSession?.takeIf { state is BleRuntimeState.Ready }
-        if (session == null || deliveringObserver) {
+        if (session == null || deliveringObserver || session.updateNeeded) {
             if (directActionNeedsDevice(action)) {
-                directChatStore.notice = if (session == null) V1DirectChatRules.ACTION_NOT_CONNECTED
-                    else V1DirectChatRules.ACTION_APP_BUSY
+                directChatStore.notice = when {
+                    session == null -> V1DirectChatRules.ACTION_NOT_CONNECTED
+                    session.updateNeeded -> V1DirectChatRules.ACTION_UPDATE_NEEDED
+                    else -> V1DirectChatRules.ACTION_APP_BUSY
+                }
                 directChatStore.noticeChat = (action as? V1DirectAction.End)?.binding ?: (action as? V1DirectAction.Block)?.binding
                 directChatStore.noticePeer = null
             }
@@ -742,6 +755,10 @@ class BleCompanionRuntime(
         }
         if (session == null || guard != null) {
             directChatStore.refuse(guard ?: V1DirectSendGuard.NOT_CONNECTED, action.binding)
+            return false
+        }
+        if (session.updateNeeded) {
+            directChatStore.refuse(V1DirectSendGuard.UPDATE_NEEDED, action.binding)
             return false
         }
         val laneHeld = pendingAction != null || pendingStatusRefresh != null || groupConfirmationSession?.busy == true
@@ -1821,9 +1838,10 @@ class BleCompanionRuntime(
         textOutbox?.finishAttempt(id, result)
     }
 
+    // #581 review: the version check holds only the configuration lane, never the paired conversation.
     private fun textLaneBusy() = textConversation.busy || pendingAction != null ||
         pendingStatusRefresh != null || packetReceiver.pendingRequest || packetReceiver.activeEvent != null ||
-        configurationSession?.busy == true || groupConfirmationSession?.busy == true
+        configurationSession?.busyExceptCompatibility == true || groupConfirmationSession?.busy == true
 
     /** Text never supplies peer, identity, group, epoch or authority. */
     private fun sendTextNow(recipient: V1QuickStatusRecipient, text: String, outboxId: Long? = null): Boolean {
@@ -2023,8 +2041,9 @@ class BleCompanionRuntime(
         if (deliveringObserver) return false
         val ready = state as? BleRuntimeState.Ready ?: return false
         val lease = gattLease ?: return false
+        // #581 review: factory reset and status actions stay allowed while the version check waits (D-354).
         if (pendingAction != null || pendingStatusRefresh != null || textConversation.busy ||
-            configurationSession?.busy == true || groupConfirmationSession?.busy == true) return false
+            configurationSession?.busyExceptCompatibility == true || groupConfirmationSession?.busy == true) return false
         if (
             request.kind == CompanionActionKind.FACTORY_RESET &&
             (
@@ -2421,6 +2440,15 @@ class BleCompanionRuntime(
             if (!deliveringObserver && !deliveringAuthorizationObserver) acceptPhoneSignal(event.rssiDbm)
             return
         }
+        if (event is BleGattEvent.VersionCheckRefused) {
+            // #581 bench (2026-12-21, firmware 6e44e85f: "selected command refused kind=0x0d reason=3"): a device from
+            // before the version check refuses it. It is served as before, at once (TRANSITION, D-353).
+            if (state is BleRuntimeState.Ready && configurationSession?.compatibilityRefused() == true) {
+                armConfigurationTimeout()
+                pumpAutomaticConfiguration()
+            }
+            return
+        }
         if (deliveringAuthorizationObserver) {
             failAndRelease(BleRuntimeFailure.PROTOCOL_VIOLATION)
             return
@@ -2451,7 +2479,7 @@ class BleCompanionRuntime(
             is BleGattEvent.ProtectedProtocolInfoRead -> onProtectedProtocolInfo(companion, purpose, event.value)
             BleGattEvent.StreamIndicationsSubscribed -> onStreamSubscribed(companion)
             is BleGattEvent.StreamIndication -> onStreamValue(companion, event.value)
-            is BleGattEvent.RemoteSignalRead -> Unit
+            is BleGattEvent.RemoteSignalRead, BleGattEvent.VersionCheckRefused -> Unit
             is BleGattEvent.Failed -> {
                 val claimOwnsFailure = authorizationClaimOwnsFailure()
                 val quietReconnect = !claimOwnsFailure && event.failure == BleGattFailure.AUTHORIZATION_REJECTED &&
@@ -2977,11 +3005,14 @@ class BleCompanionRuntime(
         if(pumpingAutomaticConfiguration || deliveringObserver || state !is BleRuntimeState.Ready ||
             pendingAction!=null || pendingStatusRefresh!=null || groupConfirmationSession?.busy==true) return
         val session=configurationSession ?: return
+        // D-352: once the version check says the app or the device must be updated, only the name and time reads
+        // go on (the device still answers them); nothing else is sent.
+        val updateNeeded = session.updateNeeded
         // I-380: a Stop sharing that waited for its chat goes as soon as the device lists the chat, whatever screen
         // is open (and after an app restart).
-        if (!V1PendingStops.isEmpty()) sendPendingStops(session)
-        sendRememberedShares(session)
-        if (phoneGpsRunning) updatePhoneGps()
+        if (!updateNeeded && !V1PendingStops.isEmpty()) sendPendingStops(session)
+        if (!updateNeeded) sendRememberedShares(session)
+        if (!updateNeeded && phoneGpsRunning) updatePhoneGps()
         if (session.busy || (!locationCommands.ready() && !locationStaysOn.due(session.locationKeys()) &&
                 !session.groupSendWaiting && !session.groupActionWaiting &&
                 !automaticNameReadPending && !automaticTimeSyncPending &&
@@ -2998,6 +3029,11 @@ class BleCompanionRuntime(
             while(configurationSession===session && state is BleRuntimeState.Ready && pendingAction==null &&
                 pendingStatusRefresh==null && !session.busy && groupConfirmationSession?.busy!=true) {
                 when {
+                    session.updateNeeded -> when {
+                        automaticNameReadPending -> { automaticNameReadPending=false;session.readName() }
+                        automaticTimeSyncPending -> { automaticTimeSyncPending=false;session.synchronizeTime() }
+                        else -> break
+                    }
                     // A location tap (Share off above all) goes before any automatic question.
                     locationCommands.ready() -> if (!sendQueuedLocation(session) && !session.busy) continue
                     // I-331: a group text the person sent while the lane was held goes before any automatic question.
@@ -3035,6 +3071,8 @@ class BleCompanionRuntime(
         if(deliveringObserver || state !is BleRuntimeState.Ready || pendingAction!=null ||
             pendingStatusRefresh!=null || groupConfirmationSession?.busy==true) return false
         val session=configurationSession ?: return false
+        // D-352: the app or the device must be updated first; the screens say so.
+        if(session.updateNeeded) return false
         val result=operation(session)
         if(result) armConfigurationTimeout()
         pumpAutomaticConfiguration()
@@ -3103,6 +3141,9 @@ class BleCompanionRuntime(
             }
         }
         if(accepts(callbackGeneration) && configurationSession===session) displayTimeChanges=watcher else watcher?.close()
+        // D-352: the version check is the first command on a profile 5 link; the others wait for its answer (or,
+        // from a device before the version check, for the configuration timeout).
+        if(accepts(callbackGeneration) && configurationSession===session && session.checkCompatibility()) armConfigurationTimeout()
         pumpAutomaticConfiguration()
     }
     private fun armConfigurationTimeout() {
@@ -3531,6 +3572,22 @@ class BleCompanionRuntime(
         val configurationFrame = configurationInfo?.let {
             CompanionConfigurationCodec.decodeFrame(value, it.minorVersion, allowProfile06 = packetV1Enabled)
         }
+        // #581 review: a version check answer this app can't read (a later version byte, an unknown status) comes from
+        // a device newer than this app. It means "Update the MeshTrail app" for the command it answers, never a
+        // dropped link; one that answers nothing of ours is ignored.
+        if (configurationFrame == null && configurationInfo?.minorVersion == CompanionPublicProfileCodec.PROFILE &&
+            state is BleRuntimeState.Ready) {
+            val envelope = CompanionConfigurationCodec.decodeEnvelope(value, CompanionPublicProfileCodec.PROFILE)
+            if (envelope?.kind == CompanionCompatibilityCodec.RESPONSE_KIND) {
+                val session = configurationSession
+                if (envelope.sessionNonce.toLong() == (state as? BleRuntimeState.Ready)?.session?.sessionNonce &&
+                    session?.unreadableCompatibility(envelope.exchangeId) == true) {
+                    armConfigurationTimeout()
+                    pumpAutomaticConfiguration()
+                }
+                return
+            }
+        }
         // Only canonical OTDR pages share this kind with the bench authority response.
         if (benchTextPins != null && configurationInfo?.minorVersion == CompanionAuthorityCodec.PROFILE &&
             value.size > 6 && (value[6].toInt() and 255) == CompanionAuthorityCodec.RESPONSE_KIND &&
@@ -3564,7 +3621,7 @@ class BleCompanionRuntime(
         }
         if(configurationFrame?.kind in listOf(0x86,0x87,0x88,CompanionPublicProfileCodec.RESPONSE,
                 CompanionGroupConfigurationCodec.RESPONSE_KIND, CompanionLocationCodec.RESPONSE_KIND,
-                CompanionDirectConfigurationCodec.RESPONSE_KIND)) {
+                CompanionDirectConfigurationCodec.RESPONSE_KIND, CompanionCompatibilityCodec.RESPONSE_KIND)) {
             val frame = checkNotNull(configurationFrame)
             if(configurationSession?.receive(frame) == true) {
                 armConfigurationTimeout()
@@ -3572,6 +3629,8 @@ class BleCompanionRuntime(
                 if (frame.kind == CompanionGroupConfigurationCodec.RESPONSE_KIND ||
                     frame.kind == CompanionLocationCodec.RESPONSE_KIND ||
                     frame.kind == CompanionDirectConfigurationCodec.RESPONSE_KIND ||
+                    // D-352: the version check's answer lets the waiting commands go.
+                    frame.kind == CompanionCompatibilityCodec.RESPONSE_KIND ||
                     configurationSession?.groupSendWaiting == true ||
                     configurationSession?.groupActionWaiting == true) pumpAutomaticConfiguration()
                 return

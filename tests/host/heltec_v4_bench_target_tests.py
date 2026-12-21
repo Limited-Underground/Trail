@@ -443,6 +443,7 @@ def test_contract() -> None:
         "main/board_messaging_runtime.hpp",
         "main/board_group_join_runtime.cpp",  # F8 QR join over LoRa, Link Test only (D-170 b)
         "main/board_group_join_runtime.hpp",
+        "main/board_device_features.hpp",
         "main/board_group_messages_runtime.cpp",  # F8 member messages, Link Test only (D-170 b)
         "main/board_group_messages_runtime.hpp",
         "main/board_direct_runtime.cpp",  # F9 direct conversations, Link Test only (D-232)
@@ -3863,6 +3864,10 @@ def test_qr_join_keys_staged_before_commit():
             "keys->drop_staged()" in join, "kept commits must promote staged keys at start (#546)")
     storage = (TARGET / "main/pairing_nvs_storage.cpp").read_text(encoding="utf-8")
     require("QrPairKeys::kStageKey" in storage, "the pair key stage record must be admitted (#546)")
+    runtime = (TARGET / "main/companion_group_runtime.cpp").read_text(encoding="utf-8")
+    require("group_qr_join_running(running_group_);" in join and "group_qr_join_running(0);" in join and
+            "bool qr_join_running(std::uint64_t group) noexcept override" in runtime,
+            "a running admin join must block a new Invite for its group (#579 review)")
     stage = join[join.index("bool stage_pair_keys("):join.index("keys->stage(d.group, entry)")]
     require("!keys->can_take(d.group, peer)" in stage and
             "reclaim_pair_key_places(*keys, d.group, owner.fresh_groups_.data()" in stage and

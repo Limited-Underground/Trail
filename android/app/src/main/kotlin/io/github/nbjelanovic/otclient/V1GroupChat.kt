@@ -88,6 +88,8 @@ enum class V1GroupSendGuard(val notice: String) {
     WRITE_FAILED("Couldn't send. Your message is still in the box."),
     /** The link closed while the text waited its turn: it never left this phone. */
     LINK_CLOSED("Not sent: your device disconnected before your message went."),
+    /** D-354: the version check found the app or the device must be updated first. */
+    UPDATE_NEEDED("Not sent: the app or your device needs an update first."),
 }
 
 internal object V1GroupChatRules {
@@ -501,16 +503,22 @@ internal class BleGroupMessageSession(
     fun close() {
         closed = true
         pending = null
-        // I-331: texts still waiting for the lane never left this phone, and they left the box when tapped: the
-        // notice repeats them so the person can send them again once the device is back.
+        dropWaiting(V1GroupSendGuard.LINK_CLOSED)
+    }
+
+    /**
+     * I-331: texts still waiting for the lane never left this phone, and they left the box when tapped: the notice
+     * repeats them so the person can send them again (the link closed, or an update is needed first).
+     */
+    fun dropWaiting(guard: V1GroupSendGuard) {
         val lost = statusNext.toList() + textNext
         statusNext.clear()
         textNext.clear()
         // #450 review: one notice per group, listing only the texts meant for it.
         lost.groupBy { it.groupId }.forEach { (groupId, texts) ->
-            store.refuse(V1GroupSendGuard.LINK_CLOSED, groupId,
-                V1GroupChatRules.unsent(V1GroupSendGuard.LINK_CLOSED.notice, texts.map { it.text }))
+            store.refuse(guard, groupId, V1GroupChatRules.unsent(guard.notice, texts.map { it.text }))
         }
+        if (lost.isNotEmpty() && !closed) changed()
     }
 
     private fun nextTypedText(): Waiting? {

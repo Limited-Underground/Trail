@@ -62,6 +62,11 @@ CompanionAuthorizationProtocolInfoError validate_protocol_info(
     if (info.provisional_session_nonce == 0) {
         return CompanionAuthorizationProtocolInfoError::invalid_session_nonce;
     }
+    // D-353: a step is never zero, and the oldest app step served is not
+    // above this board's own step.
+    if (info.device_step == 0 || info.oldest_app_step == 0 || info.oldest_app_step > info.device_step) {
+        return CompanionAuthorizationProtocolInfoError::invalid_limit;
+    }
     return CompanionAuthorizationProtocolInfoError::none;
 }
 
@@ -176,6 +181,10 @@ encode_companion_authorization_protocol_info(
     write_u32_le(candidate.data() + 14, info.provisional_session_nonce);
     candidate[18] = 0;
     candidate[19] = 0;
+    write_u16_le(candidate.data() + 20, info.device_step);
+    write_u16_le(candidate.data() + 22, info.oldest_app_step);
+    write_u32_le(candidate.data() + 24, static_cast<std::uint32_t>(info.device_features));
+    write_u32_le(candidate.data() + 28, static_cast<std::uint32_t>(info.device_features >> 32));
 
     for (std::size_t index = 0; index < candidate.size(); ++index) {
         output.data[index] = candidate[index];
@@ -188,12 +197,13 @@ decode_companion_authorization_protocol_info(radio::ByteView encoded) {
     if (encoded.data == nullptr) {
         return {CompanionAuthorizationProtocolInfoError::invalid_argument, {}};
     }
-    if (encoded.size != kCompanionAuthorizationProtocolInfoBytes ||
+    // D-353: at least the 32 bytes of major 1; a longer value is read and
+    // its tail ignored. The minor is informational.
+    if (encoded.size < kCompanionAuthorizationProtocolInfoBytes ||
         !has_protocol_info_magic(encoded.data)) {
         return {CompanionAuthorizationProtocolInfoError::malformed, {}};
     }
-    if (encoded.data[4] != kCompanionAuthorizationProtocolMajor ||
-        encoded.data[5] != kCompanionAuthorizationProtocolMinor) {
+    if (encoded.data[4] != kCompanionAuthorizationProtocolMajor) {
         return {CompanionAuthorizationProtocolInfoError::unsupported_version,
                 {}};
     }
@@ -210,6 +220,10 @@ decode_companion_authorization_protocol_info(radio::ByteView encoded) {
     info.max_fragment_count = encoded.data[12];
     info.max_active_controllers = encoded.data[13];
     info.provisional_session_nonce = read_u32_le(encoded.data + 14);
+    info.device_step = read_u16_le(encoded.data + 20);
+    info.oldest_app_step = read_u16_le(encoded.data + 22);
+    info.device_features = static_cast<std::uint64_t>(read_u32_le(encoded.data + 24)) |
+                           static_cast<std::uint64_t>(read_u32_le(encoded.data + 28)) << 32;
     const auto validation = validate_protocol_info(info);
     if (validation != CompanionAuthorizationProtocolInfoError::none) {
         return {validation, {}};
@@ -485,6 +499,9 @@ CompanionGattAuthorizationLifecycle::read_protocol_info(
         static_cast<std::uint8_t>(kCompanionMaxFragmentCount),
         1,
         session_nonce_,
+        kProtocolStep,
+        kOldestAppStep,
+        policy_.device_features,
     };
     const auto encoded =
         encode_companion_authorization_protocol_info(info, output);

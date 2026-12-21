@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, D-352 version check). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="version_update_app_title">Ažurirajte aplikaciju MeshTrail</string>
+    <string name="version_update_app_body">Vaš uređaj treba noviju aplikaciju MeshTrail. Do tada su poruke čitljive, ali ništa se ne može poslati.</string>
+    <string name="version_update_device_title">Ažurirajte uređaj</string>
+    <string name="version_update_device_body">Ova aplikacija treba noviji softver na uređaju. Do tada su poruke čitljive, ali ništa se ne može poslati.</string>
+    <string name="version_app_step">Razina protokola aplikacije: %1$d</string>
+    <string name="version_device_step">Razina protokola uređaja: %1$d</string>
+    <string name="version_device_step_unknown">Razina protokola uređaja: nije javljena</string>
+</resources>

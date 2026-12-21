@@ -89,6 +89,8 @@ private:
     // (30 s, doubling to 10 minutes), so a failing store is not written every pass.
     std::uint64_t reconcile_at_{0}, reconcile_backoff_ms_{0};
     std::array<std::uint64_t, 4> fresh_groups_{};
+    // #579 review: the group of this admin's started, unfinished join (0: none).
+    std::uint64_t running_group_{0};
     std::size_t fresh_next_{0};
     bool awaiting_launch_{false};
     bool recovery_checked_{false};

@@ -7,13 +7,18 @@
 #include "opentrail/companion_authorization.hpp"
 #include "opentrail/companion_authorization_wire.hpp"
 #include "opentrail/companion_gatt_session.hpp"
+#include "opentrail/companion_compatibility.hpp"
 
 namespace opentrail::companion {
 class CompanionPacketOwnerChannel;
 
-inline constexpr std::uint8_t kCompanionAuthorizationProtocolMajor = 0;
-inline constexpr std::uint8_t kCompanionAuthorizationProtocolMinor = 1;
-inline constexpr std::size_t kCompanionAuthorizationProtocolInfoBytes = 20;
+// V1 version check (D-353): major 1 is the 32-byte info with the protocol step,
+// the oldest app step served and the feature bits (companion_compatibility.hpp).
+// From V1 on the layout only grows: a reader takes at least 32 bytes, ignores
+// the rest, and treats the minor as informational.
+inline constexpr std::uint8_t kCompanionAuthorizationProtocolMajor = 1;
+inline constexpr std::uint8_t kCompanionAuthorizationProtocolMinor = 0;
+inline constexpr std::size_t kCompanionAuthorizationProtocolInfoBytes = 32;
 inline constexpr std::uint8_t kCompanionAuthorizationClaimCapability = 0x10U;
 inline constexpr std::uint8_t kCompanionAuthorizationCapabilityMask =
     kCompanionKnownCapabilityMask | kCompanionAuthorizationClaimCapability;
@@ -48,6 +53,10 @@ struct CompanionAuthorizationProtocolInfo {
         static_cast<std::uint8_t>(kCompanionMaxFragmentCount)};
     std::uint8_t max_active_controllers{1};
     std::uint32_t provisional_session_nonce{0};
+    // D-353: bytes 20-31.
+    std::uint16_t device_step{kProtocolStep};
+    std::uint16_t oldest_app_step{kOldestAppStep};
+    std::uint64_t device_features{0};
 };
 
 enum class CompanionAuthorizationProtocolInfoError : std::uint8_t {
@@ -172,6 +181,8 @@ public:
 struct CompanionGattAuthorizationPolicy {
     std::uint64_t indication_timeout_ms{5000};
     std::uint64_t claim_timeout_ms{30000};
+    // D-353: the feature bits this board advertises in its Protocol Info.
+    std::uint64_t device_features{0};
 };
 
 enum class CompanionGattAuthorizationPhase : std::uint8_t {

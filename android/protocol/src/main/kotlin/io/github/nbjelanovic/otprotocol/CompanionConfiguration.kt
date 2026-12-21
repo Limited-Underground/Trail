@@ -159,6 +159,11 @@ object CompanionConfigurationCodec {
                 CompanionDirectConfigurationCodec.decodeCommand(payload) != null
             CompanionDirectConfigurationCodec.RESPONSE_KIND -> minorVersion == CompanionPublicProfileCodec.PROFILE &&
                 CompanionDirectConfigurationCodec.decodeResult(payload) != null
+            // The V1 version check (D-352): on profile 5 only.
+            CompanionCompatibilityCodec.REQUEST_KIND -> minorVersion == CompanionPublicProfileCodec.PROFILE &&
+                CompanionCompatibilityCodec.decodeRequest(payload) != null
+            CompanionCompatibilityCodec.RESPONSE_KIND -> minorVersion == CompanionPublicProfileCodec.PROFILE &&
+                CompanionCompatibilityCodec.decodeReply(payload) != null
             7 -> minorVersion == CompanionConfirmationCodec.PROFILE && CompanionConfirmationCodec.decode(payload)?.op in listOf(1,2,3)
             0x89 -> minorVersion == CompanionConfirmationCodec.PROFILE && CompanionConfirmationCodec.decode(payload)?.op in listOf(4,5)
             CompanionPublicProfileCodec.REQUEST -> (minorVersion == CompanionPublicProfileCodec.PROFILE || allowProfile06 && minorVersion == PROVISIONAL_RADIO_PROFILE) &&
@@ -192,6 +197,18 @@ object CompanionConfigurationCodec {
         val payload=bytes.copyOfRange(20,bytes.size);val kind=u8(bytes,6)
         if(session==0u || exchange==0u || !validPayload(kind,payload,u8(bytes,5),allowProfile06)) return null
         return CompanionConfigurationFrame(kind,session,exchange,payload,u8(bytes,5))
+    }
+
+    /**
+     * #581 review: the frame's envelope alone (magic, profile, session, exchange, length), with its payload unchecked.
+     * Only for telling a version check answer this app can't read from a broken frame.
+     */
+    fun decodeEnvelope(bytes: ByteArray, expectedMinorVersion: Int): CompanionConfigurationFrame? {
+        if(bytes.size !in 20..MAX_RECORD_BYTES || !magic(bytes,frameMagic) || u8(bytes,4)!=0 || u8(bytes,5)!=expectedMinorVersion ||
+            u8(bytes,7)!=0 || u8(bytes,16)!=0 || u8(bytes,17)!=1 || get(bytes,18,2).toInt()!=bytes.size-20) return null
+        val session=get(bytes,8,4).toUInt();val exchange=get(bytes,12,4).toUInt()
+        if(session==0u || exchange==0u) return null
+        return CompanionConfigurationFrame(u8(bytes,6),session,exchange,bytes.copyOfRange(20,bytes.size),expectedMinorVersion)
     }
 
     private fun magic(bytes: ByteArray, expected: ByteArray) = expected.indices.all { bytes[it]==expected[it] }
