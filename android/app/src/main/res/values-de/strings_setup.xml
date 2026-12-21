@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 device setup). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="setup_title">Gerät einrichten</string>
+    <string name="setup_step">Schritt %1$d von %2$d</string>
+    <string name="setup_find_title">Dein MeshTrail-Gerät finden</string>
+    <string name="setup_connect_title">Telefon verbinden</string>
+    <string name="setup_name_title">Gerät benennen</string>
+    <string name="setup_region_title">Funkregion wählen</string>
+    <string name="setup_profile_title">Wie andere dich sehen</string>
+    <string name="setup_ready_title">Alles bereit</string>
+    <string name="setup_find_body">Halte dein Gerät in der Nähe und vergleiche den Namen auf seinem Bildschirm.</string>
+    <string name="setup_connect_body">Gib die PIN von deinem Gerätebildschirm ein, wenn Android danach fragt.</string>
+    <string name="setup_name_body">Wähle einen Namen, den du wiedererkennst. Dieser Name erscheint auch auf dem Display deines Geräts.</string>
+    <string name="setup_region_body">Wähle die Region, in der du dein Gerät verwendest.</string>
+    <string name="setup_profile_body">Wähle den Namen, den Personen in der Nähe finden können. Sie müssen einen Chat anfragen, bevor sie dir schreiben.</string>
+    <string name="setup_ready_body">Die Einrichtung ist abgeschlossen.\nÖffne Nachrichten, um loszulegen.</string>
+    <string name="setup_match_question">Stimmt das mit dem Namen auf deinem Gerät überein?</string>
+    <string name="setup_match_button">Das ist mein Gerät</string>
+    <string name="setup_waiting_accept">Warte darauf, dass dein Gerät dieses Telefon annimmt.</string>
+    <string name="setup_device_name_label">Gerätename</string>
+    <string name="setup_save_name">Auf dem Gerät speichern</string>
+    <string name="setup_regions_waiting">Warte auf die Regionsliste deines Geräts.\nDein Gerät braucht vielleicht ein Update.</string>
+    <string name="setup_save_region">Speichern und Region prüfen</string>
+    <string name="setup_display_name_label">Dein Anzeigename</string>
+    <string name="setup_visible_title">Für Personen in der Nähe sichtbar</string>
+    <string name="setup_visible_body">Dein Standort und deine Gruppe werden dabei nicht geteilt.</string>
+    <string name="setup_save_profile">Profil speichern</string>
+    <string name="setup_open_messages">Nachrichten öffnen</string>
+    <string name="setup_later">Später einrichten</string>
+</resources>

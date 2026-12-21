@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 device setup). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="setup_title">Postavite uređaj</string>
+    <string name="setup_step">Korak %1$d od %2$d</string>
+    <string name="setup_find_title">Pronađite svoj MeshTrail uređaj</string>
+    <string name="setup_connect_title">Povežite telefon</string>
+    <string name="setup_name_title">Dajte ime uređaju</string>
+    <string name="setup_region_title">Odaberite radijsku regiju</string>
+    <string name="setup_profile_title">Kako vas drugi vide</string>
+    <string name="setup_ready_title">Spremni ste</string>
+    <string name="setup_find_body">Držite uređaj blizu i usporedite ime na njegovu zaslonu.</string>
+    <string name="setup_connect_body">Upišite PIN sa zaslona uređaja kad Android zatraži.</string>
+    <string name="setup_name_body">Odaberite ime koje prepoznajete. To će se ime prikazati i na zaslonu uređaja.</string>
+    <string name="setup_region_body">Odaberite regiju u kojoj koristite uređaj.</string>
+    <string name="setup_profile_body">Odaberite ime koje ljudi u blizini mogu pronaći. Moraju zatražiti razgovor prije nego što vam pišu.</string>
+    <string name="setup_ready_body">Postavljanje je dovršeno.\nOtvorite Poruke za početak.</string>
+    <string name="setup_match_question">Odgovara li ovo imenu na vašem uređaju?</string>
+    <string name="setup_match_button">Ovo je moj uređaj</string>
+    <string name="setup_waiting_accept">Čeka se da uređaj prihvati ovaj telefon.</string>
+    <string name="setup_device_name_label">Ime uređaja</string>
+    <string name="setup_save_name">Spremi na uređaj</string>
+    <string name="setup_regions_waiting">Čeka se popis regija s uređaja.\nUređaj možda treba ažuriranje.</string>
+    <string name="setup_save_region">Spremi i provjeri regiju</string>
+    <string name="setup_display_name_label">Vaše prikazano ime</string>
+    <string name="setup_visible_title">Vidljivo ljudima u blizini</string>
+    <string name="setup_visible_body">Vaša lokacija i grupa ne dijele se pronalaženjem.</string>
+    <string name="setup_save_profile">Spremi profil</string>
+    <string name="setup_open_messages">Otvori Poruke</string>
+    <string name="setup_later">Postavi kasnije</string>
+</resources>

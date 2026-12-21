@@ -27,6 +27,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -76,10 +77,10 @@ fun V1OnboardingScreen(
         modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Set up your device", style = MaterialTheme.typography.headlineMedium,
+        Text(stringResource(R.string.setup_title), style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.semantics { heading() })
         if (showStepNumber && state.stage != V1SetupStage.COMPLETE) {
-            Text("Step ${state.stage.ordinal + 1} of 5")
+            Text(stringResource(R.string.setup_step, state.stage.ordinal + 1, 5))
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             if (maxWidth >= 720.dp) {
@@ -104,28 +105,22 @@ fun V1OnboardingScreen(
 
 @Composable
 private fun V1OnboardingExplanation(state: V1OnboardingScreenState) {
-    val title = when (state.stage) {
-        V1SetupStage.MATCH_DEVICE -> "Find your MeshTrail device"
-        V1SetupStage.SECURE_PAIR_AND_AUTHORIZE -> "Connect your phone"
-        V1SetupStage.NAME_DEVICE -> "Name your device"
-        V1SetupStage.CONFIRM_RADIO_REGION -> "Choose your radio region"
-        V1SetupStage.PUBLIC_PROFILE -> "How people see you"
-        V1SetupStage.COMPLETE -> "You're ready"
-    }
-    val explanation = when (state.stage) {
-        V1SetupStage.MATCH_DEVICE ->
-            "Keep your device nearby and match the name on its screen."
-        V1SetupStage.SECURE_PAIR_AND_AUTHORIZE ->
-            "Enter the PIN on your device screen when Android asks."
-        V1SetupStage.NAME_DEVICE ->
-            "Choose a name you recognize. This name will also appear on your device's display."
-        V1SetupStage.CONFIRM_RADIO_REGION ->
-            "Choose the region where you use your device."
-        V1SetupStage.PUBLIC_PROFILE ->
-            "Choose the name nearby people can discover. They must request a chat before sending you messages."
-        V1SetupStage.COMPLETE ->
-            "Device setup is complete.\nOpen Messages to get started."
-    }
+    val title = stringResource(when (state.stage) {
+        V1SetupStage.MATCH_DEVICE -> R.string.setup_find_title
+        V1SetupStage.SECURE_PAIR_AND_AUTHORIZE -> R.string.setup_connect_title
+        V1SetupStage.NAME_DEVICE -> R.string.setup_name_title
+        V1SetupStage.CONFIRM_RADIO_REGION -> R.string.setup_region_title
+        V1SetupStage.PUBLIC_PROFILE -> R.string.setup_profile_title
+        V1SetupStage.COMPLETE -> R.string.setup_ready_title
+    })
+    val explanation = stringResource(when (state.stage) {
+        V1SetupStage.MATCH_DEVICE -> R.string.setup_find_body
+        V1SetupStage.SECURE_PAIR_AND_AUTHORIZE -> R.string.setup_connect_body
+        V1SetupStage.NAME_DEVICE -> R.string.setup_name_body
+        V1SetupStage.CONFIRM_RADIO_REGION -> R.string.setup_region_body
+        V1SetupStage.PUBLIC_PROFILE -> R.string.setup_profile_body
+        V1SetupStage.COMPLETE -> R.string.setup_ready_body
+    })
     Text(title, style = MaterialTheme.typography.titleLarge,
         modifier = Modifier.semantics { heading() })
     Text(explanation, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -146,19 +141,19 @@ private fun V1OnboardingFields(
             state.setupLabel?.let { label ->
                 V1SetupCard {
                     Text(label, style = MaterialTheme.typography.headlineSmall)
-                    Text("Does this match the name on your device?")
+                    Text(stringResource(R.string.setup_match_question))
                     Button(
                         onClick = { onAction(V1OnboardingUiAction.MatchDevice(label)) },
                         enabled = enabled && V1SetupLabel.create(label) != null,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("This is my device") }
+                    ) { Text(stringResource(R.string.setup_match_button)) }
                 }
             }
         }
         V1SetupStage.SECURE_PAIR_AND_AUTHORIZE -> {
             state.setupLabel?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
             connectionContent()
-            Text("Waiting for your device to accept this phone.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.setup_waiting_accept), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         V1SetupStage.NAME_DEVICE -> {
             var name by rememberSaveable(state.setupLabel) { mutableStateOf(state.deviceName) }
@@ -166,7 +161,7 @@ private fun V1OnboardingFields(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { if (it.length <= V1_DEVICE_NAME_MAX_CHARS) name = it },
-                    label = { Text("Device name") },
+                    label = { Text(stringResource(R.string.setup_device_name_label)) },
                     supportingText = { Text("${name.length}/$V1_DEVICE_NAME_MAX_CHARS") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -175,7 +170,7 @@ private fun V1OnboardingFields(
                     onClick = { onAction(V1OnboardingUiAction.SaveDeviceName(name.trim())) },
                     enabled = enabled && V1DeviceName.create(name.trim()) != null,
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Save to device") }
+                ) { Text(stringResource(R.string.setup_save_name)) }
             }
         }
         V1SetupStage.CONFIRM_RADIO_REGION -> {
@@ -183,7 +178,7 @@ private fun V1OnboardingFields(
             var selectedCode by rememberSaveable(state.setupLabel) { mutableStateOf<String?>(null) }
             V1SetupCard {
                 if (state.availableRegions.isEmpty()) {
-                    Text("Waiting for your device's list of regions.\nYour device may need an update.")
+                    Text(stringResource(R.string.setup_regions_waiting))
                 }
                 state.availableRegions.forEach { region ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -200,7 +195,7 @@ private fun V1OnboardingFields(
                     onClick = { selected?.let { onAction(V1OnboardingUiAction.VerifyRegion(it)) } },
                     enabled = enabled && selected != null,
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Save and check region") }
+                ) { Text(stringResource(R.string.setup_save_region)) }
             }
         }
         V1SetupStage.PUBLIC_PROFILE -> {
@@ -208,12 +203,12 @@ private fun V1OnboardingFields(
             var visible by rememberSaveable(state.setupLabel) { mutableStateOf(state.publiclyDiscoverable) }
             V1SetupCard {
                 OutlinedTextField(name, { if (it.length <= V1_PUBLIC_NAME_MAX_CHARS) name = it },
-                    label = { Text("Your display name") }, singleLine = true,
+                    label = { Text(stringResource(R.string.setup_display_name_label)) }, singleLine = true,
                     modifier = Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
-                        Text("Visible to nearby people", style = MaterialTheme.typography.titleMedium)
-                        Text("Your location and group are not shared through discovery.")
+                        Text(stringResource(R.string.setup_visible_title), style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.setup_visible_body))
                     }
                     Switch(checked = visible, onCheckedChange = { visible = it }, enabled = !state.isBusy)
                 }
@@ -221,17 +216,17 @@ private fun V1OnboardingFields(
                     onClick = { onAction(V1OnboardingUiAction.SavePublicProfile(name.trim(), visible)) },
                     enabled = enabled && V1PublicName.create(name.trim()) != null,
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Save profile") }
+                ) { Text(stringResource(R.string.setup_save_profile)) }
             }
         }
         V1SetupStage.COMPLETE -> Button(
             onClick = { onAction(V1OnboardingUiAction.Finish) }, enabled = enabled,
             modifier = Modifier.fillMaxWidth(),
-        ) { Text("Open Messages") }
+        ) { Text(stringResource(R.string.setup_open_messages)) }
     }
     if (state.stage != V1SetupStage.COMPLETE) {
         TextButton(onClick = { onAction(V1OnboardingUiAction.Back) }, enabled = !state.isBusy) {
-            Text("Set up later")
+            Text(stringResource(R.string.setup_later))
         }
     }
 }
