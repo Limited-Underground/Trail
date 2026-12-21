@@ -159,6 +159,9 @@ internal object V1DirectChatRules {
      */
     const val WAITING_FOR_ACCEPT = "Waiting for them to answer"
 
+    /** I-442 (D-264): this phone's device is off; what is written now is kept and goes once it is back. */
+    const val SENDS_WHEN_BACK = "Your device isn't connected. Messages you send now go when it's back."
+
     fun deliveryText(message: V1DirectMessage, awaitingAccept: Boolean): String =
         if (awaitingAccept && message.outgoing && message.delivery != CompanionDirectDelivery.DELIVERED &&
             message.delivery != CompanionDirectDelivery.COLLECTED) WAITING_FOR_ACCEPT else deliveryText(message)
