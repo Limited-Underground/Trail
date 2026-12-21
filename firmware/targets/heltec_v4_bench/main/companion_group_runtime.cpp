@@ -109,6 +109,7 @@ GroupMessageHandler g_message_handler = nullptr;
 void* g_message_context = nullptr;
 MemberAcceptedHandler g_accepted_handler = nullptr;
 void* g_accepted_context = nullptr;
+std::uint64_t g_qr_join_running = 0;  // #579 review: app task only
 LeaveHandler g_leave_handler = nullptr;
 void* g_leave_context = nullptr;
 JoinCompletedHandler g_join_completed_handler = nullptr;
@@ -182,6 +183,10 @@ public:
             return direct->sign_qr_join_frame(bytes, size, out);
 #endif
         return ::opentrail::targets::heltec_v4_bench::sign_retained_qr_join_frame(bytes, size, out);
+    }
+
+    bool qr_join_running(std::uint64_t group) noexcept override {
+        return group != 0 && g_qr_join_running == group;
     }
 
     bool request_leave(std::uint64_t group) noexcept override {
@@ -456,6 +461,8 @@ int group_leave_kept(std::uint64_t& group, std::uint32_t& version) {
     version = leave.version;
     return 1;
 }
+
+void group_qr_join_running(std::uint64_t group) { g_qr_join_running = group; }
 
 void group_leave_done(std::uint64_t group) {
     KeptLeave leave{};
