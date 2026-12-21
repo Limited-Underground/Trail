@@ -79,9 +79,16 @@ internal fun V1BoardGroupPanel(
     val known = remember(groups, namesChanged) {
         groups.associate { it.groupId to V1GroupNameEntry(names.name(it.groupId), names.administrator(it.groupId)) }
     }
-    fun nameOf(group: V1BoardGroupSummary) = known[group.groupId]?.name ?: V1GroupNameRules.FALLBACK
+    // A page that holds its group while the device answers (the groups are empty then) reads the phone's record.
+    fun nameOf(group: V1BoardGroupSummary) =
+        (if (group.groupId in known) known[group.groupId]?.name else names.name(group.groupId)) ?: V1GroupNameRules.FALLBACK
+    fun administratorOf(group: V1BoardGroupSummary) =
+        if (group.groupId in known) known[group.groupId]?.administrator else names.administrator(group.groupId)
     var newName by rememberSaveable { mutableStateOf("") }
     var pendingName by rememberSaveable { mutableStateOf<String?>(null) }
+    // D-360: whoever creates a Required group agrees to share first, then shares from the start like every member.
+    var agreeingToCreate by rememberSaveable { mutableStateOf(false) }
+    var shareAfterCreate by rememberSaveable { mutableStateOf(false) }
     // After a join with sharing chosen, sharing starts once the group shows on the device.
     var shareAfterJoin by rememberSaveable { mutableStateOf<Long?>(null) }
     // A confirmation never moves to a different attachment or roster snapshot.
@@ -107,6 +114,11 @@ internal fun V1BoardGroupPanel(
             if (names.save(id, name, administrator = true)) newName = ""
             pendingName = null
             namesChanged++
+        }
+        // D-360: the same start as a member's "Share and join": once the device lists the group, sharing goes on.
+        if (id != null && shareAfterCreate) {
+            shareAfterJoin = id.toLong()
+            shareAfterCreate = false
         }
     }
     val latestLocationAuthority by rememberUpdatedState(locationAuthority)
@@ -206,11 +218,17 @@ internal fun V1BoardGroupPanel(
     val page = V1GroupPage.parse(pageKey)
     fun open(target: V1GroupPage) { pageKey = target.key }
     BackHandler(enabled = page != V1GroupPage.List) { open(page.parent) }
-    val opened = page.owner?.let { target -> groups.firstOrNull(target::matches) }
+    val listed = page.owner?.let { target -> groups.firstOrNull(target::matches) }
+    // 2026-12-21 bench: each action (Invite, Accept, Leave, Refresh) empties the groups until the device answers. The
+    // page keeps showing its group meanwhile, with every action off, and never closes for that; Invite then left the
+    // person on the list with no QR.
+    val held = remember(pageKey) { arrayOfNulls<V1BoardGroupSummary>(1) }
+    if (listed != null) held[0] = listed
+    val opened = listed ?: held[0]?.takeIf { currentRoster && state.busy }
     // A group that left the device (cleared, or the read no longer lists it) closes its pages; a member who left the
     // roster closes theirs; Group settings is only the administrator's, and only while the group is live.
-    LaunchedEffect(page, opened, currentRoster) {
-        if (!currentRoster) return@LaunchedEffect
+    LaunchedEffect(page, opened, currentRoster, state.busy) {
+        if (!currentRoster || state.busy) return@LaunchedEffect
         when {
             page.owner != null && opened == null -> open(V1GroupPage.List)
             page is V1GroupPage.Member && opened != null && page.index !in opened.members.indices -> open(page.group)
@@ -238,9 +256,12 @@ internal fun V1BoardGroupPanel(
         state.joinProgress?.takeIf { currentRoster && joinNoteShown(state, readingJoined) }?.let { V1BoardGroupJoinProgressCard(it) }
     }
     val canJoinCreate = currentRoster && state.canCreate
+    // A new invitation shows at the top of the page, so the page scrolls up to it.
+    val scroll = rememberScrollState()
+    LaunchedEffect(state.invite) { if (state.invite != null) scroll.animateScrollTo(0) }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         when (page) {
@@ -256,6 +277,9 @@ internal fun V1BoardGroupPanel(
                     onCreate = { open(V1GroupPage.Create) },
                 )
                 confirmationContent()
+                // A live invitation's QR shows here too, for whoever comes back to the list.
+                state.invite?.takeIf { invite -> currentRoster && groups.any { it.groupId == invite.groupId } }
+                    ?.let { V1BoardGroupInviteCard(it) }
                 joinNote()
                 groups.forEach { group -> V1GroupListRow(nameOf(group)) { open(V1GroupPage.Group(group)) } }
             }
@@ -288,9 +312,25 @@ internal fun V1BoardGroupPanel(
                     onRuleChange = { rule = it },
                     canChange = canChange,
                 ) {
-                    pendingName = V1GroupNameRules.clean(newName)
-                    // I-158: the device keeps the name in the signed roster, so every member sees it.
-                    send(V1BoardGroupAction.Create(rule.wireValue, pendingName))
+                    if (rule == V1BoardGroupLocation.REQUIRED) agreeingToCreate = true else {
+                        pendingName = V1GroupNameRules.clean(newName)
+                        shareAfterCreate = false
+                        // I-158: the device keeps the name in the signed roster, so every member sees it.
+                        send(V1BoardGroupAction.Create(rule.wireValue, pendingName))
+                    }
+                }
+                if (agreeingToCreate && canJoinCreate && rule == V1BoardGroupLocation.REQUIRED) {
+                    V1GroupCreateRequiredDialog(
+                        name = V1GroupNameRules.clean(newName) ?: V1GroupNameRules.FALLBACK,
+                        canChange = canChange,
+                        onDismiss = { agreeingToCreate = false },
+                    ) {
+                        agreeingToCreate = false
+                        pendingName = V1GroupNameRules.clean(newName)
+                        shareAfterCreate = true
+                        send(V1BoardGroupAction.Create(rule.wireValue, pendingName))
+                        if (actionDidNotStart) shareAfterCreate = false
+                    }
                 }
             }
             is V1GroupPage.Group -> {
@@ -302,7 +342,7 @@ internal fun V1BoardGroupPanel(
                 if (group != null) {
                     V1BoardGroupScreen(
                         group,
-                        administrator = known[group.groupId]?.administrator,
+                        administrator = administratorOf(group),
                         canChange = canChange,
                         leaving = group.groupId in state.leaving,
                         invite = state.invite?.takeIf { currentRoster && it.groupId == group.groupId },
@@ -325,7 +365,7 @@ internal fun V1BoardGroupPanel(
                         onClear = { clearingKey = V1GroupDialogKey(group) },
                         onOpenChat = onOpenChat?.let { openChat -> { openChat(group) } },
                         // 2.8: Group settings only on the administrator's phone.
-                        onSettings = if (known[group.groupId]?.administrator == true) {
+                        onSettings = if (administratorOf(group) == true) {
                             { open(V1GroupPage.Settings(page)) }
                         } else null,
                         onOpenMember = { index -> open(V1GroupPage.Member(page, index)) },
@@ -360,7 +400,7 @@ internal fun V1BoardGroupPanel(
                 val group = opened
                 val member = group?.members?.getOrNull(page.index)
                 val name = group?.let(::nameOf) ?: names.name(page.group.groupId) ?: V1GroupNameRules.FALLBACK
-                val administrator = group?.let { known[it.groupId]?.administrator }
+                val administrator = group?.let(::administratorOf)
                 val you = member != null && member.administrator && administrator == true
                 V1PageHeader(
                     when {
@@ -518,6 +558,10 @@ private fun V1BoardGroupScreen(
         OutlinedButton(enabled = canChange, onClick = onClear) { Text("Clear") }
         return
     }
+    // 2026-12-21 bench: a live invitation's QR and countdown, and then the join under way, come first on either tab,
+    // so the person showing the code finds it without scrolling.
+    invite?.let { V1BoardGroupInviteCard(it) }
+    joinProgress?.let { V1BoardGroupJoinProgressCard(it) }
     // I-151: the group's rule, the new-group choice and this device's status are labelled apart.
     val location = V1BoardGroupLocation.entries.firstOrNull { it.wireValue == group.locationRule }?.label ?: "Unknown"
     Text("Group rule: location sharing ${location.lowercase()}", style = MaterialTheme.typography.bodyLarge)
@@ -568,8 +612,6 @@ private fun V1BoardGroupScreen(
                 }
             }
         }
-        invite?.let { V1BoardGroupInviteCard(it) }
-        joinProgress?.let { V1BoardGroupJoinProgressCard(it) }
     }
     // I-425: a leave the device took waits until the administrator's device takes this one off the group.
     if (leaving) {
@@ -834,6 +876,56 @@ internal fun V1BoardGroupJoin(canChange: Boolean, heading: Boolean = true, onJoi
     }
 }
 
+/** A Required group's phone GPS check, for joining and for creating (D-360). */
+@Composable
+private fun V1RequiredShareGps(gps: V1PhoneGpsReading) {
+    when (gps.state) {
+        V1PhoneGpsState.ALLOW -> {
+            Text("Allow phone location to continue.")
+            OutlinedButton(onClick = gps.askPermission) { Text("Allow phone location") }
+        }
+        V1PhoneGpsState.TURN_ON -> {
+            Text("Turn on phone location to continue.")
+            OutlinedButton(onClick = gps.openSettings) { Text("Turn on phone location") }
+        }
+        V1PhoneGpsState.OFF, V1PhoneGpsState.WAITING -> Text("Waiting for phone GPS.")
+        V1PhoneGpsState.READY -> Text("Your phone found its position.")
+    }
+}
+
+/**
+ * D-360: creating a Required group asks the creator for the same agreement members give when they join, and the same
+ * phone GPS check; the creator then shares from the start like every member.
+ */
+@Composable
+private fun V1GroupCreateRequiredDialog(name: String, canChange: Boolean, onDismiss: () -> Unit, onCreate: () -> Unit) {
+    var agreed by remember { mutableStateOf(false) }
+    val gps = rememberV1PhoneGps(active = agreed)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Create $name?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // The members' agreement, with the creator's own last line.
+                Text(stringResource(R.string.group_create_rule_required))
+                if (agreed) V1RequiredShareGps(gps)
+            }
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                if (!agreed) {
+                    TextButton(enabled = canChange, onClick = { agreed = true }) { Text("Agree to share") }
+                } else {
+                    TextButton(enabled = canChange && gps.state == V1PhoneGpsState.READY, onClick = onCreate) {
+                        Text("Create group")
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
+}
+
 /** Joining follows the group's location rule (designed in `V1GroupScreens`): refusing never joins. */
 @Composable
 private fun V1GroupJoinDialog(
@@ -851,20 +943,7 @@ private fun V1GroupJoinDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(joinRuleText(invite.locationRule)))
-                if (required && agreed) {
-                    when (gps.state) {
-                        V1PhoneGpsState.ALLOW -> {
-                            Text("Allow phone location to continue.")
-                            OutlinedButton(onClick = gps.askPermission) { Text("Allow phone location") }
-                        }
-                        V1PhoneGpsState.TURN_ON -> {
-                            Text("Turn on phone location to continue.")
-                            OutlinedButton(onClick = gps.openSettings) { Text("Turn on phone location") }
-                        }
-                        V1PhoneGpsState.OFF, V1PhoneGpsState.WAITING -> Text("Waiting for phone GPS.")
-                        V1PhoneGpsState.READY -> Text("Your phone found its position.")
-                    }
-                }
+                if (required && agreed) V1RequiredShareGps(gps)
             }
         },
         confirmButton = {

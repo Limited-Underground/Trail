@@ -196,6 +196,8 @@ public:
               std::uint32_t epoch) {
         namespace qr = identity::roster::qr;
         if (side_ != Side::joiner || phase_ != Phase::idle) return false;
+        // The join starts now: it runs to its own limit, not the invite's.
+        timing.handshake_started = outer_.now();
         qr::Descriptor descriptor{};
         qr::Start start{};
         start.epoch = epoch;
@@ -505,7 +507,10 @@ private:
         RadioFrame reply{};
         if (!qr::resolve_start(frame, invites, signer_.public_key(), now, crypto_, slot) ||
             !qr::verify_start(frame, crypto_, start) || invites[slot].issued == nullptr) return;
-        const auto timing = invites[slot].timing;
+        auto timing = invites[slot].timing;
+        // The join starts now (the invite was live: resolve_start checked it);
+        // from here it runs to its own limit, not the invite's.
+        timing.handshake_started = now;
         std::uint64_t deadline = 0;
         if (!timing.deadline(deadline) || !fresh(mine) || !qr::sign_reply(frame, mine, crypto_, signer_, reply)) {
             wipe_ephemeral();

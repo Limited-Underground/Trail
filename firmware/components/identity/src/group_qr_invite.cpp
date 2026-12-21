@@ -221,7 +221,15 @@ bool Timing::deadline(std::uint64_t& out) const {
     if (invitation_issued < request_started || request_started > std::numeric_limits<std::uint64_t>::max() - kRequestMs ||
         invitation_issued > std::numeric_limits<std::uint64_t>::max() - kInviteMs ||
         invitation_issued >= request_started + kRequestMs) return false;
-    out = std::min(request_started + kRequestMs, invitation_issued + kInviteMs);
+    const auto invite_end = std::min(request_started + kRequestMs, invitation_issued + kInviteMs);
+    if (handshake_started == 0) {
+        out = invite_end;
+        return true;
+    }
+    // A started join runs to its own limit (owner rule, bench 2026-12-21).
+    if (handshake_started < invitation_issued || handshake_started >= invite_end ||
+        handshake_started > std::numeric_limits<std::uint64_t>::max() - kJoinMs) return false;
+    out = std::max(invite_end, handshake_started + kJoinMs);
     return true;
 }
 

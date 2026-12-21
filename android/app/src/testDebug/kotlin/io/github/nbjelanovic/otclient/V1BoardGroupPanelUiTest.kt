@@ -8,10 +8,12 @@ import io.github.nbjelanovic.otprotocol.CompanionGroupJoinStep
 import io.github.nbjelanovic.otprotocol.CompanionLocationStatus
 import io.github.nbjelanovic.otprotocol.CompanionPositionSharingState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -82,11 +84,12 @@ class V1BoardGroupPanelUiTest {
         ui.onNodeWithText("Group name").performScrollTo().performTextInput("Ridge crew")
         ui.onNodeWithText("10/40").assertExists()
         ui.onNodeWithText("Everyone shares their location to join.").assertExists()
-        ui.onNodeWithText("Required").performScrollTo().performClick()
+        // A Required group asks for agreement first (D-360): see creatingARequiredGroupAgreesAndSharesFromTheStart.
+        ui.onNodeWithText("Preferred").performScrollTo().performClick()
         ui.onNodeWithText("Create group").performScrollTo().performClick()
         ui.runOnIdle {
             // I-158: the name goes to the device with Create.
-            assertEquals(V1BoardGroupAction.Create(2, "Ridge crew"), actions.last())
+            assertEquals(V1BoardGroupAction.Create(1, "Ridge crew"), actions.last())
             state.value = readState(sampleRoster()).copy(canCreate = true, createdGroup = GROUP)
         }
         ui.runOnIdle { assertEquals("Ridge crew" to true, names.saved[GROUP]) }
@@ -101,6 +104,46 @@ class V1BoardGroupPanelUiTest {
         ui.onNodeWithText("Group 0000000000000107", substring = true).assertDoesNotExist()
         ui.onNodeWithText("Signed roster", substring = true).assertDoesNotExist()
         ui.onNodeWithText("Stop trusting", substring = true).assertDoesNotExist()
+    }
+
+    /** D-360: whoever creates a Required group agrees like every member, and shares from the start. */
+    @Test fun creatingARequiredGroupAgreesAndSharesFromTheStart() {
+        val state = mutableStateOf(V1BoardGroupState(supported = true, available = true, canCreate = true))
+        val actions = mutableListOf<V1BoardGroupAction>()
+        show(state, actions, authority = { linkAuthority })
+        ui.onNodeWithText("Create group").performClick()
+        ui.onNodeWithText("Group name").performScrollTo().performTextInput("Ridge crew")
+        ui.onNodeWithText("Required").performScrollTo().performClick()
+        ui.onNodeWithText("Create group").performScrollTo().performClick()
+        // The same agreement members see; nothing goes to the device until it is given and the phone has a fix.
+        ui.onNodeWithText("Create Ridge crew?").assertExists()
+        ui.onNodeWithText("This group requires location sharing.", substring = true).assertExists()
+        ui.onNodeWithText("also while MeshTrail is closed, until you turn it off or leave the group", substring = true)
+            .assertExists()
+        ui.onNodeWithText("To create the group, agree and let your phone find its GPS position.", substring = true).assertExists()
+        ui.onNodeWithText("To join", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.onNodeWithText("Create Ridge crew?").assertDoesNotExist()
+        ui.runOnIdle { assertTrue(actions.none { it is V1BoardGroupAction.Create }) }
+        ui.onNodeWithText("Create group").performScrollTo().performClick()
+        ui.onNode(hasText("Create group") and hasAnyAncestor(isDialog())).assertDoesNotExist()
+        ui.onNodeWithText("Agree to share").performClick()
+        ui.onNodeWithText("Waiting for phone GPS.").assertExists()
+        ui.onNode(hasText("Create group") and hasAnyAncestor(isDialog())).assertIsNotEnabled()
+        ui.runOnIdle { gps.value = V1PhoneGpsReading(V1PhoneGpsState.READY, V1PhonePosition(45.0, 19.0)) }
+        ui.onNodeWithText("Your phone found its position.").assertExists()
+        ui.onNode(hasText("Create group") and hasAnyAncestor(isDialog())).performClick()
+        ui.runOnIdle {
+            assertEquals(V1BoardGroupAction.Create(2, "Ridge crew"), actions.last())
+            assertEquals(1, actions.count { it is V1BoardGroupAction.Create })
+            linkAuthority = V1GroupLocationAuthority(LocationBinding(LocationAudience(LocationAudienceKind.GROUP, 9, 4), 1),
+                board) { true }
+            state.value = readState(sampleRoster().copy(locationRule = 2)).copy(canCreate = true, createdGroup = GROUP)
+        }
+        // Once the device lists the new group, sharing is turned on in the device by itself, once (as after a join).
+        ui.mainClock.advanceTimeBy(2_100)
+        ui.runOnIdle { assertEquals(1, board.ons) }
+        ui.runOnIdle { assertEquals("Ridge crew" to true, names.saved[GROUP]) }
     }
 
     @Test fun groupNameMustFitTheInvitation() {
@@ -414,7 +457,8 @@ class V1BoardGroupPanelUiTest {
         val roster = sampleRoster().copy(members = listOf(V1BoardGroupMember("Admin", true, "a1"),
             V1BoardGroupMember("Member 2", false, "b2"), V1BoardGroupMember("Member 3", false, "c3")))
         val state = mutableStateOf(readState(roster).copy(locations = listOf(
-            V1GroupMemberLocation(GROUP, "b2", stale = false, latitudeE4 = 451_100, longitudeE4 = 190_000, ageSeconds = 120))))
+            V1GroupMemberLocation(GROUP, "b2", stale = false, latitudeE4 = 451_100, longitudeE4 = 190_000, ageSeconds = 120),
+            V1GroupMemberLocation(GROUP, "a1", stale = false, latitudeE4 = 450_000, longitudeE4 = 190_000, ageSeconds = 600))))
         // The device's own location state; the people come from the group's members' positions (I-212).
         val snapshot = GroupLocationSnapshot.create(
             GroupLocationProvenance.DEVICE_AUTHORITATIVE_SNAPSHOT, 1, CompanionPositionSharingState.ACTIVE,
@@ -428,6 +472,9 @@ class V1BoardGroupPanelUiTest {
         ui.onNodeWithText("Location").performClick()
         ui.onNodeWithText("Where people are").performScrollTo()
         ui.onNodeWithText("Location received 2 min ago").assertExists()
+        // 2026-12-21 bench: the administrator by name, with "Administrator" under it.
+        ui.onNodeWithText("Admin").assertExists()
+        ui.onNodeWithText("Administrator").assertExists()
         ui.onNodeWithText("Member 3").assertDoesNotExist()
         ui.onNodeWithText("Allow phone location").performScrollTo()
         ui.runOnIdle { gps.value = V1PhoneGpsReading(V1PhoneGpsState.READY, V1PhonePosition(45.1, 19.0)) }
@@ -461,6 +508,64 @@ class V1BoardGroupPanelUiTest {
         ui.onNodeWithText("Adding a member").assertExists()
         ui.onNodeWithText("The new member was added to the group. Check who joined in the member list.").assertExists()
         ui.runOnIdle { assertTrue(actions.contains(V1BoardGroupAction.Refresh)) }
+    }
+    /**
+     * 2026-12-21 bench: Invite emptied the groups while the device answered, which closed the group's page; the person
+     * was left on the list with no QR. The page now stays, and the invitation shows first, in view, with its countdown.
+     */
+    @Test fun inviteStaysOnTheGroupPageWithTheQrFirst() {
+        names.save(GROUP, "Crew", administrator = true)
+        val group = sampleRoster()
+        val state = mutableStateOf(readState(group))
+        val actions = mutableListOf<V1BoardGroupAction>()
+        show(state, actions)
+        openGroup("Crew")
+        ui.onNodeWithText("Invite someone").performScrollTo().performClick()
+        ui.runOnIdle { assertTrue(actions.any { it is V1BoardGroupAction.Invite }) }
+        // While the device answers, the groups are empty: the page keeps its group, with every action off.
+        ui.runOnIdle { state.value = V1BoardGroupState(supported = true, available = true, busy = true) }
+        ui.onNodeWithContentDescription("Back to groups").assertExists()
+        ui.onNodeWithText("Crew").assertExists()
+        ui.onNodeWithText("Waiting for your device.").assertExists()
+        ui.onNodeWithText("Invite someone").performScrollTo().assertIsNotEnabled()
+        ui.runOnIdle {
+            state.value = readState(group).copy(
+                notice = "Invitation ready. It works once, for 3 minutes.",
+                invite = V1BoardGroupInvite(GROUP, "Crew", "MESHTRAIL-INVITE-1:AAAA", System.currentTimeMillis()),
+            )
+        }
+        ui.onNodeWithContentDescription("Back to groups").assertExists()
+        // The invitation is at the top, on screen without scrolling, above the group's rule and members.
+        ui.onNodeWithText("Invitation to Crew").assertIsDisplayed()
+        ui.onNodeWithText("left", substring = true).assertIsDisplayed()
+        val card = ui.onNodeWithText("Invitation to Crew").getUnclippedBoundsInRoot().top
+        val rule = ui.onNodeWithText("Group rule: location sharing preferred").getUnclippedBoundsInRoot().top
+        assertTrue(card < rule)
+        // Back on the list, the same invitation shows there too.
+        ui.onNodeWithContentDescription("Back to groups").performClick()
+        ui.onNodeWithText("Invitation to Crew").assertIsDisplayed()
+    }
+
+    @Test fun inviteFromGroupSettingsStaysThereWithTheQrFirst() {
+        names.save(GROUP, "Crew", administrator = true)
+        val group = sampleRoster()
+        val state = mutableStateOf(readState(group))
+        show(state, mutableListOf())
+        openGroup("Crew")
+        ui.onNodeWithText("Group settings").performClick()
+        ui.onNodeWithText("Invite someone").performScrollTo().performClick()
+        ui.runOnIdle { state.value = V1BoardGroupState(supported = true, available = true, busy = true) }
+        ui.onNodeWithContentDescription("Back to Crew").assertExists()
+        ui.runOnIdle {
+            state.value = readState(group).copy(
+                invite = V1BoardGroupInvite(GROUP, "Crew", "MESHTRAIL-INVITE-1:AAAA", System.currentTimeMillis()),
+            )
+        }
+        ui.onNodeWithContentDescription("Back to Crew").assertExists()
+        ui.onNodeWithText("Invitation to Crew").assertIsDisplayed()
+        val card = ui.onNodeWithText("Invitation to Crew").getUnclippedBoundsInRoot().top
+        val members = ui.onNodeWithText("Invite someone").getUnclippedBoundsInRoot().top
+        assertTrue(card < members)
     }
 
     /** Visual Batch 2 item 2.6: a group's row on the list opens the group's own page. */
