@@ -69,7 +69,7 @@
     <string name="strip_gps_old">GPS: posizione vecchia</string>
     <string name="strip_gps_searching">GPS: ricerca</string>
     <string name="strip_gps_none">GPS: nessun dato</string>
-    <string name="strip_satellites">%1$d satelliti</string>
+    <string name="strip_satellites">satelliti: %1$d</string>
     <string name="strip_satellites_unavailable">satelliti non disponibili</string>
     <string name="launch_heading_first">Preparazione di MeshTrail</string>
     <string name="launch_heading_updated">Aggiornato a %1$s</string>

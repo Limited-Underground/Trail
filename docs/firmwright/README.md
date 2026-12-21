@@ -155,7 +155,17 @@ Text inside code (fenced blocks such as the templates, indented code, and
   names an entry in the journal of the device folder the commit changes (with
   a device prefix when it changes several), and for the Wio its stage matches
   `Wio-Stage:`; `Refs:` holds IDs that resolve like typed references. A trailer
-  is fixed by amending the commit message on the topic branch.
+  is fixed by amending the commit message on the topic branch. A commit that
+  changes a device's firmware target (the `paths` in the hooks' `config.json`)
+  also counts as changing that device's folder here;
+- on a pull request (`--history`), every change is journaled (I-283, I-227): if
+  a commit from 2026-12-21 on changes the files of a device that keeps a journal
+  (its `paths` in `.claude/hooks/firmwright/config.json`, or its records folder,
+  the journal itself excepted), the pull request adds a new W-nnn entry to that
+  device's journal, or the changing commit names an existing entry with
+  `Journal: W-nnn` (rule `journal-missing`). This is the same rule the Stop hook
+  applies in a session opened in Trail, so device work done from a session
+  started elsewhere (the workspace folder, Codex, a person) is caught at review.
 
 The checker also keeps the LESSONS.md index equal to its entries, table headers
 equal to the templates, pre-mortem severity and status words, pin status words,
@@ -175,7 +185,8 @@ python tools/firmwright/fwr.py graph --out D:\LimitedUnderground\Build\firmwrigh
 - `check` prints each problem as `file:line: [rule] what is wrong. Fix: how`
   and exits 1 if there is any. `--base <rev>` adds the append-only and
   removed-ID checks against that revision (in CI, the pull request base).
-  `--history` (with `--base`) adds the commit-hash and commit-trailer checks.
+  `--history` (with `--base`) adds the commit-hash, commit-trailer and
+  journaled-change checks.
   CI passes it on pull requests only, because a squash merge drops the branch
   commits and their trailers, so a push to `main` cannot be checked that way.
   `--portfolio <folder>` checks I- and D- numbers against `ISSUES.md` and

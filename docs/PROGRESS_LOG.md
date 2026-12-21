@@ -13,9 +13,18 @@ Part of #100. Desk work; no board or phone touched. Owner decisions D-339 (2026-
 - 1.5: the LoRa arrows now light. `↑` lights when the device's completed LoRa sends went up since the previous reading on the same link, and `↓` when its received frames did. Any change counts, because the 32-bit counters may wrap; the first reading of a link has no baseline. Each arrow stays lit 1.5 s, like the device's own screen. With no radio counters it shows `↑↓—` as before.
 - Reads: while an app screen is in front and the device reports radio counters, the readings come every 3 s, through the same status lane as Diagnostics. That lane waits while a text, chat, group or configuration request is out (`textLaneBusy`), and a text waits at most for one reading in flight. A device that reports no counters keeps the 30 s pace, so release firmware without the counters gets no extra reads. Today only Link Test firmware fills the counters; release firmware needs the firmware change the coordinator gave the firmware session.
 - The owner's review of the renders: the battery now fills in proportion to its percentage (the warning colour at 20 % or less; unknown keeps the empty outline), and not connected is a solid line with a red ✕ in the middle (the theme's error colour) instead of a broken line. Spoken labels unchanged.
-- The owner's GPS icon pick (replacing the first satellite): a satellite on the diagonal (a long panel bar, a square body, a dish facing lower left) with up to three signal arcs. With a fix: 3 arcs for 7 or more satellites, 2 for 4 to 6, 1 for fewer; an old fix 1 arc; primary with a fix, muted otherwise. Searching cycles the arcs 0-1-2-3 every 400 ms while the strip is shown (Remove animations: two faded arcs, still); no GPS data shows no arcs, faded. Spoken: "GPS: strong signal, 9 satellites" and so on, in all ten languages (`V1DeviceStatusStripStateTest.gpsArcsFollowTheFixAndItsSatellites`).
+- The owner's GPS icon pick (replacing the first satellite): a satellite on the diagonal (a long panel bar, a square body, a dish facing lower left) with up to three signal arcs. With a fix: 3 arcs for 7 or more satellites, 2 for 4 to 6, 1 for fewer; an old fix 1 arc; primary with a fix, muted otherwise. Searching cycles the arcs 0-1-2-3 every 400 ms while the strip is shown (Remove animations: two faded arcs, still); no GPS data shows no arcs, faded. Spoken: "GPS: strong signal, satellites: 9" and so on, in all ten languages (`V1DeviceStatusStripStateTest.gpsArcsFollowTheFixAndItsSatellites`).
 - Ten new spoken labels in all ten languages.
 - Checks: `V1StatusStripUiTest` (link labels, the satellite's label and count colour, each arrow lit 1.5 s after a reading that saw its counter go up, the dash without counters), `V1DeviceStatusStripStateTest` (connecting, arrows from completed sends and received frames, wrap, no baseline, no counters), `BleCompanionRuntimeTest.theStripReadsTheRadioEveryFewSecondsOnlyWhenTheDeviceReportsIt`, `AppBuildLabelLayoutTest`; full Android matrix (see PR).
+
+### OT-0540 The logo screen shows again when Android reopens the app in a new process, as after an update (I-433)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-433 (2026-12-20 bench, merge 3b801ea, Note20): after the app update the app opened straight on the Device tab with no logo screen.
+- Cause: the logo screen's "done" was kept in saved state. Android restores saved state when it reopens the app's task in a new process (as after an update, or after the system ended the process), so the logo, its "Updated to" heading and its checks were skipped.
+- Now, with the activity's launch, the logo follows the app process: shown once per process (a rotation does not show it again), and shown again in every new process, whatever saved state Android restores. Screens without the activity's launch (single screens in tests) keep saved state as before.
+- Checks: `V1LaunchAfterRestoreTest` (saved state restored into a new process shows the logo again; failed before the change; a rebuilt screen in the same process does not), `V1LaunchScreenTest`, `V1RotationKeepsBoardLinkTest`, `MeshTrailLookUiTest`, `TrailTextColourTest`; full Android matrix (see PR).
 
 ### OT-0539 A QR join the devices stopped says it didn't happen and what to do (I-432)
 
@@ -25,6 +34,15 @@ Part of #100. Desk work; no board or phone touched.
 - The board reports a stopped join only as Join progress CANCELLED (firmware `board_group_join_runtime.cpp`: an aborted join is reported as cancelled), with no reason. Its two reserved bytes could carry one in a later firmware change.
 - Now, once the device reports the join ended (joined, stopped or failed), the "Joining finishes…" note goes. The join card says what happened. Joiner: "The join didn't happen. You were not added to the group. One of the devices stopped it: the administrator's device may have no room for another member, or the join was cancelled. Ask the administrator for a new invitation." Administrator: the same, with "Clear an ended or removed group to make room, then make a new invitation."
 - Checks: `BleGroupInviteJoinSessionTest.aJoinTheDevicesStoppedNoLongerSaysJoiningFinishesLater` with the group session and panel tests; full Android matrix (see PR).
+### OT-0541 Firmwright: a pull request that changes a journaled device's files adds a journal entry (I-283, I-227)
+
+Part of #370. Desk work; no board touched.
+
+- I-283 and I-227: the Claude Code hooks ask for a journal entry before a session stops, but they only run in a session opened in the Trail checkout. Device work from a session started in the workspace folder, from Codex or by a person had no journal gate (the Wio storage session, Trail PR #412).
+- `tools/firmwright/fwr.py check --history` (run on every pull request) now has rule `journal-missing`: a commit from 2026-12-21 on that changes a journaled device's files (its `paths` in `.claude/hooks/firmwright/config.json`, or its records folder; the journal itself excepted) needs a new W-nnn entry for that device in the same pull request, or a `Journal: W-nnn` trailer on that commit naming an existing entry. Devices without a journal (Heltec V4) and shared code are not asked.
+- `Journal: W-nnn` without a device prefix now also resolves on a commit that changes only a device's firmware target.
+- No hook file, gate or go-ahead rule changed. The hook fixes for I-385, the rest of I-227 and I-220 (2) cannot be made from a Claude session; they are written up for Codex or a person.
+- Tests: `python tests/host/firmwright_tests.py` 79 OK (10 new); `python tests/host/firmwright_hooks_tests.py` 43 OK; `python tools/firmwright/fwr.py check --base origin/main --history --portfolio <Portfolio>` 0 problems.
 
 ### OT-0538 End chat leaves this phone's location sharing as it was, and a new chat shares again (I-431 app side, D-335, D-346)
 

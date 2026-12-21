@@ -55,7 +55,7 @@ class V1StatusStripUiTest {
     @Test fun theSatelliteSaysItsStateAndCountAndTheCountIsReadable() {
         val session = p1Session().let { it.copy(snapshot = it.snapshot.copy(gnss = CompanionGnssState.CURRENT)) }
         show(p1BluetoothState(BleRuntimeState.Ready(session.copy(deviceParameters = reading(gnssCount = 9)))))
-        ui.onNodeWithContentDescription("GPS: strong signal, 9 satellites").assertExists()
+        ui.onNodeWithContentDescription("GPS: strong signal, satellites: 9").assertExists()
         assertEquals(dark.onSurfaceVariant, colourOf("9"))
     }
 
