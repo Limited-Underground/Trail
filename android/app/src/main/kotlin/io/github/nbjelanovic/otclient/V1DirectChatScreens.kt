@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -163,14 +164,13 @@ internal fun V1DirectStartScreen(
     // I-417: the keyboard does not cover Connect; the page scrolls above it.
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to Messages") }
         val invite = state.invite.takeUnless { !opened && it is V1DirectInvite.Ended } ?: V1DirectInvite.None
-        Text(when (invite) {
+        V1PageHeader(when (invite) {
             is V1DirectInvite.Waiting -> if (invite.role == CompanionDirectRole.START) "Start a chat" else "Enter code"
             is V1DirectInvite.Review, is V1DirectInvite.Finishing -> "Check the other device"
             is V1DirectInvite.Ended -> if (invite.outcome == V1DirectOutcome.CONNECTED) "Chat started" else "No chat started"
             V1DirectInvite.None -> if (enterCode) "Enter code" else "Start a chat"
-        }, style = MaterialTheme.typography.headlineMedium)
+        }, stringResource(R.string.back_label_messages), onBack)  // Visual Batch 2 item 2.10
         when {
             !connected -> Text("Connect your device first. Chats go through your device.")
             state.available == false -> Text("Chats outside a group aren't available on your device.")
@@ -399,7 +399,7 @@ internal fun V1DirectConversationScreen(
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+            V1BackArrowButton(stringResource(R.string.back_label_messages), onBack)  // Visual Batch 2 item 2.10
             // Tapping the name opens Chat options too (PROPOSAL.md section 3).
             Column(Modifier.weight(1f).heightIn(min = 48.dp)
                 .clickable(onClickLabel = V1ChatOptionsText.OPTIONS, role = Role.Button, onClick = onOptions),

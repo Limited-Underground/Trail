@@ -68,7 +68,7 @@ void region_and_unknown_authority() {
     CHECK(!has(f,"READY"));CHECK(has(f,"TX OFF"));CHECK(has(f,"--:--"));
     s.phone=PhoneState::ready;CHECK(has(render(s,0),"PHONE READY"));
     s.phone=static_cast<PhoneState>(255);CHECK(!has(render(s,0),"READY"));
-    s.group=static_cast<GroupState>(255);s.gps_fix=static_cast<GpsFix>(255);bounds(render(s,0));
+    s.gps_fix=static_cast<GpsFix>(255);bounds(render(s,0));
 }
 void metric_and_activity_edges() {
     auto s=normal();s.battery={true,100,100};s.satellites={true,99,100};
@@ -93,7 +93,7 @@ void sanitization_and_pixel_bounds() {
     CHECK(f.pixels[0]==0x7f);CHECK(f.pixels[1]==0x41);CHECK(f.pixels[4]==0x1c); // Known 5x7 D glyph.
     for(unsigned n=0;n<256;++n) {
         std::string label(80,static_cast<char>(n));s.device_name=label;s.region_label=label;
-        s.group=static_cast<GroupState>(n);s.phone=static_cast<PhoneState>(n);s.gps_fix=static_cast<GpsFix>(n);
+        s.board_pairing=static_cast<BoardPairing>(n);s.phone=static_cast<PhoneState>(n);s.gps_fix=static_cast<GpsFix>(n);
         bounds(render(s,0));
     }
 }
@@ -120,15 +120,27 @@ void unconfigured_region_preserves_independent_settings() {
     f=render(s,86'400'010);
     CHECK(f.surface==Surface::reset_confirmation && !has(f,"BENCH ONE") && !has(f,"TIME"));
 }
-// V1 F5 R2a: board pairing replaces the group/location row on the normal
-// screen and never claims the other board committed.
+// D-356: no group/location row; the rows below move up one and the firmware
+// version is on the last row. V1 F5 R2a: a board pairing status takes row 2
+// and moves the rest down (the firmware row gives way); it never claims the
+// other board committed.
 void board_pairing_line() {
-    auto s=normal();s.group=GroupState::administrator;s.location_available=true;s.location_on=true;
-    auto f=render(s,1000);bounds(f);CHECK(row(f,2)=="GROUP ADMIN LOC ON" || row(f,2).rfind("GROUP ",0)==0);
+    auto s=normal();s.firmware_line="FW R3 v0.9-12-gc486a42";
+    auto f=render(s,1000);bounds(f);CHECK(f.surface==Surface::normal);
+    CHECK(row(f,2).rfind("REGION ",0)==0 && row(f,3).rfind("BAT:",0)==0 && row(f,4).rfind("GPS ",0)==0);
+    CHECK(row(f,5).rfind("RADIO ",0)==0 && row(f,6).rfind("TIME ",0)==0 && row(f,7)=="FW R3 V0.9-12-GC486A~");
+    CHECK(!has(f,"GROUP") && !has(f,"LOC "));
+    s.firmware_line={};f=render(s,1000);CHECK(row(f,7)=="FW ?");
+    s.firmware_line="FW c486a42";f=render(s,1000);CHECK(row(f,7)=="FW C486A42");
     s.board_pairing=BoardPairing::in_progress;f=render(s,1000);bounds(f);
     CHECK(f.surface==Surface::normal);CHECK(row(f,2)=="PAIRING...");CHECK(!has(f,"GROUP"));
+    CHECK(row(f,3).rfind("REGION ",0)==0 && row(f,4).rfind("BAT:",0)==0 && row(f,5).rfind("GPS ",0)==0);
+    CHECK(row(f,6).rfind("RADIO ",0)==0 && row(f,7).rfind("TIME ",0)==0 && !has(f,"C486A42"));
     s.board_pairing=BoardPairing::paired_here;f=render(s,1000);bounds(f);CHECK(row(f,2)=="PAIRED - THIS BOARD");
+    CHECK(row(f,7).rfind("TIME ",0)==0);
     s.board_pairing=BoardPairing::failed;f=render(s,1000);bounds(f);CHECK(row(f,2)=="PAIRING FAILED");
+    CHECK(row(f,7).rfind("TIME ",0)==0);
+    s.board_pairing=BoardPairing::none;f=render(s,1000);CHECK(row(f,7)=="FW C486A42");
     // Exclusive surfaces keep priority over the pairing line.
     auto r=s;r.reset_confirmation=true;f=render(r,1000);CHECK(f.surface==Surface::reset_confirmation);CHECK(!has(f,"PAIRING"));
     auto u=Snapshot{};u.board_pairing=BoardPairing::in_progress;f=render(u,1000);CHECK(f.surface==Surface::region_required);
@@ -167,7 +179,7 @@ int main(int argc,char**argv) {
     firmware_text_row();
     if(failures) return EXIT_FAILURE;
     if(argc==2) {
-        auto s=normal();s.phone=PhoneState::ready;s.group=GroupState::administrator;s.location_available=true;s.location_on=true;
+        auto s=normal();s.phone=PhoneState::ready;s.firmware_line="FW c486a42";
         s.tx_available=true;s.battery={true,87,1000};s.satellites={true,12,1000};s.gps_fix=GpsFix::fix;s.gps_sampled_at_ms=1000;s.tx={true,1000};s.rx={true,1000};
         opentrail::time::OledClock clock;CHECK(clock.synchronize(13*3600+34*60,opentrail::time::OledClockFormat::hour_12,1000,1000,true));s.clock=clock.observe(1000);
         const std::string dir=argv[1];write_pbm(render(s,1000),dir+"/normal.pbm");write_pbm(render(normal(),1000),dir+"/unknown.pbm");

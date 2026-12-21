@@ -93,7 +93,7 @@ class V1GroupChatUiTest {
             assertEquals(mapOf(GROUP to 1L), V1GroupChatReadMarks.seen.value)
             assertEquals(V1ConversationKey.Group(GROUP).key, V1ConversationOnScreen.openKey)
         }
-        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Back to Messages").performClick()
         ui.onNodeWithContentDescription("1 unread").assertDoesNotExist()
     }
 
@@ -147,7 +147,7 @@ class V1GroupChatUiTest {
         ui.onNodeWithContentDescription(V1_UNREAD_MESSAGES_DESCRIPTION, useUnmergedTree = true).assertExists()
         ui.onNodeWithText("Open").assertIsDisplayed().performClick()
         ui.waitForIdle()
-        ui.onNodeWithText("Back").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back to Messages").assertIsDisplayed()
         ui.onNodeWithText("Crew").assertIsDisplayed()
         ui.onNodeWithText("Open").assertDoesNotExist()
         ui.onNodeWithContentDescription(V1_UNREAD_MESSAGES_DESCRIPTION, useUnmergedTree = true).assertDoesNotExist()
@@ -171,7 +171,7 @@ class V1GroupChatUiTest {
         assertEquals(3, manager.activeNotifications.size)
         ui.onNodeWithText("Open").assertIsDisplayed().performClick()
         ui.waitForIdle()
-        ui.onNodeWithText("Back").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back to Messages").assertIsDisplayed()
         ui.runOnIdle {
             val left = manager.activeNotifications.toList()
             assertEquals(1, left.size)
@@ -192,7 +192,7 @@ class V1GroupChatUiTest {
         ui.onNodeWithText("Group rule: location sharing preferred").assertExists()
         ui.onNodeWithText("Open group chat").performScrollTo().performClick()
         ui.waitForIdle()
-        ui.onNodeWithText("Back").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back to Messages").assertIsDisplayed()
         ui.onNodeWithText("No messages yet. Write the first one below.").assertExists()
     }
 

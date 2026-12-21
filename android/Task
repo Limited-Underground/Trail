@@ -1,0 +1,10 @@
+Starting a Gradle Daemon, 5 busy and 4 stopped Daemons could not be reused, use --status for details
+Calculating task graph as no cached configuration is available for tasks: :app:testDebugUnitTest --tests *. :app:testDebugUnitTest FAILED --tests *.AppLanguageSplitStringFilesTest --tests *.V1AddPersonUiTest --tests *.V1ChatOptionsLayoutTest --tests *.V1ChatOptionsUiTest --tests *.V1DiagnosticsScreenTest --tests *.V1GroupChatUiTest --tests *.V1MessagesUiTest --tests *.V1ScreenSizeMatrixTest
+> Task :buildSrc:compileJava UP-TO-DATE
+> Task :buildSrc:compileGroovy NO-SOURCE
+> Task :buildSrc:processResources NO-SOURCE
+> Task :buildSrc:classes UP-TO-DATE
+> Task :buildSrc:jar UP-TO-DATE
+[Incubating] Problems report is available at: file:///D:/LimitedUnderground/Build/worktrees/vb2back/android/build/reports/problems/problems-report.html
+2 actionable tasks: 2 up-to-date
+Configuration cache entry stored.

@@ -55,7 +55,8 @@ public:
     }
 
     // App-owner task only (D-081): the firmware version shown on the startup logo's
-    // bottom row, which the logo artwork leaves blank. Set once at boot.
+    // bottom row, which the logo artwork leaves blank, and (D-356) on the normal
+    // screen's last row. Set once at boot.
     void set_firmware_line(std::string_view text) {
         firmware_line_bytes_ = text.size() < firmware_line_.size() ? text.size() : firmware_line_.size();
         for (std::size_t i = 0; i < firmware_line_bytes_; ++i) firmware_line_[i] = text[i];

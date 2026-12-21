@@ -105,14 +105,14 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
                 checkActions("Quick messages")
                 press("Done")
             }
-            press("Back")
+            pressBack("Back to Messages")
         }
         tab("Group")
         checkActions("Group")
         tab("Device")
         checkActions("Device")
         if (press("Help & support")) checkActions("Help & support")
-        if (press("Back to device") && press("Settings")) {
+        if (pressBack("Back to device") && press("Settings")) {
             checkActions("Settings")
             // Visual Batch 2: the phone's part on its tab, the erase card on its chip.
             if (press("This phone")) checkActions("Settings › This phone")
@@ -237,6 +237,19 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
         } catch (error: AssertionError) {
             problems += "Could not go back: ${error.message?.lineSequence()?.first()}"
         }
+    }
+
+    /** Visual Batch 2 item 2.10: a page's back arrow, by what it says. */
+    private fun pressBack(label: String): Boolean = try {
+        val node = ui.onNodeWithContentDescription(label)
+        // On a page that scrolls, the arrow is on the heading line at the top.
+        if (hasAnyAncestor(hasScrollAction()).matches(node.fetchSemanticsNode())) node.performScrollTo()
+        node.performClick()
+        ui.waitForIdle()
+        true
+    } catch (error: AssertionError) {
+        problems += "Could not press '$label': ${error.message?.lineSequence()?.first()}"
+        false
     }
 
     private fun press(text: String): Boolean = try {

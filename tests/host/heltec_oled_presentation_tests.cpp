@@ -136,8 +136,8 @@ void all_catalog_selections_remain_transmit_disabled() {
         HeltecOledPresentation mapper;
         auto frame=mapper.present(view,10,"Bench One",clock.observe(10),entry.id);
         require(frame.surface==Surface::normal, "supported selection hidden");
-        require(row(frame,3)==std::string("REGION ")+entry.code+" TX OFF", "region variant or TX denial lost");
-        require(row(frame,0)=="BENCH ONE" && row(frame,7)=="TIME 01:00", "region hides name/time");
+        require(row(frame,2)==std::string("REGION ")+entry.code+" TX OFF", "region variant or TX denial lost");
+        require(row(frame,0)=="BENCH ONE" && row(frame,6)=="TIME 01:00" && row(frame,7)=="FW ?", "region hides name/time");
         view.frame=StartupDisplayFrame::factory_reset_confirmation;
         frame=mapper.present(view,11,"Bench One",clock.observe(10),entry.id);
         require(frame.surface==Surface::reset_confirmation, "region overrides reset");
@@ -191,51 +191,51 @@ void typed_gnss_observation_controls_visible_status() {
     view.gps_satellites = {ObservationState::valid, 8, 1'000};
     view.gps_fix = GpsFixCode::valid;
     auto frame = mapper.present(view, 1'001, "Bench", {}, 1);
-    require(row(frame, 4) == "BAT:--% GPS:8" && row(frame, 5) == "GPS FIX",
+    require(row(frame, 3) == "BAT:--% GPS:8" && row(frame, 4) == "GPS FIX",
             "fresh GNSS fix missing from normal screen");
     view.gps_satellites.value = 0;
     view.gps_fix = GpsFixCode::no_fix;
     frame = mapper.present(view, 1'002, "Bench", {}, 1);
-    require(row(frame, 4) == "BAT:--% GPS:0" && row(frame, 5) == "GPS NO FIX",
+    require(row(frame, 3) == "BAT:--% GPS:0" && row(frame, 4) == "GPS NO FIX",
             "fresh zero-satellite no-fix hidden");
     view.gps_fix = GpsFixCode::stale;
     frame = mapper.present(view, 6'000, "Bench", {}, 1);
-    require(row(frame, 5) == "GPS UNKNOWN", "forged stale without stale sample shown");
+    require(row(frame, 4) == "GPS UNKNOWN", "forged stale without stale sample shown");
     view.gps_satellites = {ObservationState::stale, 0, 1'000};
     frame = mapper.present(view, 6'000, "Bench", {}, 1);
-    require(row(frame, 4) == "BAT:--% GPS:--" && row(frame, 5) == "GPS STALE",
+    require(row(frame, 3) == "BAT:--% GPS:--" && row(frame, 4) == "GPS STALE",
             "stale GNSS displayed as current");
     view.gps_satellites.sampled_at_ms = 0;
     frame = mapper.present(view, 6'000, "Bench", {}, 1);
-    require(row(frame, 5) == "GPS UNKNOWN", "stale without prior sample shown");
+    require(row(frame, 4) == "GPS UNKNOWN", "stale without prior sample shown");
     view.gps_satellites.sampled_at_ms = 2'000;
     frame = mapper.present(view, 6'000, "Bench", {}, 1);
-    require(row(frame, 5) == "GPS UNKNOWN", "premature stale shown");
+    require(row(frame, 4) == "GPS UNKNOWN", "premature stale shown");
     view.gps_satellites.sampled_at_ms = 7'000;
     frame = mapper.present(view, 6'000, "Bench", {}, 1);
-    require(row(frame, 5) == "GPS UNKNOWN", "future stale shown");
+    require(row(frame, 4) == "GPS UNKNOWN", "future stale shown");
     view.gps_satellites = {ObservationState::valid, 0, 1'000};
     view.gps_fix = GpsFixCode::valid;
     frame = mapper.present(view, 6'001, "Bench", {}, 1);
-    require(row(frame, 4) == "BAT:--% GPS:--" && row(frame, 5) == "GPS UNKNOWN",
+    require(row(frame, 3) == "BAT:--% GPS:--" && row(frame, 4) == "GPS UNKNOWN",
             "expired GNSS displayed as current");
     view.gps_satellites.sampled_at_ms = 7'000;
     frame = mapper.present(view, 6'002, "Bench", {}, 1);
-    require(row(frame, 4) == "BAT:--% GPS:--" && row(frame, 5) == "GPS UNKNOWN",
+    require(row(frame, 3) == "BAT:--% GPS:--" && row(frame, 4) == "GPS UNKNOWN",
             "future GNSS observation displayed");
     view.gps_satellites = {ObservationState::invalid, 8, 6'002};
     frame = mapper.present(view, 6'003, "Bench", {}, 1);
-    require(row(frame, 4) == "BAT:--% GPS:--" && row(frame, 5) == "GPS UNKNOWN",
+    require(row(frame, 3) == "BAT:--% GPS:--" && row(frame, 4) == "GPS UNKNOWN",
             "invalid GNSS observation displayed");
     view.gps_satellites = {ObservationState::valid, 8, 6'003};
     view.gps_fix = GpsFixCode::unavailable;
     frame = mapper.present(view, 6'004, "Bench", {}, 1);
-    require(row(frame, 4) == "BAT:--% GPS:--" && row(frame, 5) == "GPS UNKNOWN",
+    require(row(frame, 3) == "BAT:--% GPS:--" && row(frame, 4) == "GPS UNKNOWN",
             "unavailable GNSS observation displayed");
     view.has_footer = true;
     view.footer.columns.fill(0xff);
     frame = mapper.present(view, 6'005, "Bench", {}, 1);
-    require(row(frame, 4) == "BAT:--% GPS:--" && row(frame, 5) == "GPS UNKNOWN",
+    require(row(frame, 3) == "BAT:--% GPS:--" && row(frame, 4) == "GPS UNKNOWN",
             "footer pixels promoted into GNSS telemetry");
 }
 
@@ -246,19 +246,19 @@ void typed_battery_observation_controls_visible_status() {
     view.frame = StartupDisplayFrame::ble_connected;
     view.battery_fresh_for_ms = 30'000;
     view.battery_percent = {ObservationState::valid, 74, 1'000};
-    require(row(mapper.present(view, 1'001, "Bench", {}, 1), 4) == "BAT:74% GPS:--",
+    require(row(mapper.present(view, 1'001, "Bench", {}, 1), 3) == "BAT:74% GPS:--",
             "fresh battery missing from normal screen");
     view.battery_percent.value = 101;
-    require(row(mapper.present(view, 1'002, "Bench", {}, 1), 4) == "BAT:--% GPS:--",
+    require(row(mapper.present(view, 1'002, "Bench", {}, 1), 3) == "BAT:--% GPS:--",
             "out-of-range battery displayed");
     view.battery_percent = {ObservationState::valid, 74, 1'000};
-    require(row(mapper.present(view, 31'000, "Bench", {}, 1), 4) == "BAT:--% GPS:--",
+    require(row(mapper.present(view, 31'000, "Bench", {}, 1), 3) == "BAT:--% GPS:--",
             "expired battery displayed");
     view.battery_percent = {ObservationState::invalid, 74, 31'000};
-    require(row(mapper.present(view, 31'001, "Bench", {}, 1), 4) == "BAT:--% GPS:--",
+    require(row(mapper.present(view, 31'001, "Bench", {}, 1), 3) == "BAT:--% GPS:--",
             "invalid battery displayed");
     view.battery_percent = {ObservationState::valid, 74, 32'000};
-    require(row(mapper.present(view, 31'002, "Bench", {}, 1), 4) == "BAT:--% GPS:--",
+    require(row(mapper.present(view, 31'002, "Bench", {}, 1), 3) == "BAT:--% GPS:--",
             "future battery displayed");
 }
 }  // namespace
