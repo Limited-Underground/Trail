@@ -4,6 +4,15 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-20
 
+### OT-0540 The logo screen shows again when Android reopens the app in a new process, as after an update (I-433)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-433 (2026-12-20 bench, merge 3b801ea, Note20): after the app update the app opened straight on the Device tab with no logo screen.
+- Cause: the logo screen's "done" was kept in saved state. Android restores saved state when it reopens the app's task in a new process (as after an update, or after the system ended the process), so the logo, its "Updated to" heading and its checks were skipped.
+- Now, with the activity's launch, the logo follows the app process: shown once per process (a rotation does not show it again), and shown again in every new process, whatever saved state Android restores. Screens without the activity's launch (single screens in tests) keep saved state as before.
+- Checks: `V1LaunchAfterRestoreTest` (saved state restored into a new process shows the logo again; failed before the change; a rebuilt screen in the same process does not), `V1LaunchScreenTest`, `V1RotationKeepsBoardLinkTest`, `MeshTrailLookUiTest`, `TrailTextColourTest`; full Android matrix (see PR).
+
 ### OT-0533 The app opens on the logo with its launch checks; no look chooser (visual Batch 1, items 1.1-1.2, D-339)
 
 Part of #100. Desk work; no board or phone touched. Owner decisions D-339 (2026-12-20); the change list is Portfolio/requirements/APP-VISUAL-CHANGES.md, Batch 1.

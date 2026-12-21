@@ -425,6 +425,8 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+The logo screen shows again when Android reopens the app in a new process (I-433; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0540-the-logo-screen-shows-again-when-android-reopens-the-app-in-a-new-process-as-after-an-update-i-433)).
 The app opens on the logo with its launch checks; no look chooser (visual Batch 1 items 1.1-1.2, D-339; phone check
 pending; [progress
 entry](PROGRESS_LOG.md#ot-0533-the-app-opens-on-the-logo-with-its-launch-checks-no-look-chooser-visual-batch-1-items-11-12-d-339)).
