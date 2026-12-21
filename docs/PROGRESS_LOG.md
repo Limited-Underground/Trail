@@ -4,6 +4,15 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-20
 
+### OT-0539 A QR join the devices stopped says it didn't happen and what to do (I-432)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-432 (2026-12-20 bench, merge 3b801ea): the admin's board had no room for the new pair's keys ("pair keys: staged=0 (status=2)") and both boards stopped the join. The joiner's Note20 still said "Your device accepted the invitation to req4. Joining finishes when your device reaches the group's administrator device."
+- The board reports a stopped join only as Join progress CANCELLED (firmware `board_group_join_runtime.cpp`: an aborted join is reported as cancelled), with no reason. Its two reserved bytes could carry one in a later firmware change.
+- Now, once the device reports the join ended (joined, stopped or failed), the "Joining finishes…" note goes. The join card says what happened. Joiner: "The join didn't happen. You were not added to the group. One of the devices stopped it: the administrator's device may have no room for another member, or the join was cancelled. Ask the administrator for a new invitation." Administrator: the same, with "Clear an ended or removed group to make room, then make a new invitation."
+- Checks: `BleGroupInviteJoinSessionTest.aJoinTheDevicesStoppedNoLongerSaysJoiningFinishesLater` with the group session and panel tests; full Android matrix (see PR).
+
 ### OT-0533 The app opens on the logo with its launch checks; no look chooser (visual Batch 1, items 1.1-1.2, D-339)
 
 Part of #100. Desk work; no board or phone touched. Owner decisions D-339 (2026-12-20); the change list is Portfolio/requirements/APP-VISUAL-CHANGES.md, Batch 1.

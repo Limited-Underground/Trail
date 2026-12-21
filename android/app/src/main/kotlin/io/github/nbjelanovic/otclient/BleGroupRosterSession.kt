@@ -52,6 +52,8 @@ internal class BleGroupRosterSession(
     private var issued: V1BoardGroupInvite? = null
     // I-159: groups whose members' pair states are still to be read.
     private val pairsQueue = ArrayDeque<ULong>()
+    // I-432: the "accepted the invitation" note, until the device says how the join ended.
+    private var joinNotice: String? = null
 
     var state = V1BoardGroupState(supported = true)
         private set
@@ -280,8 +282,13 @@ internal class BleGroupRosterSession(
         val progress = result?.takeIf { it.status == CompanionGroupStatus.OK }?.progress ?: return
         val shown = if (progress.step == CompanionGroupJoinStep.NONE) null
         else V1BoardGroupJoinProgress(progress.step, progress.side == CompanionGroupJoinSide.ADMIN, progress.groupId)
-        if (shown != state.joinProgress) {
-            state = state.copy(joinProgress = shown)
+        // I-432 (2026-12-20 bench): a join the devices stopped left "Joining finishes when…" on screen. Once the device
+        // says the join ended (joined, stopped or failed), that note goes and the join card says what happened.
+        val ended = shown?.let { !it.active && it.step != CompanionGroupJoinStep.NONE } == true
+        val notice = if (ended && joinNotice != null && state.notice == joinNotice) null else state.notice
+        if (ended) joinNotice = null
+        if (shown != state.joinProgress || notice != state.notice) {
+            state = state.copy(joinProgress = shown, notice = notice)
             changed()
         }
     }
@@ -497,6 +504,7 @@ internal class BleGroupRosterSession(
             else -> null
         }
         confirmed = discovered.toList()
+        if (intent is V1BoardGroupAction.Join) joinNotice = message
         val invite = issued.takeIf { intent is V1BoardGroupAction.Invite }
         val created = match?.groupId?.takeIf { intent is V1BoardGroupAction.Create }
         clearTransaction()
