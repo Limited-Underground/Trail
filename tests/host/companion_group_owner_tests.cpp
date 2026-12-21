@@ -1205,6 +1205,10 @@ void member_roster_from_admin() {
     std::array<std::uint8_t, roster::kMaximumRosterBytes> v1{};
     const auto v1_size = admin.owner.messaging_signed_roster(group, v1.data(), v1.size());
     CHECK(v1_size != 0 && admin.owner.messaging_owns_group(group));
+    // I-424: the groups this board holds (any state).
+    std::array<std::uint64_t, kConfigurationGroupSlots> held_ids{};
+    std::size_t held_count = 9;
+    CHECK(admin.owner.messaging_held_groups(held_ids, held_count) && held_count == 1 && held_ids[0] == group);
 
     const auto d = issued_descriptor(admin, created.scope);
     const roster::PublicKey joiner_key{9, 9, 9};
@@ -1230,8 +1234,11 @@ void member_roster_from_admin() {
     CHECK(!joiner.owner.offer_member_roster(group + 1, admin_key, v2.data(), v2_size));
     CHECK(!joiner.owner.offer_member_roster(group, joiner_key, v2.data(), v2_size));
     CHECK(joiner.rosters.commit_attempts == writes);
+    // No group index yet: not known, so the board frees no pair-key place.
+    CHECK(!joiner.owner.messaging_held_groups(held_ids, held_count) && held_count == 0);
 
     CHECK(joiner.owner.offer_member_roster(group, admin_key, v2.data(), v2_size));
+    CHECK(joiner.owner.messaging_held_groups(held_ids, held_count) && held_count == 1 && held_ids[0] == group);
     roster::Roster held{};
     roster::Digest digest{};
     bool owned = true;

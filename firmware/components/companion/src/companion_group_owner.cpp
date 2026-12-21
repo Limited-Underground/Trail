@@ -782,6 +782,17 @@ bool ConfigurationGroupOwner::messaging_owns_group(std::uint64_t group) noexcept
     return slot && slot->admin == signer->public_key();
 }
 
+bool ConfigurationGroupOwner::messaging_held_groups(std::array<std::uint64_t, kConfigurationGroupSlots>& out,
+                                                    std::size_t& count) noexcept {
+    out = {};
+    count = 0;
+    const auto* signer = platform_.prepare();
+    if (!signer || !open_slots(signer->public_key(), false)) return false;
+    for (const auto& slot : slots_)
+        if (slot.group_id != 0) out[count++] = slot.group_id;
+    return true;
+}
+
 std::size_t ConfigurationGroupOwner::messaging_signed_roster(std::uint64_t group, std::uint8_t* out,
                                                              std::size_t capacity) noexcept {
     const auto* signer = platform_.prepare();

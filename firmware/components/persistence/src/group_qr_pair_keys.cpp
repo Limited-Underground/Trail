@@ -357,4 +357,21 @@ GroupQrPairKeyError GroupQrPairKeys::wipe_group(std::uint64_t group) {
     return write(static_cast<std::size_t>(at - groups_.begin()), empty);
 }
 
+GroupQrPairKeyError GroupQrPairKeys::reclaim_unheld(const std::uint64_t* held, std::size_t count,
+                                                    std::size_t& dropped) {
+    dropped = 0;
+    if (!loaded_) return Error::storage_failure;
+    if (held == nullptr && count != 0) return Error::invalid;
+    for (std::size_t i = 0; i < kGroups; ++i) {
+        const auto id = groups_[i].id;
+        if (id == 0 || std::find(held, held + count, id) != held + count) continue;
+        Group empty{};
+        empty.present = true;
+        const auto result = write(i, empty);
+        if (result != Error::none) return result;
+        ++dropped;
+    }
+    return Error::none;
+}
+
 } // namespace opentrail::persistence
