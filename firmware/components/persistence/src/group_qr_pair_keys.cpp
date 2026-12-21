@@ -344,6 +344,12 @@ GroupQrPairKeyError GroupQrPairKeys::mark_lanes_started(std::size_t group_slot, 
 GroupQrPairKeyError GroupQrPairKeys::wipe_group(std::uint64_t group) {
     if (!loaded_) return Error::storage_failure;
     if (group == 0) return Error::invalid;
+    // #546 review: a join of that group still staged goes too, so a stopped
+    // group keeps no key bytes and nothing can promote them later.
+    if (staged_.id == group) {
+        const auto dropped = drop_staged();
+        if (dropped != Error::none) return dropped;
+    }
     const auto at = std::find_if(groups_.begin(), groups_.end(), [&](const Group& g) { return g.id == group; });
     if (at == groups_.end()) return Error::none;  // nothing kept for that group
     Group empty{};

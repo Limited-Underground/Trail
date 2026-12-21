@@ -4,6 +4,20 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-20
 
+### OT-0537 Stop Trust drops a staged join of that group; the staged-key repair backs off (I-427 follow-ups)
+
+Part of #100. Desk work; no board touched. From the security review of #546.
+
+- `GroupQrPairKeys::wipe_group` (Stop Trust) now also drops a staged join of the same group, so a stopped group
+  keeps no key bytes and nothing can promote them later.
+- The start-up repair of staged keys (`reconcile_staged_keys`) waits after a failed write: 30 s, doubling to 10
+  minutes, instead of writing again every pass.
+- Known limit, not covered by the start-up repair: the commit window. If one board holds the committed receipt and
+  the other only its prepared one (a power cut or radio loss in that window), the first puts the keys in place and
+  the second keeps them staged. The manual repair is a rejoin (D-338), which replaces both boards' keys.
+- Checks: `group_qr_pair_keys_tests` (new: Stop Trust drops the matching stage, another group's stays, the dropped
+  stage cannot be promoted); Native and SecurityNative shards; Heltec V4 bench and Link Test builds.
+
 ### OT-0538 End chat leaves this phone's location sharing as it was, and a new chat shares again (I-431 app side, D-335, D-346)
 
 Part of #100. Desk work; no board or phone touched. The board part of I-431 is with the firmware session.

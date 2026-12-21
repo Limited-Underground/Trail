@@ -278,6 +278,12 @@ void stage_and_promote() {
     // An aborted join drops its stage.
     CHECK(restarted.stage(8, entry(9)) == Error::none && restarted.drop_staged() == Error::none);
     CHECK(!restarted.staged(group, found) && restarted.count(8) == 1);
+    // #546 review: Stop Trust of a group drops a join of that group still staged
+    // (no key bytes left to promote); another group's stage stays.
+    CHECK(restarted.stage(8, entry(10)) == Error::none && restarted.wipe_group(9) == Error::none);
+    CHECK(restarted.staged(group, found) && group == 8);
+    CHECK(restarted.wipe_group(8) == Error::none && !restarted.staged(group, found) && restarted.count(8) == 0);
+    CHECK(restarted.promote(entry(10).transaction) == Error::invalid);
 }
 
 }  // namespace
