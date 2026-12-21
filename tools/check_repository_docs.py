@@ -12,6 +12,11 @@ TITLE_DOCS = (*ENTRY_DOCS, "docs/README.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT
               "docs/community/README.md", "docs/community/IOS_CONTRIBUTOR_BRIEF.md")
 LINK_DOCS = (*TITLE_DOCS, "AGENTS.md", "docs/HARDWARE_INTEGRATION_RUNBOOK.md")
 PROGRESS = "docs/PROGRESS_LOG.md"
+# One file per task record, so parallel pull requests never edit the same file.
+# tools/fold_progress.py later moves them into PROGRESS_LOG.md.
+PROGRESS_DIR = "docs/progress"
+_FRAGMENT_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-(OT-\d+[A-Za-z]*)(?:-[a-z0-9][a-z0-9-]*)?\.md$")
+_REGISTERS = re.compile(r"^Registers:\s*(OT-\d+[A-Za-z]*)(?:\s+(?:[\u2013\u2014:-]+\s*)?(\S.*)?)?$")
 HANDOFF_FIELDS = ("Reviewed", "Task", "Owner", "Scope", "State", "Source",
                   "Verified", "Blocker", "Next action", "Restrictions",
                   "Latest record", "Evidence access")
@@ -180,6 +185,60 @@ def backlog_passages(text: str):
         yield " ".join(paragraph)
 
 
+def load_fragments(root: Path) -> tuple[list[tuple[str, date, str]], list[str]]:
+    """Read docs/progress/<YYYY-MM-DD>-OT-<id>[-slug].md task records, oldest name first."""
+    fragments, problems = [], []
+    folder = root / PROGRESS_DIR
+    if not folder.is_dir():
+        return fragments, problems
+    for path in sorted(folder.iterdir(), key=lambda item: item.name):
+        relative = f"{PROGRESS_DIR}/{path.name}"
+        if path.name == "README.md":
+            continue
+        match = _FRAGMENT_NAME.match(path.name)
+        if not path.is_file() or not match:
+            problems.append(f"{relative}: progress records must be named YYYY-MM-DD-OT-nnnn.md")
+            continue
+        try:
+            day = date.fromisoformat(match[1])
+            text = path.read_text(encoding="utf-8-sig")
+        except ValueError:
+            problems.append(f"{relative}: invalid date in progress record name")
+            continue
+        except (OSError, UnicodeError):
+            problems.append(f"{relative}: required readable UTF-8 document missing")
+            continue
+        fragments.append((relative, day, text))
+    return fragments, problems
+
+
+def registrations(text: str):
+    """`Registers: OT-nnnn - scope` lines in a progress record register a new task."""
+    for number, line in prose_lines(text):
+        match = _REGISTERS.match(line.strip())
+        if match:
+            yield number, match[1], bool(match[2])
+
+
+def check_fragment(relative: str, text: str, registered: set[str]) -> list[str]:
+    problems = []
+    task_in_name = _FRAGMENT_NAME.match(relative.rsplit("/", 1)[1])[2]
+    titles = [(n, level, title) for n, level, title in headings(text) if level <= 3]
+    if len(titles) != 1 or titles[0][1] != 3:
+        return [f"{relative}: hold exactly one ### OT task heading and no level-one or level-two heading"]
+    number, _, title = titles[0]
+    if not re.match(r"^OT-\d+[A-Za-z]*\s+\S", title) or _RANGE.match(title) or _DATE.search(title):
+        problems.append(f"{relative}:{number}: use one individual OT task heading without a date or range")
+    task = re.match(r"^(OT-\d+[A-Za-z]*)(?=\s|$)", title)
+    if task and task[1] != task_in_name:
+        problems.append(f"{relative}:{number}: heading task {task[1]} does not match file name {task_in_name}")
+    if task and task[1] not in registered:
+        problems.append(f"{relative}:{number}: task {task[1]} is not registered in tasks/BACKLOG.md or a Registers: line")
+    if any(n < number and line.strip() for n, line in enumerate(text.splitlines(), 1)):
+        problems.append(f"{relative}: start the file with its ### OT task heading")
+    return problems
+
+
 def diagnostic_record(progress: str, attempt: str):
     """Select the owning progress entry by the current handoff's exact attempt ID."""
     lines = progress.splitlines()
@@ -197,7 +256,7 @@ def diagnostic_record(progress: str, attempt: str):
     return candidates[0] if len(candidates) == 1 else None
 
 
-def check_current_v1(root: Path) -> list[str]:
+def check_current_v1(root: Path, fragments: list[tuple[str, date, str]] | None = None) -> list[str]:
     problems, texts = [], {}
     paths = set(CURRENT_DOCS)
     android_readme = root / "android/README.md"
@@ -253,8 +312,11 @@ def check_current_v1(root: Path) -> list[str]:
         if not fields.get(field):
             problems.append(f"docs/PROJECT_STATUS.md: current handoff field {field} is missing")
     attempt = re.search(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])", fields.get("State", ""), re.IGNORECASE)
+    if fragments is None:
+        fragments = load_fragments(root)[0]
     try:
-        record = diagnostic_record((root / PROGRESS).read_text(encoding="utf-8-sig"), attempt[0] if attempt else "")
+        progress = "\n".join([(root / PROGRESS).read_text(encoding="utf-8-sig"), *(text for _, _, text in fragments)])
+        record = diagnostic_record(progress, attempt[0] if attempt else "")
     except (OSError, UnicodeError):
         record = None
     if not record:
@@ -301,7 +363,8 @@ def check_current_v1(root: Path) -> list[str]:
     return problems
 
 
-def check_handoff(contents: dict[str, str], registered: set[str]) -> list[str]:
+def check_handoff(contents: dict[str, str], registered: set[str],
+                  fragments: list[tuple[str, date, str]] = ()) -> list[str]:
     relative = "docs/PROJECT_STATUS.md"
     text = contents.get(relative, "")
     start, end = "<!-- current-handoff:start -->", "<!-- current-handoff:end -->"
@@ -328,7 +391,7 @@ def check_handoff(contents: dict[str, str], registered: set[str]) -> list[str]:
         problems.append(f"{relative}: handoff Task must name one registered task")
         return problems
     task = task_ids[0]
-    latest = None
+    records = []
     day = None
     for _, level, title in headings(contents.get(PROGRESS, "")):
         if level == 2:
@@ -337,15 +400,24 @@ def check_handoff(contents: dict[str, str], registered: set[str]) -> list[str]:
             except ValueError:
                 day = None
         if level == 3 and re.match(rf"^{re.escape(task)}(?=\s|$)", title) and day:
-            if latest is None or day > latest[0]:
-                latest = (day, title)
-    if latest is None:
+            records.append((day, title, "PROGRESS_LOG.md"))
+    for fragment, fragment_day, text in fragments:
+        for _, level, title in headings(text):
+            if level == 3 and re.match(rf"^{re.escape(task)}(?=\s|$)", title):
+                records.append((fragment_day, title, fragment.removeprefix("docs/")))
+    if not records:
         problems.append(f"{relative}: handoff task has no dated progress record")
     else:
-        day, title = latest
-        anchor = re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
-        expected = f"[{title}](PROGRESS_LOG.md#{anchor})"
-        if expected not in fields.get("Latest record", ""):
+        # The newest day wins; within a day the log's top entry or any same-day record file.
+        day = max(record[0] for record in records)
+        newest = [record for record in records if record[0] == day]
+        newest = [newest[0]] + [record for record in newest[1:] if record[2] != "PROGRESS_LOG.md"]
+        title = newest[0][1]
+        expected = []
+        for _, name, target in newest:
+            anchor = re.sub(r"[^\w -]", "", name.lower()).replace(" ", "-")
+            expected.append(f"[{name}]({target}#{anchor})")
+        if not any(link in fields.get("Latest record", "") for link in expected):
             problems.append(f"{relative}: Latest record must link newest task heading: {title}")
         if reviewed is not None and reviewed < day:
             problems.append(f"{relative}: handoff Reviewed predates latest task progress")
@@ -358,9 +430,11 @@ def check_closeout_changes(changed_paths: list[str]) -> list[str]:
                                        "docs/testing/", "docs/security/")) for name in paths)
     if not development:
         return []
-    required = {"docs/PROJECT_STATUS.md", PROGRESS}
-    return [f"continuity closeout: development/evidence changes require changes to {name}"
-            for name in sorted(required - paths)]
+    # A new docs/progress/ record is enough; the shared status and log files change
+    # only when the status itself changes or when records are folded.
+    if PROGRESS in paths or any(name.startswith(PROGRESS_DIR + "/") for name in paths):
+        return []
+    return [f"continuity closeout: development/evidence changes require a progress record: add a file in {PROGRESS_DIR}/"]
 
 
 def check_repository(root: Path) -> list[str]:
@@ -383,7 +457,7 @@ def check_repository(root: Path) -> list[str]:
             problems.append("README.md: exceeds 120 lines")
         for number, _, title in titles:
             if relative in ENTRY_DOCS and (_DATE.search(title) or _OT.match(title)):
-                problems.append(f"{relative}:{number}: dated/OT report headings belong in {PROGRESS}")
+                problems.append(f"{relative}:{number}: dated/OT report headings belong in {PROGRESS_DIR}/ or {PROGRESS}")
     for relative in (*LINK_DOCS, PROGRESS):
         if relative in contents:
             problems.extend(check_links(root, relative, contents[relative]))
@@ -392,6 +466,21 @@ def check_repository(root: Path) -> list[str]:
         problems.append(f"{PROGRESS}: require exactly one level-one document title")
     registry_prose = "\n".join(line for _, line in prose_lines(contents.get("tasks/BACKLOG.md", "")))
     registered = set(re.findall(r"^\|\s*(OT-\d+[A-Za-z]*)\s*\|", registry_prose, re.MULTILINE))
+    fragments, fragment_problems = load_fragments(root)
+    problems.extend(fragment_problems)
+    claimed = {}
+    for source, text in [(PROGRESS, contents.get(PROGRESS, ""))] + [(name, text) for name, _, text in fragments]:
+        for number, task, has_scope in registrations(text):
+            if not has_scope:
+                problems.append(f"{source}:{number}: Registers: {task} needs its scope after the task ID")
+            if task in registered:
+                where = claimed.get(task, "tasks/BACKLOG.md")
+                problems.append(f"{source}:{number}: task {task} is already registered in {where}")
+            registered.add(task)
+            claimed[task] = source
+    for name, _, text in fragments:
+        problems.extend(check_links(root, name, text))
+        problems.extend(check_fragment(name, text, registered))
     seen = set()
     previous_date = None
     current_date = None
@@ -415,15 +504,15 @@ def check_repository(root: Path) -> list[str]:
         if level == 3:
             task = re.match(r"^(OT-\d+[A-Za-z]*)(?=\s|$)", title)
             if task and task[1] not in registered:
-                problems.append(f"{PROGRESS}:{number}: task {task[1]} is not registered in tasks/BACKLOG.md")
+                problems.append(f"{PROGRESS}:{number}: task {task[1]} is not registered in tasks/BACKLOG.md or a Registers: line")
         if level == 3 and current_date is not None and current_date >= OT_HEADING_START:
             if not re.match(r"^OT-\d+[A-Za-z]*\s+\S", title) or _RANGE.match(title) or _DATE.search(title):
                 problems.append(f"{PROGRESS}:{number}: use one individual OT task heading without a date or range")
     # Real shared-repository surface; minimal role-only fixtures need not invent
     # product evidence. Removing an entry file inside android/ cannot disable this.
     if (root / "android").is_dir() or "<!-- current-handoff:start -->" in contents.get("docs/PROJECT_STATUS.md", ""):
-        problems.extend(check_handoff(contents, registered))
-        problems.extend(check_current_v1(root))
+        problems.extend(check_handoff(contents, registered, fragments))
+        problems.extend(check_current_v1(root, fragments))
     return problems
 
 

@@ -3,7 +3,12 @@
 This is the task register. Rows retain their existing identifiers, status and
 acceptance boundaries; historical evidence within a row remains tied to its
 recorded checkpoint. Use [current project status](../docs/PROJECT_STATUS.md) for
-today's priorities and the [progress log](../docs/PROGRESS_LOG.md) for dated updates.
+today's priorities, the [progress records](../docs/progress/README.md) and the
+[progress log](../docs/PROGRESS_LOG.md) for dated updates.
+
+A new task registers itself in its own progress record with a line
+`Registers: OT-nnnn — <scope>`; don't add a row here. Edit this file only when
+the backlog itself changes, such as an acceptance gate.
 The [complete pre-cleanup backlog](../docs/history/BACKLOG_BEFORE_CLEANUP_2026-09-08.md)
 preserves all removed summaries and superseded sequencing; see the
 [archive navigation map](../docs/history/README.md).

@@ -22,7 +22,7 @@ Use `docs/firmware/README.md` for firmware's V1 reading path, `android/README.md
 
 ## Working rules
 
-1. Identify the owning task and current handoff in `docs/PROJECT_STATUS.md` before work. Follow the [continuity closeout gate](CONTRIBUTING.md#continuity-closeout-gate): record owner/edit scope, preserve other work and leave evidence, blockers and next action before completion or transfer. Use the product, architecture and protocol reading routes above for relevant constraints; reuse unchanged guidance.
+1. Identify the owning task and current handoff in `docs/PROJECT_STATUS.md` before work. Record each task as a new file in `docs/progress/` (see Documentation roles); don't edit `docs/PROGRESS_LOG.md`, `docs/PROJECT_STATUS.md` or `tasks/BACKLOG.md` unless the status or backlog itself changes. Follow the [continuity closeout gate](CONTRIBUTING.md#continuity-closeout-gate): record owner/edit scope, preserve other work and leave evidence, blockers and next action before completion or transfer. Use the product, architecture and protocol reading routes above for relevant constraints; reuse unchanged guidance.
 2. Preserve existing work and unrelated changes. Do not delete, rename, or broadly restructure without a documented reason.
 3. Keep board-specific code behind interfaces in `firmware/components`; place deployable board applications in `firmware/targets`.
 4. Avoid giant `.ino` files. Prefer bounded components with host-testable protocol and state logic.
@@ -59,10 +59,19 @@ OT task reports to the README, architecture, project status, or backlog.
   and exact next acceptance gate; replace stale summaries instead of stacking them.
 - `tasks/BACKLOG.md`: actionable work and acceptance gates. Use OT identifiers in
   task tables or body text, without dated report sections or OT report headings.
-- `docs/PROGRESS_LOG.md`: the chronological task history. Use one `## YYYY-MM-DD`
-  heading per day and individual `### OT-123 Description` entries underneath.
-  Add to the existing day; do not repeat the date per task or combine task IDs
-  into a range heading. Preserve historical facts, ordering, and evidence links.
+- `docs/progress/`: new task records, one file per record, so parallel pull
+  requests never edit the same file. Add your task's record as a new file
+  `docs/progress/<YYYY-MM-DD>-OT-<nnnn>.md` (add `-<word>` for a second record
+  the same day). It starts with one `### OT-nnnn Description` heading, then the
+  body; the date comes from the file name. A new task registers itself there with
+  a line `Registers: OT-nnnn — <scope>` instead of a row in `tasks/BACKLOG.md`.
+  Don't edit `docs/PROGRESS_LOG.md`, `docs/PROJECT_STATUS.md` or `tasks/BACKLOG.md`
+  unless the status or backlog itself changes. See [docs/progress/README.md](docs/progress/README.md).
+- `docs/PROGRESS_LOG.md`: the archive of task history. `tools/fold_progress.py`
+  moves older records from `docs/progress/` into it, in a pull request of its own.
+  It has one `## YYYY-MM-DD` heading per day, newest first, and individual
+  `### OT-123 Description` entries underneath; no repeated dates or range
+  headings. Preserve historical facts, ordering, and evidence links.
   Use the registered backlog ID whose scope actually covers the work. Register
   distinct work before logging it; never repurpose a closed task as a general
   umbrella. Updates within the same task may reuse its ID. Preserve immutable
@@ -73,7 +82,7 @@ OT task reports to the README, architecture, project status, or backlog.
 - `docs/v1-progress.json`: the published V1 summary the website reads: a date, the overall percentage and one percentage each for Firmware, Firmware Loader and Android app. Keep exactly that shape and those three names; the website refuses anything else.
 
 Update only records whose role and current facts are affected. Put the dated
-result in the progress log and link to detailed evidence rather than copying
+result in a `docs/progress/` record and link to detailed evidence rather than copying
 that result across the entry documents. Existing earlier historical progress
 headings remain archival; individual OT headings are enforced from 2026-09-08.
 

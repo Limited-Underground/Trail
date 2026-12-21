@@ -15,7 +15,7 @@ If anything here disagrees with either, they win. The skill's job is to get you 
 ## 1. Orient before touching anything
 
 1. Confirm the checkout: `git rev-parse --show-toplevel`, `git status`, current branch and HEAD. Preserve all existing dirty work; never stash, reset, or bundle it into your change.
-2. Find the owning task. On the owner's machine, start with the Portfolio: the `I-nnn` issue in `C:\Projects\LimitedUnderground\Portfolio\ISSUES.md` and the matching status file. Then read the current handoff in `docs/PROJECT_STATUS.md#current-recovery-handoff` and the `OT-` item in `tasks/BACKLOG.md`. GitHub Project #1 (Firmware) and #8 (App) hold the product-level task state. A board status is not execution permission.
+2. Find the owning task. On the owner's machine, start with the Portfolio: the `I-nnn` issue in `C:\Projects\LimitedUnderground\Portfolio\ISSUES.md` and the matching status file. Then read the current handoff in `docs/PROJECT_STATUS.md#current-recovery-handoff` and the `OT-` item in `tasks/BACKLOG.md` or its `Registers:` line in `docs/progress/`. GitHub Project #1 (Firmware) and #8 (App) hold the product-level task state. A board status is not execution permission.
 3. State the purpose, scope, checks you will run and your stopping condition before editing. Work on a clean topic branch.
 
 ## 2. Stop and ask the owner first, every time
@@ -81,8 +81,8 @@ Time-box unexpected failures to one focused evidence pass. If the fix grows beyo
 ## 8. Close out
 
 - If you touched a device target, add a `W-nnn` entry to that device's `JOURNAL.md` using `docs/firmwright/templates/journal-entry.md`. The Stop hook enforces this.
-- Update `docs/PROJECT_STATUS.md` with the outcome, exact source/candidate, preserved dirty work, verified results and limits, blockers and the next safe action. Replace stale text; don't stack it.
-- Log in `docs/PROGRESS_LOG.md`: add to an existing `## YYYY-MM-DD` heading, with one `### OT-nnnn Description` entry per task. Use only the registered task ID whose scope covers the work.
+- Add your task's record as a new file `docs/progress/<YYYY-MM-DD>-OT-<nnnn>.md`: one `### OT-nnnn Description` heading, then the outcome, exact source/candidate, preserved dirty work, verified results and limits, blockers and the next safe action. A new task registers itself there with `Registers: OT-nnnn — <scope>`. See `docs/progress/README.md`.
+- Don't edit `docs/PROGRESS_LOG.md`, `docs/PROJECT_STATUS.md` or `tasks/BACKLOG.md` unless the status or backlog itself changes. Every PR that edits those shared files conflicts with every other open PR.
 - Change `docs/V1_PROGRESS.json` only when accepted evidence moves a milestone. Append a `change_log` entry, keep the weights totalling 100, and never rewrite history.
 - Report whether public website status changed. If publishing wasn't authorized, end with `implementation complete; publication pending` and name the remaining step.
 
