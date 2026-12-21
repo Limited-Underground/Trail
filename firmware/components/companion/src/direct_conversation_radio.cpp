@@ -1,4 +1,5 @@
 #include "opentrail/direct_conversation_radio.hpp"
+#include "opentrail/air_frame_version.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -39,8 +40,12 @@ std::uint64_t big_endian(const std::uint8_t* bytes, unsigned size) {
     return value;
 }
 
+// D-353 review: only the version this firmware speaks; an offer from a newer
+// partner is never routed (it used to start a conversation switch before the
+// rekey session's header check refused it).
 bool rekey_frame(const std::uint8_t* frame, std::size_t size) {
-    return frame != nullptr && size >= 8 && std::memcmp(frame, "OTF5", 4) == 0;
+    return frame != nullptr && size >= 8 && std::memcmp(frame, "OTF5", 4) == 0 &&
+           frame[4] == protocol::air::kF5RekeyVersion;
 }
 
 // Offers (kinds 1 and 2) name the conversation purpose and the rekey scope.

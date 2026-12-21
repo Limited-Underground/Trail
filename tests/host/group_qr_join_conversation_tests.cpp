@@ -1,5 +1,6 @@
 // F8 step 2c: one QR group join between two boards over a modeled radio link.
 // Real libsodium (pinned 1.0.22) through tests/host/f5_rekey_status_ci.py --suite qr-join.
+#include "opentrail/air_frame_version.hpp"
 #include "opentrail/group_qr_join_board_authority.hpp"
 #include "opentrail/group_qr_join_conversation.hpp"
 #include "opentrail/group_qr_join_review.hpp"
@@ -240,6 +241,11 @@ struct Link {
         qr::RadioFrame frame{};
         if (!from.next(frame)) return std::nullopt;
         CHECK(frame.size <= qr::kRadioLimit);
+        // #584 review: every real QR join frame (OTGJ, OTGN) is a known family
+        // at the version this firmware speaks.
+        const auto air_version = opentrail::protocol::air::classify(frame.bytes.data(), frame.size);
+        CHECK((air_version.family == opentrail::protocol::air::Family::qr_join ||
+               air_version.family == opentrail::protocol::air::Family::qr_noise) && !air_version.newer());
         largest = std::max(largest, frame.size);
         from.sent(true);
         const auto key = std::make_pair(from.side(), label(frame));
@@ -525,6 +531,24 @@ void tampered_noise_ends_the_join_without_a_commit() {
     CHECK(link.a.kinds.empty() && link.j.kinds.empty());
 }
 
+// D-353: a Noise frame of another version (or shape) is taken and dropped,
+// never handed on to the QR frame parser; the join goes on.
+void unreadable_noise_frame_is_dropped() {
+    Link link;
+    CHECK(link.open());
+    link.run(2000);
+    const auto before = link.admin_side.phase();
+    CHECK(before != Phase::idle && before != Phase::failed);
+    std::array<std::uint8_t, 60> newer{'O', 'T', 'G', 'N', 2};
+    CHECK(link.admin_side.receive(newer.data(), newer.size()));
+    std::array<std::uint8_t, 5> stub{'O', 'T', 'G', 'N', 1};
+    CHECK(link.admin_side.receive(stub.data(), stub.size()));
+    link.admin_side.service();
+    CHECK(link.admin_side.phase() == before);
+    link.run();
+    CHECK(link.admin_side.phase() == Phase::committed && link.joiner_side.phase() == Phase::committed);
+}
+
 void deadline_and_cancel() {
     // Silence after the handshake: both boards stop at the 3-minute invite
     // deadline with nothing durable.
@@ -780,6 +804,8 @@ struct Boards {
         from.service();
         qr::RadioFrame f{};
         if (!from.next(f)) return;
+        const auto air_version = opentrail::protocol::air::classify(f.bytes.data(), f.size);  // #584 review
+        CHECK(air_version.family != opentrail::protocol::air::Family::unknown && !air_version.newer());
         from.sent(true);
         CHECK(to.receive(f.bytes.data(), f.size));
     }
@@ -1300,6 +1326,7 @@ int main() {
     tampered_noise_ends_the_join_without_a_commit();
     deadline_and_cancel();
     started_join_outlives_invite();
+    unreadable_noise_frame_is_dropped();
     replay_after_use_and_refusals();
     board_join_commits_durably();
     board_current_rules();
@@ -1309,6 +1336,6 @@ int main() {
     join_with_board_reviews();
     code_page_waits_for_the_button_owner();
     cancel_at_code_then_join_again();
-    std::cout << "PASS 21 QR join conversation groups (pinned libsodium)\n";
+    std::cout << "PASS 22 QR join conversation groups (pinned libsodium)\n";
     return EXIT_SUCCESS;
 }

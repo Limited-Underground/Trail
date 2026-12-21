@@ -557,7 +557,8 @@ def run(output, cached_component=None, part="all"):
                    ROOT / "firmware/components/persistence/src/configuration_store.cpp",
                    ROOT / "firmware/components/persistence/src/group_qr_receipts.cpp",
                    ROOT / "tests/host/group_qr_join_conversation_tests.cpp"],
-                  [*base, ROOT / "firmware/components/identity/include", ROOT / "firmware/components/companion/include"],
+                  [*base, ROOT / "firmware/components/identity/include", ROOT / "firmware/components/companion/include",
+                   ROOT / "firmware/components/protocol/include"],
                   (), " QR join conversation groups (pinned libsodium)", defines=("-DOPENTRAIL_QR_REAL_CRYPTO=1",))
             crypto_objects.pop()
             suite("enrollment_possession_proof_tests", [*common, ROOT / "tests/host/enrollment_possession_proof_tests.cpp"],
