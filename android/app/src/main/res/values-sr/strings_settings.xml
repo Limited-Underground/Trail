@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Visual Batch 2 items 2.1 to 2.3 (D-349): Settings tabs, chips and back arrow. -->
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, visual Batch 2 items 2.1 to 2.3, Settings, D-349). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
 <resources>
     <string name="back_to_device">Назад на уређај</string>
     <string name="settings_tab_device">Овај уређај</string>
