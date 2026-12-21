@@ -500,7 +500,7 @@ CompanionGattAuthorizationLifecycle::read_protocol_info(
         1,
         session_nonce_,
         kProtocolStep,
-        kOldestAppStep,
+        policy_.oldest_app_step,
         policy_.device_features,
     };
     const auto encoded =

@@ -179,6 +179,7 @@ private:
     DeviceNameContext app_context_{};
     bool app_known_{false};
     [[nodiscard]] bool app_in_window() const;
+    [[nodiscard]] bool held_text_read(const ConfigurationFrame&) const;
     [[nodiscard]] ConfigurationDispatchResult compatibility_answer(const ConfigurationFrame&, ConfigurationFrame&,
                                                                    CompatibilityStatus);
 };
