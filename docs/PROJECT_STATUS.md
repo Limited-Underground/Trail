@@ -352,6 +352,9 @@ A group pair now reserves its send counters 256 at a time, so a board sharing it
 The group messenger now asks whether it administers each group every 10 s instead of every 2 s, and a received
 frame tries the open links before opening another (I-418; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0527-the-group-part-of-a-pass-asks-less-and-opens-fewer-links-i-418-group-refresh-and-receive)).
+A member board can now leave its group: it sends a signed leave to the admin, which takes it off the roster
+(I-425 board side, D-337; host-tested in a topic, app side and bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0530-a-member-can-leave-its-group-the-admin-takes-it-off-the-roster-i-425-board-side-d-337)).
 A member whose board lost a group can join it again while the admin still lists it: the admin signs the same
 members again and both boards take the new pair keys (I-427, D-338; host-tested in a topic, security review and
 bench pending;

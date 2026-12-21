@@ -1,6 +1,12 @@
 #include "companion_group_runtime.hpp"
 
+#include "esp_log.h"
+#include "group_leave_storage.hpp"
+#include "nvs.h"
+#include "opentrail/configuration_store.hpp"
+
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <string_view>
 
@@ -19,12 +25,92 @@
 
 namespace opentrail::target::heltec_v4_bench {
 namespace {
+
+// ---- D-337 review (#549): the member board's waiting leave, kept in NVS ----
+// 'O' 'T' 'L' 'V', format 1, flags (bit 0: a Stop Trust left the group's pair
+// keys for the leave, D-340), group u64, version u32, CRC-32 over the rest.
+constexpr std::size_t kLeaveRecordBytes = 4 + 1 + 1 + 8 + 4 + 4;
+struct KeptLeave {
+    std::uint64_t group{0};
+    std::uint32_t version{0};
+    bool keys_held{false};
+};
+
+void put_le(std::uint8_t* out, std::uint64_t value, std::size_t n) {
+    for (std::size_t i = 0; i < n; ++i) out[i] = static_cast<std::uint8_t>(value >> (8 * i));
+}
+std::uint64_t get_le(const std::uint8_t* in, std::size_t n) {
+    std::uint64_t value = 0;
+    for (std::size_t i = n; i > 0; --i) value = (value << 8) | in[i - 1];
+    return value;
+}
+
+// #549 review: absent, kept, or not readable now (read again later).
+enum class LeaveLoad : std::uint8_t { absent, kept, unavailable };
+LeaveLoad load_leave_state(KeptLeave& out);
+
+bool load_leave(KeptLeave& out) { return load_leave_state(out) == LeaveLoad::kept; }
+
+LeaveLoad load_leave_state(KeptLeave& out) {
+    out = {};
+    nvs_handle_t handle = 0;
+    const auto opened =
+        nvs_open(::opentrail::targets::heltec_v4_bench::kGroupLeaveNvsNamespace, NVS_READONLY, &handle);
+    if (opened == ESP_ERR_NVS_NOT_FOUND) return LeaveLoad::absent;
+    if (opened != ESP_OK) return LeaveLoad::unavailable;
+    std::array<std::uint8_t, kLeaveRecordBytes> record{};
+    std::size_t size = record.size();
+    const auto read = nvs_get_blob(handle, ::opentrail::targets::heltec_v4_bench::kGroupLeaveNvsKey, record.data(),
+                                   &size);
+    nvs_close(handle);
+    if (read == ESP_ERR_NVS_NOT_FOUND) return LeaveLoad::absent;
+    if (read != ESP_OK && read != ESP_ERR_NVS_INVALID_LENGTH) return LeaveLoad::unavailable;
+    // A record of another shape is not one this board kept: none.
+    if (read != ESP_OK || size != record.size() || record[0] != 'O' || record[1] != 'T' || record[2] != 'L' ||
+        record[3] != 'V' || record[4] != 1 || (record[5] & ~1U) != 0 ||
+        get_le(record.data() + 18, 4) != persistence::configuration_crc32({record.data(), 18}))
+        return LeaveLoad::absent;
+    out.keys_held = (record[5] & 1U) != 0;
+    out.group = get_le(record.data() + 6, 8);
+    out.version = static_cast<std::uint32_t>(get_le(record.data() + 14, 4));
+    return out.group != 0 && out.version != 0 ? LeaveLoad::kept : LeaveLoad::absent;
+}
+
+bool save_leave(const KeptLeave& leave) {
+    std::array<std::uint8_t, kLeaveRecordBytes> record{'O', 'T', 'L', 'V', 1};
+    record[5] = leave.keys_held ? 1 : 0;
+    put_le(record.data() + 6, leave.group, 8);
+    put_le(record.data() + 14, leave.version, 4);
+    put_le(record.data() + 18, persistence::configuration_crc32({record.data(), 18}), 4);
+    nvs_handle_t handle = 0;
+    if (nvs_open(::opentrail::targets::heltec_v4_bench::kGroupLeaveNvsNamespace, NVS_READWRITE, &handle) != ESP_OK)
+        return false;
+    const auto written = nvs_set_blob(handle, ::opentrail::targets::heltec_v4_bench::kGroupLeaveNvsKey,
+                                      record.data(), record.size());
+    const auto committed = written == ESP_OK ? nvs_commit(handle) : written;
+    nvs_close(handle);
+    return committed == ESP_OK;
+}
+
+bool erase_leave() {
+    nvs_handle_t handle = 0;
+    const auto opened =
+        nvs_open(::opentrail::targets::heltec_v4_bench::kGroupLeaveNvsNamespace, NVS_READWRITE, &handle);
+    if (opened == ESP_ERR_NVS_NOT_FOUND) return true;
+    if (opened != ESP_OK) return false;
+    const auto erased = nvs_erase_key(handle, ::opentrail::targets::heltec_v4_bench::kGroupLeaveNvsKey);
+    const auto committed = erased == ESP_OK || erased == ESP_ERR_NVS_NOT_FOUND ? nvs_commit(handle) : erased;
+    nvs_close(handle);
+    return committed == ESP_OK;
+}
 // F8 step 2e: the QR join runtime's latest step (app task only).
 companion::GroupJoinProgress g_join_progress{};
 GroupMessageHandler g_message_handler = nullptr;
 void* g_message_context = nullptr;
 MemberAcceptedHandler g_accepted_handler = nullptr;
 void* g_accepted_context = nullptr;
+LeaveHandler g_leave_handler = nullptr;
+void* g_leave_context = nullptr;
 GroupRecordsRoomHandler g_room_handler = nullptr;
 void* g_room_context = nullptr;
 GroupForgetRecordsHandler g_forget_records_handler = nullptr;
@@ -96,6 +182,10 @@ public:
         return ::opentrail::targets::heltec_v4_bench::sign_retained_qr_join_frame(bytes, size, out);
     }
 
+    bool request_leave(std::uint64_t group) noexcept override {
+        return g_leave_handler != nullptr && g_leave_handler(g_leave_context, group);
+    }
+
     void member_accepted(std::uint64_t group) noexcept override {
         if (g_accepted_handler) g_accepted_handler(g_accepted_context, group);
     }
@@ -127,6 +217,13 @@ public:
     }
 
     bool wipe_group_pair_keys(std::uint64_t group) noexcept override {
+        // D-340: a leave still waiting for this group keeps the pair keys it
+        // goes over; they go once the admin acknowledges it (group_leave_done).
+        KeptLeave leave{};
+        if (load_leave(leave) && leave.group == group) {
+            leave.keys_held = true;
+            return save_leave(leave);
+        }
         auto* keys = pair_keys();
         return keys && keys->wipe_group(group) == persistence::GroupQrPairKeyError::none;
     }
@@ -277,9 +374,39 @@ private:
 
 }  // namespace
 
+// D-337 (I-425): each phone command that changes groups (not the reads and
+// polls) is logged with its outcome, so a bench log shows Stop Trust, Leave,
+// End and the others.
+class LoggedGroupBackend final : public companion::ConfigurationGroupBackend {
+public:
+    explicit LoggedGroupBackend(companion::ConfigurationGroupOwner& owner) : owner_(owner) {}
+    bool available() const noexcept override { return owner_.available(); }
+    companion::GroupConfigurationResult execute(const companion::DeviceNameContext& context,
+                                                const companion::GroupConfigurationCommand& command,
+                                                std::uint64_t admitted_ms) noexcept override {
+        const auto result = owner_.execute(context, command, admitted_ms);
+        using Op = companion::GroupConfigurationOperation;
+        switch (command.operation) {
+        case Op::create: case Op::stop_trust: case Op::invite: case Op::join: case Op::end_group:
+        case Op::accept_member: case Op::forget_group: case Op::leave_group:
+            ESP_LOGI("group_cmd", "op=%u status=%u group=%08lx", static_cast<unsigned>(command.operation),
+                     static_cast<unsigned>(result.status),
+                     static_cast<unsigned long>(command.scope.group_id & 0xffffffffU));
+            break;
+        default:
+            break;
+        }
+        return result;
+    }
+
+private:
+    companion::ConfigurationGroupOwner& owner_;
+};
+
 companion::ConfigurationGroupBackend& companion_group_backend(
     companion::DeviceNameAuthoritySource& authority) {
-    return group_owner(authority);
+    static LoggedGroupBackend logged{group_owner(authority)};
+    return logged;
 }
 
 companion::ConfigurationGroupOwner* companion_group_owner_started() { return g_started_owner; }
@@ -309,6 +436,41 @@ void register_group_records_room_handler(GroupRecordsRoomHandler handler, void* 
 void register_group_forget_records_handler(GroupForgetRecordsHandler handler, void* context) {
     g_forget_records_context = context;
     g_forget_records_handler = handler;
+}
+
+bool group_leave_keep(std::uint64_t group, std::uint32_t version) {
+    if (group == 0 || version == 0) return false;
+    KeptLeave leave{};
+    leave.group = group;
+    leave.version = version;
+    return save_leave(leave);
+}
+
+int group_leave_kept(std::uint64_t& group, std::uint32_t& version) {
+    KeptLeave leave{};
+    const auto loaded = load_leave_state(leave);
+    if (loaded != LeaveLoad::kept) return loaded == LeaveLoad::absent ? 0 : -1;
+    group = leave.group;
+    version = leave.version;
+    return 1;
+}
+
+void group_leave_done(std::uint64_t group) {
+    KeptLeave leave{};
+    if (!load_leave(leave) || leave.group != group) return;
+    if (leave.keys_held) {
+        auto* keys = companion_group_pair_keys();
+        if (keys == nullptr || keys->wipe_group(group) != persistence::GroupQrPairKeyError::none) {
+            companion_group_pair_keys_reopen();
+            return;  // the record stays: the keys go on the next acknowledgement or restart
+        }
+    }
+    (void)erase_leave();
+}
+
+void register_leave_handler(LeaveHandler handler, void* context) {
+    g_leave_context = context;
+    g_leave_handler = handler;
 }
 
 void register_member_accepted_handler(MemberAcceptedHandler handler, void* context) {

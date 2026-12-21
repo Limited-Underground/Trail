@@ -42,6 +42,11 @@ enum class GroupConfigurationOperation : std::uint8_t {
     // Read Roster reported it), the same scope out. Message numbers and
     // receive histories stay, so a rejoin continues them.
     forget_group = 16,
+    // D-337 (I-425): a member board asks its group's admin to take it off the
+    // roster (a signed leave over the pair with the admin). Scope in, the same
+    // scope out once the request waits to go. The admin's roster N+1 then
+    // reaches this board, which shows the group as removed.
+    leave_group = 17,
 };
 inline constexpr std::size_t kConfigurationGroupTextBytes = 80;
 inline constexpr std::size_t kConfigurationSenderAliasBytes = 8;

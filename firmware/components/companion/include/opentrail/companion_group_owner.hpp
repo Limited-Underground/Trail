@@ -66,6 +66,10 @@ public:
     // I-159 review: a new roster or a group's end was stored for `group` (a
     // removed member's introduced pairs end at once). The default does nothing.
     virtual void roster_stored(std::uint64_t /*group*/) noexcept {}
+    // D-337 (I-425): a member board's Leave: its group messenger sends the
+    // signed leave to the admin. False when it cannot (no such group, no pair
+    // with the admin, another leave waiting). The default cannot.
+    [[nodiscard]] virtual bool request_leave(std::uint64_t /*group*/) noexcept { return false; }
     // I-158: this board's roster alias, from its public name (cut to a whole
     // character within the alias limit). False when no usable name is set.
     [[nodiscard]] virtual bool local_alias(std::array<char, identity::roster::kMaximumAliasBytes>& /*out*/,
@@ -160,6 +164,18 @@ public:
                                         identity::roster::Digest& digest, bool& owned, bool& ended) noexcept;
     // True when this board holds a roster slot for `group` that it administers.
     [[nodiscard]] bool messaging_owns_group(std::uint64_t group) noexcept;
+    // D-337 (I-425), admin board: a member's signed leave arrived (checked by
+    // the messenger). Signs and stores roster N+1 without `member`, read back,
+    // and tells the platform (roster_stored). True once stored, or when the
+    // member is no longer listed.
+    [[nodiscard]] bool messaging_remove_member(std::uint64_t group, const identity::roster::PublicKey& member) noexcept;
+    // Bench 2026-12-21: why the last messaging_remove_member() did what it did,
+    // for the board's log.
+    enum class RemoveStep : std::uint8_t {
+        removed, not_listed, no_signer, not_admin, not_active, bad_roster, no_successor, not_signed, not_stored,
+        not_read_back,
+    };
+    [[nodiscard]] RemoveStep last_remove_step() const noexcept { return last_remove_; }
     // Admin board: the exact signed bytes of its current roster of `group`
     // (active or, I-158, ended).
     [[nodiscard]] std::size_t messaging_signed_roster(std::uint64_t group, std::uint8_t* out,
@@ -175,6 +191,7 @@ public:
                                            const std::uint8_t* bytes, std::size_t size) noexcept;
 
 private:
+    RemoveStep last_remove_{RemoveStep::removed};
     using Slot = identity::roster::DurableRosterSlot;
     // Opens the shared pair index and reads every slot for this board.
     // `commission` creates a missing index when no slot is in use.
@@ -189,6 +206,9 @@ private:
     [[nodiscard]] GroupConfigurationResult create(const DeviceNameContext&, std::uint64_t admitted_ms,
         const GroupConfigurationCommand&, const identity::roster::RosterSigner&, const Slots&, bool commission);
     [[nodiscard]] GroupConfigurationResult read(const GroupConfigurationCommand&, const Slots&);
+    [[nodiscard]] GroupConfigurationResult leave_group(const DeviceNameContext& context, std::uint64_t admitted_ms,
+                                                       const GroupConfigurationCommand& request,
+                                                       const identity::roster::RosterSigner& signer, const Slots& slots);
     [[nodiscard]] GroupConfigurationResult stop_trust(
         const DeviceNameContext&, std::uint64_t admitted_ms, const GroupConfigurationCommand&, const Slots&);
     [[nodiscard]] GroupConfigurationResult forget_group(

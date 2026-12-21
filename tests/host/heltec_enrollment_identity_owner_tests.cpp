@@ -98,6 +98,34 @@ void retained_roster_signing() {
     assert(!owner.sign_initial_group_roster(successor, result) && result == first_signature);
     assert(!roster::sign(successor, signer) && source.signs == calls);
 
+    // Successors the board identity signs: one member added; (D-337, bench
+    // 2026-12-21) exactly one member removed; (D-338) the same members again.
+    // Any other change, or removing the admin, is refused.
+    roster::PublicKey b{}, c{};
+    b.fill(0x22);
+    c.fill(0x33);
+    roster::Roster v2{}, v3{}, removed{}, readmitted{}, both_gone{};
+    assert(roster::add_member(initial, crypto, b, "Bee", v2) &&
+           owner.sign_successor_group_roster(initial, v2, v2.signature));
+    assert(roster::add_member(v2, crypto, c, "Cee", v3) && owner.sign_successor_group_roster(v2, v3, v3.signature));
+    assert(roster::remove_member(v3, crypto, b, removed));
+    assert(owner.sign_successor_group_roster(v3, removed, removed.signature) &&
+           roster::verify_signature(removed, signer.public_key(), crypto));
+    assert(roster::readmit_member(v3, crypto, c, readmitted) &&
+           owner.sign_successor_group_roster(v3, readmitted, readmitted.signature));
+    assert(roster::remove_member(removed, crypto, c, both_gone));
+    both_gone.version = v3.version + 1;  // two members gone at once
+    assert(!owner.sign_successor_group_roster(v3, both_gone, result));
+    auto renamed = removed;
+    renamed.members[1].alias[0] ^= 1;  // a removal that also renames someone
+    assert(!owner.sign_successor_group_roster(v3, renamed, result));
+    auto no_admin = v3;
+    no_admin.version = v3.version + 1;
+    no_admin.members[0] = no_admin.members[1];
+    no_admin.members[1] = no_admin.members[2];
+    no_admin.member_count = 2;
+    assert(!owner.sign_successor_group_roster(v3, no_admin, result));
+
     source.substitution = true;
     assert(!signer.sign(input.data(), domain.size() + body, result) && result == first_signature);
     source.substitution = false;
