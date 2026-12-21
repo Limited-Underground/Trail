@@ -3859,6 +3859,10 @@ def test_qr_join_keys_staged_before_commit():
             "keys->drop_staged()" in join, "kept commits must promote staged keys at start (#546)")
     storage = (TARGET / "main/pairing_nvs_storage.cpp").read_text(encoding="utf-8")
     require("QrPairKeys::kStageKey" in storage, "the pair key stage record must be admitted (#546)")
+    stage = join[join.index("bool stage_pair_keys("):join.index("keys->stage(d.group, entry)")]
+    require("!keys->can_take(d.group, peer)" in stage and "reclaim_pair_key_places(*keys, d.group)" in stage and
+            "messaging_held_groups(owned, count)" in join and "group_leave_kept(leaving, version)" in join,
+            "a join with no room must first free pair-key places of groups no longer held (I-424)")
 
 
 def test_pairing_queued_launch_behavior():

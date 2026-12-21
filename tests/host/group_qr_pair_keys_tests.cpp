@@ -286,6 +286,39 @@ void stage_and_promote() {
     CHECK(restarted.promote(entry(10).transaction) == Error::invalid);
 }
 
+// I-424 (bench 2026-12-21): four places held, one by a group the board no
+// longer holds; a new group's join found no room and aborted. Freeing the
+// places of groups not held makes room, keeps the held ones and the stage.
+void reclaim_places_of_groups_not_held() {
+    MemoryKv kv;
+    Keys keys{kv, kLocal};
+    CHECK(keys.reopen() == Error::missing);
+    for (std::uint64_t g = 7; g <= 10; ++g) CHECK(keys.store(g, entry(static_cast<std::uint8_t>(g - 5))) == Error::none);
+    CHECK(keys.store(8, entry(9)) == Error::none);  // a second pair in a held group
+    CHECK(!keys.can_take(11, key(4)));
+    std::size_t dropped = 9;
+    CHECK(keys.reclaim_unheld(nullptr, 1, dropped) == Error::invalid);
+    const std::uint64_t held[] = {8, 9, 10, 11};
+    CHECK(keys.reclaim_unheld(held, 4, dropped) == Error::none && dropped == 1);
+    CHECK(keys.count(7) == 0 && keys.count(8) == 2 && keys.count(9) == 1 && keys.count(10) == 1);
+    CHECK(keys.can_take(11, key(4)) && keys.stage(11, entry(4)) == Error::none);
+    // Again: nothing more to free, and the staged join of 11 is untouched even
+    // when 11 is not named.
+    CHECK(keys.reclaim_unheld(held, 3, dropped) == Error::none && dropped == 0);
+    std::uint64_t group = 0;
+    Keys::Entry found{};
+    CHECK(keys.staged(group, found) && group == 11);
+    Keys reopened{kv, kLocal};  // kept across a restart
+    CHECK(reopened.reopen() == Error::none && reopened.count(7) == 0 && reopened.count(8) == 2);
+    // Nothing held at all: every place is freed.
+    CHECK(reopened.reclaim_unheld(nullptr, 0, dropped) == Error::none && dropped == 3);
+    CHECK(reopened.count(8) == 0 && reopened.staged(group, found) && group == 11);
+    // A failed write stops and says so.
+    CHECK(reopened.store(8, entry(9)) == Error::none);
+    kv.cut = MemoryKv::Cut::before_commit;
+    CHECK(reopened.reclaim_unheld(held, 0, dropped) == Error::storage_failure && dropped == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -295,6 +328,7 @@ int main() {
     interrupted_writes_drop_the_cache();
     lanes_started_mark();
     stage_and_promote();
-    std::cout << "PASS: 6 QR pair key groups\n";
+    reclaim_places_of_groups_not_held();
+    std::cout << "PASS: 7 QR pair key groups\n";
     return EXIT_SUCCESS;
 }

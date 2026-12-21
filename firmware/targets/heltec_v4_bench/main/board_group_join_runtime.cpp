@@ -55,6 +55,34 @@ const char* phase_name(Phase phase) {
     }
     return "?";
 }
+
+// I-424 (bench 2026-12-21): the admin's join into a new group aborted with
+// staged=0 (status=2): all four pair-key places were held, one by a group the
+// board no longer held (gone before its keys were wiped). Before a join that
+// finds no room, places of groups this board holds no roster for are freed.
+// Never the joined group's, nor a group whose leave still waits (D-340); and
+// nothing when the held groups or the kept leave cannot be read.
+void reclaim_pair_key_places(persistence::GroupQrPairKeys& keys, std::uint64_t joining) {
+    auto* owner = companion_group_owner_started();
+    std::array<std::uint64_t, companion::kConfigurationGroupSlots> owned{};
+    std::array<std::uint64_t, companion::kConfigurationGroupSlots + 2> held{};
+    std::size_t count = 0;
+    std::uint64_t leaving = 0;
+    std::uint32_t version = 0;
+    const auto kept = group_leave_kept(leaving, version);
+    if (owner == nullptr || !owner->messaging_held_groups(owned, count) || kept < 0) {
+        ESP_LOGW(kTag, "pair keys: held groups unreadable; nothing reclaimed");
+        return;
+    }
+    std::copy_n(owned.begin(), count, held.begin());
+    held[count++] = joining;
+    if (kept > 0) held[count++] = leaving;
+    std::size_t dropped = 0;
+    const auto result = keys.reclaim_unheld(held.data(), count, dropped);
+    if (result == persistence::GroupQrPairKeyError::storage_failure) companion_group_pair_keys_reopen();
+    ESP_LOGI(kTag, "pair keys: places of groups no longer held freed=%u (status=%u)", static_cast<unsigned>(dropped),
+             static_cast<unsigned>(result));
+}
 }  // namespace
 
 struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoardState,
@@ -136,6 +164,14 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
         entry.transaction = transaction;
         entry.transmit = transmit;
         entry.receive = receive;
+        if (!keys->can_take(d.group, peer)) {
+            reclaim_pair_key_places(*keys, d.group);
+            keys = companion_group_pair_keys();
+            if (keys == nullptr) {
+                sodium_memzero(&entry, sizeof entry);
+                return false;
+            }
+        }
         const auto staged = keys->stage(d.group, entry);
         sodium_memzero(&entry, sizeof entry);
         if (staged == persistence::GroupQrPairKeyError::storage_failure) companion_group_pair_keys_reopen();
