@@ -333,6 +333,20 @@ bool add_member(const Roster& current, const RosterCrypto& crypto, const PublicK
     return true;
 }
 
+bool listed(const Roster& current, const PublicKey& key) {
+    const auto count = std::min<std::size_t>(current.member_count, current.members.size());
+    return std::any_of(current.members.begin(), current.members.begin() + count,
+                       [&](const Member& m) { return m.key == key; });
+}
+
+bool readmit_member(const Roster& current, const RosterCrypto& crypto, const PublicKey& key, Roster& out) {
+    if (current.member_count == 0 || current.members[0].key == key || !listed(current, key)) return false;
+    Roster next{};
+    if (!successor(current, crypto, next) || validate(next) != FormatError::none) return false;
+    out = next;
+    return true;
+}
+
 bool remove_member(const Roster& current, const RosterCrypto& crypto, const PublicKey& key,
                    Roster& out) {
     Roster next{};

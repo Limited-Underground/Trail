@@ -109,9 +109,11 @@ constexpr std::size_t kNumberKeyBase = kLaneKeyBase + kQrLaneKeys;
 constexpr std::size_t kReceiveKeyBase = kNumberKeyBase + Numbers::kRecords;
 constexpr std::size_t kPairRecordKeyBase = kReceiveKeyBase + Receive::kRetainedSenders;
 constexpr std::size_t kPairLaneKeyBase = kPairRecordKeyBase + Catalog::kMaximumPairs;
-constexpr std::size_t kGroupKeys = kPairLaneKeyBase + Catalog::kMaximumPairs * QrLanes::kLanes;
+// #546 review: the QR pair keys' stage record (qks), last.
+constexpr std::size_t kStagedPairKeyIndex = kPairLaneKeyBase + Catalog::kMaximumPairs * QrLanes::kLanes;
+constexpr std::size_t kGroupKeys = kStagedPairKeyIndex + 1;
 // I-199: 8 sender number records and 40 receive histories (were 4 and 20).
-static_assert(kQrLaneKeys == 80 && kGroupKeys == 239);
+static_assert(kQrLaneKeys == 80 && kGroupKeys == 240);
 std::array<bool, kGroupKeys> g_group_records{};
 std::size_t g_mount_users = 0;
 bool g_reset_retired = false;
@@ -332,7 +334,7 @@ std::size_t group_record_slot(std::size_t scope, const char* key) {
     if (scope == kQrPairKeyScope) {
         for (std::size_t i = 0; i < QrPairKeys::kGroups; ++i)
             if (std::strcmp(key, QrPairKeys::kKeys[i]) == 0) return Catalog::kMaximumGroups + 3 + i;
-        return kGroupKeys;
+        return std::strcmp(key, QrPairKeys::kStageKey) == 0 ? kStagedPairKeyIndex : kGroupKeys;
     }
     if (scope == kQrLaneScope) {
         // q<g><p><lane>: exactly one digit each, inside the kept pair positions.

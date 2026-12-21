@@ -207,6 +207,14 @@ bool add_member(const Roster& current, const RosterCrypto& crypto, const PublicK
                 std::string_view alias, Roster& out);
 bool remove_member(const Roster& current, const RosterCrypto& crypto, const PublicKey& key,
                    Roster& out);
+// D-338 (I-427): a member already listed joins again (its board lost the
+// group). The successor keeps every member as listed, the rejoining one with
+// its alias and added_in; only the version and the previous digest move on, so
+// the admin signs a roster that the rejoining board can hold again. Refused
+// for the admin and for a key not listed.
+bool readmit_member(const Roster& current, const RosterCrypto& crypto, const PublicKey& key, Roster& out);
+// True when `key` is listed in `current` (admin included).
+bool listed(const Roster& current, const PublicKey& key);
 bool change_location_rule(const Roster& current, const RosterCrypto& crypto,
                           LocationRule rule, Roster& out);
 // I-158 / D-231: the "group ended" roster: version + 1, same members and name,
