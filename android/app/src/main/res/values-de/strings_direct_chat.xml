@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 direct chat). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="direct_start">Chat starten</string>
+    <string name="direct_enter_code">Code eingeben</string>
+    <string name="direct_no_messages_preview">Chat · noch keine Nachrichten</string>
+    <string name="direct_unread">%1$d ungelesen</string>
+    <string name="direct_title_check">Das andere Gerät prüfen</string>
+    <string name="direct_title_started">Chat gestartet</string>
+    <string name="direct_title_not_started">Kein Chat gestartet</string>
+    <string name="direct_connect_first">Verbinde zuerst dein Gerät. Chats laufen über dein Gerät.</string>
+    <string name="direct_unavailable">Chats außerhalb einer Gruppe sind auf deinem Gerät nicht verfügbar.</string>
+    <string name="direct_waiting_title">Warte auf die andere Person</string>
+    <string name="direct_waiting_body">Du hast angenommen. Warte, bis %1$s ebenfalls annimmt.</string>
+    <string name="direct_done">Fertig</string>
+    <string name="direct_not_started">Nicht gestartet</string>
+    <string name="direct_open_chat">Chat öffnen</string>
+    <string name="direct_go_messages">Zu Nachrichten</string>
+    <string name="direct_ok">OK</string>
+    <string name="direct_meet_title">Die andere Person treffen</string>
+    <string name="direct_meet_body">Dein Telefon zeigt einen Code. Die andere Person tippt auf ihrem Telefon auf „Code eingeben“ und gibt ihn ein. Haltet beide Geräte nah beieinander.</string>
+    <string name="direct_share_on_accept">Meinen Standort teilen, wenn sie annehmen</string>
+    <string name="direct_show_code">Meinen Code zeigen</string>
+    <string name="direct_type_code_title">Ihren Code eingeben</string>
+    <string name="direct_type_code_body">Die andere Person tippt auf ihrem Telefon auf „Chat starten“. Gib die 6 Ziffern ein, die dort stehen.</string>
+    <string name="direct_share_back">Meinen Standort zurück teilen</string>
+    <string name="direct_code_label">Code</string>
+    <string name="direct_connect">Verbinden</string>
+    <string name="direct_your_code">Dein Code</string>
+    <string name="direct_code_spoken">Code %1$s</string>
+    <string name="direct_your_code_body">Bitte die andere Person, auf ihrem Telefon „Code eingeben“ zu tippen und diesen Code einzugeben.</string>
+    <string name="direct_connecting">Verbinden …</string>
+    <string name="direct_connecting_body">Dein Gerät sucht das andere Gerät.</string>
+    <string name="direct_keep_close_title">Halte die Geräte nah beieinander</string>
+    <string name="direct_keep_close_body">Wenn sich die Geräte finden, zeigt dieses Telefon die ID des anderen Geräts und fragt, ob du annimmst. An den Geräten musst du nichts drücken.</string>
+    <string name="direct_cancel">Abbrechen</string>
+    <string name="direct_found_title">Eure Geräte haben sich gefunden</string>
+    <string name="direct_other_device">Anderes Gerät: %1$s</string>
+    <string name="direct_share_in_chat">Meinen Standort in diesem Chat teilen</string>
+    <string name="direct_accept">Annehmen</string>
+    <string name="direct_decline">Ablehnen</string>
+    <string name="direct_block_device">Dieses Gerät blockieren</string>
+    <string name="direct_empty_chat">Noch keine Nachrichten. Schreib unten die erste.</string>
+    <string name="direct_empty">Noch keine Nachrichten.</string>
+    <string name="direct_preview_you">Du: %1$s</string>
+</resources>

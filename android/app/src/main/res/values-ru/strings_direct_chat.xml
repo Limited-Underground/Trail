@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 direct chat). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="direct_start">Начать чат</string>
+    <string name="direct_enter_code">Ввести код</string>
+    <string name="direct_no_messages_preview">Чат · сообщений пока нет</string>
+    <string name="direct_unread">Непрочитанных: %1$d</string>
+    <string name="direct_title_check">Проверьте другое устройство</string>
+    <string name="direct_title_started">Чат начат</string>
+    <string name="direct_title_not_started">Чат не начат</string>
+    <string name="direct_connect_first">Сначала подключите устройство. Чаты идут через ваше устройство.</string>
+    <string name="direct_unavailable">Чаты вне группы недоступны на вашем устройстве.</string>
+    <string name="direct_waiting_title">Ждём другого человека</string>
+    <string name="direct_waiting_body">Вы приняли. Ждём, пока %1$s тоже примет.</string>
+    <string name="direct_done">Готово</string>
+    <string name="direct_not_started">Не начат</string>
+    <string name="direct_open_chat">Открыть чат</string>
+    <string name="direct_go_messages">К сообщениям</string>
+    <string name="direct_ok">ОК</string>
+    <string name="direct_meet_title">Встретьтесь с другим человеком</string>
+    <string name="direct_meet_body">Ваш телефон показывает код. Другой человек нажимает «Ввести код» на своём телефоне и вводит его. Держите оба устройства рядом.</string>
+    <string name="direct_share_on_accept">Поделиться моим местоположением, когда примут</string>
+    <string name="direct_show_code">Показать мой код</string>
+    <string name="direct_type_code_title">Введите их код</string>
+    <string name="direct_type_code_body">Другой человек нажимает «Начать чат» на своём телефоне. Введите 6 цифр, которые там видны.</string>
+    <string name="direct_share_back">Поделиться моим местоположением в ответ</string>
+    <string name="direct_code_label">Код</string>
+    <string name="direct_connect">Подключить</string>
+    <string name="direct_your_code">Ваш код</string>
+    <string name="direct_code_spoken">Код %1$s</string>
+    <string name="direct_your_code_body">Попросите другого человека нажать «Ввести код» на своём телефоне и ввести этот код.</string>
+    <string name="direct_connecting">Подключение</string>
+    <string name="direct_connecting_body">Ваше устройство ищет другое устройство.</string>
+    <string name="direct_keep_close_title">Держите устройства рядом</string>
+    <string name="direct_keep_close_body">Когда устройства найдут друг друга, этот телефон покажет ID другого устройства и попросит принять. На устройствах ничего нажимать не нужно.</string>
+    <string name="direct_cancel">Отмена</string>
+    <string name="direct_found_title">Ваши устройства нашли друг друга</string>
+    <string name="direct_other_device">Другое устройство: %1$s</string>
+    <string name="direct_share_in_chat">Делиться моим местоположением в этом чате</string>
+    <string name="direct_accept">Принять</string>
+    <string name="direct_decline">Отклонить</string>
+    <string name="direct_block_device">Заблокировать это устройство</string>
+    <string name="direct_empty_chat">Сообщений пока нет. Напишите первое ниже.</string>
+    <string name="direct_empty">Сообщений пока нет.</string>
+    <string name="direct_preview_you">Вы: %1$s</string>
+</resources>
