@@ -111,6 +111,8 @@ MemberAcceptedHandler g_accepted_handler = nullptr;
 void* g_accepted_context = nullptr;
 LeaveHandler g_leave_handler = nullptr;
 void* g_leave_context = nullptr;
+JoinCompletedHandler g_join_completed_handler = nullptr;
+void* g_join_completed_context = nullptr;
 GroupRecordsRoomHandler g_room_handler = nullptr;
 void* g_room_context = nullptr;
 GroupForgetRecordsHandler g_forget_records_handler = nullptr;
@@ -466,6 +468,21 @@ void group_leave_done(std::uint64_t group) {
         }
     }
     (void)erase_leave();
+}
+
+void group_leave_dropped(std::uint64_t group) {
+    KeptLeave leave{};
+    if (load_leave(leave) && leave.group == group) (void)erase_leave();
+}
+
+void group_join_completed(std::uint64_t group) {
+    group_leave_dropped(group);
+    if (g_join_completed_handler) g_join_completed_handler(g_join_completed_context, group);
+}
+
+void register_join_completed_handler(JoinCompletedHandler handler, void* context) {
+    g_join_completed_context = context;
+    g_join_completed_handler = handler;
 }
 
 void register_leave_handler(LeaveHandler handler, void* context) {

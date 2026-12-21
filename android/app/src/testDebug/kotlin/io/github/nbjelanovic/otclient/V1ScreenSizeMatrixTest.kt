@@ -19,6 +19,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -161,12 +162,26 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
         }
         ui.waitForIdle()
         checkActions("Group")
-        // I-158 / D-231: the administrator ends the group for everyone.
-        if (press(GROUP_END)) {
-            checkActions(GROUP_END)
-            press("Cancel")
+        // Visual Batch 2 (D-349): each group, Join and Create are pages of their own.
+        if (press("Ridge crew on the long weekend trip")) {
+            checkActions("Administrator's group, Members")
+            // I-158 / D-231: the administrator ends the group for everyone.
+            if (press(GROUP_END)) {
+                checkActions(GROUP_END)
+                press("Cancel")
+            }
+            if (press("Location")) checkActions("Administrator's group, Location")
+            back()
         }
-        for (rule in 1..2) {
+        if (press("Valley friends")) {
+            checkActions("Member's group")
+            back()
+        }
+        if (press("Create group")) {
+            checkActions("Create a group")
+            back()
+        }
+        if (press("Join group")) for (rule in 1..2) {
             ui.onNodeWithText("Invite code").performScrollTo().performTextReplacement(V1InviteCodeText.encode(invite(rule)))
             if (press("Review invitation")) {
                 if (rule == 2) press("Agree to share")
@@ -214,6 +229,16 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
         ).chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     /** Scrolls to a button and presses it; records a problem when that is not possible. */
+    /** The page's back arrow (D-349). */
+    private fun back() {
+        try {
+            ui.onNodeWithContentDescription("Back to groups").performScrollTo().performClick()
+            ui.waitForIdle()
+        } catch (error: AssertionError) {
+            problems += "Could not go back: ${error.message?.lineSequence()?.first()}"
+        }
+    }
+
     private fun press(text: String): Boolean = try {
         val node = ui.onNodeWithText(text)
         if (hasAnyAncestor(hasScrollAction()).matches(node.fetchSemanticsNode())) node.performScrollTo()
