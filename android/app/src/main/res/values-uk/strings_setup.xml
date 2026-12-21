@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 device setup). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="setup_title">Налаштуйте пристрій</string>
+    <string name="setup_step">Крок %1$d з %2$d</string>
+    <string name="setup_find_title">Знайдіть пристрій MeshTrail</string>
+    <string name="setup_connect_title">Під’єднайте телефон</string>
+    <string name="setup_name_title">Назвіть пристрій</string>
+    <string name="setup_region_title">Виберіть радіорегіон</string>
+    <string name="setup_profile_title">Як вас бачать інші</string>
+    <string name="setup_ready_title">Усе готово</string>
+    <string name="setup_find_body">Тримайте пристрій поруч і звірте ім’я на його екрані.</string>
+    <string name="setup_connect_body">Введіть PIN з екрана пристрою, коли Android попросить.</string>
+    <string name="setup_name_body">Виберіть упізнаване ім’я. Воно також з’явиться на екрані пристрою.</string>
+    <string name="setup_region_body">Виберіть регіон, де ви використовуєте пристрій.</string>
+    <string name="setup_profile_body">Виберіть ім’я, яке зможуть знайти люди поруч. Їм треба запросити чат, перш ніж писати вам.</string>
+    <string name="setup_ready_body">Налаштування завершено.\nВідкрийте «Повідомлення», щоб почати.</string>
+    <string name="setup_match_question">Чи збігається це з іменем на вашому пристрої?</string>
+    <string name="setup_match_button">Це мій пристрій</string>
+    <string name="setup_waiting_accept">Чекаємо, поки пристрій прийме цей телефон.</string>
+    <string name="setup_device_name_label">Ім’я пристрою</string>
+    <string name="setup_save_name">Зберегти на пристрої</string>
+    <string name="setup_regions_waiting">Чекаємо список регіонів від пристрою.\nМожливо, пристрою потрібне оновлення.</string>
+    <string name="setup_save_region">Зберегти й перевірити регіон</string>
+    <string name="setup_display_name_label">Ваше показуване ім’я</string>
+    <string name="setup_visible_title">Видно людям поруч</string>
+    <string name="setup_visible_body">Ваше місцезнаходження й група при цьому не передаються.</string>
+    <string name="setup_save_profile">Зберегти профіль</string>
+    <string name="setup_open_messages">Відкрити «Повідомлення»</string>
+    <string name="setup_later">Налаштувати пізніше</string>
+</resources>
