@@ -388,7 +388,8 @@ internal fun V1DirectConversationScreen(
         if (followNewest && max < Int.MAX_VALUE && historyScroll.value != max) historyScroll.scrollTo(max)
     }
     // I-334: Send stays on while the app is busy; a text tapped while an earlier request is out waits its turn.
-    val canSend = connected && chat.conversation.composerEnabled
+    // I-442 (D-264): with the device off, a text in a Ready chat is kept and goes by itself once the device is back.
+    val canSend = chat.conversation.composerEnabled
     // I-322 (D-276): quick statuses always send. One tapped while an earlier request is out waits its turn.
     val canSendStatus = canSend
     // I-330: the pause the send path itself reads (the chat's whole history), not one worked out from the shown part.
@@ -421,7 +422,7 @@ internal fun V1DirectConversationScreen(
             // While Connected the title bar is enough (Chat options says "Connected"); otherwise this says why Send is off.
             if (!connected || chat.conversation.state != CompanionDirectState.READY) {
                 Text(if (connected) V1DirectChatRules.stateText(chat, state.invite)
-                    else "Your device isn't connected. Connect it to send messages.", style = MaterialTheme.typography.bodySmall,
+                    else V1DirectChatRules.SENDS_WHEN_BACK, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (chat.messages.isEmpty()) Text(if (canSend) "No messages yet. Write the first one below."

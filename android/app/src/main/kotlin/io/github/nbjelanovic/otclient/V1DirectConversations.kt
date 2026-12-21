@@ -500,6 +500,19 @@ class V1DirectConversations(
     }
 
     /**
+     * I-442 (2026-12-21 bench, A10 R7): a text written while this phone's own device is off. D-264: the phone keeps it
+     * ("Not delivered yet. Trying again.") and it goes by itself, with its id, once the chat is back ([resendDue]); like
+     * [notSent], nothing went on air, so it says nothing about the other device. Only on a chat that was Ready; while
+     * the chat is paused only quick statuses are kept (Try again needs the device).
+     */
+    fun sendLater(binding: CompanionDirectBinding, text: String, refused: (V1DirectSendGuard) -> Unit = {}): Boolean {
+        if (pause(binding).paused && !V1SendPause.alwaysSent(text)) { refused(V1DirectSendGuard.NOT_CONNECTED); return false }
+        val command = sendNow(binding, text, refused) as? CompanionDirectCommand.Send ?: run { save(); return false }
+        notSent(binding, command.text.messageId)
+        return true
+    }
+
+    /**
      * D-264: the oldest sent text whose next copy is due goes again with the same id, under the
      * chat's current keys. Null when nothing is due.
      *
