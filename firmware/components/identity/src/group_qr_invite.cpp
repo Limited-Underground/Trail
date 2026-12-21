@@ -744,6 +744,10 @@ bool Session::shape_successor(const Roster& current, std::string_view alias, Ros
         current.members[0].key != descriptor_.admin || current.group_id != descriptor_.group ||
         current.version != descriptor_.roster_version || current.location_rule != descriptor_.rule ||
         !roster_digest(current, crypto_, digest) || digest != descriptor_.roster_digest) return false;
+    // D-338 (I-427): a joiner the current roster already lists is let back in
+    // (its board lost the group): the same members, version + 1. Both sides
+    // check that same shape (membership() below rebuilds it).
+    if (listed(current, joiner_)) return readmit_member(current, crypto_, joiner_, next);
     return add_member(current, crypto_, joiner_, alias, next);
 }
 
