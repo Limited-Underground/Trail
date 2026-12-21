@@ -16,6 +16,7 @@
 // The person holds the button 1 to 3 seconds on each page; a longer hold
 // refuses and ends the join. Pair activation follows in a later step.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -72,6 +73,9 @@ private:
     // #546 review: staged pair keys whose committed receipt is kept go into
     // place (an aborted join's go); run between joins, at start too.
     void reconcile_staged_keys(Parts& parts);
+    // I-424 (#568 review): a group whose join this board committed since it
+    // started; its roster may still be coming, so its pair keys are kept.
+    void note_fresh_group(std::uint64_t group);
     void activate_pair(Parts& parts, const std::array<std::uint8_t, 32>& transmit,
                        const std::array<std::uint8_t, 32>& receive);
 
@@ -84,6 +88,8 @@ private:
     // #546 review: a staged-key repair that failed waits before it tries again
     // (30 s, doubling to 10 minutes), so a failing store is not written every pass.
     std::uint64_t reconcile_at_{0}, reconcile_backoff_ms_{0};
+    std::array<std::uint64_t, 4> fresh_groups_{};
+    std::size_t fresh_next_{0};
     bool awaiting_launch_{false};
     bool recovery_checked_{false};
     // F8 step 2e: the app's view of this board's join. A finished join stays

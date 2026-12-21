@@ -103,6 +103,12 @@ public:
     // Stop Trust: every key of that group is overwritten, a staged join of
     // that group included (#546 review).
     [[nodiscard]] GroupQrPairKeyError wipe_group(std::uint64_t group);
+    // I-424 (bench 2026-12-21): a board uses no pair keys of a group it no
+    // longer holds. Every record of a group not in `held` is overwritten,
+    // which frees its place for a new group; a staged join is not touched.
+    // `dropped` counts the records freed; stops at the first failed write.
+    [[nodiscard]] GroupQrPairKeyError reclaim_unheld(const std::uint64_t* held, std::size_t count,
+                                                     std::size_t& dropped);
 
 private:
     struct Slot {
