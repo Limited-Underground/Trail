@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, visual Batch 2, D-349). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="group_list_refresh">Обновить</string>
+    <string name="group_list_join">Вступить</string>
+    <string name="group_list_create">Создать</string>
+    <string name="group_list_empty">Вы пока не состоите ни в одной группе. Вступите в группу или создайте свою.</string>
+    <string name="group_join_title">Вступить в группу</string>
+    <string name="group_create_title">Создать группу</string>
+    <string name="group_back_to_groups">Назад к группам</string>
+    <string name="group_tab_members">Участники</string>
+    <string name="group_tab_location">Местоположение</string>
+    <string name="group_tab_map">Карта (скоро)</string>
+    <string name="group_tab_map_spoken">Карта, скоро появится</string>
+    <string name="group_location_nobody">В этой группе ещё никто не поделился местоположением.</string>
+</resources>

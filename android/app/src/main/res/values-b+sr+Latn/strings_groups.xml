@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, visual Batch 2, D-349). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="group_list_refresh">Osveži</string>
+    <string name="group_list_join">Pridruži se</string>
+    <string name="group_list_create">Napravi grupu</string>
+    <string name="group_list_empty">Još nisi ni u jednoj grupi. Pridruži se nekoj ili napravi novu.</string>
+    <string name="group_join_title">Pridruži se grupi</string>
+    <string name="group_create_title">Napravi grupu</string>
+    <string name="group_back_to_groups">Nazad na grupe</string>
+    <string name="group_tab_members">Članovi</string>
+    <string name="group_tab_location">Lokacija</string>
+    <string name="group_tab_map">Mapa (uskoro)</string>
+    <string name="group_tab_map_spoken">Mapa, uskoro</string>
+    <string name="group_location_nobody">Niko u ovoj grupi još nije podelio lokaciju.</string>
+</resources>

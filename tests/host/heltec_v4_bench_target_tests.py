@@ -3846,6 +3846,10 @@ def test_group_leave_and_command_log():
             "a Stop Trust keeps the pair keys a waiting leave goes over (D-340)")
     require("kGroupLeaveNvsNamespace" in (TARGET / "main/heltec_v4_factory_reset_storage.cpp").read_text(encoding="utf-8"),
             "factory reset erases the kept group leave (D-337)")
+    join = (TARGET / "main/board_group_join_runtime.cpp").read_text(encoding="utf-8")
+    require("group_join_completed(d.group)" in join and "register_join_completed_handler(" in messages and
+            "void group_leave_dropped(std::uint64_t group)" in runtime,
+            "a completed QR join ends a kept leave of that group, keeping the keys (#549 review)")
 
 
 def test_qr_join_keys_staged_before_commit():
