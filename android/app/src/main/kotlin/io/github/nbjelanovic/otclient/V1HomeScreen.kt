@@ -148,6 +148,14 @@ internal fun V1HomeScreen(
                 onOpenChat = if (groupChat.available == true) { group ->
                     openConversation(V1ConversationKey.Group(group.groupId))
                 } else null,
+                // Visual Batch 2 item 2.9 (D-349 Q4): a member's page opens their chat, or else their contact page.
+                directChats = directChat.chats,
+                onOpenDirectChat = { key -> openConversation(key) },
+                onOpenContact = { tag ->
+                    navigation = navigation.select(V1AppDestination.MESSAGES)
+                    openConversationTarget = V1_OPEN_CONTACT_PREFIX + tag
+                    openConversationRequest++
+                },
             ) {
                 if (confirmation != V1GroupConfirmationState.Unsupported) {
                     V1DeviceGroupConfirmation(confirmation) { action ->

@@ -130,6 +130,7 @@ internal fun V1MessagesScreen(
         })
     }
     var selected by rememberSaveable { mutableStateOf(V1ConversationKey.Paired.key) }
+    var selectedContact by rememberSaveable { mutableStateOf("") }
     var handledOpenRequest by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(openRequest) {
         if (openRequest > handledOpenRequest) {
@@ -137,6 +138,10 @@ internal fun V1MessagesScreen(
             // I-415: a request notification opens the list, where its card is.
             if (openTarget == V1ConversationKey.Requests.key) {
                 page = V1MessagesPage.LIST
+            } else if (openTarget.startsWith(V1_OPEN_CONTACT_PREFIX)) {
+                // Visual Batch 2 item 2.9 (D-349 Q4): a group member's "View contact" opens their Contact page.
+                selectedContact = openTarget.removePrefix(V1_OPEN_CONTACT_PREFIX)
+                page = V1MessagesPage.CONTACT
             } else {
                 selected = openTarget
                 page = V1MessagesPage.CONVERSATION
@@ -174,7 +179,6 @@ internal fun V1MessagesScreen(
     val contacts = remember(contactsRevision, directChat) { contactBook.contacts() }
     fun personName(chat: V1DirectChatEntry) = V1ContactNames.chatName(chat, contacts, contactPrefs)
     // Which contact's page is open (the chat's short tag), and where Chat options goes back to.
-    var selectedContact by rememberSaveable { mutableStateOf("") }
     var optionsBack by rememberSaveable { mutableStateOf(V1MessagesPage.CONVERSATION) }
     val hasConversation = textMessages.recipient != null || quickStatus.recipient != null ||
         textMessages.history.isNotEmpty() || textMessages.queued.isNotEmpty() || textMessages.received != null
@@ -918,3 +922,6 @@ internal fun V1ChatRequestCardView(
         }
     }
 }
+
+/** [V1MessagesScreen]'s open target for a contact's page: this prefix and [V1DirectChatRules.tag]. */
+internal const val V1_OPEN_CONTACT_PREFIX = "contact:"
