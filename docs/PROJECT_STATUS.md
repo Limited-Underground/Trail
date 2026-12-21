@@ -425,6 +425,8 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+End chat leaves this phone's location sharing as it was (I-431 app side, D-335; bench D9 recheck pending; [progress
+entry](PROGRESS_LOG.md#ot-0538-end-chat-leaves-this-phones-location-sharing-as-it-was-and-a-new-chat-shares-again-i-431-app-side-d-335-d-346)).
 The app opens on the logo with its launch checks; no look chooser (visual Batch 1 items 1.1-1.2, D-339; phone check
 pending; [progress
 entry](PROGRESS_LOG.md#ot-0533-the-app-opens-on-the-logo-with-its-launch-checks-no-look-chooser-visual-batch-1-items-11-12-d-339)).

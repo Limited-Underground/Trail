@@ -4,6 +4,17 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-20
 
+### OT-0538 End chat leaves this phone's location sharing as it was, and a new chat shares again (I-431 app side, D-335, D-346)
+
+Part of #100. Desk work; no board or phone touched. The board part of I-431 is with the firmware session.
+
+- I-431 (2026-12-20 scenario review): End in Chat options still turned the ender's own location sharing off, against D-335 ("Ending chat does one thing. It ends chat. Nothing else changes. If sharing location is on, it stays on").
+- The End confirmation no longer sends Stop sharing. Block is unchanged.
+- After the device confirms an End, a Stop sharing still waiting for that device is no longer dropped: End no longer stops sharing, so the Stop the person tapped stays and goes. The chat's pin and its share-when-ready choice are cleared as before.
+- The End row and dialog texts say nothing about sharing (checked).
+- D-346 (owner, 2026-12-20): the phone remembers whom it shares its location with, by the other device's key. Turning sharing on in a chat remembers the person; Stop sharing forgets them. When a new chat with a remembered person is Ready, the connected-device service sends Share on for it by itself, once per chat on the link, whatever screen is open. A Stop still waiting for that device wins, and a refusal is tried again 5 s later. The list is one app-private file outside backups (`v1-shared-people`) holding only the key and the on flag, at most 64 people, admitted by the release privacy check like D-333's waiting Stops. Tests: `V1RememberedSharingTest`, `BleCompanionRuntimeTest.aNewReadyChatWithAPersonThisPhoneSharesWithSharesAgainByItself`.
+- Checks: `V1ChatOptionsUiTest.endingTheChatLeavesSharingOn`, with `BleCompanionRuntimeTest`, `BleDirectSessionTest`, `V1EndRemoveBlockTest` and `V1PendingStopsTest`; full Android matrix (see PR).
+
 ### OT-0533 The app opens on the logo with its launch checks; no look chooser (visual Batch 1, items 1.1-1.2, D-339)
 
 Part of #100. Desk work; no board or phone touched. Owner decisions D-339 (2026-12-20); the change list is Portfolio/requirements/APP-VISUAL-CHANGES.md, Batch 1.
