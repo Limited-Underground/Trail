@@ -261,7 +261,7 @@ internal fun V1ChatOptionsScreen(
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                1 -> if (chat.conversation.composerEnabled) V1DirectLocationCard(chat, sharing, connected, nowMillis)
+                1 -> if (chat.conversation.composerEnabled) V1DirectLocationCard(chat, sharing, connected, nowMillis, name = personName)
                     else {
                         Text(V1ChatOptionsText.LOCATION_NOT_READY, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         // I-380: the device may still share in this chat while it reconnects; that is said and can be stopped.

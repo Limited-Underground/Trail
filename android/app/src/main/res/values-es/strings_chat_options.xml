@@ -9,4 +9,32 @@
     <string name="chat_options_tab_location">Ubicación</string>
     <string name="chat_options_tab_contact">Contacto</string>
     <string name="chat_options_tab_chat">Chat</string>
+    <!-- Compass (D-350): the phone's heading, as a compass point and degrees, e.g. "Facing NE 45°". -->
+    <string name="compass_facing">Rumbo %1$s %2$d°</string>
+    <!-- The eight compass points, from north clockwise. -->
+    <string-array name="compass_points">
+        <item>N</item>
+        <item>NE</item>
+        <item>E</item>
+        <item>SE</item>
+        <item>S</item>
+        <item>SO</item>
+        <item>O</item>
+        <item>NO</item>
+    </string-array>
+    <string name="compass_calibrate">La brújula puede fallar. Mueve el teléfono dibujando un ocho.</string>
+    <!-- Spoken for the arrow: name, where they are from the way you face, distance. "Ana is ahead and to the right, 350 m". -->
+    <string name="compass_spoken">%1$s está %2$s, %3$s</string>
+    <string name="compass_spoken_unnamed">Está %1$s, %2$s</string>
+    <!-- From the way the phone faces, clockwise from straight ahead, in eight steps. -->
+    <string-array name="compass_relative">
+        <item>delante</item>
+        <item>delante a la derecha</item>
+        <item>a la derecha</item>
+        <item>detrás a la derecha</item>
+        <item>detrás</item>
+        <item>detrás a la izquierda</item>
+        <item>a la izquierda</item>
+        <item>delante a la izquierda</item>
+    </string-array>
 </resources>
