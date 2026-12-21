@@ -38,11 +38,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -191,9 +193,11 @@ internal object V1ChatIcons {
 }
 
 /**
- * D-285 item 1: one Chat options page per chat. The name, the device ID as the check and the mark; Location (the
- * sharing as it works today, kept on while this page is open, I-337); Contact (nickname D-290, mute D-285 item 7; no
- * Verify, D-289); Conversation (Export, Later); then, set apart in the warning colour, End chat and Block (D-285 item 9).
+ * D-285 item 1: one Chat options page per chat, laid out as visual Batch 2 items 2.4-2.5 (D-349): a back arrow on the
+ * heading line; the mark, the name and the chat's state; tabs Details (the device ID as the check, Known), Location
+ * (the sharing as it works today, kept on while this page is open, I-337), Contact (nickname D-290, mute D-285 item 7;
+ * no Verify, D-289) and Chat (Export, Later); then, under every tab and set apart in the warning colour, End chat and
+ * Block (D-285 item 9).
  */
 @Composable
 internal fun V1ChatOptionsScreen(
@@ -221,71 +225,100 @@ internal fun V1ChatOptionsScreen(
     val id = chat.binding.peerCheckCode()
     val inContacts = contact != null
     val who = personName.takeIf { inContacts }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
-        Text(V1ChatOptionsText.TITLE, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
-        V1PersonHeader(personName, id, contact, blocked = false,
-            state = if (!connected) V1ChatOptionsText.NOT_CONNECTED
-                else rememberV1NotAnsweringSince(chat, nowMillis)?.let { V1DirectChatRules.notAnswering(it, nowMillis()) }
-                    ?: V1DirectChatRules.stateText(chat, state.invite))
-
-        V1OptionsHeading(V1ChatOptionsText.LOCATION)
-        if (chat.conversation.composerEnabled) V1DirectLocationCard(chat, sharing, connected, nowMillis)
-        else {
-            Text(V1ChatOptionsText.LOCATION_NOT_READY, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            // I-380: the device may still share in this chat while it reconnects; that is said and can be stopped.
-            V1LocationStopOnly(sharing.share)
-        }
-
-        V1OptionsHeading(V1ChatOptionsText.CONTACT)
-        if (inContacts) V1NicknameRow(chat.binding.peer, personName, deviceName, prefs, revision)
-        val muted = prefs.muted(chat.binding)
-        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp)
-            .toggleable(value = muted, role = Role.Switch, onValueChange = { prefs.setMuted(chat.binding, it) }),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(V1ChatOptionsText.MUTE, style = MaterialTheme.typography.titleMedium)
-                Text(V1ChatOptionsText.MUTE_HELP, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+    // Visual Batch 2 items 2.4 and 2.5 (D-349): a back arrow on the heading line; the person's name with the chat's
+    // state under it; tabs Details | Location | Contact | Chat, one shown at a time (Details first, kept through a
+    // rotation); End chat and Block under every tab.
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        V1PageHeader(V1ChatOptionsText.TITLE, stringResource(R.string.chat_options_back), onBack,
+            Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                V1PersonMark(personName, blocked = false)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    personName?.let { Text(it, style = MaterialTheme.typography.headlineSmall) }
+                    Text(if (!connected) V1ChatOptionsText.NOT_CONNECTED
+                        else rememberV1NotAnsweringSince(chat, nowMillis)?.let { V1DirectChatRules.notAnswering(it, nowMillis()) }
+                            ?: V1DirectChatRules.stateText(chat, state.invite),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                }
             }
-            Switch(checked = muted, onCheckedChange = null)
-        }
-
-        V1OptionsHeading(V1ChatOptionsText.CONVERSATION)
-        // Export comes later (D-285): shown, not usable.
-        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).semantics(mergeDescendants = true) { disabled() },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(V1ChatOptionsText.EXPORT, style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(V1ChatOptionsText.EXPORT_HELP, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            V1PageTabs(tab, listOf(stringResource(R.string.chat_options_tab_details),
+                stringResource(R.string.chat_options_tab_location), stringResource(R.string.chat_options_tab_contact),
+                stringResource(R.string.chat_options_tab_chat)), onSelect = { tab = it })
+            when (tab) {
+                0 -> Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(V1ChatOptionsText.DEVICE_ID, style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val look = LocalMeshTrailLook.current
+                        Text(id, style = MaterialTheme.typography.titleMedium, fontFamily = look.monoFamily,
+                            fontWeight = look.monoWeight)
+                        // D-289: Known only; no Verified.
+                        if (contact != null) Text("${V1ChatOptionsText.KNOWN} \u00B7 ${V1ChatOptionsText.added(contact.source)}",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                1 -> if (chat.conversation.composerEnabled) V1DirectLocationCard(chat, sharing, connected, nowMillis)
+                    else {
+                        Text(V1ChatOptionsText.LOCATION_NOT_READY, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // I-380: the device may still share in this chat while it reconnects; that is said and can be stopped.
+                        V1LocationStopOnly(sharing.share)
+                    }
+                2 -> {
+                    if (inContacts) V1NicknameRow(chat.binding.peer, personName, deviceName, prefs, revision)
+                    val muted = prefs.muted(chat.binding)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                        .toggleable(value = muted, role = Role.Switch, onValueChange = { prefs.setMuted(chat.binding, it) }),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(V1ChatOptionsText.MUTE, style = MaterialTheme.typography.titleMedium)
+                            Text(V1ChatOptionsText.MUTE_HELP, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = muted, onCheckedChange = null)
+                    }
+                }
+                else -> {
+                    // Export comes later (D-285): shown, not usable.
+                    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).semantics(mergeDescendants = true) { disabled() },
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(V1ChatOptionsText.EXPORT, style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(V1ChatOptionsText.EXPORT_HELP, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(V1ChatOptionsText.LATER, style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
-            Text(V1ChatOptionsText.LATER, style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
 
-        // D-295: a chat that can't connect (its keys don't work, for example the other side ended it) can be
-        // started again with a contact, without a code or an Accept. The messages stay.
-        if (contact != null && chat.conversation.state == CompanionDirectState.ACCEPTED) {
-            val again = state.people.again
-            OutlinedButton(onClick = { onAction(V1DirectAction.StartAgain(contact, personName ?: chat.name)) },
-                enabled = connected && !state.busy && state.people.again.let { it == null ||
-                    it is V1StartAgain.NotReached || it is V1StartAgain.Started || it is V1StartAgain.NeedsChat },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.START_AGAIN) }
-            Text(again?.let(V1ChatOptionsText::againText) ?: V1ChatOptionsText.START_AGAIN_HELP,
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+            // D-295: a chat that can't connect (its keys don't work, for example the other side ended it) can be
+            // started again with a contact, without a code or an Accept. The messages stay. Under every tab, so it is
+            // found where the chat's state is said.
+            if (contact != null && chat.conversation.state == CompanionDirectState.ACCEPTED) {
+                val again = state.people.again
+                OutlinedButton(onClick = { onAction(V1DirectAction.StartAgain(contact, personName ?: chat.name)) },
+                    enabled = connected && !state.busy && state.people.again.let { it == null ||
+                        it is V1StartAgain.NotReached || it is V1StartAgain.Started || it is V1StartAgain.NeedsChat },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.START_AGAIN) }
+                Text(again?.let(V1ChatOptionsText::againText) ?: V1ChatOptionsText.START_AGAIN_HELP,
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
 
-        // Set apart at the bottom, in the warning colour (D-285 item 9).
-        Spacer(Modifier.height(8.dp))
-        HorizontalDivider()
-        V1WarningRow(V1ChatOptionsText.END, V1ChatOptionsText.endHelp(who), enabled = !state.busy) { confirm = "end" }
-        V1WarningRow(V1ChatOptionsText.BLOCK, V1ChatOptionsText.BLOCK_HELP, enabled = !state.busy) { confirm = "block" }
-        (V1DirectChatRules.notice(state, chat.binding, sendRefused = false)
-            ?: V1DirectChatRules.ACTION_NOT_CONNECTED.takeIf { notSent && !connected })?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            // Set apart at the bottom, in the warning colour (D-285 item 9).
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider()
+            V1WarningRow(V1ChatOptionsText.END, V1ChatOptionsText.endHelp(who), enabled = !state.busy) { confirm = "end" }
+            V1WarningRow(V1ChatOptionsText.BLOCK, V1ChatOptionsText.BLOCK_HELP, enabled = !state.busy) { confirm = "block" }
+            (V1DirectChatRules.notice(state, chat.binding, sendRefused = false)
+                ?: V1DirectChatRules.ACTION_NOT_CONNECTED.takeIf { notSent && !connected })?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
         }
     }
     when (confirm) {
@@ -434,11 +467,6 @@ internal fun V1PersonMark(name: String?, blocked: Boolean) {
     }
 }
 
-@Composable
-private fun V1OptionsHeading(text: String) {
-    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 8.dp).semantics { heading() })
-}
 
 /** End chat, Block, Remove: a row in the warning colour, with what it does under it. */
 @Composable

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English source for Chat options (visual Batch 2, D-349). -->
+<resources>
+    <!-- Spoken label of the back arrow on Chat options. -->
+    <string name="chat_options_back">Back</string>
+    <!-- Chat options tabs (2.5): kept short, four share one row. -->
+    <string name="chat_options_tab_details">Details</string>
+    <string name="chat_options_tab_location">Location</string>
+    <string name="chat_options_tab_contact">Contact</string>
+    <string name="chat_options_tab_chat">Chat</string>
+</resources>
