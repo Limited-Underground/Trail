@@ -525,6 +525,24 @@ void tampered_noise_ends_the_join_without_a_commit() {
     CHECK(link.a.kinds.empty() && link.j.kinds.empty());
 }
 
+// D-353: a Noise frame of another version (or shape) is taken and dropped,
+// never handed on to the QR frame parser; the join goes on.
+void unreadable_noise_frame_is_dropped() {
+    Link link;
+    CHECK(link.open());
+    link.run(2000);
+    const auto before = link.admin_side.phase();
+    CHECK(before != Phase::idle && before != Phase::failed);
+    std::array<std::uint8_t, 60> newer{'O', 'T', 'G', 'N', 2};
+    CHECK(link.admin_side.receive(newer.data(), newer.size()));
+    std::array<std::uint8_t, 5> stub{'O', 'T', 'G', 'N', 1};
+    CHECK(link.admin_side.receive(stub.data(), stub.size()));
+    link.admin_side.service();
+    CHECK(link.admin_side.phase() == before);
+    link.run();
+    CHECK(link.admin_side.phase() == Phase::committed && link.joiner_side.phase() == Phase::committed);
+}
+
 void deadline_and_cancel() {
     // Silence after the handshake: both boards stop at the 3-minute invite
     // deadline with nothing durable.
@@ -1291,6 +1309,7 @@ int main() {
     tampered_noise_ends_the_join_without_a_commit();
     deadline_and_cancel();
     started_join_outlives_invite();
+    unreadable_noise_frame_is_dropped();
     replay_after_use_and_refusals();
     board_join_commits_durably();
     board_current_rules();
@@ -1300,6 +1319,6 @@ int main() {
     join_with_board_reviews();
     code_page_waits_for_the_button_owner();
     cancel_at_code_then_join_again();
-    std::cout << "PASS 21 QR join conversation groups (pinned libsodium)\n";
+    std::cout << "PASS 22 QR join conversation groups (pinned libsodium)\n";
     return EXIT_SUCCESS;
 }

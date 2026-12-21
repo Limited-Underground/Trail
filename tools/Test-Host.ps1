@@ -2000,6 +2000,13 @@ $builds = @(
         )
     },
     @{
+        Name = 'air frame families and versions (D-353, newer partners ignored and counted)'
+        Output = Join-Path $buildDirectory 'air_frame_version_tests.exe'
+        Sources = @(
+            (Join-Path $projectRoot 'tests\host\air_frame_version_tests.cpp')
+        )
+    },
+    @{
         Name = 'OLED fixed-frame presentation and priority'
         Output = Join-Path $buildDirectory 'oled_presentation_tests.exe'
         Sources = @(

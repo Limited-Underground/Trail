@@ -13,6 +13,7 @@
 #include "opentrail/direct_conversation_radio.hpp"
 #include "opentrail/discovery_peer_policy.hpp"
 
+#include <optional>
 #include <cstring>
 #include <chrono>
 #include <cstdio>
@@ -1099,6 +1100,8 @@ struct Air {
         Packet frame;
     };
     std::vector<InFlight> flying{};
+    // D-353: the last start offer that went on the air, for the newer-version check.
+    std::optional<Packet> last_start_offer{};
 
     static bool start_offer(const Packet& frame) {
         return frame.size() > 5 && std::memcmp(frame.data(), "OTF5", 4) == 0 && frame[5] == 1;
@@ -1129,6 +1132,7 @@ struct Air {
             from.queue_drained();
             ++frames;
             if (from_a) ++a_frames;
+            if (start_offer(frame)) last_start_offer = frame;
             if (to && !lost(from_a, frame)) {
                 if (latency_ms == 0) (void)to->on_receive(frame.data(), frame.size());
                 else flying.push_back(InFlight{sa.now + latency_ms, from_a, frame});
@@ -1311,6 +1315,16 @@ void radio_conversation() {
     const auto gen_a = generation(owner_a, *binding_a), gen_b = generation(*owner_b, *binding_b);
     CHECK(gen_a && gen_b);
     CHECK(!native_packets.packet_owner_absent(binding_a->scope));
+
+    f5_test::active_case = "D-353: a start offer of a newer OTF5 version is ignored, not routed";
+    CHECK(air.last_start_offer.has_value());
+    if (air.last_start_offer) {
+        auto newer = *air.last_start_offer;
+        newer[4] = 3;
+        const auto live_b = radio_b->live_slot();
+        CHECK(!radio_b->on_receive(newer.data(), newer.size()));
+        CHECK(radio_b->live_slot() == live_b);
+    }
 
     f5_test::active_case = "chat radio: phone text A to B, delivered";
     const Packet hello{'h', 'e', 'l', 'l', 'o'};

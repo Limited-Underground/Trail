@@ -235,6 +235,10 @@ public:
             on_noise(noise);
             return true;
         }
+        // D-353 review: a Noise frame this board cannot read (another version
+        // or shape) is dropped here, never handed to the QR frame parser.
+        if (size >= qr_join::kNoiseMagic.size() &&
+            std::memcmp(bytes, qr_join::kNoiseMagic.data(), qr_join::kNoiseMagic.size()) == 0) return true;
         RadioFrame frame{};
         std::memcpy(frame.bytes.data(), bytes, size);
         frame.size = size;

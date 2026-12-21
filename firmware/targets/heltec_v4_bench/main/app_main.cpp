@@ -25,6 +25,7 @@
 #include "heltec_v4_oled.hpp"
 #include "heltec_enrollment_input_arbiter.hpp"
 #include "heltec_v4_secure_random.hpp"
+#include "opentrail/air_frame_version.hpp"
 #include "opentrail/companion_protocol.hpp"
 #include "opentrail/companion_pairing_window.hpp"
 #include "opentrail/companion_semantics.hpp"
@@ -155,6 +156,11 @@ opentrail::ui::compact_status_footer::Direction g_lora_activity{
     opentrail::ui::compact_status_footer::Direction::none};
 std::uint64_t g_lora_activity_at_ms{0};
 constexpr std::uint64_t kLoraActivityVisibleMs = 1500;
+// D-353 (COMPATIBILITY.md): frames of a known family with a version above the
+// one this firmware speaks come from a newer partner: ignored and counted,
+// never parsed further and never answered.
+opentrail::protocol::air::NewerFrameCounter g_air_newer{};
+std::uint64_t g_air_newer_logged_ms{0};
 // V1 F5 R2a: first board pairing over LoRa (D-085, D-086).
 opentrail::target::heltec_v4_bench::BoardPairingRuntime g_board_pairing{
     g_factory_reset_input, g_board_pairing_random, opentrail::target::heltec_v4_bench::phone_approvals()};
@@ -855,6 +861,14 @@ extern "C" void app_main() {
                              static_cast<int>(got.metadata.rssi_dbm),
                              static_cast<int>(got.metadata.snr_db_quarter),
                              static_cast<unsigned long>(beaconer.heard_count()));
+                } else if (g_air_newer.observe(rx.data(), got.received_bytes)) {
+                    const auto newer = opentrail::protocol::air::classify(rx.data(), got.received_bytes);
+                    if (g_air_newer_logged_ms == 0 || elapsed_ms - g_air_newer_logged_ms >= 10000) {
+                        g_air_newer_logged_ms = elapsed_ms;
+                        ESP_LOGI(kLogTag, "air newer family=%u version=%u total=%lu",
+                                 static_cast<unsigned>(newer.family), static_cast<unsigned>(newer.version),
+                                 static_cast<unsigned long>(g_air_newer.total));
+                    }
                 } else if (opentrail::target::heltec_v4_bench::direct_discovery_on_frame(
                                rx.data(), got.received_bytes, elapsed_ms)) {
                     // D-271 checkpoint 2: a people-nearby frame ('O' 'D'), consumed.
