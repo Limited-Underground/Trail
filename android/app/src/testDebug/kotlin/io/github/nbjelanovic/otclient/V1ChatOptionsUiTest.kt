@@ -179,6 +179,35 @@ class V1ChatOptionsUiTest {
         ui.runOnIdle { assertEquals(0, board.offs) }
     }
 
+    @Test fun endingTheChatLeavesSharingOn() {
+        // D-335 (I-431): End only ends the chat; if this phone shares its location, it stays on.
+        val board = FakeBoard()
+        val authority = V1GroupLocationAuthority(LocationBinding(LocationAudience(LocationAudienceKind.DIRECT, 7, 1), 9),
+            board) { true }
+        val ana = chat(10)
+        ui.setContent {
+            Shown(MemoryV1ContactBook(listOf(contact(10, "Ana")))) {
+                V1MessagesScreen("Device connected", {}, nowMillis = { 2_000L }, openRequest = 1, openTarget = ana.key.key,
+                    directChat = V1DirectChatState(available = true, chats = listOf(ana)),
+                    onDirectAction = { actions += it; true }, connected = true, directLocationAuthority = { authority })
+            }
+        }
+        ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        ui.onNodeWithText("Share my location").performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(1_100)
+        ui.runOnIdle { assertEquals(1, board.ons) }
+        ui.onNodeWithText(V1ChatOptionsText.END).performScrollTo().performClick()
+        dialogButton(V1ChatOptionsText.END).performClick()
+        ui.runOnIdle {
+            assertTrue(actions.any { it is V1DirectAction.End })
+            assertEquals(0, board.offs)
+        }
+        // Neither the row nor the dialog says sharing stops.
+        listOf(V1ChatOptionsText.endHelp("Ana"), V1ChatOptionsText.endText("Ana")).forEach {
+            assertFalse(it.contains("shar", ignoreCase = true) || it.contains("location", ignoreCase = true))
+        }
+    }
+
     @Test fun aStopTheChatCannotTakeNowSaysSoAndGoesOnceItCan() {
         // I-380 (2026-12-17 pm bench): Stop sharing tapped 7 s after board B's reset was dropped with no word and
         // sharing stayed on. It now says it has not stopped yet, and goes by itself once the chat can take it.
