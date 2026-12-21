@@ -10,6 +10,6 @@ and visual acceptance; list material unverified gates.
 ## Documentation
 
 - [ ] Each changed document follows its role in AGENTS.md.
-- [ ] Dated OT history belongs only in docs/PROGRESS_LOG.md, with one date heading per day.
+- [ ] The task's record is a new file in docs/progress/; PROGRESS_LOG.md, PROJECT_STATUS.md and BACKLOG.md change only if the status or backlog itself changes.
 - [ ] Capabilities and support claims match linked evidence; no duplicated percentage.
 - [ ] No secrets, PINs, private device identifiers or sensitive captures are included.
