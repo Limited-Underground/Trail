@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "group_test_fixtures.hpp"
+#include "opentrail/air_frame_version.hpp"
 #include "opentrail/durable_group_roster.hpp"
 #include "opentrail/group_introduced_pairs.hpp"
 #include "opentrail/group_member_messenger.hpp"
@@ -304,6 +305,12 @@ struct World {
         }
         for (std::size_t i = 0; i < nodes.size(); ++i) {
             for (auto& frame : nodes[i]->air.take()) {
+                // #584 review: every real frame (OTGP, pair packets) is a known
+                // family at the version this firmware speaks.
+                const auto air_version = opentrail::protocol::air::classify(frame.data(), frame.size());
+                expect((air_version.family == opentrail::protocol::air::Family::introduced_pairs ||
+                        air_version.family == opentrail::protocol::air::Family::pair_packet) && !air_version.newer(),
+                       "a real air frame is a known family, not newer");
                 for (std::size_t j = 0; j < nodes.size(); ++j) {
                     if (i == j || (filter && !filter(i, j, frame))) continue;
                     if (!nodes[j]->intro->on_receive(frame.data(), frame.size(), now))

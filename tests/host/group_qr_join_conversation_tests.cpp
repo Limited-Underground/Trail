@@ -1,5 +1,6 @@
 // F8 step 2c: one QR group join between two boards over a modeled radio link.
 // Real libsodium (pinned 1.0.22) through tests/host/f5_rekey_status_ci.py --suite qr-join.
+#include "opentrail/air_frame_version.hpp"
 #include "opentrail/group_qr_join_board_authority.hpp"
 #include "opentrail/group_qr_join_conversation.hpp"
 #include "opentrail/group_qr_join_review.hpp"
@@ -240,6 +241,11 @@ struct Link {
         qr::RadioFrame frame{};
         if (!from.next(frame)) return std::nullopt;
         CHECK(frame.size <= qr::kRadioLimit);
+        // #584 review: every real QR join frame (OTGJ, OTGN) is a known family
+        // at the version this firmware speaks.
+        const auto air_version = opentrail::protocol::air::classify(frame.bytes.data(), frame.size);
+        CHECK((air_version.family == opentrail::protocol::air::Family::qr_join ||
+               air_version.family == opentrail::protocol::air::Family::qr_noise) && !air_version.newer());
         largest = std::max(largest, frame.size);
         from.sent(true);
         const auto key = std::make_pair(from.side(), label(frame));
@@ -798,6 +804,8 @@ struct Boards {
         from.service();
         qr::RadioFrame f{};
         if (!from.next(f)) return;
+        const auto air_version = opentrail::protocol::air::classify(f.bytes.data(), f.size);  // #584 review
+        CHECK(air_version.family != opentrail::protocol::air::Family::unknown && !air_version.newer());
         from.sent(true);
         CHECK(to.receive(f.bytes.data(), f.size));
     }

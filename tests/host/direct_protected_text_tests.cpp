@@ -8,6 +8,7 @@
 #pragma GCC diagnostic pop
 
 #include "direct_nvs_storage.hpp"
+#include "opentrail/air_frame_version.hpp"
 #include "opentrail/companion_direct_owner.hpp"
 #include "opentrail/direct_text_session.hpp"
 #include "opentrail/direct_conversation_radio.hpp"
@@ -1133,6 +1134,11 @@ struct Air {
             ++frames;
             if (from_a) ++a_frames;
             if (start_offer(frame)) last_start_offer = frame;
+            // #584 review: every real frame (OTF5, pair packets) is a known
+            // family at the version this firmware speaks.
+            const auto air_version = opentrail::protocol::air::classify(frame.data(), frame.size());
+            CHECK((air_version.family == opentrail::protocol::air::Family::f5_rekey ||
+                   air_version.family == opentrail::protocol::air::Family::pair_packet) && !air_version.newer());
             if (to && !lost(from_a, frame)) {
                 if (latency_ms == 0) (void)to->on_receive(frame.data(), frame.size());
                 else flying.push_back(InFlight{sa.now + latency_ms, from_a, frame});

@@ -21,7 +21,7 @@ namespace opentrail::protocol::air {
 enum class Family : std::uint8_t {
     unknown = 0,
     link_test,         // 'OTLT', version at [4]
-    discovery,         // 'O' 'D', version at [2] (people nearby)
+    discovery,         // 'O' 'D', version in the high nibble of [2] (people nearby)
     pairing,           // 'O' 'P', version in the high nibble of [2] (F5 board pairing)
     qr_join,           // 'OTGJ', version at [4]
     qr_noise,          // 'OTGN', version at [4]
@@ -51,7 +51,8 @@ inline constexpr std::uint8_t kPairPacketVersion = 1;
 
 [[nodiscard]] inline FrameVersion classify(const std::uint8_t* frame, std::size_t size) {
     if (frame == nullptr || size < 3 || frame[0] != 'O') return {};
-    if (frame[1] == 'D') return {Family::discovery, frame[2], kDiscoveryVersion};
+    // #584 review: people nearby keeps its type in the low nibble, like pairing.
+    if (frame[1] == 'D') return {Family::discovery, static_cast<std::uint8_t>(frame[2] >> 4), kDiscoveryVersion};
     if (frame[1] == 'P') return {Family::pairing, static_cast<std::uint8_t>(frame[2] >> 4), kPairingVersion};
     if (frame[1] != 'T') return {};
     // Packet-v1: a binary version byte (ASCII magics use letters here) and

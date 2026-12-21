@@ -115,7 +115,8 @@ def main():
         if join:
             for include in (ROOT/'firmware/targets/heltec_v4_security_eval/main/noise_adapter',
                             ROOT/'firmware/components/security_evaluation/include',
-                            ROOT/'firmware/components/security/include'):
+                            ROOT/'firmware/components/security/include',
+                            ROOT/'firmware/components/protocol/include'):
                 command += ['-I', str(include)]
         run(command);objects.append(out/f'f5-{index}.o')
     exe=out/('qr-join.exe' if join else 'qr-invite.exe' if qr else 'f5-rekey-status.exe')

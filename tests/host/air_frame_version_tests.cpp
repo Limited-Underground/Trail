@@ -58,17 +58,42 @@ void families_and_versions() {
     packet[5] = 43;  // not a Packet-v1 header
     CHECK(air::classify(packet.data(), packet.size()).family == air::Family::unknown);
 
-    // Discovery and F5 pairing from their real encoders.
+    // #584 review: people nearby and F5 pairing from their real encoders.
+    // People nearby keeps its type in the low nibble of [2] (0x11-0x15 in V1):
+    // all four types are the current version, never "newer".
     namespace d = opentrail::protocol::discovery;
-    std::array<std::uint8_t, 3> probe{d::kMagic0, d::kMagic1, d::kVersion};
-    v = air::classify(probe.data(), probe.size());
-    CHECK(v.family == air::Family::discovery && !v.newer());
-    probe[2] = d::kVersion + 1;
-    CHECK(air::classify(probe.data(), probe.size()).newer());
-    std::array<std::uint8_t, 3> pairing{'O', 'P', static_cast<std::uint8_t>((3u << 4) | 1u)};
-    v = air::classify(pairing.data(), pairing.size());
-    CHECK(v.family == air::Family::pairing && v.version == 3 && !v.newer());
-    pairing[2] = static_cast<std::uint8_t>((4u << 4) | 1u);
+    std::array<std::uint8_t, d::kMaxFrameBytes> out{};
+    d::Probe probe{};
+    d::PersonReply reply{};
+    reply.name.size = 1;
+    reply.name.bytes[0] = 'A';
+    d::Request request{};
+    request.name.size = 1;
+    request.name.bytes[0] = 'B';
+    d::Answer answer{};
+    for (int type = 0; type < 4; ++type) {
+        std::size_t size = 0;
+        out.fill(0);
+        if (type == 0) size = d::encode(probe, out.data(), out.size());
+        if (type == 1) size = d::encode(reply, out.data(), out.size());
+        if (type == 2) size = d::encode(request, out.data(), out.size());
+        if (type == 3) size = d::encode(answer, out.data(), out.size());
+        CHECK(size != 0);
+        v = air::classify(out.data(), size);
+        CHECK(v.family == air::Family::discovery && v.version == d::kVersion && !v.newer());
+        out[2] = static_cast<std::uint8_t>(((d::kVersion + 1) << 4) | (out[2] & 0x0f));
+        CHECK(air::classify(out.data(), size).newer());
+    }
+    namespace pf = opentrail::protocol::pairing;
+    const std::array<std::uint8_t, 40> candidate{};
+    for (const std::uint8_t version : {pf::kVersion, pf::kCompletionVersion, pf::kDirectCompletionVersion}) {
+        pf::FrameBuffer frame{};
+        std::size_t size = 0;
+        CHECK(pf::encode(pf::FrameType::candidate, 123456, candidate.data(), candidate.size(), frame, size, version));
+        v = air::classify(frame.data(), size);
+        CHECK(v.family == air::Family::pairing && v.version == version && !v.newer());
+    }
+    std::array<std::uint8_t, 3> pairing{'O', 'P', static_cast<std::uint8_t>((4u << 4) | 1u)};
     CHECK(air::classify(pairing.data(), pairing.size()).newer());
 
     // Unknown families are not "newer": they are simply not ours.
