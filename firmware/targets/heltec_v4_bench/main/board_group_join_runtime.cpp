@@ -548,8 +548,8 @@ void BoardGroupJoinRuntime::publish(std::uint64_t now_ms) {
         }
         // D-353: ended because the boards are outside each other's window.
         if (progress.step == Step::cancelled || progress.step == Step::failed) {
-            if (conversation.window() == qr::Window::self_too_old) progress.step = Step::update_this_device;
-            if (conversation.window() == qr::Window::partner_too_old) progress.step = Step::update_other_device;
+            if (conversation->window() == qr::Window::self_too_old) progress.step = Step::update_this_device;
+            if (conversation->window() == qr::Window::partner_too_old) progress.step = Step::update_other_device;
         }
         if (progress.step == Step::joined || progress.step == Step::cancelled || progress.step == Step::failed ||
             progress.step == Step::update_this_device || progress.step == Step::update_other_device) {
