@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Help & support). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="support_title">Pomoć i podrška</string>
+    <string name="support_pairing_title">Uparivanje telefona</string>
+    <string name="support_strip_title">Gornja traka</string>
+    <string name="support_strip_help">Igla sjevera: njezina crvena polovica pokazuje sjever.\nTelefon i uređaj: spojeni crtom dok su povezani, inače crveni ✕; broj iznad je Bluetooth signal u dBm.\nSatelit i broj: GPS vašeg uređaja i sateliti koje vidi.\nBaterija: baterija uređaja, s + na vanjskom napajanju.\nStrelice: uređaj šalje i prima radijom.</string>
+    <string name="support_lost_phone_title">Izgubljen ili zamijenjen telefon</string>
+    <string name="support_versions_title">Verzije</string>
+    <string name="support_app_version">Aplikacija: %1$s</string>
+    <string name="support_device_software">Softver uređaja: %1$s</string>
+    <string name="support_last_code">Zadnji kod veze: %1$s</string>
+    <string name="support_report_title">Prijavi problem</string>
+    <string name="support_report_intro">Opišite što se dogodilo. Izvještaj i zapis rada aplikacije prilažu se kao .txt datoteke. Ništa se ne šalje dok to ne pošaljete.</string>
+    <string name="support_note_label">Što se dogodilo? (neobavezno)</string>
+    <string name="support_report_invalid">Od ovog teksta ne može se napraviti izvještaj.</string>
+    <string name="support_send_subject">MeshTrail izvještaj o problemu</string>
+    <string name="support_send_chooser">Pošalji izvještaj o problemu</string>
+    <string name="support_send_opened">Odaberite aplikaciju za e-poštu. Izvještaj ide na %1$s.</string>
+    <string name="support_log_missing">Zapis rada nije se mogao dodati.</string>
+    <string name="support_send_at_capacity">Nekoliko nedavnih izvještaja još se dijeli. Umjesto toga spremite izvještaj u datoteku.</string>
+    <string name="support_send_failed">Izvještaj se nije mogao poslati. Pokušajte Spremi u datoteku.</string>
+    <string name="support_send_button">Pošalji izvještaj o problemu</string>
+    <string name="support_save_button">Spremi u datoteku</string>
+    <string name="support_picker_failed">Odabir datoteke nije se mogao otvoriti.</string>
+    <string name="support_save_note">Spremanje služi za dijeljenje putem vaše pohrane u oblaku: prenesite datoteku i pošaljite njezinu poveznicu.</string>
+    <string name="support_saved">Izvještaj spremljen. Za oblak prenesite datoteku i podijelite njezinu poveznicu.</string>
+    <string name="support_save_failed">Izvještaj o problemu nije se mogao spremiti.</string>
+    <string name="support_show_sent">Prikaži što se šalje</string>
+    <string name="support_hide_sent">Sakrij što se šalje</string>
+    <string name="support_show_readings">Prikaži očitanja uređaja</string>
+    <string name="support_hide_readings">Sakrij očitanja uređaja</string>
+    <string name="support_share_subject">MeshTrail izvještaj za podršku</string>
+    <string name="support_share_chooser">Podijeli izvještaj za podršku</string>
+    <string name="support_share_opened">Otvorene su mogućnosti dijeljenja.</string>
+    <string name="support_share_at_capacity">Osam nedavnih izvještaja još se može dijeliti. Umjesto toga spremite ovaj izvještaj.</string>
+    <string name="support_share_failed">Izvještaj za podršku nije se mogao podijeliti.</string>
+</resources>

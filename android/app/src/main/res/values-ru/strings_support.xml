@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Help & support). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="support_title">Помощь и поддержка</string>
+    <string name="support_pairing_title">Сопряжение телефона</string>
+    <string name="support_strip_title">Верхняя строка</string>
+    <string name="support_strip_help">Стрелка севера: её красная половина указывает на север.\nТелефон и устройство: соединены линией, когда есть связь, иначе красный ✕; число над ними — сигнал Bluetooth в дБм.\nСпутник и число: GPS вашего устройства и спутники, которые оно видит.\nБатарея: батарея устройства, с + при внешнем питании.\nСтрелки: устройство передаёт и принимает по радио.</string>
+    <string name="support_lost_phone_title">Телефон потерян или заменён</string>
+    <string name="support_versions_title">Версии</string>
+    <string name="support_app_version">Приложение: %1$s</string>
+    <string name="support_device_software">ПО устройства: %1$s</string>
+    <string name="support_last_code">Последний код соединения: %1$s</string>
+    <string name="support_report_title">Сообщить о проблеме</string>
+    <string name="support_report_intro">Опишите, что произошло. Отчёт и журнал работы приложения прикладываются как файлы .txt. Ничего не отправляется, пока вы не отправите.</string>
+    <string name="support_note_label">Что произошло? (необязательно)</string>
+    <string name="support_report_invalid">Из этого текста нельзя составить отчёт.</string>
+    <string name="support_send_subject">Отчёт о проблеме MeshTrail</string>
+    <string name="support_send_chooser">Отправить отчёт о проблеме</string>
+    <string name="support_send_opened">Выберите почтовое приложение. Отчёт уйдёт на %1$s.</string>
+    <string name="support_log_missing">Не удалось добавить журнал работы.</string>
+    <string name="support_send_at_capacity">Несколько недавних отчётов ещё передаются. Сохраните отчёт в файл.</string>
+    <string name="support_send_failed">Не удалось отправить отчёт. Попробуйте «Сохранить в файл».</string>
+    <string name="support_send_button">Отправить отчёт о проблеме</string>
+    <string name="support_save_button">Сохранить в файл</string>
+    <string name="support_picker_failed">Не удалось открыть выбор файла.</string>
+    <string name="support_save_note">Сохранение — для передачи через ваше облачное хранилище: загрузите файл и отправьте ссылку на него.</string>
+    <string name="support_saved">Отчёт сохранён. Для облака загрузите файл и поделитесь ссылкой.</string>
+    <string name="support_save_failed">Не удалось сохранить отчёт о проблеме.</string>
+    <string name="support_show_sent">Показать, что отправляется</string>
+    <string name="support_hide_sent">Скрыть, что отправляется</string>
+    <string name="support_show_readings">Показать показания устройства</string>
+    <string name="support_hide_readings">Скрыть показания устройства</string>
+    <string name="support_share_subject">Отчёт поддержки MeshTrail</string>
+    <string name="support_share_chooser">Поделиться отчётом поддержки</string>
+    <string name="support_share_opened">Варианты отправки открыты.</string>
+    <string name="support_share_at_capacity">Ещё можно поделиться восемью недавними отчётами. Сохраните этот отчёт.</string>
+    <string name="support_share_failed">Не удалось поделиться отчётом поддержки.</string>
+</resources>

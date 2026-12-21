@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Help & support). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="support_title">Довідка й підтримка</string>
+    <string name="support_pairing_title">Сполучення телефона</string>
+    <string name="support_strip_title">Верхній рядок</string>
+    <string name="support_strip_help">Стрілка півночі: її червона половина вказує на північ.\nТелефон і пристрій: з’єднані лінією, коли є зв’язок, інакше червоний ✕; число над ними — сигнал Bluetooth у дБм.\nСупутник і число: GPS вашого пристрою та супутники, які він бачить.\nБатарея: батарея пристрою, з + під час зовнішнього живлення.\nСтрілки: пристрій надсилає й отримує по радіо.</string>
+    <string name="support_lost_phone_title">Телефон загублено або замінено</string>
+    <string name="support_versions_title">Версії</string>
+    <string name="support_app_version">Застосунок: %1$s</string>
+    <string name="support_device_software">ПЗ пристрою: %1$s</string>
+    <string name="support_last_code">Останній код з’єднання: %1$s</string>
+    <string name="support_report_title">Повідомити про проблему</string>
+    <string name="support_report_intro">Опишіть, що сталося. Звіт і журнал роботи застосунку додаються як файли .txt. Нічого не надсилається, доки ви не надішлете.</string>
+    <string name="support_note_label">Що сталося? (необов’язково)</string>
+    <string name="support_report_invalid">З цього тексту не можна скласти звіт.</string>
+    <string name="support_send_subject">Звіт про проблему MeshTrail</string>
+    <string name="support_send_chooser">Надіслати звіт про проблему</string>
+    <string name="support_send_opened">Виберіть поштовий застосунок. Звіт піде на %1$s.</string>
+    <string name="support_log_missing">Не вдалося додати журнал роботи.</string>
+    <string name="support_send_at_capacity">Кілька недавніх звітів ще передаються. Збережіть звіт у файл.</string>
+    <string name="support_send_failed">Не вдалося надіслати звіт. Спробуйте «Зберегти у файл».</string>
+    <string name="support_send_button">Надіслати звіт про проблему</string>
+    <string name="support_save_button">Зберегти у файл</string>
+    <string name="support_picker_failed">Не вдалося відкрити вибір файлу.</string>
+    <string name="support_save_note">Збереження — для передавання через ваше хмарне сховище: завантажте файл і надішліть посилання на нього.</string>
+    <string name="support_saved">Звіт збережено. Для хмари завантажте файл і поділіться посиланням.</string>
+    <string name="support_save_failed">Не вдалося зберегти звіт про проблему.</string>
+    <string name="support_show_sent">Показати, що надсилається</string>
+    <string name="support_hide_sent">Сховати, що надсилається</string>
+    <string name="support_show_readings">Показати показники пристрою</string>
+    <string name="support_hide_readings">Сховати показники пристрою</string>
+    <string name="support_share_subject">Звіт підтримки MeshTrail</string>
+    <string name="support_share_chooser">Поділитися звітом підтримки</string>
+    <string name="support_share_opened">Варіанти надсилання відкрито.</string>
+    <string name="support_share_at_capacity">Ще можна поділитися вісьмома недавніми звітами. Збережіть цей звіт.</string>
+    <string name="support_share_failed">Не вдалося поділитися звітом підтримки.</string>
+</resources>
