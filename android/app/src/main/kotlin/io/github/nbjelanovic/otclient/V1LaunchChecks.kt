@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -183,7 +184,11 @@ internal fun V1LaunchScreen(state: TrailAppUiState, bluetoothOn: Boolean?, onDon
         .clickable(enabled = failed, interactionSource = remember { MutableInteractionSource() }, indication = null) {
             waitTap.complete(Unit)
         }) {
-        Image(painterResource(R.drawable.limited_underground_trail),
+        // The owner's review of Batch 1: no box around the logo; on Light, a light version of it (dark wordmark,
+        // the mark's dots in the Light look's green). Both are the D-091 artwork with its box made transparent.
+        val lightLook = MaterialTheme.colorScheme.background.luminance() > 0.5f
+        Image(painterResource(if (lightLook) R.drawable.limited_underground_trail_light
+                else R.drawable.limited_underground_trail_dark),
             contentDescription = "Limited Underground MeshTrail",
             modifier = Modifier.fillMaxWidth().padding(24.dp).align(Alignment.Center))
         if (launch != null) Column(
