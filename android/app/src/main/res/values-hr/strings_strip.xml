@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, D-358 status strip). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="strip_signal_strong">jak</string>
+    <string name="strip_signal_fair">srednji</string>
+    <string name="strip_signal_weak">slab</string>
+    <string name="strip_signal_spoken">Bluetooth signal %1$s dBm, %2$s</string>
+    <string name="strip_signal_dbm">%1$s dBm</string>
+    <string name="strip_north_ahead">Sjever je ispred</string>
+    <string name="strip_north_right">Sjever je desno</string>
+    <string name="strip_north_behind">Sjever je iza</string>
+    <string name="strip_north_left">Sjever je lijevo</string>
+</resources>

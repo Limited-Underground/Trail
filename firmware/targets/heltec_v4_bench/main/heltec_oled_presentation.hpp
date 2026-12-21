@@ -17,7 +17,8 @@ public:
         const StartupDisplayView& view, std::uint64_t now_ms,
         std::string_view name = {}, time::OledClockReading clock = {},
         std::uint16_t region_selection = 0,
-        ui::oled_presentation::BoardPairing board_pairing = ui::oled_presentation::BoardPairing::none);
+        ui::oled_presentation::BoardPairing board_pairing = ui::oled_presentation::BoardPairing::none,
+        std::string_view firmware_line = {});
 
 private:
     ui::oled_presentation::PresentationOwner owner_{};

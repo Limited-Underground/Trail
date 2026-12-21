@@ -109,15 +109,6 @@ const char* phone(PhoneState value) {
     }
 }
 
-const char* group(GroupState value) {
-    switch (value) {
-        case GroupState::none: return "NONE";
-        case GroupState::member: return "MEMBER";
-        case GroupState::administrator: return "ADMIN";
-        default: return "?";
-    }
-}
-
 std::array<char, 9> clock_text(const opentrail::time::OledClockReading& value) {
     constexpr std::array<char, 9> unknown{'-', '-', ':', '-', '-', '\0'};
     if (!value.valid || value.local_second_of_day >= 86'400) return unknown;
@@ -204,16 +195,16 @@ Frame render(const Snapshot& snapshot, std::uint64_t now_ms) {
         row(frame, 0, snapshot.device_name.empty() ? std::string_view("DEVICE") : snapshot.device_name);
         row(frame, 1, phone(snapshot.phone));
         std::array<char, 32> line{};
+        // D-356: a board pairing status takes row 2 and moves the rest down
+        // (the firmware row then gives way); otherwise the rows start at 2
+        // and the firmware version is on the last row.
+        std::size_t next = 2;
         if (snapshot.board_pairing == BoardPairing::in_progress) {
-            row(frame, 2, "PAIRING...");
+            row(frame, next++, "PAIRING...");
         } else if (snapshot.board_pairing == BoardPairing::paired_here) {
-            row(frame, 2, "PAIRED - THIS BOARD");
+            row(frame, next++, "PAIRED - THIS BOARD");
         } else if (snapshot.board_pairing == BoardPairing::failed) {
-            row(frame, 2, "PAIRING FAILED");
-        } else {
-            std::snprintf(line.data(), line.size(), "GROUP %s LOC %s", group(snapshot.group),
-                snapshot.location_available ? (snapshot.location_on ? "ON" : "OFF") : "?");
-            row(frame, 2, line.data());
+            row(frame, next++, "PAIRING FAILED");
         }
 
         // Reserve width for TX status even when the non-secret region label is long.
@@ -226,7 +217,7 @@ Frame render(const Snapshot& snapshot, std::uint64_t now_ms) {
             frame.clipped = true;
         }
         std::snprintf(line.data(), line.size(), "REGION %s TX %s", region.data(), snapshot.tx_available ? "ON" : "OFF");
-        row(frame, 3, line.data());
+        row(frame, next++, line.data());
 
         std::array<char, 4> battery{'-', '-', '\0'};
         std::array<char, 3> satellites{'-', '-', '\0'};
@@ -235,24 +226,25 @@ Frame render(const Snapshot& snapshot, std::uint64_t now_ms) {
         if (metric(snapshot.satellites, 99, now_ms))
             std::snprintf(satellites.data(), satellites.size(), "%u", static_cast<unsigned>(snapshot.satellites.value));
         std::snprintf(line.data(), line.size(), "BAT:%s%% GPS:%s", battery.data(), satellites.data());
-        row(frame, 4, line.data());
+        row(frame, next++, line.data());
         const char* gps = "GPS UNKNOWN";
         if (snapshot.gps_fix == GpsFix::stale) gps = "GPS STALE";
         else if (fresh(snapshot.gps_sampled_at_ms, now_ms)) {
             if (snapshot.gps_fix == GpsFix::fix) gps = "GPS FIX";
             else if (snapshot.gps_fix == GpsFix::no_fix) gps = "GPS NO FIX";
         }
-        row(frame, 5, gps);
+        row(frame, next++, gps);
         if (snapshot.radio_running) {
             const bool tx = pulse(snapshot.tx, now_ms, snapshot.activity_visible_for_ms);
             const bool rx = pulse(snapshot.rx, now_ms, snapshot.activity_visible_for_ms);
-            row(frame, 6, tx ? (rx ? "RADIO TX RX" : "RADIO TX") : (rx ? "RADIO RX" : "RADIO IDLE"));
+            row(frame, next++, tx ? (rx ? "RADIO TX RX" : "RADIO TX") : (rx ? "RADIO RX" : "RADIO IDLE"));
         } else {
-            row(frame, 6, "RADIO OFF");
+            row(frame, next++, "RADIO OFF");
         }
         const auto clock = clock_text(snapshot.clock);
         std::snprintf(line.data(), line.size(), "TIME %s", clock.data());
-        row(frame, 7, line.data());
+        row(frame, next++, line.data());
+        if (next < kRows) row(frame, next, snapshot.firmware_line.empty() ? std::string_view("FW ?") : snapshot.firmware_line);
     }
     pixels(frame);
     return frame;
