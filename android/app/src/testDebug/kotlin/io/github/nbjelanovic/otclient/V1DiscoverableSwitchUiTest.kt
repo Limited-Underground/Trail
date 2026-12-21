@@ -68,6 +68,8 @@ class V1DiscoverableSwitchUiTest {
         ui.onNode(hasText("Device") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).performClick()
         ui.onNodeWithText("Settings").performScrollTo().performClick()
         ui.mainClock.advanceTimeBy(1_000)
+        ui.onNodeWithText("Nearby name").performScrollTo().performClick()  // Visual Batch 2 item 2.3
+        ui.mainClock.advanceTimeBy(1_000)
     }
 
     private fun device(nonce: Long, revision: ULong?, name: String?, discoverable: Boolean?): TrailAppUiState {

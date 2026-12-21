@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import io.github.nbjelanovic.otprotocol.CompanionActionRequest
@@ -56,6 +57,7 @@ class V1RotationKeepsBoardLinkTest {
     @Test fun turningThePhoneKeepsTheBoardLinkAndSettingsOpen() {
         tab("Device")
         press("Settings")
+        press("Erase device")  // Visual Batch 2 item 2.3: the chip is kept through a turn too
         ui.onNodeWithText("Review factory reset").performScrollTo().assertIsDisplayed()
 
         rotate()
@@ -70,7 +72,7 @@ class V1RotationKeepsBoardLinkTest {
             assertEquals("one observation of the same session", 1, RotationLink.port.observations)
         }
         ui.onNodeWithText("Review factory reset").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Back to device").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back to device").assertIsDisplayed()
     }
 
     @Test fun leavingTheAppStillLetsGoOfTheBoardLinkAsBefore() {

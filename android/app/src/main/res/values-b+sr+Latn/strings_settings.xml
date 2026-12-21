@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, visual Batch 2 items 2.1 to 2.3, Settings, D-349). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="back_to_device">Nazad na uređaj</string>
+    <string name="settings_tab_device">Ovaj uređaj</string>
+    <string name="settings_tab_phone">Ovaj telefon</string>
+    <string name="settings_chip_name">Tvoje ime</string>
+    <string name="settings_chip_nearby">Ime u blizini</string>
+    <string name="settings_chip_region">Radio region</string>
+    <string name="settings_chip_clock">Sat uređaja</string>
+    <string name="settings_chip_erase">Obriši uređaj</string>
+</resources>
