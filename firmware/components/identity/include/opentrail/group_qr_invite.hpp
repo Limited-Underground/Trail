@@ -30,6 +30,10 @@ inline constexpr std::size_t kNameUnits = 40;
 inline constexpr std::size_t kInvites = 4;
 inline constexpr std::uint64_t kRequestMs = 300000;
 inline constexpr std::uint64_t kInviteMs = 180000;
+// Bench 2026-12-21 (owner rule): the invite's 3 minutes bound only the start of
+// a join (the admin accepting the joiner's Start). A join that has started runs
+// to its own limit, kJoinMs from its start, never shorter than the invite's.
+inline constexpr std::uint64_t kJoinMs = 180000;
 inline constexpr std::uint64_t kFirstCreationMs = 15000;
 inline constexpr std::uint64_t kLaterCreationMs = 10000;
 inline constexpr std::uint64_t kFirstCopyMs = 6500;
@@ -105,6 +109,11 @@ struct Retained {
 };
 struct Timing {
     std::uint64_t request_started{}, invitation_issued{};
+    // When this board started the join's handshake (the joiner opening it, the
+    // admin accepting its Start); zero for an invite not yet used. It must lie
+    // inside the invite's window, and then extends the deadline to at least
+    // kJoinMs after it.
+    std::uint64_t handshake_started{};
     bool deadline(std::uint64_t& out) const;
 };
 struct LocalInvite {
