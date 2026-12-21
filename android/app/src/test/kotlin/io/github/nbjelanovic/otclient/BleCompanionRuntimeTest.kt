@@ -4568,7 +4568,7 @@ class BleCompanionRuntimeTest {
         val owner = assertNotNull(f.owner)
         val observation = checkNotNull(owner.observe {})
         val scopeId = java.nio.ByteBuffer.wrap(scope).order(java.nio.ByteOrder.LITTLE_ENDIAN).long
-        val generation = 7uL
+        var generation = 7uL
         var ready = false
         var sharing = false
         val asked = mutableListOf<Int>()
@@ -4631,6 +4631,16 @@ class BleCompanionRuntimeTest {
         assertTrue(sharing)
         runFor(10_000)
         assertEquals(1, on(), "once per chat")
+        // 2026-12-21 bench: this phone ended the chat (sharing stays on, D-335) and the other side's text started it
+        // again by itself (D-306): the same chat key, a new generation, and the device not sharing in it. The
+        // remembered share goes again for the new chat.
+        sharing = false
+        generation = 8uL
+        runFor(10_000)
+        assertEquals(2, on(), "the chat started again shares again")
+        assertTrue(sharing)
+        runFor(10_000)
+        assertEquals(2, on(), "once for that chat too")
         // Stop sharing in the chat forgets the person.
         val authority = assertNotNull(owner.directLocationAuthority(owner.state.directChat.chats.single().binding))
         assertTrue(authority.board.shareOff())

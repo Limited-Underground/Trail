@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -61,6 +60,12 @@ internal fun V1BoardGroupPanel(
     locations: GroupLocationSnapshot? = null,
     /** Task 5: opens the group's chat in Messages; null while the device can't send group messages. */
     onOpenChat: ((V1BoardGroupSummary) -> Unit)? = null,
+    /** Visual Batch 2 item 2.9 (D-349 Q4): this phone's chats outside a group, so a member's page offers "Message". */
+    directChats: List<V1DirectChatEntry> = emptyList(),
+    /** Opens a chat outside a group in Messages; null leaves "Message <name>" out. */
+    onOpenDirectChat: ((V1ConversationKey.Direct) -> Unit)? = null,
+    /** Opens a contact's page in Messages, by [V1DirectChatRules.tag]; null leaves "View contact" out. */
+    onOpenContact: ((String) -> Unit)? = null,
     confirmationContent: @Composable () -> Unit = {},
 ) {
     val canRead = connected && !state.busy
@@ -201,10 +206,17 @@ internal fun V1BoardGroupPanel(
     val page = V1GroupPage.parse(pageKey)
     fun open(target: V1GroupPage) { pageKey = target.key }
     BackHandler(enabled = page != V1GroupPage.List) { open(page.parent) }
-    val opened = (page as? V1GroupPage.Group)?.let { target -> groups.firstOrNull(target::matches) }
-    // A group that left the device (cleared, or the read no longer lists it) closes its page.
+    val opened = page.owner?.let { target -> groups.firstOrNull(target::matches) }
+    // A group that left the device (cleared, or the read no longer lists it) closes its pages; a member who left the
+    // roster closes theirs; Group settings is only the administrator's, and only while the group is live.
     LaunchedEffect(page, opened, currentRoster) {
-        if (page is V1GroupPage.Group && currentRoster && opened == null) open(V1GroupPage.List)
+        if (!currentRoster) return@LaunchedEffect
+        when {
+            page.owner != null && opened == null -> open(V1GroupPage.List)
+            page is V1GroupPage.Member && opened != null && page.index !in opened.members.indices -> open(page.group)
+            page is V1GroupPage.Settings && opened != null &&
+                (!opened.active || known[opened.groupId]?.administrator != true) -> open(page.group)
+        }
     }
     // Create waits on its page for the device's answer, then the new group shows on the list.
     LaunchedEffect(state.createdGroup) {
@@ -312,6 +324,11 @@ internal fun V1BoardGroupPanel(
                         onStopHere = { send(V1BoardGroupAction.StopTrust(group)) },
                         onClear = { clearingKey = V1GroupDialogKey(group) },
                         onOpenChat = onOpenChat?.let { openChat -> { openChat(group) } },
+                        // 2.8: Group settings only on the administrator's phone.
+                        onSettings = if (known[group.groupId]?.administrator == true) {
+                            { open(V1GroupPage.Settings(page)) }
+                        } else null,
+                        onOpenMember = { index -> open(V1GroupPage.Member(page, index)) },
                     ) {
                         if (group.active && group.locationRule in 1..2 && locationAuthority != null) {
                             // D-286 to D-291: the device keeps this group's sharing until the person turns it off; an
@@ -325,6 +342,48 @@ internal fun V1BoardGroupPanel(
                         }
                     }
                 }
+            }
+            is V1GroupPage.Settings -> {
+                val group = opened
+                val name = group?.let(::nameOf) ?: names.name(page.group.groupId) ?: V1GroupNameRules.FALLBACK
+                V1PageHeader(stringResource(R.string.group_settings), stringResource(R.string.group_back_to, name),
+                    onBack = { open(page.group) })
+                notices()
+                if (group != null) V1GroupSettingsScreen(
+                    group, name, canChange,
+                    invite = state.invite?.takeIf { currentRoster && it.groupId == group.groupId },
+                    onInvite = { send(V1BoardGroupAction.Invite(group, name)) },
+                    onEnd = { removingKey = V1GroupDialogKey(group) },
+                )
+            }
+            is V1GroupPage.Member -> {
+                val group = opened
+                val member = group?.members?.getOrNull(page.index)
+                val name = group?.let(::nameOf) ?: names.name(page.group.groupId) ?: V1GroupNameRules.FALLBACK
+                val administrator = group?.let { known[it.groupId]?.administrator }
+                val you = member != null && member.administrator && administrator == true
+                V1PageHeader(
+                    when {
+                        member == null -> name
+                        you -> stringResource(R.string.group_member_you)
+                        else -> groupMemberName(member)
+                    },
+                    stringResource(R.string.group_back_to, name), onBack = { open(page.group) })
+                if (group != null && member != null) V1GroupMemberScreen(
+                    group, member, you = you, groupName = name,
+                    position = groupMemberPosition(state, group, member),
+                    share = if (you && group.active && group.locationRule in 1..2 && locationAuthority != null) {
+                        val id = group.groupId
+                        rememberV1LocationShare(id) { groups.firstOrNull { it.groupId == id }?.let { locationAuthority(it) } }
+                    } else null,
+                    link = groupMemberLink(member, directChats, contacts = rememberV1ContactBook().contacts(),
+                        canMessage = onOpenDirectChat != null, canViewContact = onOpenContact != null),
+                    onSettings = if (administrator == true && group.active) {
+                        { open(V1GroupPage.Settings(page.group)) }
+                    } else null,
+                    onMessage = { key -> onOpenDirectChat?.invoke(key) },
+                    onViewContact = { tag -> onOpenContact?.invoke(tag) },
+                )
             }
         }
         GroupScreenVariantContent()
@@ -443,6 +502,8 @@ private fun V1BoardGroupScreen(
     onStopHere: () -> Unit,
     onClear: () -> Unit,
     onOpenChat: (() -> Unit)?,
+    onSettings: (() -> Unit)?,
+    onOpenMember: (Int) -> Unit,
     locationContent: @Composable () -> Unit,
 ) {
     if (group.distrusted) {
@@ -460,9 +521,10 @@ private fun V1BoardGroupScreen(
     // I-151: the group's rule, the new-group choice and this device's status are labelled apart.
     val location = V1BoardGroupLocation.entries.firstOrNull { it.wireValue == group.locationRule }?.label ?: "Unknown"
     Text("Group rule: location sharing ${location.lowercase()}", style = MaterialTheme.typography.bodyLarge)
-    if (onOpenChat != null) {
+    if (onOpenChat != null || onSettings != null) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onOpenChat) { Text("Open group chat") }
+            if (onOpenChat != null) Button(onClick = onOpenChat) { Text("Open group chat") }
+            if (onSettings != null) OutlinedButton(onClick = onSettings) { Text(stringResource(R.string.group_settings)) }
         }
     }
     var tab by rememberSaveable(group.slot, group.groupId) { mutableIntStateOf(0) }
@@ -486,12 +548,11 @@ private fun V1BoardGroupScreen(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Members (${group.members.size} of $MAX_GROUP_MEMBERS)", style = MaterialTheme.typography.titleSmall)
-                group.members.forEach { member ->
+                group.members.forEachIndexed { index, member ->
                     val pair = groupPairText(member.pairState)
-                    Text(if (pair.isEmpty()) groupMemberLine(member, administrator)
-                        else "${groupMemberLine(member, administrator)} · $pair",
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically))
+                    // 2.9: each member opens their own page.
+                    V1GroupMemberRow(if (pair.isEmpty()) groupMemberLine(member, administrator)
+                        else "${groupMemberLine(member, administrator)} · $pair") { onOpenMember(index) }
                     // I-159 / D-059: one tap lets this device pair with a member who joined after it.
                     if (member.pairState == CompanionGroupPairState.NEEDS_YOUR_OK) {
                         OutlinedButton(enabled = canChange, onClick = { onAccept(member) }) { Text("Accept ${member.alias}") }
@@ -570,7 +631,7 @@ private fun V1BoardGroupCreate(
 
 private const val GROUP_TAB_LOCATION = 1
 private const val GROUP_TAB_MAP = 2
-private const val MAX_GROUP_MEMBERS = 6
+internal const val MAX_GROUP_MEMBERS = 6
 private const val PAIR_POLL_MS = 3_000L
 private const val PAIR_WATCH_MS = 30_000L
 
@@ -655,7 +716,7 @@ internal fun inviteTimeLeft(remainingMs: Long): String {
 }
 
 @Composable
-private fun V1BoardGroupInviteCard(invite: V1BoardGroupInvite) {
+internal fun V1BoardGroupInviteCard(invite: V1BoardGroupInvite) {
     val qr = V1InviteQrBinding.current
     var now by remember(invite) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(invite) {

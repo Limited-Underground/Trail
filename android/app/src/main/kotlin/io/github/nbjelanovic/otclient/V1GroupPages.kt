@@ -1,8 +1,10 @@
 package io.github.nbjelanovic.otclient
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,17 +67,41 @@ internal sealed interface V1GroupPage {
         fun matches(group: V1BoardGroupSummary) = group.slot == slot && group.groupId == groupId
     }
 
+    /** 2.8: the administrator's Group settings for [group]. */
+    data class Settings(val group: Group) : V1GroupPage {
+        override val key get() = "settings:${group.slot}:${group.groupId.toString(16)}"
+        override val parent get() = group
+    }
+
+    /** 2.9: one member of [group], by their place in its roster. */
+    data class Member(val group: Group, val index: Int) : V1GroupPage {
+        override val key get() = "member:${group.slot}:${group.groupId.toString(16)}:$index"
+        override val parent get() = group
+    }
+
+    /** The group a page belongs to, if any. */
+    val owner: Group? get() = when (this) {
+        is Group -> this
+        is Settings -> group
+        is Member -> group
+        else -> null
+    }
+
     companion object {
         fun parse(key: String): V1GroupPage {
             val parts = key.split(':')
+            val group = if (parts.size >= 3) {
+                val slot = parts[1].toIntOrNull()
+                val id = parts[2].toULongOrNull(16)
+                if (slot != null && id != null) Group(slot, id) else null
+            } else null
             return when {
                 key == Join.key -> Join
                 key == Create.key -> Create
-                parts.size == 3 && parts[0] == "group" -> {
-                    val slot = parts[1].toIntOrNull()
-                    val id = parts[2].toULongOrNull(16)
-                    if (slot != null && id != null) Group(slot, id) else List
-                }
+                group == null -> List
+                parts.size == 3 && parts[0] == "group" -> group
+                parts.size == 3 && parts[0] == "settings" -> Settings(group)
+                parts.size == 4 && parts[0] == "member" -> parts[3].toIntOrNull()?.let { Member(group, it) } ?: group
                 else -> List
             }
         }
@@ -177,5 +203,24 @@ internal fun V1PillTabs(
                 }
             }
         }
+    }
+}
+
+/** 2.8, 2.9: a label and its value in a details card: label titleSmall onSurfaceVariant, value bodyLarge. */
+@Composable
+internal fun V1GroupDetail(label: String, value: String) {
+    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+        Text(label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/** 2.7: one member on the Members tab: the member line and a chevron; tapping it opens the member's page. */
+@Composable
+internal fun V1GroupMemberRow(line: String, onOpen: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .clickable(role = Role.Button, onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
+        Text(line, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        V1GroupChevron()
     }
 }

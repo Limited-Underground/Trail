@@ -23,6 +23,7 @@ class V1BoardEraseUiTest {
         ui.mainClock.advanceTimeBy(2_000)
         ui.onNodeWithText("Device").performClick()
         ui.onNodeWithText("Settings").performScrollTo().performClick()
+        ui.onNodeWithText("Erase device").performScrollTo().performClick()  // Visual Batch 2 item 2.3
         ui.onNodeWithText("Review factory reset").performScrollTo().performClick()
         ui.onNodeWithText("Erase Camp board?").assertExists()
         ui.onNodeWithText(APP_FACTORY_RESET_CONFIRMATION_PUBLIC_TEXT).assertExists()

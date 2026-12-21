@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -102,11 +103,12 @@ class V1RotationRetentionTest {
         val restoration = restorable(app)
         tab("Device")
         press("Settings")
+        press("Erase device")  // Visual Batch 2 item 2.3: the chip is kept through a rotation too
         ui.onNodeWithText("Review factory reset").assertExists()
         restoration.emulateSavedInstanceStateRestore()
         settle()
         ui.onNodeWithText("Review factory reset").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Back to device").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back to device").assertIsDisplayed()
     }
 
     @Test fun pairingCodeBeingTypedSurvivesRotation() {

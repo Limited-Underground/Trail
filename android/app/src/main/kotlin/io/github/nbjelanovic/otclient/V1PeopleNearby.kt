@@ -81,6 +81,8 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     private var searchUntil = 0L
     private val heard = arrayOfNulls<CompanionDirectResult.Heard>(CompanionDirectConfigurationCodec.HEARD_ENTRIES)
     private var ask: V1PersonAsk? = null
+    /** I-342: this phone's request to a person nearby was answered; their chat follows. */
+    internal val askAnswered: Boolean get() = ask is V1PersonAsk.Answered
     var notice: String? = null
         private set
     private var turn = 0

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English source for Chat options (visual Batch 2, D-349). -->
+<resources>
+    <!-- Spoken label of the back arrow on Chat options. -->
+    <string name="chat_options_back">Back</string>
+    <!-- Chat options tabs (2.5): kept short, four share one row. -->
+    <string name="chat_options_tab_details">Details</string>
+    <string name="chat_options_tab_location">Location</string>
+    <string name="chat_options_tab_contact">Contact</string>
+    <string name="chat_options_tab_chat">Chat</string>
+    <!-- Compass (D-350): the phone's heading, as a compass point and degrees, e.g. "Facing NE 45°". -->
+    <string name="compass_facing">Facing %1$s %2$d°</string>
+    <!-- The eight compass points, from north clockwise. -->
+    <string-array name="compass_points">
+        <item>N</item>
+        <item>NE</item>
+        <item>E</item>
+        <item>SE</item>
+        <item>S</item>
+        <item>SW</item>
+        <item>W</item>
+        <item>NW</item>
+    </string-array>
+    <string name="compass_calibrate">Compass may be off. Move your phone in a figure-eight.</string>
+    <!-- Spoken for the arrow: name, where they are from the way you face, distance. "Ana is ahead and to the right, 350 m". -->
+    <string name="compass_spoken">%1$s is %2$s, %3$s</string>
+    <string name="compass_spoken_unnamed">They are %1$s, %2$s</string>
+    <!-- From the way the phone faces, clockwise from straight ahead, in eight steps. -->
+    <string-array name="compass_relative">
+        <item>ahead</item>
+        <item>ahead and to the right</item>
+        <item>to the right</item>
+        <item>behind and to the right</item>
+        <item>behind</item>
+        <item>behind and to the left</item>
+        <item>to the left</item>
+        <item>ahead and to the left</item>
+    </string-array>
+</resources>
