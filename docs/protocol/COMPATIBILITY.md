@@ -1,0 +1,79 @@
+# Compatibility between app and firmware releases
+
+Owner decisions: D-352 (policy), D-353 (V1 ships the check), D-354 (a major release may need both updated). The code is in `firmware/components/companion/include/opentrail/companion_compatibility.hpp` on the firmware side, and in the app's protocol module on the phone side. `tests/host/compatibility_registry_tests.py` checks that this page and the firmware code agree.
+
+## The rule
+
+- **Steps.** Each side has a protocol step: 1 for V1. A step goes up by 1 with each release that breaks something.
+- **The window.** Each side also says the oldest partner step it still serves. Normally that is its own step minus 1, so each side works with the other's current and previous release. A major release (D-354) raises it to cut off older partners; it is an owner decision and is announced as "update both".
+- **Out of window.**
+  - If the app's step is below the board's oldest app step, the app shows "Update the MeshTrail app".
+  - If the board's step is below the app's oldest device step, the app shows "Update your device".
+  - In either case the app keeps already received messages readable.
+- **Additive within a step.** These do not change the step:
+  - new frame kinds and operations;
+  - longer payloads (the receiver ignores bytes past the fields it knows);
+  - new feature bits.
+
+  Never move or resize a field, and never reuse a frame kind, an operation number or a feature bit.
+- **Breaking changes ship app-first.** The app first supports both the old and the new form; the board raises its step afterwards.
+- **Features.** A feature is used only when both sides advertise its bit. The app hides a feature the board lacks and says "Update your device to use this". Unknown bits are ignored.
+- **Unknown means ignore.** A frame kind, family or version a side does not know is ignored, never parsed and never answered. It does not crash anything. On the radio, it is counted so the board can tell the phone that a newer partner is near.
+
+## Phone and board
+
+**At connect, before pairing,** the app reads the Authorization Protocol Info (`OTB0`, major 1):
+
+| Bytes | Field |
+|---|---|
+| 0–3 | magic `OTB0` |
+| 4 | major: 1. A reader refuses any other major. |
+| 5 | minor: informational only |
+| 6–17 | role, capabilities, fragment limits, provisional nonce (as before V1) |
+| 18–19 | reserved, zero |
+| 20–21 | `device_step` (u16 LE) |
+| 22–23 | `oldest_app_step` (u16 LE) |
+| 24–31 | `device_features` (u64 LE) |
+
+The value is at least 32 bytes long. A reader ignores anything past what it knows.
+
+**Each session after authorization,** the app first sends the compatibility frame: configuration kind `0x0d`, answered with kind `0x91`.
+- **Header:** both payloads start with `'OTCV'`, version 1, then three bytes that a reader ignores.
+- **Request:** `app_step` u16, `oldest_device_step` u16, `app_features` u64.
+- **Response:** `status` u8 (0 ok, 1 app_update_needed, 2 device_update_needed), `device_step` u16, `oldest_app_step` u16, `device_features` u64.
+
+When the app's step is below the board's oldest app step, the board answers group (`0x0b`), chat (`0x0c`), location (`0x0a`) and public profile (`8`) commands with a `0x91` app_update_needed answer. Status, name, time, region, device parameters and factory reset keep working, so the person can see what is wrong and reset. The board serves an app that has not sent the frame (a pre-V1 build) as before. V1 values are step 1 and oldest partner step 1 on both sides.
+
+## Feature registry
+
+The firmware advertises a bit only when its build serves that feature. Today the radio runtime is in Link Test builds only, so a build without it advertises bits 8, 9 and 10.
+
+| Bit | Feature |
+|---|---|
+| 0 | group messages |
+| 1 | group locations |
+| 2 | QR group invite and join |
+| 3 | member Leave (D-337) |
+| 4 | end group and forget group |
+| 5 | direct messages and pairing |
+| 6 | timed location sharing |
+| 7 | public profile and name |
+| 8 | region configuration |
+| 9 | factory reset |
+| 10 | board GNSS position |
+| 11 | people nearby |
+| 12 | start a chat again from Contacts (D-295, D-306) |
+| 13 | contacts-only setting and the blocked list |
+| 14 | request someone's location in a chat (D-324) |
+
+Bits 15–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
+
+## Board and board, over the radio
+
+Every family of frames one board sends another carries its own version: there is no outer header that versions all of them.
+- **Today:** each decoder accepts only the exact version it knows, and ignores everything else.
+- **The rule for each family:** additive within its version. A newer version is a new value that older boards ignore and count.
+- **When boards first meet,** they exchange their steps and feature bits: in the QR join admissions, in F5 pairing and in introduced pairs. Between two boards a feature is used only when both advertise its bit, kept per pair.
+- **When one board is outside the other's window,** the exchange ends with a reason, and the phone says which device needs updating.
+
+The per-family table and the remaining V1 changes (a version on the group plaintext, two decoder fixes, the step exchange) are tracked in the V1 version check work, part B.

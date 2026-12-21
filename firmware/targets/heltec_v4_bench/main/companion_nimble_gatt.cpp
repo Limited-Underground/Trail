@@ -1,3 +1,4 @@
+#include "board_device_features.hpp"
 #include "companion_nimble_gatt.hpp"
 
 #include "companion_phone_text_gatt.hpp"
@@ -62,9 +63,10 @@ constexpr std::uint8_t kMinimumKeyBytes =
 constexpr std::array<std::uint8_t,
                      kCompanionAuthorizationProtocolInfoBytes>
     kAuthorizationProtocolInfo{
-        0x4F, 0x54, 0x42, 0x30, 0x00, 0x01, 0x01, 0x3F,
+        0x4F, 0x54, 0x42, 0x30, 0x01, 0x00, 0x01, 0x3F,
         0x80, 0x00, 0x97, 0x00, 0x10, 0x01, 0x01, 0x00,
-        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,  // D-353: step 1, oldest app step 1
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // feature bits (none in this fixed check)
     };
 
 constexpr std::array<std::uint8_t, 16> kServiceUuidBytes{
@@ -1420,6 +1422,7 @@ bool initialize_companion_configuration(DeviceNamePersistence& storage, Configur
         kSelectedConfigurationMinor, g_confirmation_backend,
         kSelectedConfigurationMinor == kPublicProfileMinor ? public_profile : nullptr, group, g_location_backend,
         direct};
+    dispatcher.set_compatibility(::opentrail::target::heltec_v4_bench::kBoardDeviceFeatures);  // D-353
     g_configuration_dispatcher = &dispatcher;
     g_configuration_storage = &storage;
     g_configuration_region_storage = &region_storage;

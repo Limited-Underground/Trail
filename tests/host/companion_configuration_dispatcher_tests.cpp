@@ -1297,8 +1297,10 @@ void selected_command_gate_admits_direct_chats() {
     // An admitted frame is the one the dispatcher then serves.
     h.ready();
     EXPECT(h.submit(read).code == Dispatch::accepted);
-    // Kinds no owner serves stay refused (the codec cannot even encode them).
-    EXPECT(!selected_command_kind_admissible(h.frame(0x0d, 5), ready, parameters, h.source.state, 0));
+    // D-353: the compatibility frame (0x0d) is admitted on profile 5; kinds no
+    // owner serves stay refused (the codec cannot even encode them).
+    EXPECT(selected_command_kind_admissible(h.frame(kConfigurationCompatibilityKind, 5), ready, parameters, h.source.state, 0));
+    EXPECT(!selected_command_kind_admissible(h.frame(0x0e, 5), ready, parameters, h.source.state, 0));
 }
 }
 
@@ -1582,7 +1584,90 @@ void protected_location_frames_drive_the_actual_board_lease_owner() {
     EXPECT(h.owner.execute().bytes == 0 && audience.reads == reads);
 }
 
-int main(){location_configuration_codec_uses_profile_five_and_canonical_bytes();
+// D-353: the app's compatibility frame (0x0d) is answered with 0x91: this
+// board's step, the oldest app step it serves and its feature bits. An app
+// below that step gets 0x91 app_update_needed for groups, chats, location
+// sharing and the public profile; status and the rest keep working.
+ConfigurationFrame compatibility_frame(Harness& h, std::uint32_t exchange, CompatibilityRequest request,
+                                       std::size_t extra = 0) {
+    auto frame = h.frame(kConfigurationCompatibilityKind, exchange);
+    const auto bytes = encode_compatibility_request(request, frame.payload.data(), frame.payload.size());
+    EXPECT(bytes == kCompatibilityRequestBytes);
+    frame.payload_bytes = static_cast<std::uint16_t>(bytes + extra);  // a longer request: tail ignored
+    return frame;
+}
+CompatibilityResult compatibility_answer(const ConfigurationDispatchResult& result, const ConfigurationFrame& request) {
+    EXPECT(result.code == ConfigurationDispatchCode::responded);
+    const auto frame = response(result, kPublicProfileMinor);
+    EXPECT(frame.kind == kConfigurationCompatibilityResultKind);
+    EXPECT(frame.session_nonce == request.session_nonce && frame.exchange_id == request.exchange_id);
+    CompatibilityResult value{};
+    EXPECT(decode_compatibility_result(frame.payload.data(), frame.payload_bytes, value));
+    return value;
+}
+void compatibility_exchange_and_window() {
+    GroupBackend backend;
+    Harness h(kPublicProfileMinor, &backend);
+    h.owner.set_compatibility(kRadioFeatures);
+    // Allowed before the first snapshot; a longer request is read.
+    const auto hello = compatibility_frame(h, 1, {1, 1, 0x7fff}, 4);
+    EXPECT(h.submit(hello).code == ConfigurationDispatchCode::accepted);
+    auto answer = compatibility_answer(h.owner.execute(), hello);
+    EXPECT(answer.status == CompatibilityStatus::ok && answer.device_step == kProtocolStep &&
+           answer.oldest_app_step == kOldestAppStep && answer.device_features == kRadioFeatures);
+    CompatibilityRequest said{};
+    EXPECT(h.owner.app_compatibility(said) && said.app_step == 1 && said.app_features == 0x7fff);
+    h.ready(2);
+    auto discover = group_frame(h, 3, GroupOp::discover);
+    EXPECT(h.submit(discover).code == ConfigurationDispatchCode::accepted);
+    EXPECT(group_result(h.owner.execute(), discover, 8).status == GroupStatus::ok);
+    // The app needs a newer board: the board says so and still serves.
+    const auto newer = compatibility_frame(h, 4, {2, 2, 0});
+    EXPECT(h.submit(newer).code == ConfigurationDispatchCode::accepted);
+    EXPECT(compatibility_answer(h.owner.execute(), newer).status == CompatibilityStatus::device_update_needed);
+    // Malformed requests (bad magic or version, a zero step, too short) are
+    // not read; unknown feature bits and header bytes 5-7 are.
+    std::array<std::uint8_t, kCompatibilityRequestBytes> wire{};
+    CompatibilityRequest parsed{};
+    EXPECT(encode_compatibility_request({1, 1, ~std::uint64_t{0}}, wire.data(), wire.size()) == wire.size());
+    wire[6] = 9;
+    EXPECT(decode_compatibility_request(wire.data(), wire.size(), parsed) && parsed.app_features == ~std::uint64_t{0});
+    EXPECT(!decode_compatibility_request(wire.data(), wire.size() - 1, parsed));
+    auto broken = wire; broken[0] = 'X';
+    EXPECT(!decode_compatibility_request(broken.data(), broken.size(), parsed));
+    broken = wire; broken[4] = 2;
+    EXPECT(!decode_compatibility_request(broken.data(), broken.size(), parsed));
+    broken = wire; broken[8] = 0; broken[9] = 0;
+    EXPECT(!decode_compatibility_request(broken.data(), broken.size(), parsed));
+    EXPECT(compatibility_status(1, 1, 1, 2) == CompatibilityStatus::app_update_needed &&
+           compatibility_status(2, 3, 2, 1) == CompatibilityStatus::device_update_needed &&
+           compatibility_status(1, 1, 1, 1) == CompatibilityStatus::ok);
+
+    // A board whose oldest app step is 2 (a later major, D-354) and an app on
+    // step 1: groups are refused with app_update_needed, status still works.
+    GroupBackend later_backend;
+    Harness later(kPublicProfileMinor, &later_backend);
+    later.owner.set_compatibility(kRadioFeatures, 2);
+    later.ready(1);
+    // Before the app says its step it is served as before (pre-V1 builds).
+    auto before = group_frame(later, 2, GroupOp::discover);
+    EXPECT(later.submit(before).code == ConfigurationDispatchCode::accepted);
+    EXPECT(group_result(later.owner.execute(), before, 8).status == GroupStatus::ok);
+    const auto old_app = compatibility_frame(later, 3, {1, 1, 0});
+    EXPECT(later.submit(old_app).code == ConfigurationDispatchCode::accepted);
+    answer = compatibility_answer(later.owner.execute(), old_app);
+    EXPECT(answer.status == CompatibilityStatus::app_update_needed && answer.oldest_app_step == 2);
+    auto refused = group_frame(later, 4, GroupOp::discover);
+    EXPECT(later.submit(refused).code == ConfigurationDispatchCode::accepted);
+    EXPECT(compatibility_answer(later.owner.execute(), refused).status == CompatibilityStatus::app_update_needed);
+    EXPECT(later_backend.executions == 0);
+    EXPECT(later.submit(later.name(5)).code == ConfigurationDispatchCode::accepted);
+    EXPECT(response(later.owner.execute(), kPublicProfileMinor).kind == 0x86);
+    CompatibilityRequest kept{};
+    EXPECT(later.owner.app_compatibility(kept) && kept.app_step == 1);
+}
+
+int main(){compatibility_exchange_and_window();location_configuration_codec_uses_profile_five_and_canonical_bytes();
     location_stays_on_codec_uses_body_version_two();
     protected_location_frames_drive_the_actual_board_lease_owner();
     parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();group_backend_availability_is_protected();group_member_message_results_correlate();group_locations_codec_and_correlation();group_codec_requires_canonical_version_and_length();group_mutations_correlate_and_replay_once();group_execution_respects_expiry_and_disconnect();direct_backend_absence_is_reported_after_ready();direct_results_correlate_and_replay_once();direct_execution_respects_expiry_and_disconnect();selected_command_gate_admits_direct_chats();chat_and_location_requests_are_wiped();pairing_read_requires_selected_v0_ready_and_matching_response();public_profile_dispatch_composition();protected_snapshot_phone_ready();selected_enrollment_requires_exact_ready_lane();ready_capacity_and_exact_fence();shared_challenge_slot_and_replay();deadline_and_queue_consumption();ambiguity_reconciliation_and_authority_loss();lifecycle_and_malformed_snapshot();challenge_expiry_and_disconnect_clock();exhausted_exchange_and_postcommit_deadline();actual_target_lane_composes_with_dispatcher();region_versions_lane_and_catalog();region_uncertainty_lifecycle_and_queue();

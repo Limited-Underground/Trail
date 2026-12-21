@@ -392,6 +392,12 @@ suites 6, 17, 11, 1, and 16) and lint; its 9,627,825-byte debug APK has SHA-256
 At OT-049 acceptance the production claim client remained disabled and was not
 wired to the activity, runtime, or Android GATT facade.
 
+V1 (D-353, 2026-12-21): this record is now `OTB0` major 1, 32 bytes, with the
+protocol step, the oldest app step served and the feature bits after byte 19;
+readers take at least 32 bytes and ignore the rest. At default MTU 23 it is read
+with an ATT long read. See [COMPATIBILITY.md](../protocol/COMPATIBILITY.md). The
+history below describes the pre-V1 record.
+
 OT-050 adds a separate exact 20-byte `OTB0/v0.1` record for the restricted
 phase. Capability bit `0x10`, a nonzero provisional session nonce, payload
 capacity 28 through 128, a normal ATT MTU minimum of at least 151, and a

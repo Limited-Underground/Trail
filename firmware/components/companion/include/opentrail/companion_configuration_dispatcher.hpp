@@ -1,5 +1,6 @@
 #pragma once
 #include "opentrail/companion_configuration_codec.hpp"
+#include "opentrail/companion_compatibility.hpp"
 #include "opentrail/companion_device_name_owner.hpp"
 #include "opentrail/companion_group_configuration.hpp"
 #include "opentrail/companion_direct_configuration.hpp"
@@ -104,6 +105,19 @@ public:
         std::uint64_t result_revision{0};
     };
     [[nodiscard]] PublicProfileTrace public_profile_trace() const { return profile_trace_; }
+    // D-353: the feature bits this board advertises (Protocol Info and the
+    // compatibility answer) and the oldest app step it serves. Set once by the
+    // target before the first session.
+    void set_compatibility(std::uint64_t features, std::uint16_t oldest_app_step = kOldestAppStep) {
+        device_features_ = features;
+        if (oldest_app_step != 0) oldest_app_step_ = oldest_app_step;
+    }
+    // D-353: the app's compatibility for the current session, if it said it.
+    [[nodiscard]] bool app_compatibility(CompatibilityRequest& out) const {
+        if (!app_known_ || !(app_context_ == authority_.context)) return false;
+        out = app_;
+        return true;
+    }
     [[nodiscard]] ConfigurationRegionPayload confirmed_region() const {
         return region_owner_ ? region_owner_->confirmed() : ConfigurationRegionPayload{0x81};
     }
@@ -158,5 +172,14 @@ private:
     std::array<std::uint8_t, kConfigurationParametersRecordBytes> parameters_record_{};
     std::uint32_t parameters_exchange_{0};
     std::uint64_t parameters_admitted_ms_{0};
+    // D-353: the app's step and features, per session (context).
+    std::uint64_t device_features_{0};
+    std::uint16_t oldest_app_step_{kOldestAppStep};
+    CompatibilityRequest app_{};
+    DeviceNameContext app_context_{};
+    bool app_known_{false};
+    [[nodiscard]] bool app_in_window() const;
+    [[nodiscard]] ConfigurationDispatchResult compatibility_answer(const ConfigurationFrame&, ConfigurationFrame&,
+                                                                   CompatibilityStatus);
 };
 } // namespace opentrail::companion

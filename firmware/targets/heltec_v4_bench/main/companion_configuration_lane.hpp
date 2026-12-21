@@ -104,6 +104,9 @@ struct SelectedCommandGate {
             gate.phone_ready;
     case companion::kConfigurationGroupCommandKind:
         return gate.wire_minor == companion::kPublicProfileMinor && gate.phone_ready;
+    case companion::kConfigurationCompatibilityKind:
+        // D-353: the app's step and features, before or after the first snapshot.
+        return gate.wire_minor == companion::kPublicProfileMinor;
     case companion::kConfigurationDirectCommandKind:
         // F9 chats (D-230, D-232): same rule as location. The board direct
         // runtime enforces D-232 (no board pair) when a chat begins.
