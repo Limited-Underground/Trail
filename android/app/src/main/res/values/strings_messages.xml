@@ -14,11 +14,11 @@
     <string name="messages_status_earlier">Earlier connection: %1$s</string>
     <string name="messages_received_status">Received status: %1$s</string>
     <string name="messages_queue_unavailable">Saved messages couldn\'t be opened or updated.</string>
-    <string name="messages_templates_unreadable">MeshTrail couldn\'t read your saved quick messages.</string>
+    <string name="messages_templates_unreadable">MeshTrail couldn’t read your saved quick messages.</string>
     <string name="messages_quick_title">Quick messages</string>
     <string name="messages_quick_done">Done</string>
     <string name="messages_quick_body">Quick statuses go to the other paired device.\nSaved messages stay on this phone until you send them.</string>
-    <string name="messages_draft_kept">Your draft is still here because MeshTrail couldn\'t confirm the save.</string>
+    <string name="messages_draft_kept">Your draft is still here because MeshTrail couldn’t confirm the save.</string>
     <string name="messages_quick_label_new">Your quick message</string>
     <string name="messages_quick_label_edit">Edit quick message</string>
     <string name="messages_quick_stale">This quick message changed. Cancel the edit before choosing it again.</string>
