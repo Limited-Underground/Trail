@@ -1,4 +1,5 @@
 #include "opentrail/companion_configuration_codec.hpp"
+#include "opentrail/companion_compatibility.hpp"
 #include "opentrail/companion_group_configuration.hpp"
 #include "opentrail/companion_direct_configuration.hpp"
 #include "opentrail/companion_location_codec.hpp"
@@ -103,6 +104,15 @@ bool frame_valid(const ConfigurationFrame& f) {
     case kConfigurationGroupResultKind:
         return f.minor_version == kPublicProfileMinor &&
             decode_group_configuration_result(f.payload.data(), f.payload_bytes).decoded();
+    // D-353: the compatibility exchange (OTCV; a longer payload is fine).
+    case kConfigurationCompatibilityKind: {
+        CompatibilityRequest r{};
+        return f.minor_version == kPublicProfileMinor && decode_compatibility_request(f.payload.data(), f.payload_bytes, r);
+    }
+    case kConfigurationCompatibilityResultKind: {
+        CompatibilityResult r{};
+        return f.minor_version == kPublicProfileMinor && decode_compatibility_result(f.payload.data(), f.payload_bytes, r);
+    }
     case 7: case 0x89: {
         if(f.minor_version!=kConfirmationEvaluationMinor) return false;
         const auto d=decode_confirmation_payload(f.payload.data(),f.payload_bytes);

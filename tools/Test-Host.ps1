@@ -125,6 +125,7 @@ $fastStructuralTests = @(
     @{ File = 'crypto_benchmark_baseline_historical_harness_tests.py'; Failure = 'OTCBL0 historical successor tamper tests failed.' },
     @{ File = 'raw_byte_checkout_policy_tests.py'; Failure = 'Authoritative raw-byte checkout policy tests failed.' },
     @{ File = 'heltec_v4_bench_target_tests.py'; Failure = 'Heltec V4 bench target admission tests failed.' },
+    @{ File = 'compatibility_registry_tests.py'; Failure = 'Compatibility registry and page disagree (D-353).' },
     @{ File = 'f12_cut_watch_tests.py'; Failure = 'F12 power-cut log check tests failed.' },
     @{ File = 'wio_tracker_l1_target_tests.py'; Failure = 'Wio Tracker L1 radio-off target admission tests failed.' },
     @{ File = 'heltec_v43_radio_off_target_tests.py'; Failure = 'Heltec V4.3 radio-off target admission tests failed.' },

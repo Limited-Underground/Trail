@@ -97,6 +97,8 @@ enum class V1DirectSendGuard(val notice: String) {
     INVALID_TEXT("Not sent: this message can't be sent."),
     /** The text didn't fit a request to the device. */
     NOT_ENCODABLE("Not sent: your device can't take this message."),
+    /** D-354: the version check found the app or the device must be updated first. */
+    UPDATE_NEEDED("Not sent: the app or your device needs an update first."),
 }
 
 /**

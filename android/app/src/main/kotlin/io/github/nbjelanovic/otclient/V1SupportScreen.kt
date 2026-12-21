@@ -62,6 +62,8 @@ internal fun V1SupportScreen(
     connectionCode: String? = null,
     /** Visual Batch 2 item 2.10 (D-349): the back arrow on the heading line; null shows the heading alone. */
     onBack: (() -> Unit)? = null,
+    /** D-352: what the version check found on this link; null when no device is connected. */
+    compatibility: V1DeviceCompatibility? = null,
 ) {
     val context = LocalContext.current
     val logger = remember(context) { MeshTrailOperationLogging.from(context) }
@@ -128,6 +130,12 @@ internal fun V1SupportScreen(
         V1SettingsCard("Versions") {
             Text("App: ${snapshot.appVersion.value}")
             Text("Device software: ${snapshot.firmwareVersion.value}")
+            // D-352: the protocol steps the version check compares.
+            Text(stringResource(R.string.version_app_step, io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.APP_STEP))
+            if (compatibility != null && compatibility.verdict != V1CompatibilityVerdict.CHECKING) {
+                Text(compatibility.deviceStep?.let { stringResource(R.string.version_device_step, it) }
+                    ?: stringResource(R.string.version_device_step_unknown))
+            }
             connectionCode?.let { Text("Last connection code: $it") }
         }
 

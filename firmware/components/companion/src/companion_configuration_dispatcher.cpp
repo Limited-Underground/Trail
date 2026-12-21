@@ -200,7 +200,8 @@ ConfigurationDispatchResult ConfigurationDispatcher::submit(const DeviceNameCont
         !(frame.kind==kConfigurationParametersRequest && selected_minor_==kPublicProfileMinor) &&
         !(frame.kind==kConfigurationGroupCommandKind && selected_minor_==kPublicProfileMinor) &&
         !(frame.kind==kConfigurationDirectCommandKind && selected_minor_==kPublicProfileMinor) &&
-        !(frame.kind==kConfigurationLocationCommandKind && selected_minor_==kPublicProfileMinor && location_)) return status(ConfigurationDispatchCode::rejected);
+        !(frame.kind==kConfigurationLocationCommandKind && selected_minor_==kPublicProfileMinor && location_) &&
+        !(frame.kind==kConfigurationCompatibilityKind && selected_minor_==kPublicProfileMinor)) return status(ConfigurationDispatchCode::rejected);
     if(context==sequence_context_ && frame.exchange_id==last_exchange_) {
         // A timed location command is never retried or cached by exchange.
         if (location_exchange_) return status(pending_ ? ConfigurationDispatchCode::busy : ConfigurationDispatchCode::no_result);
@@ -217,7 +218,7 @@ ConfigurationDispatchResult ConfigurationDispatcher::submit(const DeviceNameCont
     }
     if(context==sequence_context_ && frame.exchange_id<last_exchange_) return status(ConfigurationDispatchCode::stale);
     if(pending_) return status(ConfigurationDispatchCode::busy);
-    if(!ready_ && frame.kind!=1) return status(ConfigurationDispatchCode::unauthorized);
+    if(!ready_ && frame.kind!=1 && frame.kind!=kConfigurationCompatibilityKind) return status(ConfigurationDispatchCode::unauthorized);
     if(frame.kind==1 &&
         decode_companion_pairing_snapshot_request({frame.payload.data(),frame.payload_bytes}).decoded() &&
         (selected_minor_!=kPublicProfileMinor || !ready_)) return status(ConfigurationDispatchCode::unauthorized);
@@ -312,7 +313,26 @@ ConfigurationDispatchResult ConfigurationDispatcher::execute() {
         if(request.kind==1 && !pairing_snapshot) ready_=true;
         return finish(&response);
     }
+    // D-353: the app's step, oldest device step and features, once per session.
+    if (request.kind == kConfigurationCompatibilityKind) {
+        CompatibilityRequest app{};
+        if (!decode_compatibility_request(request.payload.data(), request.payload_bytes, app)) return finish(nullptr);
+        app_ = app;
+        app_context_ = request_context_;
+        app_known_ = true;
+        return compatibility_answer(request, response,
+            compatibility_status(app.app_step, app.oldest_device_step, kProtocolStep, oldest_app_step_));
+    }
     if(!ready_) return finish(nullptr);
+    // D-353: an app outside the window is refused only what this board cannot
+    // serve it: groups, chats, location sharing and the public profile.
+    // Status, name, time, region, parameters and factory reset keep working,
+    // so the person can see what is wrong and reset. An app that has not said
+    // its step (a pre-V1 build; none was released) is served as before: the
+    // V1 app always says it, and checks the board's Protocol Info itself.
+    if ((request.kind == kConfigurationLocationCommandKind || request.kind == kConfigurationGroupCommandKind ||
+         request.kind == kConfigurationDirectCommandKind || request.kind == 8) && !app_in_window())
+        return compatibility_answer(request, response, CompatibilityStatus::app_update_needed);
     if (request.kind == kConfigurationLocationCommandKind) {
         if (!location_ || authority_.now_ms < request_admitted_ms_ ||
             authority_.now_ms - request_admitted_ms_ >= kConfigurationLocationCommandLifetimeMs) return finish(nullptr);
@@ -460,6 +480,24 @@ ConfigurationDispatchResult ConfigurationDispatcher::execute() {
     const auto encoded=encode_configuration_time_payload(payload,response.payload.data(),response.payload.size());
     if(!encoded.encoded()) return finish(nullptr);
     response.payload_bytes=static_cast<std::uint16_t>(encoded.encoded_bytes);
+    return finish(&response);
+}
+bool ConfigurationDispatcher::app_in_window() const {
+    if (!app_known_ || !(app_context_ == request_context_)) return true;
+    // Only this board's side of the window: a board too old for the app is
+    // the app's to say ("Update your device"); the board serves what it can.
+    return app_.app_step >= oldest_app_step_;
+}
+ConfigurationDispatchResult ConfigurationDispatcher::compatibility_answer(const ConfigurationFrame& request,
+    ConfigurationFrame& response, CompatibilityStatus status) {
+    response.kind = kConfigurationCompatibilityResultKind;
+    response.minor_version = request.minor_version;
+    response.session_nonce = request.session_nonce;
+    response.exchange_id = request.exchange_id;
+    const CompatibilityResult result{status, kProtocolStep, oldest_app_step_, device_features_};
+    const auto bytes = encode_compatibility_result(result, response.payload.data(), response.payload.size());
+    if (bytes == 0) return finish(nullptr);
+    response.payload_bytes = static_cast<std::uint16_t>(bytes);
     return finish(&response);
 }
 } // namespace opentrail::companion

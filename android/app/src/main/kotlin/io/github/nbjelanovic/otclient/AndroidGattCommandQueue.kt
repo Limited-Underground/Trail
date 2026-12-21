@@ -10,6 +10,9 @@ internal class AndroidGattCommandQueue(
 ) {
     private var queued: ByteArray? = null
     private var closed = false
+    /** #581 bench: whether the write now waiting for Android's callback is the version check (kind 0x0d). */
+    var inFlightVersionCheck: Boolean = false
+        private set
     val hasQueued: Boolean get() = queued != null
 
     val canWriteImmediately: Boolean get() = !closed && operations.stage == AndroidGattStage.READY
@@ -47,12 +50,19 @@ internal class AndroidGattCommandQueue(
             close()
             return false
         }
+        inFlightVersionCheck = isVersionCheck(value)
         // Platform adapters contain their own permission/transport exceptions and copy as needed.
         if (write(value)) return true
         value.fill(0)
         close()
         return false
     }
+
+    /** A configuration frame ('OTC0', profile 5) of kind 0x0d. Only the header is looked at, never the payload. */
+    private fun isVersionCheck(value: ByteArray): Boolean = value.size > 6 &&
+        value[0] == 0x4f.toByte() && value[1] == 0x54.toByte() && value[2] == 0x43.toByte() && value[3] == 0x30.toByte() &&
+        value[5].toInt() == io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec.PROFILE &&
+        (value[6].toInt() and 0xff) == io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.REQUEST_KIND
 
     fun close() {
         closed = true

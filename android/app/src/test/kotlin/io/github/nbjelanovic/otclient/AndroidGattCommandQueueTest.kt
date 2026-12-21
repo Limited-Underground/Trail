@@ -17,6 +17,41 @@ class AndroidGattCommandQueueTest {
         }
     }
 
+    // #581 bench (2026-12-21): a board on today's main refuses the version check ("selected command refused kind=0x0d
+    // reason=3"), answering the write with ATT Insufficient Authorization. That write alone is refused, the queue goes
+    // on, and the link stays up; the same error on any other command still fails the link.
+    @Test fun aRefusedVersionCheckWriteIsAnOlderDeviceNotAFailedLink() {
+        val gate = AndroidGattOperationGate()
+        val queue = AndroidGattCommandQueue(gate)
+        check(gate.beginConnection()); check(gate.beginDiscovery()); check(gate.acceptProfile())
+        check(gate.beginMtuRequest()); check(gate.acceptMtu())
+        check(gate.beginProtocolInfoRead()); check(gate.acceptProtocolInfo())
+        check(gate.beginIndicationSubscription()); check(gate.acceptIndicationSubscription())
+        val sent = mutableListOf<ByteArray>()
+        val write: (ByteArray) -> Boolean = { sent += it.copyOf(); true }
+        fun frame(kind: Int, payload: ByteArray) = checkNotNull(io.github.nbjelanovic.otprotocol.CompanionConfigurationCodec.encodeFrame(
+            io.github.nbjelanovic.otprotocol.CompanionConfigurationFrame(kind, 17u, 1u, payload,
+                io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec.PROFILE)))
+        val check = frame(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.REQUEST_KIND,
+            checkNotNull(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.encodeRequest()))
+        assertTrue(queue.submit(check, write))
+        assertTrue(queue.inFlightVersionCheck)
+        val refusal = ANDROID_GATT_INSUFFICIENT_AUTHORIZATION_STATUS
+        assertTrue(AndroidVersionCheckRefusalPolicy.refused(refusal, queue.inFlightVersionCheck, true, false))
+        assertTrue(AndroidVersionCheckRefusalPolicy.refused(0x80, queue.inFlightVersionCheck, true, false), "any reason")
+        assertFalse(AndroidVersionCheckRefusalPolicy.refused(ANDROID_GATT_SUCCESS_STATUS, queue.inFlightVersionCheck, true, false))
+        assertFalse(AndroidVersionCheckRefusalPolicy.refused(refusal, queue.inFlightVersionCheck, false, false))
+        assertFalse(AndroidVersionCheckRefusalPolicy.refused(refusal, queue.inFlightVersionCheck, true, true))
+        // The refused write is acknowledged: the next command goes.
+        assertTrue(queue.acknowledge(write))
+        assertEquals(AndroidGattStage.READY, gate.stage)
+        val name = frame(4, checkNotNull(io.github.nbjelanovic.otprotocol.CompanionNamePayloadCodec.encode(
+            io.github.nbjelanovic.otprotocol.CompanionNamePayload(io.github.nbjelanovic.otprotocol.CompanionNameKind.READ, 0u, ""))))
+        assertTrue(queue.submit(name, write))
+        assertFalse(queue.inFlightVersionCheck)
+        assertFalse(AndroidVersionCheckRefusalPolicy.refused(refusal, queue.inFlightVersionCheck, true, false))
+    }
+
     @Test fun indicationBeforeWriteCallbackQueuesOneOwnedSuccessorAndDrainsOnce() {
         val f = Fixture()
         assertTrue(f.queue.submit(byteArrayOf(1), f.write))

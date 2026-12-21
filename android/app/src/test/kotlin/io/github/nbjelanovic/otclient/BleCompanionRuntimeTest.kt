@@ -2056,6 +2056,142 @@ class BleCompanionRuntimeTest {
 
     private fun ConfigurationFixture.readySession() = assertIs<BleRuntimeState.Ready>(runtime.state).session
 
+    // D-352, D-353, D-354: the version check is the first command on a profile 5 link; the others wait for its answer.
+    @Test fun theVersionCheckGoesFirstAndItsAnswerLetsTheOthersGo() {
+        val f = ConfigurationFixture(profile = 5, answerCompatibility = false)
+        val request = f.last()
+        assertEquals(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.REQUEST_KIND, request.kind)
+        assertEquals(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.APP,
+            io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.decodeRequest(request.payload))
+        assertEquals(V1CompatibilityVerdict.CHECKING, f.readySession().configuration?.compatibility?.verdict)
+        f.compatible(io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply(
+            io.github.nbjelanovic.otprotocol.CompanionCompatibilityStatus.OK, 1, 1, 0x700uL))
+        val found = checkNotNull(f.readySession().configuration?.compatibility)
+        assertEquals(V1CompatibilityVerdict.COMPATIBLE, found.verdict)
+        assertEquals(1, found.deviceStep)
+        // A build without the radio: region, factory reset and GNSS only.
+        assertTrue(found.has(io.github.nbjelanovic.otprotocol.CompanionFeature.REGION_CONFIGURATION))
+        assertFalse(found.has(io.github.nbjelanovic.otprotocol.CompanionFeature.GROUP_MESSAGES))
+        f.name(); f.clock()
+    }
+
+    // TRANSITION (D-353): a device from before the version check never answers; after the usual wait it is served as
+    // before, with every feature, and the link stays up.
+    @Test fun aDeviceThatNeverAnswersTheVersionCheckIsServedAsBefore() {
+        val f = ConfigurationFixture(profile = 5, answerCompatibility = false)
+        assertEquals(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.REQUEST_KIND, f.last().kind)
+        f.scheduler.advanceBy(6_000)
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+        val found = checkNotNull(f.readySession().configuration?.compatibility)
+        assertEquals(V1CompatibilityVerdict.OLDER_DEVICE, found.verdict)
+        assertNull(found.deviceStep)
+        assertTrue(found.has(io.github.nbjelanovic.otprotocol.CompanionFeature.GROUP_MESSAGES))
+        f.name(); f.clock()
+    }
+
+    @Test fun anAppTooOldForTheDeviceSendsOnlyTheNameAndTimeReads() {
+        val f = ConfigurationFixture(profile = 5, answerCompatibility = false, groupChat = {})
+        f.compatible(io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply(
+            io.github.nbjelanovic.otprotocol.CompanionCompatibilityStatus.APP_UPDATE_NEEDED, 3, 2,
+            io.github.nbjelanovic.otprotocol.CompanionFeature.ALL))
+        assertEquals(V1CompatibilityVerdict.APP_UPDATE_NEEDED, f.readySession().configuration?.compatibility?.verdict)
+        f.name(); f.clock()
+        val sent = f.gatt.commands.size
+        f.scheduler.advanceBy(60_000)
+        assertEquals(sent, f.gatt.commands.size, "no group read, poll or other command after the name and time")
+        assertFalse(f.runtime.submitBoardGroupAction(V1BoardGroupAction.Refresh))
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+    }
+
+    // #581 bench (2026-12-21, both boards on firmware 6e44e85f): today's firmware refuses the unknown kind 0x0d
+    // ("selected command refused kind=0x0d reason=3") with an ATT error on the write. The phone must still connect:
+    // the device is served as before, at once, with no 6 s wait.
+    @Test fun aRefusedVersionCheckMeansAnOlderDeviceAtOnceAndTheLinkStaysUp() {
+        val f = ConfigurationFixture(profile = 5, answerCompatibility = false)
+        assertEquals(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.REQUEST_KIND, f.last().kind)
+        f.gatt.emit(BleGattEvent.VersionCheckRefused)
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+        val found = checkNotNull(f.readySession().configuration?.compatibility)
+        assertEquals(V1CompatibilityVerdict.OLDER_DEVICE, found.verdict)
+        assertTrue(found.has(io.github.nbjelanovic.otprotocol.CompanionFeature.GROUP_MESSAGES))
+        // The name read goes now, not after the 6 s wait.
+        f.name(); f.clock()
+        // A late refusal (nothing waiting) changes nothing.
+        f.gatt.emit(BleGattEvent.VersionCheckRefused)
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+    }
+
+    // #581 review: the version check holds only the configuration lane. Status actions and factory reset go while it
+    // waits (up to 6 s on a device that never answers).
+    @Test fun aStatusActionGoesWhileTheVersionCheckWaits() {
+        val f = ConfigurationFixture(profile = 5, answerCompatibility = false)
+        assertEquals(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.REQUEST_KIND, f.last().kind)
+        assertTrue(f.runtime.submitAction(quickStatus()))
+    }
+
+    // #581 review: a group action tapped while the check was out never waits for the whole session.
+    @Test fun aGroupActionWaitingForTheCheckIsDroppedWithAReasonWhenAnUpdateIsNeeded() {
+        val f = ConfigurationFixture(profile = 5, answerCompatibility = false)
+        assertTrue(f.runtime.submitBoardGroupAction(V1BoardGroupAction.Refresh), "kept to go after the check")
+        f.compatible(io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply(
+            io.github.nbjelanovic.otprotocol.CompanionCompatibilityStatus.APP_UPDATE_NEEDED, 2, 2, 0uL))
+        assertEquals(GROUP_ACTION_UPDATE_NEEDED, f.runtime.boardGroupState().notice)
+        f.name(); f.clock()
+        val sent = f.gatt.commands.size
+        f.scheduler.advanceBy(30_000)
+        assertEquals(sent, f.gatt.commands.size, "the dropped action never goes")
+    }
+
+    // #581 review: an answer this app can't read (a later version byte, an unknown status) is a newer device: update
+    // the app, and the link stays up.
+    @Test fun aVersionCheckAnswerThisAppCantReadMeansUpdateTheApp() {
+        for (mutate in listOf<(ByteArray) -> Unit>({ it[4] = 2 }, { it[8] = 9 })) {
+            val f = ConfigurationFixture(profile = 5, answerCompatibility = false)
+            val payload = checkNotNull(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.encodeReply(
+                io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply(
+                    io.github.nbjelanovic.otprotocol.CompanionCompatibilityStatus.OK, 1, 1, 1uL))).also(mutate)
+            val request = f.last()
+            val frame = ByteArray(20 + payload.size).also {
+                "OTC0".encodeToByteArray().copyInto(it); it[5] = 5; it[6] = 0x91.toByte(); it[17] = 1
+                java.nio.ByteBuffer.wrap(it).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(8, f.nonce.toInt())
+                    .putInt(12, request.exchangeId.toInt()).putShort(18, payload.size.toShort())
+                payload.copyInto(it, 20)
+            }
+            f.gatt.emit(BleGattEvent.StreamIndication(frame))
+            assertIs<BleRuntimeState.Ready>(f.runtime.state)
+            assertEquals(V1CompatibilityVerdict.APP_UPDATE_NEEDED, f.readySession().configuration?.compatibility?.verdict)
+            f.name()
+        }
+    }
+
+    @Test fun aDeviceTooOldForTheAppIsToldByTheStepsEvenWhenItSaysOk() {
+        val f = ConfigurationFixture(profile = 5, answerCompatibility = false)
+        f.compatible(io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply(
+            io.github.nbjelanovic.otprotocol.CompanionCompatibilityStatus.OK, 0, 0,
+            io.github.nbjelanovic.otprotocol.CompanionFeature.ALL))
+        assertEquals(V1CompatibilityVerdict.DEVICE_UPDATE_NEEDED, f.readySession().configuration?.compatibility?.verdict)
+        assertFalse(f.runtime.submitBoardGroupAction(V1BoardGroupAction.Refresh))
+    }
+
+    // The device answers any other command with the version check's reply when it no longer serves this app.
+    @Test fun theVersionCheckReplyToAnotherCommandMeansUpdateTheApp() {
+        val f = ConfigurationFixture(profile = 5)
+        val name = f.last()
+        assertEquals(4, name.kind)
+        f.respond(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.RESPONSE_KIND,
+            checkNotNull(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.encodeReply(
+                io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply(
+                    io.github.nbjelanovic.otprotocol.CompanionCompatibilityStatus.APP_UPDATE_NEEDED, 2, 2, 0uL))), name.exchangeId)
+        assertEquals(V1CompatibilityVerdict.APP_UPDATE_NEEDED, f.readySession().configuration?.compatibility?.verdict)
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+    }
+
+    @Test fun profileThreeHasNoVersionCheck() {
+        val f = ConfigurationFixture(profile = 3, answerCompatibility = false)
+        assertEquals(4, f.last().kind)
+        assertNull(f.readySession().configuration?.compatibility)
+    }
+
     private fun ConfigurationFixture.statusReply(snapshot: CompanionStatusSnapshot, exchange: UInt = last().exchangeId) {
         respond(0x81, checkNotNull(CompanionSemanticCodec.encodeStatusSnapshot(snapshot).value), exchange)
     }
@@ -4908,7 +5044,8 @@ class BleCompanionRuntimeTest {
         directChat: ((V1DirectChatEntry, V1DirectMessage) -> Unit)? = null,
         directStore: V1DirectChatStore = V1DirectChatStore(),
         groupStore: V1GroupChatStore = V1GroupChatStore(),
-        phoneSource: V1PhoneFixSource? = null, onPhoneGpsWanted: (Boolean) -> Unit = {}) {
+        phoneSource: V1PhoneFixSource? = null, onPhoneGpsWanted: (Boolean) -> Unit = {},
+        private val answerCompatibility: Boolean = true) {
         val facade=TestBluetoothFacade(returningOwnerScanSupported=true,enforceOperationGate=true)
         val scheduler=TestRuntimeScheduler()
         var now=100L
@@ -4986,6 +5123,19 @@ class BleCompanionRuntimeTest {
             if (runtime.state is BleRuntimeState.Negotiating && (profile != 6 || benchTextRecord == null)) {
                 respondToInitialSnapshot()
             }
+            // D-352: on profile 5 the version check goes first; this device is V1 (step 1, every feature).
+            if (answerCompatibility && profile == io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec.PROFILE &&
+                runtime.state is BleRuntimeState.Ready) compatible()
+        }
+
+        /** D-352: answers the version check the app sent first on a profile 5 link. */
+        fun compatible(reply: io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply =
+            io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply(
+                io.github.nbjelanovic.otprotocol.CompanionCompatibilityStatus.OK, 1, 1,
+                io.github.nbjelanovic.otprotocol.CompanionFeature.ALL)) {
+            assertEquals(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.REQUEST_KIND, last().kind)
+            respond(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.RESPONSE_KIND,
+                checkNotNull(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.encodeReply(reply)))
         }
 
         fun completeBenchAuthority(quickStatus: Boolean = false, mutate: (ByteArray) -> Unit = {}) {
