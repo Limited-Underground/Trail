@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 device setup). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="setup_title">Подесите уређај</string>
+    <string name="setup_step">Корак %1$d од %2$d</string>
+    <string name="setup_find_title">Пронађите свој MeshTrail уређај</string>
+    <string name="setup_connect_title">Повежите телефон</string>
+    <string name="setup_name_title">Дајте име уређају</string>
+    <string name="setup_region_title">Изаберите радио регион</string>
+    <string name="setup_profile_title">Како вас други виде</string>
+    <string name="setup_ready_title">Спремни сте</string>
+    <string name="setup_find_body">Држите уређај близу и упоредите име на његовом екрану.</string>
+    <string name="setup_connect_body">Унесите ПИН са екрана уређаја када Андроид затражи.</string>
+    <string name="setup_name_body">Изаберите име које препознајете. То име ће се приказати и на екрану уређаја.</string>
+    <string name="setup_region_body">Изаберите регион у ком користите уређај.</string>
+    <string name="setup_profile_body">Изаберите име које људи у близини могу да пронађу. Морају да затраже разговор пре него што вам пишу.</string>
+    <string name="setup_ready_body">Подешавање је завршено.\nОтворите Поруке за почетак.</string>
+    <string name="setup_match_question">Да ли се ово слаже са именом на вашем уређају?</string>
+    <string name="setup_match_button">Ово је мој уређај</string>
+    <string name="setup_waiting_accept">Чека се да уређај прихвати овај телефон.</string>
+    <string name="setup_device_name_label">Име уређаја</string>
+    <string name="setup_save_name">Сачувај на уређају</string>
+    <string name="setup_regions_waiting">Чека се списак региона са уређаја.\nУређају је можда потребно ажурирање.</string>
+    <string name="setup_save_region">Сачувај и провери регион</string>
+    <string name="setup_display_name_label">Ваше приказано име</string>
+    <string name="setup_visible_title">Видљиво људима у близини</string>
+    <string name="setup_visible_body">Ваша локација и група се не деле проналажењем.</string>
+    <string name="setup_save_profile">Сачувај профил</string>
+    <string name="setup_open_messages">Отвори Поруке</string>
+    <string name="setup_later">Подеси касније</string>
+</resources>

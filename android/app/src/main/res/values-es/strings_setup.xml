@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 device setup). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="setup_title">Configura tu dispositivo</string>
+    <string name="setup_step">Paso %1$d de %2$d</string>
+    <string name="setup_find_title">Encuentra tu dispositivo MeshTrail</string>
+    <string name="setup_connect_title">Conecta tu teléfono</string>
+    <string name="setup_name_title">Pon nombre a tu dispositivo</string>
+    <string name="setup_region_title">Elige tu región de radio</string>
+    <string name="setup_profile_title">Cómo te ven los demás</string>
+    <string name="setup_ready_title">Todo listo</string>
+    <string name="setup_find_body">Mantén el dispositivo cerca y compara el nombre de su pantalla.</string>
+    <string name="setup_connect_body">Introduce el PIN de la pantalla del dispositivo cuando Android lo pida.</string>
+    <string name="setup_name_body">Elige un nombre que reconozcas. Este nombre también aparecerá en la pantalla del dispositivo.</string>
+    <string name="setup_region_body">Elige la región donde usas tu dispositivo.</string>
+    <string name="setup_profile_body">Elige el nombre que pueden descubrir las personas cercanas. Deben pedir un chat antes de enviarte mensajes.</string>
+    <string name="setup_ready_body">La configuración ha terminado.\nAbre Mensajes para empezar.</string>
+    <string name="setup_match_question">¿Coincide con el nombre de tu dispositivo?</string>
+    <string name="setup_match_button">Este es mi dispositivo</string>
+    <string name="setup_waiting_accept">Esperando a que tu dispositivo acepte este teléfono.</string>
+    <string name="setup_device_name_label">Nombre del dispositivo</string>
+    <string name="setup_save_name">Guardar en el dispositivo</string>
+    <string name="setup_regions_waiting">Esperando la lista de regiones de tu dispositivo.\nPuede que tu dispositivo necesite una actualización.</string>
+    <string name="setup_save_region">Guardar y comprobar región</string>
+    <string name="setup_display_name_label">Tu nombre visible</string>
+    <string name="setup_visible_title">Visible para personas cercanas</string>
+    <string name="setup_visible_body">Tu ubicación y tu grupo no se comparten al descubrirte.</string>
+    <string name="setup_save_profile">Guardar perfil</string>
+    <string name="setup_open_messages">Abrir Mensajes</string>
+    <string name="setup_later">Configurar más tarde</string>
+</resources>
