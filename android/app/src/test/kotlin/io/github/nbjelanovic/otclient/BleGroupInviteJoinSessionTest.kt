@@ -198,7 +198,7 @@ class BleGroupInviteJoinSessionTest {
         h.deliver(wire.message(JOIN_PROGRESS, 1))
         assertEquals(CompanionGroupJoinStep.REVIEW_IDS, h.session.state.joinProgress?.step)
         assertTrue(h.session.submit(V1BoardGroupAction.JoinProgress))
-        h.deliver(wire.message(JOIN_PROGRESS) + byteArrayOf(9, 1, 0, 0) + le64(9))
+        h.deliver(wire.message(JOIN_PROGRESS) + byteArrayOf(11, 1, 0, 0) + le64(9))  // an unknown step
         assertEquals(CompanionGroupJoinStep.REVIEW_IDS, h.session.state.joinProgress?.step)
         assertTrue(h.session.submit(V1BoardGroupAction.JoinProgress))
         h.session.lost(h.last.exchange)
@@ -284,6 +284,17 @@ class BleGroupInviteJoinSessionTest {
             // D-271: no step asks for a button press on the device.
             assertFalse(text.contains("button") || text.contains("hold"), text)
         }
+    }
+
+    // D-352 (firmware OT-0575): a join stopped by the version window is final and says which device to update.
+    @Test
+    fun aJoinStoppedByTheVersionWindowIsFinalAndSaysWhichDeviceToUpdate() {
+        val mine = V1BoardGroupJoinProgress(CompanionGroupJoinStep.UPDATE_THIS_DEVICE, false, 7uL)
+        val theirs = V1BoardGroupJoinProgress(CompanionGroupJoinStep.UPDATE_OTHER_DEVICE, true, 7uL)
+        assertTrue(mine.finished && !mine.active)
+        assertTrue(theirs.finished && !theirs.active)
+        assertEquals("Update your device to join this group.", joinProgressText(mine))
+        assertEquals("The other person's device needs an update.", joinProgressText(theirs))
     }
 
     private inner class Harness(nowMs: Long = 0L) {

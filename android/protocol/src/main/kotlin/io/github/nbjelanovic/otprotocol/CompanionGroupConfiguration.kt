@@ -114,6 +114,11 @@ data class CompanionGroupDelivery(
 enum class CompanionGroupJoinStep(val wire: Int) {
     NONE(0), WAITING(1), REVIEW_IDS(2), REVIEW_CODE(3), WAITING_PEER(4), SAVING(5),
     JOINED(6), CANCELLED(7), FAILED(8),
+    /**
+     * D-352 (version check B2a, firmware OT-0575): the join ended because the two boards are outside each other's
+     * version window. Final, like FAILED. 9: this board is too old for the other one; 10: the other board is too old.
+     */
+    UPDATE_THIS_DEVICE(9), UPDATE_OTHER_DEVICE(10),
 }
 
 enum class CompanionGroupJoinSide(val wire: Int) { NONE(0), JOINER(1), ADMIN(2) }

@@ -34,6 +34,11 @@ class CompanionGroupJoinProgressTest {
         val unavailable = assertNotNull(codec.decodeResult(hex("4f54474301080100")))
         assertEquals(CompanionGroupStatus.UNAVAILABLE, unavailable.status)
         assertNull(unavailable.progress)
+        // D-352 (firmware OT-0575): the join ended outside the two boards' version window, final like failed.
+        for ((wire, step) in listOf(9 to CompanionGroupJoinStep.UPDATE_THIS_DEVICE, 10 to CompanionGroupJoinStep.UPDATE_OTHER_DEVICE)) {
+            val ended = assertNotNull(codec.decodeResult(hex("4f54474301080000" + "%02x010000".format(wire) + "8877665544332211")))
+            assertEquals(step, ended.progress?.step)
+        }
     }
 
     @Test
@@ -42,7 +47,7 @@ class CompanionGroupJoinProgressTest {
         for (bad in listOf(
             good.dropLast(2),
             good + "00",
-            "4f54474301080000" + "09010000" + "8877665544332211", // unknown step
+            "4f54474301080000" + "0b010000" + "8877665544332211", // unknown step (11)
             "4f54474301080000" + "03030000" + "8877665544332211", // unknown side
             "4f54474301080000" + "03010100" + "8877665544332211", // reserved byte
             "4f54474301080000" + "03000000" + "8877665544332211", // a step without a side
