@@ -844,6 +844,15 @@ void board_current_rules() {
     CHECK(gone.joiner_side.phase() == Phase::handshake);
     CHECK(!gone.kept(gone.jkv, gone.joiner) && !gone.kept(gone.akv, gone.admin));
 
+    // I-444 (bench 2026-12-21): the board opens the join in the same pass as
+    // the phone's Join, with a clock reading 20 ms before the tap time its
+    // timing names. The join opens and commits.
+    Boards skew;
+    skew.joiner_timing = {skew.clock + 20, skew.clock + 20};
+    CHECK(skew.joiner_side.open(skew.invite, skew.joiner_timing, 1));
+    skew.run();
+    CHECK(skew.admin_side.phase() == Phase::committed && skew.joiner_side.phase() == Phase::committed);
+
     // The invite's 3 minutes are over before the Start arrives.
     Boards late;
     late.clock += qr::kInviteMs;
