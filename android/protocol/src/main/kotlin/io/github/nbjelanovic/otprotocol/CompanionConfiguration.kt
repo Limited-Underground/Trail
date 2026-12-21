@@ -159,6 +159,11 @@ object CompanionConfigurationCodec {
                 CompanionDirectConfigurationCodec.decodeCommand(payload) != null
             CompanionDirectConfigurationCodec.RESPONSE_KIND -> minorVersion == CompanionPublicProfileCodec.PROFILE &&
                 CompanionDirectConfigurationCodec.decodeResult(payload) != null
+            // The V1 version check (D-352): on profile 5 only.
+            CompanionCompatibilityCodec.REQUEST_KIND -> minorVersion == CompanionPublicProfileCodec.PROFILE &&
+                CompanionCompatibilityCodec.decodeRequest(payload) != null
+            CompanionCompatibilityCodec.RESPONSE_KIND -> minorVersion == CompanionPublicProfileCodec.PROFILE &&
+                CompanionCompatibilityCodec.decodeReply(payload) != null
             7 -> minorVersion == CompanionConfirmationCodec.PROFILE && CompanionConfirmationCodec.decode(payload)?.op in listOf(1,2,3)
             0x89 -> minorVersion == CompanionConfirmationCodec.PROFILE && CompanionConfirmationCodec.decode(payload)?.op in listOf(4,5)
             CompanionPublicProfileCodec.REQUEST -> (minorVersion == CompanionPublicProfileCodec.PROFILE || allowProfile06 && minorVersion == PROVISIONAL_RADIO_PROFILE) &&

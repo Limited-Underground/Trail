@@ -29,6 +29,7 @@ import io.github.nbjelanovic.otprotocol.CompanionAuthorizationClaimOutcome
 import io.github.nbjelanovic.otprotocol.CompanionAuthorizationClaimStart
 import io.github.nbjelanovic.otprotocol.CompanionAuthorizationProtocolInfo
 import io.github.nbjelanovic.otprotocol.CompanionAuthorizationProtocolInfoCodec
+import io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec
 import io.github.nbjelanovic.otprotocol.CompanionAuthorizationProvisionalEvidence
 import io.github.nbjelanovic.otprotocol.CompanionAuthorizationPurpose
 import io.github.nbjelanovic.otprotocol.CompanionAuthorizationResponsePhase
@@ -2968,11 +2969,14 @@ class BleCompanionRuntime(
         if(pumpingAutomaticConfiguration || deliveringObserver || state !is BleRuntimeState.Ready ||
             pendingAction!=null || pendingStatusRefresh!=null || groupConfirmationSession?.busy==true) return
         val session=configurationSession ?: return
+        // D-352: once the version check says the app or the device must be updated, only the name and time reads
+        // go on (the device still answers them); nothing else is sent.
+        val updateNeeded = session.updateNeeded
         // I-380: a Stop sharing that waited for its chat goes as soon as the device lists the chat, whatever screen
         // is open (and after an app restart).
-        if (!V1PendingStops.isEmpty()) sendPendingStops(session)
-        sendRememberedShares(session)
-        if (phoneGpsRunning) updatePhoneGps()
+        if (!updateNeeded && !V1PendingStops.isEmpty()) sendPendingStops(session)
+        if (!updateNeeded) sendRememberedShares(session)
+        if (!updateNeeded && phoneGpsRunning) updatePhoneGps()
         if (session.busy || (!locationCommands.ready() && !locationStaysOn.due(session.locationKeys()) &&
                 !session.groupSendWaiting && !session.groupActionWaiting &&
                 !automaticNameReadPending && !automaticTimeSyncPending &&
@@ -2989,6 +2993,11 @@ class BleCompanionRuntime(
             while(configurationSession===session && state is BleRuntimeState.Ready && pendingAction==null &&
                 pendingStatusRefresh==null && !session.busy && groupConfirmationSession?.busy!=true) {
                 when {
+                    session.updateNeeded -> when {
+                        automaticNameReadPending -> { automaticNameReadPending=false;session.readName() }
+                        automaticTimeSyncPending -> { automaticTimeSyncPending=false;session.synchronizeTime() }
+                        else -> break
+                    }
                     // A location tap (Share off above all) goes before any automatic question.
                     locationCommands.ready() -> if (!sendQueuedLocation(session) && !session.busy) continue
                     // I-331: a group text the person sent while the lane was held goes before any automatic question.
@@ -3026,6 +3035,8 @@ class BleCompanionRuntime(
         if(deliveringObserver || state !is BleRuntimeState.Ready || pendingAction!=null ||
             pendingStatusRefresh!=null || groupConfirmationSession?.busy==true) return false
         val session=configurationSession ?: return false
+        // D-352: the app or the device must be updated first; the screens say so.
+        if(session.updateNeeded) return false
         val result=operation(session)
         if(result) armConfigurationTimeout()
         pumpAutomaticConfiguration()
@@ -3094,6 +3105,9 @@ class BleCompanionRuntime(
             }
         }
         if(accepts(callbackGeneration) && configurationSession===session) displayTimeChanges=watcher else watcher?.close()
+        // D-352: the version check is the first command on a profile 5 link; the others wait for its answer (or,
+        // from a device before the version check, for the configuration timeout).
+        if(accepts(callbackGeneration) && configurationSession===session && session.checkCompatibility()) armConfigurationTimeout()
         pumpAutomaticConfiguration()
     }
     private fun armConfigurationTimeout() {
@@ -3555,7 +3569,7 @@ class BleCompanionRuntime(
         }
         if(configurationFrame?.kind in listOf(0x86,0x87,0x88,CompanionPublicProfileCodec.RESPONSE,
                 CompanionGroupConfigurationCodec.RESPONSE_KIND, CompanionLocationCodec.RESPONSE_KIND,
-                CompanionDirectConfigurationCodec.RESPONSE_KIND)) {
+                CompanionDirectConfigurationCodec.RESPONSE_KIND, CompanionCompatibilityCodec.RESPONSE_KIND)) {
             val frame = checkNotNull(configurationFrame)
             if(configurationSession?.receive(frame) == true) {
                 armConfigurationTimeout()
@@ -3563,6 +3577,8 @@ class BleCompanionRuntime(
                 if (frame.kind == CompanionGroupConfigurationCodec.RESPONSE_KIND ||
                     frame.kind == CompanionLocationCodec.RESPONSE_KIND ||
                     frame.kind == CompanionDirectConfigurationCodec.RESPONSE_KIND ||
+                    // D-352: the version check's answer lets the waiting commands go.
+                    frame.kind == CompanionCompatibilityCodec.RESPONSE_KIND ||
                     configurationSession?.groupSendWaiting == true ||
                     configurationSession?.groupActionWaiting == true) pumpAutomaticConfiguration()
                 return

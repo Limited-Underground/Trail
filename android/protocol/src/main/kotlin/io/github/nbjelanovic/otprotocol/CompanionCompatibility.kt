@@ -1,0 +1,128 @@
+package io.github.nbjelanovic.otprotocol
+
+/**
+ * The V1 version check (D-352, D-353, D-354; docs/protocol/COMPATIBILITY.md). The app says its step, the oldest device
+ * step it serves and its features (kind 0x0d); the device answers with its own (kind 0x91). All fields little-endian;
+ * a receiver ignores bytes past those it knows.
+ */
+enum class CompanionFeature(val bit: Int) {
+    GROUP_MESSAGES(0),
+    GROUP_LOCATIONS(1),
+    QR_INVITE_JOIN(2),
+    MEMBER_LEAVE(3),
+    END_FORGET_GROUP(4),
+    DIRECT_MESSAGES_PAIRING(5),
+    TIMED_LOCATION_SHARING(6),
+    PUBLIC_PROFILE_NAME(7),
+    REGION_CONFIGURATION(8),
+    FACTORY_RESET(9),
+    BOARD_GNSS(10),
+    PEOPLE_NEARBY(11),
+    START_CHAT_AGAIN(12),
+    CONTACTS_ONLY_BLOCKED(13),
+    REQUEST_LOCATION(14),
+    ;
+
+    val mask: ULong get() = 1uL shl bit
+
+    companion object {
+        /** Every feature this app knows. */
+        val ALL: ULong = entries.fold(0uL) { bits, feature -> bits or feature.mask }
+    }
+}
+
+enum class CompanionCompatibilityStatus(val wire: Int) {
+    OK(0),
+    APP_UPDATE_NEEDED(1),
+    DEVICE_UPDATE_NEEDED(2),
+    ;
+
+    companion object {
+        fun fromWire(value: Int): CompanionCompatibilityStatus? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+/** What one side says about itself: its step, the oldest partner step it serves, and its features. */
+data class CompanionCompatibilitySide(val step: Int, val oldestPartnerStep: Int, val features: ULong)
+
+data class CompanionCompatibilityReply(
+    val status: CompanionCompatibilityStatus,
+    val deviceStep: Int,
+    val oldestAppStep: Int,
+    val deviceFeatures: ULong,
+)
+
+object CompanionCompatibilityCodec {
+    const val REQUEST_KIND = 0x0d
+    const val RESPONSE_KIND = 0x91
+    const val HEADER_BYTES = 8
+    const val REQUEST_BYTES = HEADER_BYTES + 12
+    const val RESPONSE_BYTES = HEADER_BYTES + 13
+    private val magic = byteArrayOf(0x4f, 0x54, 0x43, 0x56) // 'OTCV'
+    private const val VERSION = 1
+
+    /** This app (V1): step 1, serves devices from step 1, every feature it knows. */
+    const val APP_STEP = 1
+    const val OLDEST_DEVICE_STEP = 1
+    val APP = CompanionCompatibilitySide(APP_STEP, OLDEST_DEVICE_STEP, CompanionFeature.ALL)
+
+    fun encodeRequest(app: CompanionCompatibilitySide = APP): ByteArray? {
+        if (app.step !in 0..0xffff || app.oldestPartnerStep !in 0..0xffff) return null
+        return header(REQUEST_BYTES).also {
+            putLe(it, 8, app.step.toULong(), 2)
+            putLe(it, 10, app.oldestPartnerStep.toULong(), 2)
+            putLe(it, 12, app.features, 8)
+        }
+    }
+
+    fun decodeRequest(payload: ByteArray): CompanionCompatibilitySide? {
+        if (!validHeader(payload, REQUEST_BYTES)) return null
+        return CompanionCompatibilitySide(getLe(payload, 8, 2).toInt(), getLe(payload, 10, 2).toInt(), getLe(payload, 12, 8))
+    }
+
+    fun encodeReply(reply: CompanionCompatibilityReply): ByteArray? {
+        if (reply.deviceStep !in 0..0xffff || reply.oldestAppStep !in 0..0xffff) return null
+        return header(RESPONSE_BYTES).also {
+            it[8] = reply.status.wire.toByte()
+            putLe(it, 9, reply.deviceStep.toULong(), 2)
+            putLe(it, 11, reply.oldestAppStep.toULong(), 2)
+            putLe(it, 13, reply.deviceFeatures, 8)
+        }
+    }
+
+    fun decodeReply(payload: ByteArray): CompanionCompatibilityReply? {
+        if (!validHeader(payload, RESPONSE_BYTES)) return null
+        val status = CompanionCompatibilityStatus.fromWire(payload[8].toInt() and 0xff) ?: return null
+        return CompanionCompatibilityReply(status, getLe(payload, 9, 2).toInt(), getLe(payload, 11, 2).toInt(), getLe(payload, 13, 8))
+    }
+
+    private fun header(size: Int) = ByteArray(size).also { magic.copyInto(it); it[4] = VERSION.toByte() }
+
+    /** The header must match; the version byte is 1 and bytes 5..7 are 0. A longer payload is accepted. */
+    private fun validHeader(payload: ByteArray, minimum: Int) = payload.size in minimum..CompanionConfigurationCodec.MAX_PAYLOAD_BYTES &&
+        magic.indices.all { payload[it] == magic[it] } && payload[4].toInt() == VERSION &&
+        payload[5].toInt() == 0 && payload[6].toInt() == 0 && payload[7].toInt() == 0
+
+    private fun getLe(bytes: ByteArray, offset: Int, count: Int): ULong {
+        var value = 0uL
+        repeat(count) { value = value or ((bytes[offset + it].toInt() and 0xff).toULong() shl (8 * it)) }
+        return value
+    }
+
+    private fun putLe(bytes: ByteArray, offset: Int, value: ULong, count: Int) {
+        repeat(count) { bytes[offset + it] = (value shr (8 * it)).toByte() }
+    }
+}
+
+/** What the app does with the two sides' steps (D-354). */
+enum class CompanionCompatibilityVerdict { COMPATIBLE, APP_UPDATE_NEEDED, DEVICE_UPDATE_NEEDED }
+
+object CompanionCompatibilityRules {
+    fun verdict(app: CompanionCompatibilitySide, deviceStep: Int, oldestAppStep: Int): CompanionCompatibilityVerdict = when {
+        app.step < oldestAppStep -> CompanionCompatibilityVerdict.APP_UPDATE_NEEDED
+        deviceStep < app.oldestPartnerStep -> CompanionCompatibilityVerdict.DEVICE_UPDATE_NEEDED
+        else -> CompanionCompatibilityVerdict.COMPATIBLE
+    }
+
+    fun shared(app: CompanionCompatibilitySide, deviceFeatures: ULong): ULong = app.features and deviceFeatures
+}

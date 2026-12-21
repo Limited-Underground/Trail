@@ -1,6 +1,8 @@
 package io.github.nbjelanovic.otclient
 
 import io.github.nbjelanovic.otprotocol.COMPANION_AUTHORIZATION_PROTOCOL_INFO_BYTES
+import io.github.nbjelanovic.otprotocol.COMPANION_AUTHORIZATION_PROTOCOL_INFO_MAX_BYTES
+import io.github.nbjelanovic.otprotocol.COMPANION_AUTHORIZATION_PROTOCOL_V1_INFO_BYTES
 import io.github.nbjelanovic.otprotocol.COMPANION_PROTOCOL_INFO_BYTES
 import java.util.UUID
 
@@ -471,8 +473,11 @@ internal object AndroidProtectedProtocolInfoReadPolicy {
         status == ANDROID_GATT_INSUFFICIENT_AUTHORIZATION_STATUS ->
             AndroidProtectedReadAdmission.AUTHORIZATION_REJECTED
         status != ANDROID_GATT_SUCCESS_STATUS -> AndroidProtectedReadAdmission.PLATFORM_FAILURE
+        // D-352: Protocol Info 1.0 is at least 32 bytes; the 0.1 record is exactly 20.
         valueBytes != COMPANION_PROTOCOL_INFO_BYTES &&
-            valueBytes != COMPANION_AUTHORIZATION_PROTOCOL_INFO_BYTES -> AndroidProtectedReadAdmission.PLATFORM_FAILURE
+            valueBytes != COMPANION_AUTHORIZATION_PROTOCOL_INFO_BYTES &&
+            valueBytes !in COMPANION_AUTHORIZATION_PROTOCOL_V1_INFO_BYTES..COMPANION_AUTHORIZATION_PROTOCOL_INFO_MAX_BYTES ->
+            AndroidProtectedReadAdmission.PLATFORM_FAILURE
         else -> AndroidProtectedReadAdmission.ACCEPT
     }
 }

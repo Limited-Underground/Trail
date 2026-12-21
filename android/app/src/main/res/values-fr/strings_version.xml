@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, D-352 version check). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="version_update_app_title">Mettez à jour l’app MeshTrail</string>
+    <string name="version_update_app_body">Votre appareil a besoin d’une app MeshTrail plus récente. D’ici là, vos messages restent lisibles, mais rien ne peut être envoyé.</string>
+    <string name="version_update_device_title">Mettez à jour votre appareil</string>
+    <string name="version_update_device_body">Cette app a besoin d’un logiciel plus récent sur votre appareil. D’ici là, vos messages restent lisibles, mais rien ne peut être envoyé.</string>
+    <string name="version_app_step">Niveau de protocole de l’app : %1$d</string>
+    <string name="version_device_step">Niveau de protocole de l’appareil : %1$d</string>
+    <string name="version_device_step_unknown">Niveau de protocole de l’appareil : non indiqué</string>
+</resources>

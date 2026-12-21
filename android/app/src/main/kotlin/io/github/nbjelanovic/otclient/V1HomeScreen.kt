@@ -109,6 +109,8 @@ internal fun V1HomeScreen(
         else -> if (bluetooth?.savedBoardRetryPending == true) "Waiting for device" else "No device connected"
     }
     Column(Modifier.fillMaxSize()) {
+    // D-354: the app or the device must be updated first; messages stay readable.
+    V1UpdateNeededBanner(readySession?.configuration?.compatibility)
     if (assistance != null || groupAssistance != null) V1AssistanceBanner(onOpen = {
         openConversation(if (assistance != null) V1ConversationKey.Paired
             else V1ConversationKey.Group(checkNotNull(groupAssistance).groupId))
@@ -191,7 +193,8 @@ internal fun V1HomeScreen(
                 Column(Modifier.fillMaxSize()) {
                     retainedDevicePages.SaveableStateProvider("support") {
                         V1SupportScreen(v1SupportSnapshot(state), deviceReading = readySession?.deviceParameters,
-                            connectionCode = runtime.connectionSupportCode(), onBack = { support = false })
+                            connectionCode = runtime.connectionSupportCode(), onBack = { support = false },
+                            compatibility = configuration?.compatibility)
                     }
                 }
             } else {
