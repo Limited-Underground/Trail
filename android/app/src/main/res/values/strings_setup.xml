@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- I-120: device setup. -->
+<resources>
+    <string name="setup_title">Set up your device</string>
+    <string name="setup_step">Step %1$d of %2$d</string>
+    <string name="setup_find_title">Find your MeshTrail device</string>
+    <string name="setup_connect_title">Connect your phone</string>
+    <string name="setup_name_title">Name your device</string>
+    <string name="setup_region_title">Choose your radio region</string>
+    <string name="setup_profile_title">How people see you</string>
+    <string name="setup_ready_title">You\'re ready</string>
+    <string name="setup_find_body">Keep your device nearby and match the name on its screen.</string>
+    <string name="setup_connect_body">Enter the PIN on your device screen when Android asks.</string>
+    <string name="setup_name_body">Choose a name you recognize. This name will also appear on your device\'s display.</string>
+    <string name="setup_region_body">Choose the region where you use your device.</string>
+    <string name="setup_profile_body">Choose the name nearby people can discover. They must request a chat before sending you messages.</string>
+    <string name="setup_ready_body">Device setup is complete.\nOpen Messages to get started.</string>
+    <string name="setup_match_question">Does this match the name on your device?</string>
+    <string name="setup_match_button">This is my device</string>
+    <string name="setup_waiting_accept">Waiting for your device to accept this phone.</string>
+    <string name="setup_device_name_label">Device name</string>
+    <string name="setup_save_name">Save to device</string>
+    <string name="setup_regions_waiting">Waiting for your device\'s list of regions.\nYour device may need an update.</string>
+    <string name="setup_save_region">Save and check region</string>
+    <string name="setup_display_name_label">Your display name</string>
+    <string name="setup_visible_title">Visible to nearby people</string>
+    <string name="setup_visible_body">Your location and group are not shared through discovery.</string>
+    <string name="setup_save_profile">Save profile</string>
+    <string name="setup_open_messages">Open Messages</string>
+    <string name="setup_later">Set up later</string>
+</resources>
