@@ -292,8 +292,7 @@ internal fun V1ChatOptionsScreen(
         "end" -> V1ConfirmDialog(V1ChatOptionsText.END_TITLE, V1ChatOptionsText.endText(who), V1ChatOptionsText.END,
             V1ChatOptionsText.KEEP, onDismiss = { confirm = null }) {
             confirm = null
-            // Ending the chat ends its sharing too.
-            sharing.close()
+            // D-335 (I-431): End only ends the chat. Location sharing is not changed: if it is on, it stays on.
             notSent = !onAction(V1DirectAction.End(chat.binding)) && !connected
         }
         "block" -> V1ConfirmDialog(V1ChatOptionsText.blockTitle(personName), V1ChatOptionsText.blockText(id),

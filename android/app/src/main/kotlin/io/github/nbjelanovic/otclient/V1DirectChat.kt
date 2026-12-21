@@ -1069,9 +1069,8 @@ internal class BleDirectSession(
                 readAll()
             }
             is CompanionDirectCommand.End -> if (ok) {
-                // Closing a chat clears its pin and any sharing choice (V1_LOCATION_SHARING.md). I-380: the device ends
-                // the chat's sharing with it, so a Stop waiting for that device is done.
-                V1PendingStops.cancel(command.binding)
+                // Closing a chat clears its pin and any sharing choice (V1_LOCATION_SHARING.md). D-335 (I-431): End
+                // leaves this phone's sharing as it was, so a Stop still waiting for that device stays and goes.
                 store.peerLocations.remove(command.binding)
                 store.shareWhenReady.remove(command.binding)
                 readAll()
