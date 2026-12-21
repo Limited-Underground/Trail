@@ -119,8 +119,9 @@ public:
         return true;
     }
 
-    // Pair transport keys, once, after completion. The caller stores them only
-    // after the QR receipts commit.
+    // Pair transport keys, once, after completion. The caller keeps them staged
+    // before its prepared receipt and in place only once its committed receipt
+    // reads back (#546 review).
     bool split(Key& transmit, Key& receive) {
         if (!complete_ || failed_ || split_) return false;
         split_ = true;

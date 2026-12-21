@@ -352,6 +352,10 @@ A group pair now reserves its send counters 256 at a time, so a board sharing it
 The group messenger now asks whether it administers each group every 10 s instead of every 2 s, and a received
 frame tries the open links before opening another (I-418; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0527-the-group-part-of-a-pass-asks-less-and-opens-fewer-links-i-418-group-refresh-and-receive)).
+A member whose board lost a group can join it again while the admin still lists it: the admin signs the same
+members again and both boards take the new pair keys (I-427, D-338; host-tested in a topic, security review and
+bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0529-a-member-whose-board-lost-the-group-can-join-again-i-427-d-338)).
 Group rosters are now read again when they change (and every 60 s as a safety net), not every 10 s (I-418;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0528-group-rosters-are-read-when-they-change-not-every-10-s-i-418-group-re-reads)).
@@ -423,6 +427,9 @@ The "Your device isn't connected" note in a chat now goes once the device is bac
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
 End chat leaves this phone's location sharing as it was (I-431 app side, D-335; bench D9 recheck pending; [progress
 entry](PROGRESS_LOG.md#ot-0538-end-chat-leaves-this-phones-location-sharing-as-it-was-and-a-new-chat-shares-again-i-431-app-side-d-335-d-346)).
+The app opens on the logo with its launch checks; no look chooser (visual Batch 1 items 1.1-1.2, D-339; phone check
+pending; [progress
+entry](PROGRESS_LOG.md#ot-0533-the-app-opens-on-the-logo-with-its-launch-checks-no-look-chooser-visual-batch-1-items-11-12-d-339)).
 Text with no colour of its own draws in the look's text colour, not black (I-429; phone look check pending;
 [progress
 entry](PROGRESS_LOG.md#ot-0531-text-with-no-colour-of-its-own-draws-in-the-looks-text-colour-not-black-i-429)).

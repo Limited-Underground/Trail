@@ -26,13 +26,8 @@
     <string name="background_connection_off">Off: MeshTrail is connected only while it is open. Turn this on to get messages and alerts in the background.</string>
     <string name="background_connection_failed">Couldn\'t turn on background connection. Try again.</string>
     <string name="look_title">Look</string>
-    <string name="look_choose_title">Choose how MeshTrail looks</string>
     <string name="look_dark">Dark</string>
-    <string name="look_dark_body">Easy on the eyes, good at night.</string>
     <string name="look_light">Light</string>
-    <string name="look_light_body">Easier to read in bright sun.</string>
-    <string name="look_continue">Continue</string>
-    <string name="look_change_later">You can change this later in Settings.</string>
     <!-- I-343: location that stays on (D-286 to D-291). -->
     <string name="location_mine_unknown">Your location: checking with your device…</string>
     <string name="location_mine_off">Your location: not shared</string>
@@ -68,4 +63,12 @@
     <string name="group_join_rule_preferred">People in this group are asked to share their location. You can join either way and change it later.</string>
     <string name="group_join_rule_required">This group requires location sharing. Your device shares your location with the group, also while MeshTrail is closed, until you turn it off or leave the group. To join, agree and let your phone find its GPS position.</string>
     <string name="group_join_rule_unknown">This group\'s location rule is unknown.</string>
+    <string name="launch_heading_first">Getting MeshTrail ready</string>
+    <string name="launch_heading_updated">Updated to %1$s</string>
+    <string name="launch_check_stores">Opening your messages and contacts</string>
+    <string name="launch_check_bluetooth">Checking Bluetooth</string>
+    <string name="launch_check_device">Looking for your device</string>
+    <string name="launch_failed_stores">Some saved messages couldn\'t be opened.</string>
+    <string name="launch_failed_bluetooth_off">Bluetooth is off. Turn it on from the Device tab.</string>
+    <string name="launch_failed_nearby">Nearby devices access is off. Allow it from the Device tab.</string>
 </resources>
