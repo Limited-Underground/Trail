@@ -38,4 +38,5 @@
     <string name="group_member_change_sharing">Modifiez le partage dans l\'onglet Position de %1$s.</string>
     <string name="group_member_message">Écrire à %1$s</string>
     <string name="group_member_view_contact">Voir le contact</string>
+    <string name="group_create_rule_required">Ce groupe exige le partage de position. Ton appareil partage ta position avec le groupe, même quand MeshTrail est fermé, jusqu\'à ce que tu le désactives ou quittes le groupe. Pour créer le groupe, accepte et laisse ton téléphone trouver sa position GPS.</string>
 </resources>

@@ -38,4 +38,5 @@
     <string name="group_member_change_sharing">Change sharing on %1$s\'s Location tab.</string>
     <string name="group_member_message">Message %1$s</string>
     <string name="group_member_view_contact">View contact</string>
+    <string name="group_create_rule_required">This group requires location sharing. Your device shares your location with the group, also while MeshTrail is closed, until you turn it off or leave the group. To create the group, agree and let your phone find its GPS position.</string>
 </resources>

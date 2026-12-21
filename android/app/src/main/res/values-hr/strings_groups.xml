@@ -38,4 +38,5 @@
     <string name="group_member_change_sharing">Dijeljenje promijeni na kartici Lokacija grupe %1$s.</string>
     <string name="group_member_message">Poruka za %1$s</string>
     <string name="group_member_view_contact">Pogledaj kontakt</string>
+    <string name="group_create_rule_required">Ova grupa traži dijeljenje lokacije. Tvoj uređaj dijeli tvoju lokaciju s grupom, i kad je MeshTrail zatvoren, dok ga ne isključiš ili ne napustiš grupu. Za stvaranje grupe pristani i pusti da telefon pronađe svoj GPS položaj.</string>
 </resources>

@@ -38,4 +38,5 @@
     <string name="group_member_change_sharing">Ändere das Teilen im Tab „Standort“ von %1$s.</string>
     <string name="group_member_message">Nachricht an %1$s</string>
     <string name="group_member_view_contact">Kontakt ansehen</string>
+    <string name="group_create_rule_required">Diese Gruppe verlangt, dass du deinen Standort teilst. Dein Gerät teilt ihn mit der Gruppe – auch wenn MeshTrail geschlossen ist –, bis du es ausschaltest oder die Gruppe verlässt. Stimme zum Erstellen der Gruppe zu und lass dein Telefon seine GPS-Position finden.</string>
 </resources>

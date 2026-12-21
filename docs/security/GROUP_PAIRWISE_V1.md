@@ -872,7 +872,11 @@ One join is one ordered exchange between the joiner board and the admin board
   message 2 sends Noise message 1 again (the admin lost it under its Reply).
 - **Endings:** a tampered Noise message for the live scope ends the join on
   that board, with nothing durable; a new invite starts again. The 3-minute
-  invite deadline ends it on both boards. A cancel before the commit sends an
+  invite deadline bounds only the start of a join: the admin accepts a Start
+  only while the invite is live. A join that has started runs to its own
+  limit, `kJoinMs` (3 minutes) after this board started it, never shorter than
+  the invite's (owner rule, bench 2026-12-21); that limit ends it on both
+  boards. A cancel before the commit sends an
   aborted receipt, and the peer records an aborted decision too. The pair keys
   are given out once, only after both receipts commit.
 - **Trusted ports:** approvals, the durable receipts, the clock, the current
