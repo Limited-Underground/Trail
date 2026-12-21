@@ -69,8 +69,8 @@ void normal_panel_renders_live_and_stale_gnss() {
     view.gps_fix = status.gps_fix;
     view.gps_fresh_for_ms = 5'000;
     auto frame = expected.present(view, 1'000, "Bench", {}, 1);
-    EXPECT(std::string(frame.rows[4].data()) == "BAT:74% GPS:8");
-    EXPECT(std::string(frame.rows[5].data()) == "GPS FIX");
+    EXPECT(std::string(frame.rows[3].data()) == "BAT:74% GPS:8");
+    EXPECT(std::string(frame.rows[4].data()) == "GPS FIX");
     EXPECT(stub::state.frames.back() == frame.pixels);
     stub::state.now_us = 6'000'000;
     status.gps_satellites = {ObservationState::stale, 0, 1'000};
@@ -80,8 +80,8 @@ void normal_panel_renders_live_and_stale_gnss() {
     view.gps_satellites = status.gps_satellites;
     view.gps_fix = GpsFixCode::stale;
     frame = expected.present(view, 6'000, "Bench", {}, 1);
-    EXPECT(std::string(frame.rows[4].data()) == "BAT:74% GPS:--");
-    EXPECT(std::string(frame.rows[5].data()) == "GPS STALE");
+    EXPECT(std::string(frame.rows[3].data()) == "BAT:74% GPS:--");
+    EXPECT(std::string(frame.rows[4].data()) == "GPS STALE");
     EXPECT(stub::state.frames.back() == frame.pixels);
 }
 
@@ -100,8 +100,10 @@ void normal_panel_distinguishes_radio_grant_and_activity() {
         port.set_configuration("Bench", {}, region);
         EXPECT(owner.show_compact_status(StartupDisplayFrame::ble_connected, status));
         auto expected = stub::state.frames.back();
-        presentation::draw_text_row(expected, 3, region_row);
-        presentation::draw_text_row(expected, 6, radio_row);
+        // D-356: rows 2 and 5 on the normal screen; the region-required
+        // screen keeps the name on 3 and leaves 6 blank.
+        presentation::draw_text_row(expected, region == 0 ? 3 : 2, region_row);
+        presentation::draw_text_row(expected, region == 0 ? 6 : 5, radio_row);
         EXPECT(stub::state.frames.back() == expected);
     };
 
@@ -413,12 +415,19 @@ void board_pairing_result_outlives_messaging_handoff() {
         return stub::state.frames.back();
     };
     const auto normal = show(1'000, BoardPairing::none);
-    auto in_progress = normal;
-    draw_text_row(in_progress, 2, "PAIRING...");
-    auto paired = normal;
-    draw_text_row(paired, 2, "PAIRED - THIS BOARD");
-    auto failed = normal;
-    draw_text_row(failed, 2, "PAIRING FAILED");
+    // D-356: the status takes row 2 and moves rows 2-6 down one; the
+    // firmware row (7) gives way.
+    using opentrail::ui::oled_presentation::kWidth;
+    const auto with_status = [&](std::string_view text) {
+        auto frame = normal;
+        for (std::size_t r = 7; r > 2; --r)
+            std::copy_n(normal.begin() + (r - 1) * kWidth, kWidth, frame.begin() + r * kWidth);
+        draw_text_row(frame, 2, text);
+        return frame;
+    };
+    const auto in_progress = with_status("PAIRING...");
+    const auto paired = with_status("PAIRED - THIS BOARD");
+    const auto failed = with_status("PAIRING FAILED");
 
     EXPECT(show(2'000, BoardPairing::in_progress) == in_progress);
     EXPECT(show(3'000, BoardPairing::paired_here) == paired);

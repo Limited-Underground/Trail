@@ -7,12 +7,13 @@ namespace opentrail::target::heltec_v4_bench {
 ui::oled_presentation::Frame HeltecOledPresentation::present(
     const StartupDisplayView& view, std::uint64_t now_ms,
     std::string_view name, time::OledClockReading clock, std::uint16_t region_selection,
-    ui::oled_presentation::BoardPairing board_pairing) {
+    ui::oled_presentation::BoardPairing board_pairing, std::string_view firmware_line) {
     using ui::oled_presentation::PhoneState;
     ui::oled_presentation::Snapshot snapshot{};
     snapshot.device_name = name;
     snapshot.clock = clock;
     snapshot.board_pairing = board_pairing;
+    snapshot.firmware_line = firmware_line;  // D-356: the last row
     using ui::compact_status_footer::Direction;
     using ui::compact_status_footer::GpsFixCode;
     using ui::compact_status_footer::ObservationState;
