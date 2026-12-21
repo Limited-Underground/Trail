@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, visual Batch 2). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <!-- Spoken label of the back arrow on Chat options. -->
+    <string name="chat_options_back">Retour</string>
+    <!-- Chat options tabs (2.5): kept short, four share one row. -->
+    <string name="chat_options_tab_details">Détails</string>
+    <string name="chat_options_tab_location">Position</string>
+    <string name="chat_options_tab_contact">Contact</string>
+    <string name="chat_options_tab_chat">Discussion</string>
+</resources>

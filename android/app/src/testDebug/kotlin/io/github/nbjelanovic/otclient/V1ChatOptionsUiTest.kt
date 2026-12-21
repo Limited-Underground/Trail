@@ -75,6 +75,14 @@ class V1ChatOptionsUiTest {
 
     private fun dialogButton(text: String) = ui.onNode(hasText(text) and hasAnyAncestor(isDialog()))
 
+    /** Visual Batch 2 item 2.5 (D-349): Chat options shows one tab at a time; Details first. */
+    private fun tab(label: Int) {
+        ui.onNodeWithText(app.getString(label)).performClick()
+        ui.waitForIdle()
+    }
+    private val location = R.string.chat_options_tab_location
+    private val contactTab = R.string.chat_options_tab_contact
+
     @Test fun theChatKeepsTheConversationAndOpensChatOptions() {
         val ana = chat(10, V1DirectPeerLocation(451_000, 190_000, 30, 1_000L, 3uL))
         val book = MemoryV1ContactBook(listOf(contact(10, "Ana")))
@@ -99,10 +107,16 @@ class V1ChatOptionsUiTest {
         ui.onNodeWithText(checkNotNull(MeshTrailDeviceId.of(key(10)))).assertExists()
         ui.onNodeWithText("Known · Added by code").assertExists()
         ui.onNodeWithText("Connected").assertExists()
+        // Only the selected tab shows (2.5): the location is under Location, not Details.
+        ui.onNodeWithText("Their location:", substring = true).assertDoesNotExist()
+        tab(location)
+        ui.onNodeWithText(checkNotNull(MeshTrailDeviceId.of(key(10)))).assertDoesNotExist()
         ui.onNodeWithText("Their location:", substring = true).assertExists()
         ui.onNodeWithText("Share my location").performScrollTo()
+        tab(contactTab)
         ui.onNodeWithText(V1ChatOptionsText.MUTE).performScrollTo()
         ui.onNodeWithText(V1ChatOptionsText.MUTE_HELP).assertExists()
+        tab(R.string.chat_options_tab_chat)
         ui.onNodeWithText(V1ChatOptionsText.EXPORT).performScrollTo()
         ui.onNodeWithText(V1ChatOptionsText.LATER).assertExists()
         // D-285 item 6 and D-289: no Verify; D-287: no Rename.
@@ -122,10 +136,12 @@ class V1ChatOptionsUiTest {
         dialogButton(V1ChatOptionsText.BLOCK_CONFIRM).performClick()
         ui.runOnIdle { assertEquals(V1DirectAction.Block(ana.binding), actions.last()) }
 
-        // Mute is per chat on this phone.
+        // Mute is per chat on this phone. End chat and Block show under every tab (2.5).
+        tab(contactTab)
+        ui.onNodeWithText(V1ChatOptionsText.BLOCK).performScrollTo()
         ui.onNodeWithText(V1ChatOptionsText.MUTE).performScrollTo().performClick()
         ui.runOnIdle { assertTrue(prefs.muted(ana.binding)) }
-        ui.onNodeWithText("Back").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithText("At the trailhead now.").assertExists()
     }
 
@@ -165,6 +181,7 @@ class V1ChatOptionsUiTest {
             }
         }
         ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        tab(location)
         ui.onNodeWithText("Your location: not shared").performScrollTo()
         ui.onNodeWithText("Share my location").performScrollTo().performClick()
         ui.mainClock.advanceTimeBy(1_100)
@@ -172,7 +189,7 @@ class V1ChatOptionsUiTest {
         ui.onNodeWithText("Stop sharing").assertExists()
         ui.runOnIdle { assertEquals(1, board.ons) }
 
-        ui.onNodeWithText("Back").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithText("You share your location").assertExists()
         ui.onNodeWithText("Back").performClick()
         ui.onNodeWithText("Messages").assertExists()
@@ -193,6 +210,7 @@ class V1ChatOptionsUiTest {
             }
         }
         ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        tab(location)
         ui.onNodeWithText("Share my location").performScrollTo().performClick()
         ui.mainClock.advanceTimeBy(1_100)
         ui.runOnIdle { assertEquals(1, board.ons) }
@@ -228,6 +246,7 @@ class V1ChatOptionsUiTest {
             }
         }
         ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        tab(location)
         ui.mainClock.advanceTimeBy(1_100)
         ui.onNodeWithText("Stop sharing").performScrollTo().performClick()
         val notYet = "Not stopped yet: the chat isn't connected. It stops as soon as it is."
@@ -271,6 +290,7 @@ class V1ChatOptionsUiTest {
             }
         }
         ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        tab(location)
         ui.mainClock.advanceTimeBy(1_100)
         ui.onNodeWithText("Stop sharing").performScrollTo().performClick()
         val key = checkNotNull(V1PendingStops.directKey(chatBinding))
@@ -302,6 +322,7 @@ class V1ChatOptionsUiTest {
             }
         }
         ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        tab(location)
         ui.mainClock.advanceTimeBy(1_100)
         ui.onNodeWithText(V1ChatOptionsText.LOCATION_NOT_READY).performScrollTo().assertExists()
         ui.onNodeWithText("Your location: shared every 5 minutes from your device's GPS").assertExists()
@@ -331,6 +352,7 @@ class V1ChatOptionsUiTest {
             }
         }
         ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        tab(location)
         ui.onNodeWithText("Your location: not shared").performScrollTo()
         ui.onNodeWithText("Request location").assertDoesNotExist()
 
@@ -390,7 +412,7 @@ class V1ChatOptionsUiTest {
         ui.onNodeWithText("Ana").performClick()
         ui.onNodeWithText(V1ChatOptionsText.TITLE).assertExists()
         ui.onNodeWithText(V1ChatOptionsText.REMOVE).assertDoesNotExist()
-        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithText(V1ContactsText.INTRO).assertExists()
 
         // A contact with no chat: Start a chat and Remove from contacts (D-285 item 8).
@@ -481,13 +503,14 @@ class V1ChatOptionsUiTest {
             }
         }
         ui.onNodeWithContentDescription(V1ChatOptionsText.OPTIONS).performClick()
+        tab(contactTab)
         ui.onNodeWithText(V1ChatOptionsText.SET_NICKNAME).performScrollTo().performClick()
         ui.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("David (bike)")
         ui.onNodeWithText(V1ChatOptionsText.SAVE).performScrollTo().performClick()
         ui.runOnIdle { assertEquals("David (bike)", prefs.nickname(key(10))) }
         ui.onNodeWithText(V1ChatOptionsText.theirName("David")).performScrollTo()
         ui.onNodeWithText(V1ChatOptionsText.CHANGE_NICKNAME).assertExists()
-        ui.onNodeWithText("Back").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithText("David (bike)").assertExists()
         // Contacts: the nickname, and the other David by the device's own name.
         ui.onNodeWithText("Back").performClick()

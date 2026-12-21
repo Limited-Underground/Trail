@@ -109,6 +109,8 @@ class V1ChatOptionsLayoutTest(private val window: String, private val fontScale:
         checkScreen("Chat", texts = false)
         pressDescription(V1ChatOptionsText.OPTIONS)
         checkScreen("Chat options")
+        // Visual Batch 2 item 2.5 (D-349): each tab, whole; End chat and Block under every one. Contact last.
+        listOf("Location", "Chat", "Details", "Contact").forEach { if (press(it)) checkScreen("Chat options, $it tab") }
         if (press(V1ChatOptionsText.SET_NICKNAME)) checkScreen("Nickname")
         if (press(V1ChatOptionsText.CANCEL)) Unit
         if (press(V1ChatOptionsText.END)) {
