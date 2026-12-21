@@ -140,8 +140,10 @@ bool BoardGroupMessagesRuntime::keep_leave(std::uint64_t group, std::uint32_t ve
     return group_leave_keep(group, version);
 }
 
-bool BoardGroupMessagesRuntime::kept_leave(std::uint64_t& group, std::uint32_t& version) {
-    return group_leave_kept(group, version);
+BoardGroupMessagesRuntime::KeptLeave BoardGroupMessagesRuntime::kept_leave(std::uint64_t& group,
+                                                                           std::uint32_t& version) {
+    const auto kept = group_leave_kept(group, version);
+    return kept > 0 ? KeptLeave::kept : kept == 0 ? KeptLeave::none : KeptLeave::unavailable;
 }
 
 void BoardGroupMessagesRuntime::leave_done(std::uint64_t group) {
@@ -152,7 +154,12 @@ void BoardGroupMessagesRuntime::leave_done(std::uint64_t group) {
 bool BoardGroupMessagesRuntime::remove_member(std::uint64_t group, const roster::PublicKey& member) {
     auto* owner = companion_group_owner_started();
     const bool removed = owner && owner->messaging_remove_member(group, member);
-    ESP_LOGI(kTag, "leave taken: member removed=%u", static_cast<unsigned>(removed));
+    // Bench 2026-12-21: the step it ended at (0 removed, 1 not listed, 2 no
+    // signer, 3 not admin, 4 not active, 5 bad roster, 6 no successor, 7 not
+    // signed, 8 not stored, 9 not read back).
+    ESP_LOGI(kTag, "leave taken: member removed=%u step=%u", static_cast<unsigned>(removed),
+             static_cast<unsigned>(owner ? owner->last_remove_step()
+                                         : companion::ConfigurationGroupOwner::RemoveStep::no_signer));
     return removed;
 }
 

@@ -169,6 +169,13 @@ public:
     // and tells the platform (roster_stored). True once stored, or when the
     // member is no longer listed.
     [[nodiscard]] bool messaging_remove_member(std::uint64_t group, const identity::roster::PublicKey& member) noexcept;
+    // Bench 2026-12-21: why the last messaging_remove_member() did what it did,
+    // for the board's log.
+    enum class RemoveStep : std::uint8_t {
+        removed, not_listed, no_signer, not_admin, not_active, bad_roster, no_successor, not_signed, not_stored,
+        not_read_back,
+    };
+    [[nodiscard]] RemoveStep last_remove_step() const noexcept { return last_remove_; }
     // Admin board: the exact signed bytes of its current roster of `group`
     // (active or, I-158, ended).
     [[nodiscard]] std::size_t messaging_signed_roster(std::uint64_t group, std::uint8_t* out,
@@ -184,6 +191,7 @@ public:
                                            const std::uint8_t* bytes, std::size_t size) noexcept;
 
 private:
+    RemoveStep last_remove_{RemoveStep::removed};
     using Slot = identity::roster::DurableRosterSlot;
     // Opens the shared pair index and reads every slot for this board.
     // `commission` creates a missing index when no slot is in use.

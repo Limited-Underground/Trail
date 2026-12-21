@@ -343,12 +343,25 @@ bool GroupMemberMessenger::admit_plain(std::size_t pair, protocol::v1::View plai
             ++counters_.refused;
             return false;
         }
+        bool listed_now = false;
         for (std::size_t i = 0; i < view.member_count && i < view.members.size(); ++i) {
             if (view.members[i] != state.peer) continue;
+            listed_now = true;
             if (version < view.added_in[i]) {
                 ++counters_.refused;
                 return false;
             }
+        }
+        // Bench 2026-12-21: the ACK says the leave is taken, so the member is
+        // off the roster before it goes. A removal that fails gets no ACK
+        // and the member's board sends the leave again.
+        if (listed_now) {
+            if (!port_.remove_member(state.group, state.peer)) {
+                ++counters_.storage_errors;
+                return false;
+            }
+            ++counters_.leaves_taken;
+            invalidate();
         }
         return true;
     }
@@ -466,20 +479,9 @@ void GroupMemberMessenger::delivered(std::size_t pair, protocol::v1::View plain)
         ++counters_.positions_received;
         return;
     }
-    if (plain.data[0] == wire::kLeave && state.local_is_admin && !state.introduced) {
-        // D-337: admitted above (signed by this member). Roster N+1 without it
-        // goes to every pair, the leaving member's too (its board then holds
-        // the group as left). A repeat after the removal changes nothing.
-        GroupMemberView view{};
-        if (cached_view(state.group, view) && !listed(view, state.peer)) return;
-        if (port_.remove_member(state.group, state.peer)) {
-            ++counters_.leaves_taken;
-            invalidate();
-        } else {
-            ++counters_.storage_errors;
-        }
-        return;
-    }
+    // D-337: a leave was taken at admission (the member removed before the
+    // ACK); roster N+1 then goes to every pair, the leaving member's too.
+    if (plain.data[0] == wire::kLeave) return;
     if (plain.data[0] == wire::kRosterPiece && !state.local_is_admin && !state.introduced) {
         auto* assembly = assembly_for(state.group);
         if (!assembly) return;
@@ -619,10 +621,14 @@ bool GroupMemberMessenger::request_leave(std::uint64_t group) {
 // (a rejoin) clears it.
 void GroupMemberMessenger::follow_leave() {
     if (!leave_.loaded) {
-        leave_.loaded = true;
         std::uint64_t group = 0;
         std::uint32_t version = 0;
-        if (port_.kept_leave(group, version) && group != 0 && version != 0) {
+        const auto kept = port_.kept_leave(group, version);
+        // #549 review: a store not ready (or a failed read) is read again on
+        // the next refresh.
+        if (kept == GroupMessengerPort::KeptLeave::unavailable) return;
+        leave_.loaded = true;
+        if (kept == GroupMessengerPort::KeptLeave::kept && group != 0 && version != 0) {
             leave_.group = group;
             leave_.version = version;
             leave_.state = LeaveState::waiting;
@@ -631,6 +637,25 @@ void GroupMemberMessenger::follow_leave() {
     if (leave_.group == 0 || !have_local_) return;
     GroupMemberView view{};
     if (!cached_view(leave_.group, view)) return;  // e.g. a Stop Trust: the leave goes on (D-340)
+    // #549 review: the group ended: there is nothing to leave.
+    if (view.ended && leave_.state == LeaveState::waiting) {
+        port_.leave_done(leave_.group);
+        const auto loaded = leave_.loaded;
+        leave_ = {};
+        leave_.loaded = loaded;
+        return;
+    }
+    // #549 review: listed again in a membership newer than the leave (removed
+    // and re-added, even without this board seeing the removal): the leave
+    // is over, and its kept record goes.
+    for (std::size_t i = 0; i < view.member_count && i < view.members.size(); ++i) {
+        if (view.members[i] != local_ || view.added_in[i] <= leave_.version) continue;
+        if (leave_.state == LeaveState::waiting) port_.leave_done(leave_.group);
+        const auto loaded = leave_.loaded;
+        leave_ = {};
+        leave_.loaded = loaded;
+        return;
+    }
     if (!listed(view, local_)) {
         if (!leave_.removed && leave_.state == LeaveState::waiting) {
             // Removed before the ACK came: the admin holds the leave.
@@ -822,11 +847,12 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
     // D-337: a waiting leave goes first, to the admin's pair only.
     // A member board's only QR pair in a group is the one with its admin. The
     // leave needs no roster view: D-340, it goes on after a Stop Trust too.
+    // #549 review: only a leave that went out this pass takes the turn; a
+    // leave waiting for its retry never holds back texts or positions.
     if (leave_.state == LeaveState::waiting && leave_.group == state.group && !state.local_is_admin &&
         !state.introduced) {
         auto* leaving = live_for(pair, now_ms, true);
-        if (leaving && !leaving->channel->busy()) (void)send_leave(pair, *leaving, now_ms);
-        return;
+        if (leaving && !leaving->channel->busy() && send_leave(pair, *leaving, now_ms)) return;
     }
     const auto bit = bit_of(pair);
     Sent* text = nullptr;

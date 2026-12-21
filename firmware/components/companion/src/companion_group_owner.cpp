@@ -316,40 +316,45 @@ GroupConfigurationResult ConfigurationGroupOwner::leave_group(const DeviceNameCo
 }
 
 bool ConfigurationGroupOwner::messaging_remove_member(std::uint64_t group, const roster::PublicKey& member) noexcept {
+    const auto step = [this](RemoveStep at) {
+        last_remove_ = at;
+        return at == RemoveStep::removed || at == RemoveStep::not_listed;
+    };
     const auto* signer = platform_.prepare();
-    if (!signer || group == 0 || !open_slots(signer->public_key(), false)) return false;
+    if (!signer || group == 0 || !open_slots(signer->public_key(), false)) return step(RemoveStep::no_signer);
     const auto* slot = slot_for(group);
-    if (!slot || slot->admin != signer->public_key() || member == signer->public_key()) return false;
+    if (!slot || slot->admin != signer->public_key() || member == signer->public_key())
+        return step(RemoveStep::not_admin);
     roster::DurableRosterSnapshot snapshot{};
-    if (load_snapshot(*slot, snapshot) != Error::none || snapshot.state != roster::State::active) return false;
+    if (load_snapshot(*slot, snapshot) != Error::none || snapshot.state != roster::State::active)
+        return step(RemoveStep::not_active);
     auto& current = candidate_;
     current = {};
     if (roster::decode(roster_bytes_.data(), snapshot.bytes, current) != roster::FormatError::none ||
         current.version != snapshot.version || current.group_id != group)
-        return false;
-    if (std::none_of(current.members.begin(), current.members.begin() + current.member_count,
-                     [&](const roster::Member& m) { return m.key == member; }))
-        return true;  // already off the roster
+        return step(RemoveStep::bad_roster);
+    if (!roster::listed(current, member)) return step(RemoveStep::not_listed);  // already off the roster
     auto& next = successor_;
     next = {};
-    if (!roster::remove_member(current, crypto_, member, next)) return false;
+    if (!roster::remove_member(current, crypto_, member, next)) return step(RemoveStep::no_successor);
     const auto* successor_signer = platform_.successor_signer(current, next);
     if (!successor_signer || successor_signer->public_key() != signer->public_key() ||
         !roster::sign(next, *successor_signer))
-        return false;
+        return step(RemoveStep::not_signed);
     auto& wire = successor_bytes_;
     wire = {};
     const auto bytes = roster::encode(next, wire.data(), wire.size());
-    if (bytes == 0) return false;
+    if (bytes == 0) return step(RemoveStep::bad_roster);
     const auto offered = roster_->offer(wire.data(), bytes);
-    if (offered.error != Error::none || offered.outcome != roster::Outcome::accepted) return false;
+    if (offered.error != Error::none || offered.outcome != roster::Outcome::accepted)
+        return step(RemoveStep::not_stored);
     roster::DurableRosterSnapshot after{};
     if (roster_->snapshot(after, roster_bytes_.data(), roster_bytes_.size()) != Error::none ||
         after.state != roster::State::active || after.version != next.version || after.bytes != bytes ||
         !std::equal(wire.begin(), wire.begin() + bytes, roster_bytes_.begin()))
-        return false;
+        return step(RemoveStep::not_read_back);
     platform_.roster_stored(group);
-    return true;
+    return step(RemoveStep::removed);
 }
 
 GroupConfigurationResult ConfigurationGroupOwner::stop_trust(const DeviceNameContext& context, std::uint64_t admitted_ms,

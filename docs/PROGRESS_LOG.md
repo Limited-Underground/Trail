@@ -32,6 +32,16 @@ neither board.
   leave. The phone gets UNAVAILABLE when the messenger cannot take the Leave, STALE for another scope, and REFUSED
   on the admin board. The admin's roster N+1 goes to every pair it keeps, the leaver's too, and is sent again
   after a failure.
+- Bench 2026-12-21 (#549 at `a2bcc7ce`): the admin logged `leave taken: member removed=0` and still sent the ACK.
+  The board identity signs only successors of known shapes, and a member taken off was not one of them (nor a
+  member let back in, D-338). It now signs exactly one member removed (never the admin) and the same members
+  again; anything else is still refused (`heltec_enrollment_identity_owner_tests`). The removal now happens at
+  admission, before the ACK: a removal that fails gets no ACK and the member sends the leave again. The log says
+  which step a removal ended at (`leave taken: member removed= step=`).
+- Re-review of #549: a waiting leave ends when the member's roster lists it again in a membership newer than
+  the leave (removed and re-added, even if it never saw the removal); its kept record is erased. A leave waiting
+  for its retry no longer holds back texts or positions on that pair; the group ending ends it; a kept leave
+  that cannot be read yet is read again later.
 - App side (pending): "Leave group" on a member must send Leave (17) instead of Stop Trust.
 - Checks: `group_member_messages_tests` (new: B's leave, a forged one refused without an ACK, A takes B off roster
   3 once, roster 3 reaches B, the admin cannot leave; an old leave replayed after a removal and rejoin is refused;

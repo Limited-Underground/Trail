@@ -153,7 +153,7 @@ private:
                       const identity::roster::Signature& signature) override;
     bool remove_member(std::uint64_t group, const identity::roster::PublicKey& member) override;
     bool keep_leave(std::uint64_t group, std::uint32_t version) override;
-    bool kept_leave(std::uint64_t& group, std::uint32_t& version) override;
+    KeptLeave kept_leave(std::uint64_t& group, std::uint32_t& version) override;
     void leave_done(std::uint64_t group) override;
     void introduced_opened(std::size_t index, const identity::roster::Digest& transaction) override;
     // IntroducedPairsPort

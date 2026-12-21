@@ -45,24 +45,35 @@ std::uint64_t get_le(const std::uint8_t* in, std::size_t n) {
     return value;
 }
 
-bool load_leave(KeptLeave& out) {
+// #549 review: absent, kept, or not readable now (read again later).
+enum class LeaveLoad : std::uint8_t { absent, kept, unavailable };
+LeaveLoad load_leave_state(KeptLeave& out);
+
+bool load_leave(KeptLeave& out) { return load_leave_state(out) == LeaveLoad::kept; }
+
+LeaveLoad load_leave_state(KeptLeave& out) {
     out = {};
     nvs_handle_t handle = 0;
-    if (nvs_open(::opentrail::targets::heltec_v4_bench::kGroupLeaveNvsNamespace, NVS_READONLY, &handle) != ESP_OK)
-        return false;
+    const auto opened =
+        nvs_open(::opentrail::targets::heltec_v4_bench::kGroupLeaveNvsNamespace, NVS_READONLY, &handle);
+    if (opened == ESP_ERR_NVS_NOT_FOUND) return LeaveLoad::absent;
+    if (opened != ESP_OK) return LeaveLoad::unavailable;
     std::array<std::uint8_t, kLeaveRecordBytes> record{};
     std::size_t size = record.size();
     const auto read = nvs_get_blob(handle, ::opentrail::targets::heltec_v4_bench::kGroupLeaveNvsKey, record.data(),
                                    &size);
     nvs_close(handle);
+    if (read == ESP_ERR_NVS_NOT_FOUND) return LeaveLoad::absent;
+    if (read != ESP_OK && read != ESP_ERR_NVS_INVALID_LENGTH) return LeaveLoad::unavailable;
+    // A record of another shape is not one this board kept: none.
     if (read != ESP_OK || size != record.size() || record[0] != 'O' || record[1] != 'T' || record[2] != 'L' ||
         record[3] != 'V' || record[4] != 1 || (record[5] & ~1U) != 0 ||
         get_le(record.data() + 18, 4) != persistence::configuration_crc32({record.data(), 18}))
-        return false;
+        return LeaveLoad::absent;
     out.keys_held = (record[5] & 1U) != 0;
     out.group = get_le(record.data() + 6, 8);
     out.version = static_cast<std::uint32_t>(get_le(record.data() + 14, 4));
-    return out.group != 0 && out.version != 0;
+    return out.group != 0 && out.version != 0 ? LeaveLoad::kept : LeaveLoad::absent;
 }
 
 bool save_leave(const KeptLeave& leave) {
@@ -435,12 +446,13 @@ bool group_leave_keep(std::uint64_t group, std::uint32_t version) {
     return save_leave(leave);
 }
 
-bool group_leave_kept(std::uint64_t& group, std::uint32_t& version) {
+int group_leave_kept(std::uint64_t& group, std::uint32_t& version) {
     KeptLeave leave{};
-    if (!load_leave(leave)) return false;
+    const auto loaded = load_leave_state(leave);
+    if (loaded != LeaveLoad::kept) return loaded == LeaveLoad::absent ? 0 : -1;
     group = leave.group;
     version = leave.version;
-    return true;
+    return 1;
 }
 
 void group_leave_done(std::uint64_t group) {

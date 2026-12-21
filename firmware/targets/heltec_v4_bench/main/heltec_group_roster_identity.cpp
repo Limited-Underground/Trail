@@ -173,11 +173,26 @@ bool sign_successor_with_enrollment_identity(const security_evaluation::Enrollme
     if (group_roster::ended(next)) {
         // I-158 / D-231: the "group ended" roster, nothing else changed.
         if (!group_roster::end_group(previous, crypto, expected)) return false;
-    } else {
-        if (next.member_count != previous.member_count + 1) return false;
+    } else if (next.member_count == previous.member_count + 1) {
         const auto& added = next.members[next.member_count - 1];
         if (!group_roster::add_member(previous, crypto, added.key,
                 {reinterpret_cast<const char*>(added.alias.data()), added.alias_bytes}, expected)) return false;
+    } else if (next.member_count + 1 == previous.member_count) {
+        // D-337 (I-425, bench 2026-12-21): a member's leave takes exactly that
+        // member off (never the admin, member 0); nothing else changes.
+        const group_roster::Member* gone = nullptr;
+        for (std::size_t i = 1; i < previous.member_count; ++i) {
+            if (group_roster::listed(next, previous.members[i].key)) continue;
+            if (gone != nullptr) return false;
+            gone = &previous.members[i];
+        }
+        if (gone == nullptr || !group_roster::remove_member(previous, crypto, gone->key, expected)) return false;
+    } else if (next.member_count == previous.member_count && previous.member_count > 1) {
+        // D-338 (I-427): a listed member let back in: the same members, and
+        // nothing else changes.
+        if (!group_roster::readmit_member(previous, crypto, previous.members[1].key, expected)) return false;
+    } else {
+        return false;
     }
     std::array<std::uint8_t, kRosterInputBytes> want{}, have{};
     const auto want_size = roster_signing_input(expected, want.data(), want.size());

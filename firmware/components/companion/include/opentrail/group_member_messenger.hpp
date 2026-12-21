@@ -161,11 +161,12 @@ public:
         (void)version;
         return false;
     }
-    // The kept leave, if any.
-    [[nodiscard]] virtual bool kept_leave(std::uint64_t& group, std::uint32_t& version) {
+    // The kept leave, if any (unavailable: the store could not be read now).
+    enum class KeptLeave : std::uint8_t { none, kept, unavailable };
+    [[nodiscard]] virtual KeptLeave kept_leave(std::uint64_t& group, std::uint32_t& version) {
         (void)group;
         (void)version;
-        return false;
+        return KeptLeave::none;
     }
     // The admin acknowledged the leave (or it is no longer needed): the kept
     // record goes, and (D-340) pair keys a Stop Trust left for the leave go too.
