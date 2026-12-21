@@ -76,4 +76,21 @@ Every family of frames one board sends another carries its own version: there is
 - **When boards first meet,** they exchange their steps and feature bits: in the QR join admissions, in F5 pairing and in introduced pairs. Between two boards a feature is used only when both advertise its bit, kept per pair.
 - **When one board is outside the other's window,** the exchange ends with a reason, and the phone says which device needs updating.
 
-The per-family table and the remaining V1 changes (a version on the group plaintext, two decoder fixes, the step exchange) are tracked in the V1 version check work, part B.
+| Family | Magic | Version field | V1 version |
+|---|---|---|---|
+| Link-test beacon | `OTLT` | byte 4 | 1 |
+| People nearby | `O D` | byte 2 | 1 |
+| F5 board pairing | `O P` | high nibble of byte 2 | 1 (pairing), 2 and 3 (completions) |
+| QR join | `OTGJ` | byte 4 | 1 |
+| QR join Noise | `OTGN` | byte 4 | 1 |
+| Introduced pairs | `OTGP` | byte 4 | 1 |
+| F5 rekey and direct conversation start | `OTF5` | byte 4 | 2 |
+| Pair packet (Packet-v1: group, direct, F5 status) | `O T`, binary byte 2, header 44 at byte 5 | byte 2 | 1 |
+
+`firmware/components/protocol/include/opentrail/air_frame_version.hpp` names them. A frame of a known family with a higher version is from a newer partner. It is ignored, counted, and never parsed or answered.
+
+Inner payloads travel inside an authenticated pair packet and are checked after decryption:
+- group plaintext: the kind byte selects the family; text (group frame byte 0) and position (`OTLP` byte 4) carry their own version; roster pieces carry the signed roster's format version; the Leave's signature domain names its version. A changed layout takes a new kind number;
+- direct text `OTXT` and receipt `OTCR`: byte 4.
+
+The step exchange when boards first meet is part B2 of the V1 version check.
