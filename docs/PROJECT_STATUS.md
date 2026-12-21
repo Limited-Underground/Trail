@@ -421,6 +421,8 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+End chat leaves this phone's location sharing as it was (I-431 app side, D-335; bench D9 recheck pending; [progress
+entry](PROGRESS_LOG.md#ot-0538-end-chat-leaves-this-phones-location-sharing-as-it-was-i-431-app-side-d-335)).
 Text with no colour of its own draws in the look's text colour, not black (I-429; phone look check pending;
 [progress
 entry](PROGRESS_LOG.md#ot-0531-text-with-no-colour-of-its-own-draws-in-the-looks-text-colour-not-black-i-429)).

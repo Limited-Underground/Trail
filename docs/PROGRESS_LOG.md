@@ -4,6 +4,16 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-20
 
+### OT-0538 End chat leaves this phone's location sharing as it was (I-431 app side, D-335)
+
+Part of #100. Desk work; no board or phone touched. The board part of I-431 is with the firmware session.
+
+- I-431 (2026-12-20 scenario review): End in Chat options still turned the ender's own location sharing off, against D-335 ("Ending chat does one thing. It ends chat. Nothing else changes. If sharing location is on, it stays on").
+- The End confirmation no longer sends Stop sharing. Block is unchanged.
+- After the device confirms an End, a Stop sharing still waiting for that device is no longer dropped: End no longer stops sharing, so the Stop the person tapped stays and goes. The chat's pin and its share-when-ready choice are cleared as before.
+- The End row and dialog texts say nothing about sharing (checked).
+- Checks: `V1ChatOptionsUiTest.endingTheChatLeavesSharingOn`, with `BleCompanionRuntimeTest`, `BleDirectSessionTest`, `V1EndRemoveBlockTest` and `V1PendingStopsTest`; full Android matrix (see PR).
+
 ### OT-0531 Text with no colour of its own draws in the look's text colour, not black (I-429)
 
 Part of #100. Desk work; no board or phone touched.
