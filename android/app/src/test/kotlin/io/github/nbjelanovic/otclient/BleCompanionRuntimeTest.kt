@@ -1816,6 +1816,55 @@ class BleCompanionRuntimeTest {
         f.runtime.close()
     }
 
+    // D-339 item 1.5: the strip's LoRa arrows. Readings every few seconds only while an app screen is in front and the
+    // device reports radio counters; a device without them keeps the 30 s pace (no extra reads).
+    @Test fun theStripReadsTheRadioEveryFewSecondsOnlyWhenTheDeviceReportsIt() {
+        val f = ConfigurationFixture(profile = 5, parameterSupport = true)
+        f.name(); f.clock()
+        f.runtime.setStatusRefreshForeground(true)
+        f.scheduler.advanceBy(0)
+        f.statusReply(f.readySession().snapshot)
+        f.respond(0x8b, parameterPage(parameterRecord(1), 0))
+        f.respond(0x8b, parameterPage(parameterRecord(1), 1))
+        val idle = f.gatt.commands.size
+        f.scheduler.advanceBy(STATUS_REFRESH_INTERVAL_MILLIS - 1)
+        assertEquals(idle, f.gatt.commands.size, "no radio counters: the normal pace")
+        f.now += STATUS_REFRESH_INTERVAL_MILLIS
+        f.scheduler.advanceBy(1)
+        assertEquals(idle + 1, f.gatt.commands.size)
+        f.statusReply(f.readySession().snapshot)
+        f.respond(0x8b, parameterPage(radioRecord(2, tx = 5, rx = 7), 0))
+        f.respond(0x8b, parameterPage(radioRecord(2, tx = 5, rx = 7), 1))
+        assertEquals(2L, f.readySession().deviceParameters?.snapshot?.sequence)
+        assertEquals(5L, f.readySession().deviceParameters?.snapshot?.radioCounters?.value?.txCompleted)
+        assertNull(f.readySession().deviceParameters?.previousRadio, "the link's first radio reading")
+        val fast = f.gatt.commands.size
+        f.scheduler.advanceBy(DIAGNOSTICS_REFRESH_INTERVAL_MILLIS - 1)
+        assertEquals(fast, f.gatt.commands.size)
+        f.now += DIAGNOSTICS_REFRESH_INTERVAL_MILLIS
+        f.scheduler.advanceBy(1)
+        assertEquals(fast + 1, f.gatt.commands.size)
+        f.statusReply(f.readySession().snapshot)
+        f.respond(0x8b, parameterPage(radioRecord(3, tx = 6, rx = 7), 0))
+        f.respond(0x8b, parameterPage(radioRecord(3, tx = 6, rx = 7), 1))
+        assertEquals(5L, f.readySession().deviceParameters?.previousRadio?.txCompleted)
+        assertEquals(6L, f.readySession().deviceParameters?.snapshot?.radioCounters?.value?.txCompleted)
+        // No screen in front: no reads at all.
+        f.runtime.setStatusRefreshForeground(false)
+        val background = f.gatt.commands.size
+        f.scheduler.advanceBy(3 * DIAGNOSTICS_REFRESH_INTERVAL_MILLIS)
+        assertEquals(background, f.gatt.commands.size)
+        f.runtime.close()
+    }
+
+    private fun radioRecord(sequence: Int, tx: Int, rx: Int): ByteArray =
+        parameterRecord(sequence).also {
+            java.nio.ByteBuffer.wrap(it).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                putInt(24, 1 or 0b1000)
+                putInt(64, tx); putInt(68, tx); putInt(72, rx)
+            }
+        }
+
     @Test fun diagnosticsWaitsForAScreenAndForTheTextLane() {
         val f = ConfigurationFixture(profile = 5, parameterSupport = true)
         f.name(); f.clock()

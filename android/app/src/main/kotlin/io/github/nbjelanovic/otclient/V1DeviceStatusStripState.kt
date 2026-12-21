@@ -20,8 +20,13 @@ data class V1DeviceStatusStripState(
     val satellites: Int?,
     val batteryPercent: Int?,
     val externalPower: Boolean?,
+    /** D-339 item 1.5: the device's LoRa radio sent / received a frame since the reading before; null: no reading. */
     val transmitting: Boolean?,
     val receiving: Boolean?,
+    /** D-339 item 1.4: not connected yet, but connecting or reconnecting to the device. */
+    val linkConnecting: Boolean = false,
+    /** Which reading [transmitting] and [receiving] come from, so the strip lights the arrows once per reading. */
+    val radioReading: Long? = null,
 ) {
     init {
         require(satellites == null || satellites in 0..99)
@@ -51,9 +56,17 @@ data class V1DeviceStatusStripState(
 
 internal object V1DeviceStatusStripProjector {
     fun from(state: TrailAppUiState): V1DeviceStatusStripState {
-        val ready = (state as? TrailAppUiState.BluetoothDevice)?.runtimeState as? BleRuntimeState.Ready
-            ?: return V1DeviceStatusStripState.disconnected()
-        val parameters = ready.session.deviceParameters?.snapshot
+        val runtime = (state as? TrailAppUiState.BluetoothDevice)?.runtimeState
+        val ready = runtime as? BleRuntimeState.Ready
+            ?: return V1DeviceStatusStripState.disconnected().copy(linkConnecting = when (runtime) {
+                is BleRuntimeState.Connecting, is BleRuntimeState.Negotiating, is BleRuntimeState.Reconnecting,
+                BleRuntimeState.FindingReturningOwner, is BleRuntimeState.AwaitingAuthorization -> true
+                else -> false
+            })
+        val reading = ready.session.deviceParameters
+        val parameters = reading?.snapshot
+        val radio = parameters?.radioCounters?.value
+        val before = reading?.previousRadio
         val gnss = parameters?.gnss?.value
         val gps = ready.session.snapshot.gnss.toDeviceStatus()
         return V1DeviceStatusStripState(
@@ -66,8 +79,11 @@ internal object V1DeviceStatusStripProjector {
                 DeviceParameterPowerSource.BATTERY_ONLY -> false
                 else -> true.takeIf { ready.session.snapshot.power == CompanionPowerState.EXTERNAL }
             },
-            transmitting = null,
-            receiving = null,
+            // D-339 item 1.5: completed sends (an attempt can be refused before anything goes on air) and received
+            // frames. Any change counts: the 32-bit counters may wrap. The first reading of a link has no baseline.
+            transmitting = radio?.let { now -> before != null && now.txCompleted != before.txCompleted },
+            receiving = radio?.let { now -> before != null && now.rxFrames != before.rxFrames },
+            radioReading = parameters?.sequence?.takeIf { radio != null },
         )
     }
 

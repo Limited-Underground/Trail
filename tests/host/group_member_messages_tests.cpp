@@ -211,9 +211,14 @@ public:
         for (int i = 3; i >= 0; --i) version = (version << 8) | found->second[8 + i];
         return KeptLeave::kept;
     }
-    unsigned leaves_done{0};
+    unsigned leaves_done{0}, leaves_dropped{0};
     void leave_done(std::uint64_t) override {
         ++leaves_done;
+        kv_.committed.erase("test_leave");
+    }
+    // #549 review: the record goes, kept pair keys stay.
+    void leave_dropped(std::uint64_t) override {
+        ++leaves_dropped;
         kv_.committed.erase("test_leave");
     }
     bool refuse_remove{false};
@@ -1368,8 +1373,8 @@ void test_member_leave_replay_after_rejoin() {
     w.boards = {&a, &b};
     const auto sent = b.messenger->counters().leaves_sent;
     w.run(300);
-    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::none && b.port->leaves_done >= 1,
-           "the stale leave is dropped and its record erased");
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::none && b.port->leaves_dropped >= 1,
+           "the stale leave is dropped and its record erased (keys kept)");
     expect(b.messenger->counters().leaves_sent == sent && a.port->removals == 1, "nothing more went");
     expect(a.port->view(kGroup, view) && view.member_count == 2, "B is still listed");
     // Sent anyway (an old copy on the air), A refuses it by version: no ACK,
@@ -1407,8 +1412,9 @@ void test_member_leave_unseen_removal_then_readded() {
     w.run(300);
     companion::GroupMemberView view{};
     expect(b.port->view(kGroup, view) && view.version == 4, "B holds roster 4");
-    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::none && b.port->leaves_done == 1,
-           "the leave is over and its record erased");
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::none && b.port->leaves_dropped == 1 &&
+               b.port->leaves_done == 0,
+           "the leave is over and its record erased, keys kept");
     std::uint64_t g = 0;
     std::uint32_t v = 0;
     expect(b.port->kept_leave(g, v) == Port::KeptLeave::none, "no kept leave");
@@ -1486,6 +1492,34 @@ void test_member_leave_restart_and_stop_trust() {
     std::fprintf(stderr, "  leave across restart and Stop Trust: ok\n");
 }
 
+// #549 review: a rejoin by re-admission keeps B's added_in, so the roster
+// cannot end B's waiting leave; B's own completed QR join does (record only),
+// and the admin never removes B for it.
+void test_member_leave_ends_on_own_rejoin() {
+    Board a(76), b(86);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    w.apart = true;
+    expect(b.messenger->request_leave(kGroup), "B's leave waits (A away)");
+    w.run(50);
+    // B lost the group and joined again: A re-admitted it (roster 3, same
+    // members, B still added in 2), and B's board completed the join.
+    a.port->hold(make_roster(3, {a.key, b.key}));
+    a.messenger->invalidate();
+    b.messenger->join_completed(kGroup);
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::none, "the leave is over");
+    expect(b.port->leaves_dropped == 1 && b.port->leaves_done == 0, "record erased, keys kept");
+    w.apart = false;
+    w.run(300);
+    expect(a.port->removals == 0, "A never removes B for the old leave");
+    b.messenger->join_completed(kGroup + 1);  // another group: nothing
+    expect(b.port->leaves_dropped == 1, "unchanged");
+    std::fprintf(stderr, "  leave ends on own rejoin: ok\n");
+}
+
 int main() {
     test_lanes();
     test_lost_lanes();
@@ -1515,6 +1549,7 @@ int main() {
     test_member_leave_restart_and_stop_trust();
     test_member_leave_unseen_removal_then_readded();
     test_member_leave_removal_fails_then_works();
-    std::printf("PASS 28 F8 member message groups\n");
+    test_member_leave_ends_on_own_rejoin();
+    std::printf("PASS 29 F8 member message groups\n");
     return 0;
 }

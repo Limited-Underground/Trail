@@ -60,6 +60,17 @@
     <string name="group_join_rule_preferred">Članove ove grupe molimo da dele svoju lokaciju. Možeš da se pridružiš u svakom slučaju i to kasnije promeniš.</string>
     <string name="group_join_rule_required">Ova grupa traži deljenje lokacije. Tvoj uređaj deli tvoju lokaciju sa grupom, i kad je MeshTrail zatvoren, dok ga ne isključiš ili ne napustiš grupu. Za pridruživanje pristani i pusti da telefon pronađe svoj GPS položaj.</string>
     <string name="group_join_rule_unknown">Pravilo lokacije ove grupe nije poznato.</string>
+    <string name="strip_link_disconnected">Uređaj nije povezan</string>
+    <string name="strip_link_connecting">Povezivanje sa uređajem</string>
+    <string name="strip_link_connected">Uređaj je povezan</string>
+    <string name="strip_gps_strong">GPS: jak signal</string>
+    <string name="strip_gps_good">GPS: dobar signal</string>
+    <string name="strip_gps_weak">GPS: slab signal</string>
+    <string name="strip_gps_old">GPS: položaj je star</string>
+    <string name="strip_gps_searching">GPS: traži</string>
+    <string name="strip_gps_none">GPS: nema podataka</string>
+    <string name="strip_satellites">sateliti: %1$d</string>
+    <string name="strip_satellites_unavailable">sateliti nisu dostupni</string>
     <string name="group_leaving">Izlazak je u toku. Grupa će se prikazati kao uklonjena kada te uređaj administratora ukloni iz nje.</string>
     <string name="group_stop_here_now">Odmah prestani da koristiš ovu grupu na ovom telefonu</string>
     <string name="launch_heading_first">MeshTrail se priprema</string>

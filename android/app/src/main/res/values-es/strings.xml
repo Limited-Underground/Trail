@@ -60,6 +60,17 @@
     <string name="group_join_rule_preferred">En este grupo se pide compartir la ubicación. Puedes unirte de todos modos y cambiarlo después.</string>
     <string name="group_join_rule_required">Este grupo exige compartir la ubicación. Tu dispositivo comparte tu ubicación con el grupo, también con MeshTrail cerrado, hasta que lo desactives o salgas del grupo. Para unirte, acepta y deja que tu teléfono encuentre su posición GPS.</string>
     <string name="group_join_rule_unknown">Se desconoce la regla de ubicación de este grupo.</string>
+    <string name="strip_link_disconnected">Dispositivo no conectado</string>
+    <string name="strip_link_connecting">Conectando con el dispositivo</string>
+    <string name="strip_link_connected">Dispositivo conectado</string>
+    <string name="strip_gps_strong">GPS: señal fuerte</string>
+    <string name="strip_gps_good">GPS: buena señal</string>
+    <string name="strip_gps_weak">GPS: señal débil</string>
+    <string name="strip_gps_old">GPS: posición antigua</string>
+    <string name="strip_gps_searching">GPS: buscando</string>
+    <string name="strip_gps_none">GPS: sin datos</string>
+    <string name="strip_satellites">satélites: %1$d</string>
+    <string name="strip_satellites_unavailable">satélites no disponibles</string>
     <string name="group_leaving">Saliendo. El grupo aparecerá como eliminado cuando el dispositivo del administrador te quite de él.</string>
     <string name="group_stop_here_now">Dejar de usar este grupo en este teléfono ahora</string>
     <string name="launch_heading_first">Preparando MeshTrail</string>
