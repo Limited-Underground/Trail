@@ -18,6 +18,15 @@ Part of #100. Desk work; no board touched.
   a chat started again carries it and the old one lapses); Native and SecurityNative shards; Heltec V4 bench and
   Link Test builds.
 
+### OT-0539 A QR join the devices stopped says it didn't happen and what to do (I-432)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-432 (2026-12-20 bench, merge 3b801ea): the admin's board had no room for the new pair's keys ("pair keys: staged=0 (status=2)") and both boards stopped the join. The joiner's Note20 still said "Your device accepted the invitation to req4. Joining finishes when your device reaches the group's administrator device."
+- The board reports a stopped join only as Join progress CANCELLED (firmware `board_group_join_runtime.cpp`: an aborted join is reported as cancelled), with no reason. Its two reserved bytes could carry one in a later firmware change.
+- Now, once the device reports the join ended (joined, stopped or failed), the "Joining finishes…" note goes. The join card says what happened. Joiner: "The join didn't happen. You were not added to the group. One of the devices stopped it: the administrator's device may have no room for another member, or the join was cancelled. Ask the administrator for a new invitation." Administrator: the same, with "Clear an ended or removed group to make room, then make a new invitation."
+- Checks: `BleGroupInviteJoinSessionTest.aJoinTheDevicesStoppedNoLongerSaysJoiningFinishesLater` with the group session and panel tests; full Android matrix (see PR).
+
 ### OT-0538 End chat leaves this phone's location sharing as it was, and a new chat shares again (I-431 app side, D-335, D-346)
 
 Part of #100. Desk work; no board or phone touched. The board part of I-431 is with the firmware session.
