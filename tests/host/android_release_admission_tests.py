@@ -650,13 +650,33 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     assert pending_stops.count("file.startWrite()") == 1
     for forbidden in ("latitude", "longitude", "Latitude", "PhoneLocationFix", "text.text", "V1DirectMessage"):
         assert forbidden not in pending_stops, forbidden
+    # D-346 (owner, 2026-12-20; I-431): whom this phone shares its location with, so a new chat with that person
+    # shares again by itself. One private file, not backed up, holding only the other device's public identity key
+    # and the on flag. Never a position, message, name or other location data.
+    shared_people_path = package / "V1RememberedSharing.kt"
+    shared_people = production_by_path[shared_people_path]
+    for required in (
+        'const val FILE_NAME = "v1-shared-people"',
+        'const val HEADER = "MTP1"',
+        'const val PREVIOUS_NAME = "v1-shared-people.previous"',
+        "file.baseFile.resolveSibling(PREVIOUS_NAME)",
+        "const val MAX_BYTES = 8 * 1024L",
+        "const val MAX_PEOPLE = 64",
+        'storage?.save(people.map { "$it:1" }.toSet())',
+    ):
+        assert required in shared_people, required
+    assert re.findall(r"stream\.write\(([^\n]+)\)", shared_people) == ["bytes"]
+    assert shared_people.count("file.startWrite()") == 1
+    for forbidden in ("latitude", "longitude", "Latitude", "PhoneLocationFix", "text.text", "V1DirectMessage",
+                      "deviceName", "alias"):
+        assert forbidden not in shared_people, forbidden
     for path, source in production_by_path.items():
         if path not in (support_path, history_path):
             assert forbidden_file_class.search(source) is None
         if path != support_path:
             assert "cacheDir" not in source
         if path in (package / "AndroidV1InboxStorage.kt", outbox_path, contacts_path, direct_chats_path,
-                    pending_stops_path):
+                    pending_stops_path, shared_people_path):
             assert source.count("noBackupFilesDir") == 1
             assert "AtomicFile(context.noBackupFilesDir.resolve(FILE_NAME))" in source
         elif path != history_owner_path:
