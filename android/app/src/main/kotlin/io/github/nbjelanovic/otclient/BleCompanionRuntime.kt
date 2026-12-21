@@ -2927,28 +2927,38 @@ class BleCompanionRuntime(
         if (key.kind != LocationAudienceKind.DIRECT) null
         else directChatStore.model.conversations.firstOrNull { V1PendingStops.directKey(it.binding) == key }?.binding?.peer
 
-    /** D-346: chats whose remembered sharing was turned on on this link, and when a refused one may go again. */
-    private val rememberedShareTried = HashMap<V1LocationKey, Long>()
+    /**
+     * D-346: the chats (by location key and generation) whose remembered sharing was turned on on this link, and when a
+     * refused one may go again. 2026-12-21 bench: a chat the other side started again kept its key, so keyed by the key
+     * alone the share was never sent for the new chat; each new generation of a chat is a new chat here.
+     */
+    private val rememberedShareTried = HashMap<Pair<V1LocationKey, ULong>, Long>()
 
     /**
      * D-346 (I-431): a Ready chat with a person this phone shares with (remembered when sharing was turned on, kept
-     * through End, D-335) gets Share on by itself, once per chat on this link, whatever screen is open. A chat the
-     * device already shares with is left as it is; a refusal ("not now") is tried again [REMEMBERED_SHARE_RETRY_MS]
-     * later.
+     * through End, D-335) gets Share on by itself, once per chat on this link, whatever screen is open: a chat set up
+     * by a code, started again from Contacts, or started again by the other side (D-306). A Share on for a chat the
+     * device already shares with changes nothing. A refusal ("not now") is tried again [REMEMBERED_SHARE_RETRY_MS]
+     * later. A chat the device reports sharing with also remembers the person (sharing turned on before D-346).
      */
     private fun sendRememberedShares(session: BleConfigurationSession) {
         val keys = session.locationKeys()
         val now = confirmationClockMillis()
         for (chat in directChatStore.model.conversations) {
-            if (!chat.composerEnabled || !V1RememberedSharing.shares(chat.binding.peer)) continue
+            if (!chat.composerEnabled) continue
             val key = V1PendingStops.directKey(chat.binding) ?: continue
-            if (key !in keys || (rememberedShareTried[key] ?: Long.MIN_VALUE) > now) continue
+            if (key !in keys) continue
+            if (locationStaysOn.status(key).on && !V1PendingStops.waitingFor(chat.binding)) {
+                V1RememberedSharing.remember(chat.binding.peer)
+            }
+            if (!V1RememberedSharing.shares(chat.binding.peer)) continue
+            val tried = key to chat.generation
+            if ((rememberedShareTried[tried] ?: Long.MIN_VALUE) > now) continue
             if (V1PendingStops.waitingFor(chat.binding)) continue  // a Stop the person tapped wins
-            rememberedShareTried[key] = Long.MAX_VALUE
-            if (locationStaysOn.status(key).on) continue
+            rememberedShareTried[tried] = Long.MAX_VALUE
             locationStaysOn.turnedOn(key)
             locationCommands.queue(key, CompanionLocationOperation.SHARE_ON) { status ->
-                if (status != CompanionLocationStatus.OK) rememberedShareTried[key] = confirmationClockMillis() +
+                if (status != CompanionLocationStatus.OK) rememberedShareTried[tried] = confirmationClockMillis() +
                     REMEMBERED_SHARE_RETRY_MS
             }
         }
