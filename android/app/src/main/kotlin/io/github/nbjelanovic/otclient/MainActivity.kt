@@ -146,7 +146,11 @@ open class MainActivity : ComponentActivity() {
         val launch = V1Launch(
             V1LaunchKind.of(freshInstall, displayPreferences.lastVersionRun(), version),
             openStores = ::openPhoneStores,
-            finished = { displayPreferences.setLastVersionRun(version) },
+            finished = {
+                V1LaunchShown.done = true
+                displayPreferences.setLastVersionRun(version)
+            },
+            alreadyShown = V1LaunchShown.done,
         )
         setContent {
             LaunchedEffect(lookChoice.look) { configureTrailWindow(this@MainActivity, lookChoice.look) }
