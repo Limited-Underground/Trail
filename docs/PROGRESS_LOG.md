@@ -51,6 +51,18 @@ neither board.
   `factory_reset_target_composition_tests.py`; Native and SecurityNative shards; Heltec V4 bench and Link Test
   builds.
 
+### OT-0535 Group roster views and location upkeep read every 10 minutes as a safety net (I-418)
+
+Part of #100. Desk work; no board touched. From the 2026-12-20 bench of `32338761` (#545).
+
+- With #545 each board kept one group pass of about 0.9 s every 60 s (A: views 675 ms and the admin question
+  223 ms; B: 710 and 240 ms, with four groups), and the location upkeep about 210 ms in the window before it.
+- Every roster the board stores already makes both read again at once (`roster_stored`), so the periodic readings
+  are only a safety net: the messenger's views (`kViewMs`) and the location upkeep (`kMaintainMs`) now run every
+  10 minutes.
+- Checks: SecurityNative (F8 member messages, I-159 introduced pairs) and Native (protected location owner)
+  shards; Heltec V4 bench and Link Test builds.
+
 ### OT-0540 The logo screen shows again when Android reopens the app in a new process, as after an update (I-433)
 
 Part of #100. Desk work; no board or phone touched.

@@ -362,6 +362,8 @@ bench pending;
 Group rosters are now read again when they change (and every 60 s as a safety net), not every 10 s (I-418;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0528-group-rosters-are-read-when-they-change-not-every-10-s-i-418-group-re-reads)).
+The safety-net readings now come every 10 minutes (I-418; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0535-group-roster-views-and-location-upkeep-read-every-10-minutes-as-a-safety-net-i-418)).
 A request to start again, and the link beacons, now go while a chat waits for an unanswered key renewal, instead of
 waiting about 2 minutes for it to end (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0512-a-request-to-start-again-goes-while-the-chat-waits-for-an-unanswered-renewal-i-419-board-side)).
