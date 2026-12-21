@@ -16,6 +16,35 @@ Part of #100. Desk work; no board touched. From the 2026-12-20 bench of `3233876
 - Checks: SecurityNative (F8 member messages, I-159 introduced pairs) and Native (protected location owner)
   shards; Heltec V4 bench and Link Test builds.
 
+### OT-0540 The logo screen shows again when Android reopens the app in a new process, as after an update (I-433)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-433 (2026-12-20 bench, merge 3b801ea, Note20): after the app update the app opened straight on the Device tab with no logo screen.
+- Cause: the logo screen's "done" was kept in saved state. Android restores saved state when it reopens the app's task in a new process (as after an update, or after the system ended the process), so the logo, its "Updated to" heading and its checks were skipped.
+- Now, with the activity's launch, the logo follows the app process: shown once per process (a rotation does not show it again), and shown again in every new process, whatever saved state Android restores. Screens without the activity's launch (single screens in tests) keep saved state as before.
+- Checks: `V1LaunchAfterRestoreTest` (saved state restored into a new process shows the logo again; failed before the change; a rebuilt screen in the same process does not), `V1LaunchScreenTest`, `V1RotationKeepsBoardLinkTest`, `MeshTrailLookUiTest`, `TrailTextColourTest`; full Android matrix (see PR).
+
+### OT-0539 A QR join the devices stopped says it didn't happen and what to do (I-432)
+
+Part of #100. Desk work; no board or phone touched.
+
+- I-432 (2026-12-20 bench, merge 3b801ea): the admin's board had no room for the new pair's keys ("pair keys: staged=0 (status=2)") and both boards stopped the join. The joiner's Note20 still said "Your device accepted the invitation to req4. Joining finishes when your device reaches the group's administrator device."
+- The board reports a stopped join only as Join progress CANCELLED (firmware `board_group_join_runtime.cpp`: an aborted join is reported as cancelled), with no reason. Its two reserved bytes could carry one in a later firmware change.
+- Now, once the device reports the join ended (joined, stopped or failed), the "Joining finishes…" note goes. The join card says what happened. Joiner: "The join didn't happen. You were not added to the group. One of the devices stopped it: the administrator's device may have no room for another member, or the join was cancelled. Ask the administrator for a new invitation." Administrator: the same, with "Clear an ended or removed group to make room, then make a new invitation."
+- Checks: `BleGroupInviteJoinSessionTest.aJoinTheDevicesStoppedNoLongerSaysJoiningFinishesLater` with the group session and panel tests; full Android matrix (see PR).
+
+### OT-0538 End chat leaves this phone's location sharing as it was, and a new chat shares again (I-431 app side, D-335, D-346)
+
+Part of #100. Desk work; no board or phone touched. The board part of I-431 is with the firmware session.
+
+- I-431 (2026-12-20 scenario review): End in Chat options still turned the ender's own location sharing off, against D-335 ("Ending chat does one thing. It ends chat. Nothing else changes. If sharing location is on, it stays on").
+- The End confirmation no longer sends Stop sharing. Block is unchanged.
+- After the device confirms an End, a Stop sharing still waiting for that device is no longer dropped: End no longer stops sharing, so the Stop the person tapped stays and goes. The chat's pin and its share-when-ready choice are cleared as before.
+- The End row and dialog texts say nothing about sharing (checked).
+- D-346 (owner, 2026-12-20): the phone remembers whom it shares its location with, by the other device's key. Turning sharing on in a chat remembers the person; Stop sharing forgets them. When a new chat with a remembered person is Ready, the connected-device service sends Share on for it by itself, once per chat on the link, whatever screen is open. A Stop still waiting for that device wins, and a refusal is tried again 5 s later. The list is one app-private file outside backups (`v1-shared-people`) holding only the key and the on flag, at most 64 people, admitted by the release privacy check like D-333's waiting Stops. Tests: `V1RememberedSharingTest`, `BleCompanionRuntimeTest.aNewReadyChatWithAPersonThisPhoneSharesWithSharesAgainByItself`.
+- Checks: `V1ChatOptionsUiTest.endingTheChatLeavesSharingOn`, with `BleCompanionRuntimeTest`, `BleDirectSessionTest`, `V1EndRemoveBlockTest` and `V1PendingStopsTest`; full Android matrix (see PR).
+
 ### OT-0533 The app opens on the logo with its launch checks; no look chooser (visual Batch 1, items 1.1-1.2, D-339)
 
 Part of #100. Desk work; no board or phone touched. Owner decisions D-339 (2026-12-20); the change list is Portfolio/requirements/APP-VISUAL-CHANGES.md, Batch 1.

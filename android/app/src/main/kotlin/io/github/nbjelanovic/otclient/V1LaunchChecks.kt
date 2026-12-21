@@ -79,7 +79,17 @@ internal class V1Launch(
     val openStores: () -> Boolean,
     /** Called once the logo screen closes, so the next launch is not taken for an update. */
     val finished: () -> Unit = {},
+    /**
+     * I-433: the logo screen already closed in this app process (a rotation rebuilt the screen). A new process, also
+     * one Android started to reopen the app's task after an update, shows it again.
+     */
+    val alreadyShown: Boolean = false,
 )
+
+/** I-433: whether this app process already showed the logo screen; kept in memory only, never in saved state. */
+internal object V1LaunchShown {
+    @Volatile var done = false
+}
 
 internal val LocalV1Launch = staticCompositionLocalOf<V1Launch?> { null }
 
