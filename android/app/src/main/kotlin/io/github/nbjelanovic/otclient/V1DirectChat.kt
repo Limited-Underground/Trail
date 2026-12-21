@@ -399,6 +399,14 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     internal val peerLocations = HashMap<CompanionDirectBinding, V1DirectPeerLocation>()
     /** Chosen during the current invitation (requirement 7); moves to [shareWhenReady] when it connects. */
     internal var shareChoice = false
+    /**
+     * I-342: until this elapsed time, the next new contact came from people nearby: this phone's request was answered,
+     * or it accepted someone's request. 0: none. A code chat set up meanwhile is the rare mix-up it allows.
+     */
+    internal var nearbyStartUntil = 0L
+
+    /** I-342: a chat with a person nearby is being set up; the contact it makes is marked as from people nearby. */
+    internal fun nearbyStart() { nearbyStartUntil = elapsedMillis() + NEARBY_START_WINDOW_MILLIS }
     internal val shareWhenReady = HashSet<CompanionDirectBinding>()
     var available: Boolean? = null
         internal set
@@ -537,6 +545,8 @@ internal const val DIRECT_START_EVERY_POLLS = 3
  * who is only away costs little airtime.
  */
 internal const val DIRECT_AUTO_RESTART_MILLIS = 10L * 60_000L
+/** I-342: how long after a nearby request was answered or accepted its new contact counts as from people nearby. */
+internal const val NEARBY_START_WINDOW_MILLIS = 10L * 60_000L
 /** Unanswered or refused location polls in a row before this link stops asking (an older board). */
 internal const val DIRECT_LOCATION_FAILURES_BEFORE_OFF = 3
 /** I-334: typed texts that may wait behind the person's earlier request (chats and groups); one more is turned away and says why. */
@@ -905,7 +915,10 @@ internal class BleDirectSession(
                     val begin = model.startAgain(result.role, result.code, expected)
                     // I-373: which way the start went, in the operation log (by name only).
                     if (expected != null) store.people.log(if (begin != null) V1RestartStep.START_READ else V1RestartStep.START_BUSY)
-                    if (accepted && begin != null) store.requests.started()
+                    if (accepted && begin != null) {
+                        store.requests.started()
+                        store.nearbyStart()  // I-342: someone nearby asked and this phone accepted
+                    }
                     begin?.let {
                         store.people.againConnecting()
                         queue.addFirst(it)
@@ -995,7 +1008,12 @@ internal class BleDirectSession(
                     else -> chat?.let { model.deliveryUnknown(it.binding, command.messageId) }
                 }
             }
-            people(command) -> store.people.onResult(command, result)?.let { queue.addFirst(it) }
+            people(command) -> {
+                val wasAnswered = store.people.askAnswered
+                store.people.onResult(command, result)?.let { queue.addFirst(it) }
+                // I-342: this phone's request to a person nearby was answered; their chat follows.
+                if (!wasAnswered && store.people.askAnswered) store.nearbyStart()
+            }
             command is CompanionDirectCommand.ReadRequest || command is CompanionDirectCommand.Answer -> {
                 store.requests.onResult(command, result)?.let { notify(it) }
                 if (store.requests.accepted) queue.addFirst(CompanionDirectCommand.ReadStart)
@@ -1029,7 +1047,12 @@ internal class BleDirectSession(
                 if (result is CompanionDirectResult.Conversation && result.state == CompanionDirectState.READY) {
                     result.binding?.let { chat ->
                         val name = model.conversation(chat)?.deviceName.orEmpty()
-                        store.contacts.remember(chat.peer, name, source = MeshTrailContactSource.CODE)
+                        // I-342: a new contact from a chat started with a person nearby says so; otherwise by code. A
+                        // contact already known keeps the source it was added with.
+                        val isNew = store.contacts.find(chat.peer) == null
+                        val nearby = isNew && store.nearbyStartUntil != 0L && store.elapsedMillis() < store.nearbyStartUntil
+                        val source = if (nearby) MeshTrailContactSource.NEARBY else MeshTrailContactSource.CODE
+                        if (store.contacts.remember(chat.peer, name, source = source) && nearby) store.nearbyStartUntil = 0L
                     }
                 }
                 if (result is CompanionDirectResult.Plain) afterPlain(command, result.status, request.user)

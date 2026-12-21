@@ -67,6 +67,29 @@ class V1DirectChatNameTest {
     }
 
     @Test
+    fun aChatStartedWithAPersonNearbyAddsTheContactAsFromPeopleNearby() {
+        // I-342: every chat was added to Contacts as "Added by code", also one started from Add a person.
+        val h = Harness()
+        h.store.elapsedMillis = { h.now }
+        h.session.connected()
+        h.store.nearbyStart()  // this phone's request to a person nearby was answered, or it accepted theirs
+        h.reads(read(CompanionDirectState.READY, 5uL, "Ana"))
+        assertEquals(MeshTrailContactSource.NEARBY, h.store.contacts.find(peer)?.source)
+        assertEquals(0L, h.store.nearbyStartUntil, "used by the one contact it made")
+    }
+
+    @Test
+    fun aNearbyStartLongAgoDoesNotMarkALaterCodeChat() {
+        val h = Harness()
+        h.store.elapsedMillis = { h.now }
+        h.session.connected()
+        h.store.nearbyStart()
+        h.now += NEARBY_START_WINDOW_MILLIS
+        h.reads(read(CompanionDirectState.READY, 5uL, "Ana"))
+        assertEquals(MeshTrailContactSource.CODE, h.store.contacts.find(peer)?.source)
+    }
+
+    @Test
     fun aChatIsNamedByTheOtherDevicesOwnNameOnceItCame() {
         val h = Harness()
         h.session.connected()
