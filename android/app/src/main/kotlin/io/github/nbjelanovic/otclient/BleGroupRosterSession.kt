@@ -17,6 +17,12 @@ internal const val GROUP_ACTION_NOT_STARTED = "The group request could not start
 internal const val GROUP_RECORDS_FULL = "This device has kept records of too many groups. A device reset clears them."
 /** I-199: Create or Join when the device could not check or read its group storage. */
 internal const val GROUP_STORAGE_UNAVAILABLE = "Your device couldn't check its group storage. Restart the device and try again."
+/** I-425: the device took the Leave; the group stays until the administrator's device takes this one off it. */
+internal const val GROUP_LEAVE_SENT = "Your device will tell the administrator's device that you left. " +
+    "The group shows as removed once that device takes you off it."
+/** I-425: the device couldn't take the Leave: no pair with the administrator's device yet, or a leave already waits. */
+internal const val GROUP_LEAVE_UNAVAILABLE = "Your device can't send a leave for this group now. It needs a " +
+    "connection with the administrator's device, and a leave already sent waits until it arrives."
 
 /** Runs on the protected configuration owner. A mutation is never repeated. */
 internal class BleGroupRosterSession(
@@ -52,6 +58,8 @@ internal class BleGroupRosterSession(
     private var issued: V1BoardGroupInvite? = null
     // I-159: groups whose members' pair states are still to be read.
     private val pairsQueue = ArrayDeque<ULong>()
+    // I-425: groups whose Leave the device took on this connection, until a read shows them no longer live.
+    private val leaving = mutableSetOf<ULong>()
     // I-432: the "accepted the invitation" note, until the device says how the join ended.
     private var joinNotice: String? = null
 
@@ -135,6 +143,7 @@ internal class BleGroupRosterSession(
         }?.summary
         return when (action) {
             is V1BoardGroupAction.StopTrust -> current(action.group)?.let { V1BoardGroupAction.StopTrust(it) }
+            is V1BoardGroupAction.Leave -> current(action.group)?.let { V1BoardGroupAction.Leave(it) }
             is V1BoardGroupAction.Forget -> current(action.group)?.let { V1BoardGroupAction.Forget(it) }
             is V1BoardGroupAction.EndGroup -> current(action.group)?.let { V1BoardGroupAction.EndGroup(it) }
             is V1BoardGroupAction.Invite -> current(action.group)?.let { action.copy(group = it) }
@@ -159,6 +168,7 @@ internal class BleGroupRosterSession(
     private fun prepare(action: V1BoardGroupAction): Prepared? {
         val selected = when (action) {
             is V1BoardGroupAction.StopTrust -> action.group
+            is V1BoardGroupAction.Leave -> action.group
             is V1BoardGroupAction.Forget -> action.group
             is V1BoardGroupAction.EndGroup -> action.group
             is V1BoardGroupAction.Invite -> action.group
@@ -197,6 +207,11 @@ internal class BleGroupRosterSession(
                 CompanionGroupOperation.END_GROUP to (CompanionGroupConfigurationCodec.endGroup(checkNotNull(target).scope) ?: return null)
             is V1BoardGroupAction.StopTrust ->
                 CompanionGroupOperation.STOP_TRUST to (CompanionGroupConfigurationCodec.stopTrust(checkNotNull(target).scope) ?: return null)
+            is V1BoardGroupAction.Leave -> {
+                // A leave the device already took waits there; the administrator's device refuses its own (it ends).
+                if (checkNotNull(target).summary.groupId in leaving) return null
+                CompanionGroupOperation.LEAVE_GROUP to (CompanionGroupConfigurationCodec.leaveGroup(target.scope) ?: return null)
+            }
             is V1BoardGroupAction.Forget ->
                 CompanionGroupOperation.FORGET_GROUP to
                     (CompanionGroupConfigurationCodec.forgetGroup(checkNotNull(target).scope) ?: return null)
@@ -483,6 +498,12 @@ internal class BleGroupRosterSession(
                 if (match?.distrusted != true) return fail()
                 "The group was removed from this device."
             }
+            is V1BoardGroupAction.Leave -> {
+                // The device keeps the group until the administrator's new roster arrives (I-425).
+                if (match == null) return fail()
+                if (match.active) leaving += match.groupId
+                GROUP_LEAVE_SENT
+            }
             is V1BoardGroupAction.Forget -> {
                 // I-199: the device read back no group under that scope: its place is free.
                 if (match != null) return fail()
@@ -517,6 +538,7 @@ internal class BleGroupRosterSession(
             invite = invite,
             joinProgress = state.joinProgress,
             createdGroup = created,
+            leaving = stillLeaving(),
         )
         changed()
         startPairs()
@@ -550,6 +572,11 @@ internal class BleGroupRosterSession(
             intent is V1BoardGroupAction.AcceptMember && status == CompanionGroupStatus.REFUSED ->
                 "Your device can't accept this member. Only a member who joined after you needs your OK."
             intent is V1BoardGroupAction.AcceptMember -> "Couldn't confirm the acceptance. Refresh groups and try again."
+            intent is V1BoardGroupAction.Leave && status == CompanionGroupStatus.UNAVAILABLE -> GROUP_LEAVE_UNAVAILABLE
+            intent is V1BoardGroupAction.Leave && status == CompanionGroupStatus.STALE ->
+                "The group changed. Refresh groups and try again."
+            intent is V1BoardGroupAction.Leave ->
+                "Couldn't leave the group. Refresh groups and try again. If it still fails, update your device's software."
             intent is V1BoardGroupAction.Create || intent is V1BoardGroupAction.StopTrust ->
                 "Couldn't confirm the group change. Refresh groups before trying again."
             status == CompanionGroupStatus.UNAVAILABLE ->
@@ -560,6 +587,12 @@ internal class BleGroupRosterSession(
         confirmed = emptyList()
         state = V1BoardGroupState(supported = true, notice = notice)
         changed()
+    }
+
+    /** I-425: a left group stays marked until a read shows it removed (or gone) from the device. */
+    private fun stillLeaving(): Set<ULong> {
+        leaving.retainAll { id -> confirmed.any { it.summary.groupId == id && it.summary.active } }
+        return leaving.toSet()
     }
 
     private fun clearTransaction() {

@@ -81,6 +81,9 @@ private:
     BoardMessagingRuntime* messaging_{nullptr};
     Parts* parts_{nullptr};
     std::uint64_t now_{0}, retry_at_{0}, linger_until_{0};
+    // #546 review: a staged-key repair that failed waits before it tries again
+    // (30 s, doubling to 10 minutes), so a failing store is not written every pass.
+    std::uint64_t reconcile_at_{0}, reconcile_backoff_ms_{0};
     bool awaiting_launch_{false};
     bool recovery_checked_{false};
     // F8 step 2e: the app's view of this board's join. A finished join stays

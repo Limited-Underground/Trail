@@ -39,6 +39,7 @@
 #include <optional>
 
 #include "opentrail/group_frame.hpp"
+#include "opentrail/group_member_leave.hpp"
 #include "opentrail/group_introduced_pairs.hpp"
 #include "opentrail/group_message_numbers.hpp"
 #include "opentrail/group_pair_channel.hpp"
@@ -58,6 +59,8 @@ inline constexpr std::size_t kRosterHeader = 1 + 4 + 2 + 2;
 inline constexpr std::size_t kRosterPieceBytes = GroupPairChannel::kPlaintextBytes - kRosterHeader;
 inline constexpr std::size_t kTextPlaintext = 1 + delivery::kGroupFrameHeaderBytes + delivery::kGroupBodyMaxBytes;
 inline constexpr std::size_t kPositionPlaintext = 1 + location::v1::kMaximumLocationFrameBytes;
+static_assert(kLeavePlaintext <= GroupPairChannel::kPlaintextBytes &&
+              kLeaveSignatureBytes == identity::roster::kSignatureBytes);
 static_assert(kRosterPieceBytes == 94 && kTextPlaintext == 95 && kTextPlaintext <= GroupPairChannel::kPlaintextBytes);
 static_assert(kPositionPlaintext == 65 && kPositionPlaintext <= GroupPairChannel::kPlaintextBytes);
 }  // namespace group_member_wire
@@ -70,6 +73,8 @@ struct GroupMemberView {
     identity::roster::LocationRule rule{identity::roster::LocationRule::off};
     std::size_t member_count{0};
     std::array<identity::roster::PublicKey, identity::roster::kMaximumMembers> members{};
+    // The roster version each member was added in (its current membership).
+    std::array<std::uint32_t, identity::roster::kMaximumMembers> added_in{};
     // I-158 (D-231): the admin ended the group. The admin board still delivers
     // this roster to each member; no text or position goes or is taken, and a
     // "stopped" still goes so the others' pins clear.
@@ -125,6 +130,47 @@ public:
         (void)index;
         (void)transaction;
     }
+    // D-337 (I-425): sign a leave body with this board's identity.
+    [[nodiscard]] virtual bool sign_leave(const std::uint8_t* body, std::size_t size,
+                                          identity::roster::Signature& out) {
+        (void)body;
+        (void)size;
+        (void)out;
+        return false;
+    }
+    // D-337: check a member's leave signature.
+    [[nodiscard]] virtual bool verify_leave(const identity::roster::PublicKey& member, const std::uint8_t* body,
+                                            std::size_t size, const identity::roster::Signature& signature) {
+        (void)member;
+        (void)body;
+        (void)size;
+        (void)signature;
+        return false;
+    }
+    // D-337, admin board: sign and store roster N+1 without `member`. True once
+    // stored (or when the member is no longer listed).
+    [[nodiscard]] virtual bool remove_member(std::uint64_t group, const identity::roster::PublicKey& member) {
+        (void)group;
+        (void)member;
+        return false;
+    }
+    // D-337 review: a member board's waiting leave is kept across a restart (one
+    // at a time): the group and the roster version it signs. True once kept.
+    [[nodiscard]] virtual bool keep_leave(std::uint64_t group, std::uint32_t version) {
+        (void)group;
+        (void)version;
+        return false;
+    }
+    // The kept leave, if any (unavailable: the store could not be read now).
+    enum class KeptLeave : std::uint8_t { none, kept, unavailable };
+    [[nodiscard]] virtual KeptLeave kept_leave(std::uint64_t& group, std::uint32_t& version) {
+        (void)group;
+        (void)version;
+        return KeptLeave::none;
+    }
+    // The admin acknowledged the leave (or it is no longer needed): the kept
+    // record goes, and (D-340) pair keys a Stop Trust left for the leave go too.
+    virtual void leave_done(std::uint64_t group) { (void)group; }
 };
 
 class GroupMemberMessenger final {
@@ -190,6 +236,8 @@ public:
         std::uint32_t sent{0}, delivered{0}, failed{0}, received{0}, refused{0}, rosters_sent{0},
             rosters_received{0}, storage_errors{0}, positions_sent{0}, positions_received{0},
             positions_dropped_at_launch{0};
+        // D-337: leave requests sent and acknowledged (member), taken (admin).
+        std::uint32_t leaves_sent{0}, leaves_acknowledged{0}, leaves_taken{0};
     };
     // A member's last received position (I-212).
     struct Pin {
@@ -226,6 +274,14 @@ public:
     void introduced_ending(std::size_t index);
     // True when this board has a pair (QR-joined or introduced) with `member` in `group`.
     [[nodiscard]] bool paired(std::uint64_t group, const identity::roster::PublicKey& member);
+    // D-337 (I-425), member board: ask the admin to take this board off the
+    // group's roster. The request goes to the admin's pair (ahead of texts and
+    // positions) until acknowledged; the admin's roster N+1 then reaches this
+    // board, which holds the group as left. False when the board holds no such
+    // group as a member, or another leave is waiting.
+    enum class LeaveState : std::uint8_t { none, waiting, acknowledged };
+    [[nodiscard]] bool request_leave(std::uint64_t group);
+    [[nodiscard]] LeaveState leave_state(std::uint64_t group) const;
     // A roster or a pair key changed: look again on the next poll.
     void invalidate() {
         refresh_at_ = 0;
@@ -243,7 +299,7 @@ public:
     [[nodiscard]] bool launch_allowed();
 
 private:
-    enum class Flight : std::uint8_t { none, text, roster, position };
+    enum class Flight : std::uint8_t { none, text, roster, position, leave };
     struct Pair {
         bool used{false};
         bool introduced{false};  // I-159: a pair between two members
@@ -348,6 +404,22 @@ private:
         GroupMemberView view{};
     };
     std::array<ViewCache, persistence::GroupQrPairKeys::kGroups> views_{};
+    // D-337: the one leave this board asks for at a time. `version` is the
+    // roster version it signs (kept with it across a restart); `removed` is set
+    // once this board's roster no longer lists it, so a later roster that lists
+    // it again (a rejoin) clears the leave.
+    struct Leave {
+        std::uint32_t version{0};
+        bool removed{false};
+        bool loaded{false};
+        std::uint64_t group{0};
+        LeaveState state{LeaveState::none};
+    } leave_{};
+    bool send_leave(std::size_t pair, Live& live, std::uint64_t now_ms);
+    void follow_leave();
+    bool leave_body(std::uint64_t group, const identity::roster::PublicKey& admin,
+                    const identity::roster::PublicKey& member, std::uint32_t version,
+                    std::array<std::uint8_t, group_member_wire::kLeaveBodyBytes>& out) const;
     // I-418 (bench 2026-12-19): whether this board administers each group,
     // kept with the views (read again every kViewMs or after invalidate()).
     // Asking on every refresh opened the board's group catalog and roster

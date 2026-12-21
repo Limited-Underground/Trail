@@ -137,6 +137,8 @@ GroupConfigurationResult ConfigurationGroupOwner::execute(
         return stored(stop_trust(context, admitted_ms, request, slots));
     case Operation::forget_group:
         return stored(forget_group(context, admitted_ms, request, slots));
+    case Operation::leave_group:
+        return leave_group(context, admitted_ms, request, *signer, slots);
     case Operation::end_group:
         return stored(end_group(context, admitted_ms, request, *signer, slots));
     case Operation::invite:
@@ -287,6 +289,72 @@ GroupConfigurationResult ConfigurationGroupOwner::read(const GroupConfigurationC
     fragment.size = static_cast<std::uint8_t>(size);
     std::copy_n(roster_bytes_.data() + request.read.offset, size, fragment.bytes.data());
     return result;
+}
+
+// D-337 (I-425): a member's Leave. Nothing is stored here: the messenger sends
+// the signed leave to the admin, and the admin's roster N+1 (this board off it)
+// makes the group left on this board when it arrives.
+GroupConfigurationResult ConfigurationGroupOwner::leave_group(const DeviceNameContext& context,
+    std::uint64_t admitted_ms, const GroupConfigurationCommand& request, const roster::RosterSigner& signer,
+    const Slots& slots) {
+    constexpr auto operation = Operation::leave_group;
+    const auto selected = std::find_if(slots.begin(), slots.end(), [&](const Slot& slot) {
+        roster::Fingerprint admin{};
+        return slot.group_id != 0 && slot.group_id == request.scope.group_id &&
+            crypto_.fingerprint(slot.admin, admin) && admin == request.scope.admin;
+    });
+    if (selected == slots.end()) return {operation, Status::stale};
+    if (selected->admin == signer.public_key()) return {operation, Status::refused};  // the admin ends instead
+    roster::DurableRosterSnapshot snapshot{};
+    const auto opened = load_snapshot(*selected, snapshot);
+    if (opened != Error::none) return {operation, opened == Error::refused ? Status::refused : Status::uncertain};
+    if (scope_of(snapshot) != request.scope) return {operation, Status::stale};
+    if (snapshot.state != roster::State::active) return {operation, Status::refused};
+    if (!current(context, admitted_ms)) return {operation, Status::refused};
+    if (!platform_.request_leave(request.scope.group_id)) return {operation, Status::unavailable};
+    return {operation, Status::ok, request.scope};
+}
+
+bool ConfigurationGroupOwner::messaging_remove_member(std::uint64_t group, const roster::PublicKey& member) noexcept {
+    const auto step = [this](RemoveStep at) {
+        last_remove_ = at;
+        return at == RemoveStep::removed || at == RemoveStep::not_listed;
+    };
+    const auto* signer = platform_.prepare();
+    if (!signer || group == 0 || !open_slots(signer->public_key(), false)) return step(RemoveStep::no_signer);
+    const auto* slot = slot_for(group);
+    if (!slot || slot->admin != signer->public_key() || member == signer->public_key())
+        return step(RemoveStep::not_admin);
+    roster::DurableRosterSnapshot snapshot{};
+    if (load_snapshot(*slot, snapshot) != Error::none || snapshot.state != roster::State::active)
+        return step(RemoveStep::not_active);
+    auto& current = candidate_;
+    current = {};
+    if (roster::decode(roster_bytes_.data(), snapshot.bytes, current) != roster::FormatError::none ||
+        current.version != snapshot.version || current.group_id != group)
+        return step(RemoveStep::bad_roster);
+    if (!roster::listed(current, member)) return step(RemoveStep::not_listed);  // already off the roster
+    auto& next = successor_;
+    next = {};
+    if (!roster::remove_member(current, crypto_, member, next)) return step(RemoveStep::no_successor);
+    const auto* successor_signer = platform_.successor_signer(current, next);
+    if (!successor_signer || successor_signer->public_key() != signer->public_key() ||
+        !roster::sign(next, *successor_signer))
+        return step(RemoveStep::not_signed);
+    auto& wire = successor_bytes_;
+    wire = {};
+    const auto bytes = roster::encode(next, wire.data(), wire.size());
+    if (bytes == 0) return step(RemoveStep::bad_roster);
+    const auto offered = roster_->offer(wire.data(), bytes);
+    if (offered.error != Error::none || offered.outcome != roster::Outcome::accepted)
+        return step(RemoveStep::not_stored);
+    roster::DurableRosterSnapshot after{};
+    if (roster_->snapshot(after, roster_bytes_.data(), roster_bytes_.size()) != Error::none ||
+        after.state != roster::State::active || after.version != next.version || after.bytes != bytes ||
+        !std::equal(wire.begin(), wire.begin() + bytes, roster_bytes_.begin()))
+        return step(RemoveStep::not_read_back);
+    platform_.roster_stored(group);
+    return step(RemoveStep::removed);
 }
 
 GroupConfigurationResult ConfigurationGroupOwner::stop_trust(const DeviceNameContext& context, std::uint64_t admitted_ms,

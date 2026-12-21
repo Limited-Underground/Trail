@@ -103,6 +103,74 @@ class BleGroupRosterSessionTest {
     }
 
     @Test
+    fun leaveSendsOperationSeventeenAndTheGroupStaysLeavingUntilTheDeviceReadsItRemoved() {
+        // I-425 / D-337: a member's Leave goes to the administrator's device (not Stop Trust), with the same scope.
+        val h = Harness()
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        val group = h.session.state.groups.single()
+        assertTrue(h.session.submit(V1BoardGroupAction.Leave(group)))
+        h.expect(wire.message(wire.LEAVE_GROUP) + wire.scope())
+        h.deliver(wire.message(wire.LEAVE_GROUP) + wire.scope())
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        // The device keeps the group until the administrator's new roster arrives.
+        val waiting = h.session.state.groups.single()
+        assertTrue(waiting.active)
+        assertEquals(GROUP_LEAVE_SENT, h.session.state.notice)
+        assertEquals(setOf(wire.GROUP_ID), h.session.state.leaving)
+        assertFalse(h.session.submit(V1BoardGroupAction.Leave(waiting)), "the leave already waits on the device")
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        assertEquals(setOf(wire.GROUP_ID), h.session.state.leaving)
+        // The administrator's roster without this device arrived: the device reports the group removed.
+        h.refresh()
+        h.roster(0, state = wire.DISTRUSTED)
+        (1..3).forEach(h::missing)
+        assertTrue(h.session.state.groups.single().distrusted)
+        assertTrue(h.session.state.leaving.isEmpty())
+        assertEquals(1, h.sent.count { it.payload[5] == wire.LEAVE_GROUP.toByte() })
+        assertEquals(0, h.sent.count { it.payload[5] == wire.STOP_TRUST.toByte() })
+    }
+
+    @Test
+    fun aLeavingGroupCanStillBeStoppedHereAtOnce() {
+        // D-340: while the leave waits for the administrator's device, Stop Trust stops messages and sharing here.
+        val h = Harness()
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        assertTrue(h.session.submit(V1BoardGroupAction.Leave(h.session.state.groups.single())))
+        h.deliver(wire.message(wire.LEAVE_GROUP) + wire.scope())
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        val leaving = h.session.state.groups.single()
+        assertEquals(setOf(wire.GROUP_ID), h.session.state.leaving)
+        assertTrue(h.session.submit(V1BoardGroupAction.StopTrust(leaving)))
+        h.expect(wire.message(wire.STOP_TRUST) + wire.scope())
+        h.deliver(wire.message(wire.STOP_TRUST) + wire.scope())
+        h.roster(0, state = wire.DISTRUSTED)
+        (1..3).forEach(h::missing)
+        assertTrue(h.session.state.groups.single().distrusted)
+        assertTrue(h.session.state.leaving.isEmpty())
+        assertEquals("The group was removed from this device.", h.session.state.notice)
+    }
+
+    @Test
+    fun aLeaveTheDeviceCannotSendNowSaysWhy() {
+        val h = Harness()
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        assertTrue(h.session.submit(V1BoardGroupAction.Leave(h.session.state.groups.single())))
+        h.deliver(wire.message(wire.LEAVE_GROUP, status = 1))
+        assertEquals(GROUP_LEAVE_UNAVAILABLE, h.session.state.notice)
+        assertTrue(h.session.state.leaving.isEmpty())
+    }
+
+    @Test
     fun clearForgetsARemovedGroupAndReadsItsPlaceBackFree() {
         // I-199 / D-307: a group removed from the device holds one of its four places until it is cleared.
         val h = Harness()
@@ -394,6 +462,7 @@ internal object GroupRosterResponseFixture {
     const val STOP_TRUST = 3
     const val READ_ROSTER = 4
     const val FORGET_GROUP = 16
+    const val LEAVE_GROUP = 17
     const val END_GROUP = 9
     const val ENDED = 3
     const val RECORDS_FULL = 6

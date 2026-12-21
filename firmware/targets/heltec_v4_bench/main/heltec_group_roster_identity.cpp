@@ -7,6 +7,7 @@
 #include <sodium/crypto_core_ed25519.h>
 
 #include "opentrail/enrollment_identity_store.hpp"
+#include "opentrail/group_member_leave.hpp"
 
 namespace opentrail::target::heltec_v4_bench {
 namespace {
@@ -134,7 +135,9 @@ bool sign_qr_join_frame_with_enrollment_identity(const security_evaluation::Enro
                                                  group_roster::Signature& output) {
     // QR session frames (F8 join) and introduced-pair starts and bindings
     // (I-159): each only as its exact, domain-separated signing input.
-    return (group_roster::qr::frame_signing_input(bytes, size) || group_roster::pair_signing_input(bytes, size)) &&
+    // D-337 (I-425): and a member's leave request (its exact body).
+    return (group_roster::qr::frame_signing_input(bytes, size) || group_roster::pair_signing_input(bytes, size) ||
+            companion::group_member_wire::leave_signing_input(bytes, size)) &&
            identity.sign(bytes, size, output);
 }
 
@@ -170,11 +173,26 @@ bool sign_successor_with_enrollment_identity(const security_evaluation::Enrollme
     if (group_roster::ended(next)) {
         // I-158 / D-231: the "group ended" roster, nothing else changed.
         if (!group_roster::end_group(previous, crypto, expected)) return false;
-    } else {
-        if (next.member_count != previous.member_count + 1) return false;
+    } else if (next.member_count == previous.member_count + 1) {
         const auto& added = next.members[next.member_count - 1];
         if (!group_roster::add_member(previous, crypto, added.key,
                 {reinterpret_cast<const char*>(added.alias.data()), added.alias_bytes}, expected)) return false;
+    } else if (next.member_count + 1 == previous.member_count) {
+        // D-337 (I-425, bench 2026-12-21): a member's leave takes exactly that
+        // member off (never the admin, member 0); nothing else changes.
+        const group_roster::Member* gone = nullptr;
+        for (std::size_t i = 1; i < previous.member_count; ++i) {
+            if (group_roster::listed(next, previous.members[i].key)) continue;
+            if (gone != nullptr) return false;
+            gone = &previous.members[i];
+        }
+        if (gone == nullptr || !group_roster::remove_member(previous, crypto, gone->key, expected)) return false;
+    } else if (next.member_count == previous.member_count && previous.member_count > 1) {
+        // D-338 (I-427): a listed member let back in: the same members, and
+        // nothing else changes.
+        if (!group_roster::readmit_member(previous, crypto, previous.members[1].key, expected)) return false;
+    } else {
+        return false;
     }
     std::array<std::uint8_t, kRosterInputBytes> want{}, have{};
     const auto want_size = roster_signing_input(expected, want.data(), want.size());
