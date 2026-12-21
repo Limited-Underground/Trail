@@ -103,13 +103,15 @@ portable records without restoring older development or physical permissions.
   history, delete backup branches or bundle unrelated dirty work without the
   relevant explicit authority. Required checks and branch protection remain
   mandatory. Website synchronization/deployment is separate scope.
-- **Leave a resumable handoff.** Update [current status](docs/PROJECT_STATUS.md)
-  with the outcome, exact source/candidate and relevant environment, preserved
-  dirty work, verified results and limits, blockers and next safe action.
+- **Leave a resumable handoff.** Add your task's record as a new file in
+  [docs/progress/](docs/progress/README.md) with the outcome, exact
+  source/candidate and relevant environment, preserved dirty work, verified
+  results and limits, blockers and next safe action. Don't edit
+  [PROGRESS_LOG.md](docs/PROGRESS_LOG.md), [current status](docs/PROJECT_STATUS.md)
+  or [BACKLOG.md](tasks/BACKLOG.md) unless the status or backlog itself changes.
   Identify who coordinates a cross-component outcome without granting that
-  person or tool new authority. Keep dated results in [PROGRESS_LOG.md](docs/PROGRESS_LOG.md),
-  detailed evidence in testing records, and durable choices in decisions; update
-  only affected records. No duplicate journal is required. After an interruption,
+  person or tool new authority. Keep detailed evidence in testing records and
+  durable choices in decisions; update only affected records. No duplicate journal is required. After an interruption,
   reconcile actual state before retrying a mutation. Missing evidence remains
   unknown; do not reconstruct it from a success summary.
 
@@ -125,8 +127,9 @@ file lock. On transfer, identify the receiving role and whether it has accepted;
 otherwise record that the next worker is unassigned.
 
 Update affected task records at material transitions and before yielding. Before
-completion, update the existing current-status handoff, relevant progress entry
-and owning GitHub item; independently read back remote changes or state exactly
+completion, add the task's record file in `docs/progress/` and update the owning
+GitHub item; update the current-status handoff only when the current status
+itself changes; independently read back remote changes or state exactly
 what remains tracking-pending. No maintainer reminder is required. For interruption,
 record Interrupted, last success/first failure, exact source, remaining resources,
 blocker and next safe action when possible. A crash may prevent that write; the
@@ -136,12 +139,14 @@ The single table between the current-handoff markers in docs/PROJECT_STATUS.md
 is a pickup summary, not a second task authority. Keep its reviewed date, task,
 owner/edit scope, state, source identity, verified outcome, blocker, next action,
 restrictions, latest progress-record heading and evidence-access boundary current.
-Link the latest exact task heading in PROGRESS_LOG.md; distinguish clone-visible
-summaries from maintainer-held evidence and local unintegrated candidates.
+Link the latest exact task heading, in PROGRESS_LOG.md or its `docs/progress/` file;
+distinguish clone-visible summaries from maintainer-held evidence and local
+unintegrated candidates. Other tasks' records do not require a handoff change.
 
 The documentation checker validates those fields, the registered task and latest
 progress reference/date. CI also checks that development or detailed-evidence
-changes include both current status and progress-log changes. It cannot verify
+changes include a progress record: a new or changed file in `docs/progress/` (or
+a PROGRESS_LOG.md change). It cannot verify
 unrecorded/out-of-repository work, evidence truth, agent reading, ownership or GitHub
 updates. Local checks without --base-ref are structural only; use the relevant
 base revision for the comparison check. Do not invent completion to satisfy it.
@@ -177,8 +182,9 @@ Development prerequisites and repeatable test commands are documented in [docs/D
 
 1. Keep each pull request bounded to one coherent change.
 2. Add or update deterministic tests for protocol and state behavior.
-3. Follow the document roles in AGENTS.md. Keep task history in the progress
-   log; update current status, backlog or design only when their meaning changes.
+3. Follow the document roles in AGENTS.md. Add your task's record as a new file
+   in docs/progress/; don't edit PROGRESS_LOG.md, PROJECT_STATUS.md or BACKLOG.md
+   unless the status or backlog itself changes. Update design only when its meaning changes.
    Never paste the same dated update into all of them.
 4. Run the checks appropriate to the change and report exact results. Run
    `python tools/check_repository_docs.py` for documentation. Transport/packet

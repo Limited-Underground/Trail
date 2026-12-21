@@ -234,7 +234,8 @@ void DirectConversationRadio::rest_live(std::uint64_t now) {
 
 void DirectConversationRadio::release_slot(std::size_t slot, const DirectBinding* ending) {
     if (live_ && live_->slot == slot) close_live();
-    // End or Block: the person's sharing choice for this chat ends with it.
+    // End or Block: the chat's phone lease ends with it; the kept sharing
+    // choice is left as it is (D-335, D-346).
     if (ending != nullptr && location_ != nullptr) location_->conversation_ended(direct_location_scope_id(ending->scope));
     clear_location(slot);
     for (auto& in : inbox_)

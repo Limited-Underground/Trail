@@ -356,9 +356,14 @@ A member whose board lost a group can join it again while the admin still lists 
 members again and both boards take the new pair keys (I-427, D-338; host-tested in a topic, security review and
 bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0529-a-member-whose-board-lost-the-group-can-join-again-i-427-d-338)).
+End now ends only the chat: its location sharing choice is left as it is and lapses with the chat (I-431 board
+side, D-335, D-346; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0536-end-leaves-the-chats-location-sharing-choice-as-it-is-i-431-board-side-d-335-d-346)).
 Group rosters are now read again when they change (and every 60 s as a safety net), not every 10 s (I-418;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0528-group-rosters-are-read-when-they-change-not-every-10-s-i-418-group-re-reads)).
+The safety-net readings now come every 10 minutes (I-418; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0535-group-roster-views-and-location-upkeep-read-every-10-minutes-as-a-safety-net-i-418)).
 A request to start again, and the link beacons, now go while a chat waits for an unanswered key renewal, instead of
 waiting about 2 minutes for it to end (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0512-a-request-to-start-again-goes-while-the-chat-waits-for-an-unanswered-renewal-i-419-board-side)).
@@ -425,9 +430,6 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
-A member's Leave group sends Leave to the administrator's device (I-425 app side; needs firmware OT-0530; bench
-pending; [progress
-entry](PROGRESS_LOG.md#ot-0532-a-members-leave-group-sends-leave-to-the-administrators-device-i-425-app-side-d-337)).
 The logo screen shows again when Android reopens the app in a new process (I-433; bench pending; [progress
 entry](PROGRESS_LOG.md#ot-0540-the-logo-screen-shows-again-when-android-reopens-the-app-in-a-new-process-as-after-an-update-i-433)).
 A QR join the devices stopped says it didn't happen and what to do (I-432; bench pending; [progress

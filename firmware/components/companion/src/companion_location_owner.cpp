@@ -243,7 +243,10 @@ void ConfigurationLocationOwner::conversation_ended(std::uint64_t scope_id) noex
     if (scope_id == 0) return;
     for (auto& entry : directs_)
         if (entry.scope.kind == Kind::direct && entry.scope.id == scope_id) entry = {};
-    (void)turn_off(Kind::direct, scope_id);
+    // D-335 / D-346 (I-431): End ends the chat and nothing else. The kept
+    // sharing choice is left as it is; with no chat nothing goes for it, and
+    // the upkeep (maintain) lets it lapse once the chat is gone. The phone
+    // keeps sharing per person and turns it on for the next chat.
 }
 
 void ConfigurationLocationOwner::conversation_replaced(std::uint64_t from_scope_id,

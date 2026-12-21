@@ -1,10 +1,12 @@
 """Temporary-fixture tests for document roles, current links and source-record consistency."""
+from datetime import date
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from check_repository_docs import check_repository, check_current_v1, check_handoff, check_closeout_changes, CURRENT_DOCS, LINK_DOCS
+from fold_progress import fold
 
 
 class RepositoryDocsTests(unittest.TestCase):
@@ -42,6 +44,79 @@ class RepositoryDocsTests(unittest.TestCase):
             self.assertTrue(any("report headings" in p for p in self.problems()))
         self.write("tasks/BACKLOG.md", "# Backlog\n\n| Task | Gate |\n| --- | --- |\n| OT-171 | Ready |\n")
         self.assertEqual([], self.problems())
+
+    def test_fragment_only_pull_request_passes(self):
+        self.write("docs/progress/2026-12-21-OT-172.md",
+                   "### OT-172 New task in its own file\n\nRegisters: OT-172 \u2014 one-file progress records\n\n"
+                   "Part of #100. [Checker](../../tools/check_repository_docs.py)\n")
+        self.write("tools/check_repository_docs.py", "# fixture\n")
+        self.assertEqual([], self.problems())
+        changed = ["tools/check_repository_docs.py", "docs/progress/2026-12-21-OT-172.md"]
+        self.assertEqual([], check_closeout_changes(changed))
+
+    def test_fragment_task_must_be_registered(self):
+        self.write("docs/progress/2026-12-21-OT-173.md", "### OT-173 Unregistered work\n")
+        self.assertTrue(any("OT-173 is not registered" in p for p in self.problems()))
+        self.write("docs/progress/2026-12-21-OT-173.md", "### OT-173 Unregistered work\n\nRegisters: OT-173\n")
+        self.assertTrue(any("needs its scope" in p for p in self.problems()))
+        self.write("docs/progress/2026-12-21-OT-173.md", "### OT-173 Registered work\n\nRegisters: OT-173 - scope\n")
+        self.assertEqual([], self.problems())
+
+    def test_task_cannot_be_registered_twice(self):
+        self.write("docs/progress/2026-12-21-OT-171.md", "### OT-171 More\n\nRegisters: OT-171 - again\n")
+        self.assertTrue(any("OT-171 is already registered in tasks/BACKLOG.md" in p for p in self.problems()))
+        self.write("docs/progress/2026-12-21-OT-171.md", "### OT-171 More\n")
+        self.write("docs/progress/2026-12-21-OT-174.md", "### OT-174 A\n\nRegisters: OT-174 - a\n")
+        self.write("docs/progress/2026-12-22-OT-174.md", "### OT-174 B\n\nRegisters: OT-174 - b\n")
+        self.assertTrue(any("OT-174 is already registered in docs/progress/2026-12-21-OT-174.md" in p
+                            for p in self.problems()))
+
+    def test_fragment_name_heading_and_links_are_checked(self):
+        cases = {"docs/progress/notes.md": ("### OT-171 Work\n", "must be named"),
+                 "docs/progress/2026-13-01-OT-171.md": ("### OT-171 Work\n", "invalid date"),
+                 "docs/progress/2026-12-21-OT-171.md": ("### OT-172 Work\n", "does not match file name"),
+                 "docs/progress/2026-12-21-OT-171-a.md": ("## 2026-12-21\n### OT-171 Work\n", "exactly one ###"),
+                 "docs/progress/2026-12-21-OT-171-b.md": ("### OT-171 2026-12-21 Work\n", "without a date or range"),
+                 "docs/progress/2026-12-21-OT-171-c.md": ("Intro\n### OT-171 Work\n", "start the file"),
+                 "docs/progress/2026-12-21-OT-171-d.md": ("### OT-171 Work\n[Lost](missing.md)\n", "missing local link")}
+        for path, (text, expected) in cases.items():
+            with self.subTest(path=path):
+                self.write(path, text)
+                self.assertTrue(any(expected in p for p in self.problems()), self.problems())
+                (self.root / path).unlink()
+        self.write("docs/progress/README.md", "# Progress records\n")
+        self.assertEqual([], self.problems())
+
+    def test_fold_round_trip_keeps_order_links_and_registration(self):
+        self.write("docs/testing/result.md", "# Result\n")
+        self.write("docs/PROGRESS_LOG.md", "# Progress\n\n## 2026-09-10\n\n### OT-171 Middle day\n\n"
+                   "## 2026-09-08\n\n### OT-171 Work completed\n")
+        self.write("docs/progress/2026-09-12-OT-175.md",
+                   "### OT-175 Newest day\n\nRegisters: OT-175 - newest\n\n[Result](../testing/result.md#result)\n")
+        self.write("docs/progress/2026-09-10-OT-176.md", "### OT-176 Same day, higher\n\nRegisters: OT-176 - same\n")
+        self.write("docs/progress/2026-09-10-OT-171.md", "### OT-171 Same day, lower\n")
+        self.write("docs/progress/2026-09-09-OT-171.md", "### OT-171 Gap day\n")
+        self.write("docs/progress/2026-09-20-OT-171.md", "### OT-171 Too new to fold\n")
+        self.write("README.md", "# Trail\n[Latest](docs/progress/2026-09-12-OT-175.md#ot-175-newest-day)\n")
+        self.assertEqual([], self.problems())
+        moved = fold(self.root, date(2026, 9, 15))
+        self.assertEqual(4, len(moved))
+        self.assertEqual([], self.problems())
+        log = (self.root / "docs/PROGRESS_LOG.md").read_text(encoding="utf-8")
+        order = ["## 2026-09-12", "### OT-175 Newest day", "(testing/result.md#result)",
+                 "## 2026-09-10", "### OT-176 Same day, higher", "### OT-171 Same day, lower",
+                 "### OT-171 Middle day", "## 2026-09-09", "### OT-171 Gap day",
+                 "## 2026-09-08", "### OT-171 Work completed"]
+        self.assertEqual(sorted(log.index(item) for item in order), [log.index(item) for item in order])
+        self.assertIn("Registers: OT-175 - newest", log)
+        self.assertNotIn("\n\n\n", log)
+        self.assertIn("(docs/PROGRESS_LOG.md#ot-175-newest-day)", (self.root / "README.md").read_text(encoding="utf-8"))
+        self.assertEqual(["2026-09-20-OT-171.md"], sorted(p.name for p in (self.root / "docs/progress").iterdir()))
+        self.assertEqual(1, len(fold(self.root, None)))
+        self.assertEqual([], self.problems())
+        log = (self.root / "docs/PROGRESS_LOG.md").read_text(encoding="utf-8")
+        self.assertLess(log.index("## 2026-09-20"), log.index("## 2026-09-12"))
+        self.assertFalse(any((self.root / "docs/progress").iterdir()))
 
     def test_title_requirement_includes_navigation_and_contributing(self):
         self.write("docs/README.md", "## Missing title\n")
@@ -388,12 +463,26 @@ class ContinuityDocsTests(unittest.TestCase):
         self.write_handoff(Owner="TBD")
         self.assertTrue(any("field Owner" in p for p in self.problems()))
 
-    def test_source_and_evidence_changes_require_both_closeout_documents(self):
+    def test_source_and_evidence_changes_require_a_progress_record(self):
         for source in ("firmware/main.cpp", "android/app/Main.kt", "tools/operator.py",
                        "docs/testing/result.md", "tests/hardware/result.md"):
-            self.assertEqual(2, len(check_closeout_changes([source])))
+            self.assertEqual(1, len(check_closeout_changes([source])))
             self.assertEqual(1, len(check_closeout_changes([source, "docs/PROJECT_STATUS.md"])))
-            self.assertEqual([], check_closeout_changes([source, "docs/PROJECT_STATUS.md", "docs/PROGRESS_LOG.md"]))
+            self.assertEqual([], check_closeout_changes([source, "docs/PROGRESS_LOG.md"]))
+            # A new record file alone closes out: no shared file needs editing.
+            self.assertEqual([], check_closeout_changes([source, "docs/progress/2026-12-21-OT-172.md"]))
+
+    def test_handoff_may_link_its_newest_record_file(self):
+        self.write("docs/progress/2026-09-09-OT-171.md", "### OT-171 Later result\n")
+        fragments = [("docs/progress/2026-09-09-OT-171.md", date(2026, 9, 9), "### OT-171 Later result\n")]
+        contents = {name: (self.root / name).read_text(encoding="utf-8")
+                    for name in ("docs/PROJECT_STATUS.md", "docs/PROGRESS_LOG.md")}
+        problems = check_handoff(contents, {"OT-171"}, fragments)
+        self.assertTrue(any("newest task heading: OT-171 Later result" in p for p in problems))
+        self.write_handoff(reviewed="2026-09-09", **{"Latest record":
+                           "[OT-171 Later result](progress/2026-09-09-OT-171.md#ot-171-later-result)"})
+        contents["docs/PROJECT_STATUS.md"] = (self.root / "docs/PROJECT_STATUS.md").read_text(encoding="utf-8")
+        self.assertEqual([], check_handoff(contents, {"OT-171"}, fragments))
 
     def test_unrelated_editorial_changes_do_not_force_development_closeout(self):
         self.assertEqual([], check_closeout_changes(["LICENSE", "docs/community/README.md"]))

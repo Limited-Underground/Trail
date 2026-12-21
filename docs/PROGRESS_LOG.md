@@ -4,17 +4,31 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-20
 
-### OT-0532 A member's Leave group sends Leave to the administrator's device (I-425 app side, D-337)
+### OT-0536 End leaves the chat's location sharing choice as it is (I-431 board side, D-335, D-346)
 
-Part of #100. Desk work; no board or phone touched. Needs the firmware's Leave (OTGC 17, OT-0530, branch feat/i425-member-leave); merge after that.
+Part of #100. Desk work; no board touched.
 
-- I-425 (2026-12-19 bench): the S24's Leave of group greq removed it on neither board. The app's Leave group sent Stop Trust, which only marks the group distrusted on the member's own board; nothing reached the administrator.
-- D-337: the member's board sends a signed leave to the administrator, whose roster N+1 drops the member and reaches the leaver, whose board then shows the group as removed.
-- The app now sends Leave (operation 17, the same scope bytes as Stop Trust) from the member's Leave group confirmation. Stop Trust stays in the protocol and session for other uses; no screen sends it now.
-- After the device takes the Leave, the group stays live until the administrator's roster arrives. Its card says "Leaving. The group shows as removed once the administrator's device takes you off it." and offers no second Leave; a read that shows the group removed (or gone) drops the mark. The removed group shows as before (Removed from this device, Clear).
-- D-340: while the card says Leaving, a secondary button "Stop using this group on this phone now" sends Stop Trust, which stops messages and sharing at once on this device; the device keeps sending the leave, so the administrator still removes this one when next in range. The Leaving line and the button are in all ten languages (`BleGroupRosterSessionTest.aLeavingGroupCanStillBeStoppedHereAtOnce`, `V1BoardGroupPanelUiTest`).
-- A device that can't send the leave now (no pair with the administrator yet, or a leave already waiting) says so. The leave confirmation text now says the administrator's device is told.
-- Checks: `CompanionGroupConfigurationTest.leaveIsOperationSeventeenWithStopTrustsScopeBytes`, `BleGroupRosterSessionTest.leaveSendsOperationSeventeenAndTheGroupStaysLeavingUntilTheDeviceReadsItRemoved` and `aLeaveTheDeviceCannotSendNowSaysWhy`, `V1BoardGroupPanelUiTest`; full Android matrix (see PR).
+- Owner decisions D-335 ("Ending chat does one thing. It ends chat. Nothing else changes. If sharing location is
+  on, it stays on") and D-346 ("Phone remembers per person"): the board stops turning sharing off at End.
+- End (and Block) now ends only the chat's phone lease; the kept choice for that chat is left as it is. With the
+  chat gone nothing is sent for it, and the location upkeep lets the choice lapse once the chat is gone (now every
+  10 minutes, #552). The phone keeps sharing per person and turns it on for the next chat with that person (app
+  #553). A chat started again with the same device still carries the choice at once (I-413).
+- Checks: `companion_location_owner_tests` (16 groups; End keeps the choice, the upkeep lets it lapse with the chat;
+  a chat started again carries it and the old one lapses); Native and SecurityNative shards; Heltec V4 bench and
+  Link Test builds.
+
+### OT-0535 Group roster views and location upkeep read every 10 minutes as a safety net (I-418)
+
+Part of #100. Desk work; no board touched. From the 2026-12-20 bench of `32338761` (#545).
+
+- With #545 each board kept one group pass of about 0.9 s every 60 s (A: views 675 ms and the admin question
+  223 ms; B: 710 and 240 ms, with four groups), and the location upkeep about 210 ms in the window before it.
+- Every roster the board stores already makes both read again at once (`roster_stored`), so the periodic readings
+  are only a safety net: the messenger's views (`kViewMs`) and the location upkeep (`kMaintainMs`) now run every
+  10 minutes.
+- Checks: SecurityNative (F8 member messages, I-159 introduced pairs) and Native (protected location owner)
+  shards; Heltec V4 bench and Link Test builds.
 
 ### OT-0540 The logo screen shows again when Android reopens the app in a new process, as after an update (I-433)
 
