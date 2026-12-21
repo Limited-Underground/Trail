@@ -558,6 +558,11 @@ GroupConfigurationResult ConfigurationGroupOwner::invite(const DeviceNameContext
     // D-057: at most six members. A full group cannot invite a seventh.
     if (current_roster.member_count >= roster::kMaximumMembers) return {operation, Status::refused};
 
+    // #579 review: a join of this group that started on an invite may outlive
+    // it; no new invite until that join has finished (it would take the old
+    // invite's place and end the join).
+    if (platform_.qr_join_running(snapshot.group.group_id)) return {operation, Status::refused};
+
     const auto at = now();
     // One live invite per group: repeat the same Invite to get the same ID.
     for (const auto& issued : issued_.view()) {

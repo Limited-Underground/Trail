@@ -59,6 +59,9 @@ bool group_leave_keep(std::uint64_t group, std::uint32_t version);
 // 1 kept, 0 none, -1 not readable now.
 int group_leave_kept(std::uint64_t& group, std::uint32_t& version);
 void group_leave_done(std::uint64_t group);
+// #579 review: the group whose admin-side QR join has started and not finished
+// (0: none), set by the join runtime every pass; Invite refuses that group.
+void group_qr_join_running(std::uint64_t group);
 // #549 review: the leave is over because this board is a member again: the
 // record goes, pair keys stay.
 void group_leave_dropped(std::uint64_t group);
