@@ -178,6 +178,8 @@ class TrailConnectedDeviceService : Service() {
                 V1DirectChatStore.process.contacts.attach(AndroidV1ContactStorage(applicationContext))
                 // D-333 (I-380): a Stop sharing that waits for the device is kept across an app or phone restart.
                 V1PendingStops.attach(AndroidV1PendingStopStorage(applicationContext))
+                // D-346 (I-431): whom this phone shares its location with, so a new chat with them shares again.
+                V1RememberedSharing.attach(AndroidV1RememberedSharingStorage(applicationContext))
                 // I-236: chats outside a group (history and texts not collected yet) are kept across an app restart.
                 V1DirectChatStore.process.model.attach(AndroidV1DirectChatStorage(applicationContext))
                 // I-331: a group message turned away is logged by the check's name (never its text).

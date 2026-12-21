@@ -522,7 +522,15 @@ internal fun joinProgressText(progress: V1BoardGroupJoinProgress): String = when
         if (progress.admin) "The new member was added to the group. Check who joined in the member list."
         else "Joined. Your device is now in the group."
     CompanionGroupJoinStep.SAVING -> "Saving the group on your device."
-    CompanionGroupJoinStep.CANCELLED -> "The join was cancelled. Nobody was added."
+    // I-432 (2026-12-20 bench): the administrator's device had no room for the new pair's keys and stopped the join;
+    // the device reports only that it stopped, not why, so the likely reasons and the next step are given.
+    CompanionGroupJoinStep.CANCELLED ->
+        if (progress.admin) "The join didn't happen. Nobody was added. Your device stopped it: it may have no room " +
+            "for another member's keys, or the join was cancelled. Clear an ended or removed group to make room, " +
+            "then make a new invitation."
+        else "The join didn't happen. You were not added to the group. One of the devices stopped it: the " +
+            "administrator's device may have no room for another member, or the join was cancelled. Ask the " +
+            "administrator for a new invitation."
     CompanionGroupJoinStep.FAILED -> "The join didn't finish. Ask for a new invitation and try again."
 }
 

@@ -24,13 +24,8 @@
     <string name="background_connection_off">Isključeno: MeshTrail je povezan samo dok je otvoren. Uključite ovo da biste primali poruke i upozorenja u pozadini.</string>
     <string name="background_connection_failed">Veza u pozadini nije uključena. Pokušajte ponovno.</string>
     <string name="look_title">Izgled</string>
-    <string name="look_choose_title">Odaberite kako MeshTrail izgleda</string>
     <string name="look_dark">Tamno</string>
-    <string name="look_dark_body">Ugodno za oči, dobro noću.</string>
     <string name="look_light">Svijetlo</string>
-    <string name="look_light_body">Lakše se čita na jakom suncu.</string>
-    <string name="look_continue">Nastavi</string>
-    <string name="look_change_later">To možete promijeniti kasnije u postavkama.</string>
     <string name="location_mine_unknown">Tvoja lokacija: provjera s tvojim uređajem…</string>
     <string name="location_mine_off">Tvoja lokacija: ne dijeli se</string>
     <string name="location_mine_device_gps">Tvoja lokacija: dijeli se svakih 5 minuta s GPS-a tvog uređaja</string>
@@ -67,4 +62,12 @@
     <string name="group_join_rule_unknown">Pravilo lokacije ove grupe nije poznato.</string>
     <string name="group_leaving">Izlazak u tijeku. Grupa će se prikazati kao uklonjena kad te uređaj administratora ukloni iz nje.</string>
     <string name="group_stop_here_now">Odmah prestani koristiti ovu grupu na ovom telefonu</string>
+    <string name="launch_heading_first">MeshTrail se priprema</string>
+    <string name="launch_heading_updated">Ažurirano na %1$s</string>
+    <string name="launch_check_stores">Otvaranje tvojih poruka i kontakata</string>
+    <string name="launch_check_bluetooth">Provjera Bluetootha</string>
+    <string name="launch_check_device">Traženje tvog uređaja</string>
+    <string name="launch_failed_stores">Neke spremljene poruke nije bilo moguće otvoriti.</string>
+    <string name="launch_failed_bluetooth_off">Bluetooth je isključen. Uključi ga na kartici Uređaj.</string>
+    <string name="launch_failed_nearby">Pristup uređajima u blizini je isključen. Dopusti ga na kartici Uređaj.</string>
 </resources>
