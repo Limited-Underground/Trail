@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -71,7 +72,7 @@ class V1AddPersonUiTest {
         ui.onNodeWithText(V1PeopleNearbyText.ASK_ANYWAY).performClick()
         ui.runOnIdle { assertEquals(V1DirectAction.AskPerson(fake.heard), actions.last()) }
         // Leaving the screen stops the search.
-        ui.onNodeWithText("Back to Messages").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Back to Messages").performClick()
         ui.runOnIdle { assertEquals(V1DirectAction.WatchPeople(false), actions.last()) }
     }
 

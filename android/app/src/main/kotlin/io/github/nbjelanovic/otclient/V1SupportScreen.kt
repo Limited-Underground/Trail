@@ -28,6 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -59,6 +60,8 @@ internal fun V1SupportScreen(
     modifier: Modifier = Modifier,
     deviceReading: BleDeviceParameterReading? = null,
     connectionCode: String? = null,
+    /** Visual Batch 2 item 2.10 (D-349): the back arrow on the heading line; null shows the heading alone. */
+    onBack: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val logger = remember(context) { MeshTrailOperationLogging.from(context) }
@@ -114,7 +117,8 @@ internal fun V1SupportScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Help & support", style = MaterialTheme.typography.headlineMedium,
+        if (onBack != null) V1PageHeader("Help & support", stringResource(R.string.back_label_device), onBack)
+        else Text("Help & support", style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.semantics { heading() })
         V1SettingsCard("Pairing your phone") {
             Text(androidSystemPairingInstructions(DeviceAuthorizationPurpose.AUTHORIZE_THIS_PHONE).beforeActionBody)

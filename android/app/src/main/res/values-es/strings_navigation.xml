@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, visual Batch 2 item 2.10, back arrows, D-349). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="back_label_device">Volver al dispositivo</string>
+    <string name="back_label_settings">Volver a los ajustes</string>
+    <string name="back_label_messages">Volver a Mensajes</string>
+    <string name="back_label_plain">Atrás</string>
+</resources>
