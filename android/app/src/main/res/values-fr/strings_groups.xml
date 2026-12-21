@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, visual Batch 2, D-349). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="group_list_refresh">Actualiser</string>
+    <string name="group_list_join">Rejoindre</string>
+    <string name="group_list_create">Créer</string>
+    <string name="group_list_empty">Vous n\'êtes encore dans aucun groupe. Rejoignez-en un ou créez-en un.</string>
+    <string name="group_join_title">Rejoindre un groupe</string>
+    <string name="group_create_title">Créer un groupe</string>
+    <string name="group_back_to_groups">Retour aux groupes</string>
+    <string name="group_tab_members">Membres</string>
+    <string name="group_tab_location">Position</string>
+    <string name="group_tab_map">Carte (bientôt)</string>
+    <string name="group_tab_map_spoken">Carte, bientôt disponible</string>
+    <string name="group_location_nobody">Personne dans ce groupe n\'a encore partagé sa position.</string>
+</resources>

@@ -171,6 +171,10 @@ public:
     // The admin acknowledged the leave (or it is no longer needed): the kept
     // record goes, and (D-340) pair keys a Stop Trust left for the leave go too.
     virtual void leave_done(std::uint64_t group) { (void)group; }
+    // #549 review: the leave is over because this board is a member again (a
+    // newer membership): the kept record goes, and pair keys a Stop Trust left
+    // for it stay (they may already be the new join's).
+    virtual void leave_dropped(std::uint64_t group) { (void)group; }
 };
 
 class GroupMemberMessenger final {
@@ -282,6 +286,9 @@ public:
     enum class LeaveState : std::uint8_t { none, waiting, acknowledged };
     [[nodiscard]] bool request_leave(std::uint64_t group);
     [[nodiscard]] LeaveState leave_state(std::uint64_t group) const;
+    // #549 review: this board completed a QR join of `group` (a rejoin keeps
+    // its added_in): a waiting leave of that group is over.
+    void join_completed(std::uint64_t group);
     // A roster or a pair key changed: look again on the next poll.
     void invalidate() {
         refresh_at_ = 0;

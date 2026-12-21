@@ -650,7 +650,7 @@ void GroupMemberMessenger::follow_leave() {
     // is over, and its kept record goes.
     for (std::size_t i = 0; i < view.member_count && i < view.members.size(); ++i) {
         if (view.members[i] != local_ || view.added_in[i] <= leave_.version) continue;
-        if (leave_.state == LeaveState::waiting) port_.leave_done(leave_.group);
+        if (leave_.state == LeaveState::waiting) port_.leave_dropped(leave_.group);
         const auto loaded = leave_.loaded;
         leave_ = {};
         leave_.loaded = loaded;
@@ -670,6 +670,24 @@ void GroupMemberMessenger::follow_leave() {
         leave_ = {};
         leave_.loaded = loaded;
     }
+}
+
+void GroupMemberMessenger::join_completed(std::uint64_t group) {
+    if (group == 0 || leave_.group != group) return;
+    if (leave_.state == LeaveState::waiting) port_.leave_dropped(group);
+    // A leave still in flight on that group's link goes with it (its link is
+    // closed; the rejoin's new keys open the next one).
+    for (std::size_t pair = 0; pair < pairs_.size(); ++pair) {
+        auto& state = pairs_[pair];
+        if (!state.used || state.group != group || state.flight != Flight::leave) continue;
+        state.flight = Flight::none;
+        state.flight_id = 0;
+        for (std::size_t i = 0; i < live_.size(); ++i)
+            if (live_[i] && live_[i]->pair == pair) drop_live(i);
+    }
+    const auto loaded = leave_.loaded;
+    leave_ = {};
+    leave_.loaded = loaded;
 }
 
 GroupMemberMessenger::LeaveState GroupMemberMessenger::leave_state(std::uint64_t group) const {

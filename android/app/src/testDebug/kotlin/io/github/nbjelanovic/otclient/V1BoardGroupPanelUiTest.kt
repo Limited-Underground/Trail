@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -72,7 +73,11 @@ class V1BoardGroupPanelUiTest {
         ui.runOnIdle { assertEquals(listOf(V1BoardGroupAction.Refresh), actions) }
         ui.onNodeWithText("Create group").assertDoesNotExist()
         ui.runOnIdle { state.value = V1BoardGroupState(supported = true, available = true, canCreate = true) }
-        ui.onNodeWithText("You're not in a group yet. Create one or join one below.").assertExists()
+        ui.onNodeWithText("You're not in a group yet. Join one or create one.").assertExists()
+        // Visual Batch 2 item 2.6: Create group opens its own page.
+        ui.onNodeWithText("Create group").performClick()
+        ui.onNodeWithContentDescription("Back to groups").assertExists()
+        ui.onNodeWithText("Create a group").assertExists()
         ui.onNodeWithText("Create group").performScrollTo().assertIsNotEnabled()
         ui.onNodeWithText("Group name").performScrollTo().performTextInput("Ridge crew")
         ui.onNodeWithText("10/40").assertExists()
@@ -85,7 +90,10 @@ class V1BoardGroupPanelUiTest {
             state.value = readState(sampleRoster()).copy(canCreate = true, createdGroup = GROUP)
         }
         ui.runOnIdle { assertEquals("Ridge crew" to true, names.saved[GROUP]) }
-        ui.onNodeWithText("Ridge crew").assertExists()
+        // The device's answer returns to the list, where the new group is one row; it opens its own page.
+        ui.onNodeWithText("Create a group").assertDoesNotExist()
+        ui.onNodeWithText("You · Administrator").assertDoesNotExist()
+        ui.onNodeWithText("Ridge crew").performClick()
         ui.onNodeWithText("You · Administrator").assertExists()
         ui.onNodeWithText("Member 2").assertExists()
         ui.onNodeWithText("Members (2 of 6)").assertExists()
@@ -98,6 +106,7 @@ class V1BoardGroupPanelUiTest {
     @Test fun groupNameMustFitTheInvitation() {
         val state = mutableStateOf(V1BoardGroupState(supported = true, available = true, canCreate = true))
         show(state, mutableListOf())
+        ui.onNodeWithText("Create group").performClick()
         ui.onNodeWithText("Group name").performScrollTo().performTextInput("x".repeat(45))
         ui.onNodeWithText("40/40").assertExists()
         ui.onNodeWithText("Group name").performTextClearance()
@@ -113,7 +122,7 @@ class V1BoardGroupPanelUiTest {
         val state = mutableStateOf(readState(group))
         val actions = mutableListOf<V1BoardGroupAction>()
         show(state, actions)
-        ui.onNodeWithText("Crew").assertExists()
+        openGroup("Crew")
         // I-158: the administrator by the public name the device keeps in the roster.
         ui.onNodeWithText("Admin · Administrator").assertExists()
         ui.onNodeWithText("Group rule: location sharing preferred").assertExists()
@@ -148,6 +157,7 @@ class V1BoardGroupPanelUiTest {
         val state = mutableStateOf(readState(group))
         val actions = mutableListOf<V1BoardGroupAction>()
         show(state, actions)
+        openGroup("Crew")
         ui.onNodeWithText(GROUP_END).performScrollTo().performClick()
         ui.onNodeWithText("End Crew for everyone?").assertExists()
         ui.onNodeWithText(GROUP_END_TEXT).assertExists()
@@ -168,6 +178,7 @@ class V1BoardGroupPanelUiTest {
         val state = mutableStateOf(readState(group))
         val actions = mutableListOf<V1BoardGroupAction>()
         show(state, actions)
+        openGroup("Crew")
         ui.onNodeWithText(GROUP_ENDED_BY_ADMIN).assertExists()
         listOf("Leave group", GROUP_END, "Invite someone", "Share my location", "Open group chat").forEach {
             ui.onNodeWithText(it).assertDoesNotExist()
@@ -189,6 +200,7 @@ class V1BoardGroupPanelUiTest {
         val state = mutableStateOf(readState(ended))
         val actions = mutableListOf<V1BoardGroupAction>()
         show(state, actions)
+        openGroup("Crew")
         ui.onNodeWithText("Clear").performScrollTo().performClick()
         ui.onNodeWithText(GROUP_CLEAR_TEXT).assertExists()
         // A pair-state read: the same group as a new copy, and a join progress answer.
@@ -221,6 +233,7 @@ class V1BoardGroupPanelUiTest {
         val state = mutableStateOf(readState(group))
         val actions = mutableListOf<V1BoardGroupAction>()
         show(state, actions)
+        openGroup("Crew")
         ui.onNodeWithText(GROUP_ENDED_BY_YOU).assertExists()
         ui.onNodeWithText("Clear").performScrollTo().performClick()
         ui.onNodeWithText(GROUP_CLEAR_ENDED_TEXT).assertExists()
@@ -233,7 +246,7 @@ class V1BoardGroupPanelUiTest {
         val state = mutableStateOf(readState(group))
         val actions = mutableListOf<V1BoardGroupAction>()
         show(state, actions)
-        ui.onNodeWithText(V1GroupNameRules.FALLBACK).assertExists()
+        openGroup(V1GroupNameRules.FALLBACK)
         ui.onNodeWithText("Leave group").performScrollTo()
         ui.onNodeWithText("Invite someone").performScrollTo().performClick()
         ui.runOnIdle {
@@ -247,6 +260,7 @@ class V1BoardGroupPanelUiTest {
         val state = mutableStateOf(readState(group))
         val actions = mutableListOf<V1BoardGroupAction>()
         show(state, actions)
+        openGroup("Crew")
         ui.onNodeWithText("Removed from this device.").assertExists()
         listOf("Leave group", GROUP_END, "Invite someone", "Share my location").forEach {
             ui.onNodeWithText(it).assertDoesNotExist()
@@ -269,7 +283,8 @@ class V1BoardGroupPanelUiTest {
         names.save(GROUP, "Crew", administrator = true)
         val state = mutableStateOf(readState(sampleRoster(), busy = true))
         show(state, mutableListOf())
-        ui.onNodeWithText("Refresh groups").assertIsNotEnabled()
+        ui.onNodeWithText("Refresh").assertIsNotEnabled()
+        openGroup("Crew")
         ui.onNodeWithText(GROUP_END).performScrollTo().assertIsNotEnabled()
         ui.onNodeWithText("Invite someone").performScrollTo().assertIsNotEnabled()
     }
@@ -281,6 +296,7 @@ class V1BoardGroupPanelUiTest {
         ))
         val actions = mutableListOf<V1BoardGroupAction>()
         show(state, actions)
+        openGroup("Crew")
         ui.onNodeWithText("Invitation to Crew").assertExists()
         // Coming back to the tab doesn't read the groups again: that would drop the live invitation.
         ui.runOnIdle { assertTrue(actions.none { it == V1BoardGroupAction.Refresh }) }
@@ -326,6 +342,9 @@ class V1BoardGroupPanelUiTest {
             val id = assertNotNullGroup(bytes)
             reviewState.value = readState(sampleRoster().copy(groupId = id)).copy(canCreate = true)
         }
+        // The join returns to the list; the group's sharing is on its Location tab.
+        openGroup("Crew")
+        ui.onNodeWithText("Location").performClick()
         ui.onNodeWithText("Your location: checking with your device…").performScrollTo()
         ui.onNodeWithText("Share my location").assertIsNotEnabled()
         // The device's link is there: sharing is turned on in the device by itself, once.
@@ -382,6 +401,7 @@ class V1BoardGroupPanelUiTest {
         val state = mutableStateOf(V1BoardGroupState(supported = true, available = true, canCreate = true))
         val actions = mutableListOf<V1BoardGroupAction>()
         show(state, actions)
+        ui.onNodeWithText("Join group").performClick()
         ui.onNodeWithText("Invite code").performScrollTo().performTextInput("not a code")
         ui.onNodeWithText("Review invitation").performScrollTo().performClick()
         ui.onNodeWithText("That isn't a MeshTrail invite code.").assertExists()
@@ -390,19 +410,25 @@ class V1BoardGroupPanelUiTest {
 
     @Test fun wherePeopleAreShowsDistanceAndDirectionWithoutCoordinates() {
         names.save(GROUP, "Crew", administrator = true)
-        val state = mutableStateOf(readState(sampleRoster()))
-        // About 1.1 km north of the phone, two minutes old.
-        val peer = GroupLocationPeer.create("Member 2", assertNotNullPosition(451_100_000, 190_000_000, 120))!!
-        val silent = GroupLocationPeer.create("Member 3", GroupLocationPosition.unavailable())!!
+        // Member 2 is about 1.1 km north of the phone, two minutes old; Member 3 has shared nothing.
+        val roster = sampleRoster().copy(members = listOf(V1BoardGroupMember("Admin", true, "a1"),
+            V1BoardGroupMember("Member 2", false, "b2"), V1BoardGroupMember("Member 3", false, "c3")))
+        val state = mutableStateOf(readState(roster).copy(locations = listOf(
+            V1GroupMemberLocation(GROUP, "b2", stale = false, latitudeE4 = 451_100, longitudeE4 = 190_000, ageSeconds = 120))))
+        // The device's own location state; the people come from the group's members' positions (I-212).
         val snapshot = GroupLocationSnapshot.create(
             GroupLocationProvenance.DEVICE_AUTHORITATIVE_SNAPSHOT, 1, CompanionPositionSharingState.ACTIVE,
-            GroupLocationPosition.unavailable(), listOf(peer, silent),
+            GroupLocationPosition.unavailable(), emptyList(),
         )!!
         gps.value = V1PhoneGpsReading(V1PhoneGpsState.ALLOW)
         show(state, mutableListOf(), locations = snapshot)
+        // Visual Batch 2 item 2.7: where people are is on the group's Location tab.
+        ui.onNodeWithText("Where people are").assertDoesNotExist()
+        openGroup("Crew")
+        ui.onNodeWithText("Location").performClick()
         ui.onNodeWithText("Where people are").performScrollTo()
         ui.onNodeWithText("Location received 2 min ago").assertExists()
-        ui.onNodeWithText("Location not shared").assertExists()
+        ui.onNodeWithText("Member 3").assertDoesNotExist()
         ui.onNodeWithText("Allow phone location").performScrollTo()
         ui.runOnIdle { gps.value = V1PhoneGpsReading(V1PhoneGpsState.READY, V1PhonePosition(45.1, 19.0)) }
         ui.onNodeWithText("1.1 km north · 2 min ago").assertExists()
@@ -437,6 +463,12 @@ class V1BoardGroupPanelUiTest {
         ui.runOnIdle { assertTrue(actions.contains(V1BoardGroupAction.Refresh)) }
     }
 
+    /** Visual Batch 2 item 2.6: a group's row on the list opens the group's own page. */
+    private fun openGroup(name: String) {
+        ui.onNodeWithText(name).performClick()
+        ui.onNodeWithContentDescription("Back to groups").assertExists()
+    }
+
     private val reviewState = mutableStateOf(V1BoardGroupState(supported = true, available = true, canCreate = true))
 
     /** Opens the join review for an invitation to "Crew" under [rule]. */
@@ -444,6 +476,9 @@ class V1BoardGroupPanelUiTest {
         val invite = sampleInvite(rule)
         val actions = mutableListOf<V1BoardGroupAction>()
         show(reviewState, actions, authority = { linkAuthority })
+        // Visual Batch 2 item 2.6: Join group opens its own page.
+        ui.onNodeWithText("Join group").performClick()
+        ui.onNodeWithText("Join a group").assertExists()
         ui.onNodeWithText("Invite code").performScrollTo().performTextInput(V1InviteCodeText.encode(invite))
         ui.onNodeWithText("Review invitation").performScrollTo().performClick()
         ui.onNodeWithText("Join Crew?").assertExists()
