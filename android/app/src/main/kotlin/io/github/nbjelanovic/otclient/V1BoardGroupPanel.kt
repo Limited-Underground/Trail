@@ -906,7 +906,8 @@ private fun V1GroupCreateRequiredDialog(name: String, canChange: Boolean, onDism
         title = { Text("Create $name?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(joinRuleText(V1BoardGroupLocation.REQUIRED.wireValue)))
+                // The members' agreement, with the creator's own last line.
+                Text(stringResource(R.string.group_create_rule_required))
                 if (agreed) V1RequiredShareGps(gps)
             }
         },

@@ -120,6 +120,8 @@ class V1BoardGroupPanelUiTest {
         ui.onNodeWithText("This group requires location sharing.", substring = true).assertExists()
         ui.onNodeWithText("also while MeshTrail is closed, until you turn it off or leave the group", substring = true)
             .assertExists()
+        ui.onNodeWithText("To create the group, agree and let your phone find its GPS position.", substring = true).assertExists()
+        ui.onNodeWithText("To join", substring = true).assertDoesNotExist()
         ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithText("Create Ridge crew?").assertDoesNotExist()
         ui.runOnIdle { assertTrue(actions.none { it is V1BoardGroupAction.Create }) }

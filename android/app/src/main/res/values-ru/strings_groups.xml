@@ -38,4 +38,5 @@
     <string name="group_member_change_sharing">Изменить передачу можно на вкладке «Местоположение» группы %1$s.</string>
     <string name="group_member_message">Написать: %1$s</string>
     <string name="group_member_view_contact">Открыть контакт</string>
+    <string name="group_create_rule_required">Эта группа требует передачи местоположения. Ваше устройство передаёт его группе, в том числе когда MeshTrail закрыт, пока вы не выключите передачу или не выйдете из группы. Чтобы создать группу, согласитесь и дайте телефону определить свою позицию по GPS.</string>
 </resources>
