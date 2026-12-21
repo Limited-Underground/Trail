@@ -26,6 +26,7 @@
 // clock, issued invites) stay with the board's qr::Authority; this class adds
 // only the Noise result. Host model only: no radio callbacks, one app task.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -197,7 +198,11 @@ public:
         namespace qr = identity::roster::qr;
         if (side_ != Side::joiner || phase_ != Phase::idle) return false;
         // The join starts now: it runs to its own limit, not the invite's.
-        timing.handshake_started = outer_.now();
+        // I-444 (bench 2026-12-21): the board opens the join in the same loop
+        // pass as the phone's Join, with that pass's clock reading, which can be
+        // a few ms before the tap time the join's timing was taken from. A start
+        // a little before the issue counts as starting at the issue.
+        timing.handshake_started = std::max(outer_.now(), timing.invitation_issued);
         qr::Descriptor descriptor{};
         qr::Start start{};
         start.epoch = epoch;
@@ -510,7 +515,7 @@ private:
         auto timing = invites[slot].timing;
         // The join starts now (the invite was live: resolve_start checked it);
         // from here it runs to its own limit, not the invite's.
-        timing.handshake_started = now;
+        timing.handshake_started = std::max(now, timing.invitation_issued);  // I-444, as on the joiner
         std::uint64_t deadline = 0;
         if (!timing.deadline(deadline) || !fresh(mine) || !qr::sign_reply(frame, mine, crypto_, signer_, reply)) {
             wipe_ephemeral();
