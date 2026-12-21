@@ -94,9 +94,21 @@ internal fun V1StatusStrip(
                 contentDescription = "Device battery ${metrics.batteryPercent?.let { "$it percent" } ?: "unavailable"}" +
                     if (metrics.externalPower == true) "; external power" else ""
             }) {
+            // The owner's Batch 1 review: the battery fills in proportion to its percentage, in the warning colour at
+            // 20 % or less; unknown keeps the empty outline.
+            val percent = metrics.batteryPercent
+            val fill = if (percent != null && percent <= V1_BATTERY_LOW_PERCENT) MaterialTheme.colorScheme.error else muted
             Canvas(Modifier.size(18.dp, 11.dp)) {
-                drawRect(muted, size = androidx.compose.ui.geometry.Size(size.width * .85f, size.height), style = Stroke(1.dp.toPx()))
+                val stroke = 1.dp.toPx()
+                val body = size.width * .85f
+                drawRect(muted, size = androidx.compose.ui.geometry.Size(body, size.height), style = Stroke(stroke))
                 drawLine(muted, Offset(size.width, size.height * .3f), Offset(size.width, size.height * .7f), 2.dp.toPx())
+                if (percent != null && percent > 0) {
+                    val inset = stroke + 1.dp.toPx()
+                    val inner = body - 2 * inset
+                    drawRect(fill, topLeft = Offset(inset, inset),
+                        size = androidx.compose.ui.geometry.Size(inner * percent / 100f, size.height - 2 * inset))
+                }
             }
             Text(metrics.batteryPercent?.let { "$it%" } ?: "—", fontSize = 12.sp, maxLines = statusMaxLines, color = muted)
             if (metrics.externalPower == true) Text("+", fontSize = 12.sp, maxLines = statusMaxLines, color = muted)
@@ -138,6 +150,8 @@ internal fun V1StatusStrip(
 
 /** D-339 item 1.5: the device's own screen keeps its TX/RX arrow lit this long (kLoraActivityVisibleMs). */
 internal const val V1_LORA_LIT_MILLIS = 1_500L
+/** The battery fill turns the warning colour at or below this percentage. */
+internal const val V1_BATTERY_LOW_PERCENT = 20
 /** D-339 item 1.4: the dots move this long after each Bluetooth message. */
 internal const val V1_LINK_FLOW_MILLIS = 1_000L
 
@@ -197,6 +211,7 @@ private fun V1LinkIcon(metrics: V1DeviceStatusStripState, active: Color, muted: 
         metrics.linkConnecting -> muted
         else -> inactive
     }
+    val broken = MaterialTheme.colorScheme.error
     Row(verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = label }) {
         Icon(V1AppIcons.Device, contentDescription = null, tint = colour, modifier = Modifier.size(16.dp))
@@ -216,8 +231,13 @@ private fun V1LinkIcon(metrics: V1DeviceStatusStripState, active: Color, muted: 
                 metrics.linkConnecting -> drawLine(line, Offset(0f, y), Offset(size.width, y), stroke,
                     pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx())))
                 else -> {
-                    drawLine(line, Offset(0f, y), Offset(size.width * .35f, y), stroke)
-                    drawLine(line, Offset(size.width * .65f, y), Offset(size.width, y), stroke)
+                    // The owner's Batch 1 review: a solid line with a red ✕ in the middle, the link broken.
+                    drawLine(line, Offset(0f, y), Offset(size.width, y), stroke)
+                    val arm = 3.dp.toPx()
+                    val mid = Offset(size.width / 2, y)
+                    val cross = 1.8.dp.toPx()
+                    drawLine(broken, Offset(mid.x - arm, mid.y - arm), Offset(mid.x + arm, mid.y + arm), cross)
+                    drawLine(broken, Offset(mid.x - arm, mid.y + arm), Offset(mid.x + arm, mid.y - arm), cross)
                 }
             }
             if (moving) {
