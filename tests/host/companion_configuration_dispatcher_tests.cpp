@@ -1665,6 +1665,43 @@ void compatibility_exchange_and_window() {
     EXPECT(response(later.owner.execute(), kPublicProfileMinor).kind == 0x86);
     CompatibilityRequest kept{};
     EXPECT(later.owner.app_compatibility(kept) && kept.app_step == 1);
+    // I-441: the too-old app can still collect the group texts the board holds.
+    auto read = group_frame(later, 6, GroupOp::read_group_messages);
+    EXPECT(later.submit(read).code == ConfigurationDispatchCode::accepted);
+    (void)later.owner.execute();
+    EXPECT(later_backend.executions == 1 && later_backend.command.operation == GroupOp::read_group_messages);
+    // I-441: a new link forgets the old app's step: served again until the
+    // app says it.
+    later.source.state.context.transport_generation += 1;
+    later.ready(7);
+    auto relinked = group_frame(later, 8, GroupOp::discover);
+    EXPECT(later.submit(relinked).code == ConfigurationDispatchCode::accepted);
+    EXPECT(group_result(later.owner.execute(), relinked, 8).status == GroupStatus::ok);
+    CompatibilityRequest gone{};
+    EXPECT(!later.owner.app_compatibility(gone));
+
+    // I-441: chat texts too: the received poll and the "stored" receipt pass
+    // the gate; any other chat command gets app_update_needed.
+    GroupBackend unused;
+    DirectBackend direct;
+    Harness chat(kPublicProfileMinor, &unused, nullptr, &direct);
+    chat.owner.set_compatibility(kRadioFeatures, 2);
+    chat.ready(1);
+    const auto chat_app = compatibility_frame(chat, 2, {1, 1, 0});
+    EXPECT(chat.submit(chat_app).code == ConfigurationDispatchCode::accepted);
+    (void)chat.owner.execute();
+    DirectConfigurationCommand poll{DirectOp::received};
+    poll.text.slot = 3;
+    poll.text.generation = 9;
+    auto polled = direct_frame(chat, 3, poll);
+    EXPECT(chat.submit(polled).code == ConfigurationDispatchCode::accepted);
+    (void)chat.owner.execute();
+    EXPECT(direct.executions == 1 && direct.command.operation == DirectOp::received);
+    DirectConfigurationCommand reading{DirectOp::read};
+    auto refused_read = direct_frame(chat, 4, reading);
+    EXPECT(chat.submit(refused_read).code == ConfigurationDispatchCode::accepted);
+    EXPECT(compatibility_answer(chat.owner.execute(), refused_read).status == CompatibilityStatus::app_update_needed);
+    EXPECT(direct.executions == 1);
 }
 
 int main(){compatibility_exchange_and_window();location_configuration_codec_uses_profile_five_and_canonical_bytes();

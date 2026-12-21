@@ -1422,7 +1422,8 @@ bool initialize_companion_configuration(DeviceNamePersistence& storage, Configur
         kSelectedConfigurationMinor, g_confirmation_backend,
         kSelectedConfigurationMinor == kPublicProfileMinor ? public_profile : nullptr, group, g_location_backend,
         direct};
-    dispatcher.set_compatibility(::opentrail::target::heltec_v4_bench::kBoardDeviceFeatures);  // D-353
+    dispatcher.set_compatibility(::opentrail::target::heltec_v4_bench::kBoardDeviceFeatures,
+        ::opentrail::target::heltec_v4_bench::kBoardOldestAppStep);  // D-353, I-441
     g_configuration_dispatcher = &dispatcher;
     g_configuration_storage = &storage;
     g_configuration_region_storage = &region_storage;

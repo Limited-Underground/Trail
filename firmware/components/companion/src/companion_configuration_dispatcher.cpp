@@ -330,8 +330,11 @@ ConfigurationDispatchResult ConfigurationDispatcher::execute() {
     // so the person can see what is wrong and reset. An app that has not said
     // its step (a pre-V1 build; none was released) is served as before: the
     // V1 app always says it, and checks the board's Protocol Info itself.
+    // I-441: an app outside the window can still collect the texts the board
+    // holds for it (group texts, chat texts and the chat "stored" receipt).
     if ((request.kind == kConfigurationLocationCommandKind || request.kind == kConfigurationGroupCommandKind ||
-         request.kind == kConfigurationDirectCommandKind || request.kind == 8) && !app_in_window())
+         request.kind == kConfigurationDirectCommandKind || request.kind == 8) && !app_in_window() &&
+        !held_text_read(request))
         return compatibility_answer(request, response, CompatibilityStatus::app_update_needed);
     if (request.kind == kConfigurationLocationCommandKind) {
         if (!location_ || authority_.now_ms < request_admitted_ms_ ||
@@ -481,6 +484,18 @@ ConfigurationDispatchResult ConfigurationDispatcher::execute() {
     if(!encoded.encoded()) return finish(nullptr);
     response.payload_bytes=static_cast<std::uint16_t>(encoded.encoded_bytes);
     return finish(&response);
+}
+bool ConfigurationDispatcher::held_text_read(const ConfigurationFrame& request) const {
+    if (request.kind == kConfigurationGroupCommandKind) {
+        const auto command = decode_group_configuration_command(request.payload.data(), request.payload_bytes);
+        return command.decoded() && command.value.operation == GroupConfigurationOperation::read_group_messages;
+    }
+    if (request.kind == kConfigurationDirectCommandKind) {
+        const auto command = decode_direct_configuration_command(request.payload.data(), request.payload_bytes);
+        return command.decoded() && (command.value.operation == DirectConfigurationOperation::received ||
+                                     command.value.operation == DirectConfigurationOperation::collected);
+    }
+    return false;
 }
 bool ConfigurationDispatcher::app_in_window() const {
     if (!app_known_ || !(app_context_ == request_context_)) return true;

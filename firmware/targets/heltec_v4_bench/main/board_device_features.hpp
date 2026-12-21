@@ -16,4 +16,8 @@ inline constexpr std::uint64_t kBoardDeviceFeatures =
     companion::kStandaloneFeatures;
 #endif
 
+// I-441: the oldest app step this build serves; the Protocol Info and the
+// compatibility gate both use it (a major release raises it, D-354).
+inline constexpr std::uint16_t kBoardOldestAppStep = companion::kOldestAppStep;
+
 }  // namespace opentrail::target::heltec_v4_bench

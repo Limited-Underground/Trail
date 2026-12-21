@@ -3864,6 +3864,10 @@ def test_qr_join_keys_staged_before_commit():
             "keys->drop_staged()" in join, "kept commits must promote staged keys at start (#546)")
     storage = (TARGET / "main/pairing_nvs_storage.cpp").read_text(encoding="utf-8")
     require("QrPairKeys::kStageKey" in storage, "the pair key stage record must be admitted (#546)")
+    gatt = (TARGET / "main/companion_nimble_gatt.cpp").read_text(encoding="utf-8")
+    nimble = (TARGET / "main/companion_nimble_runtime.cpp").read_text(encoding="utf-8")
+    require("kBoardOldestAppStep);  // D-353, I-441" in gatt and "kBoardOldestAppStep}};" in nimble,
+            "the Protocol Info and the compatibility gate must use the same oldest app step (I-441)")
     runtime = (TARGET / "main/companion_group_runtime.cpp").read_text(encoding="utf-8")
     require("group_qr_join_running(running_group_);" in join and "group_qr_join_running(0);" in join and
             "bool qr_join_running(std::uint64_t group) noexcept override" in runtime,
