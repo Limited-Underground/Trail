@@ -1,7 +1,9 @@
 package io.github.nbjelanovic.otclient
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
@@ -11,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -157,7 +160,16 @@ internal fun V1GroupMemberScreen(
                 }
                 V1GroupDetail(stringResource(R.string.group_member_role), role)
                 val gps = rememberV1PhoneGps(active = position.coordinate != null)
-                V1GroupDetail(stringResource(R.string.group_member_location), V1GroupLocationRules.line(position, gps.position))
+                // D-350: an arrow toward the member, and the way this phone faces.
+                val heading = rememberV1Heading(active = position.coordinate != null && gps.position != null,
+                    where = gps.position)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        V1GroupDetail(stringResource(R.string.group_member_location), V1GroupLocationRules.line(position, gps.position))
+                    }
+                    V1PersonCompass(heading, gps.position, position.coordinate, groupMemberName(member))
+                }
+                if (position.coordinate != null && gps.position != null) V1HeadingReadout(heading)
             }
         }
     }

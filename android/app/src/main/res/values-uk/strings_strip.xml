@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, D-358 status strip). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="strip_signal_strong">сильний</string>
+    <string name="strip_signal_fair">середній</string>
+    <string name="strip_signal_weak">слабкий</string>
+    <string name="strip_signal_spoken">Сигнал Bluetooth %1$s дБм, %2$s</string>
+    <string name="strip_signal_dbm">%1$s дБм</string>
+    <string name="strip_north_ahead">Північ попереду</string>
+    <string name="strip_north_right">Північ праворуч</string>
+    <string name="strip_north_behind">Північ позаду</string>
+    <string name="strip_north_left">Північ ліворуч</string>
+</resources>

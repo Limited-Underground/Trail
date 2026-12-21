@@ -366,9 +366,7 @@ internal fun V1ContactScreen(
     var removeRefused by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
-        Text(V1ChatOptionsText.CONTACT_TITLE, style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.semantics { heading() })
+        V1PageHeader(V1ChatOptionsText.CONTACT_TITLE, stringResource(R.string.back_label_plain), onBack) // Visual Batch 2 item 2.10 (D-349)
         V1PersonHeader(personName, deviceId, contact, blocked = blocked != null, state = null)
         if (blocked != null) {
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(

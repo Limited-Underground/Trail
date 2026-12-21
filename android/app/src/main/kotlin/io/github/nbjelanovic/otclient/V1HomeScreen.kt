@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -188,10 +189,9 @@ internal fun V1HomeScreen(
             }
             if (support) {
                 Column(Modifier.fillMaxSize()) {
-                    TextButton(onClick = { support = false }) { Text("Back to device") }
                     retainedDevicePages.SaveableStateProvider("support") {
                         V1SupportScreen(v1SupportSnapshot(state), deviceReading = readySession?.deviceParameters,
-                            connectionCode = runtime.connectionSupportCode())
+                            connectionCode = runtime.connectionSupportCode(), onBack = { support = false })
                     }
                 }
             } else {

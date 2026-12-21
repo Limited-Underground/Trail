@@ -2,6 +2,7 @@ package io.github.nbjelanovic.otclient
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
@@ -9,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -103,20 +105,27 @@ internal fun V1GroupWhereContent(snapshot: GroupLocationSnapshot?, emptyText: St
     val peers = snapshot?.peers.orEmpty()
     val located = peers.any { it.position.coordinate != null }
     val gps = rememberV1PhoneGps(active = located)
+    // D-350: an arrow toward each person; the compass listens only while a direction can be shown on this screen.
+    val heading = rememberV1Heading(active = located && gps.position != null, where = gps.position)
     Text("Where people are", style = MaterialTheme.typography.titleMedium,
         modifier = Modifier.semantics { heading() })
     if (peers.isEmpty()) {
         Text(emptyText)
         return
     }
+    if (located && gps.position != null) V1HeadingReadout(heading)
     peers.forEach { peer ->
-        Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
-            Text(peer.displayAlias.value, style = MaterialTheme.typography.titleSmall)
-            if (peer.administrator && peer.displayAlias.value != "Administrator") {
-                Text("Administrator", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                Text(peer.displayAlias.value, style = MaterialTheme.typography.titleSmall)
+                if (peer.administrator && peer.displayAlias.value != "Administrator") {
+                    Text("Administrator", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(V1GroupLocationRules.line(peer.position, gps.position))
             }
-            Text(V1GroupLocationRules.line(peer.position, gps.position))
+            V1PersonCompass(heading, gps.position, peer.position.coordinate, peer.displayAlias.value)
         }
     }
     if (located) when (gps.state) {

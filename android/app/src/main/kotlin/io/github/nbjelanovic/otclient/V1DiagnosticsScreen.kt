@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -66,9 +67,7 @@ internal fun V1DiagnosticsScreen(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        TextButton(onClick = onBack) { Text("Back to settings") }
-        Text("Diagnostics", style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.semantics { heading() })
+        V1PageHeader("Diagnostics", stringResource(R.string.back_label_settings), onBack) // Visual Batch 2 item 2.10 (D-349)
         Text("Test build only. Readings update every few seconds while this page is open.",
             style = MaterialTheme.typography.bodyMedium)
         for (section in sections) {

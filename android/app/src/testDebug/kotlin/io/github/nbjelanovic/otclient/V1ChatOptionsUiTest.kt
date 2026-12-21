@@ -191,7 +191,7 @@ class V1ChatOptionsUiTest {
 
         ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithText("You share your location").assertExists()
-        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Back to Messages").performClick()
         ui.onNodeWithText("Messages").assertExists()
         ui.runOnIdle { assertEquals(0, board.offs) }
     }
@@ -445,13 +445,13 @@ class V1ChatOptionsUiTest {
         // Once the device has unblocked it, Luka is an ordinary contact again.
         state = state.copy(blocked = listOf(stranger))
         ui.onNodeWithText(V1ChatOptionsText.START_CHAT).assertExists()
-        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
 
         // A device blocked before any chat: its device ID, Unblock, nothing to remove.
         ui.onNodeWithText(checkNotNull(MeshTrailDeviceId.of(key(90)))).performScrollTo().performClick()
         ui.onNodeWithText(V1ChatOptionsText.UNBLOCK).assertExists()
         ui.onNodeWithText(V1ChatOptionsText.REMOVE).assertDoesNotExist()
-        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
 
         // D-295: a contact's Start a chat starts the chat again (no code, no Add a person, no Accept).
         ui.onNodeWithText("Luka").performScrollTo().performClick()
@@ -513,7 +513,7 @@ class V1ChatOptionsUiTest {
         ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithText("David (bike)").assertExists()
         // Contacts: the nickname, and the other David by the device's own name.
-        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Back to Messages").performClick()
         ui.onNodeWithText("David (bike)").assertExists()
         ui.onNodeWithContentDescription(V1ContactsText.TITLE).performClick()
         ui.onNodeWithText("David").assertExists()

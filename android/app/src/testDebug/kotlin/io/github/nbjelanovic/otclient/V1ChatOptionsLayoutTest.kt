@@ -136,11 +136,11 @@ class V1ChatOptionsLayoutTest(private val window: String, private val fontScale:
                 checkScreen("Remove confirmation", dialog = true)
                 pressInDialog(V1ChatOptionsText.CANCEL)
             }
-            press("Back")
+            pressDescription("Back")
         }
         if (press("Luka")) {
             checkScreen("Contact, blocked")
-            press("Back")
+            pressDescription("Back")
         }
         assertNoProblems()
     }

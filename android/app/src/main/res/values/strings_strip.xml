@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- D-358: the status strip's north needle and Bluetooth signal. -->
+<resources>
+    <string name="strip_signal_strong">strong</string>
+    <string name="strip_signal_fair">fair</string>
+    <string name="strip_signal_weak">weak</string>
+    <string name="strip_signal_spoken">Bluetooth signal %1$s dBm, %2$s</string>
+    <string name="strip_signal_dbm">%1$s dBm</string>
+    <string name="strip_north_ahead">North is ahead</string>
+    <string name="strip_north_right">North is to the right</string>
+    <string name="strip_north_behind">North is behind</string>
+    <string name="strip_north_left">North is to the left</string>
+</resources>

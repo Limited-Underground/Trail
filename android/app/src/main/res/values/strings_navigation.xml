@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Visual Batch 2 item 2.10 (D-349): what the back arrow says on each page. -->
+<resources>
+    <string name="back_label_device">Back to device</string>
+    <string name="back_label_settings">Back to settings</string>
+    <string name="back_label_messages">Back to Messages</string>
+    <string name="back_label_plain">Back</string>
+</resources>
