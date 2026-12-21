@@ -868,8 +868,65 @@ void board_current_rules() {
     changed = u.issued;
     changed.invite_id[0] ^= 1;
     CHECK(!u.aa.current(changed, u.joiner.public_key(), 1) && !u.ja.current(changed, u.joiner.public_key(), 1));
+    // A join that started inside the invite's window may finish after it
+    // (bench 2026-12-21), up to kJoinMs past the invite's end; never later.
     u.clock += qr::kInviteMs;
+    CHECK(u.aa.current(u.issued, u.joiner.public_key(), 1));
+    u.clock += qr::kJoinMs;
     CHECK(!u.aa.current(u.issued, u.joiner.public_key(), 1));
+}
+
+// Bench 2026-12-21 (owner rule): the invite's 3 minutes bound only the start
+// of a join. The person scanned late (10 s left) and each board's review took
+// 20 s: the join passes the invite's end in confirmation and still commits.
+void started_join_outlives_invite() {
+    Boards b;
+    const auto invite_end = b.clock - 3000 + qr::kInviteMs;  // the admin issued it 3 s before
+    b.clock = invite_end - 10000;
+    b.joiner_timing = {b.clock, b.clock};
+    FakeReviewPort aport{b.clock}, jport{b.clock};
+    aport.approve_after_ms = jport.approve_after_ms = 20000;
+    FakePorts aports{aport}, jports{jport};
+    GroupQrJoinReviewDesk adesk{aports, bytes<16>(25)}, jdesk{jports, bytes<16>(26)};
+    b.as.desk = &adesk;
+    b.js.desk = &jdesk;
+    b.as.local = b.admin.public_key();
+    b.js.local = b.joiner.public_key();
+    b.as.deadline = b.js.deadline = b.clock + qr::kJoinMs;
+    CHECK(b.joiner_side.open(b.invite, b.joiner_timing, 1));
+    bool passed_in_confirmation = false;
+    const auto end = b.clock + qr::kJoinMs + 10000;
+    while (b.clock < end && !(Boards::finished(b.admin_side) && Boards::finished(b.joiner_side))) {
+        adesk.poll();
+        jdesk.poll();
+        Boards::exchange(b.joiner_side, b.admin_side);
+        Boards::exchange(b.admin_side, b.joiner_side);
+        if (b.clock >= invite_end && b.admin_side.phase() == Phase::confirmation) passed_in_confirmation = true;
+        b.clock += 100;
+    }
+    CHECK(passed_in_confirmation);
+    CHECK(b.admin_side.phase() == Phase::committed && b.joiner_side.phase() == Phase::committed);
+    CHECK(b.clock > invite_end && b.admin_side.deadline() > invite_end && b.joiner_side.deadline() > invite_end);
+    const auto admin_kept = b.kept(b.akv, b.admin), joiner_kept = b.kept(b.jkv, b.joiner);
+    CHECK(admin_kept && admin_kept->decision.kind == Kind::committed);
+    CHECK(joiner_kept && joiner_kept->decision.kind == Kind::committed);
+
+    // Its own limit still ends it: a joiner gone silent after the handshake
+    // fails at kJoinMs past the start, not before and not never.
+    Boards q;
+    q.clock = invite_end - 10000;
+    q.joiner_timing = {q.clock, q.clock};
+    const auto opened = q.clock;
+    CHECK(q.joiner_side.open(q.invite, q.joiner_timing, 1));
+    // The Start and the admin's reply only; then the joiner is gone.
+    for (int i = 0; i < 2; ++i) { Boards::exchange(q.joiner_side, q.admin_side); Boards::exchange(q.admin_side, q.joiner_side); q.clock += 100; }
+    CHECK(q.admin_side.phase() == Phase::handshake);
+    while (q.clock < opened + qr::kJoinMs + 5000 && q.admin_side.phase() != Phase::failed) {
+        q.admin_side.service();
+        q.clock += 100;
+    }
+    CHECK(q.admin_side.phase() == Phase::failed && q.clock >= invite_end && q.clock >= opened + qr::kJoinMs - 1000);
+    CHECK(!q.kept(q.akv, q.admin));
 }
 
 // I-112: a copy the radio dropped before launch does not count; it is offered
@@ -1233,6 +1290,7 @@ int main() {
     substituted_reply_is_refused();
     tampered_noise_ends_the_join_without_a_commit();
     deadline_and_cancel();
+    started_join_outlives_invite();
     replay_after_use_and_refusals();
     board_join_commits_durably();
     board_current_rules();
@@ -1242,6 +1300,6 @@ int main() {
     join_with_board_reviews();
     code_page_waits_for_the_button_owner();
     cancel_at_code_then_join_again();
-    std::cout << "PASS 20 QR join conversation groups (pinned libsodium)\n";
+    std::cout << "PASS 21 QR join conversation groups (pinned libsodium)\n";
     return EXIT_SUCCESS;
 }
