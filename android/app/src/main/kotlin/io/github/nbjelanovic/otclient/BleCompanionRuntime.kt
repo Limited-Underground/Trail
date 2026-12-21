@@ -1397,14 +1397,17 @@ class BleCompanionRuntime(
     }
 
     private fun schedulePhoneSignal() {
-        // D-358: the strip shows the link's signal while an app screen is in front; Diagnostics reads it faster.
+        // D-358: the strip shows the link's signal while an app screen is in front and the link is ready;
+        // Diagnostics reads it faster (and keeps its own timer while the link is being set up).
         if (closed || !statusRefreshForeground || phoneSignalTimer != null) return
+        if (!diagnosticsActive && state !is BleRuntimeState.Ready) return
         val callbackGeneration = generation
         phoneSignalTimer = scheduler.schedule(
             if (diagnosticsActive) DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS else PHONE_SIGNAL_INTERVAL_MILLIS) {
             requireOwnerThread()
             phoneSignalTimer = null
             if (closed || !statusRefreshForeground) return@schedule
+            if (!diagnosticsActive && state !is BleRuntimeState.Ready) return@schedule
             // Only the current Ready link; a refused read is retried at the next tick.
             if (accepts(callbackGeneration) && state is BleRuntimeState.Ready) {
                 runCatching { gattLease?.readRemoteSignal() }
@@ -4568,7 +4571,12 @@ class BleCompanionRuntime(
 
     private fun publish(next: BleRuntimeState) {
         updateSavedBoardRetry(next)
+        val wasReady = state is BleRuntimeState.Ready
         state = next
+        // D-358: the strip's signal read starts when the link becomes ready and stops when it is no longer.
+        if (!diagnosticsActive && wasReady != (next is BleRuntimeState.Ready)) {
+            if (next is BleRuntimeState.Ready) schedulePhoneSignal() else closePhoneSignalTimer()
+        }
         deliverState(observer, next)
         scheduleTextOutbox()
     }

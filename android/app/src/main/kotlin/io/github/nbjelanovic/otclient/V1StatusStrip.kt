@@ -1,5 +1,6 @@
 package io.github.nbjelanovic.otclient
 
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.animation.core.animateFloatAsState
@@ -71,7 +72,7 @@ internal fun V1StatusStrip(
     // D-358 (owner, canvas board 8.1): on narrow screens the dBm number drops first, then the needle; the link and
     // the device group always stay. The dBm sits above the link, so it adds height, not width: it drops in the short
     // (landscape) strip and at very large text.
-    val widthDp = LocalConfiguration.current.screenWidthDp
+    val widthDp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value }
     val showDbm = !landscape && LocalDensity.current.fontScale <= V1_STRIP_DBM_MAX_FONT_SCALE
     val showNeedle = widthDp >= V1_STRIP_NEEDLE_MIN_WIDTH_DP
     val rssi = session?.phoneSignal?.rssiDbm?.takeIf { metrics.bluetoothConnected }
