@@ -51,6 +51,20 @@ neither board.
   `factory_reset_target_composition_tests.py`; Native and SecurityNative shards; Heltec V4 bench and Link Test
   builds.
 
+### OT-0536 End leaves the chat's location sharing choice as it is (I-431 board side, D-335, D-346)
+
+Part of #100. Desk work; no board touched.
+
+- Owner decisions D-335 ("Ending chat does one thing. It ends chat. Nothing else changes. If sharing location is
+  on, it stays on") and D-346 ("Phone remembers per person"): the board stops turning sharing off at End.
+- End (and Block) now ends only the chat's phone lease; the kept choice for that chat is left as it is. With the
+  chat gone nothing is sent for it, and the location upkeep lets the choice lapse once the chat is gone (now every
+  10 minutes, #552). The phone keeps sharing per person and turns it on for the next chat with that person (app
+  #553). A chat started again with the same device still carries the choice at once (I-413).
+- Checks: `companion_location_owner_tests` (16 groups; End keeps the choice, the upkeep lets it lapse with the chat;
+  a chat started again carries it and the old one lapses); Native and SecurityNative shards; Heltec V4 bench and
+  Link Test builds.
+
 ### OT-0535 Group roster views and location upkeep read every 10 minutes as a safety net (I-418)
 
 Part of #100. Desk work; no board touched. From the 2026-12-20 bench of `32338761` (#545).

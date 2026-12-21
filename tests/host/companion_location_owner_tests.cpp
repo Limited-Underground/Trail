@@ -635,9 +635,14 @@ void choices_end_with_their_chat_or_group() {
     f.audiences.group_state = LocationAudienceState::live;
     f.owner.maintain(now() + ConfigurationLocationOwner::kMaintainMs);
     CHECK(!f.owner.group_share(kGroup.id, now()).sharing);
-    // End or Block: at once.
+    // D-335 / D-346 (I-431): End or Block leaves the kept choice as it is;
+    // with the chat gone it lapses at the next upkeep.
+    const bool kept_before = f.owner.shares(loc::ScopeKind::direct, kDirect.id);
     f.owner.conversation_ended(kDirect.id);
-    CHECK(!f.owner.direct_share(kDirect.id, kDirect.generation, now()).sharing);
+    CHECK(f.owner.shares(loc::ScopeKind::direct, kDirect.id) == kept_before);
+    f.audiences.direct_state = LocationAudienceState::gone;
+    f.owner.maintain(now() + 2 * ConfigurationLocationOwner::kMaintainMs);
+    CHECK(!f.owner.shares(loc::ScopeKind::direct, kDirect.id));
     loc::SharingChoices stored;
     CHECK(stored.decode(f.storage.bytes.data(), f.storage.bytes.size()) &&
           stored.entries() == loc::SharingChoices{}.entries());
@@ -666,10 +671,12 @@ void sharing_survives_a_chat_started_again() {
     f.owner.conversation_replaced(kDirect.id, fresh);
     f.owner.conversation_ended(kDirect.id);  // the old chat's End, as the board does after the swap
     const auto now = f.authority.active.now_ms;
-    CHECK(f.owner.shares(loc::ScopeKind::direct, fresh) && !f.owner.shares(loc::ScopeKind::direct, kDirect.id));
+    // D-346: the old chat's choice is left; it lapses with the old chat.
+    CHECK(f.owner.shares(loc::ScopeKind::direct, fresh) && f.owner.shares(loc::ScopeKind::direct, kDirect.id));
     CHECK(f.owner.diagnostics().carried == 1);
+    f.audiences.direct_state = LocationAudienceState::gone;  // the old chat is gone
     f.owner.maintain(now + ConfigurationLocationOwner::kMaintainMs);  // the new chat is live
-    CHECK(f.owner.shares(loc::ScopeKind::direct, fresh));
+    CHECK(f.owner.shares(loc::ScopeKind::direct, fresh) && !f.owner.shares(loc::ScopeKind::direct, kDirect.id));
     // After a restart the new chat still shares.
     Fixture after;
     after.storage.bytes = f.storage.bytes;
