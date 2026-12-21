@@ -128,16 +128,20 @@ class StablePeerDisplayAlias private constructor(val value: String) {
 class GroupLocationPeer private constructor(
     val displayAlias: StablePeerDisplayAlias,
     val position: GroupLocationPosition,
+    /** The group's administrator; the row says so under the name. */
+    val administrator: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean =
-        other is GroupLocationPeer && displayAlias == other.displayAlias && position == other.position
+        other is GroupLocationPeer && displayAlias == other.displayAlias && position == other.position &&
+            administrator == other.administrator
 
-    override fun hashCode(): Int = 31 * displayAlias.hashCode() + position.hashCode()
-    override fun toString(): String = "GroupLocationPeer(displayAlias=$displayAlias, position=$position)"
+    override fun hashCode(): Int = 31 * (31 * displayAlias.hashCode() + position.hashCode()) + administrator.hashCode()
+    override fun toString(): String =
+        "GroupLocationPeer(displayAlias=$displayAlias, position=$position, administrator=$administrator)"
 
     companion object {
-        fun create(displayAlias: String, position: GroupLocationPosition): GroupLocationPeer? =
-            StablePeerDisplayAlias.create(displayAlias)?.let { GroupLocationPeer(it, position) }
+        fun create(displayAlias: String, position: GroupLocationPosition, administrator: Boolean = false): GroupLocationPeer? =
+            StablePeerDisplayAlias.create(displayAlias)?.let { GroupLocationPeer(it, position, administrator) }
     }
 }
 

@@ -93,7 +93,9 @@ class V1GroupLocationReaderTest {
         ))
         val base = checkNotNull(GroupLocationSnapshot.authoritativeUnavailable(3, CompanionPositionSharingState.STOPPED))
         val snapshot = checkNotNull(V1GroupLocationPeers.snapshot(state, base))
-        assertEquals(listOf("Administrator", "Camp B"), snapshot.peers.map { it.displayAlias.value })
+        // 2026-12-21 bench: the administrator by name too; the row adds "Administrator" under it.
+        assertEquals(listOf("Camp A", "Camp B"), snapshot.peers.map { it.displayAlias.value })
+        assertEquals(listOf(true, false), snapshot.peers.map { it.administrator })
         val first = snapshot.peers[0].position
         assertEquals(GroupPositionState.CURRENT, first.state)
         assertEquals(75L, first.ageSeconds)
