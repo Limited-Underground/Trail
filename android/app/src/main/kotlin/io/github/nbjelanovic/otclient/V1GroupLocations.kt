@@ -112,6 +112,10 @@ internal fun V1GroupWhereContent(snapshot: GroupLocationSnapshot?, emptyText: St
     peers.forEach { peer ->
         Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
             Text(peer.displayAlias.value, style = MaterialTheme.typography.titleSmall)
+            if (peer.administrator && peer.displayAlias.value != "Administrator") {
+                Text("Administrator", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Text(V1GroupLocationRules.line(peer.position, gps.position))
         }
     }

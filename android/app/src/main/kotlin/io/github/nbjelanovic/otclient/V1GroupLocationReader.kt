@@ -166,7 +166,7 @@ internal object V1GroupLocationPeers {
             val state = if (location.stale || age > CURRENT_POSITION_MAX_AGE_SECONDS) GroupPositionState.STALE
                 else GroupPositionState.CURRENT
             val position = GroupLocationPosition.available(state, coordinate, age, null)
-            position?.let { GroupLocationPeer.create(shown, it) }
+            position?.let { GroupLocationPeer.create(shown, it, administrator = member?.administrator == true) }
         }.take(MAX_GROUP_LOCATION_PEERS)
         return GroupLocationSnapshot.create(base.provenance, base.sourceSnapshotRevision, base.sharingState,
             base.selfPosition, peers) ?: base
@@ -174,7 +174,8 @@ internal object V1GroupLocationPeers {
 
     private fun alias(member: V1BoardGroupMember?): String {
         if (member == null) return "Group member"
-        if (member.administrator) return "Administrator"
-        return member.alias.takeIf { StablePeerDisplayAlias.create(it) != null } ?: "Group member"
+        // 2026-12-21 bench: the administrator by name, as every member is; "Administrator" only without a usable name.
+        return member.alias.takeIf { StablePeerDisplayAlias.create(it) != null }
+            ?: if (member.administrator) "Administrator" else "Group member"
     }
 }

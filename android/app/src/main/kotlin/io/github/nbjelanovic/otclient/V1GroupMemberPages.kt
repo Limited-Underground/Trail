@@ -31,6 +31,8 @@ internal fun V1GroupSettingsScreen(
     onEnd: () -> Unit,
 ) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    // 2026-12-21 bench: a live invitation's QR and countdown come first, so the person showing it finds it at once.
+    invite?.let { V1BoardGroupInviteCard(it) }
     Text(stringResource(R.string.group_settings_only_you, name), style = MaterialTheme.typography.bodyMedium,
         color = secondary)
     Card(Modifier.fillMaxWidth()) {
@@ -49,7 +51,6 @@ internal fun V1GroupSettingsScreen(
             } else Text("This group is full.")
         }
     }
-    invite?.let { V1BoardGroupInviteCard(it) }
     OutlinedButton(enabled = canChange, onClick = onEnd) { Text(GROUP_END) }
 }
 
