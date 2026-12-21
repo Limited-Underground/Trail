@@ -20,8 +20,17 @@ class ChatOptionsStringsTest {
     private fun strings(folder: File): Map<String, String> {
         val document = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(File(folder, "strings_chat_options.xml"))
-        val nodes = document.getElementsByTagName("string")
-        return (0 until nodes.length).map { nodes.item(it) as Element }.associate { it.getAttribute("name") to it.textContent }
+        val strings = document.getElementsByTagName("string").let { nodes ->
+            (0 until nodes.length).map { nodes.item(it) as Element }.associate { it.getAttribute("name") to it.textContent }
+        }
+        // A string-array counts as one entry per item (D-350's compass points and directions): same count everywhere.
+        val arrays = document.getElementsByTagName("string-array").let { nodes ->
+            (0 until nodes.length).map { nodes.item(it) as Element }.flatMap { array ->
+                val items = array.getElementsByTagName("item")
+                (0 until items.length).map { "${array.getAttribute("name")}[$it]" to items.item(it).textContent }
+            }
+        }
+        return strings + arrays
     }
 
     @Test fun everyLanguageHasExactlyTheEnglishChatOptionsStrings() {

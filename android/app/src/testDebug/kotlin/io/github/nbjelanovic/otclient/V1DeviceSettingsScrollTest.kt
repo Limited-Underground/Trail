@@ -2,6 +2,9 @@ package io.github.nbjelanovic.otclient
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -49,7 +52,8 @@ class V1DeviceSettingsScrollTest {
     @Test fun settingsRegionCopyDoesNotPromiseTransmission() {
         showConnectedDevice()
         ui.onNodeWithText("Settings").performScrollTo().performClick()
-        ui.onNodeWithText("Radio region").performScrollTo().assertIsDisplayed()
+        ui.onAllNodesWithText("Radio region")[0].performScrollTo().performClick()  // Visual Batch 2 item 2.3
+        ui.onNode(hasText("Radio region") and isHeading()).performScrollTo().assertIsDisplayed()
         ui.onNodeWithText(V1_REGION_WITHOUT_PROFILE_TEXT).assertDoesNotExist()
         // A region without a radio profile in this device software says the device stays silent (D-220).
         ui.onNodeWithText(V1RadioRegion.EU868.label).performScrollTo().performClick()

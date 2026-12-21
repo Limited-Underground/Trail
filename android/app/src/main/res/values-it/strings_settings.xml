@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, visual Batch 2 items 2.1 to 2.3, Settings, D-349). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="back_to_device">Torna al dispositivo</string>
+    <string name="settings_tab_device">Questo dispositivo</string>
+    <string name="settings_tab_phone">Questo telefono</string>
+    <string name="settings_chip_name">Il tuo nome</string>
+    <string name="settings_chip_nearby">Nome nelle vicinanze</string>
+    <string name="settings_chip_region">Regione radio</string>
+    <string name="settings_chip_clock">Orologio del dispositivo</string>
+    <string name="settings_chip_erase">Cancella dispositivo</string>
+</resources>

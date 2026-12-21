@@ -4,6 +4,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -80,18 +82,23 @@ class V1DeviceTabAndSettingsUiTest {
         open(ready())
         device()
         ui.onNodeWithText("Settings").performScrollTo().performClick()
-        listOf("This device", "Your name", "Name people nearby see", "Radio region", "Device clock",
-            "Erase this device", "This app", "Language").forEach {
-            // Section headings; "Your name" and "Name people nearby see" are also their fields' labels.
-            ui.onAllNodesWithText(it)[0].performScrollTo()
+        // Visual Batch 2 items 2.2 and 2.3: tabs This device | This phone; under This device, one card per chip.
+        ui.onNodeWithText("This device").assertIsSelected()
+        listOf("Your name" to "Your name", "Nearby name" to "Name people nearby see", "Radio region" to "Radio region",
+            "Device clock" to "Device clock", "Erase device" to "Erase this device").forEach { (chip, card) ->
+            ui.onAllNodesWithText(chip)[0].performScrollTo().performClick()
+            ui.onAllNodesWithText(card).fetchSemanticsNodes().isNotEmpty().let { assertTrue(card, it) }
         }
+        ui.onNodeWithText("Radio region").performScrollTo().performClick()
         ui.onNodeWithText("Saved: United States · 915 MHz (US915)").assertExists()
         // Every catalog region, with its plain name (D-220).
         V1RadioRegion.entries.forEach { ui.onNodeWithText(it.label).performScrollTo() }
         absent(V1_REGION_WITHOUT_PROFILE_TEXT)
         ui.onNodeWithText(V1RadioRegion.EU868.label).performScrollTo().performClick()
         ui.onNodeWithText(V1_REGION_WITHOUT_PROFILE_TEXT).performScrollTo()
-        ui.onNodeWithText("Back to device").performScrollTo().performClick()
+        ui.onNodeWithText("This phone").performClick()
+        ui.onNodeWithText("Language").performScrollTo()
+        ui.onNodeWithContentDescription("Back to device").performClick()
         ui.onNodeWithText("Device status").assertExists()
     }
 
@@ -100,6 +107,8 @@ class V1DeviceTabAndSettingsUiTest {
         device()
         ui.onNodeWithText("Settings").performScrollTo().performClick()
         ui.onNodeWithText("Connect your device to change its name, region and visibility.").assertExists()
+        // D-349: the same tabs with no device.
+        ui.onNodeWithText("This phone").performClick()
         ui.onNodeWithText("Language").performScrollTo()
         absent("Erase this device")
     }
@@ -107,6 +116,7 @@ class V1DeviceTabAndSettingsUiTest {
     @Test fun firstRunOffersSettingsForTheLanguage() {
         open(TrailAppUiState.ChooseMode)
         ui.onNodeWithText("Settings").performScrollTo().performClick()
+        ui.onNodeWithText("This phone").performClick()
         ui.onNodeWithText("Language").performScrollTo()
     }
 
@@ -114,6 +124,7 @@ class V1DeviceTabAndSettingsUiTest {
         open(ready())
         device()
         ui.onNodeWithText("Settings").performScrollTo().performClick()
+        ui.onNodeWithText("Erase device").performScrollTo().performClick()
         ui.onNodeWithText("Review factory reset").performScrollTo().performClick()
         ui.onNodeWithText("Erase Camp board?").assertExists()
     }

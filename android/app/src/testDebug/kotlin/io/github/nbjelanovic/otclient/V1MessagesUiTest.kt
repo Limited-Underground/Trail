@@ -280,6 +280,7 @@ class V1MessagesUiTest {
         for (diagnostics in listOf(false, true)) {
             ui.onNodeWithText("Device").performClick()
             ui.onNodeWithText("Settings").performScrollTo().performClick()
+            ui.onNodeWithText("This phone").performClick()  // Visual Batch 2 item 2.2
             if (diagnostics) {
                 ui.onNodeWithText("Open diagnostics").performScrollTo().performClick()
                 ui.onNodeWithText("Diagnostics").assertIsDisplayed()

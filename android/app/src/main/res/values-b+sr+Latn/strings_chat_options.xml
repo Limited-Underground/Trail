@@ -9,4 +9,32 @@
     <string name="chat_options_tab_location">Lokacija</string>
     <string name="chat_options_tab_contact">Kontakt</string>
     <string name="chat_options_tab_chat">Ćaskanje</string>
+    <!-- Compass (D-350): the phone's heading, as a compass point and degrees, e.g. "Facing NE 45°". -->
+    <string name="compass_facing">Pravac %1$s %2$d°</string>
+    <!-- The eight compass points, from north clockwise. -->
+    <string-array name="compass_points">
+        <item>S</item>
+        <item>SI</item>
+        <item>I</item>
+        <item>JI</item>
+        <item>J</item>
+        <item>JZ</item>
+        <item>Z</item>
+        <item>SZ</item>
+    </string-array>
+    <string name="compass_calibrate">Kompas možda greši. Pomerajte telefon u obliku osmice.</string>
+    <!-- Spoken for the arrow: name, where they are from the way you face, distance. "Ana is ahead and to the right, 350 m". -->
+    <string name="compass_spoken">%1$s je %2$s, %3$s</string>
+    <string name="compass_spoken_unnamed">Osoba je %1$s, %2$s</string>
+    <!-- From the way the phone faces, clockwise from straight ahead, in eight steps. -->
+    <string-array name="compass_relative">
+        <item>ispred</item>
+        <item>ispred desno</item>
+        <item>desno</item>
+        <item>iza desno</item>
+        <item>iza</item>
+        <item>iza levo</item>
+        <item>levo</item>
+        <item>ispred levo</item>
+    </string-array>
 </resources>

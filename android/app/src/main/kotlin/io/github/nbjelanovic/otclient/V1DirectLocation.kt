@@ -2,6 +2,7 @@ package io.github.nbjelanovic.otclient
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -13,6 +14,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
@@ -91,12 +93,22 @@ internal fun V1DirectLocationCard(
     scope: V1DirectLocationScope,
     connected: Boolean,
     nowMillis: () -> Long,
+    /** The person's name for the compass's spoken label (D-350); null says "They are …". */
+    name: String? = null,
 ) {
     val pin = chat.peerLocation
     val gps = rememberV1PhoneGps(active = pin != null)
+    // D-350: the compass listens only while a direction can be shown, on this tab, with the screen shown.
+    val coordinate = pin?.takeUnless { it.gone(nowMillis()) }?.coordinate()
+    val heading = rememberV1Heading(active = coordinate != null && gps.position != null, where = gps.position)
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Their location: " + V1DirectLocationRules.peerLine(pin, gps.position, nowMillis()))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Their location: " + V1DirectLocationRules.peerLine(pin, gps.position, nowMillis()),
+                    modifier = Modifier.weight(1f))
+                V1PersonCompass(heading, gps.position, coordinate, name)
+            }
+            if (coordinate != null && gps.position != null) V1HeadingReadout(heading)
             if (pin != null && gps.state == V1PhoneGpsState.ALLOW) {
                 OutlinedButton(onClick = gps.askPermission, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("Allow phone location to see distance")

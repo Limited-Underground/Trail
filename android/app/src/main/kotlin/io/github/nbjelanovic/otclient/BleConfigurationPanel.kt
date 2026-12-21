@@ -34,6 +34,8 @@ internal const val V1_REGION_WITHOUT_PROFILE_TEXT =
  */
 @Composable
 internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailUiController, onboarding: Boolean = false,
+    /** Visual Batch 2 item 2.3: in Settings, only this card shows; null shows every card (tests, older callers). */
+    settingsCard: V1SettingsChip? = null,
     onSetupComplete: (V1OnboardingScope) -> Unit = {}) {
     val state=session.configuration
     if(!state.available) {
@@ -202,7 +204,8 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
     // Settings: "This device".
     Column(verticalArrangement=Arrangement.spacedBy(16.dp)) {
         busyNotice()
-        V1SettingsCard("Your name") {
+        fun shown(chip: V1SettingsChip) = settingsCard == null || settingsCard == chip
+        if (shown(V1SettingsChip.NAME)) V1SettingsCard("Your name") {
             Text("Shown on your device's screen.")
             state.deviceName?.let { Text("Saved: $it") }
             OutlinedTextField(value=name,onValueChange={ editor=editor.edit(it) },label={ Text("Your name") },
@@ -210,7 +213,7 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
             Button(onClick={ submit(V1OnboardingCommand.WriteName(name.trim())) },enabled=nameWritable) { Text("Save name") }
             RetryRead(state.nameRevision==null && nameRead.gaveUp && !state.busy) { nameRead=V1SettingsRead() }
         }
-        V1SettingsCard("Name people nearby see") {
+        if (shown(V1SettingsChip.NEARBY)) V1SettingsCard("Name people nearby see") {
             if(state.publicProfileAvailable) {
                 Text("People nearby can find you by this name and ask to chat. They can't see your location or your group.")
                 // I-407: a device whose state was erased (a reflash, a factory reset) has no name; it is hidden until
@@ -231,7 +234,7 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
             LaunchedEffect(session.sessionNonce) { if(contactsOnly==null) controller.submitDirectAction(V1DirectAction.ReadContactsOnly) }
             if(contactsOnly!=null) ContactsOnlySwitch(contactsOnly) { controller.submitDirectAction(V1DirectAction.SetContactsOnly(it)) }
         }
-        V1SettingsCard("Radio region") {
+        if (shown(V1SettingsChip.REGION)) V1SettingsCard("Radio region") {
             if(state.regionAvailable && V1OnboardingProjection.nameVerified(state)) {
                 Text("Saved: ${V1RadioRegion.fromSelectionId(state.regionSelectionId)?.label
                     ?: if(state.regionRevision==0uL) "Not chosen yet" else "Not checked yet"}")
@@ -245,7 +248,7 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
                 Text("Save your name first.")
             }
         }
-        V1SettingsCard("Device clock") {
+        if (shown(V1SettingsChip.CLOCK)) V1SettingsCard("Device clock") {
             Text("Your device clock follows your phone's time and format.")
             OutlinedButton(onClick={ controller.synchronizeDisplayTime() },enabled=!state.busy) { Text("Set clock from phone") }
         }
@@ -260,6 +263,15 @@ private fun V1SetupStepCard(title: String, content: @Composable ColumnScope.() -
             content()
         }
     }
+}
+
+/** Visual Batch 2 item 2.3 (D-349): Settings › This device shows one card at a time, picked by these chips. */
+internal enum class V1SettingsChip(@androidx.annotation.StringRes val label: Int) {
+    NAME(R.string.settings_chip_name),
+    NEARBY(R.string.settings_chip_nearby),
+    REGION(R.string.settings_chip_region),
+    CLOCK(R.string.settings_chip_clock),
+    ERASE(R.string.settings_chip_erase),
 }
 
 @Composable
