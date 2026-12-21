@@ -109,7 +109,8 @@ public:
     // choice holds across new keys.
     [[nodiscard]] location::v1::Share direct_share(std::uint64_t scope_id, std::uint64_t generation,
                                                    std::uint64_t now_ms) noexcept;
-    // End or Block: the chat's choice goes at once.
+    // End or Block: the chat's phone lease goes at once; its kept choice is
+    // left as it is (D-335, D-346) and lapses with the chat at the next upkeep.
     void conversation_ended(std::uint64_t scope_id) noexcept;
     // I-413 (D-286): a chat started again with the same device: a choice on
     // for the old chat is on for the new one (saved), before the old one's End.
