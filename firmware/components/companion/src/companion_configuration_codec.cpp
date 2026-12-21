@@ -562,7 +562,7 @@ constexpr std::size_t kJoinProgressResultBytes = kGroupHeaderBytes + 4 + 8;
 bool join_progress_valid(const GroupJoinProgress& p) {
     const auto step = static_cast<std::uint8_t>(p.step);
     const auto side = static_cast<std::uint8_t>(p.side);
-    if (step > static_cast<std::uint8_t>(GroupJoinStep::failed) || side > static_cast<std::uint8_t>(GroupJoinSide::admin))
+    if (step > static_cast<std::uint8_t>(GroupJoinStep::update_other_device) || side > static_cast<std::uint8_t>(GroupJoinSide::admin))
         return false;
     // No join: nothing else. A join names its side and group.
     return p.step == GroupJoinStep::none ? p.side == GroupJoinSide::none && p.group_id == 0

@@ -849,11 +849,20 @@ One join is one ordered exchange between the joiner board and the admin board
   role. Every frame fits the 236-byte radio limit.
 - **Names (I-158):** each admission frame carries its board's public name for
   the roster: one length byte (0 to 32) and the name, zero-padded to 32 bytes.
-  It is signed with the frame (domain `Admission v2`) and both admission frames
+  It is signed with the frame (domain `Admission v3`) and both admission frames
   are hashed into the transcript the two people confirm. The admin board uses
   the joiner's name as its alias in roster N+1. After a restart, roster N+1
   rebuilt from the kept receipt (I-113) uses `Member N`, because the receipt
   does not keep the name.
+- **Versions (D-353):** after the name, each admission frame carries its board's
+  protocol step (u16), the oldest partner step it serves (u16) and its feature
+  bits (u64), signed with the frame. A board refuses an admission from a board
+  outside its window (the other board's step below its oldest), or when it is
+  itself outside the other's (its step below the other's oldest). It keeps
+  offering its own admission for 15 s so the other board learns it too, then
+  ends the join. The phone shows `update_this_device` or `update_other_device`
+  (join progress steps 9 and 10). V1 is step 1, oldest 1. The other board's
+  step and features are kept in RAM for the join only (owner decision, option A).
 - **Order:** the joiner reads Noise message 2 only after it has verified the
   Reply. The admin answers only a Start that matches one of its live invites
   and passes the session checks; any other Start leaves it free for the right

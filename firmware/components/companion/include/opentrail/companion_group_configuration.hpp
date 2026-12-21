@@ -62,6 +62,10 @@ enum class GroupJoinStep : std::uint8_t {
     joined = 6,        // done: committed on this device
     cancelled = 7,     // ended by a person before it was kept
     failed = 8,        // ended without a decision (time limit, radio, storage)
+    // D-353: ended because the two boards are outside each other's version
+    // window: the phone says which board to update.
+    update_this_device = 9,   // this board is too old for the other board
+    update_other_device = 10, // the other board is too old for this board
 };
 enum class GroupJoinSide : std::uint8_t { none = 0, joiner = 1, admin = 2 };
 struct GroupJoinProgress {

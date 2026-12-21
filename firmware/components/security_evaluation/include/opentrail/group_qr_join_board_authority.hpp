@@ -37,6 +37,8 @@ public:
     virtual bool successor_readback(const std::uint8_t*, std::size_t) const { return false; }
     // I-158: this board's public name as a roster alias (0: none).
     virtual std::size_t local_name(identity::roster::qr::MemberName&) const { return 0; }
+    // D-353: this board's step, oldest partner step and features (V1 default).
+    virtual identity::roster::qr::Compatibility local_compatibility() const { return {}; }
     // The board-local review of the exact value the session will sign.
     virtual bool approve(identity::roster::qr::Review, identity::roster::qr::Side,
                          const identity::roster::qr::Descriptor&, const identity::roster::PublicKey& peer,
@@ -110,6 +112,7 @@ public:
         return side_ == Side::admin && bytes != nullptr && size != 0 && state_.successor_readback(bytes, size);
     }
     std::size_t local_name(identity::roster::qr::MemberName& out) const override { return state_.local_name(out); }
+    identity::roster::qr::Compatibility local_compatibility() const override { return state_.local_compatibility(); }
 
 private:
     static bool same(const identity::roster::qr::Descriptor& a, const identity::roster::qr::Descriptor& b) {
