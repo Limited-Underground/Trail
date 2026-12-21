@@ -547,8 +547,8 @@ WIO_JOURNAL = ("# Wio journal\n\n## W-001: Storage\n\n- date: 2026-12-20\n- stag
                "- hardware: none\n- go-ahead: none needed\n- commits: none (fixture)\n")
 
 
-class History(Base):
-    """history=True: commit hashes exist; trailers of the commits since the base (I-218)."""
+class HistoryFixture(Base):
+    """A small Git repository with records at a base commit, for the history checks."""
 
     def setUp(self):
         super().setUp()
@@ -577,17 +577,21 @@ class History(Base):
             write_tree(pf, {"ISSUES.md": PORTFOLIO_ISSUES, "DECISIONS.md": PORTFOLIO_DECISIONS})
         return fwr.run(self.tmp, self.base, pf, history=True)
 
-    def test_base_alone_is_clean(self):
-        self.assertClean(fwr.run(self.tmp, self.base, None, history=True))
-
-    def test_history_needs_a_base(self):
-        self.assertRule(fwr.run(self.tmp, None, None, history=True), "base", "--history")
-
     def new_entry(self, commits: str):
         current = (self.tmp / DEV / "JOURNAL.md").read_text(encoding="utf-8")
         entry = ("\n## W-003: Third\n\n- date: 2026-12-03\n- stage: 2\n- author: x\n- hardware: none\n"
                  f"- go-ahead: none needed\n- commits: {commits}\n")
         write_tree(self.tmp, {f"{DEV}/JOURNAL.md": current + entry})
+
+
+class History(HistoryFixture):
+    """history=True: commit hashes exist; trailers of the commits since the base (I-218)."""
+
+    def test_base_alone_is_clean(self):
+        self.assertClean(fwr.run(self.tmp, self.base, None, history=True))
+
+    def test_history_needs_a_base(self):
+        self.assertRule(fwr.run(self.tmp, None, None, history=True), "base", "--history")
 
     def test_new_unknown_commit_hash(self):
         self.new_entry("415c4227")  # not in this repository
@@ -663,6 +667,80 @@ class History(Base):
         step = workflow.split("name: Check Firmwright records", 1)[1].split("- name:", 1)[0]
         self.assertIn('if [ "$EVENT_NAME" = "pull_request" ]; then history="--history"; fi', step)
         self.assertIn('--base "$FIRMWRIGHT_BASE" $history', step)
+
+
+class Journaled(HistoryFixture):
+    """history=True: a change to a journaled device's files comes with a journal entry (I-283, I-227)."""
+
+    TARGET = "firmware/targets/test_board_radio/src/a.cpp"
+
+    def setUp(self):
+        super().setUp()
+        config = {"devices": [
+            {"id": "test-board", "paths": ["firmware/targets/test_board_*", DEV], "journal": f"{DEV}/JOURNAL.md"},
+            {"id": "plain-board", "paths": ["firmware/targets/plain_board_*"]},
+        ]}
+        write_tree(self.tmp, {fwr.HOOK_CONFIG: json.dumps(config)})
+        git(self.tmp, "add", "-A")
+        commit_at(self.tmp, "hook config", "2026-12-01")
+        self.base = subprocess.run(["git", "-C", str(self.tmp), "rev-parse", "HEAD"],
+                                   capture_output=True, text=True, check=True).stdout.strip()
+
+    def test_target_change_without_entry_is_refused(self):
+        self.change(self.TARGET, "Test board change", day="2026-12-21")
+        hits = self.assertRule(self.run_history(), "journal-missing", "test-board")
+        self.assertIn(self.TARGET, hits[0].message)
+
+    def test_record_change_without_entry_is_refused(self):
+        self.change(f"{DEV}/PINMAP.md", "Pin map", day="2026-12-21")
+        self.assertRule(self.run_history(), "journal-missing", "test-board")
+
+    def test_new_entry_in_the_pull_request_is_enough(self):
+        self.new_entry("none (fixture)")
+        self.change(self.TARGET, "Test board change", day="2026-12-21")
+        self.assertClean(self.run_history())
+
+    def test_trailer_naming_an_existing_entry_is_enough(self):
+        self.change(self.TARGET, "Test board change\n\nJournal: W-002", day="2026-12-21")
+        self.assertClean(self.run_history())
+        self.change(self.TARGET, "Again\n\nJournal: test-board/W-001", day="2026-12-21")
+        self.assertClean(self.run_history())
+
+    def test_trailer_naming_a_missing_entry_is_not_enough(self):
+        self.change(self.TARGET, "Test board change\n\nJournal: W-050", day="2026-12-21")
+        g = self.run_history()
+        self.assertRule(g, "journal-missing", "test-board")
+        self.assertRule(g, "trailer", "test-board/W-050")
+
+    def test_journal_alone_and_devices_without_journal_are_not_asked(self):
+        self.new_entry("none (fixture)")
+        git(self.tmp, "add", "-A")
+        commit_at(self.tmp, "journal only", "2026-12-21")
+        self.change("firmware/targets/plain_board_x/src/a.cpp", "Plain board", day="2026-12-21")
+        self.change("firmware/components/radio/a.cpp", "Shared code", day="2026-12-21")
+        self.assertClean(self.run_history())
+
+    def test_records_folder_with_journal_counts_without_config(self):
+        # The Wio folder is not in this config, but it keeps a journal.
+        self.change(f"{WIO_DEV}/PINMAP.md", "Wio records\n\nWio-Stage: 3", day="2026-12-21")
+        self.assertRule(self.run_history(), "journal-missing", "wio-tracker-l1-pro")
+
+    def test_commits_before_the_rule_are_not_asked(self):
+        self.change(self.TARGET, "Old change", day="2026-12-20")
+        self.assertClean(self.run_history())
+
+    def test_only_with_history(self):
+        self.change(self.TARGET, "Test board change", day="2026-12-21")
+        self.assertClean(fwr.run(self.tmp, self.base, None))
+
+    def test_repository_config_is_read(self):
+        devices = fwr.journaled_devices(ROOT, fwr.run(ROOT, None, None))
+        self.assertIn("wio-tracker-l1-pro", devices)
+        self.assertIn("heltec-v4.3", devices)
+        self.assertNotIn("heltec-v4", devices)
+        self.assertEqual(fwr._device_of_file("firmware/targets/wio_tracker_l1_radio_on/src/main.cpp", devices),
+                         "wio-tracker-l1-pro")
+        self.assertIsNone(fwr._device_of_file(devices["heltec-v4.3"][0], devices))
 
 
 class RealRecords(unittest.TestCase):

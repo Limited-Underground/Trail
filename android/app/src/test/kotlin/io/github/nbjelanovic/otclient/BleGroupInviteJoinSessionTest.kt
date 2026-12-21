@@ -102,6 +102,33 @@ class BleGroupInviteJoinSessionTest {
     }
 
     @Test
+    fun aJoinTheDevicesStoppedNoLongerSaysJoiningFinishesLater() {
+        // I-432 (2026-12-20 bench): the administrator's device had no room for the pair's keys and both devices stopped
+        // the join, but the joining phone still said "Joining finishes when your device reaches…".
+        val h = Harness()
+        val invite = descriptor()
+        h.emptyRoster()
+        assertTrue(h.session.submit(V1BoardGroupAction.Join(invite)))
+        h.deliver(wire.message(JOIN) + le16(0) + le16(invite.size))
+        h.deliver(wire.message(JOIN) + le16(96) + le16(invite.size) + wire.scope() + inviteId)
+        (0..3).forEach(h::missing)
+        assertTrue(assertNotNull(h.session.state.notice).contains("Joining finishes"))
+        // Still under way: the note stays.
+        assertTrue(h.session.submit(V1BoardGroupAction.JoinProgress))
+        h.deliver(wire.message(JOIN_PROGRESS) + byteArrayOf(4, 1, 0, 0) + le64(0x1122334455667788))
+        assertTrue(assertNotNull(h.session.state.notice).contains("Joining finishes"))
+        // The device reports the join stopped: the note goes, and the join card says it didn't happen.
+        assertTrue(h.session.submit(V1BoardGroupAction.JoinProgress))
+        h.deliver(wire.message(JOIN_PROGRESS) + byteArrayOf(7, 1, 0, 0) + le64(0x1122334455667788))
+        assertNull(h.session.state.notice)
+        val progress = assertNotNull(h.session.state.joinProgress)
+        assertEquals(CompanionGroupJoinStep.CANCELLED, progress.step)
+        val text = joinProgressText(progress)
+        assertTrue(text.startsWith("The join didn't happen. You were not added"), text)
+        assertTrue(text.contains("no room") && text.contains("new invitation"), text)
+    }
+
+    @Test
     fun joinWithAMismatchedReceiptOrStaleInviteFails() {
         val h = Harness()
         h.emptyRoster()

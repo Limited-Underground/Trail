@@ -363,6 +363,8 @@ follow-ups; host-tested in a topic, bench pending;
 Group rosters are now read again when they change (and every 60 s as a safety net), not every 10 s (I-418;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0528-group-rosters-are-read-when-they-change-not-every-10-s-i-418-group-re-reads)).
+The safety-net readings now come every 10 minutes (I-418; host-tested in a topic, bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0535-group-roster-views-and-location-upkeep-read-every-10-minutes-as-a-safety-net-i-418)).
 A request to start again, and the link beacons, now go while a chat waits for an unanswered key renewal, instead of
 waiting about 2 minutes for it to end (I-419 board side; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0512-a-request-to-start-again-goes-while-the-chat-waits-for-an-unanswered-renewal-i-419-board-side)).
@@ -429,6 +431,10 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+The logo screen shows again when Android reopens the app in a new process (I-433; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0540-the-logo-screen-shows-again-when-android-reopens-the-app-in-a-new-process-as-after-an-update-i-433)).
+A QR join the devices stopped says it didn't happen and what to do (I-432; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0539-a-qr-join-the-devices-stopped-says-it-didnt-happen-and-what-to-do-i-432)).
 End chat leaves this phone's location sharing as it was (I-431 app side, D-335; bench D9 recheck pending; [progress
 entry](PROGRESS_LOG.md#ot-0538-end-chat-leaves-this-phones-location-sharing-as-it-was-and-a-new-chat-shares-again-i-431-app-side-d-335-d-346)).
 The app opens on the logo with its launch checks; no look chooser (visual Batch 1 items 1.1-1.2, D-339; phone check
@@ -703,7 +709,7 @@ Relay over protected frames now has a host candidate (2026-12-01): the sender si
 
 The Seeed Wio Tracker L1 Pro is an nRF52840 board, so the ESP-IDF Heltec application does not carry over. `firmware/targets/wio_tracker_l1_radio_off` is a build-only first step (D-045, D-234): the 41 shared component sources of the Heltec V4 default build compile unchanged for the nRF52840, with a board layer read from Seeed's Rev v1.3 schematic. The SX1262 is held in reset from `initVariant()` and Bluetooth is never started; nothing transmits. Step 2's storage part adds an internal-flash page journal behind the shared key/value interface the Heltec serves from NVS; the image only probes it read-only ([progress entry](PROGRESS_LOG.md#ot-0412-wio-tracker-l1-pro-internal-flash-storage-layer)). Bluetooth, display, buttons, GNSS, battery and radio are not ported. Never upload; the unit's SKU and PCB revision are unconfirmed. See the [target README](../firmware/targets/wio_tracker_l1_radio_off/README.md).
 
-The Wio port is recorded in [Firmwright records](firmwright/README.md) (#370). Every pull request now runs the Firmwright checker (`tools/firmwright/fwr.py check`) in the Repository documentation check: typed references resolve, `caused-by` has its `causes` back-reference (D-248), required fields are filled, IDs are unique and never removed, and journal entries are append-only against the PR base ([progress entry](PROGRESS_LOG.md#ot-0372-firmwright-phase-3-linker-and-checker-on-every-pull-request)). On pull requests it also checks that commit hashes newly named in the records exist, that the trailers of new commits match the journal (`Wio-Stage:` on Wio commits from 2026-12-16), and that a risk marked `happened` names its problem ([progress entry](PROGRESS_LOG.md#ot-0471-firmwright-checker-checks-commit-hashes-commit-trailers-and-happened-risks-i-218)).
+The Wio port is recorded in [Firmwright records](firmwright/README.md) (#370). Every pull request now runs the Firmwright checker (`tools/firmwright/fwr.py check`) in the Repository documentation check: typed references resolve, `caused-by` has its `causes` back-reference (D-248), required fields are filled, IDs are unique and never removed, and journal entries are append-only against the PR base ([progress entry](PROGRESS_LOG.md#ot-0372-firmwright-phase-3-linker-and-checker-on-every-pull-request)). On pull requests it also checks that commit hashes newly named in the records exist, that the trailers of new commits match the journal (`Wio-Stage:` on Wio commits from 2026-12-16), and that a risk marked `happened` names its problem ([progress entry](PROGRESS_LOG.md#ot-0471-firmwright-checker-checks-commit-hashes-commit-trailers-and-happened-risks-i-218)). From 2026-12-21 a pull request that changes a journaled device's files must add a journal entry for it, wherever the work was done ([progress entry](PROGRESS_LOG.md#ot-0541-firmwright-a-pull-request-that-changes-a-journaled-devices-files-adds-a-journal-entry-i-283-i-227)).
 
 AI assistant sessions in this repository now capture and enforce the Wio records (Firmwright phase 2, #370): flash and bootloader commands are refused without my recorded go-ahead for the session, every build and flash is logged outside Git, and a session that touched the Wio cannot end without a new journal entry ([Capture and enforcement](firmwright/README.md#capture-and-enforcement), [progress entry](PROGRESS_LOG.md#ot-0373-firmwright-phase-2-agent-hooks-that-capture-and-enforce-the-records)).
 
