@@ -4,6 +4,53 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-20
 
+### OT-0530 A member can leave its group: the admin takes it off the roster (I-425 board side, D-337)
+
+Part of #100. Desk work; no board touched. From the 2026-12-19 bench: the S24's Leave of group greq removed it on
+neither board.
+
+- The board had no member Leave: the app's "Leave group" sent Stop Trust, which only marks the group distrusted on
+  the member's own board. Nothing went to the admin, whose roster kept the member.
+- Owner decision D-337 (V1): the member's board sends a signed leave to the admin over their group pair, and the
+  admin signs roster N+1 without the member.
+- New group command Leave (OTGC operation 17, scope in and out) on a member board: the group messenger queues the
+  leave for the pair with the admin, ahead of texts and positions, until acknowledged. The leave
+  (`group_member_wire::kLeave`, 77 bytes) carries the group, the roster version left and the member's Ed25519
+  signature over `OpenTrail Group Leave v1` | group | admin | member | version. The board identity signs only that
+  exact shape (`leave_signing_input`).
+- The admin board admits a leave only from its QR pair with that member, for that pair's group, with a valid
+  signature (else no ACK and the refusal is counted). It then signs and stores roster N+1 without the member
+  (`ConfigurationGroupOwner::messaging_remove_member`), which reaches every pair, the leaving member's too; that
+  board then shows the group as removed and can clear it. A repeat after the removal changes nothing.
+- Each group command that changes groups (Create, Stop Trust, Invite, Join, End, Accept, Forget, Leave) is now
+  logged on the board (`group_cmd: op= status= group=`), so a bench log shows what the phone asked.
+- Review of #549: the admin takes a leave only when it was signed at a roster version from the one that (re)added
+  the member up to its current one, so a leave signed before a removal and a rejoin is refused (no ACK). The
+  waiting leave is kept in its own NVS record (`ot_grpleave_v1`, erased by factory reset) and comes back after a
+  restart; a roster that lists the member again (a rejoin) clears it. D-340: it keeps trying while the admin is
+  out of range, also after a Stop Trust of that group, whose pair keys stay until the admin acknowledges the
+  leave. The phone gets UNAVAILABLE when the messenger cannot take the Leave, STALE for another scope, and REFUSED
+  on the admin board. The admin's roster N+1 goes to every pair it keeps, the leaver's too, and is sent again
+  after a failure.
+- Bench 2026-12-21 (#549 at `a2bcc7ce`): the admin logged `leave taken: member removed=0` and still sent the ACK.
+  The board identity signs only successors of known shapes, and a member taken off was not one of them (nor a
+  member let back in, D-338). It now signs exactly one member removed (never the admin) and the same members
+  again; anything else is still refused (`heltec_enrollment_identity_owner_tests`). The removal now happens at
+  admission, before the ACK: a removal that fails gets no ACK and the member sends the leave again. The log says
+  which step a removal ended at (`leave taken: member removed= step=`).
+- Re-review of #549: a waiting leave ends when the member's roster lists it again in a membership newer than
+  the leave (removed and re-added, even if it never saw the removal); its kept record is erased. A leave waiting
+  for its retry no longer holds back texts or positions on that pair; the group ending ends it; a kept leave
+  that cannot be read yet is read again later.
+- App side (pending): "Leave group" on a member must send Leave (17) instead of Stop Trust.
+- Checks: `group_member_messages_tests` (new: B's leave, a forged one refused without an ACK, A takes B off roster
+  3 once, roster 3 reaches B, the admin cannot leave; an old leave replayed after a removal and rejoin is refused;
+  a kept leave survives a restart and goes without the roster view), `companion_group_owner_tests` (new: Leave
+  statuses, admin refused, the admin's removal signs roster 3 once), `heltec_v4_bench_target_tests.py` (new group:
+  the Leave path, the command log, Stop Trust keeping the leave's keys, factory reset of the kept leave),
+  `factory_reset_target_composition_tests.py`; Native and SecurityNative shards; Heltec V4 bench and Link Test
+  builds.
+
 ### OT-0536 End leaves the chat's location sharing choice as it is (I-431 board side, D-335, D-346)
 
 Part of #100. Desk work; no board touched.

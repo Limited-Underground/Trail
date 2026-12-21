@@ -71,6 +71,8 @@
     <string name="strip_gps_none">GPS: sin datos</string>
     <string name="strip_satellites">satélites: %1$d</string>
     <string name="strip_satellites_unavailable">satélites no disponibles</string>
+    <string name="group_leaving">Saliendo. El grupo aparecerá como eliminado cuando el dispositivo del administrador te quite de él.</string>
+    <string name="group_stop_here_now">Dejar de usar este grupo en este teléfono ahora</string>
     <string name="launch_heading_first">Preparando MeshTrail</string>
     <string name="launch_heading_updated">Actualizado a %1$s</string>
     <string name="launch_check_stores">Abriendo tus mensajes y contactos</string>

@@ -355,6 +355,8 @@ def test_contract() -> None:
         # D-295: the trusted devices and contacts-only (Link Test only).
         "main/direct_trust_storage.cpp",
         "main/direct_trust_storage.hpp",
+        # D-337: a member board's waiting group leave.
+        "main/group_leave_storage.hpp",
         "main/companion_public_profile_storage.cpp",
         "main/companion_public_profile_storage.hpp",
         "main/companion_v1_heltec_adapters.cpp",
@@ -3825,6 +3827,27 @@ def test_loop_sections_timed():
         require(f"Timed timed(*this, Step::{step});" in group, f"the group step {step} must be timed (I-418)")
 
 
+def test_group_leave_and_command_log():
+    """D-337 (I-425): a member's Leave reaches the messenger, the admin removes it, and group commands are logged."""
+    runtime = (TARGET / "main/companion_group_runtime.cpp").read_text(encoding="utf-8")
+    require("class LoggedGroupBackend" in runtime and "\"op=%u status=%u group=%08lx\"" in runtime and
+            "case Op::leave_group:" in runtime, "group commands that change groups must be logged (D-337)")
+    require("bool request_leave(std::uint64_t group) noexcept override" in runtime,
+            "the group platform must pass a Leave to the messenger (D-337)")
+    messages = (TARGET / "main/board_group_messages_runtime.cpp").read_text(encoding="utf-8")
+    require("register_leave_handler(" in messages and "messaging_remove_member(group, member)" in messages,
+            "the group messages runtime must take Leaves and remove a leaving member (D-337)")
+    identity = (TARGET / "main/heltec_group_roster_identity.cpp").read_text(encoding="utf-8")
+    require("group_member_wire::leave_signing_input(bytes, size)" in identity,
+            "the board identity signs a leave body only in its exact shape (D-337)")
+    wipe = runtime[runtime.index("bool wipe_group_pair_keys(std::uint64_t group) noexcept override"):]
+    wipe = wipe[:wipe.index("    }\n\n")]
+    require("load_leave(leave) && leave.group == group" in wipe and "leave.keys_held = true;" in wipe,
+            "a Stop Trust keeps the pair keys a waiting leave goes over (D-340)")
+    require("kGroupLeaveNvsNamespace" in (TARGET / "main/heltec_v4_factory_reset_storage.cpp").read_text(encoding="utf-8"),
+            "factory reset erases the kept group leave (D-337)")
+
+
 def test_qr_join_keys_staged_before_commit():
     """#546 review (I-427, D-338): a QR join's pair keys are staged before the prepared receipt and put in place only from the committed receipt, at start too."""
     join = (TARGET / "main/board_group_join_runtime.cpp").read_text(encoding="utf-8")
@@ -4170,7 +4193,7 @@ def main() -> int:
              test_selected_enrollment_request_route, test_pairing_result_protected_route,
              test_pairing_queued_launch_behavior, test_board_pair_phone_wait_logged,
              test_pairing_end_leaves_the_chat_to_the_next_pass, test_loop_sections_timed,
-             test_qr_join_keys_staged_before_commit)
+             test_group_leave_and_command_log, test_qr_join_keys_staged_before_commit)
     tests = (*tests, test_f5_messaging_runtime_surface, test_companion_gatt_layout_migration,
              test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface,
              test_f5_exchange_fits_status_session_cap,

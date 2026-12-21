@@ -71,6 +71,8 @@
     <string name="strip_gps_none">GPS: немає даних</string>
     <string name="strip_satellites">супутників: %1$d</string>
     <string name="strip_satellites_unavailable">супутники недоступні</string>
+    <string name="group_leaving">Вихід із групи. Група буде показана як видалена, коли пристрій адміністратора вилучить вас.</string>
+    <string name="group_stop_here_now">Припинити використовувати цю групу на цьому телефоні зараз</string>
     <string name="launch_heading_first">Готуємо MeshTrail</string>
     <string name="launch_heading_updated">Оновлено до %1$s</string>
     <string name="launch_check_stores">Відкриваємо ваші повідомлення та контакти</string>

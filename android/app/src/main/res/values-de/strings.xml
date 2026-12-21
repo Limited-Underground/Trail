@@ -71,6 +71,8 @@
     <string name="strip_gps_none">GPS: keine Daten</string>
     <string name="strip_satellites">Satelliten: %1$d</string>
     <string name="strip_satellites_unavailable">Satelliten nicht verfügbar</string>
+    <string name="group_leaving">Austritt läuft. Die Gruppe wird als entfernt angezeigt, sobald das Gerät des Administrators dich entfernt.</string>
+    <string name="group_stop_here_now">Diese Gruppe auf diesem Telefon jetzt nicht mehr verwenden</string>
     <string name="launch_heading_first">MeshTrail wird vorbereitet</string>
     <string name="launch_heading_updated">Aktualisiert auf %1$s</string>
     <string name="launch_check_stores">Nachrichten und Kontakte werden geöffnet</string>

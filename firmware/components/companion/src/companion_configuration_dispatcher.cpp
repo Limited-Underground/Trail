@@ -17,6 +17,7 @@ bool group_result_matches(const GroupConfigurationCommand& command, const GroupC
     if (result.operation != command.operation) return false;
     if (result.status != GroupConfigurationStatus::ok) return true;
     if (command.operation == GroupConfigurationOperation::stop_trust ||
+        command.operation == GroupConfigurationOperation::leave_group ||
         command.operation == GroupConfigurationOperation::forget_group ||
         command.operation == GroupConfigurationOperation::invite) return result.scope == command.scope;
     // End Group returns the ended roster's scope: same group, new digest.

@@ -405,6 +405,7 @@ std::size_t group_command_size(GroupConfigurationOperation operation, std::uint1
     case GroupConfigurationOperation::discover: return kGroupHeaderBytes;
     case GroupConfigurationOperation::create: return kGroupHeaderBytes + 1;
     case GroupConfigurationOperation::stop_trust:
+    case GroupConfigurationOperation::leave_group:
     case GroupConfigurationOperation::end_group:
     case GroupConfigurationOperation::forget_group: return kGroupScopedBytes;
     case GroupConfigurationOperation::read_roster:
@@ -482,6 +483,7 @@ bool group_command_valid(const GroupConfigurationCommand& command) {
     const auto max_rule = command.operation == GroupConfigurationOperation::create ? 2 : 0;
     return command.location_rule <= max_rule &&
         (command.operation == GroupConfigurationOperation::stop_trust ||
+         command.operation == GroupConfigurationOperation::leave_group ||
          command.operation == GroupConfigurationOperation::end_group ||
          command.operation == GroupConfigurationOperation::forget_group ?
             group_scope_valid(command.scope) : command.scope == GroupConfigurationScope{});
@@ -1174,6 +1176,7 @@ ConfigurationEncodeResult encode_group_configuration_command(const GroupConfigur
         }
     }
     if (command.operation == GroupConfigurationOperation::stop_trust ||
+        command.operation == GroupConfigurationOperation::leave_group ||
         command.operation == GroupConfigurationOperation::end_group ||
         command.operation == GroupConfigurationOperation::forget_group)
         write_group_scope(command.scope, bytes.data() + kGroupHeaderBytes);
@@ -1212,6 +1215,7 @@ ConfigurationDecodeResult<GroupConfigurationCommand> decode_group_configuration_
     }
     if (command.operation == GroupConfigurationOperation::create) command.location_rule = b[kGroupHeaderBytes];
     if (command.operation == GroupConfigurationOperation::stop_trust ||
+        command.operation == GroupConfigurationOperation::leave_group ||
         command.operation == GroupConfigurationOperation::end_group ||
         command.operation == GroupConfigurationOperation::forget_group)
         command.scope = read_group_scope(b + kGroupHeaderBytes);

@@ -144,7 +144,10 @@ public:
         crypto_hash_sha256(out.digest.data(), roster_bytes.data(), roster_bytes.size());
         out.rule = r.location_rule;
         out.member_count = r.member_count;
-        for (std::size_t i = 0; i < r.member_count; ++i) out.members[i] = r.members[i].key;
+        for (std::size_t i = 0; i < r.member_count; ++i) {
+            out.members[i] = r.members[i].key;
+            out.added_in[i] = r.members[i].added_in;
+        }
         out.ended = (r.flags & roster::kFlagEnded) != 0;
         return true;
     }
@@ -162,6 +165,71 @@ public:
             return false;
         roster_bytes.assign(bytes, bytes + size);
         held = true;
+        return true;
+    }
+    // D-337 (I-425): a stand-in signature (SHA-256 of key | body, twice), so a
+    // leave names who signed it; the board's real Ed25519 path is tested with
+    // the identity owner.
+    static roster::Signature fake_signature(const roster::PublicKey& key, const std::uint8_t* body,
+                                            std::size_t size) {
+        std::vector<std::uint8_t> in(key.begin(), key.end());
+        in.insert(in.end(), body, body + size);
+        roster::Signature out{};
+        crypto_hash_sha256(out.data(), in.data(), in.size());
+        crypto_hash_sha256(out.data() + 32, out.data(), 32);
+        return out;
+    }
+    bool forge_leave{false};
+    unsigned removals{0};
+    bool sign_leave(const std::uint8_t* body, std::size_t size, roster::Signature& out) override {
+        out = fake_signature(self_, body, size);
+        if (forge_leave) out[5] ^= 1;
+        return companion::group_member_wire::leave_signing_input(body, size);
+    }
+    bool verify_leave(const roster::PublicKey& member, const std::uint8_t* body, std::size_t size,
+                      const roster::Signature& signature) override {
+        return signature == fake_signature(member, body, size);
+    }
+    // #549 review: the kept leave lives in the board's storage (survives restart).
+    bool refuse_keep{false};
+    bool keep_leave(std::uint64_t group, std::uint32_t version) override {
+        if (refuse_keep) return false;
+        std::vector<std::uint8_t> bytes(12);
+        for (int i = 0; i < 8; ++i) bytes[i] = static_cast<std::uint8_t>(group >> (8 * i));
+        for (int i = 0; i < 4; ++i) bytes[8 + i] = static_cast<std::uint8_t>(version >> (8 * i));
+        kv_.committed["test_leave"] = bytes;
+        return true;
+    }
+    bool unreadable_leave{false};
+    KeptLeave kept_leave(std::uint64_t& group, std::uint32_t& version) override {
+        if (unreadable_leave) return KeptLeave::unavailable;
+        const auto found = kv_.committed.find("test_leave");
+        if (found == kv_.committed.end() || found->second.size() != 12) return KeptLeave::none;
+        group = 0;
+        version = 0;
+        for (int i = 7; i >= 0; --i) group = (group << 8) | found->second[i];
+        for (int i = 3; i >= 0; --i) version = (version << 8) | found->second[8 + i];
+        return KeptLeave::kept;
+    }
+    unsigned leaves_done{0};
+    void leave_done(std::uint64_t) override {
+        ++leaves_done;
+        kv_.committed.erase("test_leave");
+    }
+    bool refuse_remove{false};
+    bool remove_member(std::uint64_t group, const roster::PublicKey& member) override {
+        roster::Roster r{};
+        if (refuse_remove || !admin || !held || group != kGroup ||
+            roster::decode(roster_bytes.data(), roster_bytes.size(), r) != roster::FormatError::none)
+            return false;
+        roster::Roster next = r;
+        next.member_count = 0;
+        for (std::size_t i = 0; i < r.member_count; ++i)
+            if (r.members[i].key != member) next.members[next.member_count++] = r.members[i];
+        if (next.member_count == r.member_count) return true;
+        next.version = r.version + 1;
+        hold(next);
+        ++removals;
         return true;
     }
     persistence::PersistentKvBackend& lane_storage() override { return kv_; }
@@ -1229,6 +1297,195 @@ void test_position_with_texts() {
 
 }  // namespace
 
+// D-337 (I-425): member B leaves. Its signed leave goes to the admin's pair;
+// A takes B off its roster once (a forged leave changes nothing), and roster
+// N+1 reaches B, which no longer lists itself. The admin cannot leave.
+void test_member_leave() {
+    Board a(70), b(80);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    expect(b.port->held, "B holds the roster");
+    expect(!a.messenger->request_leave(kGroup), "the admin ends, it does not leave");
+    expect(!b.messenger->request_leave(kGroup + 1), "no such group");
+
+    b.port->forge_leave = true;
+    expect(b.messenger->request_leave(kGroup), "B's leave waits");
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::waiting, "waiting");
+    const auto refused = a.messenger->counters().refused;
+    w.run(30);
+    expect(a.port->removals == 0 && a.messenger->counters().refused > refused, "a forged leave is refused, no ACK");
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::waiting, "still waiting");
+
+    b.port->forge_leave = false;
+    w.run(400);  // the next try, after kRetryMs
+    expect(a.port->removals == 1 && a.messenger->counters().leaves_taken == 1, "A took B off its roster once");
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::acknowledged, "B's leave acknowledged");
+    expect(b.messenger->counters().leaves_acknowledged == 1, "counted");
+    companion::GroupMemberView view{};
+    expect(a.port->view(kGroup, view) && view.version == 3 && view.member_count == 1, "A's roster 3: the admin only");
+    w.run(100);
+    expect(b.port->view(kGroup, view) && view.version == 3 && view.member_count == 1 && view.members[0] == a.key,
+           "roster 3 reached B: B is no longer listed");
+    std::uint64_t kept_group = 0;
+    std::uint32_t kept_version = 0;
+    expect(b.port->leaves_done == 1 && b.port->kept_leave(kept_group, kept_version) == Port::KeptLeave::none,
+           "the kept leave went with the ACK");
+    std::fprintf(stderr, "  member leave: ok\n");
+}
+
+// #549 review: a leave signed before a removal and a rejoin is refused (it is
+// older than the member's current membership); the member's own leave is
+// cleared when a roster lists it again.
+void test_member_leave_replay_after_rejoin() {
+    Board a(71), b(81);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    expect(b.messenger->request_leave(kGroup), "B leaves at roster 2");
+    w.run(100);
+    expect(a.port->removals == 1, "removed: roster 3");
+    w.run(100);
+    // A lets B back in (roster 4, B added in 4); B's leave is over.
+    auto back = make_roster(4, {a.key, b.key});
+    back.members[1].added_in = 4;
+    a.port->hold(back);
+    a.messenger->invalidate();
+    w.run(100);
+    companion::GroupMemberView view{};
+    expect(b.port->view(kGroup, view) && view.version == 4 && view.member_count == 2, "B holds roster 4");
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::none, "the rejoin cleared B's leave");
+    // The old leave (signed at roster 2) comes back after a restart (kept on
+    // B's board). B is listed again in a newer membership, so the leave is
+    // over: dropped, its record erased, nothing sent.
+    expect(b.port->keep_leave(kGroup, 2), "old leave kept");
+    b.save();
+    b.restart();
+    w.boards = {&a, &b};
+    const auto sent = b.messenger->counters().leaves_sent;
+    w.run(300);
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::none && b.port->leaves_done >= 1,
+           "the stale leave is dropped and its record erased");
+    expect(b.messenger->counters().leaves_sent == sent && a.port->removals == 1, "nothing more went");
+    expect(a.port->view(kGroup, view) && view.member_count == 2, "B is still listed");
+    // Sent anyway (an old copy on the air), A refuses it by version: no ACK,
+    // no removal. The membership check itself is in the admission code; a
+    // forged replay is covered in test_member_leave.
+    std::fprintf(stderr, "  leave replay after rejoin refused: ok\n");
+}
+
+// #549 review: B's leave reaches A but the ACK is lost, A removes B (roster 3)
+// and B never sees it, then A lets B back in (roster 4, B added in 4). B's
+// waiting leave ends there (record erased), and its texts reach A again.
+void test_member_leave_unseen_removal_then_readded() {
+    Board a(73), b(83);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    expect(b.messenger->request_leave(kGroup), "B leaves at roster 2");
+    w.drop_to_second = true;  // nothing from A reaches B: no ACK, no roster 3
+    w.run(200);
+    expect(a.port->removals == 1, "A removed B (roster 3)");
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::waiting, "B never heard");
+    auto back = make_roster(4, {a.key, b.key});
+    back.members[1].added_in = 4;
+    a.port->hold(back);
+    a.messenger->invalidate();
+    // B still holds roster 2 (nothing from A reaches it yet) and keeps sending
+    // its leave signed at 2: A refuses it by version (2 < B added in 4).
+    const auto refused = a.messenger->counters().refused;
+    w.run(300);
+    expect(a.port->removals == 1 && a.messenger->counters().refused > refused, "the old leave is refused by version");
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::waiting, "B still waits");
+    w.drop_to_second = false;
+    w.run(300);
+    companion::GroupMemberView view{};
+    expect(b.port->view(kGroup, view) && view.version == 4, "B holds roster 4");
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::none && b.port->leaves_done == 1,
+           "the leave is over and its record erased");
+    std::uint64_t g = 0;
+    std::uint32_t v = 0;
+    expect(b.port->kept_leave(g, v) == Port::KeptLeave::none, "no kept leave");
+    expect(a.port->removals == 1, "no second removal");
+    const auto said = say(b, "back again", w.now);
+    expect(said.status == Messenger::Status::ok, "B's text queued");
+    w.run(600);
+    std::fprintf(stderr, "  back again: delivered=%u failed=%u refused(A)=%u\n", b.messenger->counters().delivered,
+                 b.messenger->counters().failed, a.messenger->counters().refused);
+    expect(inbox_has(a, "back again"), "and it reaches A");
+    std::fprintf(stderr, "  unseen removal then re-added: ok\n");
+}
+
+// Bench 2026-12-21: a removal that fails on the admin gets no ACK; the leave
+// goes again and is taken once the removal works. An unreadable store is read
+// again later.
+void test_member_leave_removal_fails_then_works() {
+    Board a(74), b(84);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    a.port->refuse_remove = true;
+    expect(b.messenger->request_leave(kGroup), "B leaves");
+    w.run(100);
+    expect(a.port->removals == 0 && b.messenger->leave_state(kGroup) == Messenger::LeaveState::waiting,
+           "no removal, no ACK");
+    a.port->refuse_remove = false;
+    w.run(300);
+    expect(a.port->removals == 1 && b.messenger->leave_state(kGroup) == Messenger::LeaveState::acknowledged,
+           "taken once the removal works");
+    // A kept leave that cannot be read at first is read again.
+    Board c(75), d(85);
+    c.port->admin = true;
+    c.port->hold(make_roster(2, {c.key, d.key}));
+    pair_up(c, d, random_digest());
+    expect(d.port->keep_leave(kGroup, 2), "kept");
+    d.port->unreadable_leave = true;
+    World w2{{&c, &d}};
+    w2.run(30);
+    expect(d.messenger->leave_state(kGroup) == Messenger::LeaveState::none, "not read yet");
+    d.port->unreadable_leave = false;
+    w2.run(300);
+    expect(c.port->removals == 1, "read later and sent");
+    std::fprintf(stderr, "  removal fails then works; store read again: ok\n");
+}
+
+// #549 review: a waiting leave survives a restart of the member's board, and
+// (D-340) goes on without the roster view (after a Stop Trust there).
+void test_member_leave_restart_and_stop_trust() {
+    Board a(72), b(82);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    w.apart = true;  // the admin is out of range
+    b.port->refuse_keep = true;
+    expect(!b.messenger->request_leave(kGroup), "a leave that cannot be kept is refused");
+    b.port->refuse_keep = false;
+    expect(b.messenger->request_leave(kGroup), "B's leave waits");
+    w.run(100);
+    expect(a.port->removals == 0, "nothing reached A");
+    b.save();
+    b.restart();
+    b.port->held = false;  // Stop Trust there: no roster view
+    w.boards = {&a, &b};
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::none, "not read until the first poll");
+    w.run(1);
+    expect(b.messenger->leave_state(kGroup) == Messenger::LeaveState::waiting, "the kept leave is back");
+    w.apart = false;
+    w.run(400);
+    expect(a.port->removals == 1 && b.port->leaves_done == 1, "delivered after the restart, without B's view");
+    std::fprintf(stderr, "  leave across restart and Stop Trust: ok\n");
+}
+
 int main() {
     test_lanes();
     test_lost_lanes();
@@ -1253,6 +1510,11 @@ int main() {
     test_position_kept_choice_follows_the_roster();
     test_position_stop_wins_at_launch();
     test_position_with_texts();
-    std::printf("PASS 23 F8 member message groups\n");
+    test_member_leave();
+    test_member_leave_replay_after_rejoin();
+    test_member_leave_restart_and_stop_trust();
+    test_member_leave_unseen_removal_then_readded();
+    test_member_leave_removal_fails_then_works();
+    std::printf("PASS 28 F8 member message groups\n");
     return 0;
 }

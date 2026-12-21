@@ -71,6 +71,8 @@
     <string name="strip_gps_none">GPS: nema podataka</string>
     <string name="strip_satellites">sateliti: %1$d</string>
     <string name="strip_satellites_unavailable">sateliti nisu dostupni</string>
+    <string name="group_leaving">Izlazak je u toku. Grupa će se prikazati kao uklonjena kada te uređaj administratora ukloni iz nje.</string>
+    <string name="group_stop_here_now">Odmah prestani da koristiš ovu grupu na ovom telefonu</string>
     <string name="launch_heading_first">MeshTrail se priprema</string>
     <string name="launch_heading_updated">Ažurirano na %1$s</string>
     <string name="launch_check_stores">Otvaranje tvojih poruka i kontakata</string>
