@@ -42,7 +42,7 @@ The value is at least 32 bytes long. A reader ignores anything past what it know
 - **Request:** `app_step` u16, `oldest_device_step` u16, `app_features` u64.
 - **Response:** `status` u8 (0 ok, 1 app_update_needed, 2 device_update_needed), `device_step` u16, `oldest_app_step` u16, `device_features` u64.
 
-When the app's step is below the board's oldest app step, the board answers group (`0x0b`), chat (`0x0c`), location (`0x0a`) and public profile (`8`) commands with a `0x91` app_update_needed answer. Status, name, time, region, device parameters and factory reset keep working, so the person can see what is wrong and reset. The board serves an app that has not sent the frame (a pre-V1 build) as before. V1 values are step 1 and oldest partner step 1 on both sides.
+When the app's step is below the board's oldest app step, the board answers group (`0x0b`), chat (`0x0c`), location (`0x0a`) and public profile (`8`) commands with a `0x91` app_update_needed answer. Status, name, time, region, device parameters and factory reset keep working, so the person can see what is wrong and reset. **Pre-V1 transition only:** the board serves an app that has not sent the frame (a pre-V1 build) as before; the V1 app always sends it and makes the authoritative check itself, and an app meeting a pre-V1 board (which refuses `0x0d` with ATT error 0x08) treats it as "step unknown". Both allowances go before the V1 release. V1 values are step 1 and oldest partner step 1 on both sides.
 
 ## Feature registry
 
