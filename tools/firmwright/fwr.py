@@ -36,6 +36,7 @@ value is free text (kept in `text`, for example `OT-168 review`).
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -1037,6 +1038,7 @@ def run(root: Path, base: str | None = None, portfolio: Path | None = None, hist
         if history:
             check_commits_exist(g, root, base_graph)
             check_trailers(g, root, base, portfolio)
+            check_journaled(g, root, base, base_graph)
     return g
 
 
@@ -1118,6 +1120,7 @@ def check_trailers(g: Graph, root: Path, base: str, portfolio: Path | None):
     issues = decisions = None
     if portfolio is not None:
         issues, decisions = portfolio_ids(portfolio)
+    journaled = journaled_devices(root, g)
     for line in filter(None, log):
         commit, day = line.split(" ", 1)
         where = f"commit {commit[:12]}"
@@ -1126,6 +1129,11 @@ def check_trailers(g: Graph, root: Path, base: str, portfolio: Path | None):
         wio = any(f.startswith(WIO_PATHS) for f in files)
         if wio and WIO_DEVICE not in devices:
             devices.append(WIO_DEVICE)
+        # A firmware target of a journaled device (hook config) also names its device.
+        for f in files:
+            d = _device_of_file(f, journaled)
+            if d and d not in devices:
+                devices.append(d)
         device = devices[0] if len(devices) == 1 else None
         t = commit_trailers(root, commit)
 
@@ -1190,6 +1198,105 @@ def check_trailers(g: Graph, root: Path, base: str, portfolio: Path | None):
                 g.error(where, 1, "trailer", f"{where}: 'Refs: {r}' is not in Portfolio ISSUES.md. Fix: correct the number.")
             elif kind == "D" and decisions is not None and ident not in decisions:
                 g.error(where, 1, "trailer", f"{where}: 'Refs: {r}' is not in Portfolio DECISIONS.md. Fix: correct the number.")
+
+
+# --------------------------------------------------------------------------
+# Every change to a journaled device is journaled (I-283, I-227)
+#
+# The Claude Code hooks ask for a journal entry before a session in the Trail
+# checkout stops, but they do not run in a session started elsewhere (the
+# workspace folder, Codex, a person). This check catches that work in the pull
+# request instead: whoever made it and wherever they started.
+
+# Device paths come from the hooks' own config (read here, never written), so the
+# hooks and this check agree on what belongs to a device.
+HOOK_CONFIG = ".claude/hooks/firmwright/config.json"
+# Commits before this date were made before this check existed.
+JOURNAL_REQUIRED_FROM = "2026-12-21"
+
+
+def journaled_devices(root: Path, g: Graph) -> dict[str, tuple[str, list[str]]]:
+    """device id -> (journal path, path patterns) for each device that keeps a journal."""
+    out: dict[str, tuple[str, list[str]]] = {}
+    try:
+        cfg = json.loads((root / HOOK_CONFIG).read_text(encoding="utf-8"))
+        for d in cfg.get("devices", []):
+            if d.get("id") and d.get("journal"):
+                out[d["id"]] = (d["journal"], list(d.get("paths", [])))
+    except (OSError, ValueError):
+        pass
+    # A records folder with a journal is a journaled device even if the config does not list it.
+    for node in g.nodes.values():
+        if node.kind == "journal-entry" and node.device and node.device not in out:
+            out[node.device] = (f"{RECORDS}/devices/{node.device}/JOURNAL.md", [f"{RECORDS}/devices/{node.device}"])
+    for device, (journal, patterns) in out.items():
+        folder = f"{RECORDS}/devices/{device}"
+        if folder not in patterns:
+            patterns.append(folder)
+    return out
+
+
+def _device_of_file(path: str, devices: dict[str, tuple[str, list[str]]]) -> str | None:
+    low = path.lower()
+    for device, (journal, patterns) in devices.items():
+        if low == journal.lower():
+            continue
+        for p in patterns:
+            p = p.lower().rstrip("/")
+            if fnmatch.fnmatch(low, p) or fnmatch.fnmatch(low, p + "/*"):
+                return device
+    return None
+
+
+def check_journaled(g: Graph, root: Path, base: str, base_graph: Graph):
+    """A pull request that changes a journaled device's files adds a journal entry for
+    that device, or its changing commit names an existing entry with a 'Journal:' trailer."""
+    devices = journaled_devices(root, g)
+    if not devices:
+        return
+    try:
+        log = git(root, "log", "--no-merges", "--format=%H %cs", f"{base}..HEAD").split("\n")
+    except RuntimeError as exc:
+        g.error(RECORDS, 1, "commit-history", f"cannot list the commits since {base}: {exc}. "
+                "Fix: fetch the full history (fetch-depth: 0).")
+        return
+    new_entries = {n.device for i, n in g.nodes.items()
+                   if n.kind == "journal-entry" and not n.external and i not in base_graph.nodes}
+    changed: dict[str, list[tuple[str, str]]] = {}  # device -> [(commit, first file)]
+    named: set[str] = set()  # devices whose changing commit names an existing entry
+    for line in filter(None, log):
+        commit, day = line.split(" ", 1)
+        if day < JOURNAL_REQUIRED_FROM:
+            continue
+        files = [f for f in git(root, "show", "--name-only", "--format=", commit).split("\n") if f]
+        touched: dict[str, str] = {}
+        for f in files:
+            device = _device_of_file(f, devices)
+            if device and device not in touched:
+                touched[device] = f
+        if not touched:
+            continue
+        for device, f in touched.items():
+            changed.setdefault(device, []).append((commit, f))
+        for j in commit_trailers(root, commit)["Journal"]:
+            m = re.fullmatch(r"(?:([a-z0-9][a-z0-9.-]*)/)?(W-\d{3,})", j)
+            if not m:
+                continue
+            device = m[1] or (next(iter(touched)) if len(touched) == 1 else None)
+            node = g.nodes.get(f"{device}/{m[2]}") if device else None
+            if node is not None and node.kind == "journal-entry":
+                named.add(device)
+    for device, commits in sorted(changed.items()):
+        if device in new_entries or device in named:
+            continue
+        commit, f = commits[0]
+        journal = devices[device][0]
+        g.error(journal, 1, "journal-missing",
+                f"commit {commit[:12]} changes {device} ({f}) but this pull request adds no entry to {journal} "
+                "and no changing commit names one with a 'Journal:' trailer. Every step on a device is journaled "
+                "(D-248, I-283), wherever the session started. "
+                "Fix: append a W-nnn entry from templates/journal-entry.md for the session that made the change, "
+                "or add 'Journal: W-nnn' to the commit if an existing entry already covers it.")
 
 
 def default_out() -> Path:
