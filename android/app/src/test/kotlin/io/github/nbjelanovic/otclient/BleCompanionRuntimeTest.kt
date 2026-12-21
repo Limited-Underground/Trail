@@ -1894,17 +1894,16 @@ class BleCompanionRuntimeTest {
         f.runtime.close()
     }
 
-    @Test fun diagnosticsReadsThePhoneLinkSignalWhileOpenAndForgetsItOnClose() {
+    // D-358: the strip shows the link's Bluetooth signal while an app screen is in front (every few seconds);
+    // Diagnostics reads it faster. Nothing is read in the background or after the link closed.
+    @Test fun theLinkSignalIsReadWhileAScreenIsInFrontAndFasterInDiagnostics() {
         val f = ConfigurationFixture(profile = 5)
         f.name(); f.clock()
-        f.runtime.setStatusRefreshForeground(true)
-        f.gatt.emit(BleGattEvent.RemoteSignalRead(-60))
-        assertNull(f.readySession().phoneSignal)
-        f.scheduler.advanceBy(DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
-        assertEquals(0, f.gatt.remoteSignalReads)
+        f.scheduler.advanceBy(3 * PHONE_SIGNAL_INTERVAL_MILLIS)
+        assertEquals(0, f.gatt.remoteSignalReads, "no screen in front: no reads")
 
-        f.runtime.setDiagnosticsActive(true)
-        f.scheduler.advanceBy(DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS - 1)
+        f.runtime.setStatusRefreshForeground(true)
+        f.scheduler.advanceBy(PHONE_SIGNAL_INTERVAL_MILLIS - 1)
         assertEquals(0, f.gatt.remoteSignalReads)
         f.scheduler.advanceBy(1)
         assertEquals(1, f.gatt.remoteSignalReads)
@@ -1912,25 +1911,33 @@ class BleCompanionRuntimeTest {
         f.gatt.emit(BleGattEvent.RemoteSignalRead(-71))
         assertEquals(BlePhoneSignalReading(-71, f.now), f.readySession().phoneSignal)
         f.gatt.emit(BleGattEvent.RemoteSignalRead(-200))
-        assertEquals(-71, f.readySession().phoneSignal?.rssiDbm)
+        assertEquals(-71, f.readySession().phoneSignal?.rssiDbm, "not a reading")
+
+        f.runtime.setDiagnosticsActive(true)
+        val before = f.gatt.remoteSignalReads
+        f.scheduler.advanceBy(DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
+        assertEquals(before + 1, f.gatt.remoteSignalReads, "Diagnostics reads faster")
         // A refused read is tried again at the next tick and never fails the link.
         f.gatt.remoteSignalResult = false
         f.scheduler.advanceBy(DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
-        assertEquals(2, f.gatt.remoteSignalReads)
+        assertEquals(before + 2, f.gatt.remoteSignalReads)
         f.gatt.remoteSignalResult = true
-        f.scheduler.advanceBy(DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
-        assertEquals(3, f.gatt.remoteSignalReads)
         assertIs<BleRuntimeState.Ready>(f.runtime.state)
 
+        // Closing Diagnostics keeps the strip's signal and its slower pace.
         f.runtime.setDiagnosticsActive(false)
-        assertNull(f.readySession().phoneSignal)
-        f.scheduler.advanceBy(5 * DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
-        assertEquals(3, f.gatt.remoteSignalReads)
-        f.gatt.emit(BleGattEvent.RemoteSignalRead(-65))
-        assertNull(f.readySession().phoneSignal)
+        assertEquals(-71, f.readySession().phoneSignal?.rssiDbm)
+        val slow = f.gatt.remoteSignalReads
+        f.scheduler.advanceBy(PHONE_SIGNAL_INTERVAL_MILLIS)
+        assertEquals(slow + 1, f.gatt.remoteSignalReads)
+
+        f.runtime.setStatusRefreshForeground(false)
+        val background = f.gatt.remoteSignalReads
+        f.scheduler.advanceBy(3 * PHONE_SIGNAL_INTERVAL_MILLIS)
+        assertEquals(background, f.gatt.remoteSignalReads, "no reads once no screen is in front")
         f.runtime.close()
-        f.scheduler.advanceBy(5 * DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
-        assertEquals(3, f.gatt.remoteSignalReads)
+        f.scheduler.advanceBy(3 * PHONE_SIGNAL_INTERVAL_MILLIS)
+        assertEquals(background, f.gatt.remoteSignalReads)
     }
 
     @Test fun sessionOwnerKeepsDiagnosticsOnOnlyWhileAScreenObserves() {
@@ -1945,11 +1952,14 @@ class BleCompanionRuntimeTest {
         owner.setDiagnosticsActive(true)
         f.scheduler.advanceBy(DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
         assertEquals(1, f.gatt.remoteSignalReads)
-        // The last screen leaving turns it off; coming back does not turn it on by itself.
+        // The last screen leaving turns Diagnostics off; coming back does not turn it on by itself. D-358: the
+        // strip's own read goes on at its slower pace once a screen is back.
         observation.close()
         val resumed = checkNotNull(owner.observe {})
-        f.scheduler.advanceBy(3 * DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS)
+        f.scheduler.advanceBy(PHONE_SIGNAL_INTERVAL_MILLIS - 1)
         assertEquals(1, f.gatt.remoteSignalReads)
+        f.scheduler.advanceBy(1)
+        assertEquals(2, f.gatt.remoteSignalReads)
         resumed.close()
         owner.close()
     }

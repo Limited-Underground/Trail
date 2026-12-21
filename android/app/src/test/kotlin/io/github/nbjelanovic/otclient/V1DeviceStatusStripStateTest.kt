@@ -143,6 +143,16 @@ class V1DeviceStatusStripStateTest {
         }
     }
 
+    // D-358: the link's signal in words.
+    @Test
+    fun signalWordsFollowTheOwnersThresholds() {
+        assertEquals(V1SignalStrength.STRONG, v1SignalStrength(-40))
+        assertEquals(V1SignalStrength.STRONG, v1SignalStrength(-67))
+        assertEquals(V1SignalStrength.FAIR, v1SignalStrength(-68))
+        assertEquals(V1SignalStrength.FAIR, v1SignalStrength(-80))
+        assertEquals(V1SignalStrength.WEAK, v1SignalStrength(-81))
+    }
+
     @Test
     fun metricRangesFailClosed() {
         listOf(-1, 100).forEach { invalid ->
