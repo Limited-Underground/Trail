@@ -18,6 +18,18 @@ Part of #100. Desk work; no board touched.
   a chat started again carries it and the old one lapses); Native and SecurityNative shards; Heltec V4 bench and
   Link Test builds.
 
+### OT-0535 Group roster views and location upkeep read every 10 minutes as a safety net (I-418)
+
+Part of #100. Desk work; no board touched. From the 2026-12-20 bench of `32338761` (#545).
+
+- With #545 each board kept one group pass of about 0.9 s every 60 s (A: views 675 ms and the admin question
+  223 ms; B: 710 and 240 ms, with four groups), and the location upkeep about 210 ms in the window before it.
+- Every roster the board stores already makes both read again at once (`roster_stored`), so the periodic readings
+  are only a safety net: the messenger's views (`kViewMs`) and the location upkeep (`kMaintainMs`) now run every
+  10 minutes.
+- Checks: SecurityNative (F8 member messages, I-159 introduced pairs) and Native (protected location owner)
+  shards; Heltec V4 bench and Link Test builds.
+
 ### OT-0540 The logo screen shows again when Android reopens the app in a new process, as after an update (I-433)
 
 Part of #100. Desk work; no board or phone touched.
@@ -35,6 +47,15 @@ Part of #100. Desk work; no board or phone touched.
 - The board reports a stopped join only as Join progress CANCELLED (firmware `board_group_join_runtime.cpp`: an aborted join is reported as cancelled), with no reason. Its two reserved bytes could carry one in a later firmware change.
 - Now, once the device reports the join ended (joined, stopped or failed), the "Joining finishes…" note goes. The join card says what happened. Joiner: "The join didn't happen. You were not added to the group. One of the devices stopped it: the administrator's device may have no room for another member, or the join was cancelled. Ask the administrator for a new invitation." Administrator: the same, with "Clear an ended or removed group to make room, then make a new invitation."
 - Checks: `BleGroupInviteJoinSessionTest.aJoinTheDevicesStoppedNoLongerSaysJoiningFinishesLater` with the group session and panel tests; full Android matrix (see PR).
+### OT-0541 Firmwright: a pull request that changes a journaled device's files adds a journal entry (I-283, I-227)
+
+Part of #370. Desk work; no board touched.
+
+- I-283 and I-227: the Claude Code hooks ask for a journal entry before a session stops, but they only run in a session opened in the Trail checkout. Device work from a session started in the workspace folder, from Codex or by a person had no journal gate (the Wio storage session, Trail PR #412).
+- `tools/firmwright/fwr.py check --history` (run on every pull request) now has rule `journal-missing`: a commit from 2026-12-21 on that changes a journaled device's files (its `paths` in `.claude/hooks/firmwright/config.json`, or its records folder; the journal itself excepted) needs a new W-nnn entry for that device in the same pull request, or a `Journal: W-nnn` trailer on that commit naming an existing entry. Devices without a journal (Heltec V4) and shared code are not asked.
+- `Journal: W-nnn` without a device prefix now also resolves on a commit that changes only a device's firmware target.
+- No hook file, gate or go-ahead rule changed. The hook fixes for I-385, the rest of I-227 and I-220 (2) cannot be made from a Claude session; they are written up for Codex or a person.
+- Tests: `python tests/host/firmwright_tests.py` 79 OK (10 new); `python tests/host/firmwright_hooks_tests.py` 43 OK; `python tools/firmwright/fwr.py check --base origin/main --history --portfolio <Portfolio>` 0 problems.
 
 ### OT-0538 End chat leaves this phone's location sharing as it was, and a new chat shares again (I-431 app side, D-335, D-346)
 

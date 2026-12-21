@@ -66,8 +66,9 @@ public:
     // I-418 (bench 2026-12-19): each look reads the group's roster for every
     // kept group choice (about 230 ms of a pass every 10 s on the bench). A
     // stored roster (group_roster_changed) and an ended chat look at once, so
-    // this period is a safety net and the retry of a failed write.
-    static constexpr std::uint64_t kMaintainMs = 60000;
+    // this period is a safety net and the retry of a failed write. Bench
+    // 2026-12-20: about 210 ms a minute at 60 s: 10 minutes now.
+    static constexpr std::uint64_t kMaintainMs = 600000;
 
     struct Diagnostics {
         std::uint32_t loads{0}, load_failures{0}, writes{0}, write_failures{0}, pruned{0}, cleared{0};
