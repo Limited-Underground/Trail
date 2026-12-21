@@ -428,6 +428,13 @@ topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-co
 The strip shows a satellite, a device-phone link with real Bluetooth traffic, and LoRa arrows from the radio
 counters (visual Batch 1 items 1.3-1.5, D-339; phone and board check pending; [progress
 entry](PROGRESS_LOG.md#ot-0534-the-strip-shows-a-satellite-a-device-phone-link-with-real-bluetooth-traffic-and-lora-arrows-from-the-radio-counters-visual-batch-1-items-13-15-d-339)).
+A QR join the devices stopped says it didn't happen and what to do (I-432; bench pending; [progress
+entry](PROGRESS_LOG.md#ot-0539-a-qr-join-the-devices-stopped-says-it-didnt-happen-and-what-to-do-i-432)).
+End chat leaves this phone's location sharing as it was (I-431 app side, D-335; bench D9 recheck pending; [progress
+entry](PROGRESS_LOG.md#ot-0538-end-chat-leaves-this-phones-location-sharing-as-it-was-and-a-new-chat-shares-again-i-431-app-side-d-335-d-346)).
+The app opens on the logo with its launch checks; no look chooser (visual Batch 1 items 1.1-1.2, D-339; phone check
+pending; [progress
+entry](PROGRESS_LOG.md#ot-0533-the-app-opens-on-the-logo-with-its-launch-checks-no-look-chooser-visual-batch-1-items-11-12-d-339)).
 Text with no colour of its own draws in the look's text colour, not black (I-429; phone look check pending;
 [progress
 entry](PROGRESS_LOG.md#ot-0531-text-with-no-colour-of-its-own-draws-in-the-looks-text-colour-not-black-i-429)).

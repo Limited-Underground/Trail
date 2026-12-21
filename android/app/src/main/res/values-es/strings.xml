@@ -24,13 +24,8 @@
     <string name="background_connection_off">Desactivada: MeshTrail solo está conectado mientras está abierto. Actívala para recibir mensajes y alertas en segundo plano.</string>
     <string name="background_connection_failed">No se pudo activar la conexión en segundo plano. Inténtalo de nuevo.</string>
     <string name="look_title">Aspecto</string>
-    <string name="look_choose_title">Elige cómo se ve MeshTrail</string>
     <string name="look_dark">Oscuro</string>
-    <string name="look_dark_body">Descansa la vista, ideal de noche.</string>
     <string name="look_light">Claro</string>
-    <string name="look_light_body">Se lee mejor a pleno sol.</string>
-    <string name="look_continue">Continuar</string>
-    <string name="look_change_later">Puedes cambiarlo más tarde en Ajustes.</string>
     <string name="location_mine_unknown">Tu ubicación: consultando con tu dispositivo…</string>
     <string name="location_mine_off">Tu ubicación: no compartida</string>
     <string name="location_mine_device_gps">Tu ubicación: compartida cada 5 minutos desde el GPS de tu dispositivo</string>
@@ -76,4 +71,12 @@
     <string name="strip_gps_none">GPS: sin datos</string>
     <string name="strip_satellites">%1$d satélites</string>
     <string name="strip_satellites_unavailable">satélites no disponibles</string>
+    <string name="launch_heading_first">Preparando MeshTrail</string>
+    <string name="launch_heading_updated">Actualizado a %1$s</string>
+    <string name="launch_check_stores">Abriendo tus mensajes y contactos</string>
+    <string name="launch_check_bluetooth">Comprobando el Bluetooth</string>
+    <string name="launch_check_device">Buscando tu dispositivo</string>
+    <string name="launch_failed_stores">No se pudieron abrir algunos mensajes guardados.</string>
+    <string name="launch_failed_bluetooth_off">El Bluetooth está desactivado. Actívalo desde la pestaña Dispositivo.</string>
+    <string name="launch_failed_nearby">El acceso a Dispositivos cercanos está desactivado. Permítelo desde la pestaña Dispositivo.</string>
 </resources>

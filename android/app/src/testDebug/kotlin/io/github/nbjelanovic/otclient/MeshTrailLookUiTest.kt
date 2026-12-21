@@ -19,9 +19,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -39,7 +39,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** D-274: "Choose how MeshTrail looks" on a new install, Settings › This app › Look, applied at once. */
+/** D-274 / D-339: Dark by default, Settings › This app › Look, applied at once. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp")
 class MeshTrailLookUiTest {
@@ -64,99 +64,36 @@ class MeshTrailLookUiTest {
         ui.mainClock.advanceTimeBy(2_000)
     }
 
-    @Test fun aNewInstallIsAskedFirstWithDarkSelected() {
+    // D-339 item 1.1: no "Choose how MeshTrail looks"; a new install opens on the logo in Dark.
+    @Test fun aNewInstallOpensInDarkWithNoChooser() {
         assertEquals(MeshTrailLook.DARK, preferences.look())
-        assertFalse(preferences.lookChosen())
-        val choice = MeshTrailLookChoice(preferences, freshInstall = true)
+        val choice = MeshTrailLookChoice(preferences)
         app(choice)
-        ui.onNodeWithText("Choose how MeshTrail looks").assertExists()
-        ui.onNodeWithText("Easy on the eyes, good at night.").assertExists()
-        ui.onNodeWithText("You can change this later in Settings.").assertExists()
-        ui.onNodeWithText("Messages").assertDoesNotExist()
-        ui.onNodeWithText("Light").performClick()
-        ui.onNodeWithText("Continue").performScrollTo().performClick()
-        ui.waitForIdle()
-        assertEquals(MeshTrailLook.LIGHT, choice.look)
-        assertTrue(choice.chosen)
-        assertEquals(MeshTrailLook.LIGHT, preferences.look())
-        assertTrue(preferences.lookChosen())
-        ui.onNodeWithText("Choose how MeshTrail looks").assertDoesNotExist()
-    }
-
-    @Test fun continueWithoutChangingKeepsDark() {
-        val choice = MeshTrailLookChoice(preferences, freshInstall = true)
-        app(choice)
-        ui.onNodeWithText("Continue").performScrollTo().performClick()
-        ui.waitForIdle()
-        assertEquals(MeshTrailLook.DARK, preferences.look())
-        assertTrue(preferences.lookChosen())
-    }
-
-    // The coordinator's review: an app updated over an older install, or one that ran before,
-    // keeps Dark and is not asked; Look stays in Settings.
-    @Test fun anUpgradedInstallIsNotAskedAndKeepsDark() {
-        val choice = MeshTrailLookChoice(preferences, freshInstall = false)
-        assertTrue(choice.chosen)
         assertEquals(MeshTrailLook.DARK, choice.look)
-        app(choice)
         ui.onNodeWithText("Choose how MeshTrail looks").assertDoesNotExist()
-        assertFalse(preferences.lookAsked())  // nothing written for an upgraded phone
+        assertTrue(ui.onAllNodesWithText("Messages").fetchSemanticsNodes().isNotEmpty())
     }
 
-    @Test fun aNewInstallClosedBeforeContinueIsAskedAgain() {
-        assertFalse(MeshTrailLookChoice(preferences, freshInstall = true).chosen)
-        assertTrue(preferences.lookAsked())
-        // Next launch the operation log exists, so the install no longer looks new; it was asked.
-        assertFalse(MeshTrailLookChoice(preferences, freshInstall = false).chosen)
+    @Test fun lightChosenInSettingsSurvivesARestart() {
+        MeshTrailLookChoice(preferences).select(MeshTrailLook.LIGHT)
+        assertEquals(MeshTrailLook.LIGHT, MeshTrailLookChoice(AppDisplayPreferences(context)).look)
     }
 
-    @Test fun theChoiceSurvivesRecreationAndRestart() {
-        MeshTrailLookChoice(preferences, freshInstall = true).select(MeshTrailLook.LIGHT)
-        for (fresh in listOf(true, false)) {
-            val again = MeshTrailLookChoice(AppDisplayPreferences(context), freshInstall = fresh)
-            assertTrue(again.chosen)
-            assertEquals(MeshTrailLook.LIGHT, again.look)
-        }
-        app(MeshTrailLookChoice(preferences, freshInstall = false))
-        ui.onNodeWithText("Choose how MeshTrail looks").assertDoesNotExist()
-    }
-
-    // A failed save never keeps anyone on the chooser: the look applies for this session, the note
-    // shows, and the chooser comes back next launch.
-    @Test fun aFailedSaveAppliesForTheSessionAndAsksAgainNextLaunch() {
+    @Test fun aFailedSaveAppliesForTheSessionAndSaysSo() {
         val store = object : LookStore {
-            var asked = false
             override fun look() = MeshTrailLook.DARK
-            override fun lookChosen() = false
-            override fun lookAsked() = asked
-            override fun markLookAsked(): Boolean { asked = true; return true }
-            override fun setLook(look: MeshTrailLook, chosen: Boolean) = false
+            override fun setLook(look: MeshTrailLook) = false
         }
-        val choice = MeshTrailLookChoice(store, freshInstall = true)
-        app(choice)
-        ui.onNodeWithText("Light").performClick()
-        ui.onNodeWithText("Continue").performScrollTo().performClick()
-        ui.waitForIdle()
-        assertTrue(choice.chosen && choice.saveFailed)
-        assertEquals(MeshTrailLook.LIGHT, choice.look)
-        ui.onNodeWithText("Choose how MeshTrail looks").assertDoesNotExist()
-        // I-305 (audit A-21): the failed save is said after the chooser closed, until tapped.
-        val note = "Look: Could not save this setting. Please try again."
-        ui.onNodeWithText(note).assertExists().performClick()
-        ui.onNodeWithText(note).assertDoesNotExist()
+        val choice = MeshTrailLookChoice(store)
+        choice.select(MeshTrailLook.LIGHT)
+        assertTrue(choice.saveFailed)
         assertEquals("the look still applies for this session", MeshTrailLook.LIGHT, choice.look)
-        assertFalse(MeshTrailLookChoice(store, freshInstall = false).chosen)  // next launch
-    }
-
-    @Test fun aTappedConversationIsNeverHiddenBehindTheChooser() {
-        V1ConversationOpenRequests.from(V1ConversationOpenRequests.intent(context, V1ConversationKey.Paired.key))
-        app(MeshTrailLookChoice(preferences, freshInstall = true))
-        ui.onNodeWithText("Choose how MeshTrail looks").assertDoesNotExist()
+        assertEquals(MeshTrailLook.DARK, MeshTrailLookChoice(store).look)  // next launch
     }
 
     @Test fun switchingTheLookKeepsTypedTextAndScrollPlaceAndAppliesAtOnce() {
         assertTrue(preferences.setLook(MeshTrailLook.DARK))
-        val choice = MeshTrailLookChoice(preferences, freshInstall = false)
+        val choice = MeshTrailLookChoice(preferences)
         var shownPrimary by mutableStateOf<androidx.compose.ui.graphics.Color?>(null)
         // The scroll state is remembered inside the composition, as in a screen, so a remount
         // on switching the look would lose it (and fail this test).

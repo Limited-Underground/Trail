@@ -24,13 +24,8 @@
     <string name="background_connection_off">Isključeno: MeshTrail je povezan samo dok je otvoren. Uključite ovo da biste primali poruke i upozorenja u pozadini.</string>
     <string name="background_connection_failed">Veza u pozadini nije uključena. Pokušajte ponovo.</string>
     <string name="look_title">Izgled</string>
-    <string name="look_choose_title">Izaberite kako MeshTrail izgleda</string>
     <string name="look_dark">Tamno</string>
-    <string name="look_dark_body">Prijatno za oči, dobro noću.</string>
     <string name="look_light">Svetlo</string>
-    <string name="look_light_body">Lakše se čita na jakom suncu.</string>
-    <string name="look_continue">Nastavi</string>
-    <string name="look_change_later">Ovo možete promeniti kasnije u podešavanjima.</string>
     <string name="location_mine_unknown">Tvoja lokacija: provera sa tvojim uređajem…</string>
     <string name="location_mine_off">Tvoja lokacija: ne deli se</string>
     <string name="location_mine_device_gps">Tvoja lokacija: deli se na svakih 5 minuta sa GPS-a tvog uređaja</string>
@@ -76,4 +71,12 @@
     <string name="strip_gps_none">GPS: nema podataka</string>
     <string name="strip_satellites">sateliti: %1$d</string>
     <string name="strip_satellites_unavailable">sateliti nisu dostupni</string>
+    <string name="launch_heading_first">MeshTrail se priprema</string>
+    <string name="launch_heading_updated">Ažurirano na %1$s</string>
+    <string name="launch_check_stores">Otvaranje tvojih poruka i kontakata</string>
+    <string name="launch_check_bluetooth">Bluetooth se proverava</string>
+    <string name="launch_check_device">Traženje tvog uređaja</string>
+    <string name="launch_failed_stores">Neke sačuvane poruke nije bilo moguće otvoriti.</string>
+    <string name="launch_failed_bluetooth_off">Bluetooth je isključen. Uključi ga na kartici Uređaj.</string>
+    <string name="launch_failed_nearby">Pristup uređajima u blizini je isključen. Dozvoli ga na kartici Uređaj.</string>
 </resources>

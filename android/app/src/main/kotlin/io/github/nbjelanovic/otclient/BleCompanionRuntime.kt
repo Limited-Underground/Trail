@@ -87,6 +87,8 @@ private val TEXT_CARRIER_DOMAIN = byteArrayOf('X'.code.toByte(), 'C'.code.toByte
 private val QUICK_STATUS_AUTHORITY_DOMAIN = byteArrayOf('Q'.code.toByte(), 'Y'.code.toByte())
 private val TEXT_AUTHORITY_DOMAIN = byteArrayOf('Y'.code.toByte(), '0'.code.toByte())
 internal const val STATUS_REFRESH_INTERVAL_MILLIS = 30_000L
+/** D-346: a remembered Share on the device refused ("not now") goes again this much later. */
+internal const val REMEMBERED_SHARE_RETRY_MS = 5_000L
 internal const val PAIRING_STATUS_REFRESH_INTERVAL_MILLIS = 5_000L
 /** I-242: board readings while the Diagnostics screen is open (the board collects them every second). */
 internal const val DIAGNOSTICS_REFRESH_INTERVAL_MILLIS = 3_000L
@@ -2759,12 +2761,18 @@ class BleCompanionRuntime(
                 // I-380: turning sharing on names the exact Ready scope; without it nothing is asked.
                 if (binding == null) return result(null)
                 if (current()) locationStaysOn.turnedOn(key)
-                queueLocation(key, CompanionLocationOperation.SHARE_ON, current, result)
+                queueLocation(key, CompanionLocationOperation.SHARE_ON, current) { status ->
+                    // D-346: sharing with a person is remembered, so a new chat with them shares again by itself.
+                    if (status == CompanionLocationStatus.OK) directPeer(key)?.let(V1RememberedSharing::remember)
+                    result(status)
+                }
             }
 
             override fun shareOff(): Boolean {
                 if (!current()) return false
                 locationStaysOn.turnedOff(key)
+                // D-346: Stop sharing forgets the person.
+                directPeer(key)?.let(V1RememberedSharing::forget)
                 updatePhoneGps()
                 // I-380: the tapped Stop waits in V1PendingStops until the device took it; this send is its first go.
                 val waiting = V1PendingStops.claim(key)
@@ -2914,6 +2922,38 @@ class BleCompanionRuntime(
         updatePhoneGps()
     }
 
+    /** The other device of the chat this direct location key belongs to; null for a group or an unknown chat. */
+    private fun directPeer(key: V1LocationKey): ByteArray? =
+        if (key.kind != LocationAudienceKind.DIRECT) null
+        else directChatStore.model.conversations.firstOrNull { V1PendingStops.directKey(it.binding) == key }?.binding?.peer
+
+    /** D-346: chats whose remembered sharing was turned on on this link, and when a refused one may go again. */
+    private val rememberedShareTried = HashMap<V1LocationKey, Long>()
+
+    /**
+     * D-346 (I-431): a Ready chat with a person this phone shares with (remembered when sharing was turned on, kept
+     * through End, D-335) gets Share on by itself, once per chat on this link, whatever screen is open. A chat the
+     * device already shares with is left as it is; a refusal ("not now") is tried again [REMEMBERED_SHARE_RETRY_MS]
+     * later.
+     */
+    private fun sendRememberedShares(session: BleConfigurationSession) {
+        val keys = session.locationKeys()
+        val now = confirmationClockMillis()
+        for (chat in directChatStore.model.conversations) {
+            if (!chat.composerEnabled || !V1RememberedSharing.shares(chat.binding.peer)) continue
+            val key = V1PendingStops.directKey(chat.binding) ?: continue
+            if (key !in keys || (rememberedShareTried[key] ?: Long.MIN_VALUE) > now) continue
+            if (V1PendingStops.waitingFor(chat.binding)) continue  // a Stop the person tapped wins
+            rememberedShareTried[key] = Long.MAX_VALUE
+            if (locationStaysOn.status(key).on) continue
+            locationStaysOn.turnedOn(key)
+            locationCommands.queue(key, CompanionLocationOperation.SHARE_ON) { status ->
+                if (status != CompanionLocationStatus.OK) rememberedShareTried[key] = confirmationClockMillis() +
+                    REMEMBERED_SHARE_RETRY_MS
+            }
+        }
+    }
+
     private fun pumpAutomaticConfiguration() {
         if(pumpingAutomaticConfiguration || deliveringObserver || state !is BleRuntimeState.Ready ||
             pendingAction!=null || pendingStatusRefresh!=null || groupConfirmationSession?.busy==true) return
@@ -2921,6 +2961,7 @@ class BleCompanionRuntime(
         // I-380: a Stop sharing that waited for its chat goes as soon as the device lists the chat, whatever screen
         // is open (and after an app restart).
         if (!V1PendingStops.isEmpty()) sendPendingStops(session)
+        sendRememberedShares(session)
         if (phoneGpsRunning) updatePhoneGps()
         if (session.busy || (!locationCommands.ready() && !locationStaysOn.due(session.locationKeys()) &&
                 !session.groupSendWaiting && !session.groupActionWaiting &&
@@ -4474,6 +4515,7 @@ class BleCompanionRuntime(
         locationTimer=null
         locationCommands.clear()
         locationStaysOn.reset()
+        rememberedShareTried.clear()
         updatePhoneGps()
         configurationSession?.close()
         configurationSession = null

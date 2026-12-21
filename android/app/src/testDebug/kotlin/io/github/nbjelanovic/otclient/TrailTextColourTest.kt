@@ -9,9 +9,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
@@ -44,13 +42,14 @@ class TrailTextColourTest {
 
     @After fun noOpenRequest() { V1ConversationOpenRequests.consume() }
 
-    private fun app(choice: MeshTrailLookChoice) {
+    private fun app(choice: MeshTrailLookChoice, launch: V1Launch? = null, settle: Long = 2_000) {
         ui.setContent {
-            CompositionLocalProvider(LocalContentColor provides noColour, LocalLookChoice provides choice) {
+            CompositionLocalProvider(LocalContentColor provides noColour, LocalLookChoice provides choice,
+                LocalV1Launch provides launch) {
                 TrailTheme(choice.look) { TrailApp(P1UiController(p1BluetoothState(BleRuntimeState.Ready(p1Session())))) }
             }
         }
-        ui.mainClock.advanceTimeBy(2_000)
+        ui.mainClock.advanceTimeBy(settle)
     }
 
     /** Every text on screen with the colour it is drawn in. */
@@ -79,26 +78,24 @@ class TrailTextColourTest {
         }
     }
 
-    @Test fun theFirstLaunchLookChooserDrawsEveryTextInAThemeColour() {
-        app(MeshTrailLookChoice(AppDisplayPreferences(context), freshInstall = true))
-        ui.onNodeWithText("Choose how MeshTrail looks").assertExists()
+    @Test fun theFirstLaunchLogoScreenDrawsEveryTextInAThemeColour() {
+        // D-339 item 1.2, with a failed check so its error line is drawn too.
+        app(MeshTrailLookChoice(AppDisplayPreferences(context)),
+            V1Launch(V1LaunchKind.First, openStores = { false }), settle = 100)
         val texts = drawnTexts().toMap()
-        // The two named in I-429 draw in the Dark background's text colour.
-        val onBackground = MeshTrailPalette.scheme(MeshTrailLook.DARK).onBackground
-        assertEquals(onBackground, texts.getValue("Choose how MeshTrail looks"))
-        assertEquals(onBackground, texts.getValue("Easy on the eyes, good at night."))
-        assertEveryTextHasAColour("Look chooser")
+        val dark = MeshTrailPalette.scheme(MeshTrailLook.DARK)
+        assertEquals(dark.onSurface, texts.getValue("Getting MeshTrail ready"))
+        assertEquals(dark.error, texts.getValue("Some saved messages couldn't be opened."))
+        assertEveryTextHasAColour("Logo screen")
     }
 
     @Test fun theStripAndTabsDrawEveryTextInAThemeColourOnDark() {
-        app(MeshTrailLookChoice(AppDisplayPreferences(context), freshInstall = true))
-        ui.onNodeWithText("Continue").performScrollTo().performClick()
-        ui.mainClock.advanceTimeBy(1_000)
+        app(MeshTrailLookChoice(AppDisplayPreferences(context)))
         checkTheTabs("Dark")
     }
 
     @Test fun theStripAndTabsDrawEveryTextInAThemeColourOnLight() {
-        val choice = MeshTrailLookChoice(AppDisplayPreferences(context), freshInstall = true)
+        val choice = MeshTrailLookChoice(AppDisplayPreferences(context))
         choice.select(MeshTrailLook.LIGHT)
         app(choice)
         checkTheTabs("Light")

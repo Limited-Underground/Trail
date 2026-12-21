@@ -4550,6 +4550,99 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun aNewReadyChatWithAPersonThisPhoneSharesWithSharesAgainByItself() {
+        // D-346 (I-431, with D-335): End left sharing on and the phone remembers the person. A new chat with them that
+        // reaches Ready gets Share on from the service, with no screen open, once; Stop sharing forgets the person.
+        V1PendingStops.reset()
+        V1RememberedSharing.reset()
+        V1RememberedSharing.attach(object : V1RememberedSharingStorage {
+            override fun load() = emptySet<String>()
+            override fun save(lines: Set<String>) = true
+        })
+        val peer = ByteArray(32) { (it + 1).toByte() }
+        val scope = ByteArray(32) { (it + 0x41).toByte() }
+        V1RememberedSharing.remember(peer)
+        val store = V1DirectChatStore()
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, directChat = { _, _ -> }, directStore = store)
+        f.name(); f.clock()
+        val owner = assertNotNull(f.owner)
+        val observation = checkNotNull(owner.observe {})
+        val scopeId = java.nio.ByteBuffer.wrap(scope).order(java.nio.ByteOrder.LITTLE_ENDIAN).long
+        val generation = 7uL
+        var ready = false
+        var sharing = false
+        val asked = mutableListOf<Int>()
+        fun result(size: Int, op: CompanionDirectOperation, status: CompanionDirectStatus = CompanionDirectStatus.OK) =
+            ByteArray(size).also {
+                "OTDC".encodeToByteArray().copyInto(it); it[4] = 1; it[5] = op.wire.toByte(); it[6] = status.wire.toByte()
+            }
+        fun le(bytes: ByteArray) = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun board(c: CompanionDirectCommand): ByteArray = when (c) {
+            is CompanionDirectCommand.Read -> if (c.slot != 0) BleDirectSessionTest.readEmpty(c.slot)
+                else result(8 + 12 + 64, CompanionDirectOperation.READ).also {
+                    it[9] = (if (ready) CompanionDirectState.READY else CompanionDirectState.ACCEPTED).wire.toByte()
+                    if (ready) le(it).putLong(12, generation.toLong())
+                    peer.copyInto(it, 20); scope.copyInto(it, 52)
+                }
+            is CompanionDirectCommand.ReadBlocked -> BleDirectSessionTest.blocked(c.slot, null)
+            is CompanionDirectCommand.PollReceived -> result(8, CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)
+            is CompanionDirectCommand.PollLocation -> result(8, CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
+            is CompanionDirectCommand.Again -> result(8, CompanionDirectOperation.AGAIN, CompanionDirectStatus.STALE)
+            else -> error("unexpected $c")
+        }
+        fun location(payload: ByteArray): ByteArray {
+            val request = java.nio.ByteBuffer.wrap(payload)
+            val operation = payload[1].toInt()
+            val id = request.getLong(4)
+            assertEquals(scopeId, id)
+            asked += operation
+            if (operation == CompanionLocationOperation.SHARE_ON.wire) sharing = true
+            if (operation == CompanionLocationOperation.SHARE_OFF.wire) sharing = false
+            val flags = if (sharing) CompanionLocationFlags.SHARING or CompanionLocationFlags.BOARD_FIX else 0
+            return java.nio.ByteBuffer.allocate(28).put(2).put(operation.toByte()).put(1).put(flags.toByte())
+                .putLong(id).putLong(request.getLong(12)).putLong(0).array()
+        }
+        var served: Pair<Any, UInt>? = null
+        fun serve() {
+            repeat(200) {
+                val connection = f.facade.connections.last()
+                if (connection.commands.isEmpty()) return
+                val frame = f.last()
+                if (served == (connection to frame.exchangeId)) return
+                served = connection to frame.exchangeId
+                when (frame.kind) {
+                    0x0c -> f.respond(0x90, board(checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(frame.payload))))
+                    CompanionLocationCodec.REQUEST_KIND -> f.respond(CompanionLocationCodec.RESPONSE_KIND, location(frame.payload))
+                    1 -> f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
+                    else -> error("unexpected request kind ${frame.kind}")
+                }
+            }
+            error("the phone kept asking")
+        }
+        fun runFor(millis: Long) = repeat((millis / 1_000).toInt()) { f.scheduler.advanceBy(1_000); serve() }
+        val on = { asked.count { it == CompanionLocationOperation.SHARE_ON.wire } }
+        serve()
+        runFor(5_000)
+        assertEquals(0, on(), "not Ready yet: nothing asked")
+        ready = true
+        runFor(10_000)
+        assertTrue(owner.state.directChat.chats.single().conversation.composerEnabled)
+        assertEquals(1, on(), "Share on went by itself once the chat was Ready")
+        assertTrue(sharing)
+        runFor(10_000)
+        assertEquals(1, on(), "once per chat")
+        // Stop sharing in the chat forgets the person.
+        val authority = assertNotNull(owner.directLocationAuthority(owner.state.directChat.chats.single().binding))
+        assertTrue(authority.board.shareOff())
+        runFor(3_000)
+        assertFalse(sharing)
+        assertFalse(V1RememberedSharing.shares(peer))
+        V1RememberedSharing.reset()
+        observation.close()
+        owner.close()
+    }
+
+    @Test
     fun aStopTheDeviceRefusedWhileTheChatWasNotReadyGoesAgainOnceItIs() {
         // #526 bench (2026-12-17 night): Stop sharing tapped 6 s after board B's reset reached the device, which
         // refused it (its chat not Ready yet), and the refusal let it go: sharing stayed on. A refusal is "not now":

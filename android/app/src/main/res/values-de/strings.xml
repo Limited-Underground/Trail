@@ -24,13 +24,8 @@
     <string name="background_connection_off">Aus: MeshTrail ist nur verbunden, solange die App geöffnet ist. Schalte dies ein, um Nachrichten und Warnungen im Hintergrund zu erhalten.</string>
     <string name="background_connection_failed">Die Hintergrundverbindung konnte nicht eingeschaltet werden. Versuche es erneut.</string>
     <string name="look_title">Aussehen</string>
-    <string name="look_choose_title">Wähle, wie MeshTrail aussieht</string>
     <string name="look_dark">Dunkel</string>
-    <string name="look_dark_body">Schont die Augen, gut bei Nacht.</string>
     <string name="look_light">Hell</string>
-    <string name="look_light_body">Besser lesbar in heller Sonne.</string>
-    <string name="look_continue">Weiter</string>
-    <string name="look_change_later">Du kannst das später in den Einstellungen ändern.</string>
     <string name="location_mine_unknown">Dein Standort: wird bei deinem Gerät abgefragt …</string>
     <string name="location_mine_off">Dein Standort: nicht geteilt</string>
     <string name="location_mine_device_gps">Dein Standort: alle 5 Minuten geteilt, vom GPS deines Geräts</string>
@@ -76,4 +71,12 @@
     <string name="strip_gps_none">GPS: keine Daten</string>
     <string name="strip_satellites">%1$d Satelliten</string>
     <string name="strip_satellites_unavailable">Satelliten nicht verfügbar</string>
+    <string name="launch_heading_first">MeshTrail wird vorbereitet</string>
+    <string name="launch_heading_updated">Aktualisiert auf %1$s</string>
+    <string name="launch_check_stores">Nachrichten und Kontakte werden geöffnet</string>
+    <string name="launch_check_bluetooth">Bluetooth wird geprüft</string>
+    <string name="launch_check_device">Dein Gerät wird gesucht</string>
+    <string name="launch_failed_stores">Einige gespeicherte Nachrichten konnten nicht geöffnet werden.</string>
+    <string name="launch_failed_bluetooth_off">Bluetooth ist aus. Schalte es im Tab Gerät ein.</string>
+    <string name="launch_failed_nearby">Der Zugriff auf Geräte in der Nähe ist aus. Erlaube ihn im Tab Gerät.</string>
 </resources>

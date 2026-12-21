@@ -24,13 +24,8 @@
     <string name="background_connection_off">Désactivée : MeshTrail n\'est connecté que lorsqu\'il est ouvert. Activez-la pour recevoir les messages et les alertes en arrière-plan.</string>
     <string name="background_connection_failed">Impossible d\'activer la connexion en arrière-plan. Réessayez.</string>
     <string name="look_title">Apparence</string>
-    <string name="look_choose_title">Choisissez l\'apparence de MeshTrail</string>
     <string name="look_dark">Sombre</string>
-    <string name="look_dark_body">Repose les yeux, idéal la nuit.</string>
     <string name="look_light">Clair</string>
-    <string name="look_light_body">Plus lisible en plein soleil.</string>
-    <string name="look_continue">Continuer</string>
-    <string name="look_change_later">Vous pourrez le changer plus tard dans les paramètres.</string>
     <string name="location_mine_unknown">Ta position : vérification auprès de ton appareil…</string>
     <string name="location_mine_off">Ta position : non partagée</string>
     <string name="location_mine_device_gps">Ta position : partagée toutes les 5 minutes depuis le GPS de ton appareil</string>
@@ -76,4 +71,12 @@
     <string name="strip_gps_none">GPS : aucune donnée</string>
     <string name="strip_satellites">%1$d satellites</string>
     <string name="strip_satellites_unavailable">satellites indisponibles</string>
+    <string name="launch_heading_first">Préparation de MeshTrail</string>
+    <string name="launch_heading_updated">Mis à jour vers %1$s</string>
+    <string name="launch_check_stores">Ouverture de vos messages et contacts</string>
+    <string name="launch_check_bluetooth">Vérification du Bluetooth</string>
+    <string name="launch_check_device">Recherche de votre appareil</string>
+    <string name="launch_failed_stores">Certains messages enregistrés n\'ont pas pu être ouverts.</string>
+    <string name="launch_failed_bluetooth_off">Le Bluetooth est désactivé. Activez-le depuis l\'onglet Appareil.</string>
+    <string name="launch_failed_nearby">L\'accès aux appareils à proximité est désactivé. Autorisez-le depuis l\'onglet Appareil.</string>
 </resources>
