@@ -450,6 +450,29 @@ class BleCompanionRuntimeTest {
         }
     }
 
+    // I-443 (2026-12-21 bench): after "Couldn't ask your device to approve this phone" on the saved board, Scan again
+    // found nothing (Add Device skips a paired board). It looks for the saved board again.
+    @Test
+    fun scanAgainAfterTheSavedBoardRefusedApprovalLooksForTheSavedBoard() {
+        val facade = TestBluetoothFacade(returningOwnerScanSupported = true)
+        val fixture = Fixture(facade = facade)
+        val runtime = fixture.runtime
+        facade.returningOwnerScans.single().apply {
+            emit(BleScanEvent.Candidate(CANDIDATE))
+            emit(BleScanEvent.Complete)
+        }
+        val failedLease = facade.connections.single()
+        assertEquals(BleConnectionPurpose.EXISTING_OWNER, failedLease.purpose)
+        failedLease.emit(BleGattEvent.Failed(BleGattFailure.AUTHORIZATION_REJECTED))
+        assertEquals(BleRuntimeFailure.AUTHORIZATION_UNAVAILABLE, assertIs<BleRuntimeState.Failed>(runtime.state).reason)
+
+        runtime.requestScan()
+
+        assertIs<BleRuntimeState.FindingReturningOwner>(runtime.state)
+        assertTrue(facade.scans.isEmpty(), "not the Add Device scan")
+        assertEquals(2, facade.returningOwnerScans.size)
+    }
+
     @Test
     fun scanAgainAfterReturningOwnerLinkFailureFindsTheSameBondedBoard() {
         val facade = TestBluetoothFacade(returningOwnerScanSupported = true)
@@ -2123,9 +2146,20 @@ class BleCompanionRuntimeTest {
 
     // #581 review: the version check holds only the configuration lane. Status actions and factory reset go while it
     // waits (up to 6 s on a device that never answers).
-    @Test fun aStatusActionGoesWhileTheVersionCheckWaits() {
+    // I-443 (2026-12-21 bench): the device takes one command at a time. A status read written while the version check
+    // was out was refused ("selected command refused kind=0x01 reason=1") and the refusal ended the link. The check
+    // holds the lane like any command; it is answered (or refused) at once, so nothing waits long behind it.
+    @Test fun nothingElseIsWrittenWhileTheVersionCheckIsOut() {
         val f = ConfigurationFixture(profile = 5, answerCompatibility = false)
-        assertEquals(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.REQUEST_KIND, f.last().kind)
+        val check = io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.REQUEST_KIND
+        assertEquals(check, f.last().kind)
+        val written = f.gatt.commands.size
+        assertFalse(f.runtime.submitAction(quickStatus()), "a status action waits for the check's answer")
+        f.runtime.setStatusRefreshForeground(true)
+        f.scheduler.advanceBy(3_000)
+        assertEquals(written, f.gatt.commands.size, "no status read overlaps the check")
+        f.compatible()
+        f.name(); f.clock()
         assertTrue(f.runtime.submitAction(quickStatus()))
     }
 
