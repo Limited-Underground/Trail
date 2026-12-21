@@ -357,6 +357,9 @@ void BoardGroupJoinRuntime::activate_pair(Parts& parts, const std::array<std::ui
     const auto stored = keys->promote(kept->decision.transaction);
     if (stored != persistence::GroupQrPairKeyError::none) companion_group_pair_keys_reopen();
     ESP_LOGI(kTag, "pair keys: kept=%u", static_cast<unsigned>(stored == persistence::GroupQrPairKeyError::none));
+    // #549 review: a waiting leave of this group is over (a rejoin keeps the
+    // member's added_in, so the messenger cannot tell from the roster).
+    if (stored == persistence::GroupQrPairKeyError::none) group_join_completed(d.group);
 }
 
 void BoardGroupJoinRuntime::reconcile_staged_keys(Parts& parts) {

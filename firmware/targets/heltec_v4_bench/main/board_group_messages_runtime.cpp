@@ -146,6 +146,11 @@ BoardGroupMessagesRuntime::KeptLeave BoardGroupMessagesRuntime::kept_leave(std::
     return kept > 0 ? KeptLeave::kept : kept == 0 ? KeptLeave::none : KeptLeave::unavailable;
 }
 
+void BoardGroupMessagesRuntime::leave_dropped(std::uint64_t group) {
+    ESP_LOGI(kTag, "leave over: a member again");
+    group_leave_dropped(group);
+}
+
 void BoardGroupMessagesRuntime::leave_done(std::uint64_t group) {
     ESP_LOGI(kTag, "leave acknowledged");
     group_leave_done(group);
@@ -266,6 +271,13 @@ bool BoardGroupMessagesRuntime::begin() {
             if (owner.messenger_ != nullptr) owner.messenger_->invalidate();
         },
         this);
+    // #549 review: this board's QR join of a group ends a waiting leave of it.
+    register_join_completed_handler(
+        [](void* context, std::uint64_t group) {
+            auto& owner = *static_cast<BoardGroupMessagesRuntime*>(context);
+            if (owner.messenger_ != nullptr) owner.messenger_->join_completed(group);
+        },
+        this);
     // D-337 (I-425): a member's Leave from the phone.
     register_leave_handler(
         [](void* context, std::uint64_t group) {
@@ -349,6 +361,7 @@ void BoardGroupMessagesRuntime::close() {
     queued_ = false;
     register_member_accepted_handler(nullptr, nullptr);
     register_leave_handler(nullptr, nullptr);
+    register_join_completed_handler(nullptr, nullptr);
     // The messenger first: its open introduced links borrow the introducer's lanes.
     if (messenger_ != nullptr) {
         messenger_->reset();

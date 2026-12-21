@@ -59,6 +59,14 @@ bool group_leave_keep(std::uint64_t group, std::uint32_t version);
 // 1 kept, 0 none, -1 not readable now.
 int group_leave_kept(std::uint64_t& group, std::uint32_t& version);
 void group_leave_done(std::uint64_t group);
+// #549 review: the leave is over because this board is a member again: the
+// record goes, pair keys stay.
+void group_leave_dropped(std::uint64_t group);
+// #549 review: this board completed a QR join of `group`: a kept leave of
+// that group goes (record only), and the messenger is told.
+void group_join_completed(std::uint64_t group);
+using JoinCompletedHandler = void (*)(void*, std::uint64_t group);
+void register_join_completed_handler(JoinCompletedHandler handler, void* context);
 // I-199: whether the board's message-number and receive records can serve
 // `groups` (its live groups and the one about to be made). Create and Join ask
 // before making one. Without a handler (no messaging in this build) there is
