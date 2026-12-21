@@ -199,6 +199,9 @@ public:
         leaves.push_back(group);
         return leave_ok;
     }
+    // #579 review: the group whose started QR join is still running.
+    std::uint64_t join_running{0};
+    bool qr_join_running(std::uint64_t group) noexcept override { return group == join_running; }
     unsigned stored{0};
     // I-160: the cleared groups whose message records were freed, and whether
     // their sender-number record went too.
@@ -678,6 +681,15 @@ void invite_refusals() {
     CHECK(f.execute(f.owner, invite_command(five)).status == Status::refused);
     f.authority.state.now_ms += roster::qr::kInviteMs;
     CHECK(f.execute(f.owner, invite_command(five)).status == Status::ok);
+    // #579 review: a started join outlived its invite; while it runs, no new
+    // invite for that group (it would take the old invite's place and end the
+    // join); once it has finished, invites work again.
+    f.authority.state.now_ms += roster::qr::kInviteMs;
+    f.platform.join_running = five.group_id;
+    CHECK(f.execute(f.owner, invite_command(five)).status == Status::refused);
+    f.platform.join_running = five.group_id ^ 1;  // another group's join
+    CHECK(f.execute(f.owner, invite_command(five)).status == Status::ok);
+    f.platform.join_running = 0;
     // D-057: six members is full, so a seventh is never invited.
     const auto six = grow_group(f, 6);
     f.authority.state.now_ms += roster::qr::kInviteMs;
