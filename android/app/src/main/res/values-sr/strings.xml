@@ -60,6 +60,8 @@
     <string name="group_join_rule_preferred">Чланове ове групе молимо да деле своју локацију. Можеш да се придружиш у сваком случају и то касније промениш.</string>
     <string name="group_join_rule_required">Ова група тражи дељење локације. Твој уређај дели твоју локацију са групом, и кад је MeshTrail затворен, док га не искључиш или не напустиш групу. За придруживање пристани и пусти да телефон пронађе свој GPS положај.</string>
     <string name="group_join_rule_unknown">Правило локације ове групе није познато.</string>
+    <string name="group_leaving">Излазак је у току. Група ће се приказати као уклоњена када те уређај администратора уклони из ње.</string>
+    <string name="group_stop_here_now">Одмах престани да користиш ову групу на овом телефону</string>
     <string name="launch_heading_first">MeshTrail се припрема</string>
     <string name="launch_heading_updated">Ажурирано на %1$s</string>
     <string name="launch_check_stores">Отварање твојих порука и контаката</string>

@@ -23,6 +23,12 @@ enum class CompanionGroupOperation(val wire: Int) {
      * frees its place. Scope in (as Read Roster reported it), the same scope out.
      */
     FORGET_GROUP(16),
+    /**
+     * I-425 / D-337: a member board asks its group's administrator to take it off the roster (a signed leave over
+     * the pair with the administrator). Scope in, the same scope out once the leave waits to go. The administrator's
+     * new roster then reaches this board, which reports the group as removed.
+     */
+    LEAVE_GROUP(17),
 }
 
 /** I-159: whether this board has a pair with another member of a group (Group Pairs). */
@@ -484,6 +490,14 @@ object CompanionGroupConfigurationCodec {
         }
     }
 
+    /** I-425 / D-337: member board only; the same scope bytes as Stop Trust. */
+    fun leaveGroup(scope: CompanionGroupScope): ByteArray? {
+        if (!scope.valid()) return null
+        return command(HEADER_BYTES + SCOPE_BYTES, CompanionGroupOperation.LEAVE_GROUP).also {
+            writeScope(it, HEADER_BYTES, scope)
+        }
+    }
+
     fun stopTrust(scope: CompanionGroupScope): ByteArray? {
         if (!scope.valid()) return null
         return command(HEADER_BYTES + SCOPE_BYTES, CompanionGroupOperation.STOP_TRUST).also {
@@ -666,7 +680,8 @@ object CompanionGroupConfigurationCodec {
             CompanionGroupOperation.CREATE -> bytes.size > HEADER_BYTES && u8(bytes[HEADER_BYTES]) in 0..2 && (bytes.size == HEADER_BYTES + 1 ||
                 bytes.size > HEADER_BYTES + 2 && u8(bytes[HEADER_BYTES + 1]) in 1..MAX_INVITE_LABEL_BYTES &&
                 bytes.size == HEADER_BYTES + 2 + u8(bytes[HEADER_BYTES + 1]))
-            CompanionGroupOperation.STOP_TRUST, CompanionGroupOperation.END_GROUP, CompanionGroupOperation.FORGET_GROUP ->
+            CompanionGroupOperation.STOP_TRUST, CompanionGroupOperation.END_GROUP, CompanionGroupOperation.FORGET_GROUP,
+            CompanionGroupOperation.LEAVE_GROUP ->
                 bytes.size == HEADER_BYTES + SCOPE_BYTES && readScope(bytes, HEADER_BYTES) != null
             CompanionGroupOperation.READ_ROSTER -> {
                 if (bytes.size < READ_COMMAND_BYTES) return false
