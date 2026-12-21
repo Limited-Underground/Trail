@@ -21,7 +21,6 @@ enum class Surface : std::uint8_t {
     failure, reset_progress, reset_confirmation, pairing, region_required, normal,
 };
 enum class PhoneState : std::uint8_t { unknown, disconnected, reconnecting, ready };
-enum class GroupState : std::uint8_t { unknown, none, member, administrator };
 enum class GpsFix : std::uint8_t { unknown, no_fix, fix, stale };
 
 struct Metric {
@@ -53,10 +52,7 @@ struct Snapshot {
     PairingWindow pairing{};
     std::string_view device_name{};
     PhoneState phone{PhoneState::unknown};
-    GroupState group{GroupState::unknown};
     BoardPairing board_pairing{BoardPairing::none};
-    bool location_available{false};
-    bool location_on{false};
     bool region_configured{false};
     std::string_view region_label{};
     bool tx_available{false};
@@ -71,6 +67,8 @@ struct Snapshot {
     // Caller obtains clock.observe(now_ms) for this coherent snapshot. The renderer
     // checks its numeric/text structure but cannot establish age from a reading.
     opentrail::time::OledClockReading clock{};
+    // D-356: the firmware version line ("FW ..."), as the startup logo shows it.
+    std::string_view firmware_line{};
 };
 
 struct Frame {
@@ -81,8 +79,9 @@ struct Frame {
     bool clipped{false};
 };
 
-// Normal rows: name, phone, group/location (or board pairing), region/TX, battery/satellites,
-// GPS fix, radio status, clock. Exclusive surfaces leave unused rows blank.
+// Normal rows (D-356): name, phone, region/TX, battery/satellites, GPS fix, radio
+// status, clock, firmware version. A board pairing status takes row 2 and moves the
+// rest down one (the firmware row then gives way). Exclusive surfaces leave unused rows blank.
 // Each call creates an independent frame; caller owns its lifetime and display I/O.
 // Pure renderer requires an independently checked nondecreasing time source;
 // normal consumers use PresentationOwner to contain rollback across calls.
