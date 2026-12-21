@@ -44,6 +44,7 @@ class V1DiagnosticsScreenTest {
         ui.onNodeWithText("Settings").performScrollTo().performClick()
         assertEquals(emptyList<Boolean>(), requests)
 
+        ui.onNodeWithText("This phone").performClick()  // Visual Batch 2 item 2.2
         ui.onNodeWithText("Open diagnostics").performScrollTo().performClick()
         ui.onNodeWithText("Diagnostics").assertIsDisplayed()
         ui.onNodeWithText("-64 dBm").performScrollTo().assertIsDisplayed()

@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -217,6 +219,11 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
     androidx.activity.compose.BackHandler(enabled = settingsOpen) { settingsOpen = false }
     // I-242: Diagnostics opens from Settings in debug and V1-Test builds; Back returns to Settings.
     var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
+    // Visual Batch 2 (D-349): Settings' tab and chip, kept while Settings is open (also through Diagnostics and a
+    // rotation); closing Settings starts it on This device next time.
+    var settingsTab by rememberSaveable { mutableIntStateOf(0) }
+    var settingsChip by rememberSaveable { mutableStateOf(V1SettingsChip.NAME) }
+    LaunchedEffect(settingsOpen) { if (!settingsOpen) { settingsTab = 0; settingsChip = V1SettingsChip.NAME } }
     androidx.activity.compose.BackHandler(enabled = diagnosticsOpen) { diagnosticsOpen = false }
     LaunchedEffect(settingsOpen) { if (!settingsOpen) diagnosticsOpen = false }
     // I-247: a tapped notification opens its conversation, also from Settings or Diagnostics.
@@ -346,6 +353,8 @@ fun TrailApp(controller: TrailUiController, additionalTools: @Composable () -> U
                     appSettings = appSettings,
                     onBack = { settingsOpen = false },
                     onOpenDiagnostics = if (V1_DIAGNOSTICS_AVAILABLE) { { diagnosticsOpen = true } } else null,
+                    tab = settingsTab, onTab = { settingsTab = it },
+                    chip = settingsChip, onChip = { settingsChip = it },
                 )
             }
             return@Surface
@@ -972,6 +981,11 @@ private fun BluetoothReadyPanel(
 }
 
 /** One Settings page (D-221 Q-11): this device when one is connected, then this app. */
+/**
+ * Visual Batch 2 items 2.1 to 2.3 (D-349): a back arrow on the heading line; tabs "This device" | "This phone" (with
+ * or without a device); under This device, chips that show one card at a time. Opening Settings starts on This device
+ * and its first card; the choice is kept while the page is open (also through a rotation).
+ */
 @Composable
 private fun SettingsScreen(
     session: BleActiveSession?,
@@ -979,45 +993,60 @@ private fun SettingsScreen(
     appSettings: @Composable () -> Unit,
     onBack: () -> Unit,
     onOpenDiagnostics: (() -> Unit)? = null,
+    tab: Int = 0,
+    onTab: (Int) -> Unit = {},
+    chip: V1SettingsChip = V1SettingsChip.NAME,
+    onChip: (V1SettingsChip) -> Unit = {},
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        androidx.compose.material3.TextButton(onClick = onBack) { Text("Back to device") }
-        Text("Settings", style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.semantics { heading() })
-        Text("This device", style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.semantics { heading() })
-        if (session == null) {
-            Text("Connect your device to change its name, region and visibility.")
-        } else {
-            androidx.compose.runtime.key(session.companion.endpointToken, session.sessionNonce) {
-                Text(connectedDevicePresentation(session.configuration).title)
-                BleConfigurationPanel(session, controller, onboarding = false)
-                val supportsFactoryReset =
-                    (session.protocolInfo.capabilities and COMPANION_FACTORY_RESET_CAPABILITY) != 0
-                V1SettingsCard("Erase this device") {
-                    Text(
-                        if (supportsFactoryReset) APP_FACTORY_RESET_CONFIRMATION_PUBLIC_TEXT
-                        else "This device can't be reset from the app.",
-                    )
-                    if (supportsFactoryReset) {
-                        Button(onClick = { controller.requestFactoryResetConfirmation() }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Review factory reset")
+    Column(Modifier.fillMaxSize()) {
+        V1PageHeader("Settings", stringResource(R.string.back_to_device), onBack,
+            Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+        V1PageTabs(tab, listOf(stringResource(R.string.settings_tab_device), stringResource(R.string.settings_tab_phone)),
+            onTab)
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (tab == 0) {
+                if (session == null) {
+                    Text("Connect your device to change its name, region and visibility.")
+                } else {
+                    androidx.compose.runtime.key(session.companion.endpointToken, session.sessionNonce) {
+                        Text(connectedDevicePresentation(session.configuration).title)
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            V1SettingsChip.entries.forEach { each ->
+                                androidx.compose.material3.FilterChip(selected = chip == each, onClick = { onChip(each) },
+                                    label = { Text(stringResource(each.label)) })
+                            }
                         }
+                        if (chip == V1SettingsChip.ERASE) {
+                            val supportsFactoryReset =
+                                (session.protocolInfo.capabilities and COMPANION_FACTORY_RESET_CAPABILITY) != 0
+                            V1SettingsCard("Erase this device") {
+                                Text(
+                                    if (supportsFactoryReset) APP_FACTORY_RESET_CONFIRMATION_PUBLIC_TEXT
+                                    else "This device can't be reset from the app.",
+                                )
+                                if (supportsFactoryReset) {
+                                    Button(onClick = { controller.requestFactoryResetConfirmation() },
+                                        modifier = Modifier.fillMaxWidth()) {
+                                        Text("Review factory reset")
+                                    }
+                                }
+                            }
+                        } else BleConfigurationPanel(session, controller, onboarding = false, settingsCard = chip)
                     }
                 }
-            }
-        }
-        Text("This app", style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.semantics { heading() })
-        appSettings()
-        if (onOpenDiagnostics != null) {
-            V1SettingsCard("Diagnostics") {
-                Text("Live signal strength and device readings, for testing.")
-                OutlinedButton(onClick = onOpenDiagnostics, modifier = Modifier.fillMaxWidth()) {
-                    Text("Open diagnostics")
+            } else {
+                appSettings()
+                if (onOpenDiagnostics != null) {
+                    V1SettingsCard("Diagnostics") {
+                        Text("Live signal strength and device readings, for testing.")
+                        OutlinedButton(onClick = onOpenDiagnostics, modifier = Modifier.fillMaxWidth()) {
+                            Text("Open diagnostics")
+                        }
+                    }
                 }
             }
         }

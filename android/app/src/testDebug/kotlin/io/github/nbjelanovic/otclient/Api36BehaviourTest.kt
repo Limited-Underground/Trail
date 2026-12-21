@@ -48,6 +48,8 @@ class Api36BehaviourTest {
         open()
         device()
         ui.onNodeWithText("Settings").performScrollTo().performClick()
+        // Visual Batch 2 item 2.3: one device card at a time, picked by chips.
+        ui.onNodeWithText("Erase device").performScrollTo().performClick()
         ui.onNodeWithText("Erase this device").performScrollTo()
         back()
         ui.waitForIdle()

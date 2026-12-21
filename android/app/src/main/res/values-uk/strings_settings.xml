@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Visual Batch 2 items 2.1 to 2.3 (D-349): Settings tabs, chips and back arrow. -->
+<resources>
+    <string name="back_to_device">Назад до пристрою</string>
+    <string name="settings_tab_device">Цей пристрій</string>
+    <string name="settings_tab_phone">Цей телефон</string>
+    <string name="settings_chip_name">Ваше ім’я</string>
+    <string name="settings_chip_nearby">Ім’я поблизу</string>
+    <string name="settings_chip_region">Радіорегіон</string>
+    <string name="settings_chip_clock">Годинник пристрою</string>
+    <string name="settings_chip_erase">Стерти пристрій</string>
+</resources>

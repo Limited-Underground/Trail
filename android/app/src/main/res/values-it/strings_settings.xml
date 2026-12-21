@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Visual Batch 2 items 2.1 to 2.3 (D-349): Settings tabs, chips and back arrow. -->
+<resources>
+    <string name="back_to_device">Torna al dispositivo</string>
+    <string name="settings_tab_device">Questo dispositivo</string>
+    <string name="settings_tab_phone">Questo telefono</string>
+    <string name="settings_chip_name">Il tuo nome</string>
+    <string name="settings_chip_nearby">Nome nelle vicinanze</string>
+    <string name="settings_chip_region">Regione radio</string>
+    <string name="settings_chip_clock">Orologio del dispositivo</string>
+    <string name="settings_chip_erase">Cancella dispositivo</string>
+</resources>

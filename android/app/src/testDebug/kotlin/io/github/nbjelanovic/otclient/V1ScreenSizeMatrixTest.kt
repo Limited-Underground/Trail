@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -112,7 +113,13 @@ class V1ScreenSizeMatrixTest(private val window: String, private val fontScale: 
         if (press("Help & support")) checkActions("Help & support")
         if (press("Back to device") && press("Settings")) {
             checkActions("Settings")
-            if (press("Review factory reset")) checkActions("Erase confirmation")
+            // Visual Batch 2: the phone's part on its tab, the erase card on its chip.
+            if (press("This phone")) checkActions("Settings › This phone")
+            // The chip row scrolls sideways; its click action picks the chip wherever the row is scrolled.
+            if (press("This device") && runCatching {
+                    ui.onNodeWithText("Erase device").performSemanticsAction(SemanticsActions.OnClick); ui.waitForIdle()
+                }.isSuccess && press("Review factory reset"))
+                checkActions("Erase confirmation")
         }
         assertNoProblems()
     }
