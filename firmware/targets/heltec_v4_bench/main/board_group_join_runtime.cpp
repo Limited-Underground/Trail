@@ -1,5 +1,6 @@
 #include "board_group_join_runtime.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <optional>
 
@@ -363,19 +364,28 @@ void BoardGroupJoinRuntime::reconcile_staged_keys(Parts& parts) {
     auto* keys = companion_group_pair_keys();
     std::uint64_t group = 0;
     persistence::GroupQrPairKeys::Entry entry{};
+    if (now_ < reconcile_at_) return;
     if (keys == nullptr || !parts.receipts || !keys->staged(group, entry)) return;
     const auto transaction = entry.transaction;
+    const auto failed = [this] {
+        constexpr std::uint64_t kFirstMs = 30000, kMostMs = 600000;
+        reconcile_backoff_ms_ = reconcile_backoff_ms_ == 0 ? kFirstMs : std::min(kMostMs, reconcile_backoff_ms_ * 2);
+        reconcile_at_ = now_ + reconcile_backoff_ms_;
+        companion_group_pair_keys_reopen();
+    };
     sodium_memzero(&entry, sizeof entry);
     for (std::size_t i = 0; i < persistence::GroupQrReceipts::kSlots; ++i) {
         const auto kept = parts.receipts->at(i);
         if (!kept || kept->decision.transaction != transaction || !parts.receipts->readback(*kept)) continue;
         if (kept->decision.kind == qr::Kind::committed) {
             const auto stored = keys->promote(transaction);
-            if (stored != persistence::GroupQrPairKeyError::none) companion_group_pair_keys_reopen();
+            if (stored != persistence::GroupQrPairKeyError::none) failed();
+            else reconcile_backoff_ms_ = 0;
             ESP_LOGI(kTag, "pair keys: staged keys of a kept commit put in place=%u",
                      static_cast<unsigned>(stored == persistence::GroupQrPairKeyError::none));
         } else if (kept->decision.kind == qr::Kind::aborted) {
-            if (keys->drop_staged() != persistence::GroupQrPairKeyError::none) companion_group_pair_keys_reopen();
+            if (keys->drop_staged() != persistence::GroupQrPairKeyError::none) failed();
+            else reconcile_backoff_ms_ = 0;
             ESP_LOGI(kTag, "pair keys: staged keys of an aborted join dropped");
         }
         return;
