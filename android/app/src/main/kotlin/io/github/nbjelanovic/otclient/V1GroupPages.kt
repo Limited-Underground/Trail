@@ -1,0 +1,181 @@
+package io.github.nbjelanovic.otclient
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+
+/**
+ * Visual Batch 2 items 2.6 and 2.7 (D-349): the Group tab is a list of groups; Join, Create and each group open their
+ * own page. The page is kept as a short key so it survives rotation ([rememberSaveable][androidx.compose.runtime.saveable.rememberSaveable]).
+ */
+internal sealed interface V1GroupPage {
+    val key: String
+    /** Where Back goes. */
+    val parent: V1GroupPage
+
+    data object List : V1GroupPage {
+        override val key = "list"
+        override val parent get() = this
+    }
+
+    data object Join : V1GroupPage {
+        override val key = "join"
+        override val parent get() = List
+    }
+
+    data object Create : V1GroupPage {
+        override val key = "create"
+        override val parent get() = List
+    }
+
+    /** One group, by its place on the device and its ID (an old copy of a group can sit in another place). */
+    data class Group(val slot: Int, val groupId: ULong) : V1GroupPage {
+        constructor(group: V1BoardGroupSummary) : this(group.slot, group.groupId)
+        override val key get() = "group:$slot:${groupId.toString(16)}"
+        override val parent get() = List
+        fun matches(group: V1BoardGroupSummary) = group.slot == slot && group.groupId == groupId
+    }
+
+    companion object {
+        fun parse(key: String): V1GroupPage {
+            val parts = key.split(':')
+            return when {
+                key == Join.key -> Join
+                key == Create.key -> Create
+                parts.size == 3 && parts[0] == "group" -> {
+                    val slot = parts[1].toIntOrNull()
+                    val id = parts[2].toULongOrNull(16)
+                    if (slot != null && id != null) Group(slot, id) else List
+                }
+                else -> List
+            }
+        }
+    }
+}
+
+/** A 24 dp right chevron, drawn for MeshTrail (no icon library), mirrored for right-to-left. */
+private val chevron: ImageVector = ImageVector.Builder("Open", 24.dp, 24.dp, 24f, 24f, autoMirror = true).path(
+    stroke = SolidColor(Color.Black), strokeLineWidth = 2f,
+    strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+) {
+    moveTo(9f, 6f); lineTo(15f, 12f); lineTo(9f, 18f)
+}.build()
+
+/** The right chevron at the end of a row that opens a page. Decorative: the row says what it opens. */
+@Composable
+internal fun V1GroupChevron() {
+    Icon(chevron, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** 2.6: Refresh, Join group and Create group in one row of equal buttons, 8 dp apart. */
+@Composable
+internal fun V1GroupListButtons(
+    canRefresh: Boolean,
+    showJoinCreate: Boolean,
+    canJoinCreate: Boolean,
+    onRefresh: () -> Unit,
+    onJoin: () -> Unit,
+    onCreate: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        @Composable
+        fun button(label: String, enabled: Boolean, onClick: () -> Unit) {
+            OutlinedButton(onClick = onClick, enabled = enabled, contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 40.dp)) {
+                Text(label, textAlign = TextAlign.Center)
+            }
+        }
+        button(stringResource(R.string.group_list_refresh), canRefresh, onRefresh)
+        if (showJoinCreate) {
+            button(stringResource(R.string.group_list_join), canJoinCreate, onJoin)
+            button(stringResource(R.string.group_list_create), canJoinCreate, onCreate)
+        }
+    }
+}
+
+/** 2.6: one group on the list: its name and a chevron; tapping it opens the group's page. */
+@Composable
+internal fun V1GroupListRow(name: String, onOpen: () -> Unit) {
+    Card(onClick = onOpen, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            V1GroupChevron()
+        }
+    }
+}
+
+/**
+ * 2.7: pill tabs in equal columns, 8 dp apart, 40 dp tall. Selected: filled secondaryContainer. Not selected: outlined.
+ * A tab in [disabled] is greyed out, does nothing and is read as its [spoken] label.
+ */
+@Composable
+internal fun V1PillTabs(
+    selected: Int,
+    labels: kotlin.collections.List<String>,
+    onSelect: (Int) -> Unit,
+    disabled: Set<Int> = emptySet(),
+    spoken: Map<Int, String> = emptyMap(),
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        labels.forEachIndexed { index, label ->
+            val enabled = index !in disabled
+            val on = enabled && index == selected
+            Surface(
+                selected = on,
+                onClick = { onSelect(index) },
+                enabled = enabled,
+                shape = RoundedCornerShape(50),
+                color = when {
+                    on -> colors.secondaryContainer
+                    !enabled -> colors.onSurface.copy(alpha = 0.12f)
+                    else -> Color.Transparent
+                },
+                contentColor = when {
+                    on -> colors.onSecondaryContainer
+                    !enabled -> colors.onSurface.copy(alpha = 0.38f)
+                    else -> colors.onSurfaceVariant
+                },
+                border = if (enabled && !on) BorderStroke(1.dp, colors.outline) else null,
+                modifier = Modifier.weight(1f).heightIn(min = 40.dp).semantics {
+                    role = Role.Tab
+                    spoken[index]?.let { contentDescription = it }
+                },
+            ) {
+                Box(Modifier.heightIn(min = 40.dp).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                    Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+                }
+            }
+        }
+    }
+}

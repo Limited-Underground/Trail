@@ -22,7 +22,7 @@ class V1UnavailableGroupUiTest {
         ui.mainClock.advanceTimeBy(2_000)
         ui.onNodeWithText("Group").performClick()
         ui.onNodeWithText("Connect to your device to see groups.").assertExists()
-        ui.onNodeWithText("Refresh groups").assertIsNotEnabled()
+        ui.onNodeWithText("Refresh").assertIsNotEnabled()
         for (label in listOf("Create", "Create ✓", "Join", "Join ✓", "Group name",
             "Invitation PIN", "Create private group", "Create group", "Review invitation", "Scan invitation QR",
             "Confirm matching details")) {

@@ -187,6 +187,8 @@ class V1GroupChatUiTest {
         ui.mainClock.advanceTimeBy(2_000)
         ui.waitForIdle()
         ui.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab) and hasText("Group")).performClick()
+        // Visual Batch 2 item 2.6: the group's row opens its page, where Open group chat is.
+        ui.onNodeWithText("Crew").performClick()
         ui.onNodeWithText("Group rule: location sharing preferred").assertExists()
         ui.onNodeWithText("Open group chat").performScrollTo().performClick()
         ui.waitForIdle()

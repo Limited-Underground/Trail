@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English is the base language. Strings for the Group tab's pages (visual Batch 2, D-349); every string here
+     must also be in each values-*/strings_groups.xml (AppLanguageGroupStringsTest). See android/docs/LANGUAGES.md. -->
+<resources>
+    <string name="group_list_refresh">Refresh</string>
+    <string name="group_list_join">Join group</string>
+    <string name="group_list_create">Create group</string>
+    <string name="group_list_empty">You\'re not in a group yet. Join one or create one.</string>
+    <string name="group_join_title">Join a group</string>
+    <string name="group_create_title">Create a group</string>
+    <string name="group_back_to_groups">Back to groups</string>
+    <string name="group_tab_members">Members</string>
+    <string name="group_tab_location">Location</string>
+    <string name="group_tab_map">Map (soon)</string>
+    <string name="group_tab_map_spoken">Map, coming soon</string>
+    <string name="group_location_nobody">Nobody in this group has shared a location yet.</string>
+</resources>

@@ -67,18 +67,18 @@ class V1BoardGroupJoinRefreshTest {
         script.addLast(true to true)
         joinFinishes()
         compose.onNodeWithText("Joined. Your device is now in the group.").assertIsDisplayed()
-        compose.onNodeWithText("You're not in a group yet. Create one or join one below.").assertDoesNotExist()
+        compose.onNodeWithText("You're not in a group yet. Join one or create one.").assertDoesNotExist()
         compose.onNodeWithText("Reading the new group from your device.").assertIsDisplayed()
 
         compose.mainClock.advanceTimeBy(7_000)
-        compose.onNodeWithText("You're not in a group yet. Create one or join one below.").assertDoesNotExist()
+        compose.onNodeWithText("You're not in a group yet. Join one or create one.").assertDoesNotExist()
         assertEquals(7, refreshesAfterJoin)
 
         compose.mainClock.advanceTimeBy(5_000)
         assertEquals(8, refreshesAfterJoin)
         assertTrue(joinedGroupMissing(state).not())
         compose.onNodeWithText("Reading the new group from your device.").assertDoesNotExist()
-        compose.onNodeWithText("You're not in a group yet. Create one or join one below.").assertDoesNotExist()
+        compose.onNodeWithText("You're not in a group yet. Join one or create one.").assertDoesNotExist()
 
         // Once the group shows, the tab stops asking.
         compose.mainClock.advanceTimeBy(60_000)
