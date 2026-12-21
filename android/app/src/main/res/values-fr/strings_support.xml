@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Help & support). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="support_title">Aide et assistance</string>
+    <string name="support_pairing_title">Associer votre téléphone</string>
+    <string name="support_strip_title">La barre du haut</string>
+    <string name="support_strip_help">Aiguille du nord : sa moitié rouge indique le nord.\nTéléphone et appareil : reliés par une ligne quand ils sont connectés, avec un ✕ rouge sinon ; le nombre au-dessus est le signal Bluetooth en dBm.\nSatellite et nombre : le GPS de votre appareil et les satellites qu’il voit.\nBatterie : la batterie de votre appareil, avec + sur alimentation externe.\nFlèches : votre appareil qui envoie et reçoit par radio.</string>
+    <string name="support_lost_phone_title">Téléphone perdu ou remplacé</string>
+    <string name="support_versions_title">Versions</string>
+    <string name="support_app_version">App : %1$s</string>
+    <string name="support_device_software">Logiciel de l’appareil : %1$s</string>
+    <string name="support_last_code">Dernier code de connexion : %1$s</string>
+    <string name="support_report_title">Signaler un problème</string>
+    <string name="support_report_intro">Décrivez ce qui s’est passé. Le rapport et le journal de fonctionnement de l’app sont joints en fichiers .txt. Rien n’est envoyé avant que vous l’envoyiez.</string>
+    <string name="support_note_label">Que s’est-il passé ? (facultatif)</string>
+    <string name="support_report_invalid">Impossible de créer le rapport à partir de ce texte.</string>
+    <string name="support_send_subject">Rapport de problème MeshTrail</string>
+    <string name="support_send_chooser">Envoyer le rapport de problème</string>
+    <string name="support_send_opened">Choisissez votre app de messagerie. Le rapport est envoyé à %1$s.</string>
+    <string name="support_log_missing">Le journal de fonctionnement n’a pas pu être ajouté.</string>
+    <string name="support_send_at_capacity">Plusieurs rapports récents sont encore en partage. Enregistrez plutôt le rapport dans un fichier.</string>
+    <string name="support_send_failed">Le rapport n’a pas pu être envoyé. Essayez Enregistrer dans un fichier.</string>
+    <string name="support_send_button">Envoyer un rapport de problème</string>
+    <string name="support_save_button">Enregistrer dans un fichier</string>
+    <string name="support_picker_failed">Impossible d’ouvrir le sélecteur de fichiers.</string>
+    <string name="support_save_note">L’enregistrement sert à partager par votre propre stockage en ligne : envoyez le fichier puis partagez son lien.</string>
+    <string name="support_saved">Rapport enregistré. Pour le stockage en ligne, envoyez le fichier et partagez son lien.</string>
+    <string name="support_save_failed">Le rapport de problème n’a pas pu être enregistré.</string>
+    <string name="support_show_sent">Afficher ce qui est envoyé</string>
+    <string name="support_hide_sent">Masquer ce qui est envoyé</string>
+    <string name="support_show_readings">Afficher les mesures de l’appareil</string>
+    <string name="support_hide_readings">Masquer les mesures de l’appareil</string>
+    <string name="support_share_subject">Rapport d’assistance MeshTrail</string>
+    <string name="support_share_chooser">Partager le rapport d’assistance</string>
+    <string name="support_share_opened">Options de partage ouvertes.</string>
+    <string name="support_share_at_capacity">Huit rapports récents peuvent encore être partagés. Enregistrez plutôt ce rapport.</string>
+    <string name="support_share_failed">Le rapport d’assistance n’a pas pu être partagé.</string>
+</resources>

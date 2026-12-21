@@ -44,12 +44,6 @@ internal const val V1_SUPPORT_EMAIL = "admin@limitedunderground.com"
 
 internal const val V1_PROBLEM_REPORT_FILE_NAME = "MeshTrail-problem-report.txt"
 
-internal const val V1_STRIP_HELP_TEXT =
-    "Bluetooth symbol: green when your device is connected.\n" +
-        "Crosshair and number: your device's GPS and the satellites it sees.\n" +
-        "Battery: your device's battery, with + on external power.\n" +
-        "Arrows: your device sending and receiving by radio."
-
 /**
  * Help & support (D-221 Q-9, requirement 9): short help, versions, the last connection code, and
  * one problem report that carries the support report and the operation log as .txt files.
@@ -87,8 +81,7 @@ internal fun V1SupportScreen(
             scope.launch {
                 try {
                     val saved = withContext(Dispatchers.IO) { saveV1TextDocument(context, destination, text) }
-                    statusMessage = if (saved) "Problem report saved. To use cloud storage, upload the file and share its link."
-                        else "The problem report could not be saved."
+                    statusMessage = context.getString(if (saved) R.string.support_saved else R.string.support_save_failed)
                 } finally {
                     preparing = false
                 }
@@ -119,30 +112,31 @@ internal fun V1SupportScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (onBack != null) V1PageHeader("Help & support", stringResource(R.string.back_label_device), onBack)
-        else Text("Help & support", style = MaterialTheme.typography.headlineMedium,
+        val title = stringResource(R.string.support_title)
+        if (onBack != null) V1PageHeader(title, stringResource(R.string.back_label_device), onBack)
+        else Text(title, style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.semantics { heading() })
-        V1SettingsCard("Pairing your phone") {
+        V1SettingsCard(stringResource(R.string.support_pairing_title)) {
             Text(androidSystemPairingInstructions(DeviceAuthorizationPurpose.AUTHORIZE_THIS_PHONE).beforeActionBody)
         }
-        V1SettingsCard("The top strip") { Text(V1_STRIP_HELP_TEXT) }
-        V1SettingsCard("Lost or replaced phone") { Text(LOST_PHONE_RECOVERY_PUBLIC_TEXT) }
-        V1SettingsCard("Versions") {
-            Text("App: ${snapshot.appVersion.value}")
-            Text("Device software: ${snapshot.firmwareVersion.value}")
+        // D-358: the strip as it is now (needle, phone and device with the signal, then the device's readings).
+        V1SettingsCard(stringResource(R.string.support_strip_title)) { Text(stringResource(R.string.support_strip_help)) }
+        V1SettingsCard(stringResource(R.string.support_lost_phone_title)) { Text(LOST_PHONE_RECOVERY_PUBLIC_TEXT) }
+        V1SettingsCard(stringResource(R.string.support_versions_title)) {
+            Text(stringResource(R.string.support_app_version, snapshot.appVersion.value))
+            Text(stringResource(R.string.support_device_software, snapshot.firmwareVersion.value))
             // D-352: the protocol steps the version check compares.
             Text(stringResource(R.string.version_app_step, io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.APP_STEP))
             if (compatibility != null && compatibility.verdict != V1CompatibilityVerdict.CHECKING) {
                 Text(compatibility.deviceStep?.let { stringResource(R.string.version_device_step, it) }
                     ?: stringResource(R.string.version_device_step_unknown))
             }
-            connectionCode?.let { Text("Last connection code: $it") }
+            connectionCode?.let { Text(stringResource(R.string.support_last_code, it)) }
         }
 
-        Text("Report a problem", style = MaterialTheme.typography.titleLarge,
+        Text(stringResource(R.string.support_report_title), style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.semantics { heading() })
-        Text("Describe what happened. The report and the app's operation log are attached as .txt files. " +
-            "Nothing is sent until you send it.")
+        Text(stringResource(R.string.support_report_intro))
         OutlinedTextField(
             value = problemNote,
             onValueChange = { value ->
@@ -154,12 +148,12 @@ internal fun V1SupportScreen(
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("What happened? (optional)") },
+            label = { Text(stringResource(R.string.support_note_label)) },
             supportingText = { Text("${problemNote.length} / $V1_SUPPORT_NOTE_MAX_CHARS") },
             minLines = 3,
             maxLines = 8,
         )
-        if (report == null) Text("The report can't be made from this text.")
+        if (report == null) Text(stringResource(R.string.support_report_invalid))
         Button(
             enabled = report != null && !preparing && pendingSaveText == null,
             modifier = Modifier.fillMaxWidth(),
@@ -168,51 +162,51 @@ internal fun V1SupportScreen(
                     val result = shareV1TextAttachments(
                         context,
                         listOfNotNull(current, log),
-                        subject = "MeshTrail problem report",
-                        chooserTitle = "Send problem report",
+                        subject = context.getString(R.string.support_send_subject),
+                        chooserTitle = context.getString(R.string.support_send_chooser),
                         recipient = V1_SUPPORT_EMAIL,
                         displayNames = listOf(null, log?.fileName),
                     )
                     statusMessage = when (result) {
                         V1TextShareResult.OPENED ->
-                            "Choose your email app. The report goes to $V1_SUPPORT_EMAIL." +
-                                if (log == null) "\nThe operation log couldn't be added." else ""
-                        V1TextShareResult.AT_CAPACITY ->
-                            "Several recent reports are still being shared. Save the report to a file instead."
-                        V1TextShareResult.FAILED -> "The report could not be sent. Try Save to file."
+                            context.getString(R.string.support_send_opened, V1_SUPPORT_EMAIL) +
+                                if (log == null) "\n" + context.getString(R.string.support_log_missing) else ""
+                        V1TextShareResult.AT_CAPACITY -> context.getString(R.string.support_send_at_capacity)
+                        V1TextShareResult.FAILED -> context.getString(R.string.support_send_failed)
                     }
                 }
             },
-        ) { Text("Send a problem report") }
+        ) { Text(stringResource(R.string.support_send_button)) }
         OutlinedButton(
             enabled = report != null && !preparing && pendingSaveText == null,
             modifier = Modifier.fillMaxWidth(),
             onClick = {
                 withLog { current, log ->
+                    // The saved file is for support, in English like the report itself.
                     pendingSaveText = current.text +
                         "\n[Operation log]\n" + (log?.text ?: "The operation log couldn't be added.\n")
                     if (runCatching { saveLauncher.launch(V1_PROBLEM_REPORT_FILE_NAME) }.isFailure) {
                         pendingSaveText = null
-                        statusMessage = "Couldn't open the file picker."
+                        statusMessage = context.getString(R.string.support_picker_failed)
                     }
                 }
             },
-        ) { Text("Save to file") }
-        Text("Saving is for sharing through your own cloud storage: upload the file and send its link.",
+        ) { Text(stringResource(R.string.support_save_button)) }
+        Text(stringResource(R.string.support_save_note),
             style = MaterialTheme.typography.bodySmall)
         statusMessage?.let { Text(it) }
         TextButton(onClick = { reportVisible = !reportVisible }) {
-            Text(if (reportVisible) "Hide what is sent" else "Show what is sent")
+            Text(stringResource(if (reportVisible) R.string.support_hide_sent else R.string.support_show_sent))
         }
         if (reportVisible) {
             SelectionContainer {
-                Text(report?.text ?: "The report can't be made from this text.",
+                Text(report?.text ?: stringResource(R.string.support_report_invalid),
                     style = MaterialTheme.typography.bodySmall)
             }
         }
         if (deviceReading != null) {
             TextButton(onClick = { readingsVisible = !readingsVisible }) {
-                Text(if (readingsVisible) "Hide device readings" else "Show device readings")
+                Text(stringResource(if (readingsVisible) R.string.support_hide_readings else R.string.support_show_readings))
             }
             if (readingsVisible) {
                 val readings = remember(deviceReading) { meshTrailParameterEntries(deviceReading.snapshot) }
@@ -233,11 +227,12 @@ internal fun shareSupportReport(
     context: Context,
     report: V1SupportReport,
 ): String = when (shareV1TextAttachment(
-    context, report, subject = "MeshTrail support report", chooserTitle = "Share support report",
+    context, report, subject = context.getString(R.string.support_share_subject),
+    chooserTitle = context.getString(R.string.support_share_chooser),
 )) {
-    V1TextShareResult.OPENED -> "Share options opened."
-    V1TextShareResult.AT_CAPACITY -> "Eight recent reports are still shareable. Save this report instead."
-    V1TextShareResult.FAILED -> "Support report could not be shared."
+    V1TextShareResult.OPENED -> context.getString(R.string.support_share_opened)
+    V1TextShareResult.AT_CAPACITY -> context.getString(R.string.support_share_at_capacity)
+    V1TextShareResult.FAILED -> context.getString(R.string.support_share_failed)
 }
 
 internal enum class V1TextShareResult { OPENED, AT_CAPACITY, FAILED }

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- I-120: Help & support. -->
+<resources>
+    <string name="support_title">Help &amp; support</string>
+    <string name="support_pairing_title">Pairing your phone</string>
+    <string name="support_strip_title">The top strip</string>
+    <string name="support_strip_help">North needle: its red half points north.\nPhone and device: joined by a line while connected, with a red ✕ when not; the number above it is the Bluetooth signal in dBm.\nSatellite and number: your device\'s GPS and the satellites it sees.\nBattery: your device\'s battery, with + on external power.\nArrows: your device sending and receiving by radio.</string>
+    <string name="support_lost_phone_title">Lost or replaced phone</string>
+    <string name="support_versions_title">Versions</string>
+    <string name="support_app_version">App: %1$s</string>
+    <string name="support_device_software">Device software: %1$s</string>
+    <string name="support_last_code">Last connection code: %1$s</string>
+    <string name="support_report_title">Report a problem</string>
+    <string name="support_report_intro">Describe what happened. The report and the app\'s operation log are attached as .txt files. Nothing is sent until you send it.</string>
+    <string name="support_note_label">What happened? (optional)</string>
+    <string name="support_report_invalid">The report can\'t be made from this text.</string>
+    <string name="support_send_subject">MeshTrail problem report</string>
+    <string name="support_send_chooser">Send problem report</string>
+    <string name="support_send_opened">Choose your email app. The report goes to %1$s.</string>
+    <string name="support_log_missing">The operation log couldn\'t be added.</string>
+    <string name="support_send_at_capacity">Several recent reports are still being shared. Save the report to a file instead.</string>
+    <string name="support_send_failed">The report could not be sent. Try Save to file.</string>
+    <string name="support_send_button">Send a problem report</string>
+    <string name="support_save_button">Save to file</string>
+    <string name="support_picker_failed">Couldn\'t open the file picker.</string>
+    <string name="support_save_note">Saving is for sharing through your own cloud storage: upload the file and send its link.</string>
+    <string name="support_saved">Problem report saved. To use cloud storage, upload the file and share its link.</string>
+    <string name="support_save_failed">The problem report could not be saved.</string>
+    <string name="support_show_sent">Show what is sent</string>
+    <string name="support_hide_sent">Hide what is sent</string>
+    <string name="support_show_readings">Show device readings</string>
+    <string name="support_hide_readings">Hide device readings</string>
+    <string name="support_share_subject">MeshTrail support report</string>
+    <string name="support_share_chooser">Share support report</string>
+    <string name="support_share_opened">Share options opened.</string>
+    <string name="support_share_at_capacity">Eight recent reports are still shareable. Save this report instead.</string>
+    <string name="support_share_failed">Support report could not be shared.</string>
+</resources>

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Help & support). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="support_title">Ayuda y soporte</string>
+    <string name="support_pairing_title">Emparejar tu teléfono</string>
+    <string name="support_strip_title">La barra superior</string>
+    <string name="support_strip_help">Aguja del norte: su mitad roja apunta al norte.\nTeléfono y dispositivo: unidos por una línea cuando están conectados, con una ✕ roja si no; el número de arriba es la señal Bluetooth en dBm.\nSatélite y número: el GPS de tu dispositivo y los satélites que ve.\nBatería: la batería de tu dispositivo, con + cuando está en alimentación externa.\nFlechas: tu dispositivo enviando y recibiendo por radio.</string>
+    <string name="support_lost_phone_title">Teléfono perdido o sustituido</string>
+    <string name="support_versions_title">Versiones</string>
+    <string name="support_app_version">App: %1$s</string>
+    <string name="support_device_software">Software del dispositivo: %1$s</string>
+    <string name="support_last_code">Último código de conexión: %1$s</string>
+    <string name="support_report_title">Informar de un problema</string>
+    <string name="support_report_intro">Describe lo que pasó. El informe y el registro de funcionamiento de la app se adjuntan como archivos .txt. No se envía nada hasta que lo envíes.</string>
+    <string name="support_note_label">¿Qué pasó? (opcional)</string>
+    <string name="support_report_invalid">No se puede crear el informe con este texto.</string>
+    <string name="support_send_subject">Informe de problema de MeshTrail</string>
+    <string name="support_send_chooser">Enviar informe de problema</string>
+    <string name="support_send_opened">Elige tu app de correo. El informe va a %1$s.</string>
+    <string name="support_log_missing">No se pudo añadir el registro de funcionamiento.</string>
+    <string name="support_send_at_capacity">Aún se están compartiendo varios informes recientes. Guarda el informe en un archivo.</string>
+    <string name="support_send_failed">No se pudo enviar el informe. Prueba Guardar en archivo.</string>
+    <string name="support_send_button">Enviar un informe de problema</string>
+    <string name="support_save_button">Guardar en archivo</string>
+    <string name="support_picker_failed">No se pudo abrir el selector de archivos.</string>
+    <string name="support_save_note">Guardar sirve para compartir mediante tu propio almacenamiento en la nube: sube el archivo y envía su enlace.</string>
+    <string name="support_saved">Informe guardado. Para usar la nube, sube el archivo y comparte su enlace.</string>
+    <string name="support_save_failed">No se pudo guardar el informe de problema.</string>
+    <string name="support_show_sent">Mostrar lo que se envía</string>
+    <string name="support_hide_sent">Ocultar lo que se envía</string>
+    <string name="support_show_readings">Mostrar lecturas del dispositivo</string>
+    <string name="support_hide_readings">Ocultar lecturas del dispositivo</string>
+    <string name="support_share_subject">Informe de soporte de MeshTrail</string>
+    <string name="support_share_chooser">Compartir informe de soporte</string>
+    <string name="support_share_opened">Opciones de compartir abiertas.</string>
+    <string name="support_share_at_capacity">Aún se pueden compartir ocho informes recientes. Guarda este informe.</string>
+    <string name="support_share_failed">No se pudo compartir el informe de soporte.</string>
+</resources>

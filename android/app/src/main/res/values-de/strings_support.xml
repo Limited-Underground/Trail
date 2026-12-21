@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Help & support). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="support_title">Hilfe &amp; Support</string>
+    <string name="support_pairing_title">Telefon koppeln</string>
+    <string name="support_strip_title">Die obere Leiste</string>
+    <string name="support_strip_help">Nordnadel: Die rote Hälfte zeigt nach Norden.\nTelefon und Gerät: Bei Verbindung durch eine Linie verbunden, sonst mit einem roten ✕; die Zahl darüber ist das Bluetooth-Signal in dBm.\nSatellit und Zahl: das GPS deines Geräts und die Satelliten, die es sieht.\nAkku: der Akku deines Geräts, mit + bei externer Stromversorgung.\nPfeile: Dein Gerät sendet und empfängt per Funk.</string>
+    <string name="support_lost_phone_title">Telefon verloren oder ersetzt</string>
+    <string name="support_versions_title">Versionen</string>
+    <string name="support_app_version">App: %1$s</string>
+    <string name="support_device_software">Gerätesoftware: %1$s</string>
+    <string name="support_last_code">Letzter Verbindungscode: %1$s</string>
+    <string name="support_report_title">Ein Problem melden</string>
+    <string name="support_report_intro">Beschreibe, was passiert ist. Der Bericht und das Betriebsprotokoll der App werden als .txt-Dateien angehängt. Nichts wird gesendet, bevor du es sendest.</string>
+    <string name="support_note_label">Was ist passiert? (optional)</string>
+    <string name="support_report_invalid">Aus diesem Text kann kein Bericht erstellt werden.</string>
+    <string name="support_send_subject">MeshTrail-Problembericht</string>
+    <string name="support_send_chooser">Problembericht senden</string>
+    <string name="support_send_opened">Wähle deine E-Mail-App. Der Bericht geht an %1$s.</string>
+    <string name="support_log_missing">Das Betriebsprotokoll konnte nicht angehängt werden.</string>
+    <string name="support_send_at_capacity">Mehrere aktuelle Berichte werden noch geteilt. Speichere den Bericht stattdessen in einer Datei.</string>
+    <string name="support_send_failed">Der Bericht konnte nicht gesendet werden. Versuche „In Datei speichern“.</string>
+    <string name="support_send_button">Problembericht senden</string>
+    <string name="support_save_button">In Datei speichern</string>
+    <string name="support_picker_failed">Die Dateiauswahl konnte nicht geöffnet werden.</string>
+    <string name="support_save_note">Speichern ist zum Teilen über deinen eigenen Cloud-Speicher: Lade die Datei hoch und sende ihren Link.</string>
+    <string name="support_saved">Problembericht gespeichert. Für Cloud-Speicher lade die Datei hoch und teile ihren Link.</string>
+    <string name="support_save_failed">Der Problembericht konnte nicht gespeichert werden.</string>
+    <string name="support_show_sent">Zeigen, was gesendet wird</string>
+    <string name="support_hide_sent">Ausblenden, was gesendet wird</string>
+    <string name="support_show_readings">Gerätewerte zeigen</string>
+    <string name="support_hide_readings">Gerätewerte ausblenden</string>
+    <string name="support_share_subject">MeshTrail-Supportbericht</string>
+    <string name="support_share_chooser">Supportbericht teilen</string>
+    <string name="support_share_opened">Teilen-Optionen geöffnet.</string>
+    <string name="support_share_at_capacity">Acht aktuelle Berichte können noch geteilt werden. Speichere diesen Bericht stattdessen.</string>
+    <string name="support_share_failed">Der Supportbericht konnte nicht geteilt werden.</string>
+</resources>

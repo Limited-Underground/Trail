@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Help & support). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="support_title">Aiuto e assistenza</string>
+    <string name="support_pairing_title">Associare il telefono</string>
+    <string name="support_strip_title">La barra in alto</string>
+    <string name="support_strip_help">Ago del nord: la metà rossa indica il nord.\nTelefono e dispositivo: uniti da una linea quando sono collegati, con una ✕ rossa altrimenti; il numero sopra è il segnale Bluetooth in dBm.\nSatellite e numero: il GPS del dispositivo e i satelliti che vede.\nBatteria: la batteria del dispositivo, con + quando è alimentato dall’esterno.\nFrecce: il dispositivo che invia e riceve via radio.</string>
+    <string name="support_lost_phone_title">Telefono perso o sostituito</string>
+    <string name="support_versions_title">Versioni</string>
+    <string name="support_app_version">App: %1$s</string>
+    <string name="support_device_software">Software del dispositivo: %1$s</string>
+    <string name="support_last_code">Ultimo codice di connessione: %1$s</string>
+    <string name="support_report_title">Segnala un problema</string>
+    <string name="support_report_intro">Descrivi cosa è successo. Il rapporto e il registro di funzionamento dell’app sono allegati come file .txt. Non viene inviato nulla finché non lo invii.</string>
+    <string name="support_note_label">Cosa è successo? (facoltativo)</string>
+    <string name="support_report_invalid">Non è possibile creare il rapporto da questo testo.</string>
+    <string name="support_send_subject">Rapporto di problema MeshTrail</string>
+    <string name="support_send_chooser">Invia rapporto di problema</string>
+    <string name="support_send_opened">Scegli la tua app di posta. Il rapporto va a %1$s.</string>
+    <string name="support_log_missing">Non è stato possibile aggiungere il registro di funzionamento.</string>
+    <string name="support_send_at_capacity">Diversi rapporti recenti sono ancora in condivisione. Salva invece il rapporto in un file.</string>
+    <string name="support_send_failed">Non è stato possibile inviare il rapporto. Prova Salva su file.</string>
+    <string name="support_send_button">Invia un rapporto di problema</string>
+    <string name="support_save_button">Salva su file</string>
+    <string name="support_picker_failed">Non è stato possibile aprire la selezione dei file.</string>
+    <string name="support_save_note">Il salvataggio serve per condividere tramite il tuo spazio cloud: carica il file e invia il suo link.</string>
+    <string name="support_saved">Rapporto salvato. Per il cloud, carica il file e condividi il suo link.</string>
+    <string name="support_save_failed">Non è stato possibile salvare il rapporto di problema.</string>
+    <string name="support_show_sent">Mostra cosa viene inviato</string>
+    <string name="support_hide_sent">Nascondi cosa viene inviato</string>
+    <string name="support_show_readings">Mostra le letture del dispositivo</string>
+    <string name="support_hide_readings">Nascondi le letture del dispositivo</string>
+    <string name="support_share_subject">Rapporto di assistenza MeshTrail</string>
+    <string name="support_share_chooser">Condividi rapporto di assistenza</string>
+    <string name="support_share_opened">Opzioni di condivisione aperte.</string>
+    <string name="support_share_at_capacity">Otto rapporti recenti sono ancora condivisibili. Salva invece questo rapporto.</string>
+    <string name="support_share_failed">Non è stato possibile condividere il rapporto di assistenza.</string>
+</resources>
