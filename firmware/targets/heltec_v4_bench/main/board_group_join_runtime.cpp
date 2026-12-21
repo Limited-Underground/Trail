@@ -16,6 +16,7 @@
 #include "opentrail/group_qr_join_conversation.hpp"
 #include "opentrail/group_qr_join_review.hpp"
 #include "opentrail/enrollment_session_review_device_port.hpp"
+#include "opentrail/group_qr_pair_key_room.hpp"
 #include "opentrail/group_qr_pair_keys.hpp"
 #include "opentrail/group_qr_receipts.hpp"
 #include "pairing_nvs_storage.hpp"
@@ -58,27 +59,26 @@ const char* phase_name(Phase phase) {
 
 // I-424 (bench 2026-12-21): the admin's join into a new group aborted with
 // staged=0 (status=2): all four pair-key places were held, one by a group the
-// board no longer held (gone before its keys were wiped). Before a join that
-// finds no room, places of groups this board holds no roster for are freed.
-// Never the joined group's, nor a group whose leave still waits (D-340); and
-// nothing when the held groups or the kept leave cannot be read.
-void reclaim_pair_key_places(persistence::GroupQrPairKeys& keys, std::uint64_t joining) {
+// board no longer held. A join that finds no room first frees the places of
+// groups this board neither holds nor is about to hold
+// (persistence::free_pair_key_room says which). `fresh`: groups whose join
+// this board committed since it started (their roster may still be coming).
+void reclaim_pair_key_places(persistence::GroupQrPairKeys& keys, std::uint64_t joining, const std::uint64_t* fresh,
+                             std::size_t fresh_count) {
     auto* owner = companion_group_owner_started();
-    std::array<std::uint64_t, companion::kConfigurationGroupSlots> owned{};
-    std::array<std::uint64_t, companion::kConfigurationGroupSlots + 2> held{};
-    std::size_t count = 0;
-    std::uint64_t leaving = 0;
+    std::array<std::uint64_t, companion::kConfigurationGroupSlots> held{};
+    std::size_t held_count = 0;
+    persistence::GroupQrPairKeyRoom room{};
+    room.held_known = owner != nullptr && owner->messaging_held_groups(held, held_count);
+    room.held = held.data();
+    room.held_count = held_count;
     std::uint32_t version = 0;
-    const auto kept = group_leave_kept(leaving, version);
-    if (owner == nullptr || !owner->messaging_held_groups(owned, count) || kept < 0) {
-        ESP_LOGW(kTag, "pair keys: held groups unreadable; nothing reclaimed");
-        return;
-    }
-    std::copy_n(owned.begin(), count, held.begin());
-    held[count++] = joining;
-    if (kept > 0) held[count++] = leaving;
+    room.leave = group_leave_kept(room.leave_group, version);
+    room.joining = joining;
+    room.fresh = fresh;
+    room.fresh_count = fresh_count;
     std::size_t dropped = 0;
-    const auto result = keys.reclaim_unheld(held.data(), count, dropped);
+    const auto result = persistence::free_pair_key_room(keys, room, dropped);
     if (result == persistence::GroupQrPairKeyError::storage_failure) companion_group_pair_keys_reopen();
     ESP_LOGI(kTag, "pair keys: places of groups no longer held freed=%u (status=%u)", static_cast<unsigned>(dropped),
              static_cast<unsigned>(result));
@@ -165,7 +165,7 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
         entry.transmit = transmit;
         entry.receive = receive;
         if (!keys->can_take(d.group, peer)) {
-            reclaim_pair_key_places(*keys, d.group);
+            reclaim_pair_key_places(*keys, d.group, owner.fresh_groups_.data(), owner.fresh_groups_.size());
             keys = companion_group_pair_keys();
             if (keys == nullptr) {
                 sodium_memzero(&entry, sizeof entry);
@@ -396,7 +396,16 @@ void BoardGroupJoinRuntime::activate_pair(Parts& parts, const std::array<std::ui
     ESP_LOGI(kTag, "pair keys: kept=%u", static_cast<unsigned>(stored == persistence::GroupQrPairKeyError::none));
     // #549 review: a waiting leave of this group is over (a rejoin keeps the
     // member's added_in, so the messenger cannot tell from the roster).
-    if (stored == persistence::GroupQrPairKeyError::none) group_join_completed(d.group);
+    if (stored == persistence::GroupQrPairKeyError::none) {
+        note_fresh_group(d.group);
+        group_join_completed(d.group);
+    }
+}
+
+void BoardGroupJoinRuntime::note_fresh_group(std::uint64_t group) {
+    if (group == 0 || std::find(fresh_groups_.begin(), fresh_groups_.end(), group) != fresh_groups_.end()) return;
+    fresh_groups_[fresh_next_] = group;
+    fresh_next_ = (fresh_next_ + 1) % fresh_groups_.size();
 }
 
 void BoardGroupJoinRuntime::reconcile_staged_keys(Parts& parts) {
@@ -419,7 +428,10 @@ void BoardGroupJoinRuntime::reconcile_staged_keys(Parts& parts) {
         if (kept->decision.kind == qr::Kind::committed) {
             const auto stored = keys->promote(transaction);
             if (stored != persistence::GroupQrPairKeyError::none) failed();
-            else reconcile_backoff_ms_ = 0;
+            else {
+                reconcile_backoff_ms_ = 0;
+                note_fresh_group(group);
+            }
             ESP_LOGI(kTag, "pair keys: staged keys of a kept commit put in place=%u",
                      static_cast<unsigned>(stored == persistence::GroupQrPairKeyError::none));
         } else if (kept->decision.kind == qr::Kind::aborted) {

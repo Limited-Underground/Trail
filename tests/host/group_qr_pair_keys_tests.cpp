@@ -1,5 +1,6 @@
 // F8 step 2d-3 (D-179): the QR-joined pair keys kept on the board.
 #include "opentrail/group_qr_pair_keys.hpp"
+#include "opentrail/group_qr_pair_key_room.hpp"
 #include "opentrail/configuration_store.hpp"
 
 #include <algorithm>
@@ -319,6 +320,72 @@ void reclaim_places_of_groups_not_held() {
     CHECK(reopened.reclaim_unheld(held, 0, dropped) == Error::storage_failure && dropped == 0);
 }
 
+// #568 review: the exact bench state and what a join may never free.
+// A (admin) holds rosters for 7, 8 and 9; place 4 holds keys of 10, a group
+// it joined whose roster never came. Group 11 (req5) is created and joined.
+void join_room_bench_state_and_protections() {
+    MemoryKv kv;
+    Keys keys{kv, kLocal};
+    CHECK(keys.reopen() == Error::missing);
+    for (std::uint64_t g = 7; g <= 10; ++g) CHECK(keys.store(g, entry(static_cast<std::uint8_t>(g - 5))) == Error::none);
+    CHECK(!keys.can_take(11, key(4)) && keys.stage(11, entry(4)) == Error::refused);  // the bench abort
+    const std::uint64_t held[] = {7, 8, 9};
+    std::size_t dropped = 9;
+    p::GroupQrPairKeyRoom room{};
+    room.held = held;
+    room.held_count = 3;
+    room.joining = 11;
+    // Unreadable: the held groups, or the kept leave: nothing is freed.
+    room.held_known = false;
+    CHECK(p::free_pair_key_room(keys, room, dropped) == Error::refused && dropped == 0 && keys.count(10) == 1);
+    room.held_known = true;
+    room.leave = -1;
+    CHECK(p::free_pair_key_room(keys, room, dropped) == Error::refused && dropped == 0 && keys.count(10) == 1);
+    // A waiting leave of 10 (D-340): its keys stay.
+    room.leave = 1;
+    room.leave_group = 10;
+    CHECK(p::free_pair_key_room(keys, room, dropped) == Error::none && dropped == 0 && keys.count(10) == 1);
+    // 10 joined since this board started (its roster may still come): kept.
+    room.leave = 0;
+    const std::uint64_t fresh[] = {10};
+    room.fresh = fresh;
+    room.fresh_count = 1;
+    CHECK(p::free_pair_key_room(keys, room, dropped) == Error::none && dropped == 0 && keys.count(10) == 1);
+    // Being joined right now (a rejoin of 10 after its roster was lost): kept.
+    room.fresh_count = 0;
+    room.joining = 10;
+    CHECK(p::free_pair_key_room(keys, room, dropped) == Error::none && dropped == 0 && keys.count(10) == 1);
+    // Bad inputs free nothing.
+    room.joining = 0;
+    CHECK(p::free_pair_key_room(keys, room, dropped) == Error::invalid && keys.count(10) == 1);
+    room.joining = 11;
+    room.fresh = nullptr;
+    room.fresh_count = 1;
+    CHECK(p::free_pair_key_room(keys, room, dropped) == Error::invalid && keys.count(10) == 1);
+    room.fresh_count = 0;
+    // A staged join of a group with no roster slot here (a member board before
+    // its roster arrives) is never freed: plant one for 12, unheld.
+    {
+        MemoryKv kv2;
+        Keys other{kv2, kLocal};
+        CHECK(other.reopen() == Error::missing);
+        for (std::uint64_t g = 7; g <= 9; ++g) CHECK(other.store(g, entry(static_cast<std::uint8_t>(g - 5))) == Error::none);
+        CHECK(other.stage(12, entry(9)) == Error::none);
+        CHECK(other.store(10, entry(5)) == Error::none);
+        p::GroupQrPairKeyRoom r2 = room;
+        CHECK(p::free_pair_key_room(other, r2, dropped) == Error::none && dropped == 1);
+        std::uint64_t group = 0;
+        Keys::Entry found{};
+        CHECK(other.staged(group, found) && group == 12 && same(found, entry(9)));
+        CHECK(other.promote(entry(9).transaction) == Error::none && other.count(12) == 1);
+    }
+    // The bench case: only the orphan goes, and the join then stages.
+    CHECK(p::free_pair_key_room(keys, room, dropped) == Error::none && dropped == 1);
+    CHECK(keys.count(10) == 0 && keys.count(7) == 1 && keys.count(8) == 1 && keys.count(9) == 1);
+    CHECK(keys.can_take(11, key(4)) && keys.stage(11, entry(4)) == Error::none);
+    CHECK(keys.promote(entry(4).transaction) == Error::none && keys.count(11) == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -329,6 +396,7 @@ int main() {
     lanes_started_mark();
     stage_and_promote();
     reclaim_places_of_groups_not_held();
-    std::cout << "PASS: 7 QR pair key groups\n";
+    join_room_bench_state_and_protections();
+    std::cout << "PASS: 8 QR pair key groups\n";
     return EXIT_SUCCESS;
 }
