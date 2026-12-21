@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, D-358 status strip). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="strip_signal_strong">јак</string>
+    <string name="strip_signal_fair">средњи</string>
+    <string name="strip_signal_weak">слаб</string>
+    <string name="strip_signal_spoken">Bluetooth сигнал %1$s дБм, %2$s</string>
+    <string name="strip_signal_dbm">%1$s дБм</string>
+    <string name="strip_north_ahead">Север је испред</string>
+    <string name="strip_north_right">Север је десно</string>
+    <string name="strip_north_behind">Север је иза</string>
+    <string name="strip_north_left">Север је лево</string>
+</resources>
