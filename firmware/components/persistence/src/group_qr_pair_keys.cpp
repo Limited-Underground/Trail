@@ -52,6 +52,8 @@ bool same_entry(const GroupQrPairKeys::Entry& a, const GroupQrPairKeys::Entry& b
 void GroupQrPairKeys::drop() {
     wipe(groups_.data(), sizeof(groups_));
     groups_ = {};
+    wipe(&staged_, sizeof(staged_));
+    staged_ = {};
     loaded_ = false;
 }
 
@@ -133,27 +135,142 @@ GroupQrPairKeyError GroupQrPairKeys::reopen() {
     for (std::size_t i = 0; i < kGroups; ++i)
         for (std::size_t j = i + 1; j < kGroups; ++j)
             if (loaded[i].id != 0 && loaded[i].id == loaded[j].id) { wipe(loaded.data(), sizeof(loaded)); return Error::invalid_record; }
+    // #546 review: the stage record (absent until the first join).
+    Group stage{};
+    {
+        Record bytes{};
+        std::size_t size = 0;
+        const auto read = backend_.read_blob(kPartition, kNamespace, kStageKey, bytes.data(), bytes.size(), size);
+        if (read != KvError::none && read != KvError::not_found) {
+            wipe(bytes.data(), bytes.size());
+            wipe(loaded.data(), sizeof(loaded));
+            return Error::storage_failure;
+        }
+        if (read == KvError::none) {
+            const bool ok = size == bytes.size() && decode(bytes, stage) &&
+                            std::count_if(stage.peers.begin(), stage.peers.end(),
+                                          [](const Slot& s) { return s.used; }) <= 1 &&
+                            (stage.id == 0) == !stage.peers[0].used;
+            wipe(bytes.data(), bytes.size());
+            if (!ok) { wipe(&stage, sizeof(stage)); wipe(loaded.data(), sizeof(loaded)); return Error::invalid_record; }
+        }
+    }
     groups_ = loaded;
+    staged_ = stage;
     wipe(loaded.data(), sizeof(loaded));
+    wipe(&stage, sizeof(stage));
     loaded_ = true;
-    return any ? Error::none : Error::missing;
+    return any || staged_.id != 0 ? Error::none : Error::missing;
 }
 
 GroupQrPairKeyError GroupQrPairKeys::write(std::size_t index, const Group& group) {
+    return write_key(kKeys[index], group);
+}
+
+GroupQrPairKeyError GroupQrPairKeys::write_key(const char* key, const Group& group) {
     Record bytes{}, readback{};
     encode(group, bytes);
     drop();  // any failure from here may have applied the record
     std::size_t size = 0;
-    const bool ok = backend_.write_blob(kPartition, kNamespace, kKeys[index], bytes.data(), bytes.size()) ==
+    const bool ok = backend_.write_blob(kPartition, kNamespace, key, bytes.data(), bytes.size()) ==
                         KvError::none &&
                     backend_.commit(kPartition, kNamespace) == KvError::none &&
-                    backend_.read_blob(kPartition, kNamespace, kKeys[index], readback.data(), readback.size(), size) ==
+                    backend_.read_blob(kPartition, kNamespace, key, readback.data(), readback.size(), size) ==
                         KvError::none &&
                     size == readback.size() && readback == bytes;
     wipe(bytes.data(), bytes.size());
     wipe(readback.data(), readback.size());
     if (!ok) return Error::storage_failure;
     return reopen() == Error::invalid_record ? Error::storage_failure : Error::none;
+}
+
+bool GroupQrPairKeys::can_take(std::uint64_t group, const identity::roster::PublicKey& peer) const {
+    if (!loaded_ || group == 0) return false;
+    const auto at = std::find_if(groups_.begin(), groups_.end(), [&](const Group& g) { return g.id == group; });
+    if (at == groups_.end())
+        return std::any_of(groups_.begin(), groups_.end(), [](const Group& g) { return g.id == 0; });
+    return std::any_of(at->peers.begin(), at->peers.end(),
+                       [&](const Slot& s) { return !s.used || s.entry.peer == peer; });
+}
+
+GroupQrPairKeyError GroupQrPairKeys::stage(std::uint64_t group, const Entry& entry) {
+    if (!loaded_) return Error::storage_failure;
+    if (group == 0 || !entry_valid(entry, local_)) return Error::invalid;
+    if (!can_take(group, entry.peer)) return Error::refused;  // the join must not commit
+    // Never a transaction already kept for this pair (no going back).
+    for (const auto& g : groups_)
+        if (g.id == group)
+            for (const auto& s : g.peers)
+                if (s.used && s.entry.peer == entry.peer && s.entry.transaction == entry.transaction)
+                    return same_entry(s.entry, entry) ? Error::none : Error::refused;
+    Group next{};
+    next.present = true;
+    next.id = group;
+    next.peers[0] = {true, entry};
+    next.peers[0].entry.lanes_started = false;
+    const auto result = write_key(kStageKey, next);
+    wipe(&next, sizeof(next));
+    return result;
+}
+
+bool GroupQrPairKeys::staged(std::uint64_t& group, Entry& out) const {
+    if (!loaded_ || staged_.id == 0 || !staged_.peers[0].used) return false;
+    group = staged_.id;
+    out = staged_.peers[0].entry;
+    return true;
+}
+
+GroupQrPairKeyError GroupQrPairKeys::promote(const identity::roster::Digest& transaction) {
+    if (!loaded_) return Error::storage_failure;
+    if (staged_.id == 0 || !staged_.peers[0].used || staged_.peers[0].entry.transaction != transaction) {
+        // Already promoted (a repeat after a cut, or at the next start): kept.
+        for (const auto& g : groups_)
+            for (const auto& s : g.peers)
+                if (s.used && s.entry.transaction == transaction) return Error::none;
+        return Error::invalid;
+    }
+    const auto group = staged_.id;
+    auto entry = staged_.peers[0].entry;
+    auto result = replace(group, entry);
+    wipe(&entry, sizeof(entry));
+    if (result != Error::none) return result;
+    return drop_staged();
+}
+
+GroupQrPairKeyError GroupQrPairKeys::drop_staged() {
+    if (!loaded_) return Error::storage_failure;
+    if (staged_.id == 0 && !staged_.peers[0].used) return Error::none;
+    Group empty{};
+    empty.present = true;
+    return write_key(kStageKey, empty);
+}
+
+GroupQrPairKeyError GroupQrPairKeys::replace(std::uint64_t group, const Entry& entry) {
+    if (!loaded_) return Error::storage_failure;
+    if (group == 0 || !entry_valid(entry, local_)) return Error::invalid;
+    const auto at = std::find_if(groups_.begin(), groups_.end(), [&](const Group& g) { return g.id == group; });
+    if (at == groups_.end()) return store(group, entry);
+    Group next = *at;
+    for (auto& slot : next.peers) {
+        if (!slot.used || slot.entry.peer != entry.peer) continue;
+        if (same_entry(slot.entry, entry)) {
+            wipe(next.peers.data(), sizeof(next.peers));
+            return Error::none;
+        }
+        // The same peer under a different transaction only: never another
+        // board's keys in this place.
+        if (slot.entry.transaction == entry.transaction) {
+            wipe(next.peers.data(), sizeof(next.peers));
+            return Error::refused;
+        }
+        slot.entry = entry;
+        slot.entry.lanes_started = false;
+        const auto result = write(static_cast<std::size_t>(at - groups_.begin()), next);
+        wipe(next.peers.data(), sizeof(next.peers));
+        return result;
+    }
+    wipe(next.peers.data(), sizeof(next.peers));
+    return store(group, entry);
 }
 
 GroupQrPairKeyError GroupQrPairKeys::store(std::uint64_t group, const Entry& entry) {
