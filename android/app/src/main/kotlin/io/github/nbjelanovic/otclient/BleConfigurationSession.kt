@@ -136,7 +136,13 @@ internal class BleConfigurationSession(
         return !closed && !busy && groupLocationsPollable && groupLocations?.poll(locationGroupIds()) == true
     }
 
-    val busy: Boolean get() = compatibilityExchange != null || namePending != null || timeExchange != null || regionPending != null ||
+    val busy: Boolean get() = compatibilityExchange != null || busyExceptCompatibility
+
+    /**
+     * #581 review: the version check holds only this session's own commands. Factory reset, status actions and the
+     * paired conversation go on while it waits (up to 6 s on a device that never answers it).
+     */
+    val busyExceptCompatibility: Boolean get() = namePending != null || timeExchange != null || regionPending != null ||
         publicPending != null || groups?.busy == true || locationPending != null || groupMessages?.busy == true ||
             groupLocations?.busy == true || direct?.busy == true
 
@@ -341,7 +347,51 @@ internal class BleConfigurationSession(
 
     private fun finishCompatibility(reply: CompanionCompatibilityReply?) {
         compatibilityExchange = null
-        update(state.copy(busy = busy, compatibility = V1DeviceCompatibility.from(reply)))
+        found(V1DeviceCompatibility.from(reply))
+    }
+
+    private fun found(compatibility: V1DeviceCompatibility) {
+        update(state.copy(busy = busy, compatibility = compatibility))
+        if (compatibility.updateNeeded) dropWaitingForUpdate()
+    }
+
+    /**
+     * #581 review: what the person tapped while the version check was out never goes once an update is needed. Each
+     * says so where it was tapped, as when the link closes; nothing waits for the whole session.
+     */
+    private fun dropWaitingForUpdate() {
+        groupMessages?.dropWaiting(V1GroupSendGuard.UPDATE_NEEDED)
+        groups?.dropWaiting(GROUP_ACTION_UPDATE_NEEDED)
+        direct?.dropWaiting(V1DirectChatRules.ACTION_UPDATE_NEEDED)
+        update(state.copy(busy = busy))
+    }
+
+    /**
+     * #581 review: a version check answer this app can't read (a later version, an unknown status) comes from a device
+     * newer than this app: "Update the MeshTrail app", never a dropped link. True when it answered a command of ours.
+     */
+    /**
+     * #581 bench: the device refused the version check's write. A device from before the version check refuses the
+     * unknown kind; it is served as before, with every feature, at once (TRANSITION, remove before the V1 release).
+     */
+    fun compatibilityRefused(): Boolean {
+        if (closed || !isCurrent() || compatibilityExchange == null) return false
+        finishCompatibility(null)
+        return true
+    }
+
+    fun unreadableCompatibility(exchange: UInt): Boolean {
+        if (closed || !isCurrent() || exchange == 0u || pendingExchange() != exchange) return false
+        val newer = V1DeviceCompatibility(V1CompatibilityVerdict.APP_UPDATE_NEEDED)
+        if (compatibilityExchange == exchange) {
+            compatibilityExchange = null
+            found(newer)
+            return true
+        }
+        update(state.copy(compatibility = newer))
+        lost(exchange)
+        dropWaitingForUpdate()
+        return true
     }
 
     fun readRegion(): Boolean = startRegion(CompanionRegionPayload(1))
@@ -425,7 +475,7 @@ internal class BleConfigurationSession(
             if (pendingExchange() != frame.exchangeId || reply.status != CompanionCompatibilityStatus.APP_UPDATE_NEEDED) return false
             update(state.copy(compatibility = V1DeviceCompatibility.from(reply)))
             lost(frame.exchangeId)
-            update(state.copy(busy = busy))
+            dropWaitingForUpdate()
             return true
         }
         if (frame.kind == CompanionLocationCodec.RESPONSE_KIND) {

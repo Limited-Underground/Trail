@@ -482,6 +482,16 @@ internal object AndroidProtectedProtocolInfoReadPolicy {
     }
 }
 
+/**
+ * #581 bench (2026-12-21, firmware 6e44e85f): a device from before the version check refuses its unknown kind 0x0d
+ * ("selected command refused kind=0x0d reason=3") with an ATT error on the write. Only that write is refused; any
+ * error status on the version check's own write means "an older device", never a failed link.
+ */
+internal object AndroidVersionCheckRefusalPolicy {
+    fun refused(status: Int, inFlightVersionCheck: Boolean, ownsCharacteristic: Boolean, deadlinePassed: Boolean): Boolean =
+        status != ANDROID_GATT_SUCCESS_STATUS && inFlightVersionCheck && ownsCharacteristic && !deadlinePassed
+}
+
 internal object AndroidGattCharacteristicOwnershipPolicy {
     fun owns(expected: Any?, callbackValue: Any?): Boolean = expected != null && expected === callbackValue
 }

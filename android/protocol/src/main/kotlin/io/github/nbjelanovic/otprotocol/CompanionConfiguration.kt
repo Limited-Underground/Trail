@@ -199,6 +199,18 @@ object CompanionConfigurationCodec {
         return CompanionConfigurationFrame(kind,session,exchange,payload,u8(bytes,5))
     }
 
+    /**
+     * #581 review: the frame's envelope alone (magic, profile, session, exchange, length), with its payload unchecked.
+     * Only for telling a version check answer this app can't read from a broken frame.
+     */
+    fun decodeEnvelope(bytes: ByteArray, expectedMinorVersion: Int): CompanionConfigurationFrame? {
+        if(bytes.size !in 20..MAX_RECORD_BYTES || !magic(bytes,frameMagic) || u8(bytes,4)!=0 || u8(bytes,5)!=expectedMinorVersion ||
+            u8(bytes,7)!=0 || u8(bytes,16)!=0 || u8(bytes,17)!=1 || get(bytes,18,2).toInt()!=bytes.size-20) return null
+        val session=get(bytes,8,4).toUInt();val exchange=get(bytes,12,4).toUInt()
+        if(session==0u || exchange==0u) return null
+        return CompanionConfigurationFrame(u8(bytes,6),session,exchange,bytes.copyOfRange(20,bytes.size),expectedMinorVersion)
+    }
+
     private fun magic(bytes: ByteArray, expected: ByteArray) = expected.indices.all { bytes[it]==expected[it] }
     private fun u8(bytes: ByteArray,index: Int) = bytes[index].toInt() and 255
     private fun get(bytes: ByteArray,offset: Int,count: Int): ULong {

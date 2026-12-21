@@ -2103,6 +2103,67 @@ class BleCompanionRuntimeTest {
         assertIs<BleRuntimeState.Ready>(f.runtime.state)
     }
 
+    // #581 bench (2026-12-21, both boards on firmware 6e44e85f): today's firmware refuses the unknown kind 0x0d
+    // ("selected command refused kind=0x0d reason=3") with an ATT error on the write. The phone must still connect:
+    // the device is served as before, at once, with no 6 s wait.
+    @Test fun aRefusedVersionCheckMeansAnOlderDeviceAtOnceAndTheLinkStaysUp() {
+        val f = ConfigurationFixture(profile = 5, answerCompatibility = false)
+        assertEquals(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.REQUEST_KIND, f.last().kind)
+        f.gatt.emit(BleGattEvent.VersionCheckRefused)
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+        val found = checkNotNull(f.readySession().configuration?.compatibility)
+        assertEquals(V1CompatibilityVerdict.OLDER_DEVICE, found.verdict)
+        assertTrue(found.has(io.github.nbjelanovic.otprotocol.CompanionFeature.GROUP_MESSAGES))
+        // The name read goes now, not after the 6 s wait.
+        f.name(); f.clock()
+        // A late refusal (nothing waiting) changes nothing.
+        f.gatt.emit(BleGattEvent.VersionCheckRefused)
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+    }
+
+    // #581 review: the version check holds only the configuration lane. Status actions and factory reset go while it
+    // waits (up to 6 s on a device that never answers).
+    @Test fun aStatusActionGoesWhileTheVersionCheckWaits() {
+        val f = ConfigurationFixture(profile = 5, answerCompatibility = false)
+        assertEquals(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.REQUEST_KIND, f.last().kind)
+        assertTrue(f.runtime.submitAction(quickStatus()))
+    }
+
+    // #581 review: a group action tapped while the check was out never waits for the whole session.
+    @Test fun aGroupActionWaitingForTheCheckIsDroppedWithAReasonWhenAnUpdateIsNeeded() {
+        val f = ConfigurationFixture(profile = 5, answerCompatibility = false)
+        assertTrue(f.runtime.submitBoardGroupAction(V1BoardGroupAction.Refresh), "kept to go after the check")
+        f.compatible(io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply(
+            io.github.nbjelanovic.otprotocol.CompanionCompatibilityStatus.APP_UPDATE_NEEDED, 2, 2, 0uL))
+        assertEquals(GROUP_ACTION_UPDATE_NEEDED, f.runtime.boardGroupState().notice)
+        f.name(); f.clock()
+        val sent = f.gatt.commands.size
+        f.scheduler.advanceBy(30_000)
+        assertEquals(sent, f.gatt.commands.size, "the dropped action never goes")
+    }
+
+    // #581 review: an answer this app can't read (a later version byte, an unknown status) is a newer device: update
+    // the app, and the link stays up.
+    @Test fun aVersionCheckAnswerThisAppCantReadMeansUpdateTheApp() {
+        for (mutate in listOf<(ByteArray) -> Unit>({ it[4] = 2 }, { it[8] = 9 })) {
+            val f = ConfigurationFixture(profile = 5, answerCompatibility = false)
+            val payload = checkNotNull(io.github.nbjelanovic.otprotocol.CompanionCompatibilityCodec.encodeReply(
+                io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply(
+                    io.github.nbjelanovic.otprotocol.CompanionCompatibilityStatus.OK, 1, 1, 1uL))).also(mutate)
+            val request = f.last()
+            val frame = ByteArray(20 + payload.size).also {
+                "OTC0".encodeToByteArray().copyInto(it); it[5] = 5; it[6] = 0x91.toByte(); it[17] = 1
+                java.nio.ByteBuffer.wrap(it).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(8, f.nonce.toInt())
+                    .putInt(12, request.exchangeId.toInt()).putShort(18, payload.size.toShort())
+                payload.copyInto(it, 20)
+            }
+            f.gatt.emit(BleGattEvent.StreamIndication(frame))
+            assertIs<BleRuntimeState.Ready>(f.runtime.state)
+            assertEquals(V1CompatibilityVerdict.APP_UPDATE_NEEDED, f.readySession().configuration?.compatibility?.verdict)
+            f.name()
+        }
+    }
+
     @Test fun aDeviceTooOldForTheAppIsToldByTheStepsEvenWhenItSaysOk() {
         val f = ConfigurationFixture(profile = 5, answerCompatibility = false)
         f.compatible(io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply(

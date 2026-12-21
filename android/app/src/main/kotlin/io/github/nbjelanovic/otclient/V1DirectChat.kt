@@ -66,6 +66,8 @@ internal object V1DirectChatRules {
     /** I-332: an action the person tapped (End chat, Block, Accept and the like) that could not go to the device. */
     const val ACTION_NOT_CONNECTED = "Your device isn't connected. Try again when it is."
     const val ACTION_APP_BUSY = "MeshTrail was busy. Try again."
+    /** D-354: the version check found the app or the device must be updated first. */
+    const val ACTION_UPDATE_NEEDED = "Not done: the app or your device needs an update first."
     /** I-332: an Approve or Reject that waited its turn while the device's request changed or closed. */
     const val APPROVAL_CHANGED = "That request is no longer open."
     /** I-388: an End chat or Block the link dropped before the device confirmed it; the chat stays as it was. */
@@ -1195,6 +1197,33 @@ internal class BleDirectSession(
         val texts = sends.mapNotNull { store.model.withdraw(binding, it.text.messageId) }
         if (texts.isEmpty()) return
         store.refuse(V1DirectSendGuard.PAUSED, binding, V1DirectChatRules.unsent(V1DirectSendGuard.PAUSED.notice, texts))
+        changed()
+    }
+
+    /**
+     * #581 review: what waits for the lane never goes once an update is needed. Texts are marked not sent (they can
+     * be sent again later); a waiting action is undone and the chat says why.
+     */
+    fun dropWaiting(notice: String) {
+        if (closed) return
+        val waiting = userNext
+        val sends = statusNext + textNext
+        if (waiting == null && sends.isEmpty()) return
+        userNext = null
+        userNextSlot = null
+        statusNext.clear()
+        textNext.clear()
+        when (waiting) {
+            is CompanionDirectCommand.Send -> store.model.conversations.firstOrNull { it.slot == waiting.text.slot }
+                ?.let { store.model.notSent(it.binding, waiting.text.messageId) }
+            null -> Unit
+            else -> abandon(waiting)
+        }
+        sends.forEach { send ->
+            store.model.conversations.firstOrNull { it.slot == send.text.slot }
+                ?.let { store.model.notSent(it.binding, send.text.messageId) }
+        }
+        notify(notice)
         changed()
     }
 
