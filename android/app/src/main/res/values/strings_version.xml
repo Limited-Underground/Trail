@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- D-352, D-354: the version check between this app and the device. -->
+<resources>
+    <string name="version_update_app_title">Update the MeshTrail app</string>
+    <string name="version_update_app_body">Your device needs a newer MeshTrail app. Until then your messages stay readable, but nothing can be sent.</string>
+    <string name="version_update_device_title">Update your device</string>
+    <string name="version_update_device_body">This app needs newer software on your device. Until then your messages stay readable, but nothing can be sent.</string>
+    <string name="version_app_step">App protocol step: %1$d</string>
+    <string name="version_device_step">Device protocol step: %1$d</string>
+    <string name="version_device_step_unknown">Device protocol step: not reported</string>
+</resources>

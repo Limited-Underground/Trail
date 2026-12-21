@@ -17,6 +17,8 @@ data class BleConfigurationState(
     val publiclyDiscoverable: Boolean? = null,
     val publicRevision: ULong? = null,
     val notice: String = "Device settings are unavailable.",
+    /** D-352: what the version check found; null before it is asked (or on a profile that has none). */
+    val compatibility: V1DeviceCompatibility? = null,
 ) {
     override fun toString() = "BleConfigurationState(available=$available, busy=$busy, name=redacted)"
 }
@@ -68,6 +70,8 @@ internal class BleConfigurationSession(
     )
     private var locationPending: LocationPending? = null
     private var namePending: V1NameRequest? = null
+    /** D-352: the version check in flight. */
+    private var compatibilityExchange: UInt? = null
     private var timeExchange: UInt? = null
     private var challenge: ULong? = null
     private var closed = false
@@ -132,7 +136,13 @@ internal class BleConfigurationSession(
         return !closed && !busy && groupLocationsPollable && groupLocations?.poll(locationGroupIds()) == true
     }
 
-    val busy: Boolean get() = namePending != null || timeExchange != null || regionPending != null ||
+    val busy: Boolean get() = compatibilityExchange != null || busyExceptCompatibility
+
+    /**
+     * #581 review: the version check holds only this session's own commands. Factory reset, status actions and the
+     * paired conversation go on while it waits (up to 6 s on a device that never answers it).
+     */
+    val busyExceptCompatibility: Boolean get() = namePending != null || timeExchange != null || regionPending != null ||
         publicPending != null || groups?.busy == true || locationPending != null || groupMessages?.busy == true ||
             groupLocations?.busy == true || direct?.busy == true
 
@@ -318,6 +328,72 @@ internal class BleConfigurationSession(
         pending.result(reply)
     }
 
+    /**
+     * D-352: the version check, the first command on a profile 5 link. The device answers with its step, the oldest
+     * app step it serves and its features; until then the other commands wait.
+     */
+    fun checkCompatibility(): Boolean {
+        if (closed || !isCurrent() || busy || minorVersion != CompanionPublicProfileCodec.PROFILE) return false
+        val payload = CompanionCompatibilityCodec.encodeRequest() ?: return false
+        val exchange = allocate() ?: return false
+        if (!isCurrent()) return false
+        compatibilityExchange = exchange
+        update(state.copy(busy = true, compatibility = V1DeviceCompatibility.CHECKING))
+        return transmit(CompanionCompatibilityCodec.REQUEST_KIND, exchange, payload)
+    }
+
+    /** The version check found the app or the device must be updated: only name, time and status reads go on. */
+    val updateNeeded: Boolean get() = state.compatibility?.updateNeeded == true
+
+    private fun finishCompatibility(reply: CompanionCompatibilityReply?) {
+        compatibilityExchange = null
+        found(V1DeviceCompatibility.from(reply))
+    }
+
+    private fun found(compatibility: V1DeviceCompatibility) {
+        update(state.copy(busy = busy, compatibility = compatibility))
+        if (compatibility.updateNeeded) dropWaitingForUpdate()
+    }
+
+    /**
+     * #581 review: what the person tapped while the version check was out never goes once an update is needed. Each
+     * says so where it was tapped, as when the link closes; nothing waits for the whole session.
+     */
+    private fun dropWaitingForUpdate() {
+        groupMessages?.dropWaiting(V1GroupSendGuard.UPDATE_NEEDED)
+        groups?.dropWaiting(GROUP_ACTION_UPDATE_NEEDED)
+        direct?.dropWaiting(V1DirectChatRules.ACTION_UPDATE_NEEDED)
+        update(state.copy(busy = busy))
+    }
+
+    /**
+     * #581 review: a version check answer this app can't read (a later version, an unknown status) comes from a device
+     * newer than this app: "Update the MeshTrail app", never a dropped link. True when it answered a command of ours.
+     */
+    /**
+     * #581 bench: the device refused the version check's write. A device from before the version check refuses the
+     * unknown kind; it is served as before, with every feature, at once (TRANSITION, remove before the V1 release).
+     */
+    fun compatibilityRefused(): Boolean {
+        if (closed || !isCurrent() || compatibilityExchange == null) return false
+        finishCompatibility(null)
+        return true
+    }
+
+    fun unreadableCompatibility(exchange: UInt): Boolean {
+        if (closed || !isCurrent() || exchange == 0u || pendingExchange() != exchange) return false
+        val newer = V1DeviceCompatibility(V1CompatibilityVerdict.APP_UPDATE_NEEDED)
+        if (compatibilityExchange == exchange) {
+            compatibilityExchange = null
+            found(newer)
+            return true
+        }
+        update(state.copy(compatibility = newer))
+        lost(exchange)
+        dropWaitingForUpdate()
+        return true
+    }
+
     fun readRegion(): Boolean = startRegion(CompanionRegionPayload(1))
     fun writeRegion(selectionId: Int): Boolean {
         if(RegionSelectionCatalog.find(selectionId)==null) return false
@@ -382,11 +458,26 @@ internal class BleConfigurationSession(
         val wire=CompanionConfigurationCodec.encodeFrame(CompanionConfigurationFrame(kind,context.sessionNonce,id,payload,minorVersion),allowProfile06=allowProfile06)
             ?: return false
         if(write(wire)) return true
+        if(compatibilityExchange==id) { finishCompatibility(null); return false }
         if(namePending?.exchangeId==id || timeExchange==id || regionPending?.exchange==id || publicPending?.exchange==id) lost(id)
         return false
     }
     fun receive(frame: CompanionConfigurationFrame): Boolean {
         if(closed || !isCurrent() || minorVersion==6 && !allowProfile06 || frame.sessionNonce!=context.sessionNonce || frame.minorVersion!=minorVersion) return false
+        if (frame.kind == CompanionCompatibilityCodec.RESPONSE_KIND) {
+            val reply = CompanionCompatibilityCodec.decodeReply(frame.payload) ?: return false
+            if (compatibilityExchange == frame.exchangeId) {
+                finishCompatibility(reply)
+                return true
+            }
+            // D-352: a device that no longer serves this app answers any other command with the version check's
+            // reply (app_update_needed) instead of that command's result.
+            if (pendingExchange() != frame.exchangeId || reply.status != CompanionCompatibilityStatus.APP_UPDATE_NEEDED) return false
+            update(state.copy(compatibility = V1DeviceCompatibility.from(reply)))
+            lost(frame.exchangeId)
+            dropWaitingForUpdate()
+            return true
+        }
         if (frame.kind == CompanionLocationCodec.RESPONSE_KIND) {
             val pending = locationPending ?: return false
             if (pending.exchange != frame.exchangeId) return false
@@ -491,6 +582,11 @@ internal class BleConfigurationSession(
     }
     fun lost(exchange: UInt) {
         if(closed || !isCurrent()) return
+        if (compatibilityExchange == exchange) {
+            // No answer: a device from before the version check (remove before the V1 release).
+            finishCompatibility(null)
+            return
+        }
         locationPending?.takeIf { it.exchange == exchange }?.let {
             finishLocation(it, null)
             return
@@ -521,7 +617,7 @@ internal class BleConfigurationSession(
             update(state.copy(busy=false,notice="Couldn't confirm the time change.\nTry again."))
         }
     }
-    fun pendingExchange(): UInt? = namePending?.exchangeId ?: timeExchange ?: regionPending?.exchange ?:
+    fun pendingExchange(): UInt? = compatibilityExchange ?: namePending?.exchangeId ?: timeExchange ?: regionPending?.exchange ?:
         publicPending?.exchange ?: groups?.pendingExchange ?: locationPending?.exchange ?: groupMessages?.pendingExchange ?:
         groupLocations?.pendingExchange ?: direct?.pendingExchange
     fun close() {
@@ -533,7 +629,7 @@ internal class BleConfigurationSession(
         val pending = locationPending
         locationPending = null
         state=clearPublic(state).copy(available=false,busy=false,publicProfileAvailable=false,suggestedDeviceName=null)
-        regionPending=null;publicPending=null;namePending=null;timeExchange=null;challenge=null
+        regionPending=null;publicPending=null;namePending=null;timeExchange=null;challenge=null;compatibilityExchange=null
         pending?.result?.invoke(null)
         names.lifecycle(context,V1NameLifecycle.DISCONNECTED)
     }

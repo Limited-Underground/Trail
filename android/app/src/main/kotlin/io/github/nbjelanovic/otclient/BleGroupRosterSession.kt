@@ -13,6 +13,8 @@ import io.github.nbjelanovic.otprotocol.CompanionGroupStatus
 private const val MAX_MEMBERS = 6
 /** Shown when a kept group action no longer fits once its turn comes (I-202); the same words as a refused tap. */
 internal const val GROUP_ACTION_NOT_STARTED = "The group request could not start. Try refreshing again."
+/** D-354: a group action tapped while the version check was out, when it found an update is needed. */
+internal const val GROUP_ACTION_UPDATE_NEEDED = "Not done: the app or your device needs an update first."
 /** I-199 (D-307): Create or Join when the device has no message records left for another group. */
 internal const val GROUP_RECORDS_FULL = "This device has kept records of too many groups. A device reset clears them."
 /** I-199: Create or Join when the device could not check or read its group storage. */
@@ -358,6 +360,14 @@ internal class BleGroupRosterSession(
         }
         // I-202: a tapped action goes before the remaining reads; the roster read after it asks for them again.
         if (waiting != null) pairsQueue.clear() else askPairs()
+    }
+
+    /** #581 review: the kept action never goes; the notice says why. */
+    fun dropWaiting(notice: String) {
+        if (waiting == null) return
+        waiting = null
+        state = state.copy(busy = busy, notice = notice)
+        changed()
     }
 
     fun close() {
