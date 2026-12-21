@@ -110,3 +110,11 @@ internal fun v1TabsPerRow(count: Int, fits: (Int) -> Boolean): Int =
     (count downTo 1).firstOrNull { count % it == 0 && fits(it) } ?: 1
 
 private val TAB_LABEL_PADDING = 4.dp
+
+/** Visual Batch 2 item 2.10 (D-349): the back arrow alone, for a chat's title bar. [label] is what TalkBack says. */
+@Composable
+internal fun V1BackArrowButton(label: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    IconButton(onClick = onBack, modifier = modifier.size(48.dp).semantics { contentDescription = label }) {
+        Icon(V1BackArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
+    }
+}

@@ -102,7 +102,7 @@ class V1MessagesUiTest {
         ui.onNodeWithText("Open").assertIsDisplayed()
         ui.onNodeWithText("Open").performClick()
         ui.waitForIdle()
-        ui.onNodeWithText("Back").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back to Messages").assertIsDisplayed()
         ui.onAllNodesWithText("Open").assertCountEquals(0)
         ui.onAllNodesWithContentDescription(V1_UNREAD_MESSAGES_DESCRIPTION, useUnmergedTree = true).assertCountEquals(0)
         assertEquals(3L, V1ConversationReadMark(app).load())
@@ -152,7 +152,7 @@ class V1MessagesUiTest {
         ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {}, initiallyOpen = true,
             textMessages = V1TextState(V1QuickStatusRecipient())) } }
         ui.onNodeWithText("Message").performTextInput("Half written")
-        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Back to Messages").performClick()
         ui.onNodeWithText(V1_PAIRED_CONVERSATION_NAME).performClick()
         ui.onNodeWithText("Half written").assertExists()
     }
@@ -178,7 +178,7 @@ class V1MessagesUiTest {
         ui.onNodeWithText("Cancel").performScrollTo().performClick()
         ui.runOnIdle { assertEquals(V1DirectAction.Decline, actions.last()) }
         state = V1DirectChatState(available = true)
-        ui.onNodeWithText("Back to Messages").performClick()
+        ui.onNodeWithContentDescription("Back to Messages").performClick()
         ui.onNodeWithText("Enter code").performClick()
         ui.onNodeWithTag(V1_DIRECT_CODE_TAG).performTextInput("12345")
         ui.onNodeWithText("Connect").assertIsNotEnabled()
@@ -263,7 +263,7 @@ class V1MessagesUiTest {
     @Test fun aTappedNotificationOpensTheConversation() {
         V1ConversationOpenRequests.from(Intent(V1ConversationOpenRequests.ACTION_OPEN_CONVERSATION))
         showApp(pairedApp(history.take(2)))
-        ui.onNodeWithText("Back").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back to Messages").assertIsDisplayed()
         ui.onNodeWithText("Late 8").assertIsDisplayed()
         org.junit.Assert.assertNull(V1ConversationOpenRequests.pending.value)
     }
@@ -292,7 +292,7 @@ class V1MessagesUiTest {
             ui.onNodeWithText("Late 8").assertIsDisplayed()
             ui.onAllNodesWithText("Open diagnostics").assertCountEquals(0)
             org.junit.Assert.assertNull(V1ConversationOpenRequests.pending.value)
-            ui.onNodeWithText("Back").performClick()
+            ui.onNodeWithContentDescription("Back to Messages").performClick()
             ui.waitForIdle()
         }
     }

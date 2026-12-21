@@ -17,6 +17,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -113,8 +114,7 @@ internal fun V1ContactsScreen(
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to Messages") }
-        Text(V1ContactsText.TITLE, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
+        V1PageHeader(V1ContactsText.TITLE, stringResource(R.string.back_label_messages), onBack) // Visual Batch 2 item 2.10 (D-349)
         Text(V1ContactsText.INTRO, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (people.isEmpty() && blocked.isEmpty()) Text(V1ContactsText.EMPTY)
         if (people.isNotEmpty()) Column(Modifier.fillMaxWidth()) {

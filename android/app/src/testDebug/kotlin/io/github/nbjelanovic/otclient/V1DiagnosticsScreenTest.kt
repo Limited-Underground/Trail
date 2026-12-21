@@ -3,6 +3,7 @@ package io.github.nbjelanovic.otclient
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -50,7 +51,7 @@ class V1DiagnosticsScreenTest {
         ui.onNodeWithText("Signal at the device").performScrollTo().assertIsDisplayed()
         assertEquals(listOf(true), requests)
 
-        ui.onNodeWithText("Back to settings").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Back to settings").performClick()
         ui.waitForIdle()
         assertEquals(listOf(true, false), requests)
         ui.onNodeWithText("Open diagnostics").performScrollTo().assertIsDisplayed()
