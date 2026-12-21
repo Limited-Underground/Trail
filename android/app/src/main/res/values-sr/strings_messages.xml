@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Messages). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="messages_no_conversations">Започните разговор са неким у близини или се придружите групи на картици Група. Ваши разговори се појављују овде.</string>
+    <string name="messages_no_conversations_title">Још нема разговора</string>
+    <string name="messages_no_messages">Још нема порука</string>
+    <string name="messages_preview_status">Брзи статус: %1$s</string>
+    <string name="messages_preview_you">Ви: %1$s</string>
+    <string name="messages_queue_failed">Порука није могла да се стави у ред. Ваш нацрт је још овде.</string>
+    <string name="messages_status_waiting">Чека се да уређај потврди ваш статус.</string>
+    <string name="messages_status_check">Проверите да ли је статус стигао пре него што га поново пошаљете.</string>
+    <string name="messages_empty_chat">Још нема порука. Напишите прву испод.</string>
+    <string name="messages_status_message">Статус поруке: %1$s</string>
+    <string name="messages_status_earlier">Ранија веза: %1$s</string>
+    <string name="messages_received_status">Примљени статус: %1$s</string>
+    <string name="messages_queue_unavailable">Сачуване поруке нису могле да се отворе ни ажурирају.</string>
+    <string name="messages_templates_unreadable">MeshTrail није могао да прочита ваше сачуване брзе поруке.</string>
+    <string name="messages_quick_title">Брзе поруке</string>
+    <string name="messages_quick_done">Готово</string>
+    <string name="messages_quick_body">Брзи статуси иду на други упарени уређај.\nСачуване поруке остају на овом телефону док их не пошаљете.</string>
+    <string name="messages_draft_kept">Ваш нацрт је још овде јер MeshTrail није могао да потврди чување.</string>
+    <string name="messages_quick_label_new">Ваша брза порука</string>
+    <string name="messages_quick_label_edit">Уреди брзу поруку</string>
+    <string name="messages_quick_stale">Ова брза порука се променила. Откажите уређивање пре него што је поново изаберете.</string>
+    <string name="messages_quick_invalid">Унесите другу поруку од 1–160 знакова обичног текста.</string>
+    <string name="messages_quick_counter">%1$d/160 · %2$d/12 сопствених порука</string>
+    <string name="messages_quick_save_new">Сачувај брзу поруку</string>
+    <string name="messages_quick_save_edit">Сачувај промене</string>
+    <string name="messages_quick_cancel">Откажи уређивање</string>
+</resources>

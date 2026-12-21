@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- I-120: the Messages screen. -->
+<resources>
+    <string name="messages_no_conversations">Start a chat with someone next to you, or join a group on the Group tab. Your conversations show up here.</string>
+    <string name="messages_no_conversations_title">No conversations yet</string>
+    <string name="messages_no_messages">No messages yet</string>
+    <string name="messages_preview_status">Quick status: %1$s</string>
+    <string name="messages_preview_you">You: %1$s</string>
+    <string name="messages_queue_failed">Couldn\'t queue this message. Your draft is still here.</string>
+    <string name="messages_status_waiting">Waiting for the device to confirm your status.</string>
+    <string name="messages_status_check">Check whether your status arrived before sending it again.</string>
+    <string name="messages_empty_chat">No messages yet. Write the first one below.</string>
+    <string name="messages_status_message">Message status: %1$s</string>
+    <string name="messages_status_earlier">Earlier connection: %1$s</string>
+    <string name="messages_received_status">Received status: %1$s</string>
+    <string name="messages_queue_unavailable">Saved messages couldn\'t be opened or updated.</string>
+    <string name="messages_templates_unreadable">MeshTrail couldn\'t read your saved quick messages.</string>
+    <string name="messages_quick_title">Quick messages</string>
+    <string name="messages_quick_done">Done</string>
+    <string name="messages_quick_body">Quick statuses go to the other paired device.\nSaved messages stay on this phone until you send them.</string>
+    <string name="messages_draft_kept">Your draft is still here because MeshTrail couldn\'t confirm the save.</string>
+    <string name="messages_quick_label_new">Your quick message</string>
+    <string name="messages_quick_label_edit">Edit quick message</string>
+    <string name="messages_quick_stale">This quick message changed. Cancel the edit before choosing it again.</string>
+    <string name="messages_quick_invalid">Enter a different message with 1–160 characters of plain text.</string>
+    <string name="messages_quick_counter">%1$d/160 · %2$d/12 custom messages</string>
+    <string name="messages_quick_save_new">Save quick message</string>
+    <string name="messages_quick_save_edit">Save changes</string>
+    <string name="messages_quick_cancel">Cancel edit</string>
+</resources>

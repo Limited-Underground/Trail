@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Messages). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="messages_no_conversations">Empieza un chat con alguien cercano o únete a un grupo en la pestaña Grupo. Tus conversaciones aparecen aquí.</string>
+    <string name="messages_no_conversations_title">Aún no hay conversaciones</string>
+    <string name="messages_no_messages">Aún no hay mensajes</string>
+    <string name="messages_preview_status">Estado rápido: %1$s</string>
+    <string name="messages_preview_you">Tú: %1$s</string>
+    <string name="messages_queue_failed">No se pudo poner en cola este mensaje. Tu borrador sigue aquí.</string>
+    <string name="messages_status_waiting">Esperando a que el dispositivo confirme tu estado.</string>
+    <string name="messages_status_check">Comprueba si tu estado llegó antes de enviarlo otra vez.</string>
+    <string name="messages_empty_chat">Aún no hay mensajes. Escribe el primero abajo.</string>
+    <string name="messages_status_message">Estado del mensaje: %1$s</string>
+    <string name="messages_status_earlier">Conexión anterior: %1$s</string>
+    <string name="messages_received_status">Estado recibido: %1$s</string>
+    <string name="messages_queue_unavailable">No se pudieron abrir ni actualizar los mensajes guardados.</string>
+    <string name="messages_templates_unreadable">MeshTrail no pudo leer tus mensajes rápidos guardados.</string>
+    <string name="messages_quick_title">Mensajes rápidos</string>
+    <string name="messages_quick_done">Listo</string>
+    <string name="messages_quick_body">Los estados rápidos van al otro dispositivo emparejado.\nLos mensajes guardados se quedan en este teléfono hasta que los envíes.</string>
+    <string name="messages_draft_kept">Tu borrador sigue aquí porque MeshTrail no pudo confirmar el guardado.</string>
+    <string name="messages_quick_label_new">Tu mensaje rápido</string>
+    <string name="messages_quick_label_edit">Editar mensaje rápido</string>
+    <string name="messages_quick_stale">Este mensaje rápido cambió. Cancela la edición antes de elegirlo otra vez.</string>
+    <string name="messages_quick_invalid">Escribe un mensaje distinto de 1–160 caracteres de texto simple.</string>
+    <string name="messages_quick_counter">%1$d/160 · %2$d/12 mensajes propios</string>
+    <string name="messages_quick_save_new">Guardar mensaje rápido</string>
+    <string name="messages_quick_save_edit">Guardar cambios</string>
+    <string name="messages_quick_cancel">Cancelar edición</string>
+</resources>
