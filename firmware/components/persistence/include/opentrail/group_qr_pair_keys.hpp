@@ -100,7 +100,8 @@ public:
     // having started lanes. A no-op when already marked.
     [[nodiscard]] GroupQrPairKeyError mark_lanes_started(std::size_t group_slot, std::size_t peer_slot,
                                                          const identity::roster::Digest& transaction);
-    // Stop Trust: every key of that group is overwritten.
+    // Stop Trust: every key of that group is overwritten, a staged join of
+    // that group included (#546 review).
     [[nodiscard]] GroupQrPairKeyError wipe_group(std::uint64_t group);
 
 private:

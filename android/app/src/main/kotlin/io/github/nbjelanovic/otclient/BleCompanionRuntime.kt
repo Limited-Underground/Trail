@@ -413,6 +413,11 @@ data class BleDeviceParameterReading(
     val requestedAtMillis: Long,
     /** I-242: when the last page arrived, on the same clock; ages on the Diagnostics screen count from here. */
     val receivedAtMillis: Long = requestedAtMillis,
+    /**
+     * D-339 item 1.5: the radio counters of the reading before this one on the same link, so the strip's LoRa arrows
+     * light when they went up. Null for the first reading of a link, or when the one before had none.
+     */
+    val previousRadio: io.github.nbjelanovic.otprotocol.DeviceParameterRadioCounters? = null,
 )
 
 /** I-242: the phone-side Bluetooth signal of the current link, read only while Diagnostics is open. */
@@ -1552,11 +1557,20 @@ class BleCompanionRuntime(
             (pairing is BoardPairingState.Result && pairing.result.state == CompanionPairingState.PAIRED_LOCAL))
             PAIRING_STATUS_REFRESH_INTERVAL_MILLIS
             else STATUS_REFRESH_INTERVAL_MILLIS
-        return if (diagnosticsActive) minOf(normal, DIAGNOSTICS_REFRESH_INTERVAL_MILLIS) else normal
+        return if (diagnosticsActive || radioWatched()) minOf(normal, DIAGNOSTICS_REFRESH_INTERVAL_MILLIS) else normal
     }
 
     private fun parameterRefreshInterval(): Long =
-        if (diagnosticsActive) DIAGNOSTICS_REFRESH_INTERVAL_MILLIS else STATUS_REFRESH_INTERVAL_MILLIS
+        if (diagnosticsActive || radioWatched()) DIAGNOSTICS_REFRESH_INTERVAL_MILLIS else STATUS_REFRESH_INTERVAL_MILLIS
+
+    /**
+     * D-339 item 1.5: the strip's LoRa arrows follow the device's radio counters. While an app screen (and so the
+     * strip) is in front and the device reports those counters, its readings come every
+     * [DIAGNOSTICS_REFRESH_INTERVAL_MILLIS]. A device that reports none keeps the normal pace: no extra reads. The
+     * reads go through the same status lane, which waits while a text, chat or group request is out.
+     */
+    private fun radioWatched(): Boolean = statusRefreshForeground &&
+        (state as? BleRuntimeState.Ready)?.session?.deviceParameters?.snapshot?.radioCounters != null
 
     private fun requestStatusRefresh() {
         val packetParameters = canPollPacketParameters()
@@ -1648,7 +1662,8 @@ class BleCompanionRuntime(
         val previous = ready.session.deviceParameters?.snapshot
         if (record != null && (previous == null || record.sequence > previous.sequence)) {
             publish(BleRuntimeState.Ready(ready.session.copy(
-                deviceParameters = BleDeviceParameterReading(record, pending.startedAtMillis, now),
+                deviceParameters = BleDeviceParameterReading(record, pending.startedAtMillis, now,
+                    previousRadio = previous?.radioCounters?.value),
             )))
             runCatching { deviceParameterObserver(record) }
         }

@@ -1714,6 +1714,7 @@ class AndroidBluetoothGattFacade(
         ) {
             val callbackAt = SystemClock.elapsedRealtime()
             postToMain {
+                if (owns(callbackGatt)) V1LinkActivity.received()  // D-339 item 1.4
                 protocolInfoDiagnostics.record(ProtectedProtocolInfoDiagnosticOrigin.STREAM_CALLBACK,
                     if (owns(callbackGatt)) ProtectedProtocolInfoDiagnosticOutcome.CALLBACK_OBSERVED
                     else ProtectedProtocolInfoDiagnosticOutcome.IGNORED_STALE,
@@ -1750,7 +1751,7 @@ class AndroidBluetoothGattFacade(
             current: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray,
-        ): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ): Boolean = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             current.writeCharacteristic(
                 characteristic,
                 value.copyOf(),
@@ -1760,7 +1761,7 @@ class AndroidBluetoothGattFacade(
             characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
             characteristic.value = value.copyOf()
             current.writeCharacteristic(characteristic)
-        }
+        }).also { written -> if (written) V1LinkActivity.sent() }  // D-339 item 1.4
 
         private fun beginGattOperation(
             platformOperation: AndroidBlePlatformOperation,
