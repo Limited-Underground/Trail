@@ -4405,6 +4405,84 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun aTextWrittenWhileThisPhonesDeviceIsOffGoesOnceWhenItIsBack() {
+        // I-442 (2026-12-21 bench, A10 R7): board A off, phone A writes `r3`; Send was turned off. D-264: the phone
+        // keeps the text ("Not delivered yet. Trying again.") and it goes by itself, once, when board A is back.
+        val store = V1DirectChatStore()
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, directChat = { _, _ -> }, directStore = store)
+        f.name(); f.clock()
+        val owner = assertNotNull(f.owner)
+        val observation = checkNotNull(owner.observe {})
+        val peer = ByteArray(32) { (it + 1).toByte() }
+        val scope = ByteArray(32) { (it + 0x41).toByte() }
+        val binding = CompanionDirectBinding(peer, scope)
+        val taken = mutableListOf<String>()
+        fun result(size: Int, op: CompanionDirectOperation, status: CompanionDirectStatus = CompanionDirectStatus.OK) =
+            ByteArray(size).also {
+                "OTDC".encodeToByteArray().copyInto(it); it[4] = 1; it[5] = op.wire.toByte(); it[6] = status.wire.toByte()
+            }
+        fun le(bytes: ByteArray) = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun board(c: CompanionDirectCommand): ByteArray = when (c) {
+            is CompanionDirectCommand.Read -> if (c.slot != 0) BleDirectSessionTest.readEmpty(c.slot)
+                else result(8 + 12 + 64, CompanionDirectOperation.READ).also {
+                    it[9] = CompanionDirectState.READY.wire.toByte(); le(it).putLong(12, 3L)
+                    peer.copyInto(it, 20); scope.copyInto(it, 52)
+                }
+            is CompanionDirectCommand.ReadBlocked -> BleDirectSessionTest.blocked(c.slot, null)
+            is CompanionDirectCommand.Send -> { taken += c.text.text; result(8, CompanionDirectOperation.SEND) }
+            is CompanionDirectCommand.PollDelivery -> result(24, CompanionDirectOperation.DELIVERY).also {
+                it[9] = CompanionDirectDelivery.COLLECTED.wire.toByte()
+                le(it).putLong(12, 3L).putInt(20, c.messageId.toInt())
+            }
+            is CompanionDirectCommand.PollReceived -> result(8, CompanionDirectOperation.RECEIVED, CompanionDirectStatus.BUSY)
+            is CompanionDirectCommand.PollLocation -> result(8, CompanionDirectOperation.LOCATION, CompanionDirectStatus.BUSY)
+            is CompanionDirectCommand.Collected -> result(8, CompanionDirectOperation.COLLECTED)
+            else -> error("unexpected $c")
+        }
+        var served: Pair<Any, UInt>? = null
+        fun serve() {
+            repeat(200) {
+                val connection = f.facade.connections.last()
+                if (connection.closed || connection.commands.isEmpty()) return
+                val frame = f.last()
+                if (served == (connection to frame.exchangeId)) return
+                served = connection to frame.exchangeId
+                when (frame.kind) {
+                    0x0c -> f.respond(0x90, board(checkNotNull(CompanionDirectConfigurationCodec.decodeCommand(frame.payload))))
+                    1 -> f.readySession().snapshot.let { f.statusReply(it.copy(revision = it.revision + 1)) }
+                    else -> error("unexpected request kind ${frame.kind}")
+                }
+            }
+            error("the phone kept asking")
+        }
+        fun runFor(millis: Long) = repeat((millis / 1_000).toInt()) { f.scheduler.advanceBy(1_000); serve() }
+        val chat = { owner.state.directChat.chats.single() }
+        serve()
+        assertTrue(chat().conversation.composerEnabled)
+
+        // Board A is switched off: the link drops and the phone looks for it.
+        val connections = f.facade.connections.size
+        f.facade.connections.last().emit(BleGattEvent.Disconnected)
+        assertFalse(f.runtime.state is BleRuntimeState.Ready)
+        assertTrue(owner.submitDirectAction(V1DirectAction.Send(binding, "r3")), "kept, not turned away")
+        val kept = chat().messages.last()
+        assertEquals("r3", kept.text)
+        assertEquals("Not delivered yet. Trying again.", V1DirectChatRules.deliveryText(kept))
+        assertNull(owner.state.directChat.noticeFor(binding))
+        assertFalse("r3" in taken)
+
+        // About a minute later board A is back: the chat is Ready again and `r3` goes by itself, once.
+        repeat(20) { if (f.facade.connections.size == connections) f.scheduler.runNext() }
+        f.negotiate(18u); f.name(); f.clock()
+        serve()
+        runFor(10_000)
+        assertEquals(listOf("r3"), taken, "sent once, after the reconnect")
+        assertTrue(V1DirectChatPause.acknowledged(chat().messages.last()), "it reached the other phone")
+        observation.close()
+        owner.close()
+    }
+
+    @Test
     fun endChatTappedWhileTheBoardStatusIsReadGoesOnceTheReadEnds() {
         // I-332 (found with I-330): End chat, Block, Accept and the other chat actions tapped while the phone read
         // the board's status (about 3 s every half minute) were turned away by the runtime with no word.

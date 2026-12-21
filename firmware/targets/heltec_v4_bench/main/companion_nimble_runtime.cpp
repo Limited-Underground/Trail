@@ -1583,7 +1583,8 @@ CompanionBleRuntimeError start_companion_nimble_runtime(
         correlation_issuer,
         authorization_authority,
         // D-353: the feature bits in the Protocol Info.
-        CompanionGattAuthorizationPolicy{5000, 30000, ::opentrail::target::heltec_v4_bench::kBoardDeviceFeatures}};
+        CompanionGattAuthorizationPolicy{5000, 30000, ::opentrail::target::heltec_v4_bench::kBoardDeviceFeatures,
+                                         ::opentrail::target::heltec_v4_bench::kBoardOldestAppStep}};
     g_v1_bond_adapter = &bond_adapter;
     g_v1_owner_bridge = &owner_bridge;
     g_callback_adapter = &callback_adapter;

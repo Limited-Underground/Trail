@@ -748,6 +748,17 @@ class BleCompanionRuntime(
      */
     private fun submitDirectSend(action: V1DirectAction.Send): Boolean {
         val session = configurationSession?.takeIf { state is BleRuntimeState.Ready }
+        // I-442 (2026-12-21 bench, A10 R7): with this phone's device off, a text in a chat that was Ready is kept on the
+        // phone and goes by itself once the chat is back (D-264), instead of Send being turned off.
+        if (session == null && !deliveringObserver) {
+            var refused: V1DirectSendGuard? = null
+            if (directChatStore.model.sendLater(action.binding, action.text) { refused = it }) return true
+            // Not a Ready chat, or paused: the usual "not connected" refusal; a text that can't be sent says so.
+            refused?.takeIf { it != V1DirectSendGuard.CHAT_NOT_READY && it != V1DirectSendGuard.NOT_CONNECTED }?.let {
+                directChatStore.refuse(it, action.binding)
+                return false
+            }
+        }
         val guard = when {
             session == null -> V1DirectSendGuard.NOT_CONNECTED
             deliveringObserver -> V1DirectSendGuard.APP_BUSY

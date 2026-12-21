@@ -183,6 +183,8 @@ struct CompanionGattAuthorizationPolicy {
     std::uint64_t claim_timeout_ms{30000};
     // D-353: the feature bits this board advertises in its Protocol Info.
     std::uint64_t device_features{0};
+    // I-441: the oldest app step this board serves, as its dispatcher uses it.
+    std::uint16_t oldest_app_step{kOldestAppStep};
 };
 
 enum class CompanionGattAuthorizationPhase : std::uint8_t {
