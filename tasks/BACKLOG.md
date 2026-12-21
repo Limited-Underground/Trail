@@ -3,7 +3,12 @@
 This is the task register. Rows retain their existing identifiers, status and
 acceptance boundaries; historical evidence within a row remains tied to its
 recorded checkpoint. Use [current project status](../docs/PROJECT_STATUS.md) for
-today's priorities and the [progress log](../docs/PROGRESS_LOG.md) for dated updates.
+today's priorities, the [progress records](../docs/progress/README.md) and the
+[progress log](../docs/PROGRESS_LOG.md) for dated updates.
+
+A new task registers itself in its own progress record with a line
+`Registers: OT-nnnn — <scope>`; don't add a row here. Edit this file only when
+the backlog itself changes, such as an acceptance gate.
 The [complete pre-cleanup backlog](../docs/history/BACKLOG_BEFORE_CLEANUP_2026-09-08.md)
 preserves all removed summaries and superseded sequencing; see the
 [archive navigation map](../docs/history/README.md).
@@ -172,7 +177,8 @@ not active release commitments and earn no V1, V1.5, or V2 progress credit.
 
 | ID | Status | Task | Acceptance evidence |
 | --- | --- | --- | --- |
-| OT-0534 | host-tested in topic; phone and board check pending (arrows need firmware with radio counters) | The strip shows a satellite, a device-phone link with real Bluetooth traffic, and LoRa arrows from the radio counters (visual Batch 1, items 1.3-1.5, D-339) (D-339; #100) | Strip: satellite icon by GPS state, device-phone link icon with dots only after real Bluetooth traffic, LoRa arrows lit from the device's radio counters (3 s readings only while counters are reported and a screen is in front). [Progress](../docs/PROGRESS_LOG.md#ot-0534-the-strip-shows-a-satellite-a-device-phone-link-with-real-bluetooth-traffic-and-lora-arrows-from-the-radio-counters-visual-batch-1-items-13-15-d-339). |
+| OT-0536 | host-tested in topic; bench pending | End leaves the chat's location sharing choice as it is (I-431 board side, D-335, D-346; #100) | End turned the chat's sharing choice off. Next: bench End with sharing on, then a new chat with the same person and the app's Share On (#553). |
+| OT-0535 | host-tested in topic; bench pending | Group roster views and location upkeep every 10 minutes (I-418; #100) | At 60 s the safety-net readings still cost about 0.9 s a minute with four groups. Next: bench and check no long group pass between roster changes. |
 | OT-0540 | host-tested in topic; bench pending (normal launch and after an update) | The logo screen shows again when Android reopens the app in a new process, as after an update (I-433) (I-433; #100) | The logo's done flag was in saved state, so a task reopened in a new process skipped it. It now follows the app process. [Progress](../docs/PROGRESS_LOG.md#ot-0540-the-logo-screen-shows-again-when-android-reopens-the-app-in-a-new-process-as-after-an-update-i-433). |
 | OT-0539 | host-tested in topic; bench pending | A QR join the devices stopped says it didn't happen and what to do (I-432) (I-432; #100) | A stopped QR join kept the joining phone's "Joining finishes…" note. The note now goes once the device reports the join ended, and the join card says it didn't happen and what to do. [Progress](../docs/PROGRESS_LOG.md#ot-0539-a-qr-join-the-devices-stopped-says-it-didnt-happen-and-what-to-do-i-432). |
 | OT-0541 | host-tested in topic | Firmwright: a pull request that changes a journaled device's files adds a journal entry (I-283, I-227; #370) | `fwr.py check --base --history` rule `journal-missing`: from 2026-12-21, a commit changing a device's `paths` (hooks `config.json`) or records folder needs a new W-nnn entry for that device in the PR, or a `Journal: W-nnn` trailer naming an existing one. Catches device work from sessions the hooks do not run in. `tests/host/firmwright_tests.py` 79 cases pass. [Progress](../docs/PROGRESS_LOG.md#ot-0541-firmwright-a-pull-request-that-changes-a-journaled-devices-files-adds-a-journal-entry-i-283-i-227). |

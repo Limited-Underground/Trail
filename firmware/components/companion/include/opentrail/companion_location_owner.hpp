@@ -66,8 +66,9 @@ public:
     // I-418 (bench 2026-12-19): each look reads the group's roster for every
     // kept group choice (about 230 ms of a pass every 10 s on the bench). A
     // stored roster (group_roster_changed) and an ended chat look at once, so
-    // this period is a safety net and the retry of a failed write.
-    static constexpr std::uint64_t kMaintainMs = 60000;
+    // this period is a safety net and the retry of a failed write. Bench
+    // 2026-12-20: about 210 ms a minute at 60 s: 10 minutes now.
+    static constexpr std::uint64_t kMaintainMs = 600000;
 
     struct Diagnostics {
         std::uint32_t loads{0}, load_failures{0}, writes{0}, write_failures{0}, pruned{0}, cleared{0};
@@ -109,7 +110,8 @@ public:
     // choice holds across new keys.
     [[nodiscard]] location::v1::Share direct_share(std::uint64_t scope_id, std::uint64_t generation,
                                                    std::uint64_t now_ms) noexcept;
-    // End or Block: the chat's choice goes at once.
+    // End or Block: the chat's phone lease goes at once; its kept choice is
+    // left as it is (D-335, D-346) and lapses with the chat at the next upkeep.
     void conversation_ended(std::uint64_t scope_id) noexcept;
     // I-413 (D-286): a chat started again with the same device: a choice on
     // for the old chat is on for the new one (saved), before the old one's End.

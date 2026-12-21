@@ -4,18 +4,31 @@ MeshTrail was called OpenTrail during early development. Older entries keep the 
 
 ## 2026-12-20
 
-### OT-0534 The strip shows a satellite, a device-phone link with real Bluetooth traffic, and LoRa arrows from the radio counters (visual Batch 1, items 1.3-1.5, D-339)
+### OT-0536 End leaves the chat's location sharing choice as it is (I-431 board side, D-335, D-346)
 
-Part of #100. Desk work; no board or phone touched. Owner decisions D-339 (2026-12-20); Portfolio/requirements/APP-VISUAL-CHANGES.md, Batch 1.
+Part of #100. Desk work; no board touched.
 
-- 1.3: the GPS crosshair is now an 18 dp satellite. It is muted while searching (or unknown), primary with two waves once the device has a fix, muted with one wave when the fix is old, and hidden when the device has no GPS (as before). The waves do not move. The count beside it uses the muted text colour. Spoken: "Device GPS has a fix; satellites 9" and so on.
-- 1.4: the Bluetooth rune is now the device (the Device tab's drawing), a line and a phone. Not connected: muted with a broken line. Connecting or reconnecting: a dotted line. Connected: primary with a solid line. For about 1 s after a Bluetooth message, three dots move along the line, toward the device when the phone sends and toward the phone when it receives. Under Remove animations the line brightens instead. The Bluetooth layer reports each write and each message heard (`V1LinkActivity`, at most one update per direction every 250 ms). Spoken: "Device not connected", "Connecting to device" or "Device connected".
-- 1.5: the LoRa arrows now light. `↑` lights when the device's completed LoRa sends went up since the previous reading on the same link, and `↓` when its received frames did. Any change counts, because the 32-bit counters may wrap; the first reading of a link has no baseline. Each arrow stays lit 1.5 s, like the device's own screen. With no radio counters it shows `↑↓—` as before.
-- Reads: while an app screen is in front and the device reports radio counters, the readings come every 3 s, through the same status lane as Diagnostics. That lane waits while a text, chat, group or configuration request is out (`textLaneBusy`), and a text waits at most for one reading in flight. A device that reports no counters keeps the 30 s pace, so release firmware without the counters gets no extra reads. Today only Link Test firmware fills the counters; release firmware needs the firmware change the coordinator gave the firmware session.
-- The owner's review of the renders: the battery now fills in proportion to its percentage (the warning colour at 20 % or less; unknown keeps the empty outline), and not connected is a solid line with a red ✕ in the middle (the theme's error colour) instead of a broken line. Spoken labels unchanged.
-- The owner's GPS icon pick (replacing the first satellite): a satellite on the diagonal (a long panel bar, a square body, a dish facing lower left) with up to three signal arcs. With a fix: 3 arcs for 7 or more satellites, 2 for 4 to 6, 1 for fewer; an old fix 1 arc; primary with a fix, muted otherwise. Searching cycles the arcs 0-1-2-3 every 400 ms while the strip is shown (Remove animations: two faded arcs, still); no GPS data shows no arcs, faded. Spoken: "GPS: strong signal, satellites: 9" and so on, in all ten languages (`V1DeviceStatusStripStateTest.gpsArcsFollowTheFixAndItsSatellites`).
-- Ten new spoken labels in all ten languages.
-- Checks: `V1StatusStripUiTest` (link labels, the satellite's label and count colour, each arrow lit 1.5 s after a reading that saw its counter go up, the dash without counters), `V1DeviceStatusStripStateTest` (connecting, arrows from completed sends and received frames, wrap, no baseline, no counters), `BleCompanionRuntimeTest.theStripReadsTheRadioEveryFewSecondsOnlyWhenTheDeviceReportsIt`, `AppBuildLabelLayoutTest`; full Android matrix (see PR).
+- Owner decisions D-335 ("Ending chat does one thing. It ends chat. Nothing else changes. If sharing location is
+  on, it stays on") and D-346 ("Phone remembers per person"): the board stops turning sharing off at End.
+- End (and Block) now ends only the chat's phone lease; the kept choice for that chat is left as it is. With the
+  chat gone nothing is sent for it, and the location upkeep lets the choice lapse once the chat is gone (now every
+  10 minutes, #552). The phone keeps sharing per person and turns it on for the next chat with that person (app
+  #553). A chat started again with the same device still carries the choice at once (I-413).
+- Checks: `companion_location_owner_tests` (16 groups; End keeps the choice, the upkeep lets it lapse with the chat;
+  a chat started again carries it and the old one lapses); Native and SecurityNative shards; Heltec V4 bench and
+  Link Test builds.
+
+### OT-0535 Group roster views and location upkeep read every 10 minutes as a safety net (I-418)
+
+Part of #100. Desk work; no board touched. From the 2026-12-20 bench of `32338761` (#545).
+
+- With #545 each board kept one group pass of about 0.9 s every 60 s (A: views 675 ms and the admin question
+  223 ms; B: 710 and 240 ms, with four groups), and the location upkeep about 210 ms in the window before it.
+- Every roster the board stores already makes both read again at once (`roster_stored`), so the periodic readings
+  are only a safety net: the messenger's views (`kViewMs`) and the location upkeep (`kMaintainMs`) now run every
+  10 minutes.
+- Checks: SecurityNative (F8 member messages, I-159 introduced pairs) and Native (protected location owner)
+  shards; Heltec V4 bench and Link Test builds.
 
 ### OT-0540 The logo screen shows again when Android reopens the app in a new process, as after an update (I-433)
 
