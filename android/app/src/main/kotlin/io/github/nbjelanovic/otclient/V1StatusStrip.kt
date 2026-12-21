@@ -1,5 +1,8 @@
 package io.github.nbjelanovic.otclient
 
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -65,11 +68,21 @@ internal fun V1StatusStrip(
     // Android's own status bar shows the phone's time, so this strip shows only the device (D-219 O5).
     val reduceMotion = rememberReduceMotion()
     Column(Modifier.fillMaxWidth()) {
+    // D-358 (owner, canvas board 8.1): on narrow screens the dBm number drops first, then the needle; the link and
+    // the device group always stay. The dBm sits above the link, so it adds height, not width: it drops in the short
+    // (landscape) strip and at very large text.
+    val widthDp = LocalConfiguration.current.screenWidthDp
+    val showDbm = !landscape && LocalDensity.current.fontScale <= V1_STRIP_DBM_MAX_FONT_SCALE
+    val showNeedle = widthDp >= V1_STRIP_NEEDLE_MIN_WIDTH_DP
+    val rssi = session?.phoneSignal?.rssiDbm?.takeIf { metrics.bluetoothConnected }
     Row(Modifier.fillMaxWidth().heightIn(min = if (landscape) 28.dp else 48.dp)
         .padding(horizontal = 12.dp, vertical = if (landscape) 2.dp else 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        // D-339 item 1.4: the device and this phone, joined by a line that carries dots while data really moves.
-        V1LinkIcon(metrics, active, muted, inactive, reduceMotion)
+        // D-358: a small north needle from the phone's heading, while the app is in front.
+        if (showNeedle) V1NorthNeedle(muted, reduceMotion)
+        // D-339 item 1.4 and D-358: this phone and the device, joined by a line that carries dots while data really
+        // moves, with the Bluetooth signal the phone reads above the link.
+        V1LinkIcon(metrics, active, muted, inactive, reduceMotion, rssi = rssi, showDbm = showDbm)
         Spacer(Modifier.weight(1f))
         // D-221 Q-12: a device that reports no GPS shows no GPS icon. D-339 item 1.3: a satellite, waves once it has
         // satellite readings.
@@ -194,13 +207,22 @@ private fun rememberFlowing(at: Long): Boolean {
  */
 @Composable
 private fun V1LinkIcon(metrics: V1DeviceStatusStripState, active: Color, muted: Color, inactive: Color,
-                       reduceMotion: Boolean) {
+                       reduceMotion: Boolean, rssi: Int? = null, showDbm: Boolean = true) {
     val connected = metrics.bluetoothConnected
-    val label = stringResource(when {
+    val linkWords = stringResource(when {
         connected -> R.string.strip_link_connected
         metrics.linkConnecting -> R.string.strip_link_connecting
         else -> R.string.strip_link_disconnected
     })
+    // D-358: the signal in dBm and in words (strong, fair, weak), spoken with the link.
+    val label = if (connected && rssi != null) {
+        val words = stringResource(when (v1SignalStrength(rssi)) {
+            V1SignalStrength.STRONG -> R.string.strip_signal_strong
+            V1SignalStrength.FAIR -> R.string.strip_signal_fair
+            V1SignalStrength.WEAK -> R.string.strip_signal_weak
+        })
+        "$linkWords, " + stringResource(R.string.strip_signal_spoken, rssi.toString(), words)
+    } else linkWords
     val sentAt by V1LinkActivity.sent.collectAsState()
     val receivedAt by V1LinkActivity.received.collectAsState()
     val sending = connected && rememberFlowing(sentAt)
@@ -216,9 +238,22 @@ private fun V1LinkIcon(metrics: V1DeviceStatusStripState, active: Color, muted: 
         else -> inactive
     }
     val broken = MaterialTheme.colorScheme.error
-    Row(verticalAlignment = Alignment.CenterVertically,
+    Column(horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = label }) {
-        Icon(V1AppIcons.Device, contentDescription = null, tint = colour, modifier = Modifier.size(16.dp))
+    // The number is always muted: it reads as a measurement, not a warning (D-358).
+    if (showDbm && rssi != null) Text(stringResource(R.string.strip_signal_dbm, rssi.toString()), fontSize = 10.sp,
+        lineHeight = 12.sp, color = muted, maxLines = 1,
+        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        // D-358: the phone first, then the device.
+        Canvas(Modifier.size(10.dp, 16.dp)) {
+            val stroke = 1.5.dp.toPx()
+            drawRoundRect(colour, topLeft = Offset(stroke / 2, stroke / 2),
+                size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()), style = Stroke(stroke))
+            drawLine(colour, Offset(size.width * .35f, size.height - 3.dp.toPx()),
+                Offset(size.width * .65f, size.height - 3.dp.toPx()), stroke)
+        }
         Canvas(Modifier.size(16.dp, 20.dp)) {
             val y = size.height / 2
             val stroke = 1.5.dp.toPx()
@@ -245,22 +280,81 @@ private fun V1LinkIcon(metrics: V1DeviceStatusStripState, active: Color, muted: 
                 }
             }
             if (moving) {
-                // Toward the device (left) while the phone sends, toward the phone (right) while it receives.
+                // Toward the device (right) while the phone sends, toward the phone (left) while it receives.
                 val towardPhone = receiving && !sending || (receiving && receivedAt >= sentAt)
                 for (i in 0 until 3) {
                     val t = (phase + i / 3f) % 1f
-                    val x = if (towardPhone) t * size.width else (1f - t) * size.width
+                    val x = if (towardPhone) (1f - t) * size.width else t * size.width
                     drawCircle(colour, radius = 2.dp.toPx(), center = Offset(x, y))
                 }
             }
         }
-        Canvas(Modifier.size(10.dp, 16.dp)) {
-            val stroke = 1.5.dp.toPx()
-            drawRoundRect(colour, topLeft = Offset(stroke / 2, stroke / 2),
-                size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()), style = Stroke(stroke))
-            drawLine(colour, Offset(size.width * .35f, size.height - 3.dp.toPx()),
-                Offset(size.width * .65f, size.height - 3.dp.toPx()), stroke)
+        Icon(V1AppIcons.Device, contentDescription = null, tint = colour, modifier = Modifier.size(16.dp))
+    }
+    }
+}
+
+/** D-358 (canvas board 8.1): the needle's north half. */
+private val V1_NEEDLE_NORTH_DARK = Color(0xFFFF5449)
+private val V1_NEEDLE_NORTH_LIGHT = Color(0xFFC62828)
+
+/** D-358: below this width the needle drops (the dBm number drops before it). */
+internal const val V1_STRIP_NEEDLE_MIN_WIDTH_DP = 216
+/** D-358: above this text size the dBm number drops (it adds height above the link). */
+internal const val V1_STRIP_DBM_MAX_FONT_SCALE = 1.5f
+
+/** D-358: the Bluetooth signal in words: strong at -67 dBm or better, fair down to -80, weak below. */
+internal enum class V1SignalStrength { STRONG, FAIR, WEAK }
+
+internal fun v1SignalStrength(rssiDbm: Int): V1SignalStrength = when {
+    rssiDbm >= -67 -> V1SignalStrength.STRONG
+    rssiDbm >= -80 -> V1SignalStrength.FAIR
+    else -> V1SignalStrength.WEAK
+}
+
+/** D-358: where north is from the top of the phone, in words for the spoken label. */
+internal fun v1NorthWords(headingDegrees: Float): Int {
+    val north = ((360f - headingDegrees) % 360f + 360f) % 360f
+    return when {
+        north < 45f || north >= 315f -> R.string.strip_north_ahead
+        north < 135f -> R.string.strip_north_right
+        north < 225f -> R.string.strip_north_behind
+        else -> R.string.strip_north_left
+    }
+}
+
+/**
+ * D-358 (canvas board 8.1): a 16 dp north needle, its north half red, its south half muted, turned by the phone's
+ * heading (true north, read only while the app is in front, `rememberV1Heading`). It turns smoothly; under Remove
+ * animations it jumps to each new heading. Without a compass it is not shown.
+ */
+@Composable
+private fun V1NorthNeedle(muted: Color, reduceMotion: Boolean) {
+    val heading = rememberV1Heading(active = true, where = rememberV1LastKnownPosition()) ?: return
+    // North on screen is the heading turned back: the needle points where north is from the top of the phone.
+    // The angle drawn is kept unwrapped, so the needle never spins a whole turn through north.
+    val drawn = remember { FloatArray(1) { -heading.degrees } }
+    drawn[0] = V1CompassRules.unwrap(drawn[0], -heading.degrees)
+    val target = drawn[0]
+    val angle = if (reduceMotion) target else animateFloatAsState(target, tween(250), label = "needle").value
+    // The board's north red: brighter than the error colour on Dark, deeper on Light.
+    val north = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) V1_NEEDLE_NORTH_DARK else V1_NEEDLE_NORTH_LIGHT
+    val hub = MaterialTheme.colorScheme.background
+    val words = stringResource(v1NorthWords(heading.degrees))
+    Canvas(Modifier.size(16.dp).semantics { contentDescription = words }) {
+        // Drawn in the board's 24-unit box: a slim needle, tip to tip 1.5 to 22.5, 5.2 wide at the middle.
+        val u = size.minDimension / 24f
+        val c = center
+        rotate(angle, pivot = c) {
+            val up = androidx.compose.ui.graphics.Path().apply {
+                moveTo(c.x, c.y - 10.5f * u); lineTo(c.x + 2.6f * u, c.y); lineTo(c.x - 2.6f * u, c.y); close()
+            }
+            val down = androidx.compose.ui.graphics.Path().apply {
+                moveTo(c.x, c.y + 10.5f * u); lineTo(c.x + 2.6f * u, c.y); lineTo(c.x - 2.6f * u, c.y); close()
+            }
+            drawPath(up, north)
+            drawPath(down, muted)
+            drawCircle(hub, radius = 1.3f * u, center = c)
         }
     }
 }
@@ -381,4 +475,25 @@ internal fun lastHeardLabel(ageMillis: Long): String = when {
     ageMillis < 60_000 -> "just now"
     ageMillis < 120_000 -> "1 minute ago"
     else -> "${ageMillis / 60_000} minutes ago"
+}
+
+/**
+ * D-358: the phone's last known position, only to turn magnetic north into true north for the needle (a degree or
+ * two either way doesn't matter). Read from what Android already has; it never turns location on or asks for it.
+ */
+@Composable
+private fun rememberV1LastKnownPosition(): V1PhonePosition? {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return remember(context) {
+        val permitted = context.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val manager = context.getSystemService(android.location.LocationManager::class.java)
+        if (!permitted || manager == null) null
+        else try {
+            listOf(android.location.LocationManager.PASSIVE_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER,
+                android.location.LocationManager.GPS_PROVIDER)
+                .firstNotNullOfOrNull { @Suppress("MissingPermission") manager.getLastKnownLocation(it) }
+                ?.let { V1PhonePosition(it.latitude, it.longitude) }
+        } catch (_: RuntimeException) { null }
+    }
 }

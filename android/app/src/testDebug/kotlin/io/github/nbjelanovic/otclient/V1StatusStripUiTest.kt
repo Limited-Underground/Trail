@@ -2,6 +2,7 @@ package io.github.nbjelanovic.otclient
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
@@ -50,6 +51,62 @@ class V1StatusStripUiTest {
         V1LinkActivity.sent()
         ui.mainClock.advanceTimeBy(300)
         ui.onNodeWithContentDescription("Device connected").assertExists()
+    }
+
+    // D-358: the Bluetooth signal above the link, in dBm and in words; the north needle from the phone's heading.
+    @Test fun theLinkSaysItsSignalAndTheNeedleWhereNorthIs() {
+        var heading by mutableStateOf(V1Heading(90f, needsCalibration = false))
+        val signal = { rssi: Int ->
+            p1BluetoothState(BleRuntimeState.Ready(p1Session().copy(phoneSignal = BlePhoneSignalReading(rssi, 1))))
+        }
+        var state by mutableStateOf<TrailAppUiState>(signal(-58))
+        ui.setContent {
+            CompositionLocalProvider(LocalV1Heading provides { _: Boolean -> heading }) {
+                TrailTheme { V1StatusStrip(state, showBuildLabel = false) }
+            }
+        }
+        ui.onNodeWithContentDescription("Device connected, Bluetooth signal -58 dBm, strong").assertExists()
+        ui.onNodeWithText("-58 dBm", useUnmergedTree = true).assertExists()
+        // Facing east, north is to the left.
+        ui.onNodeWithContentDescription("North is to the left").assertExists()
+        state = signal(-72)
+        heading = V1Heading(0f, needsCalibration = false)
+        ui.waitForIdle()
+        ui.onNodeWithContentDescription("Device connected, Bluetooth signal -72 dBm, fair").assertExists()
+        ui.onNodeWithContentDescription("North is ahead").assertExists()
+        state = signal(-86)
+        ui.waitForIdle()
+        ui.onNodeWithContentDescription("Device connected, Bluetooth signal -86 dBm, weak").assertExists()
+        // Not connected: no number, the link says so.
+        state = TrailAppUiState.ChooseMode
+        ui.waitForIdle()
+        ui.onNodeWithContentDescription("Device not connected").assertExists()
+        ui.onNodeWithText("-86 dBm", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "w200dp-h640dp")
+    fun aNarrowStripDropsTheNeedleButKeepsTheLinkAndItsNumber() {
+        ui.setContent {
+            CompositionLocalProvider(LocalV1Heading provides { _: Boolean -> V1Heading(0f, false) }) {
+                TrailTheme { V1StatusStrip(p1BluetoothState(BleRuntimeState.Ready(p1Session()
+                    .copy(phoneSignal = BlePhoneSignalReading(-58, 1)))), showBuildLabel = false) }
+            }
+        }
+        ui.onNodeWithContentDescription("North is ahead").assertDoesNotExist()
+        ui.onNodeWithText("-58 dBm", useUnmergedTree = true).assertExists()
+    }
+
+    @Test @Config(qualifiers = "w640dp-h360dp-land")
+    fun theShortLandscapeStripDropsTheNumberFirst() {
+        ui.setContent {
+            CompositionLocalProvider(LocalV1Heading provides { _: Boolean -> V1Heading(0f, false) }) {
+                TrailTheme { V1StatusStrip(p1BluetoothState(BleRuntimeState.Ready(p1Session()
+                    .copy(phoneSignal = BlePhoneSignalReading(-58, 1)))), showBuildLabel = false) }
+            }
+        }
+        ui.onNodeWithText("-58 dBm", useUnmergedTree = true).assertDoesNotExist()
+        ui.onNodeWithContentDescription("North is ahead").assertExists()
+        ui.onNodeWithContentDescription("Device connected, Bluetooth signal -58 dBm, strong").assertExists()
     }
 
     @Test fun theSatelliteSaysItsStateAndCountAndTheCountIsReadable() {

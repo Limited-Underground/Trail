@@ -94,6 +94,8 @@ internal const val PAIRING_STATUS_REFRESH_INTERVAL_MILLIS = 5_000L
 internal const val DIAGNOSTICS_REFRESH_INTERVAL_MILLIS = 3_000L
 /** I-242: the phone's own link signal reading while the Diagnostics screen is open. */
 internal const val DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS = 2_000L
+/** D-358: the strip's Bluetooth signal is read this often while an app screen is in front (Diagnostics: faster). */
+internal const val PHONE_SIGNAL_INTERVAL_MILLIS = 5_000L
 internal const val PAIRING_RESULT_FEATURE_UUID = "8d53dc1d-1db7-4cd3-868b-8a527460aa84"
 internal const val FACTORY_RESET_RESTART_TIMEOUT_MILLIS = 20_000L
 internal const val AUTHORIZATION_RESULT_TIMEOUT_MILLIS = 30_000L
@@ -1384,23 +1386,25 @@ class BleCompanionRuntime(
         if (active) {
             // A refresh in flight schedules the next one at the faster pace when it finishes.
             if (pendingStatusRefresh == null && canRefreshStatus()) scheduleStatusRefresh(0)
+            // The strip's slower read gives way to Diagnostics' faster one.
+            closePhoneSignalTimer()
             schedulePhoneSignal()
         } else {
+            // D-358: the strip keeps showing the signal, read at its own slower pace.
             closePhoneSignalTimer()
-            val ready = state as? BleRuntimeState.Ready
-            if (!deliveringObserver && ready?.session?.phoneSignal != null) {
-                publish(BleRuntimeState.Ready(ready.session.copy(phoneSignal = null)))
-            }
+            schedulePhoneSignal()
         }
     }
 
     private fun schedulePhoneSignal() {
-        if (closed || !diagnosticsActive || !statusRefreshForeground || phoneSignalTimer != null) return
+        // D-358: the strip shows the link's signal while an app screen is in front; Diagnostics reads it faster.
+        if (closed || !statusRefreshForeground || phoneSignalTimer != null) return
         val callbackGeneration = generation
-        phoneSignalTimer = scheduler.schedule(DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS) {
+        phoneSignalTimer = scheduler.schedule(
+            if (diagnosticsActive) DIAGNOSTICS_PHONE_SIGNAL_INTERVAL_MILLIS else PHONE_SIGNAL_INTERVAL_MILLIS) {
             requireOwnerThread()
             phoneSignalTimer = null
-            if (closed || !diagnosticsActive || !statusRefreshForeground) return@schedule
+            if (closed || !statusRefreshForeground) return@schedule
             // Only the current Ready link; a refused read is retried at the next tick.
             if (accepts(callbackGeneration) && state is BleRuntimeState.Ready) {
                 runCatching { gattLease?.readRemoteSignal() }
@@ -1417,9 +1421,11 @@ class BleCompanionRuntime(
     private fun acceptPhoneSignal(rssiDbm: Int) {
         val ready = state as? BleRuntimeState.Ready ?: return
         // Android reports -127..20 dBm; anything else is not a reading.
-        if (!diagnosticsActive || rssiDbm !in -127..20) return
+        if (rssiDbm !in -127..20) return
         val now = confirmationClockMillis()
         if (now < 0) return
+        // The same value read again changes nothing on screen: not published, outside Diagnostics (its age counts).
+        if (!diagnosticsActive && ready.session.phoneSignal?.rssiDbm == rssiDbm) return
         publish(BleRuntimeState.Ready(ready.session.copy(phoneSignal = BlePhoneSignalReading(rssiDbm, now))))
     }
 

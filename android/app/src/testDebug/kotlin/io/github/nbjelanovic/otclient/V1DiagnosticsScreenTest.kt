@@ -4,6 +4,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import io.github.nbjelanovic.otprotocol.CompanionGnssState
@@ -47,7 +49,8 @@ class V1DiagnosticsScreenTest {
         ui.onNodeWithText("This phone").performClick()  // Visual Batch 2 item 2.2
         ui.onNodeWithText("Open diagnostics").performScrollTo().performClick()
         ui.onNodeWithText("Diagnostics").assertIsDisplayed()
-        ui.onNodeWithText("-64 dBm").performScrollTo().assertIsDisplayed()
+        // D-358: the strip shows the same reading above its link; this is the Diagnostics row.
+        ui.onAllNodesWithText("-64 dBm").onLast().performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Signal at the device").performScrollTo().assertIsDisplayed()
         assertEquals(listOf(true), requests)
 

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, D-358 status strip). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="strip_signal_strong">fort</string>
+    <string name="strip_signal_fair">moyen</string>
+    <string name="strip_signal_weak">faible</string>
+    <string name="strip_signal_spoken">Signal Bluetooth %1$s dBm, %2$s</string>
+    <string name="strip_signal_dbm">%1$s dBm</string>
+    <string name="strip_north_ahead">Le nord est devant</string>
+    <string name="strip_north_right">Le nord est à droite</string>
+    <string name="strip_north_behind">Le nord est derrière</string>
+    <string name="strip_north_left">Le nord est à gauche</string>
+</resources>
