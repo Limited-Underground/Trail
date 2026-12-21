@@ -84,9 +84,10 @@ static_assert(kQrReceiptEntries == 47 && kQrReceiptEntries + 1 <= kReceiptEntrie
 // (ot_group_pair). I-159: counted on their own now that the introduced pair
 // records fill the group pair reserve (the model counts both kinds for every
 // pair slot, though a pair is only ever one of them).
+// #546 review: and the stage record of the QR join in progress (+26).
 inline constexpr std::size_t kQrPairKeyEntries =
-    persistence::GroupQrPairKeys::kGroups * blob_entries(persistence::GroupQrPairKeys::kRecordBytes);
-static_assert(kQrPairKeyEntries == 104);
+    (persistence::GroupQrPairKeys::kGroups + 1) * blob_entries(persistence::GroupQrPairKeys::kRecordBytes);
+static_assert(kQrPairKeyEntries == 130);
 inline constexpr std::size_t kQrPairKeyNamespaceEntries = 1;
 // F8 member messages.
 // - The four counter and replay lanes of each QR-joined pair (ot_group_lane).
@@ -118,8 +119,9 @@ static_assert(kJoinClaimEntries == 19 && kActiveEntries == 4'727);
 static_assert(kMessagingEntries == 651);
 // I-159: introduced pair records in two namespaces (+1) and the QR pair keys
 // and lanes counted on their own (+985): +986.
-static_assert(kQrPairEntries == 985);
-static_assert(kResidentEntries == 13'226 && kPlanningEntries == 14'098);
+// #546 review: the pair key stage record: +26.
+static_assert(kQrPairEntries == 1'011);
+static_assert(kResidentEntries == 13'252 && kPlanningEntries == 14'124);
 static_assert(kFormatSealEntries <= kStagingEntries && kPlanningEntries < kLimit);
 
 // used and available are validated native partition statistics. A replacement

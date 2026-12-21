@@ -277,9 +277,17 @@ struct Pair {
     qr::Session a_session{Side::admin, timing, crypto, admin, a};
     qr::Session j_session{Side::joiner, timing, crypto, joiner, j};
 
-    Pair() {
+    // joiner_listed (D-338, I-427): the current roster still lists the joiner,
+    // whose own board lost the group.
+    explicit Pair(bool joiner_listed = false) {
         CHECK(r::create_first(0x1020304050607080ULL, admin.public_key(), "Admin", r::LocationRule::required, current));
         CHECK(r::sign(current, admin));
+        if (joiner_listed) {
+            r::Roster listed{};
+            CHECK(r::add_member(current, crypto, joiner.public_key(), "Back", listed));
+            CHECK(r::sign(listed, admin));
+            current = listed;
+        }
         issued.admin = admin.public_key();
         issued.group = current.group_id;
         issued.roster_version = current.version;
@@ -578,6 +586,32 @@ void roster_add_only_after_exact_commit_and_readback() {
     CHECK(!pair.a_session.successor(pair.current, "New", next));
 }
 
+// D-338 (I-427): a joiner the admin's roster still lists comes back in: roster
+// N+1 keeps every member as listed (its alias and added_in too), and both the
+// proposal and the membership check use that same shape. A key not listed is
+// still added; the admin itself is never let in again.
+void roster_readmission_of_a_listed_joiner() {
+    Pair pair(true);
+    CHECK(pair.current.version == 2 && pair.current.member_count == 2);
+    r::Roster next{};
+    pair.through_commit();
+    CHECK(pair.a_session.successor(pair.current, "Someone Else", next));
+    CHECK(next.version == 3 && next.member_count == 2 && next.members[1].key == joiner.public_key());
+    CHECK(next.members[1].added_in == 2 && next.members[1].alias_bytes == 4 &&
+          std::equal(next.members[1].alias.begin(), next.members[1].alias.begin() + 4, std::string_view("Back").begin()));
+    CHECK(r::sign(next, admin));
+    auto& volume = pair.a.signed_roster;  // as the admin board keeps it
+    const auto written = r::encode(next, volume.data(), volume.size());
+    CHECK(written != 0);
+    pair.a.signed_size = written;
+    CHECK(pair.a_session.membership(pair.current, "Someone Else", volume.data(), written));
+    // The library refuses the admin and a key not listed.
+    r::Roster other{};
+    CHECK(!r::readmit_member(pair.current, crypto, admin.public_key(), other));
+    CHECK(!r::readmit_member(pair.current, crypto, bytes<32>(9), other));
+    CHECK(r::listed(pair.current, joiner.public_key()) && r::listed(pair.current, admin.public_key()));
+}
+
 std::vector<std::uint8_t> signed_bytes(r::Roster& roster) {
     RosterBytes bytes{};
     CHECK(r::sign(roster, admin));
@@ -864,12 +898,13 @@ int main() {
     both_independent_board_confirmations();
     original_deadlines_and_copy_budgets();
     roster_add_only_after_exact_commit_and_readback();
+    roster_readmission_of_a_listed_joiner();
     qr_successor_through_durable_roster();
     cuts_retain_only_exact_authority();
     admission_frames_carry_public_names();
 #ifdef OPENTRAIL_QR_REAL_CRYPTO
-    std::cout << "PASS 10 QR invitation contract groups (pinned Ed25519/SHA-256)\n";
+    std::cout << "PASS 11 QR invitation contract groups (pinned Ed25519/SHA-256)\n";
 #else
-    std::cout << "PASS 10 QR invitation contract groups (deterministic crypto seam)\n";
+    std::cout << "PASS 11 QR invitation contract groups (deterministic crypto seam)\n";
 #endif
 }

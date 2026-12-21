@@ -3848,6 +3848,19 @@ def test_group_leave_and_command_log():
             "factory reset erases the kept group leave (D-337)")
 
 
+def test_qr_join_keys_staged_before_commit():
+    """#546 review (I-427, D-338): a QR join's pair keys are staged before the prepared receipt and put in place only from the committed receipt, at start too."""
+    join = (TARGET / "main/board_group_join_runtime.cpp").read_text(encoding="utf-8")
+    require("bool stage_pair_keys(" in join and "keys->stage(d.group, entry)" in join,
+            "the join must stage its pair keys before the prepared receipt (#546)")
+    require("keys->promote(kept->decision.transaction)" in join and "keys->replace(" not in join,
+            "the committed receipt must promote only the staged keys (#546)")
+    require("reconcile_staged_keys(parts);" in join and "keys->promote(transaction)" in join and
+            "keys->drop_staged()" in join, "kept commits must promote staged keys at start (#546)")
+    storage = (TARGET / "main/pairing_nvs_storage.cpp").read_text(encoding="utf-8")
+    require("QrPairKeys::kStageKey" in storage, "the pair key stage record must be admitted (#546)")
+
+
 def test_pairing_queued_launch_behavior():
     app = SOURCE.read_text(encoding="utf-8")
     grant = app[app.index("bool lora_transmit_permitted("):app.index("\n}\n", app.index("bool lora_transmit_permitted(")) + 2]
@@ -4180,7 +4193,7 @@ def main() -> int:
              test_selected_enrollment_request_route, test_pairing_result_protected_route,
              test_pairing_queued_launch_behavior, test_board_pair_phone_wait_logged,
              test_pairing_end_leaves_the_chat_to_the_next_pass, test_loop_sections_timed,
-             test_group_leave_and_command_log)
+             test_group_leave_and_command_log, test_qr_join_keys_staged_before_commit)
     tests = (*tests, test_f5_messaging_runtime_surface, test_companion_gatt_layout_migration,
              test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface,
              test_f5_exchange_fits_status_session_cap,

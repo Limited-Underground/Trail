@@ -355,6 +355,10 @@ frame tries the open links before opening another (I-418; host-tested in a topic
 A member board can now leave its group: it sends a signed leave to the admin, which takes it off the roster
 (I-425 board side, D-337; host-tested in a topic, app side and bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0530-a-member-can-leave-its-group-the-admin-takes-it-off-the-roster-i-425-board-side-d-337)).
+A member whose board lost a group can join it again while the admin still lists it: the admin signs the same
+members again and both boards take the new pair keys (I-427, D-338; host-tested in a topic, security review and
+bench pending;
+[progress entry](PROGRESS_LOG.md#ot-0529-a-member-whose-board-lost-the-group-can-join-again-i-427-d-338)).
 Group rosters are now read again when they change (and every 60 s as a safety net), not every 10 s (I-418;
 host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0528-group-rosters-are-read-when-they-change-not-every-10-s-i-418-group-re-reads)).
@@ -424,6 +428,9 @@ and stays usable (D-324; I-394; host-tested in a topic, bench pending;
 [progress entry](PROGRESS_LOG.md#ot-0489-a-chat-says-not-answering-after-two-minutes-with-nothing-heard-i-394-d-324)).
 The "Your device isn't connected" note in a chat now goes once the device is back (I-406; host-tested in a
 topic, phone check pending; [progress entry](PROGRESS_LOG.md#ot-0490-the-isnt-connected-note-goes-when-the-device-is-back-i-406)).
+The app opens on the logo with its launch checks; no look chooser (visual Batch 1 items 1.1-1.2, D-339; phone check
+pending; [progress
+entry](PROGRESS_LOG.md#ot-0533-the-app-opens-on-the-logo-with-its-launch-checks-no-look-chooser-visual-batch-1-items-11-12-d-339)).
 Text with no colour of its own draws in the look's text colour, not black (I-429; phone look check pending;
 [progress
 entry](PROGRESS_LOG.md#ot-0531-text-with-no-colour-of-its-own-draws-in-the-looks-text-colour-not-black-i-429)).

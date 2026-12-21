@@ -125,6 +125,16 @@ public:
                              const identity::roster::PublicKey& peer,
                              const ot_noise_xk_keypair& ephemeral,
                              const identity::roster::Digest& scope) = 0;
+    // #546 review: keep this join's pair keys durably (staged) before this
+    // board's prepared receipt. False (they will not fit, or the write failed)
+    // aborts the join before either board can commit. The default keeps none.
+    virtual bool stage_pair_keys(const identity::roster::qr::DescriptorBytes& /*invite*/,
+                                 const identity::roster::PublicKey& /*peer*/, std::uint32_t /*epoch*/,
+                                 const identity::roster::Digest& /*transaction*/,
+                                 const GroupQrNoiseBinding::Key& /*transmit*/,
+                                 const GroupQrNoiseBinding::Key& /*receive*/) {
+        return true;
+    }
 };
 
 class GroupQrJoinConversation final : private identity::roster::qr::Authority {
@@ -147,7 +157,11 @@ public:
           random_(random), boot_(boot) {}
     GroupQrJoinConversation(const GroupQrJoinConversation&) = delete;
     GroupQrJoinConversation& operator=(const GroupQrJoinConversation&) = delete;
-    ~GroupQrJoinConversation() override { sodium_memzero(&ephemeral_, sizeof ephemeral_); }
+    ~GroupQrJoinConversation() override {
+        sodium_memzero(&ephemeral_, sizeof ephemeral_);
+        sodium_memzero(transmit_.data(), transmit_.size());
+        sodium_memzero(receive_.data(), receive_.size());
+    }
 
     [[nodiscard]] Phase phase() const { return phase_; }
     [[nodiscard]] Side side() const { return side_; }
@@ -247,6 +261,16 @@ public:
                 if (session_->confirmation(out)) remember(out);
             }
             if (local(Kind::confirmed).size && peer_confirmation_) {
+                // #546 review: the pair keys are kept (staged) before this
+                // board's prepared receipt, or the join aborts now.
+                if (!keys_staged_) {
+                    if (!split_keys() || !identity_.stage_pair_keys(descriptor_, peer_key_, session_->epoch(),
+                                                                    session_->transaction(), transmit_, receive_)) {
+                        finish_abort();
+                        return;
+                    }
+                    keys_staged_ = true;
+                }
                 RadioFrame out{};
                 if (session_->receipt(Kind::prepared, out)) {
                     remember(out);
@@ -324,7 +348,15 @@ public:
     // The Noise pair keys, once, after both boards committed. The caller keeps
     // them only with the durable committed receipt (step 2d).
     bool pair_keys(Key& transmit, Key& receive) {
-        return phase_ == Phase::committed && noise_.split(transmit, receive);
+        if (phase_ != Phase::committed || keys_given_ || !split_keys()) return false;
+        keys_given_ = true;
+        transmit = transmit_;
+        receive = receive_;
+        return true;
+    }
+    // #546 review: the join's transaction (the staged keys are promoted by it).
+    [[nodiscard]] const identity::roster::Digest* transaction() const {
+        return session_ ? &session_->transaction() : nullptr;
     }
 
 private:
@@ -332,6 +364,11 @@ private:
         return phase_ == Phase::committed || phase_ == Phase::aborted || phase_ == Phase::failed;
     }
     static std::size_t index(Kind kind) { return static_cast<std::size_t>(kind) - 1; }
+    // The Noise split, once; kept until the conversation goes.
+    bool split_keys() {
+        if (!keys_split_) keys_split_ = noise_.split(transmit_, receive_);
+        return keys_split_;
+    }
     // Admission, confirmation and prepared stay owed to the peer after this
     // board moves on in the same poll.
     bool behind(Kind kind) const {
@@ -584,6 +621,8 @@ private:
     bool pending_noise_{}, copies_sent_reply_{};
     bool peer_admission_{}, peer_confirmation_{}, peer_prepared_{}, peer_committed_{}, peer_aborted_{};
     Phase phase_{Phase::idle};
+    Key transmit_{}, receive_{};
+    bool keys_split_{false}, keys_staged_{false}, keys_given_{false};
 };
 
 }  // namespace opentrail::security_evaluation

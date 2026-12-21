@@ -92,6 +92,22 @@ public:
         sodium_memzero(&local, sizeof local);
         return ok;
     }
+    // #546 review: the pair keys staged before this board's prepared receipt.
+    bool stage_pair_keys(const qr::DescriptorBytes&, const r::PublicKey&, std::uint32_t epoch,
+                         const r::Digest& transaction, const GroupQrNoiseBinding::Key& transmit,
+                         const GroupQrNoiseBinding::Key& receive) override {
+        ++stages;
+        staged_epoch = epoch;
+        staged_transaction = transaction;
+        staged_transmit = transmit;
+        staged_receive = receive;
+        return !refuse_stage;
+    }
+    unsigned stages{};
+    bool refuse_stage{false};
+    std::uint32_t staged_epoch{};
+    r::Digest staged_transaction{};
+    GroupQrNoiseBinding::Key staged_transmit{}, staged_receive{};
     unsigned noise_begins{};
     bool qr_only{false};
 private:
@@ -294,6 +310,28 @@ void clean_join() {
     CHECK(atx == jrx && arx == jtx && atx != arx && !zero(atx) && !zero(arx));
     CHECK(!link.admin_side.pair_keys(atx, arx));  // once
     CHECK(link.admin.noise_begins == 1 && link.joiner.noise_begins == 1);
+    // #546 review: each board staged exactly these keys, once, before its prepared receipt.
+    CHECK(link.admin.stages == 1 && link.joiner.stages == 1);
+    CHECK(link.admin.staged_transmit == atx && link.admin.staged_receive == arx);
+    CHECK(link.joiner.staged_transmit == jtx && link.joiner.staged_receive == jrx);
+    CHECK(link.admin.staged_transaction == link.joiner.staged_transaction && !zero(link.admin.staged_transaction));
+    CHECK(link.admin.staged_epoch != 0 && link.admin.staged_epoch == link.joiner.staged_epoch);
+}
+
+// #546 review: keys that cannot be kept (no room on that board) abort the join
+// before that board's prepared receipt, so neither board commits.
+void no_room_for_the_keys_aborts_before_any_commit() {
+    for (const bool joiner_full : {true, false}) {
+        Link link;
+        (joiner_full ? link.joiner : link.admin).refuse_stage = true;
+        CHECK(link.open());
+        link.run();
+        CHECK(link.admin_side.phase() != Phase::committed && link.joiner_side.phase() != Phase::committed);
+        const auto& full = joiner_full ? link.j : link.a;
+        CHECK(std::find(full.kinds.begin(), full.kinds.end(), Kind::prepared) == full.kinds.end());
+        CHECK(std::find(link.a.kinds.begin(), link.a.kinds.end(), Kind::committed) == link.a.kinds.end());
+        CHECK(std::find(link.j.kinds.begin(), link.j.kinds.end(), Kind::committed) == link.j.kinds.end());
+    }
 }
 
 void lost_first_copy_of_every_frame() {
@@ -1185,6 +1223,7 @@ void cancel_at_code_then_join_again() {
 
 int main() {
     clean_join();
+    no_room_for_the_keys_aborts_before_any_commit();
     lost_first_copy_of_every_frame();
     lost_quick_copies_then_slow_repeats();
     colliding_repeats_still_join();
@@ -1203,6 +1242,6 @@ int main() {
     join_with_board_reviews();
     code_page_waits_for_the_button_owner();
     cancel_at_code_then_join_again();
-    std::cout << "PASS 19 QR join conversation groups (pinned libsodium)\n";
+    std::cout << "PASS 20 QR join conversation groups (pinned libsodium)\n";
     return EXIT_SUCCESS;
 }
