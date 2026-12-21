@@ -224,6 +224,8 @@ class V1DirectConversations(
      * a read that failed this time (a Keystore hiccup at start) must never let an empty snapshot replace the history.
      */
     private var loaded = false
+    /** D-339 item 1.2: false once a kept file was found but could not be read this time. */
+    internal val opened get() = storage == null || loaded
     private val restored = LinkedHashSet<CompanionDirectBinding>()
     private val slotsRead = BooleanArray(CompanionDirectConfigurationCodec.CONVERSATIONS)
 

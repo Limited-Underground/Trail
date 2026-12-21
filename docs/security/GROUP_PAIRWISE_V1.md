@@ -1175,6 +1175,8 @@ Operation 9 is kept for I-158.
 - I-199 (D-307): `ot_group_num` holds 8 records (48 entries) and `ot_group_rx`
   40 (600 entries), +324. The planning total is 14,098 of 16,128 (2,029 entries
   to spare at the planning limit).
+- I-427 review (#546): `ot_group_pair` also holds the stage record `qks` of the QR join in progress (one 717-byte
+  record, 26 entries). The planning total is 14,124 of 16,128 (2,003 to spare).
 - Factory reset erases the whole partition, these namespaces included.
 
 **Host tests.**

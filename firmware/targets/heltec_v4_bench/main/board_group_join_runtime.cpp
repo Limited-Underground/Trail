@@ -121,6 +121,28 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
         sodium_memzero(&local, sizeof local);
         return ok;
     }
+    // #546 review: the join's pair keys are staged before this board's prepared
+    // receipt; refused (no room, or the write failed) aborts the join.
+    bool stage_pair_keys(const qr::DescriptorBytes& invite, const roster::PublicKey& peer, std::uint32_t epoch,
+                         const roster::Digest& transaction, const security_evaluation::GroupQrNoiseBinding::Key& transmit,
+                         const security_evaluation::GroupQrNoiseBinding::Key& receive) override {
+        qr::Descriptor d{};
+        auto* keys = companion_group_pair_keys();
+        if (!qr::verify_descriptor(invite, crypto, d) || keys == nullptr) return false;
+        persistence::GroupQrPairKeys::Entry entry{};
+        entry.peer = peer;
+        entry.epoch = epoch;
+        entry.transaction = transaction;
+        entry.transmit = transmit;
+        entry.receive = receive;
+        const auto staged = keys->stage(d.group, entry);
+        sodium_memzero(&entry, sizeof entry);
+        if (staged == persistence::GroupQrPairKeyError::storage_failure) companion_group_pair_keys_reopen();
+        ESP_LOGI(kTag, "pair keys: staged=%u (status=%u)", static_cast<unsigned>(staged == persistence::GroupQrPairKeyError::none),
+                 static_cast<unsigned>(staged));
+        return staged == persistence::GroupQrPairKeyError::none;
+    }
+
     bool begin_noise(security_evaluation::GroupQrNoiseBinding& binding, qr::Side side, const roster::PublicKey& peer,
                      const ot_noise_xk_keypair& ephemeral, const roster::Digest& scope) override {
         if (!owner.identity_free()) return false;
@@ -263,9 +285,10 @@ void BoardGroupJoinRuntime::advance(std::uint64_t now_ms) {
         if (finished && linger_until_ == 0) {
             linger_until_ = now_ms + kLingerMs;
             GroupQrJoinConversation::Key transmit{}, receive{};
-            if (phase == Phase::committed && conversation.side() == qr::Side::admin) add_member(*group, parts);
+            // #546 review: the staged keys go into place first, then roster N+1.
             if (phase == Phase::committed && conversation.pair_keys(transmit, receive))
                 activate_pair(parts, transmit, receive);
+            if (phase == Phase::committed && conversation.side() == qr::Side::admin) add_member(*group, parts);
             sodium_memzero(transmit.data(), transmit.size());
             sodium_memzero(receive.data(), receive.size());
         }
@@ -286,6 +309,7 @@ void BoardGroupJoinRuntime::advance(std::uint64_t now_ms) {
     }
     // Between joins: every kept committed admin join ends with its joiner in
     // roster N+1, retried after storage or signer failures (I-113).
+    reconcile_staged_keys(parts);
     if (!parts.recovery) parts.recovery.emplace(*group);
     if (parts.recovery->reconcile(*parts.receipts, now_ms) != 0) ESP_LOGI(kTag, "roster N+1 recovered from a kept receipt");
     recovery_checked_ = true;
@@ -326,16 +350,36 @@ void BoardGroupJoinRuntime::activate_pair(Parts& parts, const std::array<std::ui
         ESP_LOGW(kTag, "pair keys: storage unavailable");
         return;
     }
-    persistence::GroupQrPairKeys::Entry entry{};
-    entry.peer = conversation.peer();
-    entry.epoch = kept->state.epoch;
-    entry.transaction = kept->decision.transaction;
-    entry.transmit = transmit;
-    entry.receive = receive;
-    const auto stored = keys->store(d.group, entry);
-    sodium_memzero(&entry, sizeof entry);
+    // The keys staged before the prepared receipt go into place (D-338: a
+    // board let back in after it lost the group takes its pair's place).
+    (void)transmit;
+    (void)receive;
+    const auto stored = keys->promote(kept->decision.transaction);
     if (stored != persistence::GroupQrPairKeyError::none) companion_group_pair_keys_reopen();
     ESP_LOGI(kTag, "pair keys: kept=%u", static_cast<unsigned>(stored == persistence::GroupQrPairKeyError::none));
+}
+
+void BoardGroupJoinRuntime::reconcile_staged_keys(Parts& parts) {
+    auto* keys = companion_group_pair_keys();
+    std::uint64_t group = 0;
+    persistence::GroupQrPairKeys::Entry entry{};
+    if (keys == nullptr || !parts.receipts || !keys->staged(group, entry)) return;
+    const auto transaction = entry.transaction;
+    sodium_memzero(&entry, sizeof entry);
+    for (std::size_t i = 0; i < persistence::GroupQrReceipts::kSlots; ++i) {
+        const auto kept = parts.receipts->at(i);
+        if (!kept || kept->decision.transaction != transaction || !parts.receipts->readback(*kept)) continue;
+        if (kept->decision.kind == qr::Kind::committed) {
+            const auto stored = keys->promote(transaction);
+            if (stored != persistence::GroupQrPairKeyError::none) companion_group_pair_keys_reopen();
+            ESP_LOGI(kTag, "pair keys: staged keys of a kept commit put in place=%u",
+                     static_cast<unsigned>(stored == persistence::GroupQrPairKeyError::none));
+        } else if (kept->decision.kind == qr::Kind::aborted) {
+            if (keys->drop_staged() != persistence::GroupQrPairKeyError::none) companion_group_pair_keys_reopen();
+            ESP_LOGI(kTag, "pair keys: staged keys of an aborted join dropped");
+        }
+        return;
+    }
 }
 
 // Admin board, once: roster N+1 with the joiner as a new member, signed by

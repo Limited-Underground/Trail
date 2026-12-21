@@ -222,6 +222,11 @@ public:
     }
     bool membership(const Roster& previous, std::string_view alias,
                     const std::uint8_t* signed_successor, std::size_t bytes);
+    // #546 review: the join's transaction and pair epoch, once the transcript
+    // is entered (zero before), for keeping its pair keys before the prepared
+    // receipt.
+    [[nodiscard]] const Digest& transaction() const { return transaction_; }
+    [[nodiscard]] std::uint32_t epoch() const { return epoch_; }
 
 private:
     class Operation {

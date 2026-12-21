@@ -848,10 +848,12 @@ GroupConfigurationStatus ConfigurationGroupOwner::add_qr_join_member(const roste
     current = {};
     if (roster::decode(roster_bytes_.data(), snapshot.bytes, current) != roster::FormatError::none ||
         current.version != snapshot.version) return Status::uncertain;
-    // D-057: at most six members; the joiner is not one yet and is not the admin.
-    if (current.member_count >= roster::kMaximumMembers || joiner == d.admin ||
-        std::any_of(current.members.begin(), current.members.begin() + current.member_count,
-                    [&](const roster::Member& m) { return m.key == joiner; })) return Status::refused;
+    if (joiner == d.admin) return Status::refused;
+    // D-338 (I-427): a joiner still listed (its board lost the group) is let
+    // back in: the same members, version + 1, signed again.
+    const bool rejoin = roster::listed(current, joiner);
+    // D-057: at most six members.
+    if (!rejoin && current.member_count >= roster::kMaximumMembers) return Status::refused;
     // An empty name picks the default "Member N" (recovery after restart).
     std::array<char, roster::kMaximumAliasBytes> fallback{};
     std::size_t fallback_size = 0;
@@ -861,7 +863,9 @@ GroupConfigurationStatus ConfigurationGroupOwner::add_qr_join_member(const roste
     }
     auto& next = successor_;
     next = {};
-    if (!roster::add_member(current, crypto_, joiner, alias, next)) return Status::refused;
+    if (rejoin ? !roster::readmit_member(current, crypto_, joiner, next)
+               : !roster::add_member(current, crypto_, joiner, alias, next))
+        return Status::refused;
     const auto* signer = platform_.successor_signer(current, next);
     if (!signer || signer->public_key() != d.admin) return Status::unavailable;
     if (!roster::sign(next, *signer)) return Status::unavailable;
