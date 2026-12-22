@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +29,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.nbjelanovic.otprotocol.COMPANION_PAIRING_CODE_MAX
@@ -58,6 +61,24 @@ sealed interface BoardPairingState {
 
     fun isBusy(nowMillis: Long): Boolean =
         this == Waiting || (this is Ready && nowMillis < deadlineMillis)
+}
+
+/** I-453: a pairing request kept while another request holds the device's lane. */
+internal class BoardPairingSendWait(val request: CompanionActionRequest, val starterCode: String?, val sinceMillis: Long)
+
+internal const val BOARD_PAIRING_SEND_RETRY_MS = 500L
+internal const val BOARD_PAIRING_SEND_WAIT_MS = 20_000L
+
+/** I-453: what a pairing request turned away says, by the check that turned it away. */
+internal fun boardPairingSendRefusal(guard: V1ActionGuard?): String = when (guard) {
+    V1ActionGuard.TEXT_SENDING -> "Couldn't send the pairing request: your device is still trying to send a message " +
+        "to the paired device. Try again in a minute."
+    V1ActionGuard.PAIRING_UNDER_WAY -> "A pairing is already under way on your device. Wait for it to end, then try again."
+    V1ActionGuard.NOT_CONNECTED -> "Couldn't send the pairing request: your device isn't connected."
+    V1ActionGuard.APP_BUSY, V1ActionGuard.ACTION_OUT, V1ActionGuard.STATUS_READ,
+    V1ActionGuard.DEVICE_SETTINGS_BUSY, V1ActionGuard.GROUP_BUSY ->
+        "Couldn't send the pairing request.\nYour device is busy. Try again in a moment."
+    else -> "Couldn't send the pairing request.\nCheck the connection and try again."
 }
 
 internal fun pairingCodeNumber(text: String): Int? =
@@ -144,6 +165,37 @@ internal fun V1BoardPairingPanel(
     var codeText by rememberAcrossRotation { "" }
     var submittedInitiatorCode by remember { mutableStateOf<String?>(null) }
     var sendFailed by remember { mutableStateOf(false) }
+    // I-453: why the last pairing request was turned away, and a request waiting for the device's lane to free.
+    var sendRefusal by remember { mutableStateOf<V1ActionGuard?>(null) }
+    var waitingSend by remember { mutableStateOf<BoardPairingSendWait?>(null) }
+    fun sendTurnedAway(guard: V1ActionGuard?) {
+        sendFailed = true
+        sendRefusal = guard
+        onInitiatorCodeSubmitted?.invoke(null)
+    }
+    fun sendWent(starterCode: String?) {
+        submittedInitiatorCode = starterCode.takeIf { onInitiatorCodeSubmitted == null }
+    }
+    // I-453 (2026-12-22 bench): a text stuck at "Waiting" kept the device's one lane busy, and a pairing request tapped
+    // then was turned away at once. One that finds the lane held now tries again every half second for up to 20 s.
+    LaunchedEffect(waitingSend) {
+        val wait = waitingSend ?: return@LaunchedEffect
+        while (true) {
+            delay(BOARD_PAIRING_SEND_RETRY_MS)
+            V1ActionRefusals.clear()
+            if (submit(wait.request)) {
+                waitingSend = null
+                sendWent(wait.starterCode)
+                return@LaunchedEffect
+            }
+            val guard = V1ActionRefusals.last
+            if (guard?.laneHeld != true || clockMillis() - wait.sinceMillis >= BOARD_PAIRING_SEND_WAIT_MS) {
+                waitingSend = null
+                sendTurnedAway(guard)
+                return@LaunchedEffect
+            }
+        }
+    }
     var resumeRequested by remember(state) { mutableStateOf(false) }
     // I-267: shown at once on tap, before the runtime's state comes back.
     var cancelTapped by remember(state) { mutableStateOf(false) }
@@ -271,7 +323,8 @@ internal fun V1BoardPairingPanel(
         }
     }
 
-    if (sendFailed) Text("Couldn't send the pairing request.\nCheck the connection and try again.")
+    if (waitingSend != null) Text("Waiting for your device to finish another request.")
+    if (sendFailed) Text(boardPairingSendRefusal(sendRefusal))
     when (val selectedRole = role) {
         null -> {
             OutlinedButton(onClick = {
@@ -285,31 +338,51 @@ internal fun V1BoardPairingPanel(
             }) { Text("Join pairing") }
         }
         else -> {
-            if (selectedRole == CompanionEnrollmentRole.INITIATOR) {
-                Text(codeText, style = MaterialTheme.typography.displaySmall)
-                Text("Tap Join pairing on the other phone and enter this code.\nThen tap Send to my device.")
-            } else {
-                OutlinedTextField(
-                    value = codeText,
-                    onValueChange = { value -> codeText = value.filter { it in '0'..'9' }.take(6) },
-                    label = { Text("6-digit pairing code") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                )
-            }
             val code = pairingCodeNumber(codeText)
-            OutlinedButton(onClick = {
+            fun sendCode() {
                 val submittedCode = codeText
                 codeText = ""
                 role = null
                 val starterCode = submittedCode.takeIf { selectedRole == CompanionEnrollmentRole.INITIATOR }
                 onInitiatorCodeSubmitted?.invoke(starterCode)
-                sendFailed = !submit(CompanionActionRequest(
+                sendFailed = false
+                sendRefusal = null
+                val request = CompanionActionRequest(
                     CompanionActionKind.START_ENROLLMENT, enrollmentRole = selectedRole, pairingCode = checkNotNull(code),
-                ))
-                submittedInitiatorCode = starterCode.takeIf { !sendFailed && onInitiatorCodeSubmitted == null }
-                if (sendFailed) onInitiatorCodeSubmitted?.invoke(null)
-            }, enabled = code != null) { Text("Send to my device") }
+                )
+                V1ActionRefusals.clear()
+                when {
+                    submit(request) -> sendWent(starterCode)
+                    V1ActionRefusals.last?.laneHeld == true ->
+                        waitingSend = BoardPairingSendWait(request, starterCode, clockMillis())
+                    else -> sendTurnedAway(V1ActionRefusals.last)
+                }
+            }
+            if (selectedRole == CompanionEnrollmentRole.INITIATOR) {
+                Text(codeText, style = MaterialTheme.typography.displaySmall)
+                Text("Tap Join pairing on the other phone and enter this code.\nThen tap Send to my device.")
+            } else {
+                // I-453 (2026-12-22 bench): on the S24 the keyboard covered Send to my device after the code was typed,
+                // so the code never went. The sixth digit closes the keyboard, and its Send key sends the code too.
+                val keyboard = LocalSoftwareKeyboardController.current
+                OutlinedTextField(
+                    value = codeText,
+                    onValueChange = { value ->
+                        codeText = value.filter { it in '0'..'9' }.take(6)
+                        if (codeText.length == 6) keyboard?.hide()
+                    },
+                    label = { Text("6-digit pairing code") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = {
+                        if (pairingCodeNumber(codeText) != null) {
+                            keyboard?.hide()
+                            sendCode()
+                        }
+                    }),
+                    singleLine = true,
+                )
+            }
+            OutlinedButton(onClick = { sendCode() }, enabled = code != null) { Text("Send to my device") }
             TextButton(onClick = {
                 codeText = ""
                 role = null

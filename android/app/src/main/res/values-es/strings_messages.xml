@@ -28,4 +28,5 @@
     <string name="messages_quick_save_new">Guardar mensaje rápido</string>
     <string name="messages_quick_save_edit">Guardar cambios</string>
     <string name="messages_quick_cancel">Cancelar edición</string>
+    <string name="messages_pair_missing">Estos mensajes esperan al otro dispositivo. Si siguen esperando, puede que los dos dispositivos ya no estén emparejados: vuelve a emparejarlos en Dispositivo &gt; Emparejar dos dispositivos.</string>
 </resources>

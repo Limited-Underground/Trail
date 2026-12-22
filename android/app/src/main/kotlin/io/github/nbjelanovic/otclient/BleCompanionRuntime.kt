@@ -2055,29 +2055,40 @@ class BleCompanionRuntime(
         request: CompanionActionRequest,
         factoryResetAuthorized: Boolean,
     ): Boolean {
-        if (deliveringObserver) return false
-        val ready = state as? BleRuntimeState.Ready ?: return false
-        val lease = gattLease ?: return false
+        // I-453: each check that turns the action away says which, by name (V1ActionRefusals).
+        V1ActionRefusals.clear()
+        val refuse = V1ActionRefusals::refuse
+        if (deliveringObserver) return refuse(V1ActionGuard.APP_BUSY)
+        val ready = state as? BleRuntimeState.Ready ?: return refuse(V1ActionGuard.NOT_CONNECTED)
+        val lease = gattLease ?: return refuse(V1ActionGuard.NOT_CONNECTED)
         // I-443: one command at a time, the version check included (it is answered or refused at once).
-        if (pendingAction != null || pendingStatusRefresh != null || textConversation.busy ||
-            configurationSession?.busy == true || groupConfirmationSession?.busy == true) return false
+        when {
+            pendingAction != null -> return refuse(V1ActionGuard.ACTION_OUT)
+            pendingStatusRefresh != null -> return refuse(V1ActionGuard.STATUS_READ)
+            textConversation.busy -> return refuse(V1ActionGuard.TEXT_SENDING)
+            configurationSession?.busy == true -> return refuse(V1ActionGuard.DEVICE_SETTINGS_BUSY)
+            groupConfirmationSession?.busy == true -> return refuse(V1ActionGuard.GROUP_BUSY)
+        }
         if (
             request.kind == CompanionActionKind.FACTORY_RESET &&
             (
                 !factoryResetAuthorized ||
                     (ready.session.protocolInfo.capabilities and COMPANION_FACTORY_RESET_CAPABILITY) == 0
                 )
-        ) return false
+        ) return refuse(V1ActionGuard.NOT_ALLOWED)
         val isPairing = request.kind == CompanionActionKind.START_ENROLLMENT
         val pairingDeadline = if (isPairing) {
             val now = confirmationClockMillis()
-            val pairing = ready.session.boardPairing ?: return false
-            if (pairing.isBusy(now) || now < 0 || now > Long.MAX_VALUE - BOARD_PAIRING_WINDOW_MILLIS) return false
+            val pairing = ready.session.boardPairing ?: return refuse(V1ActionGuard.PAIRING_UNAVAILABLE)
+            if (pairing.isBusy(now)) return refuse(V1ActionGuard.PAIRING_UNDER_WAY)
+            if (now < 0 || now > Long.MAX_VALUE - BOARD_PAIRING_WINDOW_MILLIS) return refuse(V1ActionGuard.APP_BUSY)
             now + BOARD_PAIRING_WINDOW_MILLIS
         } else null
         val isPacket = configurationInfo?.minorVersion == 6
         if (isPacket && (request.kind != CompanionActionKind.QUICK_STATUS ||
-                !currentPacketAuthority() || packetReceiver.pendingRequest || packetReceiver.activeEvent != null)) return false
+                !currentPacketAuthority() || packetReceiver.pendingRequest || packetReceiver.activeEvent != null)) {
+            return refuse(V1ActionGuard.PACKET_PROFILE)
+        }
         val requestId = nextRequestId
         if (requestId !in 1..0xffff_ffffL) {
             handleConnectionFailure(
@@ -2085,7 +2096,7 @@ class BleCompanionRuntime(
                 BleRuntimeFailure.SESSION_COUNTER_EXHAUSTED,
                 transient = true,
             )
-            return false
+            return refuse(V1ActionGuard.COUNTER_EXHAUSTED)
         }
         val effectiveRequest = if (request.kind == CompanionActionKind.FACTORY_RESET) {
             val receipt = facade.stageFactoryResetReceipt() ?: return false

@@ -28,4 +28,5 @@
     <string name="messages_quick_save_new">Зберегти швидке повідомлення</string>
     <string name="messages_quick_save_edit">Зберегти зміни</string>
     <string name="messages_quick_cancel">Скасувати зміну</string>
+    <string name="messages_pair_missing">Ці повідомлення чекають на інший пристрій. Якщо вони й далі чекають, можливо, пристрої більше не спарені: знову спарте їх у розділі Пристрій &gt; Спарити два пристрої.</string>
 </resources>
