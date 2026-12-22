@@ -954,6 +954,44 @@ void admission_frames_carry_steps_and_features() {
         qr::RadioFrame jv{};
         CHECK(!pair.j_session.admission(jv));
     }
+    {
+        Pair pair;  // #595 review: nor an oldest step above the board's own
+        pair.j.compatibility = {1, 2, 0};
+        pair.begin();
+        qr::RadioFrame jv{};
+        CHECK(!pair.j_session.admission(jv));
+    }
+    {
+        // #595 review: a validly signed peer admission carrying step 0,
+        // oldest 0 or oldest above step is refused without a window reason;
+        // so is a pre-V1 137-byte (Admission v2) frame.
+        Pair pair;
+        pair.begin();
+        qr::RadioFrame jv{};
+        CHECK(pair.j_session.admission(jv));
+        const auto resign = [&](qr::RadioFrame f) {
+            const std::string_view label{"OpenTrail QR Admission v3"};
+            std::vector<std::uint8_t> input(label.begin(), label.end());
+            input.insert(input.end(), f.bytes.begin(), f.bytes.begin() + (f.size - 64));
+            r::Signature sig{};
+            CHECK(joiner.sign(input.data(), input.size(), sig));
+            std::copy(sig.begin(), sig.end(), f.bytes.begin() + (f.size - 64));
+            return f;
+        };
+        auto same = resign(jv);
+        CHECK(same.size == jv.size && std::equal(same.bytes.begin(), same.bytes.begin() + same.size, jv.bytes.begin()));
+        for (const auto& bytes : {std::array<std::uint8_t, 4>{0, 0, 0, 1}, std::array<std::uint8_t, 4>{0, 1, 0, 0},
+                                  std::array<std::uint8_t, 4>{0, 1, 0, 2}}) {
+            auto bad = jv;
+            std::copy(bytes.begin(), bytes.end(), bad.bytes.begin() + 73);
+            bad = resign(bad);
+            CHECK(!pair.a_session.accept_admission(bad) && pair.a_session.window() == qr::Window::ok);
+        }
+        auto v2 = jv;
+        v2.size = 137;
+        CHECK(!pair.a_session.accept_admission(v2) && pair.a_session.window() == qr::Window::ok);
+        CHECK(pair.a_session.accept_admission(jv));
+    }
     CHECK((qr::window_of({1, 1, 0}, {1, 1, 0}) == qr::Window::ok));
     CHECK((qr::window_of({2, 2, 0}, {1, 1, 0}) == qr::Window::partner_too_old));
     CHECK((qr::window_of({1, 1, 0}, {2, 2, 0}) == qr::Window::self_too_old));
