@@ -392,7 +392,14 @@ with NVS encryption (HMAC scheme; `sdkconfig.v1-production.defaults`,
 The HMAC key is in eFuse KEY5. On a board where KEY5 is empty, the first boot
 makes the key on the chip and burns it, which is permanent, so every other
 build refuses NVS encryption when it is configured. Never write a production
-image to a bench board. Release flags such as log levels and the remaining
+image to a bench board.
+
+Step 3: a production image has the signed USB update path
+([LUUP1](../../../docs/update/USB_UPDATE_PROTOCOL_V1.md)); a standard
+development build gets it with `-DOPENTRAIL_USB_UPDATE=ON` and a release
+generation of 1 or more, for the bench. These images build unsigned and must
+be signed with `espsecure sign-data --version 2` before they are written.
+Release flags such as log levels and the remaining
 security steps come later in
 [the production security plan](../../../docs/firmware/PRODUCTION_SECURITY_PLAN.md).
 

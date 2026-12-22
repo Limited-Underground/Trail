@@ -308,7 +308,8 @@ def admitted_target_sources(cmake: str) -> list[str]:
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_direct_configuration.cpp",
     }
     # D-371: + heltec_board_check.cpp (V4.3 radio hold and the board check, every build).
-    require(len(ordinary_tokens) == 70 and len(set(ordinary_tokens)) == 70 and
+    # A11 step 3: + usb_update_runtime.cpp and the shared usb_update.cpp (USB update builds).
+    require(len(ordinary_tokens) == 72 and len(set(ordinary_tokens)) == 72 and
             "heltec_board_check.cpp" in ordinary_tokens and
             group_sources.issubset(ordinary_tokens) and
             "enrollment_identity_nvs_storage.cpp" in ordinary_tokens and
@@ -464,6 +465,10 @@ def test_contract() -> None:
         # A11 step 2: NVS encryption (HMAC) in V1 production builds only.
         "main/production_storage_policy.hpp",
         "sdkconfig.v1-production.defaults",
+        # A11 step 3: the signed USB update path (production, or a bench build with it).
+        "main/usb_update_runtime.cpp",
+        "main/usb_update_runtime.hpp",
+        "sdkconfig.usb-update.defaults",
         "main/kct8103l_front_end.hpp",
         "main/heltec_board_check.cpp",
         "main/heltec_board_check.hpp",
@@ -1458,7 +1463,7 @@ def test_protected_root_key_roster_adapter_surface() -> None:
             path = TARGET / "main" / token
         require(path.is_file(), f"linked source is missing: {token}")
         other_linked_sources.append(path)
-    require(len(other_linked_sources) == 76,  # D-371: + heltec_board_check.cpp
+    require(len(other_linked_sources) == 78,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2
             "non-injection gate must scan every other linked source")
     runtime_sources = "\n".join(
         path.read_text(encoding="utf-8") for path in other_linked_sources)
@@ -1533,7 +1538,7 @@ def test_protected_root_configuration_security_adapter_surface() -> None:
             path = TARGET / "main" / token
         require(path.is_file(), f"linked source is missing: {token}")
         other_linked_sources.append(path)
-    require(len(other_linked_sources) == 76,  # D-371: + heltec_board_check.cpp
+    require(len(other_linked_sources) == 78,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2
             "configuration/security gate must scan every other linked source")
     runtime_sources = "\n".join(
         path.read_text(encoding="utf-8") for path in other_linked_sources)
@@ -2531,8 +2536,8 @@ def test_application_surface() -> None:
     ):
         require(required in cmake,
                 f"target must link accepted companion surface: {required}")
-    require(len(admitted_target_sources(cmake)) == 77,  # D-371: + heltec_board_check.cpp
-            "target must admit 70 ordinary and seven evaluation source units")
+    require(len(admitted_target_sources(cmake)) == 79,  # D-371: + heltec_board_check.cpp; A11 step 3: + 2
+            "target must admit 72 ordinary and seven evaluation source units")
     require("REQUIRES" in cmake and all(
         dependency in cmake for dependency in (
             "bt", "bootloader_support", "efuse", "esp_partition", "esp_security",
@@ -4327,6 +4332,56 @@ def test_v1_production_nvs_encryption() -> None:
             "the runtime accepts the build's ordinary storage admission only")
 
 
+def test_signed_usb_update_path() -> None:
+    # A11 step 3 (D-372): the signed USB update path is built in every V1
+    # production build and, for the bench, in a standard development build
+    # with OPENTRAIL_USB_UPDATE; never with Link Test. Its image carries
+    # rollback and RSA signed-app checks; no other image does.
+    cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
+    main_cmake = MAIN_CMAKE.read_text(encoding="utf-8")
+    defaults = (TARGET / "sdkconfig.usb-update.defaults").read_text(encoding="utf-8")
+    settings = {line.strip() for line in defaults.splitlines() if line.strip() and not line.startswith("#")}
+    require(settings == {"CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y",
+                         "CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y", "CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y",
+                         "CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=n"},
+            "the update defaults set rollback, RSA signed-app checks on update and unsigned build output only")
+    for name in ("sdkconfig.defaults", "sdkconfig.lora-link-test.defaults", "sdkconfig.confirmation-eval.defaults",
+                 "sdkconfig.v1-production.defaults"):
+        text = (TARGET / name).read_text(encoding="utf-8")
+        require("ROLLBACK" not in text and "SECURE_SIGNED" not in text and "SECURE_BOOT" not in text,
+                f"{name} must not carry the update settings")
+    require('if(OPENTRAIL_V1_PRODUCTION)\n    set(OPENTRAIL_USB_UPDATE ON CACHE BOOL' in cmake,
+            "every V1 production build has the update path")
+    require("if(OPENTRAIL_USB_UPDATE AND (OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_CONFIRMATION_EVALUATION))" in cmake,
+            "Link Test and the confirmation evaluation never carry the update path")
+    require(cmake.count("sdkconfig.usb-update.defaults") == 1 and
+            "elseif(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE OR CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT)" in cmake and
+            "CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES)" in cmake,
+            "configure checks both directions for the update settings")
+    block = main_cmake[main_cmake.index("if(OPENTRAIL_USB_UPDATE)\n    list(APPEND OPENTRAIL_UPDATE_SOURCES"):]
+    block = block[:block.index("endif()")]
+    require(set(re.findall(r'"([^"\n]+\.(?:cpp|c))"', block)) ==
+            {"usb_update_runtime.cpp", "${OPENTRAIL_COMPONENT_ROOT}/update/src/usb_update.cpp"},
+            "the update block adds exactly the runtime and the shared session")
+    require('target_link_libraries(${COMPONENT_LIB} INTERFACE "-u lu_generation_descriptor")' in main_cmake,
+            "the generation descriptor is kept by the linker")
+    runtime = (TARGET / "main" / "usb_update_runtime.cpp").read_text(encoding="utf-8")
+    require('__attribute__((section(".rodata_custom_desc"), used))' in runtime and
+            "esp_ota_get_next_update_partition(nullptr)" in runtime and
+            "partition_ == esp_ota_get_running_partition()" in runtime and
+            "esp_ota_end(handle_)" in runtime and "esp_ota_set_boot_partition(partition_)" in runtime and
+            "esp_ota_mark_app_valid_cancel_rollback()" in runtime and
+            "esp_ota_mark_app_invalid_rollback_and_reboot()" in runtime,
+            "the runtime writes the other slot, lets ESP-IDF check the signature, and confirms or rolls back")
+    for forbidden in ("esp_efuse_write", "esp_efuse_burn", "esp_secure_boot_enable", "esp_flash_encryption_enable",
+                      "esp_ota_erase_last_boot_app_partition"):
+        require(forbidden not in runtime, f"the update runtime must not call {forbidden}")
+    application = SOURCE.read_text(encoding="utf-8")
+    require(application.count("#if OPENTRAIL_USB_UPDATE") == 6 and
+            "usb_update_self_check(false);\n        opentrail::target::heltec_v4_bench::usb_update_tick(0);\n#endif\n        contain_self_check_failure();" in application,
+            "the application starts the update path, reports the self-check both ways and ticks the trial")
+
+
 def main() -> int:
     tests = (test_contract, test_lora_link_test_filter, test_executed_oled_startup_flash_plan,
              test_physical_flash_plan, test_recovery_partition_layout,
@@ -4351,7 +4406,7 @@ def main() -> int:
              test_f5_exchange_fits_status_session_cap,
              test_f5_start_offer_repeats_while_attempt_open, test_f12_cut_hold_surface,
              test_radio_hal_spi_never_allocates_per_transfer, test_v1_production_radio_runtime,
-             test_v1_production_nvs_encryption)
+             test_v1_production_nvs_encryption, test_signed_usb_update_path)
     for test in tests:
         test()
         print(f"PASS: {test.__name__}")
