@@ -19,7 +19,11 @@ inline constexpr std::size_t kReplyBytes = 184;
 inline constexpr std::size_t kBindingBytes = 104;
 // I-158: an admission frame also carries the sender's public name for the
 // roster: length (1, 0..32) then the name, zero-padded to 32 bytes.
-inline constexpr std::size_t kAdmissionBytes = kBindingBytes + 1 + kMaximumAliasBytes;
+// D-353 (V1 version check, B2): then the sender's protocol step (u16), the
+// oldest partner step it serves (u16) and its feature bits (u64), all inside
+// the signature.
+inline constexpr std::size_t kCompatibilityBytes = 2 + 2 + 8;
+inline constexpr std::size_t kAdmissionBytes = kBindingBytes + 1 + kMaximumAliasBytes + kCompatibilityBytes;
 using MemberName = std::array<std::uint8_t, kMaximumAliasBytes>;
 inline constexpr std::size_t kReceiptBytes = 168;
 inline constexpr std::size_t kRecoveryChallengeBytes = 152;
@@ -185,6 +189,25 @@ private:
 // invite ID independently of the derived scope and candidate peer. A later
 // retained phase may only advance the same exact transaction and identities.
 // The host adapter exercises failure/readback cuts.
+// D-353: a board's protocol step, the oldest partner step it serves and its
+// feature bits (docs/protocol/COMPATIBILITY.md). V1: step 1, oldest 1.
+struct Compatibility {
+    std::uint16_t step{1};
+    std::uint16_t oldest_step{1};
+    std::uint64_t features{0};
+};
+// Whether two boards are inside each other's window.
+enum class Window : std::uint8_t {
+    ok = 0,
+    partner_too_old = 1,  // the other board's step is below this board's oldest
+    self_too_old = 2,     // this board's step is below the other board's oldest
+};
+[[nodiscard]] constexpr Window window_of(const Compatibility& local, const Compatibility& peer) {
+    if (peer.step < local.oldest_step) return Window::partner_too_old;
+    if (local.step < peer.oldest_step) return Window::self_too_old;
+    return Window::ok;
+}
+
 class Authority {
 public:
     virtual ~Authority() = default;
@@ -204,6 +227,9 @@ public:
     // I-158: this board's name for the roster, a valid alias of 1..32 bytes,
     // or 0 for none. Sent in this board's admission frame.
     virtual std::size_t local_name(MemberName& /*out*/) const { return 0; }
+    // D-353: this board's step, oldest partner step and feature bits, sent in
+    // its admission frame.
+    virtual Compatibility local_compatibility() const { return {}; }
 };
 
 class Session {
@@ -229,6 +255,11 @@ public:
     [[nodiscard]] std::string_view peer_name() const {
         return {reinterpret_cast<const char*>(peer_name_.data()), peer_name_bytes_};
     }
+    // D-353: the peer's step, oldest step and features from its admission
+    // (zero until received), and whether the two boards are in each other's
+    // window. An admission outside the window is refused (not accepted).
+    [[nodiscard]] const Compatibility& peer_compatibility() const { return peer_compatibility_; }
+    [[nodiscard]] Window window() const { return window_; }
     bool membership(const Roster& previous, std::string_view alias,
                     const std::uint8_t* signed_successor, std::size_t bytes);
     // #546 review: the join's transaction and pair epoch, once the transcript
@@ -276,6 +307,8 @@ private:
     Digest successor_digest_{};
     MemberName peer_name_{};
     std::uint8_t peer_name_bytes_{};
+    Compatibility peer_compatibility_{0, 0, 0};
+    Window window_{Window::ok};
     bool active_{}, failed_{}, busy_{}, peer_admission_{}, peer_confirmation_{}, membership_complete_{};
 };
 

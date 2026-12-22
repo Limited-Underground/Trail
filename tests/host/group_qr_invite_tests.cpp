@@ -202,6 +202,9 @@ public:
         out = name;
         return name_size;
     }
+    // D-353: this board's step, oldest partner step and features.
+    qr::Compatibility compatibility{};
+    qr::Compatibility local_compatibility() const override { return compatibility; }
     unsigned writes{};
     std::uint64_t cutoff{};
     std::uint64_t now() const override { return tick; }
@@ -869,7 +872,7 @@ void admission_frames_carry_public_names() {
         pair.begin();
         qr::RadioFrame av{}, jv{};
         CHECK(pair.a_session.admission(av) && pair.j_session.admission(jv));
-        CHECK(jv.size == 137 && jv.bytes[40] == jo.size() &&
+        CHECK(jv.size == 149 && jv.bytes[40] == jo.size() &&
               std::memcmp(jv.bytes.data() + 41, jo.data(), jo.size()) == 0);
         CHECK(std::all_of(jv.bytes.begin() + 41 + jo.size(), jv.bytes.begin() + 73,
                           [](std::uint8_t b) { return b == 0; }));
@@ -903,6 +906,59 @@ void admission_frames_carry_public_names() {
     }
 }
 
+// D-353 (B2): each admission carries its board's step, oldest partner step
+// and features inside the signature. Boards outside each other's window do
+// not admit each other, and the window says which board to update.
+void admission_frames_carry_steps_and_features() {
+    {
+        Pair pair;
+        pair.j.compatibility = {1, 1, 0x7fff};
+        pair.a.compatibility = {1, 1, 0x0700};
+        pair.begin();
+        qr::RadioFrame av{}, jv{};
+        CHECK(pair.a_session.admission(av) && pair.j_session.admission(jv));
+        CHECK(jv.bytes[73] == 0 && jv.bytes[74] == 1 && jv.bytes[75] == 0 && jv.bytes[76] == 1);
+        auto forged = jv;
+        forged.bytes[74] = 2;  // a changed step breaks the signature
+        CHECK(!pair.a_session.accept_admission(forged) && pair.a_session.window() == qr::Window::ok);
+        CHECK(pair.a_session.accept_admission(jv) && pair.j_session.accept_admission(av));
+        CHECK(pair.a_session.window() == qr::Window::ok && pair.j_session.window() == qr::Window::ok);
+        CHECK(pair.a_session.peer_compatibility().features == 0x7fff &&
+              pair.j_session.peer_compatibility().features == 0x0700);
+        CHECK(pair.a_session.enter_transcript() && pair.j_session.enter_transcript());
+    }
+    {
+        // A later admin (step 3, oldest 2) and a V1 joiner (step 1): neither
+        // admits the other. The admin says the joiner's board is too old; the
+        // joiner says its own board is.
+        Pair pair;
+        pair.a.compatibility = {3, 2, 0};
+        pair.begin();
+        qr::RadioFrame av{}, jv{};
+        CHECK(pair.a_session.admission(av) && pair.j_session.admission(jv));
+        CHECK(!pair.a_session.accept_admission(jv) && pair.a_session.window() == qr::Window::partner_too_old);
+        CHECK(!pair.j_session.accept_admission(av) && pair.j_session.window() == qr::Window::self_too_old);
+        CHECK(!pair.a_session.enter_transcript() && !pair.j_session.enter_transcript());
+    }
+    {
+        // Within the window (a step-2 admin still serving step 1): admitted.
+        Pair pair;
+        pair.a.compatibility = {2, 1, 0};
+        pair.through_handshake();
+        CHECK(pair.a_session.window() == qr::Window::ok && pair.j_session.window() == qr::Window::ok);
+    }
+    {
+        Pair pair;  // a zero step is never signed
+        pair.j.compatibility = {0, 1, 0};
+        pair.begin();
+        qr::RadioFrame jv{};
+        CHECK(!pair.j_session.admission(jv));
+    }
+    CHECK((qr::window_of({1, 1, 0}, {1, 1, 0}) == qr::Window::ok));
+    CHECK((qr::window_of({2, 2, 0}, {1, 1, 0}) == qr::Window::partner_too_old));
+    CHECK((qr::window_of({1, 1, 0}, {2, 2, 0}) == qr::Window::self_too_old));
+}
+
 int main() {
     frame_signing_inputs_only();
     layouts();
@@ -915,9 +971,10 @@ int main() {
     qr_successor_through_durable_roster();
     cuts_retain_only_exact_authority();
     admission_frames_carry_public_names();
+    admission_frames_carry_steps_and_features();
 #ifdef OPENTRAIL_QR_REAL_CRYPTO
-    std::cout << "PASS 11 QR invitation contract groups (pinned Ed25519/SHA-256)\n";
+    std::cout << "PASS 12 QR invitation contract groups (pinned Ed25519/SHA-256)\n";
 #else
-    std::cout << "PASS 11 QR invitation contract groups (deterministic crypto seam)\n";
+    std::cout << "PASS 12 QR invitation contract groups (deterministic crypto seam)\n";
 #endif
 }

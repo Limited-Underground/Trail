@@ -148,6 +148,9 @@ public:
     bool current(const qr::Descriptor& d, const r::PublicKey& joiner, std::uint32_t proposal) const override {
         return admit && d.group == group && proposal == epoch && joiner == expected_joiner;
     }
+    // D-353: this board's step, oldest partner step and features.
+    qr::Compatibility compatibility{};
+    qr::Compatibility local_compatibility() const override { return compatibility; }
     bool approve(qr::Review review, Side side, const qr::Descriptor& d, const r::PublicKey& remote,
                  const r::Digest& digest) const override {
         ++(review == qr::Review::fingerprints ? fingerprint_asks : transcript_asks);
@@ -547,6 +550,32 @@ void unreadable_noise_frame_is_dropped() {
     CHECK(link.admin_side.phase() == before);
     link.run();
     CHECK(link.admin_side.phase() == Phase::committed && link.joiner_side.phase() == Phase::committed);
+}
+
+// D-353 (B2): a later admin (step 3, oldest 2) and a V1 joiner do not admit
+// each other: both end the join at once, nothing is kept, and each says which
+// board needs updating.
+void out_of_window_join_ends_with_a_reason() {
+    Link link;
+    link.a.compatibility = {3, 2, 0};
+    CHECK(link.open());
+    link.run(60000);
+    CHECK(link.admin_side.phase() == Phase::failed || link.admin_side.phase() == Phase::aborted);
+    CHECK(link.joiner_side.phase() == Phase::failed || link.joiner_side.phase() == Phase::aborted);
+    CHECK(link.admin_side.window() == qr::Window::partner_too_old);
+    CHECK(link.joiner_side.window() == qr::Window::self_too_old);
+    CHECK(link.joiner_side.peer_compatibility().step == 3);
+    CHECK(link.a.kinds.empty() || link.a.kinds == std::vector<Kind>({Kind::aborted}));
+    CHECK(link.j.kinds.empty() || link.j.kinds == std::vector<Kind>({Kind::aborted}));
+    GroupQrJoinConversation::Key tx{}, rx{};
+    CHECK(!link.admin_side.pair_keys(tx, rx) && !link.joiner_side.pair_keys(tx, rx));
+    // Inside the window (a step-2 admin still serving step 1): the join commits.
+    Link ok;
+    ok.a.compatibility = {2, 1, 0x7fff};
+    CHECK(ok.open());
+    ok.run();
+    CHECK(ok.admin_side.phase() == Phase::committed && ok.joiner_side.phase() == Phase::committed);
+    CHECK(ok.joiner_side.peer_compatibility().features == 0x7fff && ok.admin_side.window() == qr::Window::ok);
 }
 
 void deadline_and_cancel() {
@@ -1325,6 +1354,7 @@ int main() {
     substituted_reply_is_refused();
     tampered_noise_ends_the_join_without_a_commit();
     deadline_and_cancel();
+    out_of_window_join_ends_with_a_reason();
     started_join_outlives_invite();
     unreadable_noise_frame_is_dropped();
     replay_after_use_and_refusals();
@@ -1336,6 +1366,6 @@ int main() {
     join_with_board_reviews();
     code_page_waits_for_the_button_owner();
     cancel_at_code_then_join_again();
-    std::cout << "PASS 22 QR join conversation groups (pinned libsodium)\n";
+    std::cout << "PASS 23 QR join conversation groups (pinned libsodium)\n";
     return EXIT_SUCCESS;
 }

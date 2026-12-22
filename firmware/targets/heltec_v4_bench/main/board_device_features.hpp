@@ -20,4 +20,8 @@ inline constexpr std::uint64_t kBoardDeviceFeatures =
 // compatibility gate both use it (a major release raises it, D-354).
 inline constexpr std::uint16_t kBoardOldestAppStep = companion::kOldestAppStep;
 
+// D-353 (B2): the oldest step of another board this build still talks to
+// (QR join admissions). V1: step 1.
+inline constexpr std::uint16_t kBoardOldestPartnerStep = 1;
+
 }  // namespace opentrail::target::heltec_v4_bench

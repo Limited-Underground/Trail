@@ -1108,15 +1108,25 @@ void join_progress_reports_the_board_step() {
              {GroupJoinStep::waiting, GroupJoinSide::admin, 0},
              {GroupJoinStep::none, GroupJoinSide::admin, 0},
              {GroupJoinStep::none, GroupJoinSide::none, 5},
-             {static_cast<GroupJoinStep>(9), GroupJoinSide::admin, 5},
+             {static_cast<GroupJoinStep>(11), GroupJoinSide::admin, 5},
              {GroupJoinStep::joined, static_cast<GroupJoinSide>(3), 5}}) {
         GroupConfigurationResult bad_result{Operation::join_progress, Status::ok};
         bad_result.progress = bad;
         CHECK(!encode_group_configuration_result(bad_result, out.data(), out.size()).encoded());
     }
+    // D-353: a join ended because the boards are outside each other's window
+    // names which board to update.
+    for (const auto step : {GroupJoinStep::update_this_device, GroupJoinStep::update_other_device}) {
+        GroupConfigurationResult ended{Operation::join_progress, Status::ok};
+        ended.progress = {step, GroupJoinSide::joiner, 5};
+        const auto e = encode_group_configuration_result(ended, out.data(), out.size());
+        CHECK(e.encoded());
+        const auto d = decode_group_configuration_result(out.data(), e.encoded_bytes);
+        CHECK(d.decoded() && d.value.progress == ended.progress);
+    }
     for (const std::size_t at : {8u, 9u, 10u, 11u}) {
         auto changed = code_review;
-        changed[at] = at == 8 ? 9 : at == 9 ? 3 : 1;
+        changed[at] = at == 8 ? 11 : at == 9 ? 3 : 1;
         CHECK(!decode_group_configuration_result(changed.data(), changed.size()).decoded());
     }
     auto shorter = code_review;

@@ -1,4 +1,5 @@
 #include "board_group_join_runtime.hpp"
+#include "board_device_features.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -121,6 +122,12 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
         qr::Descriptor d{};
         return group && conversation && qr::verify_descriptor(conversation->invite(), crypto, d) &&
                group->qr_join_successor_readback(d, bytes, size);
+    }
+
+    // D-353: this board's step, oldest partner step and features, signed into
+    // its admission frame.
+    qr::Compatibility local_compatibility() const override {
+        return {companion::kProtocolStep, kBoardOldestPartnerStep, kBoardDeviceFeatures};
     }
 
     // I-158: this board's public name, signed into its admission frame.
@@ -539,7 +546,13 @@ void BoardGroupJoinRuntime::publish(std::uint64_t now_ms) {
         case Phase::aborted: progress.step = Step::cancelled; break;
         case Phase::failed: progress.step = Step::failed; break;
         }
-        if (progress.step == Step::joined || progress.step == Step::cancelled || progress.step == Step::failed) {
+        // D-353: ended because the boards are outside each other's window.
+        if (progress.step == Step::cancelled || progress.step == Step::failed) {
+            if (conversation->window() == qr::Window::self_too_old) progress.step = Step::update_this_device;
+            if (conversation->window() == qr::Window::partner_too_old) progress.step = Step::update_other_device;
+        }
+        if (progress.step == Step::joined || progress.step == Step::cancelled || progress.step == Step::failed ||
+            progress.step == Step::update_this_device || progress.step == Step::update_other_device) {
             result_ = progress;
             result_until_ = now_ms + kResultMs;
         }

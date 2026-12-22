@@ -93,4 +93,6 @@ Inner payloads travel inside an authenticated pair packet and are checked after 
 - group plaintext: the kind byte selects the family; text (group frame byte 0) and position (`OTLP` byte 4) carry their own version; roster pieces carry the signed roster's format version; the Leave's signature domain names its version. A changed layout takes a new kind number;
 - direct text `OTXT` and receipt `OTCR`: byte 4.
 
-The step exchange when boards first meet is part B2 of the V1 version check.
+**When boards first meet** they exchange steps and features inside a signed frame:
+- QR join: each admission frame (`Admission v3`) carries its board's step, oldest partner step and features. A board outside the other's window ends the join; the phone's join progress says `update_this_device` (9) or `update_other_device` (10). The other board's values are kept in RAM for that join.
+- F5 board pairing and introduced pairs follow (part B2b).
