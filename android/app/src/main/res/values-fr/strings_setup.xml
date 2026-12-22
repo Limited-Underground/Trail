@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 device setup). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="setup_title">Configurer votre appareil</string>
+    <string name="setup_step">Étape %1$d sur %2$d</string>
+    <string name="setup_find_title">Trouver votre appareil MeshTrail</string>
+    <string name="setup_connect_title">Connecter votre téléphone</string>
+    <string name="setup_name_title">Nommer votre appareil</string>
+    <string name="setup_region_title">Choisir votre région radio</string>
+    <string name="setup_profile_title">Comment les autres vous voient</string>
+    <string name="setup_ready_title">C’est prêt</string>
+    <string name="setup_find_body">Gardez l’appareil à proximité et comparez le nom affiché sur son écran.</string>
+    <string name="setup_connect_body">Saisissez le code PIN affiché sur l’appareil quand Android le demande.</string>
+    <string name="setup_name_body">Choisissez un nom que vous reconnaissez. Ce nom apparaîtra aussi sur l’écran de l’appareil.</string>
+    <string name="setup_region_body">Choisissez la région où vous utilisez votre appareil.</string>
+    <string name="setup_profile_body">Choisissez le nom que les personnes à proximité peuvent découvrir. Elles doivent demander une discussion avant de vous écrire.</string>
+    <string name="setup_ready_body">La configuration est terminée.\nOuvrez Messages pour commencer.</string>
+    <string name="setup_match_question">Est-ce le même nom que sur votre appareil ?</string>
+    <string name="setup_match_button">C’est mon appareil</string>
+    <string name="setup_waiting_accept">En attente que votre appareil accepte ce téléphone.</string>
+    <string name="setup_device_name_label">Nom de l’appareil</string>
+    <string name="setup_save_name">Enregistrer sur l’appareil</string>
+    <string name="setup_regions_waiting">En attente de la liste des régions de votre appareil.\nVotre appareil a peut-être besoin d’une mise à jour.</string>
+    <string name="setup_save_region">Enregistrer et vérifier la région</string>
+    <string name="setup_display_name_label">Votre nom affiché</string>
+    <string name="setup_visible_title">Visible par les personnes à proximité</string>
+    <string name="setup_visible_body">Votre position et votre groupe ne sont pas partagés par la découverte.</string>
+    <string name="setup_save_profile">Enregistrer le profil</string>
+    <string name="setup_open_messages">Ouvrir Messages</string>
+    <string name="setup_later">Configurer plus tard</string>
+</resources>
