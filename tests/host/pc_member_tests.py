@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 from pc_member import codec, session as session_module  # noqa: E402
 from pc_member.boards import BoardBook, connect_with_retry  # noqa: E402
-from pc_member.transport import TransportError, describe  # noqa: E402
+from pc_member.transport import MINIMUM_ATT_MTU, TransportError, describe, settled_mtu  # noqa: E402
 from pc_member.codec import ConfigKind, FrameKind, Fragment  # noqa: E402
 from pc_member.eventlog import EventLog, MemoryLog, redact  # noqa: E402
 from pc_member.session import REPLY_KINDS, ClaimDenied, MemberSession, SessionError  # noqa: E402
@@ -696,11 +696,34 @@ class LinkTests(unittest.TestCase):
         failed = [r for r in log.records if r['event'] == 'connect_failed'][0]
         self.assertEqual(failed['error'], 'TransportError')
 
+    def test_mtu_is_waited_for(self):
+        class Client:
+            """Windows: MTU 23 for a few reads after connect, then the negotiated value; asserts once closed."""
+            def __init__(self, reads_at_23, drop_after=None):
+                self.reads = 0
+                self.reads_at_23 = reads_at_23
+                self.drop_after = drop_after
+
+            @property
+            def is_connected(self):
+                return self.drop_after is None or self.reads < self.drop_after
+
+            @property
+            def mtu_size(self):
+                assert self.is_connected  # bleak: assert self._session is not None
+                self.reads += 1
+                return 23 if self.reads <= self.reads_at_23 else 247
+        self.assertEqual(run(settled_mtu(Client(3), 1.0, 0.001)), 247)
+        self.assertEqual(run(settled_mtu(Client(10 ** 6), 0.02, 0.001)), 23)
+        self.assertEqual(run(settled_mtu(Client(10 ** 6, drop_after=2), 1.0, 0.001)), 23)
+        self.assertGreaterEqual(247, MINIMUM_ATT_MTU)
+
     def test_describe_never_empty(self):
         self.assertEqual(describe(TimeoutError(), 'connect', True),
                          'the board dropped the link during connect (TimeoutError)')
         self.assertEqual(describe(OSError('access denied'), 'subscribe', False),
                          'subscribe failed (OSError: access denied)')
+        self.assertEqual(describe(AssertionError(), 'MTU exchange', False), 'MTU exchange failed (AssertionError)')
 
     def test_first_connect_is_retried(self):
         log = MemoryLog()

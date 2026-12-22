@@ -19,6 +19,27 @@ SETUP_CODE_ALPHABET = set('23456789ABCDEFGHJKLMNPQRSTUVWXYZ')
 MINIMUM_ATT_MTU = 151
 
 
+SCAN_FOR_CONNECT_S = 15.0
+MTU_WAIT_S = 5.0
+MTU_POLL_S = 0.1
+
+
+async def settled_mtu(client, wait_s: Optional[float] = None, poll_s: Optional[float] = None) -> int:
+    """Windows reports an ATT MTU of 23 until its MTU exchange finishes, a moment after connect (I-462: the
+    tool closed good links). Poll until it reaches the minimum, the link drops, or the wait ends; the value is
+    read only while connected, since bleak asserts on a closed client."""
+    wait_s = MTU_WAIT_S if wait_s is None else wait_s
+    poll_s = MTU_POLL_S if poll_s is None else poll_s
+    mtu = client.mtu_size
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + wait_s
+    while mtu < MINIMUM_ATT_MTU and client.is_connected and loop.time() < deadline:
+        await asyncio.sleep(poll_s)
+        if client.is_connected:
+            mtu = client.mtu_size
+    return mtu
+
+
 def describe(error: BaseException, step: str, dropped: bool) -> str:
     """One line for the bench: the step, whether the board dropped the link, and the error's type and text."""
     text = str(error).strip()
@@ -183,24 +204,32 @@ class BleLink:
     async def open(self, timeout: float = 20.0) -> None:
         """Connect, check the service and MTU, subscribe to Stream. On any failure the WinRT link is closed
         before the error is raised, and the error says which step failed (I-462: an empty "error:")."""
-        from bleak import BleakClient
+        from bleak import BleakClient, BleakScanner
         self.dropped = False
 
         def dropped(_client) -> None:
             self.dropped = True
             self._on_disconnect()
-        client = BleakClient(self.address, disconnected_callback=dropped, timeout=timeout)
+        # A link opened by bare address dropped at the bench; connect to the device a scan finds (I-462).
+        device = await BleakScanner.find_device_by_address(self.address, timeout=SCAN_FOR_CONNECT_S)
+        if device is None:
+            raise TransportError(f'board not found in a {SCAN_FOR_CONNECT_S:.0f} s scan (is it on and in range?)')
+        client = BleakClient(device, disconnected_callback=dropped, timeout=timeout)
         self._client = client
         step = 'connect'
         try:
             await client.connect()
+            if not client.is_connected:
+                raise TransportError('the board closed the connection right after it opened')
             step = 'service check'
             services = client.services
             for uuid in (PROTOCOL_INFO_UUID, COMMAND_UUID, STREAM_UUID):
                 if services.get_characteristic(uuid) is None:
                     raise TransportError('the board does not have the MeshTrail companion service')
-            if client.mtu_size < MINIMUM_ATT_MTU:
-                raise TransportError(f'ATT MTU {client.mtu_size} is below {MINIMUM_ATT_MTU}')
+            step = 'MTU exchange'
+            mtu = await settled_mtu(client)
+            if mtu < MINIMUM_ATT_MTU:
+                raise TransportError(f'ATT MTU {mtu} is below {MINIMUM_ATT_MTU} (the link did not settle; try again)')
             step = 'subscribe'
             await client.start_notify(STREAM_UUID, lambda _c, data: self._on_frame(bytes(data)))
         except BaseException as error:
