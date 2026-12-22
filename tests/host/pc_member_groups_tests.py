@@ -1,0 +1,395 @@
+"""Host tests for the PC member tool's groups (tools/pc_member/groups.py): the OTGC message vectors, invite code
+text, and the app's group flow against a fake board. No Bluetooth and no device access."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import struct
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import pc_member_tests as base  # noqa: E402  (shared fake board; also puts tools/ on the path)
+
+from pc_member import codec_group as g, codec_location as loc  # noqa: E402
+from pc_member.codec import ConfigKind  # noqa: E402
+from pc_member.eventlog import MemoryLog  # noqa: E402
+from pc_member.groups import GroupClient, decode_invite_text, encode_invite_text  # noqa: E402
+from pc_member.session import MemberSession, SessionError  # noqa: E402
+
+STATUS = {name: i for i, name in enumerate(g.STATUSES)}
+ADMIN_KEY = bytes(range(1, 33))
+OWN_KEY = bytes(range(101, 133))
+OTHER_KEY = bytes(range(201, 233))
+H = g.HEADER
+
+
+def header(op: int, status: str = 'ok') -> bytes:
+    return b'OTGC' + bytes([1, op, STATUS[status], 0])
+
+
+def roster_wire(group_id: int, version: int, rule: int, members: list, label: str = '', ended: bool = False) -> bytes:
+    """OTGR format 2. The signature bytes are not checked by the app (the board verifies them)."""
+    name = label.encode('utf-8')
+    body = b'OTGR' + bytes([2]) + group_id.to_bytes(8, 'big') + version.to_bytes(4, 'big') + \
+        (bytes(32) if version == 1 else bytes([7]) * 32) + bytes([rule, 1 if ended else 0, len(name)]) + name + \
+        bytes([len(members)])
+    for index, (alias, key, added) in enumerate(members):
+        raw = alias.encode('utf-8')
+        body += bytes([1 if index == 0 else 2]) + added.to_bytes(4, 'big') + key + bytes([len(raw)]) + raw
+    return body + bytes([9]) * 64
+
+
+def invite_bytes(admin: bytes, group_id: int, version: int, rule: int, label: str, invite_id: bytes) -> bytes:
+    raw = label.encode('utf-8')
+    out = bytearray(g.MIN_INVITE_BYTES + len(raw))
+    out[0:8] = b'OTGQ' + bytes([1, 1, 2, 0])
+    out[8:40] = admin
+    out[40:48] = group_id.to_bytes(8, 'big')
+    out[48:52] = version.to_bytes(4, 'big')
+    out[84:100] = invite_id
+    out[100], out[101], out[102] = rule, 1, len(raw)
+    out[103:103 + len(raw)] = raw
+    out[103 + len(raw):] = bytes([5]) * (len(out) - 103 - len(raw))
+    return bytes(out)
+
+
+class FakeGroups:
+    """The board's group owner, reduced to what the app sees over the wire."""
+
+    def __init__(self):
+        self.slots: dict[int, dict] = {}
+        self.boot = 0x51
+        self.inbox: list[tuple] = []  # (serial, group_id, sender_key, number, text)
+        self.sent_number = 0
+        self.join: dict = {}
+        self.join_steps: list[str] = []
+        self.pending_join_group = None
+        self.location: list[bytes] = []
+        self.invites: dict[bytes, bytes] = {}
+
+    def add(self, slot: int, group_id: int, version: int, rule: int, members: list, label: str, state: int = 1):
+        wire = roster_wire(group_id, version, rule, members, label, ended=state == 3)
+        scope = g.Scope(members[0][1], group_id, g.roster_digest(wire))
+        self.slots[slot] = {'wire': wire, 'scope': scope, 'state': state, 'rule': rule, 'members': members,
+                            'version': version, 'label': label}
+        return scope
+
+    def handle(self, p: bytes) -> bytes:
+        assert g.valid_command(p), p.hex()
+        op = p[5]
+        if op == g.Op.DISCOVER:
+            return header(op)
+        if op == g.Op.READ_ROSTER:
+            slot, offset = p[H], struct.unpack_from('<H', p, H + 2)[0]
+            entry = self.slots.get(slot)
+            if entry is None:
+                return header(op, 'missing')
+            if offset:
+                assert g.read_scope(p, H + 4) == entry['scope'] and p[H + 1] == entry['state']
+            wire = entry['wire']
+            chunk = wire[offset:offset + g.MAX_CHUNK_BYTES]
+            return header(op) + bytes([slot, entry['state']]) + struct.pack('<HH', offset, len(wire)) + \
+                entry['scope'].encode() + chunk
+        if op == g.Op.CREATE:
+            slot = next(i for i in range(4) if i not in self.slots)
+            name = p[H + 2:].decode('utf-8') if len(p) > H + 1 else ''
+            scope = self.add(slot, 0x1000 + slot, 1, p[H], [('PC member', ADMIN_KEY, 1)], name)
+            return header(op) + scope.encode()
+        if op == g.Op.INVITE:
+            scope = g.read_scope(p, H)
+            entry = next(e for e in self.slots.values() if e['scope'] == scope)
+            iid = bytes([0x33]) * 16
+            label = p[H + 73:].decode('utf-8')
+            self.invites[iid] = invite_bytes(scope.admin, scope.group_id, entry['version'], entry['rule'], label, iid)
+            return header(op) + scope.encode() + iid + struct.pack('<H', len(self.invites[iid]))
+        if op == g.Op.READ_INVITE:
+            iid = p[H:H + 16]
+            offset = struct.unpack_from('<H', p, H + 16)[0]
+            data = self.invites[iid]
+            return header(op) + iid + struct.pack('<HH', offset, len(data)) + data[offset:offset + 96]
+        if op == g.Op.JOIN:
+            offset, total = struct.unpack_from('<HH', p, H)
+            buf = self.join.setdefault('bytes', bytearray(total))
+            page = p[H + 4:]
+            buf[offset:offset + len(page)] = page
+            out = header(op) + struct.pack('<HH', offset, total)
+            if offset + len(page) < total:
+                return out
+            invite = g.decode_invite(bytes(buf))
+            self.pending_join_group = invite
+            self.join_steps = ['waiting', 'review_code', 'saving', 'joined']
+            scope = g.Scope(invite.admin, invite.group_id, bytes([0x44]) * 32)
+            return out + scope.encode() + invite.invite_id
+        if op == g.Op.JOIN_PROGRESS:
+            if not self.join_steps:
+                return header(op) + bytes(12)
+            step = self.join_steps.pop(0) if len(self.join_steps) > 1 else self.join_steps[0]
+            invite = self.pending_join_group
+            if step == 'joined' and not any(e['scope'].group_id == invite.group_id for e in self.slots.values()):
+                slot = next(i for i in range(4) if i not in self.slots)
+                self.add(slot, invite.group_id, 2, g.LOCATION_RULES.index(invite.location_rule),
+                         [('Phone A', invite.admin, 1), ('PC member', OWN_KEY, 2)], invite.label)
+            return header(op) + bytes([g.JOIN_STEPS.index(step), 1, 0, 0]) + struct.pack('<Q', invite.group_id)
+        if op == g.Op.SEND_GROUP_TEXT:
+            group_id = struct.unpack_from('<Q', p, H)[0]
+            self.sent_number += 1
+            return header(op) + struct.pack('<QIBB', group_id, self.sent_number, 2, 1)
+        if op == g.Op.GROUP_DELIVERY:
+            group_id, number = struct.unpack_from('<QI', p, H)
+            return header(op) + struct.pack('<QIBBBB', group_id, number, 2, 1, 1, 0)
+        if op == g.Op.READ_GROUP_MESSAGES:
+            after = struct.unpack_from('<I', p, H)[0]
+            for serial, group_id, sender, number, text in self.inbox:
+                if serial > after:
+                    raw = text.encode('utf-8')
+                    return header(op) + struct.pack('<IIQ', self.boot, serial, group_id) + sender[:8] + \
+                        struct.pack('<I', number) + bytes([0, 0, len(raw)]) + raw
+            return header(op, 'missing')
+        if op in (g.Op.LEAVE_GROUP, g.Op.END_GROUP, g.Op.STOP_TRUST, g.Op.FORGET_GROUP):
+            scope = g.read_scope(p, H)
+            slot = next(s for s, e in self.slots.items() if e['scope'] == scope)
+            if op == g.Op.FORGET_GROUP:
+                del self.slots[slot]
+            elif op == g.Op.STOP_TRUST:
+                self.slots[slot]['state'] = 2
+            elif op == g.Op.END_GROUP:
+                e = self.slots[slot]
+                self.add(slot, scope.group_id, e['version'] + 1, e['rule'], e['members'], e['label'], 3)
+            return header(op) + scope.encode()
+        if op == g.Op.GROUP_PAIRS:
+            group_id = struct.unpack_from('<Q', p, H)[0]
+            return header(op) + struct.pack('<QB', group_id, 1) + OTHER_KEY[:8] + bytes([2])
+        if op == g.Op.ACCEPT_MEMBER:
+            return header(op) + p[H:H + 16]
+        raise AssertionError(f'unexpected op {op}')
+
+    def handle_location(self, p: bytes) -> bytes:
+        assert loc.valid_location_command(p), p.hex()
+        self.location.append(p)
+        _, op, kind, slot, sid, gen = struct.unpack_from('>BBBBQQ', p)
+        return struct.pack('>BBBBQQQ', 2, op, 1, loc.FLAG_SHARING if op == loc.LocOp.SHARE_ON else 0, sid, gen, 0)
+
+
+def tsv(name: str) -> list:
+    return base.tsv_rows(name)
+
+
+class GroupVectorTests(unittest.TestCase):
+    def test_group_message_vectors(self):
+        rows = tsv('companion_group_messages_v1.tsv')
+        commands = results = 0
+        for case, kind, accepted, hex_text in rows:
+            data = bytes.fromhex(hex_text)
+            if kind == 'command':
+                commands += 1
+                self.assertEqual(g.valid_command(data), accepted == '1', case)
+                if accepted == '1' and data[5] == g.Op.SEND_GROUP_TEXT:
+                    rebuilt = g.send_group_text(struct.unpack_from('<Q', data, H)[0], data[H + 9:].decode('utf-8'))
+                    self.assertEqual(rebuilt, data, case)
+                if accepted == '1' and data[5] == g.Op.READ_GROUP_MESSAGES:
+                    self.assertEqual(g.read_group_messages(struct.unpack_from('<I', data, H)[0]), data, case)
+            else:
+                results += 1
+                self.assertEqual(g.decode_result(data) is not None, accepted == '1', case)
+        self.assertEqual((commands, results), (16, 24))
+
+    def test_invite_code_text(self):
+        raw = invite_bytes(ADMIN_KEY, 77, 3, 2, 'Ridge walk', bytes([1]) * 16)
+        text = encode_invite_text(raw)
+        self.assertTrue(text.startswith('MESHTRAIL-INVITE-1:'))
+        self.assertNotIn('=', text)
+        self.assertEqual(decode_invite_text('  ' + text + '\n'), raw)
+        self.assertIsNone(decode_invite_text(text[len('MESHTRAIL-INVITE-1:'):]))
+        self.assertIsNone(decode_invite_text('MESHTRAIL-INVITE-1:'))
+        self.assertIsNone(decode_invite_text(text + '='))
+        self.assertIsNone(g.decode_invite(decode_invite_text(text[:-8])))
+        invite = GroupClient.review(text)
+        self.assertEqual((invite.label, invite.location_rule, invite.group_id), ('Ridge walk', 'required', 77))
+        self.assertNotIn('Ridge', repr(invite))
+
+    def test_roster_digest_binding(self):
+        wire = roster_wire(5, 2, 1, [('A', ADMIN_KEY, 1), ('B', OWN_KEY, 2)], 'Hike')
+        scope = g.Scope(ADMIN_KEY, 5, g.roster_digest(wire))
+        roster = g.decode_roster(wire, scope)
+        self.assertEqual(([m.alias for m in roster.members], roster.name, roster.location_rule),
+                         (['A', 'B'], 'Hike', 'preferred'))
+        self.assertIsNone(g.decode_roster(wire, g.Scope(ADMIN_KEY, 5, bytes([1]) * 32)))
+        self.assertIsNone(g.decode_roster(wire, g.Scope(OWN_KEY, 5, g.roster_digest(wire))))
+
+
+class GroupFlowTests(unittest.TestCase):
+    def run_with(self, groups: FakeGroups, scenario):
+        board = base.FakeBoard()
+        board.handlers[ConfigKind.GROUP_REQUEST] = groups.handle
+        board.handlers[ConfigKind.LOCATION_REQUEST] = groups.handle_location
+        log = MemoryLog()
+
+        async def go():
+            member = MemberSession(lambda f, d: base.FakeLink(board, f, d), log)
+            await member.connect()
+            try:
+                return await scenario(GroupClient(member))
+            finally:
+                await member.close()
+        return asyncio.run(go()), log
+
+    def test_list_reads_every_slot_and_long_rosters(self):
+        groups = FakeGroups()
+        members = [('Admin person', ADMIN_KEY, 1)] + [(f'Member {i}', bytes([i]) * 32, i) for i in range(2, 7)]
+        groups.add(2, 99, 6, 2, members, 'Long ridge')
+
+        async def scenario(client):
+            return await client.refresh()
+        found, log = self.run_with(groups, scenario)
+        self.assertEqual(len(found), 1)
+        x = found[0]
+        self.assertEqual((x.slot, x.name, x.version, x.location_rule, x.state, len(x.members)),
+                         (2, 'Long ridge', 6, 'required', 'active', 6))
+        self.assertTrue(x.members[0].administrator)
+        self.assertEqual(len(x.members[0].device_id), 19)
+        self.assertNotIn(ADMIN_KEY.hex(), json.dumps(log.records))
+
+    def test_create_invite_and_required_agreement(self):
+        groups = FakeGroups()
+
+        async def scenario(client):
+            with self.assertRaises(SessionError):
+                await client.create('Valley', 'required', share=False)
+            group = await client.create('Valley', 'required', share=True)
+            code = await client.invite(group, 'For Ben')
+            return group, code
+        (group, code), log = self.run_with(groups, scenario)
+        self.assertEqual((group.slot, group.name, group.location_rule), (0, 'Valley', 'required'))
+        invite = GroupClient.review(code)
+        self.assertEqual((invite.label, invite.group_id), ('For Ben', group.group_id))
+        self.assertEqual(len(groups.location), 1)
+        share = groups.location[0]
+        self.assertEqual(share[1], loc.LocOp.SHARE_ON)
+        self.assertEqual(struct.unpack_from('>BQQ', share, 3), (0, group.group_id, 1))
+        self.assertEqual(share[48:80], group.scope.admin)
+        self.assertEqual(share[80:112], group.scope.digest)
+        text = json.dumps(log.records)
+        self.assertNotIn(code[20:60], text)
+        self.assertIn('group_share', [r['event'] for r in log.records])
+
+    def test_join_by_code_follows_progress_and_shares(self):
+        groups = FakeGroups()
+        code = encode_invite_text(invite_bytes(ADMIN_KEY, 4242, 1, 1, 'Lake loop', bytes([2]) * 16))
+
+        async def scenario(client):
+            return await client.join(code, share=True, wait_s=5.0)
+        joined, log = self.run_with(groups, scenario)
+        self.assertIsNotNone(joined)
+        self.assertEqual((joined.name, joined.location_rule, [m.alias for m in joined.members]),
+                         ('Lake loop', 'preferred', ['Phone A', 'PC member']))
+        steps = [r.get('state') for r in log.records if r['event'] == 'join_progress']
+        self.assertEqual(steps, ['waiting', 'review_code', 'saving', 'joined'])
+        self.assertEqual(len(groups.location), 1)
+        self.assertNotIn(code[25:70], json.dumps(log.records))
+
+    def test_required_join_needs_agreement(self):
+        groups = FakeGroups()
+        code = encode_invite_text(invite_bytes(ADMIN_KEY, 4242, 1, 2, 'Lake loop', bytes([2]) * 16))
+
+        async def scenario(client):
+            with self.assertRaises(SessionError):
+                await client.join(code, share=False)
+            return None
+        self.run_with(groups, scenario)
+        self.assertNotIn('bytes', groups.join)
+
+    def test_texts_delivery_and_receive(self):
+        groups = FakeGroups()
+        groups.add(0, 7, 2, 0, [('Phone A', ADMIN_KEY, 1), ('Board B', OTHER_KEY, 2)], 'Camp')
+        groups.inbox = [(1, 7, OTHER_KEY, 1, 'hello from B'), (2, 7, ADMIN_KEY, 4, 'hi all')]
+
+        async def scenario(client):
+            await client.refresh()
+            group = client.find('camp')
+            sent = await client.send(group, 'test 1')
+            delivery = await client.delivery(group.group_id, sent.number)
+            first = await client.receive()
+            again = await client.receive()
+            groups.inbox.append((3, 7, OTHER_KEY, 2, 'more'))
+            later = await client.receive()
+            return sent, delivery, first, again, later
+        (sent, delivery, first, again, later), log = self.run_with(groups, scenario)
+        self.assertEqual((sent.number, sent.total, sent.no_pair), (1, 2, 1))
+        self.assertEqual((delivery.delivered, delivery.failed), (1, 0))
+        self.assertEqual([(r.sender, r.text) for r in first], [('Board B', 'hello from B'), ('Phone A', 'hi all')])
+        self.assertEqual(again, [])
+        self.assertEqual([r.text for r in later], ['more'])
+        events = [r['event'] for r in log.records]
+        self.assertIn('group_text_sent', events)
+        self.assertIn('group_delivery', events)
+
+    def test_reconnect_reads_texts_from_the_start_without_repeats(self):
+        groups = FakeGroups()
+        groups.add(0, 7, 2, 0, [('Phone A', ADMIN_KEY, 1), ('Board B', OTHER_KEY, 2)], 'Camp')
+        groups.inbox = [(1, 7, OTHER_KEY, 1, 'one')]
+
+        async def scenario(client):
+            await client.refresh()
+            first = await client.receive()
+            client.session.connections += 1  # as after a reconnect
+            groups.inbox.append((2, 7, OTHER_KEY, 2, 'two'))
+            second = await client.receive()
+            groups.boot += 1  # the board restarted (which always drops the link): serials start again
+            client.session.connections += 1
+            groups.inbox = [(1, 7, OTHER_KEY, 3, 'after restart')]
+            third = await client.receive()
+            return first, second, third
+        (first, second, third), _ = self.run_with(groups, scenario)
+        self.assertEqual([r.text for r in first], ['one'])
+        self.assertEqual([r.text for r in second], ['two'])
+        self.assertEqual([r.text for r in third], ['after restart'])
+
+    def test_leave_end_remove_forget_pairs_accept(self):
+        groups = FakeGroups()
+        groups.add(0, 7, 2, 0, [('Phone A', ADMIN_KEY, 1), ('Board B', OTHER_KEY, 2)], 'Camp')
+        groups.add(1, 8, 1, 0, [('PC member', OWN_KEY, 1)], 'Mine')
+
+        async def scenario(client):
+            await client.refresh()
+            pairs = await client.pairs(client.find('camp'))
+            await client.accept(client.find('camp'), 'board b')
+            await client.leave(client.find('camp'))
+            await client.end(client.find('mine'))
+            ended = client.find('mine').state
+            with self.assertRaises(SessionError):
+                await client.forget(client.find('camp'))
+            await client.stop_trust(client.find('camp'))
+            removed = client.find('camp').state
+            await client.forget(client.find('camp'))
+            return pairs, ended, removed, [x.name for x in client.groups]
+        (pairs, ended, removed, left), _ = self.run_with(groups, scenario)
+        self.assertEqual(pairs, [('Board B', 'needs_your_ok')])
+        self.assertEqual((ended, removed, left), ('ended', 'distrusted', ['Mine']))
+
+    def test_shell_commands_log_only_the_verb(self):
+        from pc_member import cli
+        groups = FakeGroups()
+        code = encode_invite_text(invite_bytes(ADMIN_KEY, 4242, 1, 0, 'Lake loop', bytes([2]) * 16))
+
+        async def scenario(client):
+            member = client.session
+            for line in ('groups', f'join {code} 3', 'group-send lake "hello there"', 'group-delivery',
+                         'group-read', 'group-send nothing x', 'quit'):
+                if not await cli.run_line(member, line):
+                    break
+            return member
+        _, log = self.run_with(groups, scenario)
+        commands = [r for r in log.records if r['event'] == 'command']
+        self.assertEqual([r['command'] for r in commands],
+                         ['groups', 'join', 'group-send', 'group-delivery', 'group-read', 'group-send'])
+        text = json.dumps(log.records)
+        self.assertNotIn(code[20:60], text)
+        self.assertIn('command_failed', [r['event'] for r in log.records])
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=1)

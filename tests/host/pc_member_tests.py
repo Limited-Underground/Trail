@@ -20,7 +20,7 @@ from pc_member import codec, session as session_module  # noqa: E402
 from pc_member.boards import BoardBook  # noqa: E402
 from pc_member.codec import ConfigKind, FrameKind, Fragment  # noqa: E402
 from pc_member.eventlog import EventLog, MemoryLog, redact  # noqa: E402
-from pc_member.session import ClaimDenied, MemberSession, SessionError  # noqa: E402
+from pc_member.session import REPLY_KINDS, ClaimDenied, MemberSession, SessionError  # noqa: E402
 
 
 def csv_rows(name: str) -> dict[str, bytes]:
@@ -236,6 +236,7 @@ class FakeBoard:
         self.links: list['FakeLink'] = []
         self.silent_kinds: set[int] = set()
         self.name = 'Board C'
+        self.handlers = {}  # kind -> fn(payload) -> reply payload (groups, direct chats, location)
 
     def info(self) -> bytes:
         self.info_reads += 1
@@ -271,6 +272,9 @@ class FakeBoard:
         if self.compat_status == 1:
             return [reply(ConfigKind.COMPAT_RESPONSE,
                           b'OTCV\x01\x00\x00\x00\x01' + struct.pack('<HHQ', 2, 2, 0xffff))]
+        if frame.kind in self.handlers:
+            out = self.handlers[frame.kind](frame.payload)
+            return [] if out is None else [reply(REPLY_KINDS[frame.kind], out)]
         if frame.kind == ConfigKind.NAME_REQUEST:
             return [reply(ConfigKind.NAME_RESPONSE, codec.encode_name(codec.NamePayload(0x81, 3, self.name)))]
         if frame.kind == ConfigKind.PROFILE_REQUEST:
