@@ -52,6 +52,9 @@ internal class BleGroupRosterSession(
     private val discovered = mutableListOf<Group>()
     private var slot = 0
     private var readback: Readback? = null
+    // I-454: the operation last asked of the device, and whether this transaction already read the groups again once.
+    private var lastOperation: CompanionGroupOperation? = null
+    private var readAgainUsed = false
     // F8 Invite readback and Join upload, one at a time.
     private class InviteBytes(val id: ByteArray?, val bytes: ByteArray, var used: Int = 0)
     private var inviteRead: InviteBytes? = null
@@ -596,6 +599,21 @@ internal class BleGroupRosterSession(
     }
 
     private fun fail(status: CompanionGroupStatus? = null) {
+        // I-454 (2026-12-22 bench): right after End group the read that follows failed once (the device was still
+        // rewriting the group's roster) and the page said "Couldn't read groups". A failed read of the groups, after
+        // the change itself went through, is read again once from the first slot before the error shows. A refusal
+        // from the device (UNAVAILABLE) is not read again.
+        if (!readAgainUsed && intent != null && status != CompanionGroupStatus.UNAVAILABLE &&
+            lastOperation == CompanionGroupOperation.READ_ROSTER
+        ) {
+            readAgainUsed = true
+            pending = null
+            discovered.clear()
+            slot = 0
+            readback = null
+            readSlot()
+            return
+        }
         val notice = when {
             intent is V1BoardGroupAction.Invite && status == CompanionGroupStatus.REFUSED ->
                 "Your device can't invite to this group now. Only the administrator's device invites, " +
@@ -653,6 +671,8 @@ internal class BleGroupRosterSession(
         discovered.clear()
         slot = 0
         readback = null
+        lastOperation = null
+        readAgainUsed = false
         inviteRead = null
         joinUpload = null
         joinReview = null
@@ -662,6 +682,7 @@ internal class BleGroupRosterSession(
     private fun tagBytes(hex: String) = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
 
     private fun request(operation: CompanionGroupOperation, payload: ByteArray, announce: Boolean = false): Boolean {
+        lastOperation = operation
         val exchange = allocate()
         if (exchange == null) {
             fail()
