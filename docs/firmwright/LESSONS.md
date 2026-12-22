@@ -424,3 +424,13 @@ The prevention: every heartbeat logs free internal RAM, free DMA-capable RAM, th
 - source: 2026-12-17 bench of main `22f89dec`, steps 1 and 2
 
 Before writing a bench image, the flash script checks that the board holds the image the last session left on it, so it can be put back. Neither board did: board A carried a Firmware Loader test release from another session the day before, and board B differed too. Saving the whole 3 MB app region with esptool's default stub then stopped at 0x30000 ("No more data to read") on both boards; reading with `--no-stub` worked (about 200 s each). The prevention: save the board's app region before every write unless its image is verified to match a kept file, read with `--no-stub`, check the saved size and verify it against the board before writing; and at the end of every session that writes a board (bench or Loader), record in the device log which image each board is left on.
+
+## L-45: Never write an old storage copy back onto a board that still has its groups (Heltec V4, 2026-12-22)
+
+- device: Heltec V4 (ESP32-S3, USB-Serial-JTAG port)
+- date: 2026-12-22
+- source: I-316, decision D-366
+
+QR group pair keys are kept across restarts, together with their send-counter leases in `ot_state`. Writing an older `ot_state` copy back (esptool `write-flash 0xf00000` from a backup) brings back older send counters under the same keys, so the board reuses counters: nonce reuse. Board pairing, direct chats and introduced pairs rekey at every restart, so they are not affected.
+
+The prevention: flash with state kept (app region only) as the bench script does. Restore a saved `ot_state` only after clearing the board's groups on both sides, or erase it instead. A restore marker that makes the board jump its counters forward is planned after V1 (D-366); production mode closes it for released boards (A11).
