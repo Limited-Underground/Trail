@@ -12,9 +12,9 @@ snapshot, version check, then one request at a time.
 
 | Area | State |
 |---|---|
-| Scan, pair with passkey, claim, reconnect after a board restart | this PR (OT-0602) |
-| Status: names, battery, GPS, firmware version, radio | this PR (OT-0602) |
-| Groups: list, join by invite code, create and invite, texts, leave, delivery | next PR (OT-0603) |
+| Scan, pair with passkey, claim, reconnect after a board restart | OT-0602 |
+| Status: names, battery, GPS, firmware version, radio | OT-0602 |
+| Groups: list, join by invite code, create and invite, texts, leave, delivery, location agreement | OT-0603 |
 | Direct chats and location sharing | after that (OT-0604) |
 
 Not tried on a board yet: the first hardware run is the coordinator's, with the owner present.
@@ -47,7 +47,27 @@ python tools/pc_member run board-c steps.txt
 - `shell`: stays connected and takes the commands `help` lists. If the board restarts, the tool reconnects by
   itself (after 1, 2 and 4 seconds, then every 15 seconds) and runs the claim again.
 - `run`: the same commands from a file, one per line; `wait SECONDS` pauses.
+- `listen on` shows new texts and delivery changes in the background; `watch SECONDS` does the same for a while.
 - `-v` prints every log record as it is written.
+
+### Groups
+
+| Command | What it does |
+|---|---|
+| `groups` | list the board's groups, their members and Device IDs |
+| `group-create NAME [off\|preferred\|required] [share]` | create a group; `share` is the agreement to share location, needed for Required |
+| `invite GROUP LABEL` | print an invite code (works once, for 3 minutes); the QR code carries the same text |
+| `invite-check CODE` | show the group name and location rule of a code without joining |
+| `join CODE [share] [SECONDS]` | join; for a Required group `share` is required, for Preferred it is optional. The join then needs the people at the boards to confirm; the tool shows each step |
+| `join-progress [SECONDS]` | follow a join that is running |
+| `group-send GROUP TEXT` | send a group text (up to 80 bytes) |
+| `group-read` | show new group texts |
+| `group-delivery` | delivery of the texts this tool sent: delivered, failed, not connected yet |
+| `group-share GROUP on\|off` | location sharing with a group |
+| `group-pairs GROUP`, `group-accept GROUP MEMBER` | board-to-board connections; the administrator's OK for a member |
+| `group-leave`, `group-end`, `group-remove`, `group-forget` | leave (member), end (administrator), stop trusting, clear the place of a removed or ended group |
+
+`GROUP` is the slot number, the group's name (or its start), or the last six characters of its ID.
 
 Scriptable from Python:
 
@@ -55,10 +75,14 @@ Scriptable from Python:
 import asyncio, sys
 sys.path.insert(0, 'tools')
 from pc_member import open_board
+from pc_member.groups import GroupClient
 
 async def main():
     member = await open_board('board-c')
     print(await member.status())
+    groups = GroupClient(member)
+    for group in await groups.refresh():
+        print(group, [m.alias for m in group.members])
     await member.close()
 
 asyncio.run(main())
@@ -77,5 +101,5 @@ The keys stay on the board.
 
 ## Tests
 
-`python -X utf8 -B tests/host/pc_member_tests.py`: the codecs against the shared fixtures in `tests/fixtures/`,
-and the connection sequence against a fake board. No Bluetooth needed.
+`python -X utf8 -B tests/host/pc_member_tests.py` and `tests/host/pc_member_groups_tests.py`: the codecs against
+the shared fixtures in `tests/fixtures/`, and the app's flows against a fake board. No Bluetooth needed.

@@ -2734,6 +2734,11 @@ if ($LASTEXITCODE -ne 0) {
     throw 'PC member tool tests failed.'
 }
 
+& $python.Source -X utf8 -B (Join-Path $projectRoot 'tests\host\pc_member_groups_tests.py')
+if ($LASTEXITCODE -ne 0) {
+    throw 'PC member tool group tests failed.'
+}
+
 & $python.Source (Join-Path $projectRoot 'tests\host\ot147_heltec_v4_live_status_authority_tests.py')
 if ($LASTEXITCODE -ne 0) {
     throw 'OT-147 Heltec V4 live-status authority tests failed.'

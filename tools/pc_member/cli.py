@@ -32,6 +32,14 @@ def command(name: str, usage: str):
     return register
 
 
+def extension(member: MemberSession, name: str, make: Callable[[], object]):
+    """Per-session helpers (groups, direct chats) kept on the session for the shell's lifetime."""
+    store = member.__dict__.setdefault('extensions', {})
+    if name not in store:
+        store[name] = make()
+    return store[name]
+
+
 def show(record) -> None:
     items = asdict(record) if hasattr(record, '__dataclass_fields__') else dict(record)
     width = max((len(k) for k in items), default=0)
@@ -59,6 +67,30 @@ async def _wait(_member: MemberSession, args: list[str]) -> None:
     await asyncio.sleep(float(args[0]) if args else 1.0)
 
 
+_POLLERS: list = []
+
+
+@command('listen', 'listen on|off              keep showing new texts and deliveries in the background')
+async def _listen(member: MemberSession, args: list[str]) -> None:
+    task = extension(member, 'listener', lambda: {'task': None})
+    on = not args or args[0] == 'on'
+    if task['task'] is not None:
+        task['task'].cancel()
+        task['task'] = None
+    if on:
+        async def loop() -> None:
+            while True:
+                for poll in _POLLERS:
+                    try:
+                        if member.ready:
+                            await poll(member)
+                    except SessionError as error:
+                        member._log.write('listen_failed', error=str(error))
+                await asyncio.sleep(2.0)
+        task['task'] = asyncio.get_running_loop().create_task(loop())
+    print('  listening' if on else '  stopped listening')
+
+
 async def run_line(member: MemberSession, line: str) -> bool:
     """Run one shell line. Returns False for quit. Only the verb is logged: arguments can be codes or text."""
     words = shlex.split(line, comments=True, posix=True)
@@ -82,7 +114,7 @@ async def run_line(member: MemberSession, line: str) -> bool:
     try:
         await COMMANDS[verb][0](member, args)
         member._log.write('command_done', command=verb)
-    except (SessionError, ValueError) as error:
+    except (SessionError, ValueError, IndexError) as error:
         member._log.write('command_failed', command=verb, error=str(error))
         print(f'  failed: {error}')
     return True
@@ -236,3 +268,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     except Exception as error:  # noqa: BLE001 - one line for the bench, details are in the log
         print(f'error: {error}', file=sys.stderr)
         return 1
+
+
+# Command sets for groups and direct chats register themselves here.
+from . import cli_groups  # noqa: E402,F401
+
+_POLLERS.append(cli_groups.poll_once)
