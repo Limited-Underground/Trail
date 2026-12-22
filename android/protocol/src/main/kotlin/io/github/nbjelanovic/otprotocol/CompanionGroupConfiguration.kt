@@ -406,6 +406,19 @@ object CompanionGroupConfigurationCodec {
     /** F8: the delivery counts of sent text [number] in [groupId]. */
     fun groupDelivery(groupId: ULong, number: UInt): ByteArray? {
         if (groupId == 0uL || number == 0u) return null
+        return deliveryCommand(groupId, number)
+    }
+
+    /**
+     * I-158 / D-231 (firmware OT-0584): how far an ended group's "group ended" roster went, asked on the administrator's
+     * device. The same command with number 0; the answer's delivered members' boards took it on this boot.
+     */
+    fun groupEndProgress(groupId: ULong): ByteArray? {
+        if (groupId == 0uL) return null
+        return deliveryCommand(groupId, 0u)
+    }
+
+    private fun deliveryCommand(groupId: ULong, number: UInt): ByteArray {
         return command(DELIVERY_COMMAND_BYTES, CompanionGroupOperation.GROUP_DELIVERY).also {
             littleEndian(it).putLong(HEADER_BYTES, groupId.toLong())
             littleEndian(it).putInt(HEADER_BYTES + 8, number.toInt())
@@ -454,8 +467,10 @@ object CompanionGroupConfigurationCodec {
             delivered = if (send) 0 else u8(bytes[HEADER_BYTES + 14]),
             failed = if (send) 0 else u8(bytes[HEADER_BYTES + 15]),
         )
-        if (delivery.groupId == 0uL || delivery.number == 0u || delivery.delivered + delivery.failed > delivery.total ||
-            delivery.total + delivery.noPair > 5
+        // I-158: number 0 on Group Delivery is an ended group's end progress, with nothing failed.
+        val endProgress = !send && delivery.number == 0u
+        if (delivery.groupId == 0uL || (send && delivery.number == 0u) || (endProgress && delivery.failed != 0) ||
+            delivery.delivered + delivery.failed > delivery.total || delivery.total + delivery.noPair > 5
         ) return null
         return CompanionGroupResult(operation, status, delivery = delivery)
     }
@@ -680,8 +695,9 @@ object CompanionGroupConfigurationCodec {
                 (HEADER_BYTES + 8 until ACCEPT_COMMAND_BYTES).any { bytes[it] != 0.toByte() }
             CompanionGroupOperation.GROUP_PAIRS -> bytes.size == PAIRS_COMMAND_BYTES &&
                 littleEndian(bytes).getLong(HEADER_BYTES) != 0L
+            // I-158: number 0 asks for an ended group's end progress.
             CompanionGroupOperation.GROUP_DELIVERY -> bytes.size == DELIVERY_COMMAND_BYTES &&
-                littleEndian(bytes).getLong(HEADER_BYTES) != 0L && littleEndian(bytes).getInt(HEADER_BYTES + 8) != 0
+                littleEndian(bytes).getLong(HEADER_BYTES) != 0L
             CompanionGroupOperation.CREATE -> bytes.size > HEADER_BYTES && u8(bytes[HEADER_BYTES]) in 0..2 && (bytes.size == HEADER_BYTES + 1 ||
                 bytes.size > HEADER_BYTES + 2 && u8(bytes[HEADER_BYTES + 1]) in 1..MAX_INVITE_LABEL_BYTES &&
                 bytes.size == HEADER_BYTES + 2 + u8(bytes[HEADER_BYTES + 1]))

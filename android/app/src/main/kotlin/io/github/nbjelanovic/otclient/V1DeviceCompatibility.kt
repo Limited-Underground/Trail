@@ -22,6 +22,13 @@ data class V1DeviceCompatibility(
 
     fun has(feature: CompanionFeature): Boolean = !updateNeeded && features and feature.mask != 0uL
 
+    /**
+     * I-158: only a device that said it has [CompanionFeature.GROUP_END_PROGRESS] is asked how far an end went;
+     * a device without it refuses the read and the link drops.
+     */
+    val readsEndProgress: Boolean get() =
+        verdict != V1CompatibilityVerdict.CHECKING && has(CompanionFeature.GROUP_END_PROGRESS)
+
     companion object {
         val CHECKING = V1DeviceCompatibility(V1CompatibilityVerdict.CHECKING)
 
@@ -29,7 +36,8 @@ data class V1DeviceCompatibility(
          * TRANSITION (remove before the V1 release, D-353): no answer means a device from before the version check;
          * it is served as before, with every feature. The V1 release refuses it with "Update your device".
          */
-        val OLDER_DEVICE = V1DeviceCompatibility(V1CompatibilityVerdict.OLDER_DEVICE)
+        val OLDER_DEVICE = V1DeviceCompatibility(V1CompatibilityVerdict.OLDER_DEVICE,
+            features = CompanionFeature.BEFORE_VERSION_CHECK)
 
         fun from(reply: CompanionCompatibilityReply?): V1DeviceCompatibility {
             reply ?: return OLDER_DEVICE

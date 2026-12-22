@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +67,8 @@ internal fun V1BoardGroupPanel(
     onOpenDirectChat: ((V1ConversationKey.Direct) -> Unit)? = null,
     /** Opens a contact's page in Messages, by [V1DirectChatRules.tag]; null leaves "View contact" out. */
     onOpenContact: ((String) -> Unit)? = null,
+    /** I-158: the device can say how far an ended group's end went (feature bit 15); otherwise no count is asked. */
+    endProgressSupported: Boolean = false,
     confirmationContent: @Composable () -> Unit = {},
 ) {
     val canRead = connected && !state.busy
@@ -369,6 +372,11 @@ internal fun V1BoardGroupPanel(
                             { open(V1GroupPage.Settings(page)) }
                         } else null,
                         onOpenMember = { index -> open(V1GroupPage.Member(page, index)) },
+                        // I-158 / D-231: an ended group this device ran says how far its end went, asked while shown.
+                        endProgress = state.endProgress[group.groupId]?.takeIf { administratorOf(group) == true },
+                        onReadEndProgress = if (endProgressSupported && group.ended && administratorOf(group) == true && currentRoster) {
+                            { onAction(V1BoardGroupAction.EndProgress(group.groupId)) }
+                        } else null,
                     ) {
                         if (group.active && group.locationRule in 1..2 && locationAuthority != null) {
                             // D-286 to D-291: the device keeps this group's sharing until the person turns it off; an
@@ -544,6 +552,8 @@ private fun V1BoardGroupScreen(
     onOpenChat: (() -> Unit)?,
     onSettings: (() -> Unit)?,
     onOpenMember: (Int) -> Unit,
+    endProgress: V1GroupEndProgress? = null,
+    onReadEndProgress: (() -> Unit)? = null,
     locationContent: @Composable () -> Unit,
 ) {
     if (group.distrusted) {
@@ -555,6 +565,21 @@ private fun V1BoardGroupScreen(
     if (group.ended) {
         // I-158 / D-231: ended for everyone; Clear frees its place (and stops telling the members).
         Text(if (administrator == true) GROUP_ENDED_BY_YOU else GROUP_ENDED_BY_ADMIN, style = MaterialTheme.typography.bodyLarge)
+        // I-158 ("reached n of m"): how many members' devices have it, asked of this device every few seconds while
+        // the page is open, until it has reached everyone.
+        val reading by rememberUpdatedState(onReadEndProgress)
+        val done = endProgress?.everyone == true
+        LaunchedEffect(group.groupId, reading != null, done) {
+            while (reading != null && !done) {
+                reading?.invoke()
+                delay(END_PROGRESS_POLL_MS)
+            }
+        }
+        endProgress?.let {
+            Text(if (it.everyone) stringResource(R.string.group_ended_everyone)
+                else pluralStringResource(R.plurals.group_ended_progress, it.members, it.reached, it.members),
+                style = MaterialTheme.typography.bodyMedium)
+        }
         OutlinedButton(enabled = canChange, onClick = onClear) { Text("Clear") }
         return
     }
@@ -687,6 +712,8 @@ internal fun pairWatchDone(groups: List<V1BoardGroupSummary>, groupId: ULong, ta
     return state == CompanionGroupPairState.CONNECTED || state == CompanionGroupPairState.FAILED
 }
 private const val JOIN_PROGRESS_POLL_MS = 2_000L
+/** I-158: an ended group's end progress is asked this often while its page is open. */
+private const val END_PROGRESS_POLL_MS = 5_000L
 private const val JOIN_WATCH_MS = 300_000L
 private const val AUTO_REFRESH_TRIES = 5
 private const val AUTO_REFRESH_RETRY_MS = 1_000L

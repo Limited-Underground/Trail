@@ -15,6 +15,8 @@ data class V1BoardGroupState(
     val invite: V1BoardGroupInvite? = null,
     /** Where this device's QR group join is now (F8 step 2e), when it reported one. */
     val joinProgress: V1BoardGroupJoinProgress? = null,
+    /** I-158 / D-231: how far each ended group's end went, as this (administrator's) device last reported it. */
+    val endProgress: Map<ULong, V1GroupEndProgress> = emptyMap(),
     /** The group this device just created, so the phone can keep the name typed for it (D-229). */
     val createdGroup: ULong? = null,
     /** I-212: the members' positions this device received, for "Where people are". */
@@ -25,6 +27,14 @@ data class V1BoardGroupState(
      */
     val leaving: Set<ULong> = emptySet(),
 )
+
+/**
+ * I-158 / D-231 ("reached n of m"): of [members] (with a pair or not), [reached] members' devices took the "group ended"
+ * roster since the administrator's device last started. It sends it again to the others as they come in range.
+ */
+data class V1GroupEndProgress(val reached: Int, val members: Int) {
+    val everyone get() = members > 0 && reached >= members
+}
 
 /** The step a device's QR group join is at. The comparison values stay on the device's screen. */
 data class V1BoardGroupJoinProgress(val step: CompanionGroupJoinStep, val admin: Boolean, val groupId: ULong) {
@@ -72,6 +82,8 @@ sealed interface V1BoardGroupAction {
     data object Refresh : V1BoardGroupAction
     /** Reads where the device's QR join is. Changes nothing on the device. */
     data object JoinProgress : V1BoardGroupAction
+    /** I-158: reads how far an ended group's end went (the administrator's device). Changes nothing on the device. */
+    data class EndProgress(val groupId: ULong) : V1BoardGroupAction
     /** [name] (I-158): kept by the device in the signed roster, so every member sees the same name. */
     data class Create(val locationRule: Int, val name: String? = null) : V1BoardGroupAction
     /** I-158 / D-231: the administrator's device ends the group for everyone. */

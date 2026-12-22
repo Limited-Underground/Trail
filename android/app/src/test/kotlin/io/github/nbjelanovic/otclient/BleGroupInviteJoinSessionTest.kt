@@ -159,6 +159,36 @@ class BleGroupInviteJoinSessionTest {
         assertNull(V1InviteCodeText.decode(V1InviteCodeText.encode(ByteArray(288))))
     }
 
+    // I-158 / D-231 ("reached n of m"): the administrator's device says how far an ended group's end went.
+    @Test
+    fun endProgressReadsHowFarAnEndedGroupsEndWent() {
+        val h = Harness()
+        val group = h.oneGroup()
+        val delivery = 12
+        fun answer(groupId: Long, total: Int, noPair: Int, delivered: Int) = wire.message(delivery) +
+            le64(groupId) + ByteArray(4) + byteArrayOf(total.toByte(), noPair.toByte(), delivered.toByte(), 0)
+        assertTrue(h.session.submit(V1BoardGroupAction.EndProgress(7uL)))
+        assertFalse(h.session.state.busy, "a background read")
+        h.deliver(answer(7, total = 2, noPair = 1, delivered = 1))
+        assertEquals(V1GroupEndProgress(reached = 1, members = 3), h.session.state.endProgress[7uL])
+        assertFalse(h.session.state.endProgress[7uL]!!.everyone)
+        assertEquals(listOf(group), h.session.state.groups)
+        assertTrue(h.session.submit(V1BoardGroupAction.EndProgress(7uL)))
+        h.deliver(answer(7, total = 3, noPair = 0, delivered = 3))
+        assertTrue(h.session.state.endProgress[7uL]!!.everyone)
+        // Missing (a member's device, or a group not ended) and an answer for another group change nothing.
+        assertTrue(h.session.submit(V1BoardGroupAction.EndProgress(8uL)))
+        h.deliver(wire.message(delivery, 5))
+        assertTrue(h.session.submit(V1BoardGroupAction.EndProgress(8uL)))
+        h.deliver(answer(9, total = 1, noPair = 0, delivered = 1))
+        assertNull(h.session.state.endProgress[8uL])
+        // A lost read changes nothing either.
+        assertTrue(h.session.submit(V1BoardGroupAction.EndProgress(7uL)))
+        h.session.lost(h.last.exchange)
+        assertFalse(h.session.busy)
+        assertTrue(h.session.state.endProgress[7uL]!!.everyone)
+    }
+
     @Test
     fun joinProgressReadsTheBoardStepWithoutDisturbingTheRosterView() {
         val h = Harness()

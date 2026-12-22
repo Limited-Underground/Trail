@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- I-158 / D-231: how far an ended group's end went ("reached n of m"). -->
+<resources>
+    <!-- Counted by the group's members (the second number). -->
+    <plurals name="group_ended_progress">
+        <item quantity="one">Ended for %1$d of %2$d member</item>
+        <item quantity="other">Ended for %1$d of %2$d members</item>
+    </plurals>
+    <string name="group_ended_everyone">Ended for everyone</string>
+</resources>
