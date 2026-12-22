@@ -738,6 +738,9 @@ internal fun joinProgressText(progress: V1BoardGroupJoinProgress): String = when
             "administrator's device may have no room for another member, or the join was cancelled. Ask the " +
             "administrator for a new invitation."
     CompanionGroupJoinStep.FAILED -> "The join didn't finish. Ask for a new invitation and try again."
+    // D-352: the two boards are outside each other's version window (the firmware's join steps 9 and 10).
+    CompanionGroupJoinStep.UPDATE_THIS_DEVICE -> "Update your device to join this group."
+    CompanionGroupJoinStep.UPDATE_OTHER_DEVICE -> "The other person's device needs an update."
 }
 
 @Composable

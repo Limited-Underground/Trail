@@ -30,7 +30,8 @@ data class V1BoardGroupState(
 data class V1BoardGroupJoinProgress(val step: CompanionGroupJoinStep, val admin: Boolean, val groupId: ULong) {
     val active get() = step != CompanionGroupJoinStep.NONE && !finished
     val finished get() = step == CompanionGroupJoinStep.JOINED || step == CompanionGroupJoinStep.CANCELLED ||
-        step == CompanionGroupJoinStep.FAILED
+        step == CompanionGroupJoinStep.FAILED || step == CompanionGroupJoinStep.UPDATE_THIS_DEVICE ||
+        step == CompanionGroupJoinStep.UPDATE_OTHER_DEVICE
     override fun toString() = "V1BoardGroupJoinProgress(step=$step, admin=$admin)"
 }
 
