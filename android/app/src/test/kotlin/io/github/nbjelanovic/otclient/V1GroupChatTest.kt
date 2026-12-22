@@ -196,6 +196,10 @@ class V1GroupChatTest {
         h.reply(sendResult(5uL, 10u, total = 0, noPair = 2))
         assertEquals("Not sent: no member is connected with your device yet",
             V1GroupChatRules.deliveryText(h.store.messages.last()))
+        // I-446: every other member has left; nobody to connect with, so it says there's no one else.
+        h.session.sendText(5uL, "Anyone?")
+        h.reply(sendResult(5uL, 20u, total = 0, noPair = 0))
+        assertEquals(GROUP_TEXT_NO_OTHER_MEMBERS, V1GroupChatRules.deliveryText(h.store.messages.last()))
         // Old sends stop being asked about.
         h.session.sendText(5uL, "Late")
         h.reply(sendResult(5uL, 11u, total = 1, noPair = 0))

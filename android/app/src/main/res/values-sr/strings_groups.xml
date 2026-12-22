@@ -39,4 +39,7 @@
     <string name="group_member_message">Порука за %1$s</string>
     <string name="group_member_view_contact">Погледај контакт</string>
     <string name="group_create_rule_required">Ова група тражи дељење локације. Твој уређај дели твоју локацију са групом, и кад је MeshTrail затворен, док га не искључиш или не напустиш групу. За прављење групе пристани и пусти да телефон пронађе свој GPS положај.</string>
+    <string name="group_row_ended">Завршена</string>
+    <string name="group_row_removed">Уклоњена са овог уређаја</string>
+    <string name="group_row_leaving">Излазак у току</string>
 </resources>

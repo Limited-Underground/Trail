@@ -39,4 +39,7 @@
     <string name="group_member_message">Написати: %1$s</string>
     <string name="group_member_view_contact">Переглянути контакт</string>
     <string name="group_create_rule_required">Ця група вимагає передачі місцезнаходження. Ваш пристрій передає його групі, зокрема коли MeshTrail закрито, доки ви не вимкнете передачу або не вийдете з групи. Щоб створити групу, погодьтеся й дайте телефону визначити свою позицію за GPS.</string>
+    <string name="group_row_ended">Завершена</string>
+    <string name="group_row_removed">Видалена з цього пристрою</string>
+    <string name="group_row_leaving">Вихід із групи</string>
 </resources>

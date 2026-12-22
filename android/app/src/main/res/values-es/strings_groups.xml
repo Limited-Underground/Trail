@@ -39,4 +39,7 @@
     <string name="group_member_message">Escribir a %1$s</string>
     <string name="group_member_view_contact">Ver contacto</string>
     <string name="group_create_rule_required">Este grupo exige compartir la ubicación. Tu dispositivo comparte tu ubicación con el grupo, también con MeshTrail cerrado, hasta que lo desactives o salgas del grupo. Para crear el grupo, acepta y deja que tu teléfono encuentre su posición GPS.</string>
+    <string name="group_row_ended">Finalizado</string>
+    <string name="group_row_removed">Eliminado de este dispositivo</string>
+    <string name="group_row_leaving">Saliendo</string>
 </resources>
