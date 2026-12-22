@@ -19,8 +19,21 @@ const Module::RfSwitchMode_t kFemModes[] = {
     END_OF_MODE_TABLE,
 };
 constexpr int kDio1Pin = 14;
+constexpr int kNssPin = 8;
+constexpr int kBusyPin = 13;
+constexpr std::int64_t kBusyTimeoutUs = 20'000;
+// V4.3: the same SX1262 wiring as V4.2 (the two schematics, PINMAP.md).
+static_assert(HV43_GPIO_LORA_NSS == kNssPin && HV43_GPIO_LORA_DIO1 == kDio1Pin &&
+              HV43_GPIO_LORA_BUSY == kBusyPin && HV43_GPIO_LORA_RST == 12 &&
+              HV43_GPIO_LORA_SCK == 9 && HV43_GPIO_LORA_MISO == 11 && HV43_GPIO_LORA_MOSI == 10);
+// V4.3 front-end outputs. GPIO46 (V4.2 CPS) is never one of them.
+constexpr std::uint64_t kV43FrontEndMask =
+    (1ULL << HV43_GPIO_VFEM_CTRL) | (1ULL << HV43_GPIO_PA_CSD) | (1ULL << HV43_GPIO_PA_CTX);
+constexpr std::uint64_t kV42FrontEndMask = (1ULL << 7) | (1ULL << 2) | (1ULL << 46);
+static_assert((kV43FrontEndMask & (1ULL << 46)) == 0);
 // D-135 interim MeshTrail bench profile (US915 only). Both endpoints need
-// this profile. The power is an SX1262 command, before the V4.2 front end.
+// this profile. The power is an SX1262 command, before the board's front end,
+// chosen per board (heltec_board_selection.hpp).
 constexpr struct {
     unsigned version{2};
     std::uint32_t frequency_hz{925'100'000};
@@ -28,11 +41,17 @@ constexpr struct {
     std::uint8_t spreading_factor{7};
     std::uint8_t coding_rate_denominator{5};
     std::uint8_t sync_word{0x12};
-    std::int8_t power_dbm{2};
+    std::int8_t power_dbm{bench_tx_dbm(kBuiltBoard)};
     std::uint16_t preamble_symbols{8};
     unsigned crc_bytes{2};
     bool ldro_enabled{false};
 } kBenchProfile;
+static_assert(kBenchProfile.frequency_hz == bench_profile().first_channel_hz &&
+              kBenchProfile.bandwidth_khz * 1000U == bench_profile().bandwidth_hz &&
+              kBenchProfile.spreading_factor == bench_profile().spreading_factor &&
+              kBenchProfile.sync_word == bench_profile().sync_word);
+static_assert(tx_dbm_allowed(kBuiltBoard, kBenchProfile.power_dbm),
+              "the transmit setting must be one this board may use");
 
 // A 255-byte frame takes about 100 ms. Allow time to service a latched TX_DONE.
 constexpr std::uint64_t kMaximumTransmitMs = 2000;
@@ -43,9 +62,43 @@ constexpr unsigned kMaximumBackoffs = 3;
 }  // namespace
 
 void HeltecV4Lora::fem_off() {
+    if constexpr (kBuiltBoard == HeltecBoard::v4_3) {
+        front_end_.fault();
+        return;
+    }
     for (const auto pin : {7, 2, 46}) {
         (void)gpio_set_level(static_cast<gpio_num_t>(pin), 0);
     }
+}
+
+void HeltecV4Lora::FrontEndPins::write_pin(int gpio, int level) {
+    if (gpio != HV43_GPIO_PA_CSD && gpio != HV43_GPIO_PA_CTX && gpio != HV43_GPIO_VFEM_CTRL &&
+        gpio != HV43_GPIO_LORA_RST) {
+        return;
+    }
+    (void)gpio_set_level(static_cast<gpio_num_t>(gpio), level);
+}
+
+void HeltecV4Lora::FrontEndPins::delay_us(std::uint32_t us) { hal_.delayMicroseconds(us); }
+
+bool HeltecV4Lora::standby_confirmed() {
+    const auto started_us = esp_timer_get_time();
+    while (hal_.digitalRead(kBusyPin) != 0) {
+        if (esp_timer_get_time() - started_us >= kBusyTimeoutUs) return false;
+        hal_.yield();
+    }
+    // GetStatus: opcode, then one NOP that returns the status (the same
+    // two-byte frame as the radio check image's standby check).
+    std::uint8_t out[2] = {heltec_v43::sx::kGetStatus, 0x00};
+    std::uint8_t in[2] = {};
+    hal_.spiBeginTransaction();
+    hal_.digitalWrite(kNssPin, 0);
+    hal_.spiTransfer(out, sizeof(out), in);
+    hal_.digitalWrite(kNssPin, 1);
+    hal_.spiEndTransaction();
+    const auto mode = heltec_v43::sx::chip_mode(in[1]);
+    return (mode == heltec_v43::sx::kModeStandbyRc || mode == heltec_v43::sx::kModeStandbyXosc) &&
+           !heltec_v43::sx::command_failed(in[1]);
 }
 
 void HeltecV4Lora::discard_queued() {
@@ -79,8 +132,18 @@ bool HeltecV4Lora::arm_receive() {
 
 bool HeltecV4Lora::start() {
     if (running_ || faulted_) return false;
+    // D-371: never run this board's radio settings on the other board.
+    if (!board_check_passed()) {
+        last_error_ = radio::RadioError::not_ready;
+        ESP_LOGE("lora_link", "radio refused: built for %s, board check %s",
+                 board_name(kBuiltBoard),
+                 !board_checked_ ? "not run"
+                 : probed_board_ == heltec_v43::BoardIdentity::heltec_v43 ? "found heltec-v4.3"
+                                                                          : "found not heltec-v4.3");
+        return false;
+    }
     gpio_config_t config{};
-    config.pin_bit_mask = (1ULL << 7) | (1ULL << 2) | (1ULL << 46);
+    config.pin_bit_mask = kBuiltBoard == HeltecBoard::v4_3 ? kV43FrontEndMask : kV42FrontEndMask;
     config.mode = GPIO_MODE_OUTPUT;
     config.pull_up_en = GPIO_PULLUP_DISABLE;
     config.pull_down_en = GPIO_PULLDOWN_DISABLE;
@@ -90,8 +153,15 @@ bool HeltecV4Lora::start() {
         last_error_ = radio::RadioError::io_failure;
         return false;
     }
-    fem_off();
-    module_.setRfSwitchTable(kFemPins, kFemModes);
+    if constexpr (kBuiltBoard == HeltecBoard::v4_3) {
+        // Shutdown with the supply off while the SX1262 is configured. No
+        // RadioLib switch table: RadioLib's begin() sets DIO2 as the RF
+        // switch (CPS), and this driver sequences Vfem, CSD and CTX itself.
+        front_end_.hold();
+    } else {
+        fem_off();
+        module_.setRfSwitchTable(kFemPins, kFemModes);
+    }
     // TCXO 1.8 V, regulator LDO off (DC-DC), as in the OT-234 driver.
     constexpr auto& profile = kBenchProfile;
     constexpr float frequency_mhz = static_cast<float>(profile.frequency_hz / 1'000'000.0);
@@ -102,6 +172,19 @@ bool HeltecV4Lora::start() {
         !ok(radio_.explicitHeader()) || !ok(radio_.setCRC(profile.crc_bytes)) ||
         !ok(radio_.forceLDRO(profile.ldro_enabled))) {
         return false;
+    }
+    if constexpr (kBuiltBoard == HeltecBoard::v4_3) {
+        // Front end on only from confirmed standby: Vfem, 1 ms, CSD, 1 ms;
+        // CTX stays 0 (receive with the LNA).
+        if (!front_end_.power_on(standby_confirmed())) {
+            fault();
+            return false;
+        }
+        ESP_LOGI("lora_link",
+                 "board=%s front_end=kct8103l tx_setpoint_dbm=%d tx_cap_dbm=%d "
+                 "(highest setting passed on board C, 2026-12-09; I-243)",
+                 board_name(kBuiltBoard), static_cast<int>(profile.power_dbm),
+                 static_cast<int>(kV43TestedCapDbm));
     }
     running_ = true;
     last_error_ = radio::RadioError::none;
@@ -118,9 +201,14 @@ bool HeltecV4Lora::start() {
 }
 
 void HeltecV4Lora::stop() {
-    if (running_) (void)radio_.standby();
+    if constexpr (kBuiltBoard == HeltecBoard::v4_3) {
+        const bool standby = running_ && radio_.standby() == RADIOLIB_ERR_NONE && standby_confirmed();
+        front_end_.off(standby);
+    } else {
+        if (running_) (void)radio_.standby();
+        fem_off();
+    }
     running_ = transmitting_ = receiving_ = false;
-    fem_off();
     discard_queued();
     rx_bytes_ = 0;
 }
@@ -232,6 +320,13 @@ bool HeltecV4Lora::take_received_frame(std::uint16_t irq, std::uint64_t now_ms) 
 bool HeltecV4Lora::complete_transmit(std::uint16_t irq) {
     if ((irq & RADIOLIB_SX126X_IRQ_TX_DONE) == 0) return false;
     if (!ok(radio_.finishTransmit())) return true;
+    if constexpr (kBuiltBoard == HeltecBoard::v4_3) {
+        // CTX back to 0 (LNA receive) only from confirmed standby.
+        if (!front_end_.receive_after_transmit(standby_confirmed())) {
+            fault();
+            return true;
+        }
+    }
     transmitting_ = false;
     ++counters_.tx_completed;
     (void)arm_receive();
@@ -355,6 +450,13 @@ void HeltecV4Lora::launch_queued(std::uint64_t now_ms) {
     tx_started_ms_ = now_ms;
     const auto queued_bytes = tx_bytes_;
     tx_bytes_ = 0;
+    if constexpr (kBuiltBoard == HeltecBoard::v4_3) {
+        // CTX = 1 for 2 ms before SetTx (receive bypass, the safe state).
+        if (!front_end_.prepare_transmit()) {
+            fault();
+            return;
+        }
+    }
     // A failure returned by the TX operation can leave launch uncertain.
     // The pre-launch drop counter covers only a provably unlaunched queue entry.
     if (!ok(radio_.startTransmit(tx_.data(), queued_bytes))) return;

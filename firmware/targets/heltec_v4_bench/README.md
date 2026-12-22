@@ -364,13 +364,44 @@ with `n` from 1 to 999,999,999; any other value stops the configure step.
 After the boot self-check passes, the application prints one identity line, and
 prints it again with every five-second heartbeat:
 
-`lu_ident generation=<n> version=<app version> partition=0x<running app offset> self_check=PASS`
+`lu_ident generation=<n> version=<app version> partition=0x<running app offset> board=<heltec-v4.2|heltec-v4.3> self_check=PASS`
+
+`board=` names the board the image was built for (D-371, see
+[Heltec V4.2 and V4.3](#heltec-v42-and-v43)), so an image on the wrong board
+shows in the first line a host reads.
 
 The repeat is deliberate. The board's USB port disappears and returns after a
 reset, so a host that reopens it late can still see the line. The line holds no
 identifier, key or user data. It reports the build's own generation and the
 offset the bootloader ran it from; it does not prove the image is authentic,
 which the Loader checks from the signature before writing.
+
+## Heltec V4.2 and V4.3
+
+One application, two boards (D-371). `-DOPENTRAIL_BOARD=heltec_v4_2` (the
+default) or `-DOPENTRAIL_BOARD=heltec_v4_3` picks the board layer in
+[`main/heltec_board_selection.hpp`](main/heltec_board_selection.hpp); every
+other source is the same. What differs:
+
+| | V4.2 | V4.3 |
+|---|---|---|
+| LoRa front end | GC1109 on GPIO 7, 2, 46 (RadioLib switch table) | KCT8103L: Vfem GPIO7, CSD GPIO2, CTX GPIO5, CPS from SX1262 DIO2 ([`main/kct8103l_front_end.hpp`](main/kct8103l_front_end.hpp)); GPIO46 never driven |
+| SX1262 transmit setting, D-135 bench profile | 2 dBm | -5 dBm, the cap: the highest setting that passed board C's output check on 2026-12-09; -4 and up wait for the owner bench (I-243) |
+| Radio hold at boot | none | CTX, CSD, Vfem enable and SX1262 reset low from the second-stage bootloader (the V4.3 radio-off hook) and again first in `app_main` |
+| Release generation | any | 0 only (development build; the Firmware Loader admits V4.2 only) |
+
+OLED, Vext, button, GNSS and battery use the same pins on both
+([PINMAP.md](../../../docs/firmwright/devices/heltec-v4.3/PINMAP.md)). The
+battery reading on V4.3 is not calibrated (its switch resistors differ).
+
+Before the radio starts, a Link Test build runs the V4.3 board probe from the
+V4.3 radio check image (GPIO2 is pulled up to the switched front-end rail on
+V4.3 and down on V4.2) and logs
+`board_check built=<board> probe=<a>/<b> -> <heltec-v4.3|not-heltec-v4.3> radio=<allowed|refused>`.
+A V4.3 image runs its radio only on a board the probe finds to be a V4.3, and a
+V4.2 image only on one where it does not; otherwise `lora_link start FAIL` and
+the board keeps Bluetooth and everything else. On V4.3 the radio also logs
+`board=heltec-v4.3 front_end=kct8103l tx_setpoint_dbm=-5 tx_cap_dbm=-5` at start.
 
 ## Preserving the MeshTrail Bluetooth layout
 

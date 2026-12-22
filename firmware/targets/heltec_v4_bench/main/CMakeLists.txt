@@ -109,6 +109,7 @@ idf_component_register(
         "companion_protected_root_key_roster_adapter.cpp"
         "companion_protected_root_configuration_security_adapter.cpp"
         "heltec_startup_display.cpp"
+        "heltec_board_check.cpp"
         "heltec_v4_battery.cpp"
         "heltec_v4_factory_reset_input.cpp"
         "heltec_enrollment_input_arbiter.cpp"
@@ -204,7 +205,9 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
     OPENTRAIL_LORA_F6_PHONE_TEST=$<BOOL:${OPENTRAIL_LORA_F6_PHONE_TEST}>
     OPENTRAIL_F12_CUT_TEST=$<AND:$<BOOL:${OPENTRAIL_LORA_LINK_TEST}>,$<BOOL:${OPENTRAIL_F12_CUT_TEST}>>
     OPENTRAIL_DIAGNOSTIC_SENSOR_DISPLAY=$<BOOL:${OPENTRAIL_DIAGNOSTIC_SENSOR_DISPLAY}>
-    OPENTRAIL_RELEASE_GENERATION=${OPENTRAIL_RELEASE_GENERATION}UL)
+    OPENTRAIL_RELEASE_GENERATION=${OPENTRAIL_RELEASE_GENERATION}UL
+    # D-371: the board layer (heltec_board_selection.hpp).
+    OPENTRAIL_BOARD_HELTEC_V43=$<BOOL:$<STREQUAL:${OPENTRAIL_BOARD},heltec_v4_3>>)
 if(OPENTRAIL_CONNECTION_DIAGNOSTICS)
     if(OPENTRAIL_CONFIRMATION_EVALUATION)
         message(FATAL_ERROR "Connection comparison uses the ordinary 4096-byte BLE profile")

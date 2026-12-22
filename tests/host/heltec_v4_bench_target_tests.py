@@ -304,7 +304,9 @@ def admitted_target_sources(cmake: str) -> list[str]:
         "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/configuration_store.cpp",
         "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_direct_configuration.cpp",
     }
-    require(len(ordinary_tokens) == 69 and len(set(ordinary_tokens)) == 69 and
+    # D-371: + heltec_board_check.cpp (V4.3 radio hold and the board check, every build).
+    require(len(ordinary_tokens) == 70 and len(set(ordinary_tokens)) == 70 and
+            "heltec_board_check.cpp" in ordinary_tokens and
             group_sources.issubset(ordinary_tokens) and
             "enrollment_identity_nvs_storage.cpp" in ordinary_tokens and
             "${OPENTRAIL_COMPONENT_ROOT}/device_parameters/src/device_parameters_codec.cpp" in ordinary_tokens and
@@ -453,6 +455,13 @@ def test_contract() -> None:
         "main/f12_cut_hold.hpp",
         "main/companion_phone_text_gatt.hpp",  # D-143 route on existing protected attributes
         "main/board_pairing_result.hpp",  # D-111: guarded pure result projection, real-session tested
+        # D-371: board selection (Heltec V4.2 or V4.3), the V4.3 KCT8103L front end
+        # and board check, and the V4.3 bootloader hook link (V4.3 builds only).
+        "main/heltec_board_selection.hpp",
+        "main/kct8103l_front_end.hpp",
+        "main/heltec_board_check.cpp",
+        "main/heltec_board_check.hpp",
+        "bootloader_components/radio_hold_boot_v43_link/CMakeLists.txt",
         "main/idf_component.yml",
         ".gitignore",
     }
@@ -1443,7 +1452,7 @@ def test_protected_root_key_roster_adapter_surface() -> None:
             path = TARGET / "main" / token
         require(path.is_file(), f"linked source is missing: {token}")
         other_linked_sources.append(path)
-    require(len(other_linked_sources) == 75,
+    require(len(other_linked_sources) == 76,  # D-371: + heltec_board_check.cpp
             "non-injection gate must scan every other linked source")
     runtime_sources = "\n".join(
         path.read_text(encoding="utf-8") for path in other_linked_sources)
@@ -1518,7 +1527,7 @@ def test_protected_root_configuration_security_adapter_surface() -> None:
             path = TARGET / "main" / token
         require(path.is_file(), f"linked source is missing: {token}")
         other_linked_sources.append(path)
-    require(len(other_linked_sources) == 75,
+    require(len(other_linked_sources) == 76,  # D-371: + heltec_board_check.cpp
             "configuration/security gate must scan every other linked source")
     runtime_sources = "\n".join(
         path.read_text(encoding="utf-8") for path in other_linked_sources)
@@ -2513,8 +2522,8 @@ def test_application_surface() -> None:
     ):
         require(required in cmake,
                 f"target must link accepted companion surface: {required}")
-    require(len(admitted_target_sources(cmake)) == 76,
-            "target must admit 69 ordinary and seven evaluation source units")
+    require(len(admitted_target_sources(cmake)) == 77,  # D-371: + heltec_board_check.cpp
+            "target must admit 70 ordinary and seven evaluation source units")
     require("REQUIRES" in cmake and all(
         dependency in cmake for dependency in (
             "bt", "bootloader_support", "efuse", "esp_partition", "esp_security",

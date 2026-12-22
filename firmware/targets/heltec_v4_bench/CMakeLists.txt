@@ -80,6 +80,33 @@ endif()
 if(OPENTRAIL_LORA_LINK_TEST AND NOT OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
     message(FATAL_ERROR "The LoRa link test is a development build only (release generation 0)")
 endif()
+# D-371: the board this image is for. The application is the same; the board
+# layer differs (main/heltec_board_selection.hpp): heltec_v4_2 (GC1109 front
+# end, the default) or heltec_v4_3 (KCT8103L front end, SX1262 capped at
+# -5 dBm, radio-off hold from the second-stage bootloader).
+set(OPENTRAIL_BOARD "heltec_v4_2" CACHE STRING "Heltec board: heltec_v4_2 or heltec_v4_3")
+set_property(CACHE OPENTRAIL_BOARD PROPERTY STRINGS heltec_v4_2 heltec_v4_3)
+if(NOT OPENTRAIL_BOARD STREQUAL "heltec_v4_2" AND NOT OPENTRAIL_BOARD STREQUAL "heltec_v4_3")
+    message(FATAL_ERROR "OPENTRAIL_BOARD must be heltec_v4_2 or heltec_v4_3, not '${OPENTRAIL_BOARD}'")
+endif()
+if(OPENTRAIL_BOARD STREQUAL "heltec_v4_3")
+    # The V4.3 build is a development build for board C: no Firmware Loader
+    # release (the Loader admits V4.2 only) and no evaluation build.
+    if(NOT OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
+        message(FATAL_ERROR "The Heltec V4.3 build is a development build only (release generation 0)")
+    endif()
+    if(OPENTRAIL_CONFIRMATION_EVALUATION)
+        message(FATAL_ERROR "The confirmation evaluation is not available on the Heltec V4.3 build")
+    endif()
+    # The V4.3 radio-off target's bootloader hook, unchanged (as in the V4.3
+    # radio check image): bootloader_components/radio_hold_boot_v43_link
+    # requires it into this image's bootloader.
+    set(OPENTRAIL_V43_BOOT_HOOK
+        "${CMAKE_CURRENT_LIST_DIR}/../heltec_v43_radio_off/bootloader_components/radio_hold_boot")
+else()
+    # V4.2: the bootloader stays as before; the V4.3 link component is left out.
+    set(BOOTLOADER_IGNORE_EXTRA_COMPONENT radio_hold_boot_v43_link)
+endif()
 get_filename_component(OPENTRAIL_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 list(APPEND EXTRA_COMPONENT_DIRS "${OPENTRAIL_ROOT}/tests/benchmarks/crypto/esp_idf/espressif_libsodium_1_0_22/managed_components/espressif__libsodium")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
@@ -87,6 +114,9 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # builds to the same image from any folder. ESP-IDF's reproducible-build mapping covers
 # only the IDF and project folders; the shared components sit outside the project folder.
 idf_build_set_property(COMPILE_OPTIONS "-ffile-prefix-map=${OPENTRAIL_ROOT}=/opentrail" APPEND)
+if(OPENTRAIL_BOARD STREQUAL "heltec_v4_3")
+    idf_build_set_property(BOOTLOADER_EXTRA_COMPONENT_DIRS "${OPENTRAIL_V43_BOOT_HOOK}" APPEND)
+endif()
     idf_build_get_property(OPENTRAIL_PYTHON PYTHON)
     execute_process(COMMAND "${OPENTRAIL_PYTHON}" "${OPENTRAIL_ROOT}/tools/security_evaluation_inputs.py" RESULT_VARIABLE OPENTRAIL_INPUTS)
     if(NOT OPENTRAIL_INPUTS EQUAL 0)

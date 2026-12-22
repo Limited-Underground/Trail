@@ -1,8 +1,11 @@
 #pragma once
 
-// Heltec V4.2 SX1262 LoRa transport for the product firmware (V1 checklist F5,
-// step R1). Moves opaque frames only; identity, encryption, retries and
-// acknowledgements belong above (opentrail/radio_transport.hpp).
+// Heltec V4.2 and V4.3 SX1262 LoRa transport for the product firmware (V1
+// checklist F5, step R1; V4.3 since D-371). Moves opaque frames only; identity,
+// encryption, retries and acknowledgements belong above
+// (opentrail/radio_transport.hpp). The board is chosen at build time
+// (heltec_board_selection.hpp); the two differ only in the front end and the
+// SX1262 transmit setting.
 //
 // Driver code is adapted from the heltec_v4_pair_radio_eval driver, which passed
 // a two-board radio handshake on 2026-09-15 (OT-234). Unlike that evaluation
@@ -13,7 +16,9 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "heltec_board_selection.hpp"
 #include "heltec_v4_radio_hal.hpp"
+#include "kct8103l_front_end.hpp"
 #include "opentrail/radio_transport.hpp"
 #include "opentrail/secure_random.hpp"
 
@@ -43,6 +48,16 @@ public:
     HeltecV4Lora(const HeltecV4Lora&) = delete;
     HeltecV4Lora& operator=(const HeltecV4Lora&) = delete;
 
+    // The board check result (heltec_v43::probe_board), given before start().
+    // start() refuses unless it is given and matches the built board
+    // (radio_allowed in heltec_board_selection.hpp).
+    void set_board_check(heltec_v43::BoardIdentity probed) {
+        board_checked_ = true;
+        probed_board_ = probed;
+    }
+    [[nodiscard]] bool board_check_passed() const {
+        return board_checked_ && radio_allowed(kBuiltBoard, probed_board_);
+    }
     // Configures the front end and the SX1262 and enters receive. Returns false
     // and leaves the radio off (front end unpowered) on any failure.
     [[nodiscard]] bool start();
@@ -84,13 +99,33 @@ private:
     void back_off(std::uint64_t now_ms);
     void fault();
     void fem_off();
+    // V4.3: the SX1262 reports standby (GetStatus) after BUSY went low; the
+    // KCT8103L CTX may drop to 0 only then (kct8103l_front_end.hpp).
+    bool standby_confirmed();
+
+    // V4.3 front-end pins, written through the ESP-IDF GPIO driver.
+    class FrontEndPins final : public FrontEndPort {
+    public:
+        explicit FrontEndPins(HeltecV4RadioHal& hal) : hal_(hal) {}
+        void write_pin(int gpio, int level) override;
+        void delay_us(std::uint32_t us) override;
+
+    private:
+        HeltecV4RadioHal& hal_;
+    };
 
     // Heltec V4.2 wiring (Heltec WIFI_LORA_32_V4): SPI SCK 9, MISO 11, MOSI 10;
     // NSS 8, DIO1 14, RESET 12, BUSY 13; GC1109 front end on GPIO 7, 2, 46.
+    // V4.3: the same SX1262 pins (heltec_v43_board.h); KCT8103L front end on
+    // GPIO 7 (Vfem), 2 (CSD), 5 (CTX) and SX1262 DIO2 (CPS).
     // I-347: the product HAL copies SPI through one DMA block made at start.
     HeltecV4RadioHal hal_{9, 11, 10};
     Module module_{&hal_, 8, 14, 12, 13};
     SX1262 radio_{&module_};
+    FrontEndPins front_end_pins_{hal_};
+    Kct8103lFrontEnd front_end_{front_end_pins_};
+    bool board_checked_{false};
+    heltec_v43::BoardIdentity probed_board_{heltec_v43::BoardIdentity::unidentified};
 
     std::array<std::uint8_t, kMtu> tx_{};
     std::array<std::uint8_t, kMtu> rx_{};

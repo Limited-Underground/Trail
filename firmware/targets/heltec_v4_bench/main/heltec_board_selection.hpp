@@ -1,0 +1,94 @@
+#pragma once
+
+// MeshTrail on the Heltec WiFi LoRa 32 V4: one application, two boards (D-371).
+//
+// The board is chosen when the image is built (OPENTRAIL_BOARD in the target's
+// CMakeLists.txt: heltec_v4_2, the default, or heltec_v4_3). Everything above
+// the board layer is the same code. The boards differ in:
+//  - the LoRa front end: V4.2 GC1109 (GPIO7, GPIO2, GPIO46), V4.3 KCT8103L
+//    (Vfem GPIO7, CSD GPIO2, CTX GPIO5, CPS from SX1262 DIO2; GPIO46 is a
+//    header pin and never driven);
+//  - the SX1262 transmit setting (below);
+//  - V4.3 only: the radio-off hold from the second-stage bootloader on, as in
+//    the V4.3 radio-off and radio check images.
+// OLED, Vext, button, GNSS and battery pins are the same nets on both
+// (docs/firmwright/devices/heltec-v4.3/PINMAP.md).
+//
+// Header only and free of ESP-IDF: the host tests check both selections.
+
+#include <cstdint>
+
+#include "../../heltec_v43_radio_check/board/hv43_radio.hpp"
+#include "opentrail/radio_profile.hpp"
+
+#ifndef OPENTRAIL_BOARD_HELTEC_V43
+#define OPENTRAIL_BOARD_HELTEC_V43 0
+#endif
+
+namespace opentrail::target::heltec_v4_bench {
+
+enum class HeltecBoard : std::uint8_t {
+    v4_2 = 2,
+    v4_3 = 3,
+};
+
+inline constexpr HeltecBoard kBuiltBoard =
+    OPENTRAIL_BOARD_HELTEC_V43 ? HeltecBoard::v4_3 : HeltecBoard::v4_2;
+
+// The name in the boot identity line (lu_ident board=...) and the board check line.
+[[nodiscard]] constexpr const char* board_name(HeltecBoard board) {
+    return board == HeltecBoard::v4_3 ? "heltec-v4.3" : "heltec-v4.2";
+}
+
+// SX1262 SetTxParams settings in dBm, before the board's front end, on the
+// D-135 bench profile (925.1 MHz, 500 kHz) that both boards use.
+//
+// V4.2 (GC1109): the setting of the F5 R1 driver, unchanged.
+inline constexpr std::int8_t kV42BenchTxDbm = 2;
+// V4.3 (KCT8103L, about +13 dB, no transmit bypass): the CAP is the highest
+// SX1262 setting that passed board C's output check on 2026-12-09 (settings
+// -9 to -5 dBm, board B receiving; Portfolio HELTEC-V4.3 log, 2026-12-09 row;
+// Trail docs/firmwright/devices/heltec-v4.3/JOURNAL.md W-011). Settings -4 dBm
+// and up need the owner bench first (I-243). The FCC grant cap for this
+// profile is higher (-3 dBm, heltec_v43::kBenchDtsCapDbm, W-009); this one
+// is the tested limit and the stricter of the two.
+inline constexpr std::int8_t kV43TestedCapDbm = -5;
+inline constexpr std::int8_t kV43BenchTxDbm = kV43TestedCapDbm;
+
+[[nodiscard]] constexpr const radio::RadioProfile& bench_profile() {
+    return *radio::radio_profile(radio::RadioProfileId::bench_us915_v2);
+}
+
+// Whether a board may ever use this SX1262 transmit setting on the bench profile.
+[[nodiscard]] constexpr bool tx_dbm_allowed(HeltecBoard board, int dbm) {
+    if (board == HeltecBoard::v4_3) {
+        return dbm >= heltec_v43::kSx1262MinimumDbm && dbm <= kV43TestedCapDbm &&
+               heltec_v43::within_cap(
+                   heltec_v43::power_cap(heltec_v43::BoardIdentity::heltec_v43, bench_profile()), dbm);
+    }
+    return dbm == kV42BenchTxDbm;
+}
+
+// The transmit setting the built board uses.
+[[nodiscard]] constexpr std::int8_t bench_tx_dbm(HeltecBoard board) {
+    return board == HeltecBoard::v4_3 ? kV43BenchTxDbm : kV42BenchTxDbm;
+}
+
+static_assert(tx_dbm_allowed(HeltecBoard::v4_3, bench_tx_dbm(HeltecBoard::v4_3)));
+static_assert(tx_dbm_allowed(HeltecBoard::v4_2, bench_tx_dbm(HeltecBoard::v4_2)));
+// Neither board ever runs the other's setting.
+static_assert(!tx_dbm_allowed(HeltecBoard::v4_3, kV42BenchTxDbm));
+static_assert(!tx_dbm_allowed(HeltecBoard::v4_2, kV43BenchTxDbm));
+static_assert(kV43TestedCapDbm < heltec_v43::kBenchDtsCapDbm);
+
+// The board check before the radio starts: the V4.3 CSD probe
+// (heltec_v43::probe_board, W-009), which tells a V4.3 from anything else by
+// the pull-up of GPIO2 to the switched front-end rail. A V4.3 image runs its
+// radio only on a board the probe identifies as V4.3; a V4.2 image only on a
+// board it does not.
+[[nodiscard]] constexpr bool radio_allowed(HeltecBoard built, heltec_v43::BoardIdentity probed) {
+    return built == HeltecBoard::v4_3 ? probed == heltec_v43::BoardIdentity::heltec_v43
+                                      : probed != heltec_v43::BoardIdentity::heltec_v43;
+}
+
+}  // namespace opentrail::target::heltec_v4_bench
