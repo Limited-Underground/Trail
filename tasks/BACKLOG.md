@@ -879,7 +879,7 @@ Planning only: the remaining approved V1 scope is decomposed below. Registration
 | OT-0316 | planned | OT-0176a | Bind authenticated location and immediate stop |
 | OT-0317 | planned | OT-0176a | Complete truthful coordinate details |
 | OT-0318 | planned | OT-0172a | Complete responsive populated production UI |
-| OT-0318a | implemented locally; APK built; app tests blocked by offline dependencies | OT-0318 | Show the app build in the status strip with a persisted local show/hide switch (D-080; issue #97). No device/protocol/firmware-version change; physical UI acceptance and publication remain separate. |
+| OT-0318a | merged (#252); host tests pass; phone check done 2026-11-14 | OT-0318 | Show the app build in the status strip with a persisted local show/hide switch (D-080; issue #97). The label sits on its own line under the status icons; the switch is in Settings, This phone, App settings. No device/protocol/firmware-version change; physical UI acceptance and publication remain separate. |
 | OT-0178a | implemented; host-tested; not yet shown on a board | OT-0178 | Show the firmware version on the startup screen (decision D-081): "FW <version>" (or "FW R<n> <version>" for a Loader release) on the blank bottom row of the Trail logo. Showing it in the app may wait until after V1. |
 | OT-0319 | planned | OT-0172a | Accept production usability and accessibility |
 | OT-0320 | planned | OT-0177a | Accept user-reviewed support export |

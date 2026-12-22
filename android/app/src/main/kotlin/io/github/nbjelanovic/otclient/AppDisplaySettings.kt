@@ -16,7 +16,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-/** Owner-approved local section on the existing Device tab; no new destination. */
+/** D-080 and later app choices: the App settings section on the Settings page's This phone tab (D-349). Phone-local only. */
 @Composable
 internal fun AppDisplaySettings(showBuildLabel: Boolean, onShowBuildLabelChanged: (Boolean) -> Unit,
     saveFailed: Boolean, languageChoiceAvailable: Boolean = AppLanguageSetting.isAvailable()) {
