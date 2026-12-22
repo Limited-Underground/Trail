@@ -21,6 +21,9 @@
 #include "confirmation_evaluation_config.hpp"
 #include "heltec_startup_display.hpp"
 #include "heltec_board_check.hpp"
+#if OPENTRAIL_USB_UPDATE
+#include "usb_update_runtime.hpp"
+#endif
 #include "heltec_v4_battery.hpp"
 #include "heltec_v4_gnss.hpp"
 #include "heltec_v4_oled.hpp"
@@ -548,6 +551,10 @@ extern "C" void app_main() {
     // hook applied it already); nothing on a V4.2 build.
     opentrail::target::heltec_v4_bench::apply_board_radio_hold();
     prepare_firmware_line();
+#if OPENTRAIL_USB_UPDATE
+    // A11 step 3: the signed USB update reader, and this boot's trial state.
+    opentrail::target::heltec_v4_bench::start_usb_update();
+#endif
     observe_display_result(g_startup_display.start());
     // D-088: the logo dwell counts from when the logo is on screen (start() draws it
     // after the OLED power-settle and I2C setup), not from app entry.
@@ -569,9 +576,17 @@ extern "C" void app_main() {
              run_companion_ble_runtime_owner_self_check() ||
         !opentrail::target::heltec_v4_bench::
              companion_nimble_gatt_definition_self_check()) {
+#if OPENTRAIL_USB_UPDATE
+        // A trial image that fails its self-check returns to the previous image.
+        opentrail::target::heltec_v4_bench::usb_update_self_check(false);
+        opentrail::target::heltec_v4_bench::usb_update_tick(0);
+#endif
         contain_self_check_failure();
     }
     ESP_LOGI(kLogTag, "companion boot self-check PASS");
+#if OPENTRAIL_USB_UPDATE
+    opentrail::target::heltec_v4_bench::usb_update_self_check(true);
+#endif
     const auto firmware = prepare_release_line();
     ESP_LOGI(kLogTag, "lu_ident %s self_check=PASS", g_release_line);
     const auto reset_reason = esp_reset_reason();
@@ -693,6 +708,10 @@ extern "C" void app_main() {
     int lora_tx_allowed_logged = -1;
 #endif
     std::uint64_t next_heartbeat_ms = started_at_ms;
+#if OPENTRAIL_USB_UPDATE
+    // The Bluetooth runtime (and the radio, in builds that have one) started.
+    opentrail::target::heltec_v4_bench::usb_update_runtime_started();
+#endif
     std::uint64_t next_battery_sample_ms = started_at_ms;
     std::uint64_t next_gnss_diagnostic_ms = started_at_ms + 30'000;
     std::uint64_t next_parameters_ms = started_at_ms;
@@ -748,6 +767,9 @@ extern "C" void app_main() {
 #endif
         const auto elapsed_ms =
             static_cast<std::uint64_t>(esp_timer_get_time() / 1000);
+#if OPENTRAIL_USB_UPDATE
+        opentrail::target::heltec_v4_bench::usb_update_tick(elapsed_ms);
+#endif
         const auto runtime_result =
             opentrail::target::heltec_v4_bench::
                 service_companion_nimble_runtime(elapsed_ms);

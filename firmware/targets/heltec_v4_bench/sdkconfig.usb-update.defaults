@@ -1,0 +1,13 @@
+# A11 step 3 (docs/firmware/PRODUCTION_SECURITY_PLAN.md, D-372): the signed USB
+# update path (OPENTRAIL_USB_UPDATE, on in every V1 production build).
+# - Rollback: an updated image boots once on trial and must confirm itself,
+#   or the bootloader returns to the previous image.
+# - Signed apps without hardware secure boot (RSA, secure boot v2 format): an
+#   update is accepted only if signed with a key of the running image. The
+#   build makes unsigned binaries; they are signed afterwards with espsecure
+#   (the owner's key offline; test keys made in a test run only).
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
+CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
+CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=n

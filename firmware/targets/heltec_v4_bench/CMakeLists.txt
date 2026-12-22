@@ -92,6 +92,21 @@ endif()
 if(OPENTRAIL_V1_PRODUCTION AND OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
     message(FATAL_ERROR "MeshTrail V1 production needs a release generation of 1 or more")
 endif()
+# A11 step 3: the signed USB update path. On in every V1 production build;
+# available in a standard (no Link Test) development build for the bench.
+option(OPENTRAIL_USB_UPDATE "Build the signed USB update path" OFF)
+if(OPENTRAIL_V1_PRODUCTION)
+    set(OPENTRAIL_USB_UPDATE ON CACHE BOOL "Build the signed USB update path" FORCE)
+endif()
+if(OPENTRAIL_USB_UPDATE AND (OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_CONFIRMATION_EVALUATION))
+    message(FATAL_ERROR "The signed USB update path is not available with Link Test or the confirmation evaluation")
+endif()
+if(OPENTRAIL_USB_UPDATE)
+    if(NOT SDKCONFIG_DEFAULTS)
+        set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
+    endif()
+    list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.usb-update.defaults")
+endif()
 # A11 step 2: NVS encryption (HMAC scheme) in V1 production builds only.
 if(OPENTRAIL_V1_PRODUCTION)
     if(NOT SDKCONFIG_DEFAULTS)
@@ -201,6 +216,19 @@ endif()
 if(NOT CONFIG_ESP_MAIN_TASK_STACK_SIZE MATCHES "^[0-9]+$" OR
    CONFIG_ESP_MAIN_TASK_STACK_SIZE LESS 16384)
     message(FATAL_ERROR "Group commands require at least 16384 main task stack bytes; "
+        "build with a fresh sdkconfig (-DSDKCONFIG=<build dir>/sdkconfig)")
+endif()
+# A11 step 3: the update path needs rollback and signed-app checks in its
+# image; no other build carries them (they change the bootloader).
+if(OPENTRAIL_USB_UPDATE)
+    if(NOT CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE OR NOT CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT OR
+       NOT CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME OR NOT CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT OR
+       CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES)
+        message(FATAL_ERROR "The signed USB update path needs rollback and RSA signed-app checks, unsigned build "
+            "output; build with a fresh sdkconfig (-DSDKCONFIG=<build dir>/sdkconfig)")
+    endif()
+elseif(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE OR CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT)
+    message(FATAL_ERROR "Rollback and signed-app checks belong to the USB update build only; "
         "build with a fresh sdkconfig (-DSDKCONFIG=<build dir>/sdkconfig)")
 endif()
 # A11 step 2: a production image opens `nvs` and `ot_state` with NVS encryption

@@ -1101,6 +1101,14 @@ $builds = @(
         )
     },
     @{
+        Name = 'signed USB update session and trial boot (A11 step 3)'
+        Output = Join-Path $buildDirectory 'usb_update_tests.exe'
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\components\update\src\usb_update.cpp'),
+            (Join-Path $projectRoot 'tests\host\usb_update_tests.cpp')
+        )
+    },
+    @{
         Name = 'product LoRa driver, Heltec V4.3 build (D-371: KCT8103L front end, -5 dBm cap, board check)'
         Output = Join-Path $buildDirectory 'heltec_v43_lora_driver_tests.exe'
         Arguments = @('-I', (Join-Path $projectRoot 'tests\host\heltec_v4_lora_stubs'), '-DOPENTRAIL_BOARD_HELTEC_V43=1')
