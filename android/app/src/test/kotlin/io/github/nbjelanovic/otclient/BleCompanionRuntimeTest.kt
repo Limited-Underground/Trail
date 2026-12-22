@@ -5735,13 +5735,37 @@ class BleCompanionRuntimeTest {
         f.connect(f.facade.connections.last(), sessionNonce = 23)
         assertEquals(23, assertIs<BleRuntimeState.Ready>(f.runtime.state).session.sessionNonce)
 
-        // Refused again soon after: the error shows as before, and the app doesn't keep trying.
+        // Refused again soon after: the error shows as before, with no quick second reconnect.
         f.nowMillis += AUTHORIZATION_RECONNECT_WINDOW_MILLIS - 1
         f.facade.connections.last().emit(BleGattEvent.Failed(BleGattFailure.AUTHORIZATION_REJECTED))
         val failed = assertIs<BleRuntimeState.Failed>(f.runtime.state)
         assertEquals(BleRuntimeFailure.AUTHORIZATION_UNAVAILABLE, failed.reason)
         assertEquals(BleConnectionDiagnostic.GATT_AUTHORIZATION_REJECTED, failed.connectionDiagnostic)
-        f.assertNotRetried("second refusal")
+        // I-455: but a minute later the saved board is tried again by itself, the same bonded route as opening the app.
+        assertTrue(f.runtime.savedBoardRetryPending)
+        assertEquals(REFUSED_SAVED_BOARD_RETRY_MILLIS, f.scheduler.nextOpen().delayMillis)
+        val scans = f.facade.returningOwnerScans.size
+        f.scheduler.advanceBy(REFUSED_SAVED_BOARD_RETRY_MILLIS - 1)
+        assertEquals(scans, f.facade.returningOwnerScans.size, "not before the minute")
+        f.scheduler.advanceBy(1)
+        assertIs<BleRuntimeState.FindingReturningOwner>(f.runtime.state)
+        assertEquals(scans + 1, f.facade.returningOwnerScans.size)
+    }
+
+    @Test
+    fun aSavedBoardThatRefusedAndThenRestartedReconnectsWithoutATap() {
+        // I-455 (2026-12-22 bench): board B ran a build that refused a request, then restarted with the normal one.
+        // The S24 showed "Couldn't ask your device to approve this phone" for about 5 minutes; Scan again worked.
+        val f = SavedBoardFixture()
+        f.findBoard().emit(BleGattEvent.Failed(BleGattFailure.AUTHORIZATION_REJECTED))
+        assertEquals(BleRuntimeFailure.AUTHORIZATION_UNAVAILABLE, assertIs<BleRuntimeState.Failed>(f.runtime.state).reason)
+        assertTrue(f.runtime.savedBoardRetryPending)
+        f.scheduler.advanceBy(REFUSED_SAVED_BOARD_RETRY_MILLIS)
+        val gatt = f.findBoard()
+        assertEquals(BleConnectionPurpose.EXISTING_OWNER, gatt.purpose)
+        f.connect(gatt, sessionNonce = 31)
+        assertEquals(31, assertIs<BleRuntimeState.Ready>(f.runtime.state).session.sessionNonce)
+        assertTrue(f.facade.scans.isEmpty(), "a retry never enters Add Device")
     }
 
     @Test
@@ -5755,7 +5779,8 @@ class BleCompanionRuntimeTest {
         second.emit(BleGattEvent.ProfileReady)
         second.emit(BleGattEvent.Failed(BleGattFailure.AUTHORIZATION_REJECTED))
         assertEquals(BleRuntimeFailure.AUTHORIZATION_UNAVAILABLE, assertIs<BleRuntimeState.Failed>(f.runtime.state).reason)
-        f.assertNotRetried("refused while connecting")
+        // No quick reconnect; I-455: the saved-board retry comes a minute later.
+        assertEquals(REFUSED_SAVED_BOARD_RETRY_MILLIS, f.scheduler.nextOpen().delayMillis)
 
         // Long after, a working connection refused again gets its own quiet reconnect.
         val g = SavedBoardFixture()
@@ -5877,7 +5902,6 @@ class BleCompanionRuntimeTest {
             BleGattFailure.BOND_REQUIRED,
             BleGattFailure.SECURITY_REJECTED,
             BleGattFailure.PERMISSION_REVOKED,
-            BleGattFailure.AUTHORIZATION_REJECTED,
         )
         for (failure in needsPerson) {
             val f = SavedBoardFixture()
