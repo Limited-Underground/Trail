@@ -151,6 +151,14 @@ void BoardGroupMessagesRuntime::leave_dropped(std::uint64_t group) {
     group_leave_dropped(group);
 }
 
+// I-314: the admin ended the group and has its "ended" roster's ACK: the
+// member's pair keys of that group go now, not at Clear.
+bool BoardGroupMessagesRuntime::wipe_ended_group_keys(std::uint64_t group) {
+    const bool wiped = companion_group_wipe_pair_keys(group);
+    ESP_LOGI(kTag, "ended group pair keys wiped=%u", static_cast<unsigned>(wiped));
+    return wiped;
+}
+
 void BoardGroupMessagesRuntime::leave_done(std::uint64_t group) {
     ESP_LOGI(kTag, "leave acknowledged");
     group_leave_done(group);

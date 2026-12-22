@@ -565,8 +565,9 @@ void out_of_window_join_ends_with_a_reason() {
     CHECK(link.admin_side.window() == qr::Window::partner_too_old);
     CHECK(link.joiner_side.window() == qr::Window::self_too_old);
     CHECK(link.joiner_side.peer_compatibility().step == 3);
-    CHECK(link.a.kinds.empty() || link.a.kinds == std::vector<Kind>({Kind::aborted}));
-    CHECK(link.j.kinds.empty() || link.j.kinds == std::vector<Kind>({Kind::aborted}));
+    // #595 review: nothing durable at all: no receipt and no staged keys.
+    CHECK(link.a.kinds.empty() && link.j.kinds.empty());
+    CHECK(link.admin.stages == 0 && link.joiner.stages == 0);
     GroupQrJoinConversation::Key tx{}, rx{};
     CHECK(!link.admin_side.pair_keys(tx, rx) && !link.joiner_side.pair_keys(tx, rx));
     // Inside the window (a step-2 admin still serving step 1): the join commits.

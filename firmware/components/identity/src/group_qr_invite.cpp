@@ -597,7 +597,10 @@ bool Session::local_binding(Kind kind, const Digest& digest, RadioFrame& out) {
         next.bytes[kNameOffset] = static_cast<std::uint8_t>(size);
         std::copy_n(name.begin(), size, next.bytes.begin() + kNameOffset + 1);
         const auto compatibility = authority_.local_compatibility();
-        if (compatibility.step == 0 || compatibility.oldest_step == 0) return false;
+        // #595 review: a misconfigured build (a zero step, or an oldest step
+        // above its own) never signs, so it cannot give a misleading reason.
+        if (compatibility.step == 0 || compatibility.oldest_step == 0 || compatibility.oldest_step > compatibility.step)
+            return false;
         auto* c = next.bytes.data() + kCompatibilityOffset;
         put_int(c, compatibility.step, 2);
         put_int(c + 2, compatibility.oldest_step, 2);
@@ -628,7 +631,7 @@ bool Session::peer_binding(Kind kind, const Digest& digest, const RadioFrame& in
         const auto* c = value.bytes.data() + kCompatibilityOffset;
         const Compatibility peer{static_cast<std::uint16_t>(get_int(c, 2)), static_cast<std::uint16_t>(get_int(c + 2, 2)),
                                  get_int(c + 4, 8)};
-        if (peer.step == 0 || peer.oldest_step == 0) return false;
+        if (peer.step == 0 || peer.oldest_step == 0 || peer.oldest_step > peer.step) return false;
         peer_compatibility_ = peer;
         window_ = window_of(authority_.local_compatibility(), peer);
         if (window_ != Window::ok) return false;
