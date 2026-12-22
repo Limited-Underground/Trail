@@ -122,6 +122,9 @@ public:
     using Rekey = security_evaluation::F5RekeySession;
     static constexpr std::size_t kInbox = 8;
     static constexpr std::size_t kOutbox = 8;
+    // I-333 (D-365): texts the phone sent to a chat without the radio, kept
+    // (in order) until that chat has the radio again.
+    static constexpr std::size_t kHeld = 4;
     // A rekey attempt lasts 60 s (F5RekeySession::kAttemptMs); then wait this long.
     static constexpr std::uint64_t kStartRetryMs = 65000;
     // After a refused open or a failed rekey, the conversation rests this long.
@@ -485,6 +488,22 @@ private:
     std::size_t next_pick_{0};
     std::array<Inbound, kInbox> inbox_{};
     std::array<Outbound, kOutbox> outbox_{};
+    struct Held {
+        bool used{};
+        std::size_t slot{};
+        DirectBinding binding{};
+        std::uint32_t id{};
+        std::uint8_t size{};
+        std::array<std::uint8_t, kDirectConfigurationMaxTextBytes> bytes{};
+        std::uint64_t order{};
+    };
+    std::array<Held, kHeld> held_{};
+    bool held_waiting(std::size_t slot, const DirectBinding& binding) const;
+    bool is_held(const Outbound& sent) const;
+    DirectResult hold(std::size_t slot, const DirectBinding& binding, std::uint32_t id, const std::uint8_t* bytes,
+                      std::size_t size);
+    void send_held(std::uint64_t now);
+    void drop_stale_held();
     std::uint32_t serial_{0};
     std::uint64_t order_{0};
     DirectLocationSource* location_{nullptr};

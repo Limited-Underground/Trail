@@ -1728,8 +1728,34 @@ void trust_list_above_the_cap_reads_and_shrinks() {
     CHECK(trust.size() == kOld && trust.contains(fresh) && !trust.contains(oldest));
 }
 
+// I-333 (D-365): two chats; the one without the radio (its peer silent, no
+// ready session) keeps its generation, so the phone can still send to it.
+void a_quiet_chat_keeps_its_generation() {
+    Fixture f;
+    const auto heard = contact(1), quiet = contact(2);
+    f.accept(heard);
+    f.accept(quiet);
+    CHECK(f.owner->held_generation(quiet) == 0);  // never had keys: not sendable yet
+    f.pairing.sessions[heard.scope] = 1;
+    f.pairing.sessions[quiet.scope] = 1;
+    CHECK(f.owner->activate(heard) == DirectResult::ok && f.owner->activate(quiet) == DirectResult::ok);
+    const auto quiet_generation = f.owner->send_generation(quiet);
+    CHECK(quiet_generation != 0 && f.owner->held_generation(quiet) == quiet_generation);
+    // The radio moved to the other chat: no ready session for the quiet one.
+    f.pairing.sessions.erase(quiet.scope);
+    CHECK(!f.owner->traffic_grant(quiet) && f.owner->send_generation(quiet) == 0);
+    CHECK(f.owner->held_generation(quiet) == quiet_generation);
+    CHECK(f.owner->held_generation(heard) == f.owner->send_generation(heard));
+    f.restart();
+    CHECK(f.owner->held_generation(quiet) == quiet_generation);
+    // An ended chat has none.
+    CHECK(f.owner->end(quiet) == DirectResult::ok);
+    CHECK(f.owner->held_generation(quiet) == 0);
+}
+
 int main() {
     const std::pair<const char*, void (*)()> tests[] = {
+        {"I-333 a quiet chat keeps its generation", &a_quiet_chat_keeps_its_generation},
         {"I-376 a trust list above the cap reads and shrinks", &trust_list_above_the_cap_reads_and_shrinks},
         {"route and review are not consent", &route_and_review_are_not_consent},
         {"consent and peer proof", &consent_and_peer_proof_precede_traffic},
