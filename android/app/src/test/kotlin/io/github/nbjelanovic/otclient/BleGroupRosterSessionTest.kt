@@ -217,6 +217,34 @@ class BleGroupRosterSessionTest {
     }
 
     @Test
+    fun aReadThatFailsRightAfterEndGroupIsReadAgainOnceBeforeAnyError() {
+        // I-454 (2026-12-22 bench): right after End group the read that followed failed once and the page said
+        // "Couldn't read groups from your device"; Refresh then showed the group ended.
+        val h = Harness()
+        h.refresh()
+        h.roster(0)
+        (1..3).forEach(h::missing)
+        assertTrue(h.session.submit(V1BoardGroupAction.EndGroup(h.session.state.groups.single())))
+        h.deliver(wire.message(wire.END_GROUP) + wire.scope())
+        // The device answers the first read with a fragment of the roster it is still rewriting.
+        h.deliver(wire.rosterResult(slot = 0, offset = 0, state = wire.ENDED))
+        h.deliver(wire.rosterResult(slot = 0, offset = 42))
+        assertTrue(h.session.state.busy)
+        assertNull(h.session.state.notice)
+        h.roster(0, state = wire.ENDED)
+        (1..3).forEach(h::missing)
+        assertTrue(h.session.state.groups.single().ended)
+        assertEquals(GROUP_ENDED_NOTICE, h.session.state.notice)
+        // A lost read is read again once too; a second loss then shows the error.
+        h.refresh()
+        h.session.lost(h.last.exchange)
+        h.expect(wire.readRequest(slot = 0))
+        h.session.lost(h.last.exchange)
+        assertFalse(h.session.state.busy)
+        assertEquals("Couldn't read groups from your device. Try refreshing.", h.session.state.notice)
+    }
+
+    @Test
     fun createCarriesTheGroupName() {
         // I-158: the device keeps the name in the signed roster.
         val h = Harness()
@@ -233,6 +261,10 @@ class BleGroupRosterSessionTest {
         (1..3).forEach(h::missing)
         assertTrue(h.session.submit(V1BoardGroupAction.Forget(h.session.state.groups.single())))
         h.deliver(wire.message(wire.FORGET_GROUP) + wire.scope())
+        h.roster(0, state = wire.DISTRUSTED)
+        (1..3).forEach(h::missing)
+        // I-454: the groups are read once more before the error shows.
+        assertTrue(h.session.state.busy)
         h.roster(0, state = wire.DISTRUSTED)
         (1..3).forEach(h::missing)
         assertTrue(assertNotNull(h.session.state.notice).startsWith("Couldn't clear the group"))
@@ -271,6 +303,9 @@ class BleGroupRosterSessionTest {
         h.deliver(wire.message(wire.CREATE) + differentScope)
         h.roster(0)
         (1..3).forEach(h::missing)
+        // I-454: read once more; the same roster still isn't the one the receipt named.
+        h.roster(0)
+        (1..3).forEach(h::missing)
         assertTrue(h.session.state.groups.isEmpty())
         assertFalse(h.session.state.canCreate)
         assertTrue(assertNotNull(h.session.state.notice).contains("Couldn't confirm"))
@@ -289,6 +324,12 @@ class BleGroupRosterSessionTest {
             h.refresh()
             h.deliver(wire.rosterResult(slot = 0, offset = 0))
             h.expect(wire.readRequest(slot = 0, offset = 42))
+            // I-454: a roster that changed while it was read is read again once, from the start.
+            h.deliver(payload)
+            h.expect(wire.readRequest(slot = 0))
+            assertTrue(h.session.state.busy)
+            h.deliver(wire.rosterResult(slot = 0, offset = 0))
+            h.expect(wire.readRequest(slot = 0, offset = 42))
             val count = h.sent.size
             h.deliver(payload)
             assertEquals(count, h.sent.size)
@@ -303,6 +344,8 @@ class BleGroupRosterSessionTest {
         val h = Harness()
         h.refresh()
         val altered = wire.rosterBytes().apply { this[lastIndex] = 1 }
+        h.roster(0, bytes = altered)
+        // I-454: read once more; the same bytes still fail.
         h.roster(0, bytes = altered)
         assertTrue(h.session.state.groups.isEmpty())
         assertFalse(h.session.state.busy)
