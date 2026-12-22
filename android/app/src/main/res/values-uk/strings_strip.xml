@@ -11,4 +11,6 @@
     <string name="strip_north_right">Північ праворуч</string>
     <string name="strip_north_behind">Північ позаду</string>
     <string name="strip_north_left">Північ ліворуч</string>
+    <!-- D-080: the build label, as a screen reader says it. -->
+    <string name="strip_build_label">Збірка застосунку %1$s</string>
 </resources>

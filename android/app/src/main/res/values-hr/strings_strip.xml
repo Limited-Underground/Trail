@@ -11,4 +11,6 @@
     <string name="strip_north_right">Sjever je desno</string>
     <string name="strip_north_behind">Sjever je iza</string>
     <string name="strip_north_left">Sjever je lijevo</string>
+    <!-- D-080: the build label, as a screen reader says it. -->
+    <string name="strip_build_label">Verzija aplikacije %1$s</string>
 </resources>

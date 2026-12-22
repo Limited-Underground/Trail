@@ -11,4 +11,6 @@
     <string name="strip_north_right">Il nord è a destra</string>
     <string name="strip_north_behind">Il nord è dietro</string>
     <string name="strip_north_left">Il nord è a sinistra</string>
+    <!-- D-080: the build label, as a screen reader says it. -->
+    <string name="strip_build_label">Build dell’app %1$s</string>
 </resources>

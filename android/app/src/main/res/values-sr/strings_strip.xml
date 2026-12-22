@@ -11,4 +11,6 @@
     <string name="strip_north_right">Север је десно</string>
     <string name="strip_north_behind">Север је иза</string>
     <string name="strip_north_left">Север је лево</string>
+    <!-- D-080: the build label, as a screen reader says it. -->
+    <string name="strip_build_label">Верзија апликације %1$s</string>
 </resources>
