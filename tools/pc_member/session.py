@@ -30,6 +30,7 @@ REPLY_KINDS = {
     FrameKind.SNAPSHOT_REQUEST: FrameKind.SNAPSHOT,
     FrameKind.ACTION_REQUEST: FrameKind.ACTION_RESULT,
     ConfigKind.NAME_REQUEST: ConfigKind.NAME_RESPONSE,
+    ConfigKind.REGION_REQUEST: ConfigKind.REGION_RESPONSE,
     ConfigKind.PROFILE_REQUEST: ConfigKind.PROFILE_RESPONSE,
     ConfigKind.PARAMETERS_REQUEST: ConfigKind.PARAMETERS_RESPONSE,
     ConfigKind.LOCATION_REQUEST: ConfigKind.LOCATION_RESPONSE,
@@ -310,6 +311,43 @@ class MemberSession:
         if reply is None or reply.kind != 0x81:
             raise SessionError('malformed name reply')
         return reply.name or None
+
+    async def set_device_name(self, name: str) -> codec.NamePayload:
+        """The app's "Your name": read the revision, then write with it."""
+        current = codec.decode_name(await self.request(ConfigKind.NAME_REQUEST, codec.encode_name(codec.NamePayload(1))))
+        if current is None or current.kind != 0x81:
+            raise SessionError('malformed name reply')
+        request = codec.encode_name(codec.NamePayload(2, current.revision, name))
+        if request is None:
+            raise SessionError('a name is 1 to 32 characters')
+        reply = codec.decode_name(await self.request(ConfigKind.NAME_REQUEST, request))
+        if reply is None:
+            raise SessionError('malformed name reply')
+        self._log.write('device_name', result=f'0x{reply.kind:02x}', reason=reply.reason)
+        return reply
+
+    async def region(self) -> codec.RegionPayload:
+        """The saved radio region (selection 0: none saved, and the board holds its transmitter)."""
+        reply = codec.decode_region(await self.request(ConfigKind.REGION_REQUEST,
+                                                       codec.encode_region(codec.RegionPayload(1))))
+        if reply is None or reply.kind != 0x81:
+            raise SessionError('malformed region reply')
+        return reply
+
+    async def set_region(self, selection_id: int) -> codec.RegionPayload:
+        """As the app does at setup: read the revision, then select with it."""
+        if selection_id not in codec.REGION_CATALOG:
+            raise SessionError('unknown region')
+        current = await self.region()
+        if current.revision == 2 ** 64 - 1:
+            raise SessionError('region: revision exhausted')
+        reply = codec.decode_region(await self.request(
+            ConfigKind.REGION_REQUEST, codec.encode_region(codec.RegionPayload(2, 0, current.revision, selection_id))))
+        if reply is None:
+            raise SessionError('malformed region reply')
+        self._log.write('region_set', result=f'0x{reply.kind:02x}', status=reply.status,
+                        region=codec.REGION_CATALOG.get(reply.selection_id))
+        return reply
 
     async def public_profile(self) -> codec.PublicProfile:
         reply = codec.decode_public_profile(await self.request(ConfigKind.PROFILE_REQUEST,

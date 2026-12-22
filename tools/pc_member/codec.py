@@ -341,6 +341,8 @@ def decode_status_snapshot(b: bytes) -> Optional[StatusSnapshot]:
 class ConfigKind:
     NAME_REQUEST = 0x04
     NAME_RESPONSE = 0x86
+    REGION_REQUEST = 0x06
+    REGION_RESPONSE = 0x88
     PROFILE_REQUEST = 0x08
     PROFILE_RESPONSE = 0x8a
     PARAMETERS_REQUEST = 0x09
@@ -406,6 +408,54 @@ def decode_name(b: bytes) -> Optional[NamePayload]:
         return None
     p = NamePayload(b[5], u64(b, 8), name, b[6])
     return p if _name_valid(p) else None
+
+
+# Radio region selection (companion_configuration_codec.cpp, CompanionConfigurationCodec.kt): OTRC v1, 24 bytes.
+# The catalog is companion_region_catalog.hpp; V1 is US915 only (D-309).
+REGION_CATALOG = {1: 'US915', 2: 'EU868', 3: 'AU915', 4: 'EU433', 5: 'CN470', 6: 'AS923-1', 7: 'AS923-2',
+                  8: 'AS923-3', 9: 'AS923-4', 10: 'KR920', 11: 'IN865', 12: 'RU864'}
+REGION_REASONS = {1: 'unsupported region', 2: 'changed since it was read (read it again)', 3: 'could not save',
+                  4: 'revision exhausted', 5: 'save not confirmed (restart the board and read it again)'}
+
+
+@dataclass(frozen=True)
+class RegionPayload:
+    kind: int
+    status: int = 0
+    revision: int = 0
+    selection_id: int = 0
+
+    @property
+    def label(self) -> Optional[str]:
+        return REGION_CATALOG.get(self.selection_id)
+
+
+def _region_valid(p: RegionPayload) -> bool:
+    return {
+        1: p.status == 0 and p.revision == 0 and p.selection_id == 0,
+        2: p.status == 0 and p.selection_id != 0,
+        0x81: p.status == 0 and ((p.revision == 0 and p.selection_id == 0) or (p.revision != 0 and p.selection_id != 0)),
+        0x82: p.status == 0 and p.revision != 0 and p.selection_id != 0,
+        0x83: 1 <= p.status <= 4 and p.revision == 0 and p.selection_id == 0,
+        0x84: p.status == 5 and p.revision == 0 and p.selection_id == 0,
+    }.get(p.kind, False) and 0 <= p.revision < 2 ** 64 and 0 <= p.selection_id < 2 ** 16
+
+
+def encode_region(p: RegionPayload) -> Optional[bytes]:
+    if not _region_valid(p):
+        return None
+    return b'OTRC' + bytes([1, p.kind, p.status, 0]) + le(p.revision, 8) + le(p.selection_id, 2) + bytes(6)
+
+
+def decode_region(b: bytes) -> Optional[RegionPayload]:
+    if len(b) != 24 or b[:4] != b'OTRC' or b[4] != 1 or b[7] or any(b[18:]):
+        return None
+    p = RegionPayload(b[5], b[6], u64(b, 8), u16(b, 16))
+    return p if _region_valid(p) else None
+
+
+def region_id(code: str) -> Optional[int]:
+    return next((k for k, v in REGION_CATALOG.items() if v.lower() == code.strip().lower()), None)
 
 
 # Public profile (CompanionPublicProfile.kt): OTPC v1

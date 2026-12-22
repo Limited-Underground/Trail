@@ -62,6 +62,42 @@ async def _public_name(member: MemberSession, args: list[str]) -> None:
     print('  applied' if reply.kind == 0x82 else f'  not applied (kind 0x{reply.kind:02x}, reason {reply.reason})')
 
 
+@command('name', 'name TEXT                  set "Your name" (the board\'s name, up to 32 characters)')
+async def _name(member: MemberSession, args: list[str]) -> None:
+    if not args:
+        raise SessionError('usage: name TEXT')
+    reply = await member.set_device_name(' '.join(args))
+    print(f'  saved: {reply.name}' if reply.kind == 0x82 else
+          f'  not saved (kind 0x{reply.kind:02x}, reason {reply.reason})')
+
+
+@command('nearby-name', 'nearby-name TEXT           set "Nearby name" (what people nearby see)')
+async def _nearby_name(member: MemberSession, args: list[str]) -> None:
+    if not args:
+        raise SessionError('usage: nearby-name TEXT')
+    reply = await member.set_public_name(' '.join(args), True)
+    print(f'  saved: {reply.name}' if reply.kind == 0x82 else
+          f'  not saved (kind 0x{reply.kind:02x}, reason {reply.reason})')
+
+
+@command('region', 'region [us915]             show the radio region, or set it (V1: US915 only, D-309)')
+async def _region(member: MemberSession, args: list[str]) -> None:
+    if not args:
+        current = await member.region()
+        print(f'  {current.label} (revision {current.revision})' if current.selection_id else
+              '  none saved: the board holds its transmitter until a region is set')
+        return
+    from . import codec
+    selection = codec.region_id(args[0])
+    if selection != 1:
+        raise SessionError('V1 supports US915 only (D-309): region us915')
+    reply = await member.set_region(selection)
+    if reply.kind == 0x82:
+        print(f'  saved: {reply.label} (revision {reply.revision}); the board may transmit now')
+    else:
+        print(f'  not saved: {codec.REGION_REASONS.get(reply.status, reply.status)}')
+
+
 @command('wait', 'wait SECONDS               pause (for scripts)')
 async def _wait(_member: MemberSession, args: list[str]) -> None:
     await asyncio.sleep(float(args[0]) if args else 1.0)
