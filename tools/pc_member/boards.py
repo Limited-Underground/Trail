@@ -30,7 +30,7 @@ class BoardBook:
         if not _LABEL.match(label):
             raise ValueError('label: 1-32 letters, digits, - or _')
         if not _ADDRESS.match(address):
-            raise ValueError('address must look like AA:BB:CC:DD:EE:FF')
+            raise ValueError('address must look like XX:XX:XX:XX:XX:XX')
         boards = self.load()
         boards[label] = address.upper()
         self.path.parent.mkdir(parents=True, exist_ok=True)
