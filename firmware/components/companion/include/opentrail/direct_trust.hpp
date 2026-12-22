@@ -75,8 +75,9 @@ public:
     // board, and each used entry takes about five (its own 76-byte key), so
     // the record holds at most kContacts used entries (removed ones count:
     // they keep their key too). The layout keeps kTrusted places, so records
-    // of earlier builds read as they are; a list already above kContacts gives
-    // up its oldest entry for each new one until it is back under the cap.
+    // of earlier builds read as they are; a list already above kContacts stays
+    // at its size (each new contact takes the place of the oldest one without
+    // a chat), since that list already fits its NVS.
     static constexpr std::size_t kContacts = 20;
     static_assert(kContacts <= kTrusted);
     static constexpr std::size_t kHeaderBytes = 16;

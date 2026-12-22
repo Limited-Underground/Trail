@@ -65,8 +65,9 @@ The firmware advertises a bit only when its build serves that feature. Today the
 | 12 | start a chat again from Contacts (D-295, D-306) |
 | 13 | contacts-only setting and the blocked list |
 | 14 | request someone's location in a chat (D-324) |
+| 15 | an ended group's end progress: Group Delivery with number 0 (I-158) |
 
-Bits 15–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
+Bits 16–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
 
 ## Board and board, over the radio
 

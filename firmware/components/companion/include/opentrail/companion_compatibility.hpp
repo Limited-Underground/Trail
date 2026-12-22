@@ -37,8 +37,11 @@ enum class Feature : std::uint8_t {
     chat_again = 12,
     contacts_only_and_blocked = 13,
     request_location = 14,
+    // I-158 (OT-0584): Group Delivery with number 0 answers an ended group's end
+    // progress (a board without it refuses that command at the GATT write).
+    group_end_progress = 15,
 };
-inline constexpr std::size_t kFeatureCount = 15;
+inline constexpr std::size_t kFeatureCount = 16;
 
 [[nodiscard]] constexpr std::uint64_t feature_bit(Feature feature) {
     return std::uint64_t{1} << static_cast<unsigned>(feature);
