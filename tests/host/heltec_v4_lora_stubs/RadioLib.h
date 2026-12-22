@@ -56,6 +56,14 @@ inline std::array<std::uint8_t, 3> packet_status{0xA0, 0xFC, 0xB4};
 inline std::array<std::uint8_t, 255> transmitted{};
 inline std::size_t transmitted_bytes = 0;
 inline std::array<int, 47> gpio{};
+// Every GPIO write in order (pin, level), and the chip mode the KCT8103L CTX
+// pin met at each write (V4.3 front-end rules).
+struct GpioWrite { int pin; int level; Mode chip; };
+inline std::vector<GpioWrite> gpio_writes;
+// GetStatus answer override (-1: from chip_mode).
+inline int status_override = -1;
+inline unsigned status_reads = 0;
+inline bool busy_stuck = false;
 inline std::int64_t now_us = 100000;
 inline bool cad_done = true;
 inline std::int16_t cad_result = RADIOLIB_CHANNEL_FREE;
@@ -73,6 +81,7 @@ inline void reset() {
     packet.fill(0); packet[0] = 7; packet[1] = 8; packet[2] = 9;
     packet_status = {0xA0, 0xFC, 0xB4};
     transmitted.fill(0); transmitted_bytes = 0; gpio.fill(0); now_us = 100000; callback = {};
+    gpio_writes.clear(); status_override = -1; status_reads = 0; busy_stuck = false;
     cad_done = true; cad_result = RADIOLIB_CHANNEL_FREE; airtime_us = 31'001; measured_bytes = 0;
 }
 inline unsigned count(const std::string& name) {

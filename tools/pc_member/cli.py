@@ -5,6 +5,7 @@
     python tools/pc_member status board-c
     python tools/pc_member shell board-c                   (stay connected; type `help`)
     python tools/pc_member run board-c steps.txt           (the shell's commands, one per line)
+    python tools/pc_member gui                             (the test page in the browser)
 
 Every command and event goes to D:\\LimitedUnderground\\Build\\pc-member\\<label>-<time>.jsonl.
 """
@@ -217,6 +218,12 @@ async def _session(args, script: Optional[list[str]]) -> int:
     return 0
 
 
+async def cmd_gui(args) -> int:
+    from .gui import run_gui
+    await run_gui(open_browser=not args.no_browser, port=args.port)
+    return 0
+
+
 async def cmd_status(args) -> int:
     return await _session(args, ['status'])
 
@@ -245,6 +252,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser('unpair', help='remove the Windows bond and the saved label')
     p.add_argument('label')
     p.set_defaults(fn=cmd_unpair)
+    p = sub.add_parser('gui', help='open the test page in the browser (Messages, Group, Device)')
+    p.add_argument('--port', type=int, default=0, help='a fixed local port (default: any free one)')
+    p.add_argument('--no-browser', action='store_true', help='print the address only')
+    p.set_defaults(fn=cmd_gui)
     p = sub.add_parser('boards', help='saved board labels')
     p.set_defaults(fn=cmd_boards)
     for name, fn, text in (('status', cmd_status, 'connect, show status, disconnect'),

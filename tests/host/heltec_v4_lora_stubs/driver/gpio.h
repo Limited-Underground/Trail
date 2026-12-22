@@ -8,6 +8,9 @@ struct gpio_config_t { std::uint64_t pin_bit_mask; int mode, pull_up_en, pull_do
 inline int gpio_config(const gpio_config_t*) { return radio_mock::op("gpio_config"); }
 inline int gpio_set_level(gpio_num_t pin, int level) {
     radio_mock::gpio[static_cast<std::size_t>(pin)] = level;
+    // SX1262 reset (GPIO12) low: the chip leaves any mode and DIO2 drops.
+    if (pin == 12 && level == 0) radio_mock::chip_mode = radio_mock::Mode::standby;
+    radio_mock::gpio_writes.push_back({pin, level, radio_mock::chip_mode});
     return radio_mock::op("gpio_" + std::to_string(pin));
 }
 inline int gpio_get_level(gpio_num_t pin) { return pin == 14 ? radio_mock::dio1() : 0; }

@@ -1519,3 +1519,116 @@ None.
 Nothing more for this board from this change.
 
 ### Later findings
+
+## W-014: Full MeshTrail firmware for the V4.3 (bench target with a board selection)
+
+- date: 2026-12-22
+- stage: 3 (build), 4 (host tests)
+- author: Claude (firmware session)
+- hardware: none (PC only; no board read or written)
+- go-ahead: none needed (no hardware, D-233); owner decision D-371 ("start the V4.3 port now")
+- commits: this entry's own commit
+- issue: #385
+- refs: I-085, I-240, I-243, R-01, R-02, R-11, R-16, R-17, R-18
+
+### Goal
+
+Board C on the full MeshTrail firmware (Bluetooth companion, direct chats,
+groups, location): one application for V4.2 and V4.3, differing only in the
+board layer, with the V4.3 transmit setting capped at what board C passed.
+
+### Done
+
+1. The Heltec V4 bench target takes `-DOPENTRAIL_BOARD=heltec_v4_2` (default)
+   or `heltec_v4_3`; `main/heltec_board_selection.hpp` holds everything that
+   differs. A V4.3 build is release generation 0 only and refuses the
+   confirmation evaluation.
+2. V4.3 front end (`main/kct8103l_front_end.hpp`), around the same RadioLib
+   transport as V4.2, with the W-009 sequence: no RadioLib switch table
+   (RadioLib's `begin()` already sets DIO2 as the RF switch, so DIO2 drives
+   CPS); hold before `begin()`; Vfem, 1 ms, CSD, 1 ms only after a GetStatus
+   that reports standby; CTX = 1 for 2 ms immediately before SetTx; CTX = 0
+   only after `finishTransmit()` and a GetStatus that reports standby;
+   otherwise the fault order CSD, reset, CTX, Vfem. GPIO46 is never driven
+   (compile-time check). The GetStatus frame is the radio check image's
+   (0xC0, NOP; chip mode in bits 6-4), sent through the product HAL, because
+   RadioLib's own `getStatus()` returns no data byte.
+3. Transmit setting: SX1262 -5 dBm (`kV43TestedCapDbm`), the highest setting
+   that passed W-011's output check on 2026-12-09; below the W-009 grant cap
+   of -3 on this profile. Every allowed setting is checked at compile time
+   against `heltec_v43::power_cap()`; V4.2 keeps 2 dBm and neither board
+   accepts the other's setting. Logged at radio start:
+   `board=heltec-v4.3 front_end=kct8103l tx_setpoint_dbm=-5 tx_cap_dbm=-5`.
+4. Board identity and check: `lu_ident … board=heltec-v4.3`. Before the radio
+   starts, the W-009 CSD probe (`heltec_v43::probe_board`); the transport
+   refuses `start()` unless it ran and matches the built board (R-01, R-18).
+   On V4.2 builds the probe touches GPIO2 and GPIO7 only.
+5. Radio-off hold: the V4.3 build links the radio-off target's bootloader hook
+   (`bootloader_components/radio_hold_boot_v43_link`, left out of V4.2 builds
+   with `BOOTLOADER_IGNORE_EXTRA_COMPONENT`) and applies the hold again first in
+   `app_main` (R-02, R-11).
+6. Host tests: `heltec_v4_lora_driver_tests.cpp` builds for both boards;
+   a recording GPIO stub and a GetStatus fake check every pin write against
+   the rules (R-16). Bench plan: Portfolio `playbooks/V43-FULL-FIRMWARE-SESSION.md`.
+
+### Commands
+
+Working folder `D:\LimitedUnderground\Build\worktrees\trl-v43` (branch
+`feat/v43-full-firmware` from `origin/main` `2fda414d`). ESP-IDF 6.0.2, bench
+recipe (`Build-Fw.ps1`) plus `-DOPENTRAIL_BOARD=<board>`.
+
+    idf.py -C firmware/targets/heltec_v4_bench -B <out> -DOPENTRAIL_BOARD=heltec_v4_3 -DOPENTRAIL_LORA_LINK_TEST=ON ... build
+    g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -DOPENTRAIL_BOARD_HELTEC_V43=<0|1> ... heltec_v4_lora_driver_tests.cpp
+
+### Results
+
+- Builds (ESP-IDF 6.0.2, xtensa GCC 15.2.0, bench recipe, 0 warnings each):
+  V4.2 Link Test app 1,167,024 B (main `2fda414d`: 1,166,064 B; +960 B for
+  the probe and `board=`), V4.2 standard 744,272 B, V4.3 Link Test 1,167,824 B,
+  V4.3 standard 744,784 B.
+- V4.2 bootloader unchanged: SHA-256 `96e83ebe4434…`, the same bytes as the
+  main build. V4.3 bootloader 22,992 B SHA-256
+  `ca61ded0c7e0057778562e55fc0a18740d9593b7c959c465d9e4c4474cb91abc`, the same
+  bytes as the radio check build e that runs on board C (W-010); the ELF
+  holds `bootloader_before_init` (R-11). Partition table `f3372a1f…`,
+  `ota_data_initial` `7d2c7ac4…`, as before.
+- V4.3 Link Test built twice with `SOURCE_DATE_EPOCH=1792973531`:
+  byte-identical, app SHA-256
+  `46f72dfda42d8d7658468f5d7334318356d384118766824b75b9cd71f116e770`. Without
+  it two builds differ only in RadioLib's `__DATE__`/`__TIME__` info string
+  (`.flash.rodata`), as on V4.2.
+- Host: LoRa driver tests PASS for both boards (15 groups V4.2, 18 V4.3);
+  12 mutations of the V4.3 rules (standby checks, CTX settle, Vfem/CSD order,
+  fault order, cap -4, board check, GetStatus mode, GPIO46, switch table on
+  V4.3) all caught. Bench target admission (36 groups), pairing launch (134
+  cases), the Native and SecurityNative host shards: all pass.
+- No board touched.
+
+### Dead ends
+
+- RadioLib's `getStatus()` sends the opcode and the status byte only, so its
+  data byte is never copied: it always returns 0. Replaced by a two-byte frame
+  through the HAL.
+- I-240 (the duplicated V4.3 OLED and self-check code of the two V4.3 images)
+  did not fall out of this work: the full firmware uses the bench target's own
+  display and self-check, and the two V4.3 images are unchanged.
+
+### Decisions
+
+- decision: D-371 (owner, 2026-12-22): port the full firmware to the V4.3 now.
+- Transmit setting -5 dBm on V4.3, the coordinator's task (the highest step
+  passed in W-011); -4 and up after the owner bench (I-243).
+
+### Back-references
+
+- builds on: W-009 (sequence, probe, cap table), W-010 (SPI limits: the product
+  HAL copies through one DMA block, so the 64-byte frame limit does not apply),
+  W-011 (output check)
+- risk: R-01, R-02, R-11, R-16, R-17, R-18
+
+### Next
+
+The first run on board C: Portfolio `playbooks/V43-FULL-FIRMWARE-SESSION.md`
+(owner present, recorded go-ahead).
+
+### Later findings
