@@ -95,4 +95,10 @@ Inner payloads travel inside an authenticated pair packet and are checked after 
 
 **When boards first meet** they exchange steps and features inside a signed frame:
 - QR join: each admission frame (`Admission v3`) carries its board's step, oldest partner step and features. A board outside the other's window ends the join; the phone's join progress says `update_this_device` (9) or `update_other_device` (10). The other board's values are kept in RAM for that join.
-- F5 board pairing and introduced pairs follow (part B2b).
+  - A board's own step is never 0 and its oldest step is never above its step; a build that breaks this signs no admission, and an admission that breaks it is refused without a reason.
+  - A board still on pre-V1 firmware (a 137-byte `Admission v2` frame) is not understood: its admission is ignored and the join ends at the deadline as `failed`, not as `update_other_device`.
+  - A person cancelling during the 15 s in which a board keeps offering its admission is still reported with the update reason.
+  - No behaviour depends on the other board's claimed step apart from this window check.
+- F5 board pairing and introduced pairs (`OTGP`) carry no step exchange in V1 (owner's coordinator, 2026-12-21). Two binding rules keep D-352 (current plus previous release) true without it:
+  1. A later release keeps speaking F5 pairing v1 and `OTGP` v1 to a board that only has v1, so a V1 board is never refused pairing or an introduced pair by a newer one. New versions of either are additive and app-first, with new frame kinds.
+  2. A release that raises the oldest board step must first add the step exchange to F5 pairing and `OTGP`, together with persisting each partner's step and features in the pair records.
