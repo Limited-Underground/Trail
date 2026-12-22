@@ -842,8 +842,8 @@ bool message_text_valid(const GroupConfigurationTextCommand& t, GroupConfigurati
     case GroupConfigurationOperation::read_group_messages:
         return t.group_id == 0 && t.number == 0 && t.size == 0 && zero_from(t.bytes, 0) && !any_set(t.member);
     case GroupConfigurationOperation::group_delivery:
-        return t.group_id != 0 && t.number != 0 && t.after == 0 && t.size == 0 && zero_from(t.bytes, 0) &&
-            !any_set(t.member);
+        // I-158: number 0 asks for an ended group's end progress.
+        return t.group_id != 0 && t.after == 0 && t.size == 0 && zero_from(t.bytes, 0) && !any_set(t.member);
     case GroupConfigurationOperation::read_group_locations:
         return t.group_id != 0 && t.number == 0 && t.after < kMaximumLocationPeers && t.size == 0 &&
             zero_from(t.bytes, 0) && !any_set(t.member);
@@ -954,8 +954,10 @@ bool message_result_clean(const GroupConfigurationResult& r) {
 }
 
 bool delivery_valid(const GroupConfigurationDelivery& d, bool send) {
-    return d.group_id != 0 && d.number != 0 && d.delivered + d.failed <= d.total && d.total + d.no_pair <= 5 &&
-        (!send || (d.delivered == 0 && d.failed == 0));
+    // I-158: a Group Delivery answer with number 0 is an ended group's end
+    // progress; a sent text always has a number.
+    return d.group_id != 0 && (d.number != 0 || !send) && d.delivered + d.failed <= d.total &&
+        d.total + d.no_pair <= 5 && (!send || (d.delivered == 0 && d.failed == 0));
 }
 
 bool location_valid(const GroupConfigurationLocation& l) {

@@ -216,6 +216,14 @@ public:
         ++leaves_done;
         kv_.committed.erase("test_leave");
     }
+    // I-314: the member's pair keys of an ended group go once the admin is quiet.
+    unsigned ended_wipes{0};
+    std::uint64_t ended_wiped_group{0};
+    bool wipe_ended_group_keys(std::uint64_t group) override {
+        ++ended_wipes;
+        ended_wiped_group = group;
+        return keys_.wipe_group(group) == persistence::GroupQrPairKeyError::none;
+    }
     // #549 review: the record goes, kept pair keys stay.
     void leave_dropped(std::uint64_t) override {
         ++leaves_dropped;
@@ -1096,8 +1104,18 @@ void test_end_group_reaches_the_member() {
     ended.flags = roster::kFlagEnded;
     a.port->hold(ended);
     a.messenger->invalidate();
+    // I-158: the admin's end progress, before the member took the roster.
+    {
+        const auto before = a.messenger->end_progress(kGroup);
+        expect(before && before->total == 1 && before->delivered == 0 && before->no_pair == 0, "reached 0 of 1");
+    }
     w.run(80);
     expect(b.port->offers == 2, "the ended roster reached the member");
+    {
+        const auto after = a.messenger->end_progress(kGroup);
+        expect(after && after->total == 1 && after->delivered == 1, "reached 1 of 1");
+        expect(!b.messenger->end_progress(kGroup), "a member board has no end progress");
+    }
     companion::GroupMemberView view{};
     expect(b.port->view(kGroup, view) && view.ended, "the member holds it as ended");
     b.messenger->invalidate();
@@ -1111,6 +1129,35 @@ void test_end_group_reaches_the_member() {
     w.run(40);
     expect(b.port->offers == 2, "the roster is not sent again once taken");
     std::fprintf(stderr, "  end group reaches the member: ok\n");
+}
+
+// I-314: a member board keeps an ended group's pair keys only while the admin
+// may still need its ACK: they go once nothing has come from the admin on that
+// pair for kEndedQuietMs after the end was seen; the admin's keys stay.
+void test_member_wipes_ended_group_keys_once_quiet() {
+    Board a(16), b(26);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}, roster::LocationRule::off));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    expect(b.port->offers == 1 && b.messenger->paired(kGroup, a.key), "first roster, paired");
+    auto ended = make_roster(3, {a.key, b.key}, roster::LocationRule::off);
+    ended.flags = roster::kFlagEnded;
+    a.port->hold(ended);
+    a.messenger->invalidate();
+    w.run(80);
+    expect(b.port->offers == 2, "the ended roster reached the member");
+    b.messenger->invalidate();
+    w.run(static_cast<unsigned>(Messenger::kEndedQuietMs / 100 / 2));
+    expect(b.port->ended_wipes == 0 && b.messenger->paired(kGroup, a.key), "not before the admin is quiet");
+    w.run(static_cast<unsigned>(Messenger::kEndedQuietMs / 100) + 20);
+    expect(b.port->ended_wipes == 1 && b.port->ended_wiped_group == kGroup, "wiped once");
+    b.messenger->invalidate();
+    w.run(10);
+    expect(!b.messenger->paired(kGroup, a.key), "the member's pair with the admin is gone");
+    expect(a.port->ended_wipes == 0 && a.messenger->paired(kGroup, b.key), "the admin keeps its keys (Stop Trust ends them)");
+    std::fprintf(stderr, "  member wipes ended group keys once quiet: ok\n");
 }
 
 // #485 review: the admin ends the group while a member is gone (it cleared the
@@ -1530,6 +1577,7 @@ int main() {
     test_restarts();
     test_roster_update_first();
     test_end_group_reaches_the_member();
+    test_member_wipes_ended_group_keys_once_quiet();
     test_ended_roster_to_a_silent_member_slows_down();
     test_refused_roster_and_failure();
     test_strangers();
@@ -1550,6 +1598,6 @@ int main() {
     test_member_leave_unseen_removal_then_readded();
     test_member_leave_removal_fails_then_works();
     test_member_leave_ends_on_own_rejoin();
-    std::printf("PASS 29 F8 member message groups\n");
+    std::printf("PASS 30 F8 member message groups\n");
     return 0;
 }

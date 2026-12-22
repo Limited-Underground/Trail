@@ -1022,6 +1022,27 @@ std::optional<GroupMemberMessenger::Delivery> GroupMemberMessenger::delivery(std
                     static_cast<std::uint8_t>(bits(s->failed)), s->no_pair};
 }
 
+std::optional<GroupMemberMessenger::Delivery> GroupMemberMessenger::end_progress(std::uint64_t group) {
+    refresh(now_ms_);
+    GroupMemberView view{};
+    if (!have_local_ || !cached_view(group, view) || !view.ended || view.admin != local_) return std::nullopt;
+    Delivery d{};
+    for (std::size_t m = 0; m < view.member_count && m < view.members.size(); ++m) {
+        const auto& member = view.members[m];
+        if (member == local_) continue;
+        const auto found = std::find_if(pairs_.begin(), pairs_.end(), [&](const Pair& p) {
+            return p.used && !p.introduced && p.group == group && p.peer == member;
+        });
+        if (found == pairs_.end()) {
+            ++d.no_pair;
+            continue;
+        }
+        ++d.total;
+        if (found->roster_done == view.version) ++d.delivered;
+    }
+    return d;
+}
+
 bool GroupMemberMessenger::next_inbound(std::uint32_t after, Inbound& out) const {
     const Inbound* best = nullptr;
     for (const auto& entry : inbox_)
@@ -1099,6 +1120,22 @@ void GroupMemberMessenger::service(std::uint64_t now_ms) {
         handing_ = pair;
         pump(pair, now_ms);
         handing_.reset();
+    }
+    wipe_ended_keys(now_ms);
+}
+
+// I-314: a member board keeps an ended group's QR pair keys only while the
+// admin may still need its ACK of the "group ended" roster.
+void GroupMemberMessenger::wipe_ended_keys(std::uint64_t now_ms) {
+    for (auto& state : pairs_) {
+        if (!state.used || state.introduced || state.local_is_admin) continue;
+        GroupMemberView view{};
+        if (!cached_view(state.group, view) || !view.ended) continue;
+        if (state.ended_seen == 0) state.ended_seen = now_ms == 0 ? 1 : now_ms;
+        const auto quiet_since = std::max(state.ended_seen, state.heard_at);
+        if (now_ms < quiet_since || now_ms - quiet_since < kEndedQuietMs || now_ms < state.ended_wipe_at) continue;
+        state.ended_wipe_at = now_ms + kEndedQuietMs;  // a failed wipe is tried again later
+        if (port_.wipe_ended_group_keys(state.group)) invalidate();
     }
 }
 

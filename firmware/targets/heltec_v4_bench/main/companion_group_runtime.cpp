@@ -422,6 +422,12 @@ void publish_group_join_progress(const companion::GroupJoinProgress& progress) {
 
 persistence::GroupQrPairKeys* companion_group_pair_keys() { return g_platform ? g_platform->pair_keys() : nullptr; }
 
+// I-314: the same wipe as Stop Trust and Clear (a leave still waiting keeps
+// the keys it goes over, D-340).
+bool companion_group_wipe_pair_keys(std::uint64_t group) {
+    return g_platform != nullptr && g_platform->wipe_group_pair_keys(group);
+}
+
 void companion_group_pair_keys_reopen() {
     if (g_platform) g_platform->pair_keys_reopen();
 }

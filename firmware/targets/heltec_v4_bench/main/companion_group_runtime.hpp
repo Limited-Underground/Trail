@@ -59,6 +59,8 @@ bool group_leave_keep(std::uint64_t group, std::uint32_t version);
 // 1 kept, 0 none, -1 not readable now.
 int group_leave_kept(std::uint64_t& group, std::uint32_t& version);
 void group_leave_done(std::uint64_t group);
+// I-314: wipes a group's QR pair keys (as Stop Trust); true once done.
+bool companion_group_wipe_pair_keys(std::uint64_t group);
 // #579 review: the group whose admin-side QR join has started and not finished
 // (0: none), set by the join runtime every pass; Invite refuses that group.
 void group_qr_join_running(std::uint64_t group);

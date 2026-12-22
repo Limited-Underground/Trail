@@ -151,6 +151,14 @@ void BoardGroupMessagesRuntime::leave_dropped(std::uint64_t group) {
     group_leave_dropped(group);
 }
 
+// I-314: the admin ended the group and has its "ended" roster's ACK: the
+// member's pair keys of that group go now, not at Clear.
+bool BoardGroupMessagesRuntime::wipe_ended_group_keys(std::uint64_t group) {
+    const bool wiped = companion_group_wipe_pair_keys(group);
+    ESP_LOGI(kTag, "ended group pair keys wiped=%u", static_cast<unsigned>(wiped));
+    return wiped;
+}
+
 void BoardGroupMessagesRuntime::leave_done(std::uint64_t group) {
     ESP_LOGI(kTag, "leave acknowledged");
     group_leave_done(group);
@@ -421,7 +429,10 @@ companion::GroupConfigurationResult BoardGroupMessagesRuntime::command(
         break;
     }
     case Operation::group_delivery: {
-        const auto d = messenger_->delivery(c.text.group_id, c.text.number);
+        // I-158 (D-231): number 0 asks how far an ended group's roster went
+        // ("reached n of m" on the admin's phone).
+        const auto d = c.text.number == 0 ? messenger_->end_progress(c.text.group_id)
+                                          : messenger_->delivery(c.text.group_id, c.text.number);
         if (!d) {
             result.status = Status::missing;
             break;

@@ -31,6 +31,8 @@ enum class GroupConfigurationOperation : std::uint8_t {
     end_group = 9,
     // F8 member messages: send a text to the group, read received texts in
     // order, and read the delivery of a sent text.
+    // I-158 (D-231): Group Delivery with number 0 asks an admin board how far
+    // its ended group's roster went (delivered of total members with a pair).
     send_group_text = 10, read_group_messages = 11, group_delivery = 12,
     // I-212: one member position this board received for a group (by index).
     read_group_locations = 13,

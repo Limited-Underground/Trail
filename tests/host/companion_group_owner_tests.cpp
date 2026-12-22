@@ -1341,9 +1341,16 @@ void member_message_codec_round_trips() {
     CHECK(encoded.error == ConfigurationCodecError::none && encoded.encoded_bytes == 20);
     decoded = decode_group_configuration_command(wire.data(), encoded.encoded_bytes);
     CHECK(decoded.error == ConfigurationCodecError::none && decoded.value.text == delivery.text);
+    // I-158: number 0 asks for an ended group's end progress.
     delivery.text.number = 0;
+    encoded = encode_group_configuration_command(delivery, wire.data(), wire.size());
+    CHECK(encoded.error == ConfigurationCodecError::none && encoded.encoded_bytes == 20);
+    decoded = decode_group_configuration_command(wire.data(), encoded.encoded_bytes);
+    CHECK(decoded.error == ConfigurationCodecError::none && decoded.value.text.number == 0);
+    delivery.text.group_id = 0;
     CHECK(encode_group_configuration_command(delivery, wire.data(), wire.size()).error !=
           ConfigurationCodecError::none);
+    delivery.text.group_id = 5;
 
     GroupConfigurationResult sent{Operation::send_group_text, Status::ok};
     sent.delivery = {5, 9, 2, 0, 0, 1};
@@ -1362,6 +1369,17 @@ void member_message_codec_round_trips() {
     CHECK(out.error == ConfigurationCodecError::none && out.encoded_bytes == 24);
     back = decode_group_configuration_result(wire.data(), out.encoded_bytes);
     CHECK(back.error == ConfigurationCodecError::none && back.value.delivery == progress.delivery);
+    // I-158: an end progress answer (number 0): reached 1 of 2, one without a pair.
+    GroupConfigurationResult ended{Operation::group_delivery, Status::ok};
+    ended.delivery = {5, 0, 2, 1, 0, 1};
+    out = encode_group_configuration_result(ended, wire.data(), wire.size());
+    CHECK(out.error == ConfigurationCodecError::none && out.encoded_bytes == 24);
+    back = decode_group_configuration_result(wire.data(), out.encoded_bytes);
+    CHECK(back.error == ConfigurationCodecError::none && back.value.delivery == ended.delivery);
+    auto unnumbered = sent;
+    unnumbered.delivery.number = 0;  // a sent text always has a number
+    CHECK(encode_group_configuration_result(unnumbered, wire.data(), wire.size()).error !=
+          ConfigurationCodecError::none);
     auto over = progress;
     over.delivery.delivered = 2;  // delivered + failed above total
     CHECK(encode_group_configuration_result(over, wire.data(), wire.size()).error !=

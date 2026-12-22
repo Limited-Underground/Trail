@@ -156,6 +156,7 @@ private:
     KeptLeave kept_leave(std::uint64_t& group, std::uint32_t& version) override;
     void leave_done(std::uint64_t group) override;
     void leave_dropped(std::uint64_t group) override;
+    bool wipe_ended_group_keys(std::uint64_t group) override;
     void introduced_opened(std::size_t index, const identity::roster::Digest& transaction) override;
     // IntroducedPairsPort
     const identity::roster::RosterCrypto& crypto() override { return crypto_; }
