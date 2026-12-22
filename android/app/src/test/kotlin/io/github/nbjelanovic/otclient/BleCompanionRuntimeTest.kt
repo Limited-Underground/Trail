@@ -2008,10 +2008,11 @@ class BleCompanionRuntimeTest {
         f.scheduler.advanceBy(0)
         assertEquals(count, f.gatt.commands.size)
         f.name(); f.clock()
-        val configuredCount = f.gatt.commands.size
+        // I-453: the read that waited goes as soon as the lane frees, not on its next timer.
+        val configuredCount = f.gatt.commands.size - 1
+        assertEquals(1, f.last().kind)
         f.scheduler.advanceBy(1_000)
         assertEquals(configuredCount + 1, f.gatt.commands.size)
-        assertEquals(1, f.last().kind)
         val oldStatus = checkNotNull(CompanionSemanticCodec.encodeStatusSnapshot(f.readySession().snapshot).value)
         val lateReply = checkNotNull(f.codec.encodeFrame(CompanionConfigurationFrame(
             kind = 0x81,
@@ -2160,6 +2161,9 @@ class BleCompanionRuntimeTest {
         assertEquals(written, f.gatt.commands.size, "no status read overlaps the check")
         f.compatible()
         f.name(); f.clock()
+        // I-453: the status read that waited for the check goes first; the action goes once it is answered.
+        assertEquals(1, f.last().kind)
+        f.statusReply(f.readySession().snapshot)
         assertTrue(f.runtime.submitAction(quickStatus()))
     }
 
@@ -2295,6 +2299,40 @@ class BleCompanionRuntimeTest {
         assertEquals(bothWrites, f.gatt.commands.size)
         f.scheduler.advanceBy(STATUS_REFRESH_INTERVAL_MILLIS - PAIRING_STATUS_REFRESH_INTERVAL_MILLIS)
         assertEquals(bothWrites + 1, f.gatt.commands.size)
+    }
+
+    // I-453 (2026-12-22 15:45 bench): the chat and location reads took the lane again each time it freed, and the
+    // pairing's status read never found it free, so neither phone showed the result after both approved.
+    @Test fun aStatusReadThatFoundTheLaneHeldGoesFirstOnceTheLaneFrees() {
+        val f = ConfigurationFixture(profile = 5, pairingResults = true)
+        f.name(); f.clock()
+        assertTrue(f.runtime.submitAction(pairingRequest()))
+        val origin = f.last().exchangeId.toLong()
+        f.pairingResult(CompanionActionDisposition.ADMITTED)
+        f.runtime.setStatusRefreshForeground(true)
+        f.scheduler.advanceBy(0)
+        f.pairingStatus(CompanionPairingResult(
+            CompanionPairingState.RUNNING, originExchangeId = origin,
+            originSessionNonce = f.nonce.toLong(), revision = 1,
+        ))
+        assertTrue(f.runtime.readDeviceName())
+        assertEquals(4, f.last().kind)
+        f.scheduler.advanceBy(PAIRING_STATUS_REFRESH_INTERVAL_MILLIS)
+        assertEquals(4, f.last().kind)  // the lane is held: the read waits
+        val held = f.gatt.commands.size
+        f.name()
+        assertEquals(held + 1, f.gatt.commands.size)  // at once, not on the next timer
+        assertContentEquals(CompanionSemanticCodec.encodePairingSnapshotRequest(), f.last().payload)
+        f.pairingStatus(CompanionPairingResult(
+            CompanionPairingState.PAIRED_BOTH, peerShortId = 10, originExchangeId = origin,
+            originSessionNonce = f.nonce.toLong(), revision = 2,
+        ))
+        assertEquals("Both devices paired", boardPairingResultText(
+            assertIs<BoardPairingState.Result>(f.pairingState()).result).first)
+        // The 1 s retry the held read had set was cancelled: no second read follows.
+        val done = f.gatt.commands.size
+        f.scheduler.advanceBy(1_000)
+        assertEquals(done, f.gatt.commands.size)
     }
 
     @Test fun oldLocalPairingResultCannotReplaceNewRefusal() {
