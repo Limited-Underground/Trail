@@ -67,6 +67,8 @@ internal fun V1BoardGroupPanel(
     onOpenDirectChat: ((V1ConversationKey.Direct) -> Unit)? = null,
     /** Opens a contact's page in Messages, by [V1DirectChatRules.tag]; null leaves "View contact" out. */
     onOpenContact: ((String) -> Unit)? = null,
+    /** I-158: the device can say how far an ended group's end went (feature bit 15); otherwise no count is asked. */
+    endProgressSupported: Boolean = false,
     confirmationContent: @Composable () -> Unit = {},
 ) {
     val canRead = connected && !state.busy
@@ -372,7 +374,7 @@ internal fun V1BoardGroupPanel(
                         onOpenMember = { index -> open(V1GroupPage.Member(page, index)) },
                         // I-158 / D-231: an ended group this device ran says how far its end went, asked while shown.
                         endProgress = state.endProgress[group.groupId]?.takeIf { administratorOf(group) == true },
-                        onReadEndProgress = if (group.ended && administratorOf(group) == true && currentRoster) {
+                        onReadEndProgress = if (endProgressSupported && group.ended && administratorOf(group) == true && currentRoster) {
                             { onAction(V1BoardGroupAction.EndProgress(group.groupId)) }
                         } else null,
                     ) {

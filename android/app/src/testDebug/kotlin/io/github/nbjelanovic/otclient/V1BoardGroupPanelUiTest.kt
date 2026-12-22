@@ -55,6 +55,7 @@ class V1BoardGroupPanelUiTest {
         connected: Boolean = true,
         locations: GroupLocationSnapshot? = null,
         authority: ((V1BoardGroupSummary) -> V1GroupLocationAuthority?)? = null,
+        endProgressSupported: Boolean = false,
     ) {
         ui.setContent {
             CompositionLocalProvider(
@@ -62,7 +63,8 @@ class V1BoardGroupPanelUiTest {
                 LocalV1PhoneGps provides { active -> if (active) gps.value else V1PhoneGpsReading(V1PhoneGpsState.OFF) },
             ) {
                 MaterialTheme {
-                    V1BoardGroupPanel(state.value, connected, actions::add, authority, locations)
+                    V1BoardGroupPanel(state.value, connected, actions::add, authority, locations,
+                        endProgressSupported = endProgressSupported)
                 }
             }
         }
@@ -282,6 +284,27 @@ class V1BoardGroupPanelUiTest {
         ui.onNodeWithText(GROUP_CLEAR_ENDED_TEXT).assertExists()
         ui.onNodeWithText("Cancel").performClick()
         ui.runOnIdle { assertTrue(actions.none { it is V1BoardGroupAction.Forget }) }
+    }
+
+    /** I-158: an ended group asks how far its end went only from a device that has feature bit 15. */
+    @Test fun anEndedGroupAsksForItsEndProgressOnlyWhenTheDeviceCanAnswer() {
+        names.save(GROUP, "Crew", administrator = true)
+        val state = mutableStateOf(readState(sampleRoster().copy(ended = true)))
+        val actions = mutableListOf<V1BoardGroupAction>()
+        show(state, actions)
+        openGroup("Crew")
+        ui.onNodeWithText(GROUP_ENDED_BY_YOU).assertExists()
+        ui.mainClock.advanceTimeBy(12_000)
+        ui.runOnIdle { assertTrue(actions.none { it is V1BoardGroupAction.EndProgress }) }
+    }
+
+    @Test fun anEndedGroupAsksADeviceWithTheFeature() {
+        names.save(GROUP, "Crew", administrator = true)
+        val state = mutableStateOf(readState(sampleRoster().copy(ended = true)))
+        val actions = mutableListOf<V1BoardGroupAction>()
+        show(state, actions, endProgressSupported = true)
+        openGroup("Crew")
+        ui.runOnIdle { assertTrue(actions.any { it == V1BoardGroupAction.EndProgress(GROUP) }) }
     }
 
     @Test fun groupWithoutAKnownNameInvitesUnderTheDefaultName() {
