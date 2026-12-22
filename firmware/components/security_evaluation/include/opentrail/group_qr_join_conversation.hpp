@@ -167,6 +167,14 @@ public:
     [[nodiscard]] Phase phase() const { return phase_; }
     [[nodiscard]] Side side() const { return side_; }
     [[nodiscard]] const identity::roster::Digest& scope() const { return scope_; }
+    // D-353: why the join ended when the boards are outside each other's
+    // window (ok otherwise), and the other board's step and features.
+    [[nodiscard]] identity::roster::qr::Window window() const {
+        return session_ ? session_->window() : identity::roster::qr::Window::ok;
+    }
+    [[nodiscard]] identity::roster::qr::Compatibility peer_compatibility() const {
+        return session_ ? session_->peer_compatibility() : identity::roster::qr::Compatibility{0, 0, 0};
+    }
     // The join's original deadline (zero until the join starts).
     [[nodiscard]] std::uint64_t deadline() const { return deadline_; }
     // The other board's identity, and the invite this join runs under.
@@ -255,6 +263,15 @@ public:
     void service() {
         if (terminal()) return;
         if (phase_ != Phase::idle && outer_.now() >= deadline_) { fail(); return; }
+        // D-353: the other board is outside this board's window, or this
+        // board outside its. This board keeps offering its own admission for
+        // a short while, so the other board learns it too (it may not have
+        // it yet), then ends the join; window() says which board to update.
+        if (session_ && session_->window() != identity::roster::qr::Window::ok) {
+            const auto now = outer_.now();
+            if (incompatible_at_ == 0) incompatible_at_ = now == 0 ? 1 : now;
+            else if (now - incompatible_at_ >= kIncompatibleLingerMs) { fail(); return; }
+        }
         if (!session_) return;
         if (peer_aborted_) { finish_abort(); return; }
         if (phase_ == Phase::handshake && noise_.complete()) phase_ = Phase::admission;
@@ -606,6 +623,7 @@ private:
         return outer_.successor_readback(bytes, size);
     }
     std::size_t local_name(identity::roster::qr::MemberName& out) const override { return outer_.local_name(out); }
+    identity::roster::qr::Compatibility local_compatibility() const override { return outer_.local_compatibility(); }
 
     const Side side_;
     const identity::roster::RosterCrypto& crypto_;
@@ -634,6 +652,8 @@ private:
     RadioFrame pending_{};
     bool pending_noise_{}, copies_sent_reply_{};
     bool peer_admission_{}, peer_confirmation_{}, peer_prepared_{}, peer_committed_{}, peer_aborted_{};
+    static constexpr std::uint64_t kIncompatibleLingerMs = 15000;
+    std::uint64_t incompatible_at_{0};
     Phase phase_{Phase::idle};
     Key transmit_{}, receive_{};
     bool keys_split_{false}, keys_staged_{false}, keys_given_{false};
