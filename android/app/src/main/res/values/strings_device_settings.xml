@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- I-120: the device's settings and setup steps 3 to 5. -->
+<resources>
+    <string name="ds_region_without_profile">This device software can only send on the United States 915 MHz plan. In other regions your device stays silent until an update adds that region.</string>
+    <string name="ds_unavailable_setup">Step 3 of 5 · Your device can\'t share its settings yet.</string>
+    <string name="ds_unavailable">Your device can\'t share its settings yet.</string>
+    <string name="ds_step_name">Step 3 of 5 · Your name</string>
+    <string name="ds_step_region">Step 4 of 5 · Your radio region</string>
+    <string name="ds_step_profile">Step 5 of 5 · Who can find you</string>
+    <string name="ds_name_body_setup">Your name is shown on your device\'s screen and to people nearby.</string>
+    <string name="ds_name_label">Your name</string>
+    <string name="ds_save_continue">Save and continue</string>
+    <string name="ds_region_needs_update">Your device needs an update before you can choose its radio region.</string>
+    <string name="ds_region_body">Choose the region where you use your device. It follows the radio rules of that region.</string>
+    <string name="ds_save_region">Save region</string>
+    <string name="ds_profile_needs_update">Your device needs an update to finish this step.</string>
+    <string name="ds_profile_body_setup">People nearby can find you by your name and ask to chat. They can\'t see your location or your group.</string>
+    <string name="ds_public_label_setup">Your name for people nearby</string>
+    <string name="ds_public_invalid">Use a shorter name with letters, numbers and ordinary name punctuation.</string>
+    <string name="ds_finish">Finish setup</string>
+    <string name="ds_name_body">Shown on your device\'s screen.</string>
+    <string name="ds_saved">Saved: %1$s</string>
+    <string name="ds_save_name">Save name</string>
+    <string name="ds_nearby_title">Name people nearby see</string>
+    <string name="ds_nearby_body">People nearby can find you by this name and ask to chat. They can\'t see your location or your group.</string>
+    <string name="ds_save">Save</string>
+    <string name="ds_change_needs_update">Your device needs an update to change this.</string>
+    <string name="ds_region_title">Radio region</string>
+    <string name="ds_region_not_chosen">Not chosen yet</string>
+    <string name="ds_region_not_checked">Not checked yet</string>
+    <string name="ds_name_first">Save your name first.</string>
+    <string name="ds_clock_title">Device clock</string>
+    <string name="ds_clock_body">Your device clock follows your phone\'s time and format.</string>
+    <string name="ds_clock_button">Set clock from phone</string>
+    <string name="ds_no_answer">Your device didn\'t answer yet.</string>
+    <string name="ds_try_again">Try again</string>
+    <string name="ds_contacts_only_title">Only my contacts can ask to chat</string>
+    <string name="ds_contacts_only_help">Requests from devices you haven\'t chatted with are ignored. They aren\'t told.</string>
+    <string name="ds_discoverable">Discoverable</string>
+    <string name="ds_discoverable_body">Let people nearby find this device by its name.</string>
+    <string name="ds_not_discoverable_no_name">Not discoverable: no name set on your device. Enter the name people nearby see and save it.</string>
+</resources>

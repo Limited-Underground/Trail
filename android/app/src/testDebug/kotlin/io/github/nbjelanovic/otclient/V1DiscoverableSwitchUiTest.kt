@@ -46,11 +46,11 @@ class V1DiscoverableSwitchUiTest {
         openSettings()
         discoverable().assertIsOff().assertIsEnabled()
         // And it says why, instead of leaving it to the switch (every reflash erases the name).
-        ui.onNodeWithText(V1_NOT_DISCOVERABLE_NO_NAME).performScrollTo().assertExists()
+        ui.onNodeWithText(org.robolectric.RuntimeEnvironment.getApplication().getString(R.string.ds_not_discoverable_no_name)).performScrollTo().assertExists()
         // A device that is discoverable shows on.
         update(device(nonce = 42, revision = 3u, name = "Trail Person", discoverable = true))
         discoverable().assertIsOn()
-        ui.onNodeWithText(V1_NOT_DISCOVERABLE_NO_NAME).assertDoesNotExist()
+        ui.onNodeWithText(org.robolectric.RuntimeEnvironment.getApplication().getString(R.string.ds_not_discoverable_no_name)).assertDoesNotExist()
         // An unsaved change lasts only for this connection: after a reconnect the device's value is shown again.
         discoverable().performClick()
         discoverable().assertIsOff()

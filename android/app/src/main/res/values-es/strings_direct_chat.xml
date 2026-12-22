@@ -5,7 +5,6 @@
     <string name="direct_start">Iniciar un chat</string>
     <string name="direct_enter_code">Introducir código</string>
     <string name="direct_no_messages_preview">Chat · aún no hay mensajes</string>
-    <string name="direct_unread">%1$d sin leer</string>
     <string name="direct_title_check">Comprueba el otro dispositivo</string>
     <string name="direct_title_started">Chat iniciado</string>
     <string name="direct_title_not_started">No se inició ningún chat</string>
@@ -44,4 +43,10 @@
     <string name="direct_empty_chat">Aún no hay mensajes. Escribe el primero abajo.</string>
     <string name="direct_empty">Aún no hay mensajes.</string>
     <string name="direct_preview_you">Tú: %1$s</string>
+    <!-- The chat card's unread count, spoken as "2 unread" (one form per quantity the language needs). -->
+    <plurals name="direct_unread">
+        <item quantity="one">%d sin leer</item>
+        <item quantity="many">%d sin leer</item>
+        <item quantity="other">%d sin leer</item>
+    </plurals>
 </resources>

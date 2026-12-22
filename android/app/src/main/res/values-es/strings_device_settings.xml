@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 device settings). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="ds_region_without_profile">El software de este dispositivo solo puede transmitir en el plan de 915 MHz de Estados Unidos. En otras regiones tu dispositivo queda en silencio hasta que una actualización añada esa región.</string>
+    <string name="ds_unavailable_setup">Paso 3 de 5 · Tu dispositivo aún no puede compartir sus ajustes.</string>
+    <string name="ds_unavailable">Tu dispositivo aún no puede compartir sus ajustes.</string>
+    <string name="ds_step_name">Paso 3 de 5 · Tu nombre</string>
+    <string name="ds_step_region">Paso 4 de 5 · Tu región de radio</string>
+    <string name="ds_step_profile">Paso 5 de 5 · Quién puede encontrarte</string>
+    <string name="ds_name_body_setup">Tu nombre se muestra en la pantalla del dispositivo y a las personas cercanas.</string>
+    <string name="ds_name_label">Tu nombre</string>
+    <string name="ds_save_continue">Guardar y continuar</string>
+    <string name="ds_region_needs_update">Tu dispositivo necesita una actualización antes de que puedas elegir su región de radio.</string>
+    <string name="ds_region_body">Elige la región donde usas tu dispositivo. Seguirá las normas de radio de esa región.</string>
+    <string name="ds_save_region">Guardar región</string>
+    <string name="ds_profile_needs_update">Tu dispositivo necesita una actualización para terminar este paso.</string>
+    <string name="ds_profile_body_setup">Las personas cercanas pueden encontrarte por tu nombre y pedirte un chat. No ven tu ubicación ni tu grupo.</string>
+    <string name="ds_public_label_setup">Tu nombre para personas cercanas</string>
+    <string name="ds_public_invalid">Usa un nombre más corto con letras, números y la puntuación habitual de los nombres.</string>
+    <string name="ds_finish">Terminar configuración</string>
+    <string name="ds_name_body">Se muestra en la pantalla del dispositivo.</string>
+    <string name="ds_saved">Guardado: %1$s</string>
+    <string name="ds_save_name">Guardar nombre</string>
+    <string name="ds_nearby_title">Nombre que ven las personas cercanas</string>
+    <string name="ds_nearby_body">Las personas cercanas pueden encontrarte por este nombre y pedirte un chat. No ven tu ubicación ni tu grupo.</string>
+    <string name="ds_save">Guardar</string>
+    <string name="ds_change_needs_update">Tu dispositivo necesita una actualización para cambiar esto.</string>
+    <string name="ds_region_title">Región de radio</string>
+    <string name="ds_region_not_chosen">Aún no elegida</string>
+    <string name="ds_region_not_checked">Aún no comprobada</string>
+    <string name="ds_name_first">Guarda primero tu nombre.</string>
+    <string name="ds_clock_title">Reloj del dispositivo</string>
+    <string name="ds_clock_body">El reloj del dispositivo sigue la hora y el formato de tu teléfono.</string>
+    <string name="ds_clock_button">Ajustar el reloj desde el teléfono</string>
+    <string name="ds_no_answer">Tu dispositivo aún no ha respondido.</string>
+    <string name="ds_try_again">Reintentar</string>
+    <string name="ds_contacts_only_title">Solo mis contactos pueden pedir un chat</string>
+    <string name="ds_contacts_only_help">Se ignoran las solicitudes de dispositivos con los que no has chateado. No se les avisa.</string>
+    <string name="ds_discoverable">Visible</string>
+    <string name="ds_discoverable_body">Permite que las personas cercanas encuentren este dispositivo por su nombre.</string>
+    <string name="ds_not_discoverable_no_name">No visible: tu dispositivo no tiene nombre. Escribe el nombre que ven las personas cercanas y guárdalo.</string>
+</resources>

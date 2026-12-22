@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 device settings). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="ds_region_without_profile">ПО этого устройства может передавать только в американском диапазоне 915 МГц. В других регионах устройство молчит, пока обновление не добавит этот регион.</string>
+    <string name="ds_unavailable_setup">Шаг 3 из 5 · Устройство пока не может передать свои настройки.</string>
+    <string name="ds_unavailable">Устройство пока не может передать свои настройки.</string>
+    <string name="ds_step_name">Шаг 3 из 5 · Ваше имя</string>
+    <string name="ds_step_region">Шаг 4 из 5 · Ваш радиорегион</string>
+    <string name="ds_step_profile">Шаг 5 из 5 · Кто может вас найти</string>
+    <string name="ds_name_body_setup">Ваше имя видно на экране устройства и людям рядом.</string>
+    <string name="ds_name_label">Ваше имя</string>
+    <string name="ds_save_continue">Сохранить и продолжить</string>
+    <string name="ds_region_needs_update">Устройству нужно обновление, прежде чем вы сможете выбрать его радиорегион.</string>
+    <string name="ds_region_body">Выберите регион, где вы используете устройство. Оно будет соблюдать радиоправила этого региона.</string>
+    <string name="ds_save_region">Сохранить регион</string>
+    <string name="ds_profile_needs_update">Устройству нужно обновление, чтобы завершить этот шаг.</string>
+    <string name="ds_profile_body_setup">Люди рядом могут найти вас по имени и запросить чат. Ваше местоположение и группу они не видят.</string>
+    <string name="ds_public_label_setup">Ваше имя для людей рядом</string>
+    <string name="ds_public_invalid">Выберите имя короче — из букв, цифр и обычных знаков препинания в именах.</string>
+    <string name="ds_finish">Завершить настройку</string>
+    <string name="ds_name_body">Видно на экране устройства.</string>
+    <string name="ds_saved">Сохранено: %1$s</string>
+    <string name="ds_save_name">Сохранить имя</string>
+    <string name="ds_nearby_title">Имя, которое видят люди рядом</string>
+    <string name="ds_nearby_body">Люди рядом могут найти вас по этому имени и запросить чат. Ваше местоположение и группу они не видят.</string>
+    <string name="ds_save">Сохранить</string>
+    <string name="ds_change_needs_update">Устройству нужно обновление, чтобы изменить это.</string>
+    <string name="ds_region_title">Радиорегион</string>
+    <string name="ds_region_not_chosen">Ещё не выбран</string>
+    <string name="ds_region_not_checked">Ещё не проверен</string>
+    <string name="ds_name_first">Сначала сохраните имя.</string>
+    <string name="ds_clock_title">Часы устройства</string>
+    <string name="ds_clock_body">Часы устройства следуют времени и формату вашего телефона.</string>
+    <string name="ds_clock_button">Установить время с телефона</string>
+    <string name="ds_no_answer">Устройство ещё не ответило.</string>
+    <string name="ds_try_again">Повторить</string>
+    <string name="ds_contacts_only_title">Запрашивать чат могут только мои контакты</string>
+    <string name="ds_contacts_only_help">Запросы от устройств, с которыми вы не переписывались, игнорируются. Им об этом не сообщается.</string>
+    <string name="ds_discoverable">Видимость</string>
+    <string name="ds_discoverable_body">Люди рядом могут найти это устройство по имени.</string>
+    <string name="ds_not_discoverable_no_name">Не видно: на устройстве не задано имя. Введите имя, которое видят люди рядом, и сохраните его.</string>
+</resources>

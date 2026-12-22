@@ -5,7 +5,6 @@
     <string name="direct_start">Chat starten</string>
     <string name="direct_enter_code">Code eingeben</string>
     <string name="direct_no_messages_preview">Chat · noch keine Nachrichten</string>
-    <string name="direct_unread">%1$d ungelesen</string>
     <string name="direct_title_check">Das andere Gerät prüfen</string>
     <string name="direct_title_started">Chat gestartet</string>
     <string name="direct_title_not_started">Kein Chat gestartet</string>
@@ -44,4 +43,9 @@
     <string name="direct_empty_chat">Noch keine Nachrichten. Schreib unten die erste.</string>
     <string name="direct_empty">Noch keine Nachrichten.</string>
     <string name="direct_preview_you">Du: %1$s</string>
+    <!-- The chat card's unread count, spoken as "2 unread" (one form per quantity the language needs). -->
+    <plurals name="direct_unread">
+        <item quantity="one">%d ungelesen</item>
+        <item quantity="other">%d ungelesen</item>
+    </plurals>
 </resources>

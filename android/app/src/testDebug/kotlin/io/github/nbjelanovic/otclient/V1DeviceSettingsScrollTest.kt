@@ -54,10 +54,10 @@ class V1DeviceSettingsScrollTest {
         ui.onNodeWithText("Settings").performScrollTo().performClick()
         ui.onAllNodesWithText("Radio region")[0].performScrollTo().performClick()  // Visual Batch 2 item 2.3
         ui.onNode(hasText("Radio region") and isHeading()).performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText(V1_REGION_WITHOUT_PROFILE_TEXT).assertDoesNotExist()
+        ui.onNodeWithText(org.robolectric.RuntimeEnvironment.getApplication().getString(R.string.ds_region_without_profile)).assertDoesNotExist()
         // A region without a radio profile in this device software says the device stays silent (D-220).
         ui.onNodeWithText(V1RadioRegion.EU868.label).performScrollTo().performClick()
-        ui.onNodeWithText(V1_REGION_WITHOUT_PROFILE_TEXT).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText(org.robolectric.RuntimeEnvironment.getApplication().getString(R.string.ds_region_without_profile)).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun onboardingRegionHelpUsesSavedRegionRules() {

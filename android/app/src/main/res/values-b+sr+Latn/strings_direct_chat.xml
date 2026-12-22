@@ -5,7 +5,6 @@
     <string name="direct_start">Započni razgovor</string>
     <string name="direct_enter_code">Unesi kod</string>
     <string name="direct_no_messages_preview">Razgovor · još nema poruka</string>
-    <string name="direct_unread">Nepročitano: %1$d</string>
     <string name="direct_title_check">Proverite drugi uređaj</string>
     <string name="direct_title_started">Razgovor započet</string>
     <string name="direct_title_not_started">Razgovor nije započet</string>
@@ -44,4 +43,10 @@
     <string name="direct_empty_chat">Još nema poruka. Napišite prvu ispod.</string>
     <string name="direct_empty">Još nema poruka.</string>
     <string name="direct_preview_you">Vi: %1$s</string>
+    <!-- The chat card's unread count, spoken as "2 unread" (one form per quantity the language needs). -->
+    <plurals name="direct_unread">
+        <item quantity="one">%d nepročitana</item>
+        <item quantity="few">%d nepročitane</item>
+        <item quantity="other">%d nepročitanih</item>
+    </plurals>
 </resources>
