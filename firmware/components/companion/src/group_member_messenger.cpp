@@ -1100,6 +1100,22 @@ void GroupMemberMessenger::service(std::uint64_t now_ms) {
         pump(pair, now_ms);
         handing_.reset();
     }
+    wipe_ended_keys(now_ms);
+}
+
+// I-314: a member board keeps an ended group's QR pair keys only while the
+// admin may still need its ACK of the "group ended" roster.
+void GroupMemberMessenger::wipe_ended_keys(std::uint64_t now_ms) {
+    for (auto& state : pairs_) {
+        if (!state.used || state.introduced || state.local_is_admin) continue;
+        GroupMemberView view{};
+        if (!cached_view(state.group, view) || !view.ended) continue;
+        if (state.ended_seen == 0) state.ended_seen = now_ms == 0 ? 1 : now_ms;
+        const auto quiet_since = std::max(state.ended_seen, state.heard_at);
+        if (now_ms < quiet_since || now_ms - quiet_since < kEndedQuietMs || now_ms < state.ended_wipe_at) continue;
+        state.ended_wipe_at = now_ms + kEndedQuietMs;  // a failed wipe is tried again later
+        if (port_.wipe_ended_group_keys(state.group)) invalidate();
+    }
 }
 
 void GroupMemberMessenger::frame_taken(bool data) {

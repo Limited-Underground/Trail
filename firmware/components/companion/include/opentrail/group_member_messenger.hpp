@@ -175,6 +175,13 @@ public:
     // newer membership): the kept record goes, and pair keys a Stop Trust left
     // for it stay (they may already be the new join's).
     virtual void leave_dropped(std::uint64_t group) { (void)group; }
+    // I-314: a member board holds the admin's "group ended" roster and the
+    // admin has gone quiet on that pair (it has the member's ACK): the
+    // group's pair keys can go. True once they are gone.
+    [[nodiscard]] virtual bool wipe_ended_group_keys(std::uint64_t group) {
+        (void)group;
+        return false;
+    }
 };
 
 class GroupMemberMessenger final {
@@ -211,6 +218,11 @@ public:
     static constexpr std::uint64_t kPositionIntervalMs = location::v1::kShareIntervalMs;
     static constexpr std::uint64_t kSilentMs = 600000;
     static constexpr std::uint64_t kSilentCheckInMs = 1800000;
+    // I-314: a member's pair keys of an ended group go once nothing has come
+    // from the admin on that pair for this long after the end was seen (an
+    // admin missing the member's ACK sends the roster again within kRetryMs,
+    // and the member must still answer it).
+    static constexpr std::uint64_t kEndedQuietMs = 120000;
     // A received position shows as current until kStalePinMs old, as stale
     // until kRemovePinMs, then is dropped (D-288: 2.5 and 4 intervals).
     static constexpr std::uint32_t kStalePinMs = location::v1::kSharedStalePinMs;
@@ -334,6 +346,9 @@ private:
         // the wait), so an ended group's roster to a member that cleared it or
         // is away does not go every kRetryMs for ever.
         std::uint64_t roster_retry_at{0};
+        // I-314 (member side): when this board first saw the group ended, and
+        // when it may next try to wipe the group's pair keys.
+        std::uint64_t ended_seen{0}, ended_wipe_at{0};
         // Its last position received here.
         bool pin{false};
         std::uint64_t pin_roster{0};  // roster version it named
@@ -424,6 +439,7 @@ private:
     } leave_{};
     bool send_leave(std::size_t pair, Live& live, std::uint64_t now_ms);
     void follow_leave();
+    void wipe_ended_keys(std::uint64_t now_ms);
     bool leave_body(std::uint64_t group, const identity::roster::PublicKey& admin,
                     const identity::roster::PublicKey& member, std::uint32_t version,
                     std::array<std::uint8_t, group_member_wire::kLeaveBodyBytes>& out) const;
