@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Messages). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="messages_no_conversations">Démarrez une discussion avec quelqu’un à proximité ou rejoignez un groupe dans l’onglet Groupe. Vos conversations s’affichent ici.</string>
+    <string name="messages_no_conversations_title">Aucune conversation pour l’instant</string>
+    <string name="messages_no_messages">Aucun message pour l’instant</string>
+    <string name="messages_preview_status">Statut rapide : %1$s</string>
+    <string name="messages_preview_you">Vous : %1$s</string>
+    <string name="messages_queue_failed">Impossible de mettre ce message en file d’attente. Votre brouillon est toujours là.</string>
+    <string name="messages_status_waiting">En attente de la confirmation de votre statut par l’appareil.</string>
+    <string name="messages_status_check">Vérifiez si votre statut est arrivé avant de le renvoyer.</string>
+    <string name="messages_empty_chat">Aucun message pour l’instant. Écrivez le premier ci-dessous.</string>
+    <string name="messages_status_message">État du message : %1$s</string>
+    <string name="messages_status_earlier">Connexion précédente : %1$s</string>
+    <string name="messages_received_status">Statut reçu : %1$s</string>
+    <string name="messages_queue_unavailable">Impossible d’ouvrir ou de mettre à jour les messages enregistrés.</string>
+    <string name="messages_templates_unreadable">MeshTrail n’a pas pu lire vos messages rapides enregistrés.</string>
+    <string name="messages_quick_title">Messages rapides</string>
+    <string name="messages_quick_done">Terminé</string>
+    <string name="messages_quick_body">Les statuts rapides vont à l’autre appareil associé.\nLes messages enregistrés restent sur ce téléphone jusqu’à leur envoi.</string>
+    <string name="messages_draft_kept">Votre brouillon est toujours là, car MeshTrail n’a pas pu confirmer l’enregistrement.</string>
+    <string name="messages_quick_label_new">Votre message rapide</string>
+    <string name="messages_quick_label_edit">Modifier le message rapide</string>
+    <string name="messages_quick_stale">Ce message rapide a changé. Annulez la modification avant de le choisir à nouveau.</string>
+    <string name="messages_quick_invalid">Saisissez un autre message de 1 à 160 caractères de texte simple.</string>
+    <string name="messages_quick_counter">%1$d/160 · %2$d/12 messages personnels</string>
+    <string name="messages_quick_save_new">Enregistrer le message rapide</string>
+    <string name="messages_quick_save_edit">Enregistrer les modifications</string>
+    <string name="messages_quick_cancel">Annuler la modification</string>
+</resources>

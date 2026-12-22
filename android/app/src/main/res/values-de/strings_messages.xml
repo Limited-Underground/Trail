@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Messages). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="messages_no_conversations">Starte einen Chat mit jemandem in deiner Nähe oder tritt im Tab „Gruppe“ einer Gruppe bei. Deine Unterhaltungen erscheinen hier.</string>
+    <string name="messages_no_conversations_title">Noch keine Unterhaltungen</string>
+    <string name="messages_no_messages">Noch keine Nachrichten</string>
+    <string name="messages_preview_status">Schnellstatus: %1$s</string>
+    <string name="messages_preview_you">Du: %1$s</string>
+    <string name="messages_queue_failed">Diese Nachricht konnte nicht eingereiht werden. Dein Entwurf ist noch da.</string>
+    <string name="messages_status_waiting">Warte, bis das Gerät deinen Status bestätigt.</string>
+    <string name="messages_status_check">Prüfe, ob dein Status angekommen ist, bevor du ihn erneut sendest.</string>
+    <string name="messages_empty_chat">Noch keine Nachrichten. Schreib unten die erste.</string>
+    <string name="messages_status_message">Nachrichtenstatus: %1$s</string>
+    <string name="messages_status_earlier">Frühere Verbindung: %1$s</string>
+    <string name="messages_received_status">Empfangener Status: %1$s</string>
+    <string name="messages_queue_unavailable">Gespeicherte Nachrichten konnten nicht geöffnet oder aktualisiert werden.</string>
+    <string name="messages_templates_unreadable">MeshTrail konnte deine gespeicherten Schnellnachrichten nicht lesen.</string>
+    <string name="messages_quick_title">Schnellnachrichten</string>
+    <string name="messages_quick_done">Fertig</string>
+    <string name="messages_quick_body">Schnellstatus geht an das andere gekoppelte Gerät.\nGespeicherte Nachrichten bleiben auf diesem Telefon, bis du sie sendest.</string>
+    <string name="messages_draft_kept">Dein Entwurf ist noch da, weil MeshTrail das Speichern nicht bestätigen konnte.</string>
+    <string name="messages_quick_label_new">Deine Schnellnachricht</string>
+    <string name="messages_quick_label_edit">Schnellnachricht bearbeiten</string>
+    <string name="messages_quick_stale">Diese Schnellnachricht hat sich geändert. Brich die Bearbeitung ab, bevor du sie erneut wählst.</string>
+    <string name="messages_quick_invalid">Gib eine andere Nachricht mit 1–160 Zeichen einfachem Text ein.</string>
+    <string name="messages_quick_counter">%1$d/160 · %2$d/12 eigene Nachrichten</string>
+    <string name="messages_quick_save_new">Schnellnachricht speichern</string>
+    <string name="messages_quick_save_edit">Änderungen speichern</string>
+    <string name="messages_quick_cancel">Bearbeitung abbrechen</string>
+</resources>

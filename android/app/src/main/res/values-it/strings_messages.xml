@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Messages). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="messages_no_conversations">Avvia una chat con qualcuno vicino o entra in un gruppo nella scheda Gruppo. Le tue conversazioni compaiono qui.</string>
+    <string name="messages_no_conversations_title">Ancora nessuna conversazione</string>
+    <string name="messages_no_messages">Ancora nessun messaggio</string>
+    <string name="messages_preview_status">Stato rapido: %1$s</string>
+    <string name="messages_preview_you">Tu: %1$s</string>
+    <string name="messages_queue_failed">Impossibile mettere in coda questo messaggio. La bozza è ancora qui.</string>
+    <string name="messages_status_waiting">In attesa che il dispositivo confermi il tuo stato.</string>
+    <string name="messages_status_check">Controlla se il tuo stato è arrivato prima di inviarlo di nuovo.</string>
+    <string name="messages_empty_chat">Ancora nessun messaggio. Scrivi il primo qui sotto.</string>
+    <string name="messages_status_message">Stato del messaggio: %1$s</string>
+    <string name="messages_status_earlier">Connessione precedente: %1$s</string>
+    <string name="messages_received_status">Stato ricevuto: %1$s</string>
+    <string name="messages_queue_unavailable">Impossibile aprire o aggiornare i messaggi salvati.</string>
+    <string name="messages_templates_unreadable">MeshTrail non è riuscito a leggere i tuoi messaggi rapidi salvati.</string>
+    <string name="messages_quick_title">Messaggi rapidi</string>
+    <string name="messages_quick_done">Fatto</string>
+    <string name="messages_quick_body">Gli stati rapidi vanno all’altro dispositivo associato.\nI messaggi salvati restano su questo telefono finché non li invii.</string>
+    <string name="messages_draft_kept">La bozza è ancora qui perché MeshTrail non ha potuto confermare il salvataggio.</string>
+    <string name="messages_quick_label_new">Il tuo messaggio rapido</string>
+    <string name="messages_quick_label_edit">Modifica messaggio rapido</string>
+    <string name="messages_quick_stale">Questo messaggio rapido è cambiato. Annulla la modifica prima di sceglierlo di nuovo.</string>
+    <string name="messages_quick_invalid">Inserisci un messaggio diverso di 1–160 caratteri di testo semplice.</string>
+    <string name="messages_quick_counter">%1$d/160 · %2$d/12 messaggi personali</string>
+    <string name="messages_quick_save_new">Salva messaggio rapido</string>
+    <string name="messages_quick_save_edit">Salva modifiche</string>
+    <string name="messages_quick_cancel">Annulla modifica</string>
+</resources>

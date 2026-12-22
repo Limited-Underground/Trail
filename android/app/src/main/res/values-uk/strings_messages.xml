@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Messages). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="messages_no_conversations">Почніть чат із кимось поруч або приєднайтеся до групи на вкладці «Група». Ваші розмови з’являться тут.</string>
+    <string name="messages_no_conversations_title">Розмов ще немає</string>
+    <string name="messages_no_messages">Повідомлень ще немає</string>
+    <string name="messages_preview_status">Швидкий статус: %1$s</string>
+    <string name="messages_preview_you">Ви: %1$s</string>
+    <string name="messages_queue_failed">Не вдалося поставити повідомлення в чергу. Чернетка збережена.</string>
+    <string name="messages_status_waiting">Чекаємо, поки пристрій підтвердить ваш статус.</string>
+    <string name="messages_status_check">Перевірте, чи дійшов статус, перш ніж надсилати його знову.</string>
+    <string name="messages_empty_chat">Повідомлень ще немає. Напишіть перше нижче.</string>
+    <string name="messages_status_message">Статус повідомлення: %1$s</string>
+    <string name="messages_status_earlier">Попереднє з’єднання: %1$s</string>
+    <string name="messages_received_status">Отриманий статус: %1$s</string>
+    <string name="messages_queue_unavailable">Не вдалося відкрити чи оновити збережені повідомлення.</string>
+    <string name="messages_templates_unreadable">MeshTrail не вдалося прочитати ваші збережені швидкі повідомлення.</string>
+    <string name="messages_quick_title">Швидкі повідомлення</string>
+    <string name="messages_quick_done">Готово</string>
+    <string name="messages_quick_body">Швидкі статуси йдуть на інший сполучений пристрій.\nЗбережені повідомлення лишаються на цьому телефоні, доки ви їх не надішлете.</string>
+    <string name="messages_draft_kept">Чернетка збережена, бо MeshTrail не зміг підтвердити збереження.</string>
+    <string name="messages_quick_label_new">Ваше швидке повідомлення</string>
+    <string name="messages_quick_label_edit">Змінити швидке повідомлення</string>
+    <string name="messages_quick_stale">Це швидке повідомлення змінилося. Скасуйте зміну, перш ніж вибрати його знову.</string>
+    <string name="messages_quick_invalid">Введіть інше повідомлення: 1–160 символів простого тексту.</string>
+    <string name="messages_quick_counter">%1$d/160 · %2$d/12 власних повідомлень</string>
+    <string name="messages_quick_save_new">Зберегти швидке повідомлення</string>
+    <string name="messages_quick_save_edit">Зберегти зміни</string>
+    <string name="messages_quick_cancel">Скасувати зміну</string>
+</resources>

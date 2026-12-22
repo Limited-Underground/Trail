@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 Messages). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="messages_no_conversations">Начните чат с кем-то рядом или вступите в группу на вкладке «Группа». Ваши беседы появятся здесь.</string>
+    <string name="messages_no_conversations_title">Бесед пока нет</string>
+    <string name="messages_no_messages">Сообщений пока нет</string>
+    <string name="messages_preview_status">Быстрый статус: %1$s</string>
+    <string name="messages_preview_you">Вы: %1$s</string>
+    <string name="messages_queue_failed">Не удалось поставить сообщение в очередь. Черновик сохранён.</string>
+    <string name="messages_status_waiting">Ждём, пока устройство подтвердит ваш статус.</string>
+    <string name="messages_status_check">Проверьте, дошёл ли статус, прежде чем отправлять его снова.</string>
+    <string name="messages_empty_chat">Сообщений пока нет. Напишите первое ниже.</string>
+    <string name="messages_status_message">Статус сообщения: %1$s</string>
+    <string name="messages_status_earlier">Прошлое соединение: %1$s</string>
+    <string name="messages_received_status">Полученный статус: %1$s</string>
+    <string name="messages_queue_unavailable">Не удалось открыть или обновить сохранённые сообщения.</string>
+    <string name="messages_templates_unreadable">MeshTrail не удалось прочитать ваши сохранённые быстрые сообщения.</string>
+    <string name="messages_quick_title">Быстрые сообщения</string>
+    <string name="messages_quick_done">Готово</string>
+    <string name="messages_quick_body">Быстрые статусы уходят на другое сопряжённое устройство.\nСохранённые сообщения остаются на этом телефоне, пока вы их не отправите.</string>
+    <string name="messages_draft_kept">Черновик сохранён, потому что MeshTrail не смог подтвердить сохранение.</string>
+    <string name="messages_quick_label_new">Ваше быстрое сообщение</string>
+    <string name="messages_quick_label_edit">Изменить быстрое сообщение</string>
+    <string name="messages_quick_stale">Это быстрое сообщение изменилось. Отмените изменение, прежде чем выбрать его снова.</string>
+    <string name="messages_quick_invalid">Введите другое сообщение: 1–160 символов простого текста.</string>
+    <string name="messages_quick_counter">%1$d/160 · %2$d/12 своих сообщений</string>
+    <string name="messages_quick_save_new">Сохранить быстрое сообщение</string>
+    <string name="messages_quick_save_edit">Сохранить изменения</string>
+    <string name="messages_quick_cancel">Отменить изменение</string>
+</resources>

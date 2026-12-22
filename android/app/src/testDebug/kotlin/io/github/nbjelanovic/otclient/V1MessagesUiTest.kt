@@ -160,7 +160,7 @@ class V1MessagesUiTest {
     @Test fun noConversationYetSaysHowToStartOne() {
         ui.setContent { MaterialTheme { V1MessagesScreen("No device connected", {}) } }
         ui.onNodeWithText("No conversations yet").assertExists()
-        ui.onNodeWithText(V1_NO_CONVERSATIONS_TEXT).assertExists()
+        ui.onNodeWithText(org.robolectric.RuntimeEnvironment.getApplication().getString(R.string.messages_no_conversations)).assertExists()
         // Task 6: no chat buttons until the device says it can do chats.
         ui.onNodeWithText("Start a chat").assertDoesNotExist()
     }
