@@ -429,7 +429,10 @@ companion::GroupConfigurationResult BoardGroupMessagesRuntime::command(
         break;
     }
     case Operation::group_delivery: {
-        const auto d = messenger_->delivery(c.text.group_id, c.text.number);
+        // I-158 (D-231): number 0 asks how far an ended group's roster went
+        // ("reached n of m" on the admin's phone).
+        const auto d = c.text.number == 0 ? messenger_->end_progress(c.text.group_id)
+                                          : messenger_->delivery(c.text.group_id, c.text.number);
         if (!d) {
             result.status = Status::missing;
             break;

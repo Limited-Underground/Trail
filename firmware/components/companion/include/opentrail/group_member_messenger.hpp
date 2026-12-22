@@ -272,6 +272,11 @@ public:
     [[nodiscard]] SendResult send_text(std::uint64_t group, const std::uint8_t* text, std::size_t size,
                                        std::uint64_t now_ms);
     [[nodiscard]] std::optional<Delivery> delivery(std::uint64_t group, std::uint32_t number) const;
+    // I-158 (D-231), admin board: how far the "group ended" roster went. total
+    // counts the members with a pair, delivered those whose boards took it on
+    // this boot, no_pair the other members. Nothing unless this board is the
+    // admin of an ended group.
+    [[nodiscard]] std::optional<Delivery> end_progress(std::uint64_t group);
     // The oldest kept text with a serial above `after`.
     [[nodiscard]] bool next_inbound(std::uint32_t after, Inbound& out) const;
     // I-212: the members of `group` whose position this board holds, in pair
