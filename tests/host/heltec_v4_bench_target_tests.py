@@ -461,6 +461,9 @@ def test_contract() -> None:
         # D-371: board selection (Heltec V4.2 or V4.3), the V4.3 KCT8103L front end
         # and board check, and the V4.3 bootloader hook link (V4.3 builds only).
         "main/heltec_board_selection.hpp",
+        # A11 step 2: NVS encryption (HMAC) in V1 production builds only.
+        "main/production_storage_policy.hpp",
+        "sdkconfig.v1-production.defaults",
         "main/kct8103l_front_end.hpp",
         "main/heltec_board_check.cpp",
         "main/heltec_board_check.hpp",
@@ -1849,7 +1852,7 @@ def test_application_surface() -> None:
             "missing restricted authorization lifecycle self-check call")
     require("run_companion_gatt_authorization_adapter_self_check" in source,
             "missing callback-adapter self-check call")
-    require("run_companion_authorization_storage_self_check" in source,
+    require("run_ordinary_storage_self_check" in source,
             "missing authorization-storage self-check call")
     require("run_companion_ble_runtime_owner_self_check" in source,
             "missing BLE-runtime-owner self-check call")
@@ -1892,8 +1895,9 @@ def test_application_surface() -> None:
         "run_companion_gatt_authorization_self_check()")
     gatt_adapter_call = source.index(
         "run_companion_gatt_authorization_adapter_self_check()")
+    # A11 step 2: per-build wrapper (companion_authorization_storage.hpp).
     authorization_storage_call = source.index(
-        "run_companion_authorization_storage_self_check()")
+        "run_ordinary_storage_self_check()")
     runtime_owner_check_call = source.index(
         "run_companion_ble_runtime_owner_self_check()")
     gatt_definition_call = source.index(
@@ -1954,7 +1958,9 @@ def test_application_surface() -> None:
         "xTaskCreatePinnedToCore", "ble_gap_adv_start",
         "BLE_HS_IO_DISPLAY_ONLY", "sm_bonding = 1", "sm_mitm = 1",
         "sm_sc = 1", "StaticQueue_t", "std::atomic<bool>",
-        "nvs_encryption_not_configured", "connection_termination_failed",
+        # A11 step 2: the admission each build runs with (nvs_encryption_not_configured
+        # in bench builds) comes from companion_authorization_storage.hpp.
+        "kOrdinaryStorageAdmission", "connection_termination_failed",
         "ble_gap_terminate", "45000", "2000",
         "observe_host_run_exit", "host_started_ && !host_run_exited_",
     ):
@@ -4255,6 +4261,72 @@ def test_v1_production_radio_runtime() -> None:
             "the application's radio blocks follow the radio runtime")
 
 
+def test_v1_production_nvs_encryption() -> None:
+    # A11 step 2 (D-372): a V1 production image opens `nvs` and `ot_state`
+    # with NVS encryption (HMAC key in eFuse KEY5); every other image refuses
+    # it, because the first boot of an encrypted image burns the key.
+    cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
+    defaults = (TARGET / "sdkconfig.v1-production.defaults").read_text(encoding="utf-8")
+    settings = {line.strip() for line in defaults.splitlines() if line.strip() and not line.startswith("#")}
+    require(settings == {"CONFIG_NVS_ENCRYPTION=y", "CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC=y",
+                         "CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=5"},
+            "the production defaults set exactly NVS encryption, the HMAC scheme and KEY5")
+    for name in ("sdkconfig.defaults", "sdkconfig.lora-link-test.defaults", "sdkconfig.confirmation-eval.defaults"):
+        text = (TARGET / name).read_text(encoding="utf-8")
+        require("CONFIG_NVS_ENCRYPTION=y" not in text and "NVS_SEC_KEY_PROTECT_USING_HMAC=y" not in text,
+                f"{name} must never enable NVS encryption")
+    production_defaults = cmake.index("if(OPENTRAIL_V1_PRODUCTION)\n    if(NOT SDKCONFIG_DEFAULTS)")
+    require('sdkconfig.v1-production.defaults")' in cmake[production_defaults:production_defaults + 300],
+            "only the production build appends the production defaults")
+    require(cmake.count("sdkconfig.v1-production.defaults") == 1,
+            "the production defaults are appended in one place")
+    require("NOT CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID EQUAL 5" in cmake and
+            "elseif(CONFIG_NVS_ENCRYPTION)\n    message(FATAL_ERROR \"Only a MeshTrail V1 production build may enable NVS encryption" in cmake,
+            "configure checks both directions: production must, every other build must not")
+    policy = (TARGET / "main" / "production_storage_policy.hpp").read_text(encoding="utf-8")
+    require("inline constexpr bool kNvsEncrypted = OPENTRAIL_V1_PRODUCTION != 0;" in policy and
+            "inline constexpr int kNvsHmacEfuseKeyId = 5;" in policy,
+            "the policy header follows the production switch and names KEY5")
+    storage = (TARGET / "main" / "pairing_nvs_storage.cpp").read_text(encoding="utf-8")
+    require(storage.count("nvs_flash_init_partition_ptr(") == 1 and
+            storage.count("nvs_flash_secure_init_partition(") == 1 and
+            "if (p == nullptr || !init_partition(p)) return false;" in storage and
+            "if constexpr (kNvsEncrypted) {" in storage and
+            "nvs_flash_read_security_cfg_v2(scheme, &keys)" in storage and
+            storage.count("wipe_keys(keys);") == 2,
+            "ot_state mounts through one function that uses the secure init in production and wipes the keys")
+    # Every NVS mount in the target goes through the reviewed paths: the default
+    # partition through nvs_flash_init(), ot_state through init_partition(), the
+    # unused OAP0 candidate through its own secure init.
+    mounts = []
+    for path in sorted((TARGET / "main").rglob("*.cpp")):
+        text = path.read_text(encoding="utf-8")
+        for call in ("nvs_flash_init(", "nvs_flash_init_partition(", "nvs_flash_init_partition_ptr(",
+                     "nvs_flash_secure_init_partition(", "nvs_flash_secure_init("):
+            mounts += [(path.name, call)] * text.count(call)
+    require(sorted(mounts) == sorted([
+        ("companion_authorization_nvs_context.cpp", "nvs_flash_secure_init_partition("),
+        ("companion_nimble_runtime.cpp", "nvs_flash_init("),
+        ("pairing_nvs_storage.cpp", "nvs_flash_init_partition_ptr("),
+        ("pairing_nvs_storage.cpp", "nvs_flash_secure_init_partition("),
+    ]), f"unexpected NVS mount surface: {mounts}")
+    for path in sorted((TARGET / "main").rglob("*.cpp")):
+        text = path.read_text(encoding="utf-8")
+        require("esp_partition_write(" not in text and "esp_partition_write_raw(" not in text,
+                f"{path.name}: no raw writes to a partition (NVS encryption covers NVS writes only)")
+    table = (TARGET / "partitions.csv").read_text(encoding="utf-8")
+    for row in table.splitlines():
+        if row.startswith(("nvs,", "ot_state,")):
+            require(not row.rstrip().endswith("encrypted"), "NVS partitions are not flash-encrypted")
+    header = (TARGET / "main" / "companion_authorization_storage.hpp").read_text(encoding="utf-8")
+    require("kNvsEncrypted\n            ? opentrail::companion::CompanionAuthorizationTargetAdmissionError::protected_nvs_not_verified" in header,
+            "the ordinary storage admission follows NVS encryption")
+    runtime = (TARGET / "main" / "companion_nimble_runtime.cpp").read_text(encoding="utf-8")
+    require("if (admission != kOrdinaryStorageAdmission) {" in runtime and
+            "nvs_encryption_not_configured) {" not in runtime,
+            "the runtime accepts the build's ordinary storage admission only")
+
+
 def main() -> int:
     tests = (test_contract, test_lora_link_test_filter, test_executed_oled_startup_flash_plan,
              test_physical_flash_plan, test_recovery_partition_layout,
@@ -4278,7 +4350,8 @@ def main() -> int:
              test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface,
              test_f5_exchange_fits_status_session_cap,
              test_f5_start_offer_repeats_while_attempt_open, test_f12_cut_hold_surface,
-             test_radio_hal_spi_never_allocates_per_transfer, test_v1_production_radio_runtime)
+             test_radio_hal_spi_never_allocates_per_transfer, test_v1_production_radio_runtime,
+             test_v1_production_nvs_encryption)
     for test in tests:
         test()
         print(f"PASS: {test.__name__}")

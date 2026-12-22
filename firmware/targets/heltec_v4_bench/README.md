@@ -384,7 +384,15 @@ groups, people nearby, location) without Link Test, on either board. Inside
 the code that runtime is `OPENTRAIL_RADIO_RUNTIME` (Link Test or production).
 The build refuses every bench switch (connection diagnostics, confirmation
 evaluation, Link Test, F7, F6, F12 cut), and it never sends or answers the
-unauthenticated Link Test beacons. Release flags such as log levels and the
+unauthenticated Link Test beacons.
+
+Step 2: a production image opens both NVS partitions, `nvs` and `ot_state`,
+with NVS encryption (HMAC scheme; `sdkconfig.v1-production.defaults`,
+[`main/production_storage_policy.hpp`](main/production_storage_policy.hpp)).
+The HMAC key is in eFuse KEY5. On a board where KEY5 is empty, the first boot
+makes the key on the chip and burns it, which is permanent, so every other
+build refuses NVS encryption when it is configured. Never write a production
+image to a bench board. Release flags such as log levels and the remaining
 security steps come later in
 [the production security plan](../../../docs/firmware/PRODUCTION_SECURITY_PLAN.md).
 

@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "opentrail/companion_authorization_persistence.hpp"
+#include "production_storage_policy.hpp"
 
 namespace opentrail::target::heltec_v4_bench {
 
@@ -78,8 +79,33 @@ companion_authorization_storage_security_evidence(
     CompanionAuthorizationTargetAdmissionError
 companion_authorization_storage_preflight();
 
+// The preflight result the ordinary storage runs with. The OAP0 protected
+// authorization store is not implemented, so admission stops at its first
+// missing piece: NVS encryption in every bench build, and (A11 step 2) the
+// protected store's own verification in a V1 production build, whose
+// ordinary storage runs under NVS encryption.
+inline constexpr opentrail::companion::CompanionAuthorizationTargetAdmissionError
+    kOrdinaryStorageAdmission =
+        kNvsEncrypted
+            ? opentrail::companion::CompanionAuthorizationTargetAdmissionError::protected_nvs_not_verified
+            : opentrail::companion::CompanionAuthorizationTargetAdmissionError::nvs_encryption_not_configured;
+
 // Deterministic in-memory reboot check plus exact closed-target preflight. It
 // starts no controller, service, advertiser, NVS backend, or peripheral.
 [[nodiscard]] bool run_companion_authorization_storage_self_check();
+
+// A11 step 2: the boot self-check for this build's ordinary storage. A bench
+// build runs the full check above (its first gate is NVS encryption off). A
+// V1 production build, whose ordinary storage runs under NVS encryption,
+// checks that the closed-target preflight stops exactly where expected. The
+// in-memory reboot part of the full check is component logic, identical in
+// every build; bench builds and the host tests run it.
+[[nodiscard]] inline bool run_ordinary_storage_self_check() {
+    if constexpr (kNvsEncrypted) {
+        return companion_authorization_storage_preflight() == kOrdinaryStorageAdmission;
+    } else {
+        return run_companion_authorization_storage_self_check();
+    }
+}
 
 }  // namespace opentrail::target::heltec_v4_bench
