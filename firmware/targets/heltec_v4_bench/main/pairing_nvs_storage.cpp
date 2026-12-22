@@ -10,6 +10,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "nvs_flash.h"
+#include "production_storage_policy.hpp"
+#if __has_include("sdkconfig.h")
+#include "sdkconfig.h"
+#endif
 #include "opentrail/durable_group_roster.hpp"
 #include "opentrail/f12_cut_point.hpp"
 #include "opentrail/group_join_claims.hpp"
@@ -459,6 +463,36 @@ bool valid_entry(const nvs_entry_info_t& info, const ReadOnlyHandles& handles) {
     return true;
 }
 
+// A11 step 2: a V1 production image opens ot_state with NVS encryption, the
+// keys derived from the default (HMAC) scheme, the same as the default `nvs`
+// partition (production_storage_policy.hpp). Every other image opens it plain.
+#if CONFIG_NVS_ENCRYPTION
+void wipe_keys(nvs_sec_cfg_t& keys) {
+    auto* bytes = reinterpret_cast<volatile std::uint8_t*>(&keys);
+    for (std::size_t i = 0; i < sizeof(keys); ++i) bytes[i] = 0;
+}
+#endif
+
+bool init_partition(const esp_partition_t* p) {
+    if constexpr (kNvsEncrypted) {
+#if CONFIG_NVS_ENCRYPTION
+        auto* scheme = nvs_flash_get_default_security_scheme();
+        nvs_sec_cfg_t keys{};
+        if (scheme == nullptr || nvs_flash_read_security_cfg_v2(scheme, &keys) != ESP_OK) {
+            wipe_keys(keys);
+            return false;
+        }
+        const auto status = nvs_flash_secure_init_partition(p->label, &keys);
+        wipe_keys(keys);
+        return status == ESP_OK;
+#else
+        return false;
+#endif
+    } else {
+        return nvs_flash_init_partition_ptr(p) == ESP_OK;
+    }
+}
+
 void unmount_partition() {
     const auto status = nvs_flash_deinit_partition(kPartition);
     g_unmount_uncertain = status != ESP_OK && status != ESP_ERR_NVS_NOT_INITIALIZED;
@@ -628,7 +662,7 @@ bool PairingNvsStorage::acquire_partition() {
     if (g_reset_retired || g_unmount_uncertain || g_media_uncertain) return false;
     if (g_mount_users == 0) {
         const auto* p = partition();
-        if (p == nullptr || nvs_flash_init_partition_ptr(p) != ESP_OK) return false;
+        if (p == nullptr || !init_partition(p)) return false;
         if (!admit_partition()) {
             unmount_partition();
             return false;

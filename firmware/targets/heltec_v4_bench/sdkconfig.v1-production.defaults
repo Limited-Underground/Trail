@@ -1,0 +1,9 @@
+# A11 step 2 (docs/firmware/PRODUCTION_SECURITY_PLAN.md, D-372): V1 production
+# builds only. NVS encryption with the HMAC scheme for `nvs` and `ot_state`
+# (main/production_storage_policy.hpp). The HMAC key lives in eFuse KEY5; on a
+# board whose KEY5 is empty, the first nvs_flash_init() makes the key on the
+# chip and burns it, permanently. CMakeLists.txt refuses these settings in
+# every other build.
+CONFIG_NVS_ENCRYPTION=y
+CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC=y
+CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=5

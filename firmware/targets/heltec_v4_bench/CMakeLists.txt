@@ -92,6 +92,13 @@ endif()
 if(OPENTRAIL_V1_PRODUCTION AND OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
     message(FATAL_ERROR "MeshTrail V1 production needs a release generation of 1 or more")
 endif()
+# A11 step 2: NVS encryption (HMAC scheme) in V1 production builds only.
+if(OPENTRAIL_V1_PRODUCTION)
+    if(NOT SDKCONFIG_DEFAULTS)
+        set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
+    endif()
+    list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.v1-production.defaults")
+endif()
 # D-371: the board this image is for. The application is the same; the board
 # layer differs (main/heltec_board_selection.hpp): heltec_v4_2 (GC1109 front
 # end, the default) or heltec_v4_3 (KCT8103L front end, SX1262 capped at
@@ -195,6 +202,19 @@ if(NOT CONFIG_ESP_MAIN_TASK_STACK_SIZE MATCHES "^[0-9]+$" OR
    CONFIG_ESP_MAIN_TASK_STACK_SIZE LESS 16384)
     message(FATAL_ERROR "Group commands require at least 16384 main task stack bytes; "
         "build with a fresh sdkconfig (-DSDKCONFIG=<build dir>/sdkconfig)")
+endif()
+# A11 step 2: a production image opens `nvs` and `ot_state` with NVS encryption
+# (HMAC key in eFuse KEY5, main/production_storage_policy.hpp). Any other image
+# must not: on a board without the key, the first boot would burn one.
+if(OPENTRAIL_V1_PRODUCTION)
+    if(NOT CONFIG_NVS_ENCRYPTION OR NOT CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC OR
+       NOT CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID EQUAL 5)
+        message(FATAL_ERROR "MeshTrail V1 production needs NVS encryption with the HMAC key in eFuse KEY5; "
+            "build with a fresh sdkconfig (-DSDKCONFIG=<build dir>/sdkconfig)")
+    endif()
+elseif(CONFIG_NVS_ENCRYPTION)
+    message(FATAL_ERROR "Only a MeshTrail V1 production build may enable NVS encryption (it burns an eFuse "
+        "key at first boot); build with a fresh sdkconfig (-DSDKCONFIG=<build dir>/sdkconfig)")
 endif()
 # I-051: board pairing (radio runtime builds) needs the 24576-byte main task stack.
 if(OPENTRAIL_RADIO_RUNTIME AND

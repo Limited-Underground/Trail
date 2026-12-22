@@ -1551,8 +1551,7 @@ CompanionBleRuntimeError start_companion_nimble_runtime(
         return CompanionBleRuntimeError::invalid_argument;
     }
     const auto admission = companion_authorization_storage_preflight();
-    if (admission != CompanionAuthorizationTargetAdmissionError::
-                         nvs_encryption_not_configured) {
+    if (admission != kOrdinaryStorageAdmission) {
         return CompanionBleRuntimeError::invalid_argument;
     }
     static opentrail::targets::heltec_v4_bench::

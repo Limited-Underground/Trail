@@ -180,6 +180,27 @@ void test_current_host_target_configuration_stays_first_gate_closed() {
                nvs_encryption_not_configured);
 }
 
+// A11 step 2: the admission the ordinary storage runs with. A bench build
+// (this host build) stops at NVS encryption; a V1 production build, with NVS
+// encryption and the HMAC key in KEY5, stops at the protected store's own
+// verification whatever the key probe finds, so the runtime gate is fixed.
+void test_ordinary_storage_admission_per_build() {
+    EXPECT(!opentrail::target::heltec_v4_bench::kNvsEncrypted);
+    EXPECT(opentrail::target::heltec_v4_bench::kNvsHmacEfuseKeyId == 5);
+    EXPECT(kOrdinaryStorageAdmission ==
+           CompanionAuthorizationTargetAdmissionError::nvs_encryption_not_configured);
+    EXPECT(companion_authorization_storage_preflight() == kOrdinaryStorageAdmission);
+    auto production = configured();
+    production.nvs_hmac_key_id = opentrail::target::heltec_v4_bench::kNvsHmacEfuseKeyId;
+    for (int key_present = 0; key_present < 2; ++key_present) {
+        FakeReadOnlyProbePort port{};
+        if (key_present == 0) port.expected_purpose = false;
+        const auto evidence = companion_authorization_storage_security_evidence(production, port);
+        EXPECT(evaluate_companion_authorization_target_security(evidence) ==
+               CompanionAuthorizationTargetAdmissionError::protected_nvs_not_verified);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -189,12 +210,13 @@ int main() {
     test_key_checks_are_ordered_and_exact_bound();
     test_success_is_observation_only_and_admission_remains_closed();
     test_current_host_target_configuration_stays_first_gate_closed();
+    test_ordinary_storage_admission_per_build();
 
     if (failures != 0) {
         std::cerr << "FAIL: " << failures
                   << " protected-storage probe assertion(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "PASS: 6 protected-storage read-only probe groups\n";
+    std::cout << "PASS: 7 protected-storage read-only probe groups\n";
     return EXIT_SUCCESS;
 }
