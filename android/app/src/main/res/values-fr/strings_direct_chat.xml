@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 direct chat). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="direct_start">Démarrer une discussion</string>
+    <string name="direct_enter_code">Saisir un code</string>
+    <string name="direct_no_messages_preview">Discussion · aucun message pour l’instant</string>
+    <string name="direct_unread">%1$d non lus</string>
+    <string name="direct_title_check">Vérifiez l’autre appareil</string>
+    <string name="direct_title_started">Discussion démarrée</string>
+    <string name="direct_title_not_started">Aucune discussion démarrée</string>
+    <string name="direct_connect_first">Connectez d’abord votre appareil. Les discussions passent par votre appareil.</string>
+    <string name="direct_unavailable">Les discussions hors groupe ne sont pas disponibles sur votre appareil.</string>
+    <string name="direct_waiting_title">En attente de l’autre personne</string>
+    <string name="direct_waiting_body">Vous avez accepté. En attente que %1$s accepte aussi.</string>
+    <string name="direct_done">Terminé</string>
+    <string name="direct_not_started">Non démarrée</string>
+    <string name="direct_open_chat">Ouvrir la discussion</string>
+    <string name="direct_go_messages">Aller aux Messages</string>
+    <string name="direct_ok">OK</string>
+    <string name="direct_meet_title">Retrouver l’autre personne</string>
+    <string name="direct_meet_body">Votre téléphone affiche un code. L’autre personne touche Saisir un code sur son téléphone et le tape. Gardez les deux appareils près l’un de l’autre.</string>
+    <string name="direct_share_on_accept">Partager ma position quand elle accepte</string>
+    <string name="direct_show_code">Afficher mon code</string>
+    <string name="direct_type_code_title">Taper son code</string>
+    <string name="direct_type_code_body">L’autre personne touche Démarrer une discussion sur son téléphone. Tapez les 6 chiffres affichés.</string>
+    <string name="direct_share_back">Partager ma position en retour</string>
+    <string name="direct_code_label">Code</string>
+    <string name="direct_connect">Connecter</string>
+    <string name="direct_your_code">Votre code</string>
+    <string name="direct_code_spoken">Code %1$s</string>
+    <string name="direct_your_code_body">Demandez à l’autre personne de toucher Saisir un code sur son téléphone et de taper ce code.</string>
+    <string name="direct_connecting">Connexion</string>
+    <string name="direct_connecting_body">Votre appareil cherche l’autre appareil.</string>
+    <string name="direct_keep_close_title">Gardez les appareils proches</string>
+    <string name="direct_keep_close_body">Quand les appareils se trouvent, ce téléphone affiche l’identifiant de l’autre appareil et vous demande d’accepter. Rien à appuyer sur les appareils.</string>
+    <string name="direct_cancel">Annuler</string>
+    <string name="direct_found_title">Vos appareils se sont trouvés</string>
+    <string name="direct_other_device">Autre appareil : %1$s</string>
+    <string name="direct_share_in_chat">Partager ma position dans cette discussion</string>
+    <string name="direct_accept">Accepter</string>
+    <string name="direct_decline">Refuser</string>
+    <string name="direct_block_device">Bloquer cet appareil</string>
+    <string name="direct_empty_chat">Aucun message pour l’instant. Écrivez le premier ci-dessous.</string>
+    <string name="direct_empty">Aucun message pour l’instant.</string>
+    <string name="direct_preview_you">Vous : %1$s</string>
+</resources>

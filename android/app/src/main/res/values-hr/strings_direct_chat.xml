@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 direct chat). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="direct_start">Započni razgovor</string>
+    <string name="direct_enter_code">Upiši kod</string>
+    <string name="direct_no_messages_preview">Razgovor · još nema poruka</string>
+    <string name="direct_unread">Nepročitano: %1$d</string>
+    <string name="direct_title_check">Provjerite drugi uređaj</string>
+    <string name="direct_title_started">Razgovor započet</string>
+    <string name="direct_title_not_started">Razgovor nije započet</string>
+    <string name="direct_connect_first">Najprije povežite uređaj. Razgovori idu preko vašeg uređaja.</string>
+    <string name="direct_unavailable">Razgovori izvan grupe nisu dostupni na vašem uređaju.</string>
+    <string name="direct_waiting_title">Čeka se druga osoba</string>
+    <string name="direct_waiting_body">Prihvatili ste. Čeka se da i %1$s prihvati.</string>
+    <string name="direct_done">Gotovo</string>
+    <string name="direct_not_started">Nije započet</string>
+    <string name="direct_open_chat">Otvori razgovor</string>
+    <string name="direct_go_messages">Idi na Poruke</string>
+    <string name="direct_ok">U redu</string>
+    <string name="direct_meet_title">Nađite se s drugom osobom</string>
+    <string name="direct_meet_body">Vaš telefon prikazuje kod. Druga osoba na svom telefonu dodirne Upiši kod i upiše ga. Držite oba uređaja blizu.</string>
+    <string name="direct_share_on_accept">Dijeli moju lokaciju kad prihvate</string>
+    <string name="direct_show_code">Prikaži moj kod</string>
+    <string name="direct_type_code_title">Upišite njihov kod</string>
+    <string name="direct_type_code_body">Druga osoba na svom telefonu dodirne Započni razgovor. Upišite 6 znamenki koje se prikažu.</string>
+    <string name="direct_share_back">Dijeli i moju lokaciju</string>
+    <string name="direct_code_label">Kod</string>
+    <string name="direct_connect">Poveži</string>
+    <string name="direct_your_code">Vaš kod</string>
+    <string name="direct_code_spoken">Kod %1$s</string>
+    <string name="direct_your_code_body">Zamolite drugu osobu da na svom telefonu dodirne Upiši kod i upiše ovaj kod.</string>
+    <string name="direct_connecting">Povezivanje</string>
+    <string name="direct_connecting_body">Vaš uređaj traži drugi uređaj.</string>
+    <string name="direct_keep_close_title">Držite uređaje blizu</string>
+    <string name="direct_keep_close_body">Kad se uređaji pronađu, ovaj telefon prikaže ID drugog uređaja i pita prihvaćate li. Na uređajima ne treba ništa pritiskati.</string>
+    <string name="direct_cancel">Odustani</string>
+    <string name="direct_found_title">Vaši uređaji su se pronašli</string>
+    <string name="direct_other_device">Drugi uređaj: %1$s</string>
+    <string name="direct_share_in_chat">Dijeli moju lokaciju u ovom razgovoru</string>
+    <string name="direct_accept">Prihvati</string>
+    <string name="direct_decline">Odbij</string>
+    <string name="direct_block_device">Blokiraj ovaj uređaj</string>
+    <string name="direct_empty_chat">Još nema poruka. Napišite prvu ispod.</string>
+    <string name="direct_empty">Još nema poruka.</string>
+    <string name="direct_preview_you">Vi: %1$s</string>
+</resources>

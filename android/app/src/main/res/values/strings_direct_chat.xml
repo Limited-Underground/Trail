@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- I-120: starting a chat and the chat screen. -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="direct_start">Start a chat</string>
+    <string name="direct_enter_code">Enter code</string>
+    <string name="direct_no_messages_preview">Chat · no messages yet</string>
+    <string name="direct_unread" tools:ignore="PluralsCandidate">%1$d unread</string>
+    <string name="direct_title_check">Check the other device</string>
+    <string name="direct_title_started">Chat started</string>
+    <string name="direct_title_not_started">No chat started</string>
+    <string name="direct_connect_first">Connect your device first. Chats go through your device.</string>
+    <string name="direct_unavailable">Chats outside a group aren\'t available on your device.</string>
+    <string name="direct_waiting_title">Waiting for the other person</string>
+    <string name="direct_waiting_body">You accepted. Waiting for %1$s to accept too.</string>
+    <string name="direct_done">Done</string>
+    <string name="direct_not_started">Not started</string>
+    <string name="direct_open_chat">Open chat</string>
+    <string name="direct_go_messages">Go to Messages</string>
+    <string name="direct_ok">OK</string>
+    <string name="direct_meet_title">Meet the other person</string>
+    <string name="direct_meet_body">Your phone shows a code. The other person taps Enter code on their phone and types it. Keep both devices close to each other.</string>
+    <string name="direct_share_on_accept">Share my location when they accept</string>
+    <string name="direct_show_code">Show my code</string>
+    <string name="direct_type_code_title">Type their code</string>
+    <string name="direct_type_code_body">The other person taps Start a chat on their phone. Type the 6 digits it shows.</string>
+    <string name="direct_share_back">Share my location back</string>
+    <string name="direct_code_label">Code</string>
+    <string name="direct_connect">Connect</string>
+    <string name="direct_your_code">Your code</string>
+    <string name="direct_code_spoken">Code %1$s</string>
+    <string name="direct_your_code_body">Ask the other person to tap Enter code on their phone and type this code.</string>
+    <string name="direct_connecting">Connecting</string>
+    <string name="direct_connecting_body">Your device is looking for the other device.</string>
+    <string name="direct_keep_close_title">Keep the devices close</string>
+    <string name="direct_keep_close_body">When the devices find each other, this phone shows the other device\'s ID and asks you to accept. Nothing to press on the devices.</string>
+    <string name="direct_cancel">Cancel</string>
+    <string name="direct_found_title">Your devices found each other</string>
+    <string name="direct_other_device">Other device: %1$s</string>
+    <string name="direct_share_in_chat">Share my location in this chat</string>
+    <string name="direct_accept">Accept</string>
+    <string name="direct_decline">Decline</string>
+    <string name="direct_block_device">Block this device</string>
+    <string name="direct_empty_chat">No messages yet. Write the first one below.</string>
+    <string name="direct_empty">No messages yet.</string>
+    <string name="direct_preview_you">You: %1$s</string>
+</resources>
