@@ -4,6 +4,8 @@ A BLE address is not secret, but it is this bench's data, so it stays in D:\\Lim
 """
 from __future__ import annotations
 
+import asyncio
+
 import json
 import re
 from pathlib import Path
@@ -55,10 +57,33 @@ class BoardBook:
 async def open_board(label_or_address: str, log=None, echo: bool = False, auto_reconnect: bool = True,
                      book: Optional[BoardBook] = None) -> MemberSession:
     """Connect to a bonded board and run the app's claim and negotiation. The caller closes the session."""
-    from .transport import BleLink
+    from .transport import BleLink, link_state
     address = (book or BoardBook()).address(label_or_address)
     log = log or EventLog(label_or_address.replace(':', ''), echo=echo)
+    log.write('windows_link', **await link_state(address))
     session = MemberSession(lambda on_frame, on_disconnect: BleLink(address, on_frame, on_disconnect), log,
                             auto_reconnect=auto_reconnect)
-    await session.connect()
+    await connect_with_retry(session, log)
     return session
+
+
+CONNECT_RETRY_DELAYS_S = (3.0, 6.0)
+
+
+async def connect_with_retry(session, log, delays=None) -> None:
+    """The first connect, tried again after 3 and 6 seconds if the link fails before the claim. A refused claim
+    or a version mismatch is not tried again."""
+    from .session import ClaimDenied, SessionError
+    from .transport import TransportError
+    delays = CONNECT_RETRY_DELAYS_S if delays is None else delays
+    for attempt in range(len(delays) + 1):
+        try:
+            await session.connect()
+            return
+        except ClaimDenied:
+            raise
+        except (TransportError, SessionError, asyncio.TimeoutError) as error:
+            if attempt == len(delays) or 'newer' in str(error):
+                raise
+            log.write('connect_retry', try_number=attempt + 1, wait_s=delays[attempt], error=type(error).__name__)
+            await asyncio.sleep(delays[attempt])

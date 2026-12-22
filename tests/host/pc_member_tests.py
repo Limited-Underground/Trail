@@ -19,10 +19,13 @@ FIXTURES = ROOT / 'tests' / 'fixtures'
 sys.path.insert(0, str(ROOT / 'tools'))
 
 from pc_member import codec, session as session_module  # noqa: E402
-from pc_member.boards import BoardBook  # noqa: E402
+from pc_member.boards import BoardBook, connect_with_retry  # noqa: E402
+from pc_member.transport import TransportError, describe  # noqa: E402
 from pc_member.codec import ConfigKind, FrameKind, Fragment  # noqa: E402
 from pc_member.eventlog import EventLog, MemoryLog, redact  # noqa: E402
 from pc_member.session import REPLY_KINDS, ClaimDenied, MemberSession, SessionError  # noqa: E402
+
+session_module.QUIET_BEFORE_CLOSE_S = 0.01  # the fake board is quiet at once; LinkTests checks the real wait
 
 
 def csv_rows(name: str) -> dict[str, bytes]:
@@ -244,6 +247,7 @@ class FakeBoard:
         self.silent_kinds: set[int] = set()
         self.name = 'Board C'
         self.handlers = {}  # kind -> fn(payload) -> reply payload (groups, direct chats, location)
+        self.times: list = []
 
     def info(self) -> bytes:
         self.info_reads += 1
@@ -282,6 +286,12 @@ class FakeBoard:
         if frame.kind in self.handlers:
             out = self.handlers[frame.kind](frame.payload)
             return [] if out is None else [reply(REPLY_KINDS[frame.kind], out)]
+        if frame.kind == ConfigKind.TIME_REQUEST:
+            t = codec.decode_time(frame.payload)
+            self.times.append(t)
+            if t.kind == 1:
+                return [reply(ConfigKind.TIME_RESPONSE, codec.encode_time(codec.TimePayload(2, challenge=0x5150)))]
+            return [reply(ConfigKind.TIME_RESPONSE, codec.encode_time(codec.TimePayload(4, 0, 0, t.challenge)))]
         if frame.kind == ConfigKind.NAME_REQUEST:
             return [reply(ConfigKind.NAME_RESPONSE, codec.encode_name(codec.NamePayload(0x81, 3, self.name)))]
         if frame.kind == ConfigKind.PROFILE_REQUEST:
@@ -362,7 +372,8 @@ class SessionTests(unittest.TestCase):
         log = run(scenario())
         kinds = [(f.kind, f.minor, f.exchange_id) for f in board.requests]
         self.assertEqual(kinds, [(FrameKind.AUTHORIZATION_CLAIM_START, 0, 1), (FrameKind.SNAPSHOT_REQUEST, 5, 1),
-                                 (ConfigKind.COMPAT_REQUEST, 5, 2)])
+                                 (ConfigKind.COMPAT_REQUEST, 5, 2), (ConfigKind.TIME_REQUEST, 5, 3),
+                                 (ConfigKind.TIME_REQUEST, 5, 4)])
         self.assertTrue(all(f.session_nonce == NONCE for f in board.requests))
         self.assertEqual(board.info_reads, 2)
         self.assertIn('ready', log.events())
@@ -618,6 +629,118 @@ class RegionAndNameTests(unittest.TestCase):
         self.assertEqual((name, state['name_rev']), ('Trail Bench 3', 4))
         self.assertEqual(profile.kind, 0x81)
         self.assertEqual(out.getvalue().count('saved: Trail Bench 3'), 2)
+
+
+class LinkTests(unittest.TestCase):
+    """Bench finding 2026-12-22: repeated connects failing with an empty "error:", and no time on board C."""
+
+    def test_time_is_sent_after_ready(self):
+        board = FakeBoard()
+        log = MemoryLog()
+
+        async def go():
+            member = MemberSession(lambda f, d: FakeLink(board, f, d), log, auto_reconnect=False)
+            await member.connect()
+            await member.close()
+        run(go())
+        self.assertEqual([t.kind for t in board.times], [1, 3])
+        sent = board.times[1]
+        self.assertEqual((sent.format, sent.challenge), (2, 0x5150))
+        self.assertLess(sent.local_second, 86400)
+        self.assertIn('time_sync', log.events())
+        self.assertLess(log.events().index('ready'), log.events().index('time_sync'))
+
+    def test_time_vectors(self):
+        rows = [r for r in tsv_rows('companion_configuration_v03.tsv') if r[0].startswith('carry_time-frame')]
+        self.assertTrue(rows)
+        for name, _kind, accepted, hex_text, *_ in rows:
+            frame = codec.decode_fragment(bytes.fromhex(hex_text))
+            if accepted == '1':
+                self.assertIsNotNone(codec.decode_time(frame.payload), name)
+                self.assertEqual(codec.encode_time(codec.decode_time(frame.payload)), frame.payload, name)
+
+    def test_close_waits_for_a_quiet_board(self):
+        board = FakeBoard()
+        saved = session_module.QUIET_BEFORE_CLOSE_S
+        session_module.QUIET_BEFORE_CLOSE_S = 0.3
+
+        async def go():
+            member = MemberSession(lambda f, d: FakeLink(board, f, d), MemoryLog(), auto_reconnect=False)
+            await member.connect()
+            loop = asyncio.get_running_loop()
+            start = loop.time()
+            await member.close()
+            return loop.time() - start
+        try:
+            waited = run(go())
+        finally:
+            session_module.QUIET_BEFORE_CLOSE_S = saved
+        self.assertGreaterEqual(waited, 0.2)
+        self.assertLess(waited, session_module.QUIET_LIMIT_S)
+        self.assertTrue(board.links[-1].closed)
+
+    def test_failed_open_closes_the_link_and_logs_why(self):
+        board = FakeBoard()
+        log = MemoryLog()
+
+        class Failing(FakeLink):
+            async def open(self):
+                raise TransportError('the board dropped the link during connect (TimeoutError)')
+
+        async def go():
+            member = MemberSession(lambda f, d: Failing(board, f, d), log, auto_reconnect=False)
+            with self.assertRaises(TransportError):
+                await member.connect()
+        run(go())
+        self.assertTrue(board.links[-1].closed)
+        failed = [r for r in log.records if r['event'] == 'connect_failed'][0]
+        self.assertEqual(failed['error'], 'TransportError')
+
+    def test_describe_never_empty(self):
+        self.assertEqual(describe(TimeoutError(), 'connect', True),
+                         'the board dropped the link during connect (TimeoutError)')
+        self.assertEqual(describe(OSError('access denied'), 'subscribe', False),
+                         'subscribe failed (OSError: access denied)')
+
+    def test_first_connect_is_retried(self):
+        log = MemoryLog()
+
+        class Flaky:
+            def __init__(self):
+                self.calls = 0
+
+            async def connect(self):
+                self.calls += 1
+                if self.calls < 3:
+                    raise TransportError('the board dropped the link during connect (TimeoutError)')
+        flaky = Flaky()
+        run(connect_with_retry(flaky, log, delays=(0.01, 0.01)))
+        self.assertEqual(flaky.calls, 3)
+        self.assertEqual([r['try_number'] for r in log.records if r['event'] == 'connect_retry'], [1, 2])
+
+        class Denied:
+            calls = 0
+
+            async def connect(self):
+                Denied.calls += 1
+                raise ClaimDenied('refused')
+        with self.assertRaises(ClaimDenied):
+            run(connect_with_retry(Denied(), log, delays=(0.01,)))
+        self.assertEqual(Denied.calls, 1)
+
+    def test_cli_error_line_is_never_empty(self):
+        from pc_member import cli
+
+        async def fails(_args):
+            raise TimeoutError()
+        saved = cli.cmd_boards
+        cli.cmd_boards = fails
+        try:
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(cli.main(['boards']), 1)
+        finally:
+            cli.cmd_boards = saved
+        self.assertEqual(err.getvalue().strip(), 'error: TimeoutError')
 
 
 if __name__ == '__main__':

@@ -13,6 +13,7 @@ The link is anything with open/read_info/write/close (transport.BleLink, or a fa
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import dataclass
 from typing import Callable, Optional
 
@@ -22,6 +23,8 @@ from .codec import ConfigKind, FrameKind, Fragment
 CLAIM_TIMEOUT_S = 30.0
 REQUEST_TIMEOUT_S = 6.0
 NEGOTIATION_TIMEOUT_S = 15.0
+QUIET_BEFORE_CLOSE_S = 1.0  # let the board finish sending before the link goes (I-462)
+QUIET_LIMIT_S = 4.0
 RECONNECT_DELAYS_S = (1.0, 2.0, 4.0)
 RECONNECT_PERIOD_S = 15.0
 
@@ -31,6 +34,7 @@ REPLY_KINDS = {
     FrameKind.ACTION_REQUEST: FrameKind.ACTION_RESULT,
     ConfigKind.NAME_REQUEST: ConfigKind.NAME_RESPONSE,
     ConfigKind.REGION_REQUEST: ConfigKind.REGION_RESPONSE,
+    ConfigKind.TIME_REQUEST: ConfigKind.TIME_RESPONSE,
     ConfigKind.PROFILE_REQUEST: ConfigKind.PROFILE_RESPONSE,
     ConfigKind.PARAMETERS_REQUEST: ConfigKind.PARAMETERS_RESPONSE,
     ConfigKind.LOCATION_REQUEST: ConfigKind.LOCATION_RESPONSE,
@@ -86,6 +90,8 @@ class MemberSession:
         self.compat: Optional[codec.CompatReply] = None
         self.connections = 0
         self.on_ready: list[Callable[[], None]] = []
+        self.sync_time_on_ready = True
+        self._last_frame_at = 0.0
 
     # ---------------------------------------------------------------- connection
 
@@ -102,10 +108,12 @@ class MemberSession:
         self._pending.clear()
         self._claim_queue = asyncio.Queue()
         self._log.write('link_open')
-        await link.open()
         try:
+            await link.open()
+            self._log.write('link_up')
             await asyncio.wait_for(self._negotiate(link), CLAIM_TIMEOUT_S + 3 * NEGOTIATION_TIMEOUT_S)
-        except BaseException:
+        except BaseException as error:
+            self._log.write('connect_failed', error=type(error).__name__, detail=str(error)[:200])
             await self._drop_link()
             raise
         self.connections += 1
@@ -114,6 +122,11 @@ class MemberSession:
                         compatibility=self.compat.status if self.compat else None)
         for callback in list(self.on_ready):
             callback()
+        if self.sync_time_on_ready:
+            try:
+                await self.sync_time()
+            except (SessionError, asyncio.TimeoutError) as error:
+                self._log.write('time_sync_failed', error=str(error)[:120])
 
     async def _negotiate(self, link) -> None:
         info = codec.decode_authorization_info(await link.read_info())
@@ -187,6 +200,8 @@ class MemberSession:
         self._closing = True
         if self._reconnect_task is not None:
             self._reconnect_task.cancel()
+        if self._ready.is_set():
+            await self._wait_quiet()
         await self._drop_link()
         self._log.write('closed')
 
@@ -238,7 +253,19 @@ class MemberSession:
 
     # ---------------------------------------------------------------- frames
 
+    async def _wait_quiet(self) -> None:
+        """Close only once the board has sent nothing for a moment, so no indication is cut off mid-flight."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + QUIET_LIMIT_S
+        while loop.time() < deadline:
+            async with self._lock:
+                idle = loop.time() - self._last_frame_at
+            if idle >= QUIET_BEFORE_CLOSE_S and not self._pending:
+                return
+            await asyncio.sleep(max(0.05, QUIET_BEFORE_CLOSE_S - idle))
+
     def _on_frame(self, data: bytes) -> None:
+        self._last_frame_at = asyncio.get_running_loop().time()
         frame = codec.decode_fragment(data)
         if frame is None:
             self._log.write('frame_malformed', bytes=len(data))
@@ -311,6 +338,20 @@ class MemberSession:
         if reply is None or reply.kind != 0x81:
             raise SessionError('malformed name reply')
         return reply.name or None
+
+    async def sync_time(self) -> bool:
+        """The app's display clock: ask, answer the challenge with this PC's local time of day (24-hour)."""
+        first = codec.decode_time(await self.request(ConfigKind.TIME_REQUEST, codec.encode_time(codec.TimePayload(1))))
+        if first is None or first.kind != 2:
+            raise SessionError('malformed time reply')
+        now = time.localtime()
+        second = now.tm_hour * 3600 + now.tm_min * 60 + now.tm_sec
+        result = codec.decode_time(await self.request(ConfigKind.TIME_REQUEST, codec.encode_time(
+            codec.TimePayload(3, 0, 2, first.challenge, second))))
+        if result is None or result.kind != 4 or (result.code == 0 and result.challenge != first.challenge):
+            raise SessionError('malformed time reply')
+        self._log.write('time_sync', result='set' if result.code == 0 else f'refused {result.code}')
+        return result.code == 0
 
     async def set_device_name(self, name: str) -> codec.NamePayload:
         """The app's "Your name": read the revision, then write with it."""

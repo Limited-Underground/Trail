@@ -19,6 +19,16 @@ SETUP_CODE_ALPHABET = set('23456789ABCDEFGHJKLMNPQRSTUVWXYZ')
 MINIMUM_ATT_MTU = 151
 
 
+def describe(error: BaseException, step: str, dropped: bool) -> str:
+    """One line for the bench: the step, whether the board dropped the link, and the error's type and text."""
+    text = str(error).strip()
+    kind = type(error).__name__
+    detail = f'{kind}: {text}' if text else kind
+    if dropped:
+        return f'the board dropped the link during {step} ({detail})'
+    return f'{step} failed ({detail})'
+
+
 class TransportError(Exception):
     pass
 
@@ -63,6 +73,23 @@ async def is_paired(address: str) -> bool:
         return False
     try:
         return bool(device.device_information.pairing.is_paired)
+    finally:
+        device.close()
+
+
+async def link_state(address: str) -> dict:
+    """What Windows thinks of the board before a connect (for the log): paired, and connected at the OS level.
+    A board Windows no longer has a bond for, or one Windows still holds a link to, explains a failing connect."""
+    try:
+        from winrt.windows.devices.bluetooth import BluetoothConnectionStatus, BluetoothLEDevice
+        device = await BluetoothLEDevice.from_bluetooth_address_async(_address_int(address))
+    except Exception as error:  # noqa: BLE001 - diagnostics only
+        return {'windows_state': type(error).__name__}
+    if device is None:
+        return {'windows_state': 'unknown device'}
+    try:
+        return {'windows_paired': bool(device.device_information.pairing.is_paired),
+                'windows_connected': device.connection_status == BluetoothConnectionStatus.CONNECTED}
     finally:
         device.close()
 
@@ -154,19 +181,33 @@ class BleLink:
         return self._client.mtu_size if self._client else 23
 
     async def open(self, timeout: float = 20.0) -> None:
+        """Connect, check the service and MTU, subscribe to Stream. On any failure the WinRT link is closed
+        before the error is raised, and the error says which step failed (I-462: an empty "error:")."""
         from bleak import BleakClient
-        client = BleakClient(self.address, disconnected_callback=lambda _c: self._on_disconnect(), timeout=timeout)
-        await client.connect()
+        self.dropped = False
+
+        def dropped(_client) -> None:
+            self.dropped = True
+            self._on_disconnect()
+        client = BleakClient(self.address, disconnected_callback=dropped, timeout=timeout)
         self._client = client
-        services = client.services
-        for uuid in (PROTOCOL_INFO_UUID, COMMAND_UUID, STREAM_UUID):
-            if services.get_characteristic(uuid) is None:
-                await self.close()
-                raise TransportError('board does not have the MeshTrail companion service')
-        if client.mtu_size < MINIMUM_ATT_MTU:
+        step = 'connect'
+        try:
+            await client.connect()
+            step = 'service check'
+            services = client.services
+            for uuid in (PROTOCOL_INFO_UUID, COMMAND_UUID, STREAM_UUID):
+                if services.get_characteristic(uuid) is None:
+                    raise TransportError('the board does not have the MeshTrail companion service')
+            if client.mtu_size < MINIMUM_ATT_MTU:
+                raise TransportError(f'ATT MTU {client.mtu_size} is below {MINIMUM_ATT_MTU}')
+            step = 'subscribe'
+            await client.start_notify(STREAM_UUID, lambda _c, data: self._on_frame(bytes(data)))
+        except BaseException as error:
             await self.close()
-            raise TransportError(f'ATT MTU {client.mtu_size} is below {MINIMUM_ATT_MTU}')
-        await client.start_notify(STREAM_UUID, lambda _c, data: self._on_frame(bytes(data)))
+            if isinstance(error, TransportError) or not isinstance(error, Exception):
+                raise
+            raise TransportError(describe(error, step, self.dropped)) from error
 
     async def read_info(self) -> bytes:
         return bytes(await self._client.read_gatt_char(PROTOCOL_INFO_UUID))
@@ -178,6 +219,6 @@ class BleLink:
         client, self._client = self._client, None
         if client is not None:
             try:
-                await client.disconnect()
-            except Exception:
+                await asyncio.wait_for(client.disconnect(), 10.0)
+            except Exception:  # noqa: BLE001 - closing: nothing more to do
                 pass

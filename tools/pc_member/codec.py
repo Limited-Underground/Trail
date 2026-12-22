@@ -341,6 +341,8 @@ def decode_status_snapshot(b: bytes) -> Optional[StatusSnapshot]:
 class ConfigKind:
     NAME_REQUEST = 0x04
     NAME_RESPONSE = 0x86
+    TIME_REQUEST = 0x05
+    TIME_RESPONSE = 0x87
     REGION_REQUEST = 0x06
     REGION_RESPONSE = 0x88
     PROFILE_REQUEST = 0x08
@@ -408,6 +410,41 @@ def decode_name(b: bytes) -> Optional[NamePayload]:
         return None
     p = NamePayload(b[5], u64(b, 8), name, b[6])
     return p if _name_valid(p) else None
+
+
+# Display time (companion_configuration_codec.cpp, BleConfigurationSession.synchronizeTime): OTTC v1, 24 bytes.
+# 1 ask -> 2 challenge; 3 local second of day with the challenge -> 4 result (code 0: set).
+@dataclass(frozen=True)
+class TimePayload:
+    kind: int
+    code: int = 0
+    format: int = 0  # 1: 12-hour clock, 2: 24-hour clock
+    challenge: int = 0
+    local_second: int = 0
+
+
+def _time_valid(t: TimePayload) -> bool:
+    if not 0 <= t.code <= 8 or not 0 <= t.challenge < 2 ** 64:
+        return False
+    return {
+        1: t.code == 0 and t.format == 0 and t.challenge == 0 and t.local_second == 0,
+        2: t.code == 0 and t.format == 0 and t.challenge != 0 and t.local_second == 0,
+        3: t.code == 0 and t.format in (1, 2) and t.challenge != 0 and 0 <= t.local_second < 86400,
+        4: t.format == 0 and t.local_second == 0 and (t.code != 0 or t.challenge != 0),
+    }.get(t.kind, False)
+
+
+def encode_time(t: TimePayload) -> Optional[bytes]:
+    if not _time_valid(t):
+        return None
+    return b'OTTC' + bytes([1, t.kind, t.code, t.format]) + le(t.challenge, 8) + le(t.local_second, 4) + bytes(4)
+
+
+def decode_time(b: bytes) -> Optional[TimePayload]:
+    if len(b) != 24 or b[:4] != b'OTTC' or b[4] != 1 or any(b[20:]):
+        return None
+    t = TimePayload(b[5], b[6], b[7], u64(b, 8), int.from_bytes(b[16:20], 'little'))
+    return t if _time_valid(t) else None
 
 
 # Radio region selection (companion_configuration_codec.cpp, CompanionConfigurationCodec.kt): OTRC v1, 24 bytes.

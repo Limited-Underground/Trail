@@ -18,6 +18,7 @@ snapshot, version check, then one request at a time.
 | Direct chats, location sharing, a fixed test position | OT-0604 |
 | A test page in the browser (Messages, Group, Device) for testing without a terminal | OT-0612 |
 | Radio region (US915), "Your name" and "Nearby name" for a new board | OT-0614 |
+| Sends this PC's time of day to the board, as the app does; clean close and connect retries | OT-0615 |
 
 Not tried on a board yet: the first hardware run is the coordinator's, with the owner present.
 
@@ -53,6 +54,18 @@ python tools/pc_member run board-c steps.txt
 - `run`: the same commands from a file, one per line; `wait SECONDS` pauses.
 - `listen on` shows new texts and delivery changes in the background; `watch SECONDS` does the same for a while.
 - `-v` prints every log record as it is written.
+
+### When connecting fails
+
+- After the claim the tool sends this PC's local time of day to the board (24-hour clock), as the app does on
+  every connection, so the board's screen shows the time.
+- The first connect is tried three times (again after 3 and 6 seconds). The error line says which step failed
+  and whether the board dropped the link, for example
+  `error: the board dropped the link during connect (TimeoutError)`.
+- Before closing, the tool waits until the board has sent nothing for a second, so no reply is cut off.
+- Prefer one `shell` (or the test page) to many separate `status` and `run` calls: each of those connects and
+  disconnects once, and on 2026-12-22 board C stopped accepting connects after a few such cycles until its RST
+  button was pressed (I-462).
 
 ### Setting up a new board
 
