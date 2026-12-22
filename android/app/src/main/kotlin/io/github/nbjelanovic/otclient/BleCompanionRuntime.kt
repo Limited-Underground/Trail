@@ -76,6 +76,11 @@ internal const val ACTION_RESULT_TIMEOUT_MILLIS = 10_000L
  * reconnects quietly once on a new connection; a second refusal within this time shows the error.
  */
 internal const val AUTHORIZATION_RECONNECT_WINDOW_MILLIS = 120_000L
+/**
+ * I-455 (2026-12-22 bench): a saved board that refused this connection's requests is tried again by itself this
+ * often, slower than a board not found, so a board that keeps refusing is not asked in a loop.
+ */
+internal const val REFUSED_SAVED_BOARD_RETRY_MILLIS = 60_000L
 internal const val GROUP_CHAT_POLL_MILLIS = 5_000L
 /** Location reads and the phone's fix are looked at this often while the device is connected (D-287). */
 internal const val LOCATION_TICK_MILLIS = 5_000L
@@ -1484,8 +1489,13 @@ class BleCompanionRuntime(
         when (failed.connectionDiagnostic) {
             BleConnectionDiagnostic.GATT_PERMISSION_REVOKED,
             BleConnectionDiagnostic.GATT_SECURITY_REJECTED,
-            BleConnectionDiagnostic.GATT_BOND_REQUIRED,
-            BleConnectionDiagnostic.GATT_AUTHORIZATION_REJECTED -> return false
+            BleConnectionDiagnostic.GATT_BOND_REQUIRED -> return false
+            // I-455 (2026-12-22 bench): the board refused a request on a connection it had accepted ("Couldn't ask
+            // your device to approve this phone"). After board B restarted the S24 stayed on that error for about
+            // 5 minutes, and Scan again connected at once. The board refusing this phone itself is a Denied claim,
+            // which still stops every retry; a refused request is tried again, every minute.
+            BleConnectionDiagnostic.GATT_AUTHORIZATION_REJECTED ->
+                return failed.reason == BleRuntimeFailure.AUTHORIZATION_UNAVAILABLE
             else -> Unit
         }
         return when (failed.reason) {
@@ -1508,7 +1518,9 @@ class BleCompanionRuntime(
         val delays = SAVED_BOARD_RETRY_DELAYS_MILLIS
         val delay = delays[savedBoardRetryStep.coerceAtMost(delays.size - 1)]
         savedBoardRetryStep = (savedBoardRetryStep + 1).coerceAtMost(delays.size)
-        armSavedBoardRetry(delay)
+        val refused = (next as? BleRuntimeState.Failed)?.connectionDiagnostic ==
+            BleConnectionDiagnostic.GATT_AUTHORIZATION_REJECTED
+        armSavedBoardRetry(if (refused) REFUSED_SAVED_BOARD_RETRY_MILLIS else delay)
     }
 
     /** Foreground return, Bluetooth on: reset the backoff and try at once (through the scheduler). */
