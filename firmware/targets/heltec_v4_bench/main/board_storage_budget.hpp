@@ -4,6 +4,7 @@
 
 #include "opentrail/durable_group_roster.hpp"
 #include "opentrail/group_join_claims.hpp"
+#include "opentrail/group_kept_inbox.hpp"
 #include "opentrail/group_message_numbers.hpp"
 #include "opentrail/group_pair_records.hpp"
 #include "opentrail/group_qr_pair_lanes.hpp"
@@ -107,7 +108,12 @@ inline constexpr std::size_t kGroupReceiveEntries =
     delivery::GroupReceiveState::kRetainedSenders * blob_entries(delivery::GroupReceiveState::kStorageRecordBytes) + 1;
 // I-199 (D-307): 8 number records and 40 receive histories (were 4 and 20): +324.
 static_assert(kGroupNumberEntries == 49 && kGroupReceiveEntries == 601);
-inline constexpr std::size_t kMessagingEntries = kQrLaneNamespaceEntries + kGroupNumberEntries + kGroupReceiveEntries;
+// D-377 (I-465): 16 received texts kept until the phone collects them (ot_group_in).
+inline constexpr std::size_t kGroupInboxEntries =
+    delivery::GroupKeptInbox::kSlots * blob_entries(delivery::GroupKeptInbox::kRecordBytes) + 1;
+static_assert(kGroupInboxEntries == 129);
+inline constexpr std::size_t kMessagingEntries =
+    kQrLaneNamespaceEntries + kGroupNumberEntries + kGroupReceiveEntries + kGroupInboxEntries;
 inline constexpr std::size_t kStagingEntries = 512;
 inline constexpr std::size_t kResidentEntries = kActiveEntries - kFormatSealEntries + kGroupPairEntries +
     kQrPairEntries + kDirectEntries + kMessagingEntries;
@@ -116,12 +122,13 @@ inline constexpr std::size_t kPlanningEntries = kResidentEntries + kReceiptEntri
 static_assert(kPairingTupleCount == 899 && kPairingEntries == 4'495);
 // I-158: roster format 2 records (1,123 bytes) add 5 entries per group, 20 in all.
 static_assert(kJoinClaimEntries == 19 && kActiveEntries == 4'727);
-static_assert(kMessagingEntries == 651);
+static_assert(kMessagingEntries == 780);
 // I-159: introduced pair records in two namespaces (+1) and the QR pair keys
 // and lanes counted on their own (+985): +986.
 // #546 review: the pair key stage record: +26.
 static_assert(kQrPairEntries == 1'011);
-static_assert(kResidentEntries == 13'252 && kPlanningEntries == 14'124);
+// D-377 (I-465): the kept received texts: +129.
+static_assert(kResidentEntries == 13'381 && kPlanningEntries == 14'253);
 static_assert(kFormatSealEntries <= kStagingEntries && kPlanningEntries < kLimit);
 
 // used and available are validated native partition statistics. A replacement

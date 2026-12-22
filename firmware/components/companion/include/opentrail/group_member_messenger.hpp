@@ -41,6 +41,7 @@
 #include "opentrail/group_frame.hpp"
 #include "opentrail/group_member_leave.hpp"
 #include "opentrail/group_introduced_pairs.hpp"
+#include "opentrail/group_kept_inbox.hpp"
 #include "opentrail/group_message_numbers.hpp"
 #include "opentrail/group_pair_channel.hpp"
 #include "opentrail/group_qr_pair_keys.hpp"
@@ -175,6 +176,9 @@ public:
     // newer membership): the kept record goes, and pair keys a Stop Trust left
     // for it stay (they may already be the new join's).
     virtual void leave_dropped(std::uint64_t group) { (void)group; }
+    // D-377 part 1 (I-465): where received texts are kept until the phone
+    // collects them (GroupKeptInbox). Null keeps them in RAM only, as before.
+    [[nodiscard]] virtual persistence::PersistentKvBackend* inbox_storage() { return nullptr; }
     // I-314: a member board holds the admin's "group ended" roster and the
     // admin has gone quiet on that pair (it has the member's ACK): the
     // group's pair keys can go. True once they are gone.
@@ -254,6 +258,9 @@ public:
             positions_dropped_at_launch{0};
         // D-337: leave requests sent and acknowledged (member), taken (admin).
         std::uint32_t leaves_sent{0}, leaves_acknowledged{0}, leaves_taken{0};
+        // D-377 (I-465): texts refused (no ACK) because every kept slot holds
+        // a text the phone has not collected; the sender tries again.
+        std::uint32_t inbox_full{0};
     };
     // A member's last received position (I-212).
     struct Pin {
@@ -279,6 +286,11 @@ public:
     [[nodiscard]] std::optional<Delivery> end_progress(std::uint64_t group);
     // The oldest kept text with a serial above `after`.
     [[nodiscard]] bool next_inbound(std::uint32_t after, Inbound& out) const;
+    // D-377 (I-465): the phone holds every text up to `after`; with kept
+    // storage, those leave it. Serials grow across restarts there.
+    void collect_inbound(std::uint32_t after);
+    // I-160: Clear drops the group's kept texts. False when they could not go.
+    [[nodiscard]] bool forget_inbound(std::uint64_t group);
     // I-212: the members of `group` whose position this board holds, in pair
     // order; `index` picks one. Only positions under this board's current
     // roster, with a location rule that is not off.
@@ -393,6 +405,9 @@ private:
 
     static bool admit(void* context, protocol::v1::View plain);
     [[nodiscard]] bool admit_plain(std::size_t pair, protocol::v1::View plain);
+    // D-377 (I-465): a text is checked, numbered and kept before its ACK.
+    [[nodiscard]] bool take_text(std::size_t pair, protocol::v1::View plain);
+    [[nodiscard]] delivery::GroupKeptInbox* kept_inbox();
     void delivered(std::size_t pair, protocol::v1::View plain);
     [[nodiscard]] bool provision_history(const Pair& state);
     void refresh(std::uint64_t now_ms);
@@ -423,6 +438,7 @@ private:
     std::array<std::optional<Live>, kLive> live_{};
     std::array<Sent, kSent> sent_{};
     std::array<Inbound, kInbox> inbox_{};
+    std::optional<delivery::GroupKeptInbox> kept_;
     std::array<Assembly, persistence::GroupQrPairKeys::kGroups> assemblies_{};
     std::array<Numbers, persistence::GroupQrPairKeys::kGroups> numbers_{};
     struct ViewCache {

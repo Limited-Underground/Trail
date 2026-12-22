@@ -1034,6 +1034,14 @@ $builds = @(
         )
     },
     @{
+        Name = 'kept received group texts (D-377 part 1, I-465)'
+        Output = Join-Path $buildDirectory 'group_kept_inbox_tests.exe'
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\components\delivery\src\group_kept_inbox.cpp'),
+            (Join-Path $projectRoot 'tests\host\group_kept_inbox_tests.cpp')
+        )
+    },
+    @{
         Name = 'durable group receive window (V1 pairwise groups, step 3b)'
         Output = Join-Path $buildDirectory 'group_receive_state_tests.exe'
         Sources = @(
