@@ -43,7 +43,7 @@ python tools/pc_member run board-c steps.txt
   code. The tool finds it, Windows asks for the six-digit passkey on the board's screen, and the tool claims the
   board as this PC's. A board has one owner: after this, board C belongs to the PC, not to a phone.
   If the tool's pairing fails, pairing in Windows Settings (Bluetooth, Add device) works too; then run
-  `pair board-c --address AA:BB:CC:DD:EE:FF` to save the label and claim.
+  `pair board-c --address XX:XX:XX:XX:XX:XX` to save the label and claim.
 - `shell`: stays connected and takes the commands `help` lists. If the board restarts, the tool reconnects by
   itself (after 1, 2 and 4 seconds, then every 15 seconds) and runs the claim again.
 - `run`: the same commands from a file, one per line; `wait SECONDS` pauses.
