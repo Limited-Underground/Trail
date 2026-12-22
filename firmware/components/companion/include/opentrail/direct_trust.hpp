@@ -31,8 +31,8 @@
 // factory reset): magic 4, flags 1 (bit 0 contacts-only), 3 zero, the next
 // order number u32, 4 zero, then kTrusted entries of identity key 32, own
 // half 16, their half 16, sent u32, seen u32 and order u32 (an all-zero entry
-// is empty). When the list is full, the oldest entry whose device has no chat
-// on this board goes. A record of an earlier layout (OTT1, OTT2 from earlier
+// is empty). When the list is full (kContacts used entries, I-376), the oldest
+// entry whose device has no chat on this board goes. A record of an earlier layout (OTT1, OTT2 from earlier
 // builds of this work) reads as unreadable and fails closed.
 //
 // D-328 (I-415): Remove from contacts keeps the entry as removed: not trusted
@@ -71,6 +71,14 @@ public:
 class DirectTrust final {
 public:
     static constexpr std::size_t kTrusted = 32;
+    // I-376 (bench 2026-12-16): default NVS has about 120 free entries on the
+    // board, and each used entry takes about five (its own 76-byte key), so
+    // the record holds at most kContacts used entries (removed ones count:
+    // they keep their key too). The layout keeps kTrusted places, so records
+    // of earlier builds read as they are; a list already above kContacts gives
+    // up its oldest entry for each new one until it is back under the cap.
+    static constexpr std::size_t kContacts = 20;
+    static_assert(kContacts <= kTrusted);
     static constexpr std::size_t kHeaderBytes = 16;
     static constexpr std::size_t kEntryBytes = 76;
     static constexpr std::size_t kRecordBytes = kHeaderBytes + kTrusted * kEntryBytes;
@@ -177,13 +185,16 @@ public:
         Entry* place = nullptr;
         for (auto& e : entries_)
             if (e.key == key) place = &e;
-        if (place == nullptr) {
+        const auto used = static_cast<std::size_t>(
+            std::count_if(entries_.begin(), entries_.end(), [](const Entry& e) { return nonzero(e.key); }));
+        if (place == nullptr && used < kContacts) {
             for (auto& e : entries_)
                 if (!nonzero(e.key)) { place = &e; break; }
         }
         if (place == nullptr) {
             for (auto& e : entries_) {
-                if (in_use(e.key)) continue;
+                // Only a used entry gives up its place (at the cap, empty places stay empty).
+                if (!nonzero(e.key) || in_use(e.key)) continue;
                 if (place == nullptr || e.order < place->order) place = &e;
             }
         }

@@ -1187,13 +1187,14 @@ void trust_is_seeded_bounded_and_fails_closed() {
     f.trust_store.fail_save = false;
     f.restart();
     CHECK(f.trust->contains(contact(1).peer));
-    for (std::uint8_t i = 0; i < DirectTrust::kTrusted + 4; ++i) {
+    for (std::uint8_t i = 0; i < DirectTrust::kContacts + 4; ++i) {
         DirectTrustKey key{};
         key[0] = 0x80;
         key[1] = i;
         CHECK(f.trust->add(key, [&](const DirectTrustKey& k) { return f.owner->trusted(k) && k == contact(1).peer; }));
     }
-    CHECK(f.trust->size() == DirectTrust::kTrusted && f.trust->contains(contact(1).peer));
+    // I-376: at most kContacts entries (default NVS room on the board).
+    CHECK(f.trust->size() == DirectTrust::kContacts && f.trust->contains(contact(1).peer));
     DirectTrustKey oldest{};
     oldest[0] = 0x80;
     CHECK(!f.trust->contains(oldest));  // the oldest without a chat went first
@@ -1700,8 +1701,36 @@ void people_nearby_reads_the_catalog_and_trust() {
     CHECK(!without.contacts_only());
 }
 
+// I-376: a record of an earlier build with more than kContacts entries reads
+// as it is; each new contact then takes the place of the oldest one without a
+// chat, so the list never grows further.
+void trust_list_above_the_cap_reads_and_shrinks() {
+    TrustStore store;
+    std::array<std::uint8_t, DirectTrust::kRecordBytes> record{};
+    const char magic[] = {'O', 'T', 'T', '3'};
+    std::copy(magic, magic + 4, record.begin());
+    constexpr std::uint8_t kOld = DirectTrust::kContacts + 4;
+    record[8] = kOld;  // next order (little-endian u32)
+    for (std::uint8_t i = 0; i < kOld; ++i) {
+        auto* e = record.data() + DirectTrust::kHeaderBytes + i * DirectTrust::kEntryBytes;
+        e[0] = 0x90;
+        e[1] = i;
+        e[72] = static_cast<std::uint8_t>(i + 1);  // order
+    }
+    store.durable = record;
+    DirectTrust trust{store};
+    CHECK(trust.load() && trust.healthy() && trust.size() == kOld);
+    DirectTrustKey fresh{};
+    fresh[0] = 0xa0;
+    CHECK(trust.add(fresh, [](const DirectTrustKey&) { return false; }));
+    DirectTrustKey oldest{};
+    oldest[0] = 0x90;
+    CHECK(trust.size() == kOld && trust.contains(fresh) && !trust.contains(oldest));
+}
+
 int main() {
     const std::pair<const char*, void (*)()> tests[] = {
+        {"I-376 a trust list above the cap reads and shrinks", &trust_list_above_the_cap_reads_and_shrinks},
         {"route and review are not consent", &route_and_review_are_not_consent},
         {"consent and peer proof", &consent_and_peer_proof_precede_traffic},
         {"paired owners and peer decline (simulated F5)", &paired_owners_require_both_votes},
