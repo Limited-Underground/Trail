@@ -148,13 +148,22 @@ internal fun V1GroupListButtons(
     }
 }
 
-/** 2.6: one group on the list: its name and a chevron; tapping it opens the group's page. */
+/**
+ * 2.6: one group on the list: its name and a chevron; tapping it opens the group's page. I-446: a group that is no
+ * longer live here ([status]: ended, removed, leaving) says so under its name.
+ */
 @Composable
-internal fun V1GroupListRow(name: String, onOpen: () -> Unit) {
+internal fun V1GroupListRow(name: String, status: String? = null, onOpen: () -> Unit) {
     Card(onClick = onOpen, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.bodyLarge)
+                status?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             V1GroupChevron()
         }
     }

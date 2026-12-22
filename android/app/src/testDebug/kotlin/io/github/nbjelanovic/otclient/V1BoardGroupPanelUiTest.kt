@@ -320,6 +320,33 @@ class V1BoardGroupPanelUiTest {
         }
     }
 
+    /** I-446: the list says which groups are no longer live here, and a Leave is followed by reads until it lands. */
+    @Test fun theListMarksLeftRemovedAndEndedGroupsAndReadsAgainWhileALeaveWaits() {
+        names.save(GROUP, "Crew", administrator = false)
+        val group = sampleRoster()
+        val state = mutableStateOf(readState(group).copy(leaving = setOf(GROUP)))
+        val actions = mutableListOf<V1BoardGroupAction>()
+        show(state, actions)
+        ui.onNodeWithText("Leaving").assertExists()
+        ui.runOnIdle { actions.clear() }
+        ui.mainClock.advanceTimeBy(LEAVE_POLL_MS + 500)
+        ui.runOnIdle { assertTrue(V1BoardGroupAction.Refresh in actions) }
+        // The administrator's device took this one off: the read shows the group as removed, and the reads stop.
+        ui.runOnIdle { state.value = readState(sampleRoster(distrusted = true)); actions.clear() }
+        ui.onNodeWithText("Removed from this device").assertExists()
+        ui.onNodeWithText("Leaving").assertDoesNotExist()
+        ui.mainClock.advanceTimeBy(3 * LEAVE_POLL_MS)
+        ui.runOnIdle { assertTrue(V1BoardGroupAction.Refresh !in actions) }
+        openGroup("Crew")
+        ui.onNodeWithText("Clear").performScrollTo().assertExists()
+        ui.onNodeWithContentDescription("Back to groups").performClick()
+        ui.runOnIdle { state.value = readState(group.copy(ended = true)) }
+        ui.onNodeWithText("Ended").assertExists()
+        ui.runOnIdle { state.value = readState(group) }
+        ui.onNodeWithText("Ended").assertDoesNotExist()
+        ui.onNodeWithText("Removed from this device").assertDoesNotExist()
+    }
+
     @Test fun removedGroupShowsOnlyClearWhichAsksFirst() {
         names.save(GROUP, "Crew", administrator = false)
         val group = sampleRoster(distrusted = true)

@@ -213,6 +213,18 @@ internal fun V1BoardGroupPanel(
         watchPair = null
     }
 
+    // I-446 (2026-12-21 bench): after a Leave the group stayed live on the member's list until someone tapped Refresh.
+    // While a Leave waits for the administrator's device, the groups are read again every 10 seconds, so the group
+    // shows as removed (with Clear) once that device has taken this one off.
+    val waitingForLeave = connected && currentRoster && state.leaving.isNotEmpty()
+    LaunchedEffect(waitingForLeave) {
+        while (waitingForLeave) {
+            delay(LEAVE_POLL_MS)
+            val live = latestInvite?.let { System.currentTimeMillis() < it.expiresAtMs } == true
+            if (!latestBusy && !live) latestAction(V1BoardGroupAction.Refresh)
+        }
+    }
+
     // The join check compares codes on two device screens (D-221 Q-13).
     V1KeepScreenOnWhile(watching)
 
@@ -284,7 +296,16 @@ internal fun V1BoardGroupPanel(
                 state.invite?.takeIf { invite -> currentRoster && groups.any { it.groupId == invite.groupId } }
                     ?.let { V1BoardGroupInviteCard(it) }
                 joinNote()
-                groups.forEach { group -> V1GroupListRow(nameOf(group)) { open(V1GroupPage.Group(group)) } }
+                groups.forEach { group ->
+                    // I-446: a left, removed or ended group reads so on the list, not like a live one.
+                    val status = when {
+                        group.ended -> stringResource(R.string.group_row_ended)
+                        group.distrusted -> stringResource(R.string.group_row_removed)
+                        group.groupId in state.leaving -> stringResource(R.string.group_row_leaving)
+                        else -> null
+                    }
+                    V1GroupListRow(nameOf(group), status) { open(V1GroupPage.Group(group)) }
+                }
             }
             V1GroupPage.Join -> {
                 V1PageHeader(stringResource(R.string.group_join_title), stringResource(R.string.group_back_to_groups),
@@ -712,6 +733,8 @@ internal fun pairWatchDone(groups: List<V1BoardGroupSummary>, groupId: ULong, ta
     return state == CompanionGroupPairState.CONNECTED || state == CompanionGroupPairState.FAILED
 }
 private const val JOIN_PROGRESS_POLL_MS = 2_000L
+/** I-446: how often the groups are read again while a Leave waits for the administrator's device. */
+internal const val LEAVE_POLL_MS = 10_000L
 /** I-158: an ended group's end progress is asked this often while its page is open. */
 private const val END_PROGRESS_POLL_MS = 5_000L
 private const val JOIN_WATCH_MS = 300_000L

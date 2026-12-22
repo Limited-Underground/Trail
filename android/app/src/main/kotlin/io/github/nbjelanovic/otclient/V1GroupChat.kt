@@ -92,6 +92,9 @@ enum class V1GroupSendGuard(val notice: String) {
     UPDATE_NEEDED("Not sent: the app or your device needs an update first."),
 }
 
+/** I-446: a group text with no other member in the group to go to. */
+internal const val GROUP_TEXT_NO_OTHER_MEMBERS = "Not sent: there's no one else in this group"
+
 internal object V1GroupChatRules {
     const val HISTORY_LIMIT = 200
     /** Delivery is asked again while a sent text is younger than this. */
@@ -132,6 +135,8 @@ internal object V1GroupChatRules {
     fun deliveryText(message: V1GroupChatMessage): String {
         val d = message.delivery ?: return "Sending"
         val noPair = if (d.noPair == 0) "" else " · ${d.noPair} " + (if (d.noPair == 1) "member" else "members") + " not connected yet"
+        // I-446: with every other member gone there is no one to send to; say so, not that no one is connected.
+        if (d.total == 0 && d.noPair == 0) return GROUP_TEXT_NO_OTHER_MEMBERS
         if (d.total == 0) return "Not sent: no member is connected with your device yet"
         val main = when {
             d.delivered == d.total -> if (d.total == 1) "Delivered" else "Delivered to all ${d.total}"
