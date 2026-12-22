@@ -19,6 +19,7 @@ snapshot, version check, then one request at a time.
 | A test page in the browser (Messages, Group, Device) for testing without a terminal | OT-0612 |
 | Radio region (US915), "Your name" and "Nearby name" for a new board | OT-0614 |
 | Sends this PC's time of day to the board, as the app does; clean close and connect retries | OT-0615 |
+| Warns before connecting when the device register (D-380) shows someone else holds the board | OT-0616 |
 
 Not tried on a board yet: the first hardware run is the coordinator's, with the owner present.
 
@@ -54,6 +55,17 @@ python tools/pc_member run board-c steps.txt
 - `run`: the same commands from a file, one per line; `wait SECONDS` pauses.
 - `listen on` shows new texts and delivery changes in the background; `watch SECONDS` does the same for a while.
 - `-v` prints every log record as it is written.
+
+### The device register (D-380)
+
+Before any connect (`status`, `shell`, `run`, `pair`, and **Connect** on the test page) the tool runs
+`Portfolio\tools\Device-Use.ps1 -Check <device>`. If someone else holds the board it prints one warning line
+(on the test page, a red notice) and connects anyway: it is a warning, not a block. Claim the board yourself
+first with `Device-Use.ps1 -Claim board-c -By <who> -For <what> -Hours <n>` and `-Release` it when done.
+
+- The device name is the board label (`board-c`); `--device NAME` gives another one.
+- `--as WHO` is your name in the register: your own claim gives no warning.
+- `LU_DEVICE_USE` points to another copy of the script. Without the script (another clone) the check is skipped.
 
 ### When connecting fails
 
