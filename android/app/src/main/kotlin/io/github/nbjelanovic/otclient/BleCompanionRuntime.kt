@@ -876,6 +876,13 @@ class BleCompanionRuntime(
     val savedBoardRetryPending: Boolean
         get() = savedBoardRetryEligible
     private var pendingStatusRefresh: PendingStatusRefresh? = null
+    /**
+     * I-453 (2026-12-22 15:45 bench): a status read that found the lane held. The chat and location reads take the
+     * lane again as soon as it frees, so a read that only retried on its own 1 s timer rarely found it free: board A
+     * saw no status read for 6 minutes after the pairing, and neither phone ever showed its result. A waiting read
+     * now goes first the moment the lane frees.
+     */
+    private var statusRefreshWaiting = false
     private var lastParameterRequestAtMillis: Long? = null
     private var pairingResultEnabled = false
     private var pairingOrigin: PairingOrigin? = null
@@ -1628,9 +1635,13 @@ class BleCompanionRuntime(
     private fun requestStatusRefresh() {
         val packetParameters = canPollPacketParameters()
         if (deliveringObserver || textLaneBusy() || (packetParameters && packetOrigin?.terminal == false)) {
+            statusRefreshWaiting = true
             scheduleStatusRefresh(1_000)
             return
         }
+        statusRefreshWaiting = false
+        statusRefreshTimer?.close()
+        statusRefreshTimer = null
         val exchange = nextRequestId
         val started = confirmationClockMillis()
         if (exchange !in 1..0xffff_ffffL || started < 0) return
@@ -3053,6 +3064,13 @@ class BleCompanionRuntime(
                 armConfigurationTimeout()
                 return
             }
+        }
+        // I-453: a status read that waited for the lane goes before the next chat, group or location read. A location
+        // tap the person made and the connection's first name and time reads still go first.
+        if (statusRefreshWaiting && !locationCommands.ready() && !automaticNameReadPending && !automaticTimeSyncPending &&
+            canRefreshStatus() && !textLaneBusy()) {
+            requestStatusRefresh()
+            if (pendingStatusRefresh != null) return
         }
         // D-352: once the version check says the app or the device must be updated, only the name and time reads
         // go on (the device still answers them); nothing else is sent.
@@ -4662,6 +4680,7 @@ class BleCompanionRuntime(
         statusRefreshTimer?.close()
         statusRefreshTimer = null
         pendingStatusRefresh = null
+        statusRefreshWaiting = false
         lastParameterRequestAtMillis = null
         pairingResultEnabled = false
         pairingOrigin = null
