@@ -43,6 +43,23 @@ class CompanionGroupMessagesTest {
         assertFalse(codec.validCommand(hex("4f544743010b0000" + "4d0000")))
     }
 
+    // I-158 / D-231 (firmware OT-0584): Group Delivery with number 0 reads an ended group's end progress.
+    @Test
+    fun endProgressIsGroupDeliveryWithNumberZero() {
+        val asked = assertNotNull(codec.groupEndProgress(5uL))
+        assertContentEquals(hex("4f544743010c0000" + "0500000000000000" + "00000000"), asked)
+        assertTrue(codec.validCommand(asked))
+        assertNull(codec.groupEndProgress(0uL))
+        // Two members with a pair, one without; one board took the ended roster.
+        val progress = assertNotNull(codec.decodeResult(hex("4f544743010c0000" + "0500000000000000" + "00000000" + "02010100")))
+        assertEquals(CompanionGroupDelivery(5uL, 0u, total = 2, noPair = 1, delivered = 1), progress.delivery)
+        // Nothing fails in an end count; a send result never has number 0.
+        assertNull(codec.decodeResult(hex("4f544743010c0000" + "0500000000000000" + "00000000" + "02010101")))
+        assertNull(codec.decodeResult(hex("4f544743010a0000" + "0500000000000000" + "00000000" + "0201")))
+        // A member's board, or a group not ended: missing.
+        assertEquals(CompanionGroupStatus.MISSING, assertNotNull(codec.decodeResult(hex("4f544743010c0500"))).status)
+    }
+
     @Test
     fun sendAndDeliveryResults() {
         // Group 5, number 9, sent to 2, 1 member with no pair.
