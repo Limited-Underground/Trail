@@ -766,5 +766,63 @@ class LinkTests(unittest.TestCase):
         self.assertEqual(err.getvalue().strip(), 'error: TimeoutError')
 
 
+class DeviceRegisterTests(unittest.TestCase):
+    """D-380: warn, never block, when the device register says someone else holds the board."""
+
+    def setUp(self):
+        from pc_member import device_use
+        self.device_use = device_use
+        self.saved = os.environ.get('LU_DEVICE_USE')
+        self.script = tempfile.NamedTemporaryFile(suffix='.ps1', delete=False)
+        self.script.close()
+        os.environ['LU_DEVICE_USE'] = self.script.name
+
+    def tearDown(self):
+        os.unlink(self.script.name)
+        if self.saved is None:
+            os.environ.pop('LU_DEVICE_USE', None)
+        else:
+            os.environ['LU_DEVICE_USE'] = self.saved
+
+    def test_holder_text(self):
+        held = 'IN USE by Trail-Server session for gateway test, until 18:30'
+        self.assertEqual(self.device_use.holder_text(held), held)
+        self.assertEqual(self.device_use.holder_text(held + '\n'), held)
+        self.assertIsNone(self.device_use.holder_text('free'))
+        self.assertIsNone(self.device_use.holder_text(''))
+        self.assertIsNone(self.device_use.holder_text(None))
+        self.assertIsNone(self.device_use.holder_text(held, me='Trail-Server session'))
+        self.assertEqual(self.device_use.holder_text(held, me='Trail'), held)
+
+    def test_check_warns_with_the_holder(self):
+        seen = []
+
+        def runner(script, device):
+            seen.append((str(script), device))
+            return 'IN USE by Bench session for radio test, until 18:30\n'
+        warning = run(self.device_use.check('board-c', runner=runner))
+        self.assertEqual(warning, 'board-c is in use by Bench session for radio test, until 18:30 '
+                                  '(D-380 device register)')
+        self.assertEqual(seen, [(self.script.name, 'board-c')])
+        self.assertIsNone(run(self.device_use.check('board-c', runner=lambda _s, _d: 'free')))
+        self.assertIsNone(run(self.device_use.check('board-c', runner=lambda _s, _d: None)))
+
+    def test_no_register_no_check(self):
+        os.environ['LU_DEVICE_USE'] = self.script.name + '.missing'
+
+        def runner(_script, _device):
+            raise AssertionError('must not run')
+        self.assertIsNone(run(self.device_use.check('board-c', runner=runner)))
+
+    def test_real_register_unknown_device_is_quiet(self):
+        real = self.device_use.DEFAULT_SCRIPT
+        if self.saved:
+            real = Path(self.saved)
+        if not real.is_file():
+            self.skipTest('no device register on this machine')
+        os.environ['LU_DEVICE_USE'] = str(real)
+        self.assertIsNone(run(self.device_use.check('not-a-bench-device')))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)

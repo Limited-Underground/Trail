@@ -296,7 +296,8 @@ class GuiApp:
             raise Refused('Choose a saved board.')
         await self._close_board()
         self.activity = f'Connecting to {label}'
-        member = await self._open_board(label, log=self._log_factory(label))
+        member = await self._open_board(label, log=self._log_factory(label),
+                                        warn=lambda text: self.notice(f'Warning: {text}.', 'error'))
         self.member, self.label = member, label
         self.groups, self.direct, self.location = GroupClient(member), DirectClient(member), LocationClient(member)
         self.status = None

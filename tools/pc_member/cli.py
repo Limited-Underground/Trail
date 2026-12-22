@@ -205,7 +205,7 @@ async def cmd_pair(args) -> int:
     log.write('pair_result', result=result)
     BoardBook().save(args.label, address)
     print(f'{result}; saved as "{args.label}". Claiming the board as this PC ...')
-    member = await open_board(args.label, log=log, auto_reconnect=False)
+    member = await open_board(args.label, log=log, auto_reconnect=False, device=args.device, me=args.me)
     try:
         show(await member.status())
     finally:
@@ -235,7 +235,7 @@ async def cmd_boards(_args) -> int:
 
 async def _session(args, script: Optional[list[str]]) -> int:
     log = EventLog(args.label, echo=args.verbose)
-    member = await open_board(args.label, log=log, auto_reconnect=True)
+    member = await open_board(args.label, log=log, auto_reconnect=True, device=args.device, me=args.me)
     print(f'connected to {args.label} (log: {log.path})')
     try:
         if script is not None:
@@ -276,6 +276,8 @@ async def cmd_run(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog='pc_member', description='MeshTrail PC member (test-only, D-370)')
     parser.add_argument('-v', '--verbose', action='store_true', help='also print every log record')
+    parser.add_argument('--device', help='name in the device register (D-380); default: the board label')
+    parser.add_argument('--as', dest='me', help='your name in the device register: no warning for your own claim')
     sub = parser.add_subparsers(dest='cmd', required=True)
     p = sub.add_parser('scan', help='list MeshTrail boards nearby')
     p.add_argument('--seconds', type=float, default=10.0)

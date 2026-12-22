@@ -8,6 +8,7 @@ import asyncio
 
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -55,11 +56,20 @@ class BoardBook:
 
 
 async def open_board(label_or_address: str, log=None, echo: bool = False, auto_reconnect: bool = True,
-                     book: Optional[BoardBook] = None) -> MemberSession:
-    """Connect to a bonded board and run the app's claim and negotiation. The caller closes the session."""
+                     book: Optional[BoardBook] = None, device: Optional[str] = None, me: Optional[str] = None,
+                     warn=None) -> MemberSession:
+    """Connect to a bonded board and run the app's claim and negotiation. The caller closes the session.
+
+    First the D-380 device register is checked for `device` (default: the label): if someone else holds the
+    board, `warn` gets one line (default: printed to stderr). It never blocks the connect."""
+    from . import device_use
     from .transport import BleLink, link_state
     address = (book or BoardBook()).address(label_or_address)
     log = log or EventLog(label_or_address.replace(':', ''), echo=echo)
+    warning = await device_use.check(device or label_or_address, me)
+    if warning:
+        log.write('device_in_use', device=device or label_or_address)
+        (warn or (lambda text: print(f'warning: {text}', file=sys.stderr)))(warning)
     log.write('windows_link', **await link_state(address))
     session = MemberSession(lambda on_frame, on_disconnect: BleLink(address, on_frame, on_disconnect), log,
                             auto_reconnect=auto_reconnect)

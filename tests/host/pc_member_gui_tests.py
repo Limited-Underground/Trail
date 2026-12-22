@@ -54,7 +54,7 @@ class Rig:
             self.logs.append(log)
             return log
 
-        async def open_board(_label, log, auto_reconnect=True):
+        async def open_board(_label, log, auto_reconnect=True, **_options):
             member = MemberSession(lambda f, dc: base.FakeLink(self.board, f, dc), log, auto_reconnect)
             await member.connect()
             return member
