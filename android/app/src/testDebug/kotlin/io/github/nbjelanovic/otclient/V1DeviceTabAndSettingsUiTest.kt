@@ -93,9 +93,9 @@ class V1DeviceTabAndSettingsUiTest {
         ui.onNodeWithText("Saved: United States · 915 MHz (US915)").assertExists()
         // Every catalog region, with its plain name (D-220).
         V1RadioRegion.entries.forEach { ui.onNodeWithText(it.label).performScrollTo() }
-        absent(V1_REGION_WITHOUT_PROFILE_TEXT)
+        absent(org.robolectric.RuntimeEnvironment.getApplication().getString(R.string.ds_region_without_profile))
         ui.onNodeWithText(V1RadioRegion.EU868.label).performScrollTo().performClick()
-        ui.onNodeWithText(V1_REGION_WITHOUT_PROFILE_TEXT).performScrollTo()
+        ui.onNodeWithText(org.robolectric.RuntimeEnvironment.getApplication().getString(R.string.ds_region_without_profile)).performScrollTo()
         ui.onNodeWithText("This phone").performClick()
         ui.onNodeWithText("Language").performScrollTo()
         ui.onNodeWithContentDescription("Back to device").performClick()

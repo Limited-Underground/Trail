@@ -5,7 +5,6 @@
     <string name="direct_start">Démarrer une discussion</string>
     <string name="direct_enter_code">Saisir un code</string>
     <string name="direct_no_messages_preview">Discussion · aucun message pour l’instant</string>
-    <string name="direct_unread">%1$d non lus</string>
     <string name="direct_title_check">Vérifiez l’autre appareil</string>
     <string name="direct_title_started">Discussion démarrée</string>
     <string name="direct_title_not_started">Aucune discussion démarrée</string>
@@ -44,4 +43,10 @@
     <string name="direct_empty_chat">Aucun message pour l’instant. Écrivez le premier ci-dessous.</string>
     <string name="direct_empty">Aucun message pour l’instant.</string>
     <string name="direct_preview_you">Vous : %1$s</string>
+    <!-- The chat card's unread count, spoken as "2 unread" (one form per quantity the language needs). -->
+    <plurals name="direct_unread">
+        <item quantity="one">%d non lu</item>
+        <item quantity="many">%d non lus</item>
+        <item quantity="other">%d non lus</item>
+    </plurals>
 </resources>

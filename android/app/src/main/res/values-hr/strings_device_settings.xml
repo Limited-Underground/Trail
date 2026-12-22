@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 device settings). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="ds_region_without_profile">Softver ovog uređaja može odašiljati samo u američkom planu od 915 MHz. U drugim regijama uređaj šuti dok ažuriranje ne doda tu regiju.</string>
+    <string name="ds_unavailable_setup">Korak 3 od 5 · Uređaj još ne može podijeliti svoje postavke.</string>
+    <string name="ds_unavailable">Uređaj još ne može podijeliti svoje postavke.</string>
+    <string name="ds_step_name">Korak 3 od 5 · Vaše ime</string>
+    <string name="ds_step_region">Korak 4 od 5 · Vaša radijska regija</string>
+    <string name="ds_step_profile">Korak 5 od 5 · Tko vas može pronaći</string>
+    <string name="ds_name_body_setup">Vaše ime prikazuje se na zaslonu uređaja i ljudima u blizini.</string>
+    <string name="ds_name_label">Vaše ime</string>
+    <string name="ds_save_continue">Spremi i nastavi</string>
+    <string name="ds_region_needs_update">Uređaj treba ažuriranje prije nego što možete odabrati njegovu radijsku regiju.</string>
+    <string name="ds_region_body">Odaberite regiju u kojoj koristite uređaj. Pridržava se radijskih pravila te regije.</string>
+    <string name="ds_save_region">Spremi regiju</string>
+    <string name="ds_profile_needs_update">Uređaj treba ažuriranje da bi dovršio ovaj korak.</string>
+    <string name="ds_profile_body_setup">Ljudi u blizini mogu vas pronaći po imenu i zatražiti razgovor. Ne vide vašu lokaciju ni grupu.</string>
+    <string name="ds_public_label_setup">Vaše ime za ljude u blizini</string>
+    <string name="ds_public_invalid">Upotrijebite kraće ime sa slovima, brojkama i uobičajenim interpunkcijskim znakovima u imenima.</string>
+    <string name="ds_finish">Dovrši postavljanje</string>
+    <string name="ds_name_body">Prikazuje se na zaslonu uređaja.</string>
+    <string name="ds_saved">Spremljeno: %1$s</string>
+    <string name="ds_save_name">Spremi ime</string>
+    <string name="ds_nearby_title">Ime koje vide ljudi u blizini</string>
+    <string name="ds_nearby_body">Ljudi u blizini mogu vas pronaći po ovom imenu i zatražiti razgovor. Ne vide vašu lokaciju ni grupu.</string>
+    <string name="ds_save">Spremi</string>
+    <string name="ds_change_needs_update">Uređaj treba ažuriranje da biste ovo promijenili.</string>
+    <string name="ds_region_title">Radijska regija</string>
+    <string name="ds_region_not_chosen">Još nije odabrana</string>
+    <string name="ds_region_not_checked">Još nije provjerena</string>
+    <string name="ds_name_first">Najprije spremite svoje ime.</string>
+    <string name="ds_clock_title">Sat uređaja</string>
+    <string name="ds_clock_body">Sat uređaja prati vrijeme i oblik prikaza na vašem telefonu.</string>
+    <string name="ds_clock_button">Postavi sat s telefona</string>
+    <string name="ds_no_answer">Uređaj još nije odgovorio.</string>
+    <string name="ds_try_again">Pokušaj ponovno</string>
+    <string name="ds_contacts_only_title">Samo moji kontakti mogu zatražiti razgovor</string>
+    <string name="ds_contacts_only_help">Zahtjevi s uređaja s kojima niste razgovarali zanemaruju se. Oni o tome ne dobivaju obavijest.</string>
+    <string name="ds_discoverable">Vidljivo</string>
+    <string name="ds_discoverable_body">Dopusti ljudima u blizini da pronađu ovaj uređaj po imenu.</string>
+    <string name="ds_not_discoverable_no_name">Nije vidljivo: na uređaju nije postavljeno ime. Upišite ime koje vide ljudi u blizini i spremite ga.</string>
+</resources>

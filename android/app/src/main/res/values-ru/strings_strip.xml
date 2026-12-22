@@ -11,4 +11,6 @@
     <string name="strip_north_right">Север справа</string>
     <string name="strip_north_behind">Север сзади</string>
     <string name="strip_north_left">Север слева</string>
+    <!-- D-080: the build label, as a screen reader says it. -->
+    <string name="strip_build_label">Сборка приложения %1$s</string>
 </resources>

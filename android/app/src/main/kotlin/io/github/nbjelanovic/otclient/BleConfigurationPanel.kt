@@ -2,6 +2,7 @@
 
 package io.github.nbjelanovic.otclient
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -21,11 +22,6 @@ import io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec
 // UI restoration epoch only: never an identity, protocol field, or persisted preference.
 private val nameEditorProcessEpoch=java.util.UUID.randomUUID().toString()
 
-/** Shown when the chosen region has no radio profile in this device software (D-135, D-220). */
-internal const val V1_REGION_WITHOUT_PROFILE_TEXT =
-    "This device software can only send on the United States 915 MHz plan. " +
-        "In other regions your device stays silent until an update adds that region."
-
 /**
  * The device's own settings. In setup ([onboarding]) it shows one step at a time (steps 3 to 5 of
  * 5) with one main button; it reads the device's saved values by itself instead of offering
@@ -39,8 +35,7 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
     onSetupComplete: (V1OnboardingScope) -> Unit = {}) {
     val state=session.configuration
     if(!state.available) {
-        Text(if(onboarding) "Step 3 of 5 · Your device can't share its settings yet."
-            else "Your device can't share its settings yet.")
+        Text(stringResource(if(onboarding) R.string.ds_unavailable_setup else R.string.ds_unavailable))
         return
     }
     val scope=remember(session.companion.endpointToken,session.sessionNonce,state.editorSessionId) {
@@ -148,51 +143,51 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
     }
 
     if(onboarding) {
-        V1SetupStepCard(when(stage) {
-            V1SetupStage.NAME_DEVICE -> "Step 3 of 5 · Your name"
-            V1SetupStage.CONFIRM_RADIO_REGION -> "Step 4 of 5 · Your radio region"
-            else -> "Step 5 of 5 · Who can find you"
-        }) {
+        V1SetupStepCard(stringResource(when(stage) {
+            V1SetupStage.NAME_DEVICE -> R.string.ds_step_name
+            V1SetupStage.CONFIRM_RADIO_REGION -> R.string.ds_step_region
+            else -> R.string.ds_step_profile
+        })) {
             busyNotice()
             when(stage) {
                 V1SetupStage.NAME_DEVICE -> {
-                    Text("Your name is shown on your device's screen and to people nearby.")
-                    OutlinedTextField(value=name,onValueChange={ editor=editor.edit(it) },label={ Text("Your name") },
+                    Text(stringResource(R.string.ds_name_body_setup))
+                    OutlinedTextField(value=name,onValueChange={ editor=editor.edit(it) },label={ Text(stringResource(R.string.ds_name_label)) },
                         enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
                     Button(onClick={ submit(V1OnboardingCommand.WriteName(name.trim())) },enabled=nameWritable,
-                        modifier=Modifier.fillMaxWidth()) { Text("Save and continue") }
+                        modifier=Modifier.fillMaxWidth()) { Text(stringResource(R.string.ds_save_continue)) }
                     RetryRead(state.nameRevision==null && nameRead.gaveUp && !state.busy) { nameRead=V1SettingsRead() }
                 }
                 V1SetupStage.CONFIRM_RADIO_REGION -> {
                     if(!state.regionAvailable) {
-                        Text("Your device needs an update before you can choose its radio region.")
+                        Text(stringResource(R.string.ds_region_needs_update))
                     } else {
-                        Text("Choose the region where you use your device. It follows the radio rules of that region.")
+                        Text(stringResource(R.string.ds_region_body))
                         V1RegionChoices(regionChoice,!state.busy) { regionChoice=it.catalogId }
                         Button(onClick={ regionChoice?.let { submit(V1OnboardingCommand.WriteRegion(it)) } },
-                            enabled=regionWritable && regionChoice!=null,modifier=Modifier.fillMaxWidth()) { Text("Save region") }
+                            enabled=regionWritable && regionChoice!=null,modifier=Modifier.fillMaxWidth()) { Text(stringResource(R.string.ds_save_region)) }
                         RetryRead(state.regionRevision==null && regionRead.gaveUp && !state.busy) { regionRead=V1SettingsRead() }
                     }
                 }
                 else -> {
                     if(!state.publicProfileAvailable) {
-                        Text("Your device needs an update to finish this step.")
+                        Text(stringResource(R.string.ds_profile_needs_update))
                     } else {
                         // One name per person: reuse the name from step 3 when it is valid here too.
                         val deviceName = state.deviceName?.trim().orEmpty()
                         val useDeviceName = validPublic(deviceName)
                         val publicName = if(useDeviceName) deviceName else publicText.trim()
-                        Text("People nearby can find you by your name and ask to chat. They can't see your location or your group.")
+                        Text(stringResource(R.string.ds_profile_body_setup))
                         if(!useDeviceName) {
                             OutlinedTextField(value=publicText,onValueChange={ publicText=it;publicEdited=true },
-                                label={ Text("Your name for people nearby") },enabled=!state.busy,singleLine=true,
+                                label={ Text(stringResource(R.string.ds_public_label_setup)) },enabled=!state.busy,singleLine=true,
                                 modifier=Modifier.fillMaxWidth())
                             if(publicText.isNotEmpty() && !validPublic(publicText.trim()))
-                                Text("Use a shorter name with letters, numbers and ordinary name punctuation.")
+                                Text(stringResource(R.string.ds_public_invalid))
                         }
                         VisibilitySwitch(publicVisible,!state.busy && state.publicRevision!=null) { publicVisible=it;publicEdited=true }
                         Button(onClick={ submit(V1OnboardingCommand.WritePublicProfile(publicName,publicVisible)) },
-                            enabled=publicWritable && validPublic(publicName),modifier=Modifier.fillMaxWidth()) { Text("Finish setup") }
+                            enabled=publicWritable && validPublic(publicName),modifier=Modifier.fillMaxWidth()) { Text(stringResource(R.string.ds_finish)) }
                         RetryRead(state.publicRevision==null && publicRead.gaveUp && !state.busy) { publicRead=V1SettingsRead() }
                     }
                 }
@@ -205,52 +200,52 @@ internal fun BleConfigurationPanel(session: BleActiveSession, controller: TrailU
     Column(verticalArrangement=Arrangement.spacedBy(16.dp)) {
         busyNotice()
         fun shown(chip: V1SettingsChip) = settingsCard == null || settingsCard == chip
-        if (shown(V1SettingsChip.NAME)) V1SettingsCard("Your name") {
-            Text("Shown on your device's screen.")
-            state.deviceName?.let { Text("Saved: $it") }
-            OutlinedTextField(value=name,onValueChange={ editor=editor.edit(it) },label={ Text("Your name") },
+        if (shown(V1SettingsChip.NAME)) V1SettingsCard(stringResource(R.string.ds_name_label)) {
+            Text(stringResource(R.string.ds_name_body))
+            state.deviceName?.let { Text(stringResource(R.string.ds_saved, it)) }
+            OutlinedTextField(value=name,onValueChange={ editor=editor.edit(it) },label={ Text(stringResource(R.string.ds_name_label)) },
                 enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
-            Button(onClick={ submit(V1OnboardingCommand.WriteName(name.trim())) },enabled=nameWritable) { Text("Save name") }
+            Button(onClick={ submit(V1OnboardingCommand.WriteName(name.trim())) },enabled=nameWritable) { Text(stringResource(R.string.ds_save_name)) }
             RetryRead(state.nameRevision==null && nameRead.gaveUp && !state.busy) { nameRead=V1SettingsRead() }
         }
-        if (shown(V1SettingsChip.NEARBY)) V1SettingsCard("Name people nearby see") {
+        if (shown(V1SettingsChip.NEARBY)) V1SettingsCard(stringResource(R.string.ds_nearby_title)) {
             if(state.publicProfileAvailable) {
-                Text("People nearby can find you by this name and ask to chat. They can't see your location or your group.")
+                Text(stringResource(R.string.ds_nearby_body))
                 // I-407: a device whose state was erased (a reflash, a factory reset) has no name; it is hidden until
                 // one is saved. Said here, not left to the switch.
                 if(state.publicRevision!=null && state.publicName==null)
-                    Text(V1_NOT_DISCOVERABLE_NO_NAME,color=MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.ds_not_discoverable_no_name),color=MaterialTheme.colorScheme.error)
                 OutlinedTextField(value=publicText,onValueChange={ publicText=it;publicEdited=true },
-                    label={ Text("Name people nearby see") },enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
+                    label={ Text(stringResource(R.string.ds_nearby_title)) },enabled=!state.busy,singleLine=true,modifier=Modifier.fillMaxWidth())
                 if(publicText.isNotEmpty() && !validPublic(publicText.trim()))
-                    Text("Use a shorter name with letters, numbers and ordinary name punctuation.")
+                    Text(stringResource(R.string.ds_public_invalid))
                 VisibilitySwitch(publicVisible,!state.busy && state.publicRevision!=null) { publicVisible=it;publicEdited=true }
                 Button(onClick={ submit(V1OnboardingCommand.WritePublicProfile(publicText.trim(),publicVisible)) },
-                    enabled=publicWritable && validPublic(publicText.trim())) { Text("Save") }
+                    enabled=publicWritable && validPublic(publicText.trim())) { Text(stringResource(R.string.ds_save)) }
                 RetryRead(state.publicRevision==null && publicRead.gaveUp && !state.busy) { publicRead=V1SettingsRead() }
-            } else Text("Your device needs an update to change this.")
+            } else Text(stringResource(R.string.ds_change_needs_update))
             // D-295: kept by the device (a device on older firmware has no such setting: not shown).
             val contactsOnly=(controller.state as? TrailAppUiState.BluetoothDevice)?.directChat?.contactsOnly
             LaunchedEffect(session.sessionNonce) { if(contactsOnly==null) controller.submitDirectAction(V1DirectAction.ReadContactsOnly) }
             if(contactsOnly!=null) ContactsOnlySwitch(contactsOnly) { controller.submitDirectAction(V1DirectAction.SetContactsOnly(it)) }
         }
-        if (shown(V1SettingsChip.REGION)) V1SettingsCard("Radio region") {
+        if (shown(V1SettingsChip.REGION)) V1SettingsCard(stringResource(R.string.ds_region_title)) {
             if(state.regionAvailable && V1OnboardingProjection.nameVerified(state)) {
-                Text("Saved: ${V1RadioRegion.fromSelectionId(state.regionSelectionId)?.label
-                    ?: if(state.regionRevision==0uL) "Not chosen yet" else "Not checked yet"}")
+                val notYet = stringResource(R.string.ds_region_not_chosen).takeIf { state.regionRevision==0uL } ?: stringResource(R.string.ds_region_not_checked)
+                Text(stringResource(R.string.ds_saved, V1RadioRegion.fromSelectionId(state.regionSelectionId)?.label ?: notYet))
                 V1RegionChoices(regionChoice ?: state.regionSelectionId,!state.busy) { regionChoice=it.catalogId }
                 Button(onClick={ regionChoice?.let { submit(V1OnboardingCommand.WriteRegion(it)) } },
-                    enabled=regionWritable && regionChoice!=null) { Text("Save region") }
+                    enabled=regionWritable && regionChoice!=null) { Text(stringResource(R.string.ds_save_region)) }
                 RetryRead(state.regionRevision==null && regionRead.gaveUp && !state.busy) { regionRead=V1SettingsRead() }
             } else if(!state.regionAvailable) {
-                Text("Your device needs an update before you can choose its radio region.")
+                Text(stringResource(R.string.ds_region_needs_update))
             } else {
-                Text("Save your name first.")
+                Text(stringResource(R.string.ds_name_first))
             }
         }
-        if (shown(V1SettingsChip.CLOCK)) V1SettingsCard("Device clock") {
-            Text("Your device clock follows your phone's time and format.")
-            OutlinedButton(onClick={ controller.synchronizeDisplayTime() },enabled=!state.busy) { Text("Set clock from phone") }
+        if (shown(V1SettingsChip.CLOCK)) V1SettingsCard(stringResource(R.string.ds_clock_title)) {
+            Text(stringResource(R.string.ds_clock_body))
+            OutlinedButton(onClick={ controller.synchronizeDisplayTime() },enabled=!state.busy) { Text(stringResource(R.string.ds_clock_button)) }
         }
     }
 }
@@ -315,22 +310,17 @@ internal data class V1SettingsRead(val sent: Int = 0, val refused: Int = 0) {
 @Composable
 private fun RetryRead(visible: Boolean, retry: () -> Unit) {
     if(!visible) return
-    Text("Your device didn't answer yet.",style=MaterialTheme.typography.bodySmall)
-    OutlinedButton(onClick=retry) { Text("Try again") }
-}
-
-/** D-295: "Only my contacts can ask to chat", saved on the device at once. */
-internal object V1ContactsOnlyText {
-    const val TITLE = "Only my contacts can ask to chat"
-    const val HELP = "Requests from devices you haven't chatted with are ignored. They aren't told."
+    Text(stringResource(R.string.ds_no_answer),style=MaterialTheme.typography.bodySmall)
+    OutlinedButton(onClick=retry) { Text(stringResource(R.string.ds_try_again)) }
 }
 
 @Composable
 private fun ContactsOnlySwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(V1ContactsOnlyText.TITLE)
-            Text(V1ContactsOnlyText.HELP,style=MaterialTheme.typography.bodySmall)
+            // D-295: "Only my contacts can ask to chat", saved on the device at once.
+            Text(stringResource(R.string.ds_contacts_only_title))
+            Text(stringResource(R.string.ds_contacts_only_help),style=MaterialTheme.typography.bodySmall)
         }
         Switch(checked=checked,onCheckedChange=onChange)
     }
@@ -341,8 +331,8 @@ private fun VisibilitySwitch(checked: Boolean, enabled: Boolean, onChange: (Bool
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         // D-271 (DESIGN.md 4.1): Settings > Discoverable.
         Column(Modifier.weight(1f)) {
-            Text("Discoverable")
-            Text("Let people nearby find this device by its name.",style=MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.ds_discoverable))
+            Text(stringResource(R.string.ds_discoverable_body),style=MaterialTheme.typography.bodySmall)
         }
         Switch(checked=checked,onCheckedChange=onChange,enabled=enabled)
     }
@@ -367,10 +357,7 @@ private fun V1RegionChoices(selectedId: Int?, enabled: Boolean, onSelect: (V1Rad
     }
     val selected=V1RadioRegion.entries.firstOrNull { it.catalogId==selectedId }
     if(selected!=null && selected !in V1_RADIO_REGIONS_WITH_FIRMWARE_PROFILE) {
-        Text(V1_REGION_WITHOUT_PROFILE_TEXT,style=MaterialTheme.typography.bodySmall)
+        // D-135, D-220: the chosen region has no radio profile in this device software.
+        Text(stringResource(R.string.ds_region_without_profile),style=MaterialTheme.typography.bodySmall)
     }
 }
-
-/** I-407: the device has no name for people nearby (its state was erased), so it is not discoverable. */
-internal const val V1_NOT_DISCOVERABLE_NO_NAME =
-    "Not discoverable: no name set on your device. Enter the name people nearby see and save it."

@@ -5,7 +5,6 @@
     <string name="direct_start">Начать чат</string>
     <string name="direct_enter_code">Ввести код</string>
     <string name="direct_no_messages_preview">Чат · сообщений пока нет</string>
-    <string name="direct_unread">Непрочитанных: %1$d</string>
     <string name="direct_title_check">Проверьте другое устройство</string>
     <string name="direct_title_started">Чат начат</string>
     <string name="direct_title_not_started">Чат не начат</string>
@@ -44,4 +43,11 @@
     <string name="direct_empty_chat">Сообщений пока нет. Напишите первое ниже.</string>
     <string name="direct_empty">Сообщений пока нет.</string>
     <string name="direct_preview_you">Вы: %1$s</string>
+    <!-- The chat card's unread count, spoken as "2 unread" (one form per quantity the language needs). -->
+    <plurals name="direct_unread">
+        <item quantity="one">%d непрочитанное</item>
+        <item quantity="few">%d непрочитанных</item>
+        <item quantity="many">%d непрочитанных</item>
+        <item quantity="other">%d непрочитанного</item>
+    </plurals>
 </resources>

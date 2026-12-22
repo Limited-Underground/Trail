@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -122,7 +123,8 @@ internal fun V1DirectChatCard(
         !last.outgoing -> last.text
         else -> stringResource(R.string.direct_preview_you, last.text)
     }
-    val unreadLabel = stringResource(R.string.direct_unread, unread.size)
+    // One form per quantity the language needs (Serbian, Croatian, Russian and Ukrainian have several).
+    val unreadLabel = pluralStringResource(R.plurals.direct_unread, unread.size, unread.size)
     Card(onClick = onOpen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

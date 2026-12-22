@@ -156,11 +156,13 @@ internal fun V1StatusStrip(
         }
     }
     if (showBuildLabel) {
+        // D-080: the build label as a screen reader says it, in the app's language.
+        val spokenBuild = stringResource(R.string.strip_build_label, buildLabel)
         Text(buildLabel, fontSize = 11.sp, lineHeight = 13.sp,
             maxLines = 2, overflow = TextOverflow.Ellipsis,
             color = muted,
             modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 4.dp).semantics {
-                contentDescription = "App build $buildLabel"
+                contentDescription = spokenBuild
             })
     }
     }

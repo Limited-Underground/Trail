@@ -10,4 +10,6 @@
     <string name="strip_north_right">North is to the right</string>
     <string name="strip_north_behind">North is behind</string>
     <string name="strip_north_left">North is to the left</string>
+    <!-- D-080: the build label, as a screen reader says it. -->
+    <string name="strip_build_label">App build %1$s</string>
 </resources>

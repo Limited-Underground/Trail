@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-120 device settings). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="ds_region_without_profile">Le logiciel de cet appareil ne peut émettre que sur le plan américain 915 MHz. Dans les autres régions, votre appareil reste silencieux jusqu’à ce qu’une mise à jour ajoute cette région.</string>
+    <string name="ds_unavailable_setup">Étape 3 sur 5 · Votre appareil ne peut pas encore partager ses réglages.</string>
+    <string name="ds_unavailable">Votre appareil ne peut pas encore partager ses réglages.</string>
+    <string name="ds_step_name">Étape 3 sur 5 · Votre nom</string>
+    <string name="ds_step_region">Étape 4 sur 5 · Votre région radio</string>
+    <string name="ds_step_profile">Étape 5 sur 5 · Qui peut vous trouver</string>
+    <string name="ds_name_body_setup">Votre nom s’affiche sur l’écran de votre appareil et auprès des personnes à proximité.</string>
+    <string name="ds_name_label">Votre nom</string>
+    <string name="ds_save_continue">Enregistrer et continuer</string>
+    <string name="ds_region_needs_update">Votre appareil a besoin d’une mise à jour avant que vous puissiez choisir sa région radio.</string>
+    <string name="ds_region_body">Choisissez la région où vous utilisez votre appareil. Il suit les règles radio de cette région.</string>
+    <string name="ds_save_region">Enregistrer la région</string>
+    <string name="ds_profile_needs_update">Votre appareil a besoin d’une mise à jour pour terminer cette étape.</string>
+    <string name="ds_profile_body_setup">Les personnes à proximité peuvent vous trouver par votre nom et demander une discussion. Elles ne voient ni votre position ni votre groupe.</string>
+    <string name="ds_public_label_setup">Votre nom pour les personnes à proximité</string>
+    <string name="ds_public_invalid">Utilisez un nom plus court avec des lettres, des chiffres et la ponctuation habituelle des noms.</string>
+    <string name="ds_finish">Terminer la configuration</string>
+    <string name="ds_name_body">Affiché sur l’écran de votre appareil.</string>
+    <string name="ds_saved">Enregistré : %1$s</string>
+    <string name="ds_save_name">Enregistrer le nom</string>
+    <string name="ds_nearby_title">Nom vu par les personnes à proximité</string>
+    <string name="ds_nearby_body">Les personnes à proximité peuvent vous trouver par ce nom et demander une discussion. Elles ne voient ni votre position ni votre groupe.</string>
+    <string name="ds_save">Enregistrer</string>
+    <string name="ds_change_needs_update">Votre appareil a besoin d’une mise à jour pour modifier ceci.</string>
+    <string name="ds_region_title">Région radio</string>
+    <string name="ds_region_not_chosen">Pas encore choisie</string>
+    <string name="ds_region_not_checked">Pas encore vérifiée</string>
+    <string name="ds_name_first">Enregistrez d’abord votre nom.</string>
+    <string name="ds_clock_title">Horloge de l’appareil</string>
+    <string name="ds_clock_body">L’horloge de votre appareil suit l’heure et le format de votre téléphone.</string>
+    <string name="ds_clock_button">Régler l’horloge depuis le téléphone</string>
+    <string name="ds_no_answer">Votre appareil n’a pas encore répondu.</string>
+    <string name="ds_try_again">Réessayer</string>
+    <string name="ds_contacts_only_title">Seuls mes contacts peuvent demander une discussion</string>
+    <string name="ds_contacts_only_help">Les demandes d’appareils avec lesquels vous n’avez pas discuté sont ignorées. Ils n’en sont pas informés.</string>
+    <string name="ds_discoverable">Visible</string>
+    <string name="ds_discoverable_body">Permettre aux personnes à proximité de trouver cet appareil par son nom.</string>
+    <string name="ds_not_discoverable_no_name">Non visible : aucun nom n’est enregistré sur votre appareil. Saisissez le nom vu par les personnes à proximité et enregistrez-le.</string>
+</resources>
