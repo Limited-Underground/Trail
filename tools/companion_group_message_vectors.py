@@ -20,7 +20,8 @@ add('read-0', 'command', 1, hdr(11) + u32(0))
 add('read-after', 'command', 1, hdr(11) + u32(42))
 add('read-long', 'command', 0, hdr(11) + u32(42) + b'\0')
 add('delivery', 'command', 1, hdr(12) + u64(G) + u32(7))
-add('delivery-number-0', 'command', 0, hdr(12) + u64(G) + u32(0))
+# I-158: number 0 asks an admin board for an ended group's end progress.
+add('delivery-number-0', 'command', 1, hdr(12) + u64(G) + u32(0))
 add('delivery-group-0', 'command', 0, hdr(12) + u64(0) + u32(7))
 add('command-status-set', 'command', 0, hdr(11, status=1) + u32(0))
 add('command-reserved', 'command', 0, hdr(11, reserved=1) + u32(0))
@@ -38,6 +39,7 @@ add('delivery-ok', 'result', 1, hdr(12) + u64(G) + u32(7) + bytes([3, 1, 2, 1]))
 add('delivery-none-yet', 'result', 1, hdr(12) + u64(G) + u32(7) + bytes([3, 1, 0, 0]))
 add('delivery-too-many', 'result', 0, hdr(12) + u64(G) + u32(7) + bytes([3, 1, 3, 1]))
 add('delivery-short', 'result', 0, hdr(12) + u64(G) + u32(7) + bytes([3, 1]))
+add('end-progress', 'result', 1, hdr(12) + u64(G) + u32(0) + bytes([2, 1, 1, 0]))
 sender = bytes(range(0x11, 0x19))
 def message(boot=1, serial=2, group=G, number=9, conflict=0, missing=0, text=hello, size=None):
     return (hdr(11) + u32(boot) + u32(serial) + u64(group) + sender + u32(number) +

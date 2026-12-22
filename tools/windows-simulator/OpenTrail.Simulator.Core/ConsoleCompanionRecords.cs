@@ -105,7 +105,8 @@ internal static class GroupMessageCodec
                 bytes = Start(c.Op, 0, ReadBytes);
                 BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(Header), c.After);
                 return bytes;
-            case GroupMessageOp.Delivery when c.Group != 0 && c.Number != 0 && c.After == 0 && text.Length == 0:
+            // I-158: Number 0 asks an admin board for an ended group's end progress.
+            case GroupMessageOp.Delivery when c.Group != 0 && c.After == 0 && text.Length == 0:
                 bytes = Start(c.Op, 0, DeliveryCommandBytes);
                 BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(Header), c.Group);
                 BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(Header + 8), c.Number);
@@ -133,7 +134,7 @@ internal static class GroupMessageCodec
                 if (b.Length != DeliveryCommandBytes) return null;
                 var id = BinaryPrimitives.ReadUInt64LittleEndian(b[Header..]);
                 var number = BinaryPrimitives.ReadUInt32LittleEndian(b[(Header + 8)..]);
-                return id == 0 || number == 0 ? null : new(GroupMessageOp.Delivery, id, number);
+                return id == 0 ? null : new(GroupMessageOp.Delivery, id, number);
             default:
                 return null;
         }
@@ -213,7 +214,7 @@ internal static class GroupMessageCodec
         b[5] is >= (byte)GroupMessageOp.Send and <= (byte)GroupMessageOp.Delivery;
 
     private static bool DeliveryValid(GroupDelivery d, bool send) =>
-        d.Group != 0 && d.Number != 0 && d.Delivered + d.Failed <= d.Total && d.Total + d.NoPair <= 5 &&
+        d.Group != 0 && (d.Number != 0 || !send) && d.Delivered + d.Failed <= d.Total && d.Total + d.NoPair <= 5 &&
         (!send || (d.Delivered == 0 && d.Failed == 0));
 
     private static bool MessageValid(GroupMessage m) =>
