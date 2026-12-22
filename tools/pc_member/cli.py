@@ -271,6 +271,6 @@ def main(argv: Optional[list[str]] = None) -> int:
 
 
 # Command sets for groups and direct chats register themselves here.
-from . import cli_groups  # noqa: E402,F401
+from . import cli_direct, cli_groups  # noqa: E402
 
-_POLLERS.append(cli_groups.poll_once)
+_POLLERS.extend([cli_groups.poll_once, cli_direct.poll_once])
