@@ -15,7 +15,7 @@ snapshot, version check, then one request at a time.
 | Scan, pair with passkey, claim, reconnect after a board restart | OT-0602 |
 | Status: names, battery, GPS, firmware version, radio | OT-0602 |
 | Groups: list, join by invite code, create and invite, texts, leave, delivery, location agreement | OT-0603 |
-| Direct chats and location sharing | after that (OT-0604) |
+| Direct chats, location sharing, a fixed test position | OT-0604 |
 
 Not tried on a board yet: the first hardware run is the coordinator's, with the owner present.
 
@@ -69,6 +69,24 @@ python tools/pc_member run board-c steps.txt
 
 `GROUP` is the slot number, the group's name (or its start), or the last six characters of its ID.
 
+### Direct chats and location
+
+| Command | What it does |
+|---|---|
+| `chats` | list direct chats: slot, the other person's name and Device ID, state |
+| `chat-start [wait]` | start a chat: prints a six-digit code to tell the other person |
+| `chat-join CODE [wait]` | join with the other person's code (`123456` or `123 456`) |
+| `chat-accept`, `chat-decline` | after `wait`: accept or decline once you have checked the other board's Device ID |
+| `chat-requests`, `chat-answer ID [wait]` | requests from people nearby, and accepting one |
+| `chat-send CHAT TEXT`, `chat-read`, `chat-delivery` | texts (up to 86 bytes), new texts, delivery (queued, delivered, collected, failed) |
+| `chat-end CHAT`, `chat-block CHAT` | end a chat; block the other person (`chat-block pending` during review) |
+| `chat-share CHAT on\|off`, `chat-where CHAT` | location sharing in a chat; the other person's shared position, on screen only |
+| `position LAT LON`, `position off` | this PC's fixed test position in degrees, sent as the phone's fix every 5 s while `listen on` runs |
+
+Without `wait`, `chat-start` and `chat-join` show the other board's Device ID and accept at once: typing the
+command stands in for the app's Accept tap. `CHAT` is the slot number, the other person's name (or its start),
+or the start of their Device ID. A board holds up to 8 chats, and the I-333 check needs two of them on one board.
+
 Scriptable from Python:
 
 ```python
@@ -96,10 +114,10 @@ Everything goes to `D:\LimitedUnderground\Build\pc-member\` (set `MESHTRAIL_PC_M
 - `boards.json`: board labels and BLE addresses.
 
 Never written anywhere: keys, the bond (Windows keeps it), claim correlations, passkeys, invite and chat codes,
-positions. Commands are logged by name only, since their arguments can be codes. Test message text is logged.
+positions (this PC's and other people's). Commands are logged by name only, since their arguments can be codes. Test message text is logged.
 The keys stay on the board.
 
 ## Tests
 
-`python -X utf8 -B tests/host/pc_member_tests.py` and `tests/host/pc_member_groups_tests.py`: the codecs against
+`python -X utf8 -B tests/host/pc_member_tests.py`, `pc_member_groups_tests.py` and `pc_member_direct_tests.py`: the codecs against
 the shared fixtures in `tests/fixtures/`, and the app's flows against a fake board. No Bluetooth needed.
