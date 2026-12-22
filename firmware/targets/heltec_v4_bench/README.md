@@ -376,6 +376,18 @@ identifier, key or user data. It reports the build's own generation and the
 offset the bootloader ran it from; it does not prove the image is authentic,
 which the Loader checks from the signature before writing.
 
+## V1 production build (A11 step 1)
+
+`-DOPENTRAIL_V1_PRODUCTION=ON -DOPENTRAIL_RELEASE_GENERATION=<n>` (n of 1 or
+more) builds the radio and messaging runtime (LoRa, board pairing, chats,
+groups, people nearby, location) without Link Test, on either board. Inside
+the code that runtime is `OPENTRAIL_RADIO_RUNTIME` (Link Test or production).
+The build refuses every bench switch (connection diagnostics, confirmation
+evaluation, Link Test, F7, F6, F12 cut), and it never sends or answers the
+unauthenticated Link Test beacons. Release flags such as log levels and the
+security steps come later in
+[the production security plan](../../../docs/firmware/PRODUCTION_SECURITY_PLAN.md).
+
 ## Heltec V4.2 and V4.3
 
 One application, two boards (D-371). `-DOPENTRAIL_BOARD=heltec_v4_2` (the

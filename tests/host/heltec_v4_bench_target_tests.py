@@ -146,7 +146,10 @@ def without_lora_link_test(source: str) -> str:
     # (#ifdef, #else, #elif, extended conditions such as "|| 1") and any nested
     # conditional inside a block is refused, so the remaining text is exactly
     # what a normal build compiles and every original check still applies to it.
-    flags = ("OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_LORA_F7_PHONE_TEST", "OPENTRAIL_LORA_F6_PHONE_TEST")
+    # A11 step 1: the radio runtime blocks are guarded by OPENTRAIL_RADIO_RUNTIME
+    # (Link Test or V1 production) under the same exact-block rule.
+    flags = ("OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_RADIO_RUNTIME", "OPENTRAIL_LORA_F7_PHONE_TEST",
+             "OPENTRAIL_LORA_F6_PHONE_TEST")
     guards = {f"#if {flag}" for flag in flags}
     guards.add("#if OPENTRAIL_LORA_F7_PHONE_TEST || OPENTRAIL_LORA_F6_PHONE_TEST")
     kept, inside = [], False
@@ -221,7 +224,7 @@ def admitted_target_sources(cmake: str) -> list[str]:
     pattern = r'"([^"\n]+\.(?:cpp|c))"'
     evaluation_tokens = re.findall(pattern, evaluation)
     # V1 F5 step R1: the opt-in LoRa link test block adds exactly two sources.
-    lora_start = ordinary.index("if(OPENTRAIL_LORA_LINK_TEST)")
+    lora_start = ordinary.index("if(OPENTRAIL_RADIO_RUNTIME)")
     lora_end = ordinary.index("endif()", lora_start) + len("endif()")
     lora_tokens = re.findall(pattern, ordinary[lora_start:lora_end])
     # F5 radio runtime stays opt-in. F8 shares the protected partition in both modes.
@@ -4210,6 +4213,48 @@ def test_radio_hal_spi_never_allocates_per_transfer() -> None:
             "the heartbeat must log internal and DMA heap and SPI failures (I-347)")
 
 
+def test_v1_production_radio_runtime() -> None:
+    # A11 step 1 (D-372): OPENTRAIL_V1_PRODUCTION builds the radio, chats,
+    # groups and pairing without Link Test; the #301 guard still refuses every
+    # bench switch; only Link Test sends or hears the unauthenticated beacons.
+    cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
+    main_cmake = MAIN_CMAKE.read_text(encoding="utf-8")
+    application = SOURCE.read_text(encoding="utf-8")
+    require("MeshTrail V1 production is unavailable" not in cmake,
+            "the V1 production build must no longer be refused as a whole")
+    switches = re.search(r"foreach\(bench_switch IN ITEMS([^)]*)\)", cmake)
+    require(switches is not None and set(switches[1].split()) == {
+        "OPENTRAIL_CONNECTION_DIAGNOSTICS", "OPENTRAIL_CONFIRMATION_EVALUATION",
+        "OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_LORA_F7_TEXT_TEST", "OPENTRAIL_LORA_F7_PHONE_TEST",
+        "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_F12_CUT_TEST"},
+            "V1 production must refuse every bench switch")
+    require('MeshTrail V1 production rejects enabled bench switches' in cmake,
+            "the refusal must name the enabled bench switches")
+    require("if(OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_V1_PRODUCTION)\n"
+            "    set(OPENTRAIL_RADIO_RUNTIME ON CACHE INTERNAL" in cmake,
+            "the radio runtime is built in Link Test and V1 production builds only")
+    require("if(OPENTRAIL_V1_PRODUCTION AND OPENTRAIL_RELEASE_GENERATION STREQUAL \"0\")" in cmake,
+            "a V1 production build must carry a release generation")
+    require("OPENTRAIL_LORA_LINK_TEST AND NOT OPENTRAIL_RELEASE_GENERATION STREQUAL" in cmake,
+            "Link Test stays a development build")
+    require("if(OPENTRAIL_RADIO_RUNTIME)\n    idf_build_get_property(OPENTRAIL_RADIO_PYTHON" in cmake,
+            "the bounded RadioLib units must be built whenever the radio is")
+    require("if(OPENTRAIL_RADIO_RUNTIME AND" in cmake and "LESS 24576" in cmake,
+            "the radio runtime keeps the 24576-byte main task stack (I-051)")
+    require("OPENTRAIL_RADIO_RUNTIME=$<BOOL:${OPENTRAIL_RADIO_RUNTIME}>" in main_cmake and
+            "OPENTRAIL_V1_PRODUCTION=$<BOOL:${OPENTRAIL_V1_PRODUCTION}>" in main_cmake,
+            "the radio runtime and production flags must reach the sources")
+    require(main_cmake.count("if(OPENTRAIL_RADIO_RUNTIME)") == 2 and
+            "if(OPENTRAIL_LORA_LINK_TEST)" not in main_cmake,
+            "sources and the RadioLib link follow the radio runtime, not Link Test")
+    require("constexpr bool kLinkTestBeacons = OPENTRAIL_LORA_LINK_TEST;" in application and
+            application.count("kLinkTestBeacons") == 3 and
+            "if (kLinkTestBeacons && link_test::decode(" in application,
+            "bench beacons are sent and heard only in Link Test builds")
+    require("#if OPENTRAIL_LORA_LINK_TEST" not in application,
+            "the application's radio blocks follow the radio runtime")
+
+
 def main() -> int:
     tests = (test_contract, test_lora_link_test_filter, test_executed_oled_startup_flash_plan,
              test_physical_flash_plan, test_recovery_partition_layout,
@@ -4233,7 +4278,7 @@ def main() -> int:
              test_f7_link_test_text_surface, test_f7_phone_text_surface, test_f6_phone_status_surface,
              test_f5_exchange_fits_status_session_cap,
              test_f5_start_offer_repeats_while_attempt_open, test_f12_cut_hold_surface,
-             test_radio_hal_spi_never_allocates_per_transfer)
+             test_radio_hal_spi_never_allocates_per_transfer, test_v1_production_radio_runtime)
     for test in tests:
         test()
         print(f"PASS: {test.__name__}")

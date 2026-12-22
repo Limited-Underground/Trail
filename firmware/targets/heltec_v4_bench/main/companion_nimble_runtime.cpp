@@ -93,7 +93,7 @@ std::uint32_t fresh_owner_generation() {
     return value;
 }
 
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
 // Bench diagnostic: every status reply served to a phone.
 std::atomic<std::uint32_t> g_snapshot_served_count{0};
 std::atomic<std::uint32_t> g_snapshot_served_refused{0};
@@ -108,7 +108,7 @@ public:
         const auto result = g_gnss_snapshot.read(
             static_cast<std::uint64_t>(esp_timer_get_time() / 1000));
         portEXIT_CRITICAL(&g_snapshot_mux);
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
         if (result.ready()) {
             g_snapshot_served_gnss.store(static_cast<std::uint8_t>(result.snapshot.gnss));
             g_snapshot_served_revision.store(result.snapshot.revision);
@@ -1636,7 +1636,7 @@ bool companion_nimble_host_stack_minimum_free_bytes(std::uint32_t& bytes) {
 }
 #endif
 
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
 SnapshotServedDiagnostic snapshot_served_diagnostic() {
     return {g_snapshot_served_count.load(), g_snapshot_served_refused.load(),
             g_snapshot_served_gnss.load(), g_snapshot_served_revision.load()};

@@ -31,7 +31,7 @@
 #include "opentrail/companion_pairing_window.hpp"
 #include "opentrail/companion_semantics.hpp"
 #include "opentrail/device_parameters.hpp"
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
 #include "esp_mac.h"
 #include "heltec_v4_lora.hpp"
 #include "f12_cut_hold.hpp"
@@ -152,8 +152,12 @@ HeltecEnrollmentInputArbiter g_factory_reset_input{g_startup_display};
 HeltecV4Gnss g_gnss;
 opentrail::ui::compact_status_footer::Metric g_battery_percent{};
 bool g_display_failure_logged{false};
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
 namespace link_test = opentrail::target::heltec_v4_bench::lora_link_test;
+// A11 step 1: the radio runtime runs in Link Test and V1 production builds.
+// The unauthenticated bench beacons (lora_link_test.hpp) are Link Test only:
+// a production build never sends one and ignores any it hears.
+constexpr bool kLinkTestBeacons = OPENTRAIL_LORA_LINK_TEST;
 HeltecV4SecureRandom g_board_pairing_random;
 opentrail::target::heltec_v4_bench::HeltecV4Lora g_lora{g_board_pairing_random};
 opentrail::ui::compact_status_footer::Direction g_lora_activity{
@@ -310,7 +314,7 @@ CompactStatusSnapshot compact_status_snapshot(std::uint64_t now_ms) {
     snapshot.battery_percent = g_battery_percent;
     snapshot.freshness = {kBatteryFreshForMs, kGnssFreshForMs};
     snapshot.render_now_ms = now_ms;
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
     snapshot.activity_supported = g_lora.running();
     snapshot.activity = g_lora_activity;
     snapshot.activity_at_ms = g_lora_activity_at_ms;
@@ -443,7 +447,7 @@ bool run_companion_codec_self_check() {
 }
 
 [[noreturn]] void contain_runtime_failure(const char* site, unsigned code) {
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
     g_group_join.close();
     g_group_messages.close();
     opentrail::target::heltec_v4_bench::direct_radio().close();
@@ -532,7 +536,7 @@ bool run_companion_codec_self_check() {
 opentrail::target::heltec_v4_bench::CompanionGroupInputs
 opentrail::target::heltec_v4_bench::companion_group_inputs() {
     CompanionGroupInputs inputs{g_pairing_random};
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
     inputs.pairing = &g_board_pairing;
     inputs.messaging = &g_board_messaging;
 #endif
@@ -588,7 +592,7 @@ extern "C" void app_main() {
 #endif
     g_pairing_random.set_entropy_state(
         opentrail::security::EntropyState::ready);
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
     g_board_pairing_random.set_entropy_state(
         opentrail::security::EntropyState::ready);
     // F12 B12 bench image only; an empty function in every other Link Test build.
@@ -638,7 +642,7 @@ extern "C" void app_main() {
     std::uint32_t display_calls = 0, display_failures = 0, display_max_us = 0;
     std::uint64_t next_connection_diagnostic_ms = started_at_ms;
 #endif
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
     link_test::Beaconer beaconer{lora_link_test_tag()};
     g_lora.set_transmit_permission(&lora_transmit_permitted, nullptr);
     // D-286 to D-288: sharing kept by the board, from its own GNSS fix first.
@@ -695,7 +699,7 @@ extern "C" void app_main() {
     // I-335: the longest main-loop pass and the longest chat radio pass since
     // the last heartbeat. A DATA and its ACK need a pass on each board to go
     // and to be read, so the passes bound how late an ACK can be.
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
     std::int64_t loop_pass_max_us = 0, chat_pass_max_us = 0;
     // I-418 (bench 2026-12-18): board A still had passes of about 1 s outside
     // the chat. Each part of the pass is timed; the longest of each is logged
@@ -716,7 +720,7 @@ extern "C" void app_main() {
         +[]() -> std::int64_t { return esp_timer_get_time(); });
 #endif
     while (true) {
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
         const auto pass_started_us = esp_timer_get_time();
         sections.begin();
 #endif
@@ -791,7 +795,7 @@ extern "C" void app_main() {
             // BLE is fully contained before reset intent is committed. Every
             // result reboots: verified intent resumes cleanup, uncertain
             // intent is reconciled, and known no-change restores old state.
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
             g_group_join.close();
             g_group_messages.close();
             opentrail::target::heltec_v4_bench::direct_radio().close();
@@ -814,7 +818,7 @@ extern "C" void app_main() {
             esp_restart();
         }
 #endif
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
         sections.mark(LoopSections::phone);
         // D-271 checkpoint 2: people nearby checks its phone once per tick,
         // whatever the radio is doing, so a disconnect or another phone session
@@ -863,7 +867,7 @@ extern "C" void app_main() {
                         {got.metadata.rssi_dbm, got.metadata.snr_db_quarter, got.metadata.frequency_hz}};
                 }
                 link_test::Beacon incoming{};
-                if (link_test::decode(rx.data(), got.received_bytes, incoming) &&
+                if (kLinkTestBeacons && link_test::decode(rx.data(), got.received_bytes, incoming) &&
                     beaconer.heard(incoming)) {
                     const auto raw = g_lora.last_packet_status();
                     ESP_LOGI(kLogTag, "lora_link pkt_status raw=%02x %02x %02x",
@@ -1030,7 +1034,8 @@ extern "C" void app_main() {
             }
             if (pairing_size == 0 && tx_allowed && !g_board_pairing.active() && !g_board_messaging.owns_radio() &&
                 !g_group_join.active() && !g_join_frame_queued && !g_group_messages.frame_queued() &&
-                !g_group_messages.has_work() && !direct.frame_queued() && direct_idle && !discovery_sent) {
+                !g_group_messages.has_work() && !direct.frame_queued() && direct_idle && !discovery_sent &&
+                kLinkTestBeacons) {
                 link_test::Beacon outgoing{};
                 if (beaconer.due(elapsed_ms, outgoing)) {
                     const auto frame = link_test::encode(outgoing);
@@ -1066,7 +1071,7 @@ extern "C" void app_main() {
         opentrail::target::heltec_v4_bench::publish_companion_gnss_observation(
             g_gnss.initialized(),
             g_gnss.fix(elapsed_ms, kGnssFreshForMs), elapsed_ms);
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
         // I-422: the radio's real state for the phone's status read.
         opentrail::target::heltec_v4_bench::publish_companion_radio_state(
             g_lora.status().state,
@@ -1084,7 +1089,7 @@ extern "C" void app_main() {
                      static_cast<unsigned long long>(counts.uart_read_errors));
             next_gnss_diagnostic_ms = elapsed_ms + 30'000;
         }
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
         sections.mark(LoopSections::gnss);
 #endif
         if (elapsed_ms >= next_battery_sample_ms) {
@@ -1126,14 +1131,14 @@ extern "C" void app_main() {
             if (bounded > display_max_us) display_max_us = bounded;
 #endif
         }
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
         sections.mark(LoopSections::display);
 #endif
         if (elapsed_ms >= next_heartbeat_ms) {
             ESP_LOGI(kLogTag, "heartbeat elapsed_ms=%llu",
                      static_cast<unsigned long long>(elapsed_ms));
             ESP_LOGI(kLogTag, "lu_ident %s self_check=PASS", g_release_line);
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
             {
                 const auto served = opentrail::target::heltec_v4_bench::snapshot_served_diagnostic();
                 ESP_LOGI(kLogTag, "status_diag served=%lu refused=%lu last_gnss=%u last_revision=%lu",
@@ -1233,7 +1238,7 @@ extern "C" void app_main() {
         const auto collection_started_ms = static_cast<std::uint64_t>(esp_timer_get_time() / 1000);
         if (collection_started_ms >= next_parameters_ms) {
             parameter_inputs.gnss = read_gnss_parameters(collection_started_ms, gnss_started_ms);
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
             if (lora_started) {
                 const auto counters = g_lora.counters();
                 parameter_inputs.radio = {
@@ -1260,7 +1265,7 @@ extern "C" void app_main() {
             }
             next_parameters_ms = collected_at_ms + kParameterCollectionPeriodMs;
         }
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
         sections.mark(LoopSections::rest);
         loop_pass_max_us = std::max<std::int64_t>(loop_pass_max_us, esp_timer_get_time() - pass_started_us);
 #endif
