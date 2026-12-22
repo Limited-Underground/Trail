@@ -21,6 +21,7 @@ if(OPENTRAIL_V1_PRODUCTION)
             OPENTRAIL_CONFIRMATION_EVALUATION
             OPENTRAIL_LORA_LINK_TEST
             OPENTRAIL_LORA_F7_TEXT_TEST
+            OPENTRAIL_LORA_F7_PHONE_TEST
             OPENTRAIL_LORA_F6_PHONE_TEST
             OPENTRAIL_F12_CUT_TEST)
         if(${bench_switch})
@@ -31,9 +32,15 @@ if(OPENTRAIL_V1_PRODUCTION)
         list(JOIN enabled_bench_switches ", " bench_switch_list)
         message(FATAL_ERROR "MeshTrail V1 production rejects enabled bench switches: ${bench_switch_list}")
     endif()
-    message(FATAL_ERROR
-        "MeshTrail V1 production is unavailable on the Heltec V4 bench target. "
-        "With Link Test disabled this target has no product radio or messaging runtime.")
+endif()
+# A11 step 1 (docs/firmware/PRODUCTION_SECURITY_PLAN.md): the radio and messaging
+# runtime (LoRa, board pairing, chats, groups, people nearby, location) is built
+# in Link Test builds and in V1 production builds. Only Link Test adds the
+# unauthenticated bench beacons and the bench-only switches above.
+if(OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_V1_PRODUCTION)
+    set(OPENTRAIL_RADIO_RUNTIME ON CACHE INTERNAL "Radio and messaging runtime built (Link Test or V1 production)" FORCE)
+else()
+    set(OPENTRAIL_RADIO_RUNTIME OFF CACHE INTERNAL "Radio and messaging runtime built (Link Test or V1 production)" FORCE)
 endif()
 
 if(NOT OPENTRAIL_CONNECTION_DIAGNOSTICS AND NOT OPENTRAIL_DIAGNOSTIC_SENSOR_DISPLAY)
@@ -71,7 +78,8 @@ set(OPENTRAIL_RELEASE_GENERATION "0" CACHE STRING "Firmware Loader release gener
 if(NOT OPENTRAIL_RELEASE_GENERATION MATCHES "^(0|[1-9][0-9]?[0-9]?[0-9]?[0-9]?[0-9]?[0-9]?[0-9]?[0-9]?)$")
     message(FATAL_ERROR "OPENTRAIL_RELEASE_GENERATION must be 0 or a positive integer below 1000000000")
 endif()
-if(OPENTRAIL_LORA_LINK_TEST)
+# I-051: the radio runtime (board pairing) needs the 24576-byte main task stack.
+if(OPENTRAIL_RADIO_RUNTIME)
     if(NOT SDKCONFIG_DEFAULTS)
         set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
     endif()
@@ -79,6 +87,10 @@ if(OPENTRAIL_LORA_LINK_TEST)
 endif()
 if(OPENTRAIL_LORA_LINK_TEST AND NOT OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
     message(FATAL_ERROR "The LoRa link test is a development build only (release generation 0)")
+endif()
+# A V1 production build is a release: it carries a release generation of 1 or more.
+if(OPENTRAIL_V1_PRODUCTION AND OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
+    message(FATAL_ERROR "MeshTrail V1 production needs a release generation of 1 or more")
 endif()
 # D-371: the board this image is for. The application is the same; the board
 # layer differs (main/heltec_board_selection.hpp): heltec_v4_2 (GC1109 front
@@ -90,10 +102,10 @@ if(NOT OPENTRAIL_BOARD STREQUAL "heltec_v4_2" AND NOT OPENTRAIL_BOARD STREQUAL "
     message(FATAL_ERROR "OPENTRAIL_BOARD must be heltec_v4_2 or heltec_v4_3, not '${OPENTRAIL_BOARD}'")
 endif()
 if(OPENTRAIL_BOARD STREQUAL "heltec_v4_3")
-    # The V4.3 build is a development build for board C: no Firmware Loader
-    # release (the Loader admits V4.2 only) and no evaluation build.
-    if(NOT OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
-        message(FATAL_ERROR "The Heltec V4.3 build is a development build only (release generation 0)")
+    # Outside V1 production the V4.3 build is a development build for board C
+    # (release generation 0); no evaluation build.
+    if(NOT OPENTRAIL_V1_PRODUCTION AND NOT OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
+        message(FATAL_ERROR "A Heltec V4.3 build other than V1 production is a development build only (release generation 0)")
     endif()
     if(OPENTRAIL_CONFIRMATION_EVALUATION)
         message(FATAL_ERROR "The confirmation evaluation is not available on the Heltec V4.3 build")
@@ -126,7 +138,7 @@ endif()
 # timeout. With the radio enabled, build the two affected translation units from the
 # same pinned generator as the evaluation targets (bounded by RadioLib's own SPI
 # BUSY deadline). Inputs are SHA-256 checked; the managed sources are never edited.
-if(OPENTRAIL_LORA_LINK_TEST)
+if(OPENTRAIL_RADIO_RUNTIME)
     idf_build_get_property(OPENTRAIL_RADIO_PYTHON PYTHON)
     set(OPENTRAIL_RADIOLIB "${CMAKE_CURRENT_LIST_DIR}/managed_components/jgromes__radiolib")
     set(OPENTRAIL_RADIO_CORE "${OPENTRAIL_RADIOLIB}/src/modules/SX126x/SX126x.cpp")
@@ -136,7 +148,7 @@ if(OPENTRAIL_LORA_LINK_TEST)
         "${OPENTRAIL_RADIO_GENERATOR}" "${OPENTRAIL_ROOT}/tools/radiolib_busy_source.py")
 endif()
 project(opentrail_heltec_v4_bench)
-if(OPENTRAIL_LORA_LINK_TEST)
+if(OPENTRAIL_RADIO_RUNTIME)
     execute_process(COMMAND "${OPENTRAIL_RADIO_PYTHON}" "${OPENTRAIL_RADIO_GENERATOR}"
         --core-source "${OPENTRAIL_RADIO_CORE}" --config-source "${OPENTRAIL_RADIO_CONFIG}"
         --core-output "${CMAKE_CURRENT_BINARY_DIR}/bounded_SX126x.cpp"
@@ -184,8 +196,8 @@ if(NOT CONFIG_ESP_MAIN_TASK_STACK_SIZE MATCHES "^[0-9]+$" OR
     message(FATAL_ERROR "Group commands require at least 16384 main task stack bytes; "
         "build with a fresh sdkconfig (-DSDKCONFIG=<build dir>/sdkconfig)")
 endif()
-# I-051: board pairing (link-test builds) needs the 24576-byte main task stack.
-if(OPENTRAIL_LORA_LINK_TEST AND
+# I-051: board pairing (radio runtime builds) needs the 24576-byte main task stack.
+if(OPENTRAIL_RADIO_RUNTIME AND
    (NOT CONFIG_ESP_MAIN_TASK_STACK_SIZE MATCHES "^[0-9]+$" OR
     CONFIG_ESP_MAIN_TASK_STACK_SIZE LESS 24576))
     message(FATAL_ERROR "LoRa link-test pairing requires at least 24576 main task stack bytes; "

@@ -96,7 +96,7 @@ persistence::PersistentKvBackend* companion_group_catalog_storage();
 // character within the alias limit. False when no usable name is stored.
 bool board_public_alias(std::array<char, identity::roster::kMaximumAliasBytes>& out, std::size_t& size);
 
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
 companion::ConfigurationLocationBackend& companion_location_backend(
     companion::DeviceNameAuthoritySource& authority);
 // I-212: the location owner once the companion runtime has built it, else

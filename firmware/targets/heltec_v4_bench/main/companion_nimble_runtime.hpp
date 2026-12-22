@@ -53,7 +53,7 @@ void publish_companion_radio_state(radio::RadioState state, bool transmit_allowe
 // App task only, shared with the app-task configuration dispatcher.
 void publish_companion_device_parameters(const device_parameters::Snapshot&);
 
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
 // Bench diagnostic only: status replies served to a phone, refused reads, and
 // the GNSS value (CompanionGnssState) and revision in the last reply.
 struct SnapshotServedDiagnostic {

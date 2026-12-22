@@ -8,7 +8,7 @@
 #include "companion_nimble_runtime.hpp"
 #include "companion_configuration_lane.hpp"
 #include "companion_group_runtime.hpp"
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
 #include "board_direct_runtime.hpp"
 #endif
 #include "opentrail/selected_enrollment_request_owner.hpp"
@@ -198,7 +198,7 @@ private:
     bool requires_ready_;
 };
 ConfigurationSource g_configuration_source;
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
 ConfigurationSource g_location_source{true};
 #endif
 #if OPENTRAIL_CONFIRMATION_EVALUATION
@@ -1411,7 +1411,7 @@ bool initialize_companion_configuration(DeviceNamePersistence& storage, Configur
     g_confirmation_backend = &confirmation_evaluation_backend(g_confirmation_source);
 #else
     group = &companion_group_backend(g_configuration_source);
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
     g_location_backend = &companion_location_backend(g_location_source);
     // F9: conversations outside a group (D-230, D-232), Link Test only.
     direct = &companion_direct_backend(g_configuration_source);

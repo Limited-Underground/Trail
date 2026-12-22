@@ -22,7 +22,8 @@ endif()
 set(OPENTRAIL_LORA_SOURCES)
 set(OPENTRAIL_LORA_INCLUDES)
 set(OPENTRAIL_LORA_REQUIRES)
-if(OPENTRAIL_LORA_LINK_TEST)
+# A11 step 1: the radio runtime is built in Link Test and V1 production builds.
+if(OPENTRAIL_RADIO_RUNTIME)
     set(OPENTRAIL_RADIOLIB_HAL "${CMAKE_CURRENT_LIST_DIR}/../../heltec_v4_radio_diag/main")
     # V1 F5 R2a: board pairing (session, storage, runtime) needs the same
     # supporting sources as the confirmation evaluation (never both; see below).
@@ -200,6 +201,8 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
     OPENTRAIL_CONFIRMATION_EVALUATION=$<BOOL:${OPENTRAIL_CONFIRMATION_EVALUATION}>
     OPENTRAIL_CONNECTION_DIAGNOSTICS=$<BOOL:${OPENTRAIL_CONNECTION_DIAGNOSTICS}>
     OPENTRAIL_LORA_LINK_TEST=$<BOOL:${OPENTRAIL_LORA_LINK_TEST}>
+    OPENTRAIL_RADIO_RUNTIME=$<BOOL:${OPENTRAIL_RADIO_RUNTIME}>
+    OPENTRAIL_V1_PRODUCTION=$<BOOL:${OPENTRAIL_V1_PRODUCTION}>
     OPENTRAIL_LORA_F7_TEXT_TEST=$<BOOL:${OPENTRAIL_LORA_F7_TEXT_TEST}>
     OPENTRAIL_LORA_F7_PHONE_TEST=$<BOOL:${OPENTRAIL_LORA_F7_PHONE_TEST}>
     OPENTRAIL_LORA_F6_PHONE_TEST=$<BOOL:${OPENTRAIL_LORA_F6_PHONE_TEST}>
@@ -225,7 +228,7 @@ if(OPENTRAIL_CONFIRMATION_EVALUATION)
 endif()
 
 target_link_libraries(${COMPONENT_LIB} PRIVATE idf::espressif__libsodium)
-if(OPENTRAIL_LORA_LINK_TEST)
+if(OPENTRAIL_RADIO_RUNTIME)
     # Custom options are absent from IDF's early requirements pass.
     # Bind the selected radio targets in the actual component build.
     target_link_libraries(${COMPONENT_LIB} PRIVATE idf::jgromes__radiolib idf::esp_driver_spi)

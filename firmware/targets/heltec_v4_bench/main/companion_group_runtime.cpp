@@ -13,7 +13,7 @@
 #include "heltec_enrollment_identity_owner.hpp"
 #include "heltec_group_roster_identity.hpp"
 #include "opentrail/companion_group_owner.hpp"
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
 #include "board_messaging_runtime.hpp"
 #include "board_direct_runtime.hpp"
 #include "board_pairing_runtime.hpp"
@@ -138,7 +138,7 @@ public:
 
     const identity::roster::RosterSigner* invite_signer(
         const identity::roster::qr::Descriptor& descriptor) noexcept override {
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
         if (inputs_.pairing && inputs_.pairing->owns_enrollment_identity()) return nullptr;
 #endif
         auto& signer = invite_signer_.emplace(
@@ -148,7 +148,7 @@ public:
 
     const identity::roster::RosterSigner* successor_signer(const identity::roster::Roster& previous,
                                                            const identity::roster::Roster& next) noexcept override {
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
         if (inputs_.pairing && inputs_.pairing->owns_enrollment_identity()) return nullptr;
 #else
         // A new member's roster N+1 comes only from the QR radio join (Link
@@ -174,7 +174,7 @@ public:
     // (only that exact input; the identity owner checks it), through
     // whichever owner holds the identity.
     bool sign_pair(const std::uint8_t* bytes, std::size_t size, identity::roster::Signature& out) noexcept {
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
         if (inputs_.pairing && inputs_.pairing->owns_enrollment_identity()) return false;
         if (inputs_.messaging && inputs_.messaging->owns_enrollment_identity())
             return inputs_.messaging->sign_qr_join_frame(bytes, size, out);
@@ -199,7 +199,7 @@ public:
 
     void roster_stored(std::uint64_t group) noexcept override {
         if (g_accepted_handler) g_accepted_handler(g_accepted_context, group);
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
         // D-291 item 2: this roster may set the rule Off; the location owner
         // looks on its next pass (not from inside the group owner's call).
         if (auto* location = companion_location_owner_started()) location->group_roster_changed(group);
@@ -268,7 +268,7 @@ public:
 private:
     static bool sign_descriptor(void* context, const identity::roster::qr::Descriptor& descriptor,
         identity::roster::Signature& signature) {
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
         // First pairing holds the identity alone. The messaging runtime signs
         // the same exact descriptor with its live copy (I-101).
         const auto& inputs = *static_cast<const CompanionGroupInputs*>(context);
@@ -285,7 +285,7 @@ private:
 
     static bool sign_successor(void* context, const identity::roster::Roster& previous,
                                const identity::roster::Roster& next, identity::roster::Signature& signature) {
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
         const auto& inputs = *static_cast<const CompanionGroupInputs*>(context);
         if (inputs.pairing && inputs.pairing->owns_enrollment_identity()) return false;
         if (inputs.messaging && inputs.messaging->owns_enrollment_identity())
@@ -299,7 +299,7 @@ private:
     }
 
     static bool read_key(void* context, identity::roster::PublicKey& key) {
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
         const auto& inputs = *static_cast<const CompanionGroupInputs*>(context);
         if (inputs.pairing && inputs.pairing->owns_enrollment_identity()) return false;
         if (inputs.messaging && inputs.messaging->owns_enrollment_identity())
@@ -314,7 +314,7 @@ private:
 
     static bool sign_roster(void* context, const identity::roster::Roster& roster,
         identity::roster::Signature& signature) {
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
         const auto& inputs = *static_cast<const CompanionGroupInputs*>(context);
         if (inputs.pairing && inputs.pairing->owns_enrollment_identity()) return false;
         if (inputs.messaging && inputs.messaging->owns_enrollment_identity())
@@ -348,7 +348,7 @@ companion::ConfigurationGroupOwner& group_owner(companion::DeviceNameAuthoritySo
     return owner;
 }
 
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
 companion::ConfigurationLocationOwner* g_location_owner = nullptr;
 
 class BoardLocationAudiences final : public companion::ConfigurationLocationAudienceSource {
@@ -520,7 +520,7 @@ persistence::PersistentKvBackend* companion_group_catalog_storage() {
     return g_platform != nullptr && g_platform->catalog.ready() ? &g_platform->catalog : nullptr;
 }
 
-#if OPENTRAIL_LORA_LINK_TEST
+#if OPENTRAIL_RADIO_RUNTIME
 companion::ConfigurationLocationBackend& companion_location_backend(
     companion::DeviceNameAuthoritySource& authority) {
     static BoardLocationAudiences audiences{group_owner(authority)};
