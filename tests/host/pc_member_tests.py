@@ -3,7 +3,9 @@ connection sequence against a fake board. No Bluetooth and no device access."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import csv
+import io
 import json
 import os
 import struct
@@ -493,6 +495,129 @@ class SessionTests(unittest.TestCase):
         log = run(scenario())
         self.assertNotIn('reconnect_try', log.events())
         self.assertEqual(len(board.links), 1)
+
+
+class RegionAndNameTests(unittest.TestCase):
+    """Radio region (OTRC) and the two names, as the app sets them at setup."""
+
+    def test_region_vectors(self):
+        count = 0
+        for name, kind, accepted, hex_text, fields in tsv_rows('companion_configuration_v03.tsv'):
+            if kind != 'region':
+                continue
+            count += 1
+            data = bytes.fromhex(hex_text)
+            decoded = codec.decode_region(data)
+            self.assertEqual(decoded is not None, accepted == '1', name)
+            if decoded:
+                self.assertEqual('|'.join(str(x) for x in (decoded.kind, decoded.status, decoded.revision,
+                                                           decoded.selection_id)), fields, name)
+                self.assertEqual(codec.encode_region(decoded), data, name)
+        self.assertGreater(count, 10)
+        self.assertEqual((codec.region_id('us915'), codec.region_id('EU868'), codec.region_id('nowhere')),
+                         (1, 2, None))
+
+    def board(self, saved_revision=0, saved_selection=0, reject=0):
+        board = FakeBoard()
+        state = {'revision': saved_revision, 'selection': saved_selection, 'name': 'Board C', 'name_rev': 3,
+                 'writes': []}
+
+        def region(payload):
+            p = codec.decode_region(payload)
+            if p.kind == 1:
+                return codec.encode_region(codec.RegionPayload(0x81, 0, state['revision'], state['selection']))
+            state['writes'].append(p)
+            if reject:
+                return codec.encode_region(codec.RegionPayload(0x83, reject))
+            if p.revision != state['revision']:
+                return codec.encode_region(codec.RegionPayload(0x83, 2))
+            state['revision'] += 1
+            state['selection'] = p.selection_id
+            return codec.encode_region(codec.RegionPayload(0x82, 0, state['revision'], p.selection_id))
+
+        def name(payload):
+            p = codec.decode_name(payload)
+            if p.kind == 1:
+                return codec.encode_name(codec.NamePayload(0x81, state['name_rev'], state['name']))
+            assert p.revision == state['name_rev']
+            state['name_rev'] += 1
+            state['name'] = p.name
+            return codec.encode_name(codec.NamePayload(0x82, state['name_rev'], p.name))
+        board.handlers[ConfigKind.REGION_REQUEST] = region
+        board.handlers[ConfigKind.NAME_REQUEST] = name
+        return board, state
+
+    def session(self, board, scenario):
+        log = MemoryLog()
+
+        async def go():
+            member = MemberSession(lambda f, d: FakeLink(board, f, d), log, auto_reconnect=False)
+            await member.connect()
+            try:
+                return await scenario(member)
+            finally:
+                await member.close()
+        return run(go()), log
+
+    def test_new_board_has_no_region_then_us915_is_saved(self):
+        board, state = self.board()
+
+        async def scenario(member):
+            before = await member.region()
+            reply = await member.set_region(1)
+            return before, reply, await member.region()
+        (before, reply, after), log = self.session(board, scenario)
+        self.assertEqual((before.selection_id, before.revision), (0, 0))
+        self.assertEqual((reply.kind, reply.label, reply.revision), (0x82, 'US915', 1))
+        self.assertEqual((after.label, after.revision), ('US915', 1))
+        self.assertEqual([(w.kind, w.revision, w.selection_id) for w in state['writes']], [(2, 0, 1)])
+        self.assertIn('region_set', log.events())
+
+    def test_region_change_uses_the_saved_revision(self):
+        board, state = self.board(saved_revision=12, saved_selection=2)
+
+        async def scenario(member):
+            return await member.set_region(1)
+        reply, _ = self.session(board, scenario)
+        self.assertEqual((reply.kind, reply.revision), (0x82, 13))
+        self.assertEqual(state['writes'][0].revision, 12)
+
+    def test_region_refusal_is_reported(self):
+        board, _ = self.board(reject=3)
+
+        async def scenario(member):
+            return await member.set_region(1)
+        reply, _ = self.session(board, scenario)
+        self.assertEqual((reply.kind, reply.status), (0x83, 3))
+        self.assertEqual(codec.REGION_REASONS[3], 'could not save')
+
+    def test_region_command_is_us915_only(self):
+        from pc_member import cli
+        board, state = self.board()
+
+        async def scenario(member):
+            with self.assertRaises(SessionError):
+                await cli.COMMANDS['region'][0](member, ['eu868'])
+            await cli.COMMANDS['region'][0](member, ['US915'])
+            await cli.COMMANDS['region'][0](member, [])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.session(board, scenario)
+        self.assertEqual(len(state['writes']), 1)
+        self.assertIn('US915 (revision 1)', out.getvalue())
+
+    def test_your_name_and_nearby_name(self):
+        from pc_member import cli
+        board, state = self.board()
+
+        async def scenario(member):
+            await cli.COMMANDS['name'][0](member, ['Trail', 'Bench', '3'])
+            await cli.COMMANDS['nearby-name'][0](member, ['Trail', 'Bench', '3'])
+            return await member.device_name(), await member.public_profile()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            (name, profile), _ = self.session(board, scenario)
+        self.assertEqual((name, state['name_rev']), ('Trail Bench 3', 4))
+        self.assertEqual(profile.kind, 0x81)
+        self.assertEqual(out.getvalue().count('saved: Trail Bench 3'), 2)
 
 
 if __name__ == '__main__':

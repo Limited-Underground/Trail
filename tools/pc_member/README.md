@@ -17,6 +17,7 @@ snapshot, version check, then one request at a time.
 | Groups: list, join by invite code, create and invite, texts, leave, delivery, location agreement | OT-0603 |
 | Direct chats, location sharing, a fixed test position | OT-0604 |
 | A test page in the browser (Messages, Group, Device) for testing without a terminal | OT-0612 |
+| Radio region (US915), "Your name" and "Nearby name" for a new board | OT-0614 |
 
 Not tried on a board yet: the first hardware run is the coordinator's, with the owner present.
 
@@ -52,6 +53,20 @@ python tools/pc_member run board-c steps.txt
 - `run`: the same commands from a file, one per line; `wait SECONDS` pauses.
 - `listen on` shows new texts and delivery changes in the background; `watch SECONDS` does the same for a while.
 - `-v` prints every log record as it is written.
+
+### Setting up a new board
+
+A new board holds its transmitter until a radio region is saved (its log says `lora_link transmit held
+region=0`), which the phone app does at setup. V1 is US915 only (D-309).
+
+| Command | What it does |
+|---|---|
+| `region` | show the saved radio region, or that none is saved |
+| `region us915` | save US915, as the app does: read the revision, then select with it. The board may transmit at once |
+| `name TEXT` | set "Your name", the board's own name (up to 32 characters) |
+| `nearby-name TEXT` | set "Nearby name", the name people nearby see (`public-name` is the same, with an optional `hidden`) |
+
+For example: `region us915`, `name Trail Bench 3`, `nearby-name Trail Bench 3`, then `status`.
 
 ### Groups
 
@@ -122,6 +137,8 @@ The test page does everything the commands do, with buttons. It is a test tool, 
    6-character setup code. Type that code and a name for the board (for example `board-c`), press **Pair**,
    then type the six-digit passkey the board shows when the page asks. The page claims the board and connects.
    Next time, choose the board's name and press **Connect**.
+   A new board also needs **Set up this board**: press **Save US915** (until then it does not transmit),
+   then save **Your name** and **Nearby name**.
 3. **Chat with one person.** Open **Messages** and press **Start a chat**: the page shows a code to tell the
    other person. Or type their code and press **Join with a code**. When both boards meet, the page shows the
    other board's Device ID: check it with the other person, then press **Accept**. Choose the chat on the left
