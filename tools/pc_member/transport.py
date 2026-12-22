@@ -19,6 +19,37 @@ SETUP_CODE_ALPHABET = set('23456789ABCDEFGHJKLMNPQRSTUVWXYZ')
 MINIMUM_ATT_MTU = 151
 
 
+SCAN_FOR_CONNECT_S = 15.0
+MTU_WAIT_S = 5.0
+MTU_POLL_S = 0.1
+
+
+async def settled_mtu(client, wait_s: Optional[float] = None, poll_s: Optional[float] = None) -> int:
+    """Windows reports an ATT MTU of 23 until its MTU exchange finishes, a moment after connect (I-462: the
+    tool closed good links). Poll until it reaches the minimum, the link drops, or the wait ends; the value is
+    read only while connected, since bleak asserts on a closed client."""
+    wait_s = MTU_WAIT_S if wait_s is None else wait_s
+    poll_s = MTU_POLL_S if poll_s is None else poll_s
+    mtu = client.mtu_size
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + wait_s
+    while mtu < MINIMUM_ATT_MTU and client.is_connected and loop.time() < deadline:
+        await asyncio.sleep(poll_s)
+        if client.is_connected:
+            mtu = client.mtu_size
+    return mtu
+
+
+def describe(error: BaseException, step: str, dropped: bool) -> str:
+    """One line for the bench: the step, whether the board dropped the link, and the error's type and text."""
+    text = str(error).strip()
+    kind = type(error).__name__
+    detail = f'{kind}: {text}' if text else kind
+    if dropped:
+        return f'the board dropped the link during {step} ({detail})'
+    return f'{step} failed ({detail})'
+
+
 class TransportError(Exception):
     pass
 
@@ -63,6 +94,23 @@ async def is_paired(address: str) -> bool:
         return False
     try:
         return bool(device.device_information.pairing.is_paired)
+    finally:
+        device.close()
+
+
+async def link_state(address: str) -> dict:
+    """What Windows thinks of the board before a connect (for the log): paired, and connected at the OS level.
+    A board Windows no longer has a bond for, or one Windows still holds a link to, explains a failing connect."""
+    try:
+        from winrt.windows.devices.bluetooth import BluetoothConnectionStatus, BluetoothLEDevice
+        device = await BluetoothLEDevice.from_bluetooth_address_async(_address_int(address))
+    except Exception as error:  # noqa: BLE001 - diagnostics only
+        return {'windows_state': type(error).__name__}
+    if device is None:
+        return {'windows_state': 'unknown device'}
+    try:
+        return {'windows_paired': bool(device.device_information.pairing.is_paired),
+                'windows_connected': device.connection_status == BluetoothConnectionStatus.CONNECTED}
     finally:
         device.close()
 
@@ -154,19 +202,41 @@ class BleLink:
         return self._client.mtu_size if self._client else 23
 
     async def open(self, timeout: float = 20.0) -> None:
-        from bleak import BleakClient
-        client = BleakClient(self.address, disconnected_callback=lambda _c: self._on_disconnect(), timeout=timeout)
-        await client.connect()
+        """Connect, check the service and MTU, subscribe to Stream. On any failure the WinRT link is closed
+        before the error is raised, and the error says which step failed (I-462: an empty "error:")."""
+        from bleak import BleakClient, BleakScanner
+        self.dropped = False
+
+        def dropped(_client) -> None:
+            self.dropped = True
+            self._on_disconnect()
+        # A link opened by bare address dropped at the bench; connect to the device a scan finds (I-462).
+        device = await BleakScanner.find_device_by_address(self.address, timeout=SCAN_FOR_CONNECT_S)
+        if device is None:
+            raise TransportError(f'board not found in a {SCAN_FOR_CONNECT_S:.0f} s scan (is it on and in range?)')
+        client = BleakClient(device, disconnected_callback=dropped, timeout=timeout)
         self._client = client
-        services = client.services
-        for uuid in (PROTOCOL_INFO_UUID, COMMAND_UUID, STREAM_UUID):
-            if services.get_characteristic(uuid) is None:
-                await self.close()
-                raise TransportError('board does not have the MeshTrail companion service')
-        if client.mtu_size < MINIMUM_ATT_MTU:
+        step = 'connect'
+        try:
+            await client.connect()
+            if not client.is_connected:
+                raise TransportError('the board closed the connection right after it opened')
+            step = 'service check'
+            services = client.services
+            for uuid in (PROTOCOL_INFO_UUID, COMMAND_UUID, STREAM_UUID):
+                if services.get_characteristic(uuid) is None:
+                    raise TransportError('the board does not have the MeshTrail companion service')
+            step = 'MTU exchange'
+            mtu = await settled_mtu(client)
+            if mtu < MINIMUM_ATT_MTU:
+                raise TransportError(f'ATT MTU {mtu} is below {MINIMUM_ATT_MTU} (the link did not settle; try again)')
+            step = 'subscribe'
+            await client.start_notify(STREAM_UUID, lambda _c, data: self._on_frame(bytes(data)))
+        except BaseException as error:
             await self.close()
-            raise TransportError(f'ATT MTU {client.mtu_size} is below {MINIMUM_ATT_MTU}')
-        await client.start_notify(STREAM_UUID, lambda _c, data: self._on_frame(bytes(data)))
+            if isinstance(error, TransportError) or not isinstance(error, Exception):
+                raise
+            raise TransportError(describe(error, step, self.dropped)) from error
 
     async def read_info(self) -> bytes:
         return bytes(await self._client.read_gatt_char(PROTOCOL_INFO_UUID))
@@ -178,6 +248,6 @@ class BleLink:
         client, self._client = self._client, None
         if client is not None:
             try:
-                await client.disconnect()
-            except Exception:
+                await asyncio.wait_for(client.disconnect(), 10.0)
+            except Exception:  # noqa: BLE001 - closing: nothing more to do
                 pass

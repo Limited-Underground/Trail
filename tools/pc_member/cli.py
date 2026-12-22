@@ -313,7 +313,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     except KeyboardInterrupt:
         return 130
     except Exception as error:  # noqa: BLE001 - one line for the bench, details are in the log
-        print(f'error: {error}', file=sys.stderr)
+        text = str(error).strip()
+        print(f'error: {text or type(error).__name__}', file=sys.stderr)
         return 1
 
 
