@@ -5794,6 +5794,34 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun aRefusedSavedBoardIsNotRetriedAfterDisconnectNorAfterADeniedClaim() {
+        // I-455 limits: D-309 (4) Disconnect keeps the app disconnected, also after reopening, until Connect; the
+        // minute-long retry never runs then. A Denied claim still stops every retry and waits for the person.
+        val kept = KeptStayDisconnected()
+        val f = SavedBoardFixture(stayDisconnected = kept)
+        f.findBoard().emit(BleGattEvent.Failed(BleGattFailure.AUTHORIZATION_REJECTED))
+        assertTrue(f.runtime.savedBoardRetryPending)
+        f.runtime.disconnectAndStay()
+        assertTrue(kept.on)
+        f.assertNotRetried("disconnected while a refused board waited for its retry")
+        val reopened = SavedBoardFixture(stayDisconnected = kept)
+        reopened.assertNotRetried("reopened after Disconnect")
+
+        val g = SavedBoardFixture()
+        val gatt = g.findBoard()
+        gatt.emit(BleGattEvent.ProfileReady)
+        gatt.emit(BleGattEvent.ProtectedProtocolInfoRead(authorizationProtocolInfoBytes(17)))
+        gatt.emit(BleGattEvent.MtuChanged(COMPANION_MINIMUM_ATT_MTU))
+        gatt.emit(BleGattEvent.StreamIndicationsSubscribed)
+        gatt.emit(BleGattEvent.StreamIndication(authorizationPendingEnvelope(17)))
+        gatt.emit(BleGattEvent.StreamIndication(authorizationDeniedEnvelope(17)))
+        g.assertNotRetried("denied")
+        // A refused request after that still doesn't bring the retries back without the person.
+        g.facade.connections.lastOrNull()?.emit(BleGattEvent.Failed(BleGattFailure.AUTHORIZATION_REJECTED))
+        g.assertNotRetried("refused after a denial")
+    }
+
+    @Test
     fun disconnectIsRememberedUntilThePersonAsksToConnect() {
         // D-309 (I-249)
         val kept = KeptStayDisconnected()
