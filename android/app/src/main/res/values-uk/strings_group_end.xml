@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-21 (D-192, I-158 end progress). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <!-- Counted by the group's members (the second number). -->
+    <plurals name="group_ended_progress">
+        <item quantity="one">Завершено для %1$d з %2$d учасника</item>
+        <item quantity="few">Завершено для %1$d з %2$d учасників</item>
+        <item quantity="many">Завершено для %1$d з %2$d учасників</item>
+        <item quantity="other">Завершено для %1$d з %2$d учасників</item>
+    </plurals>
+    <string name="group_ended_everyone">Завершено для всіх</string>
+</resources>

@@ -21,6 +21,8 @@ enum class CompanionFeature(val bit: Int) {
     START_CHAT_AGAIN(12),
     CONTACTS_ONLY_BLOCKED(13),
     REQUEST_LOCATION(14),
+    /** I-158 (OT-0584): Group Delivery number 0 reads how far an ended group's end went. */
+    GROUP_END_PROGRESS(15),
     ;
 
     val mask: ULong get() = 1uL shl bit
@@ -28,6 +30,12 @@ enum class CompanionFeature(val bit: Int) {
     companion object {
         /** Every feature this app knows. */
         val ALL: ULong = entries.fold(0uL) { bits, feature -> bits or feature.mask }
+
+        /**
+         * What a device from before the version check serves: every feature up to bit 14. Later features need the
+         * device to say so in its answer.
+         */
+        val BEFORE_VERSION_CHECK: ULong = ALL and GROUP_END_PROGRESS.mask.inv()
     }
 }
 

@@ -90,10 +90,15 @@ internal class BleGroupRosterSession(
      */
     fun submit(action: V1BoardGroupAction, laneFree: Boolean = true): Boolean {
         if (!isCurrent()) return false
-        val readOnly = action == V1BoardGroupAction.JoinProgress || action == V1BoardGroupAction.PairStates
+        val readOnly = action == V1BoardGroupAction.JoinProgress || action == V1BoardGroupAction.PairStates ||
+            action is V1BoardGroupAction.EndProgress
         if (readOnly) {
             if (busy || waiting != null || !laneFree) return false
-            return if (action == V1BoardGroupAction.JoinProgress) askJoinProgress() else askPairStates()
+            return when (action) {
+                V1BoardGroupAction.JoinProgress -> askJoinProgress()
+                is V1BoardGroupAction.EndProgress -> askEndProgress(action.groupId)
+                else -> askPairStates()
+            }
         }
         if (waiting != null) return false
         if (busy || !laneFree) {
@@ -157,7 +162,8 @@ internal class BleGroupRosterSession(
         } ?: action
     }
 
-    private fun backgroundRead() = intent == V1BoardGroupAction.JoinProgress || intent == V1BoardGroupAction.PairStates
+    private fun backgroundRead() = intent == V1BoardGroupAction.JoinProgress || intent == V1BoardGroupAction.PairStates ||
+        intent is V1BoardGroupAction.EndProgress
 
     private data class Prepared(
         val operation: CompanionGroupOperation,
@@ -190,7 +196,7 @@ internal class BleGroupRosterSession(
             CompanionGroupConfigurationCodec.decodeInvite(join.invite) ?: return null
         }
         val (operation, payload) = when (action) {
-            V1BoardGroupAction.JoinProgress, V1BoardGroupAction.PairStates -> return null
+            V1BoardGroupAction.JoinProgress, V1BoardGroupAction.PairStates, is V1BoardGroupAction.EndProgress -> return null
             is V1BoardGroupAction.AcceptMember -> {
                 val member = checkNotNull(target).summary.members.firstOrNull {
                     it == action.member && !it.administrator && it.senderTag.length == 16
@@ -239,6 +245,10 @@ internal class BleGroupRosterSession(
             pairsRead(result)
             return true
         }
+        if (request.operation == CompanionGroupOperation.GROUP_DELIVERY) {
+            endProgressRead(result)
+            return true
+        }
         when {
             result == null || result.operation != request.operation -> fail()
             result.operation == CompanionGroupOperation.READ_ROSTER -> read(result)
@@ -270,13 +280,44 @@ internal class BleGroupRosterSession(
             pairsQueue.clear()
             return
         }
-        if (pending?.operation == CompanionGroupOperation.JOIN_PROGRESS) {
+        if (pending?.operation == CompanionGroupOperation.JOIN_PROGRESS ||
+            pending?.operation == CompanionGroupOperation.GROUP_DELIVERY) {
             // A lost progress read changes nothing; the next read asks again.
             pending = null
             intent = null
             return
         }
         fail()
+    }
+
+    /**
+     * I-158 / D-231: how far an ended group's end went, asked of the administrator's device (Group Delivery with number
+     * 0). Read-only: it never disturbs the roster view or reports a failure of its own. A device that has no count for
+     * it (a member's device, or a group not ended) answers missing, and nothing is shown.
+     */
+    private fun askEndProgress(groupId: ULong): Boolean {
+        val payload = CompanionGroupConfigurationCodec.groupEndProgress(groupId) ?: return false
+        val exchange = allocate() ?: return false
+        val request = Pending(exchange, CompanionGroupOperation.GROUP_DELIVERY)
+        intent = V1BoardGroupAction.EndProgress(groupId)
+        pending = request
+        val written = try { send(exchange, payload) } catch (_: Exception) { false }
+        if (!written && pending === request) {
+            pending = null
+            intent = null
+        }
+        return written
+    }
+
+    private fun endProgressRead(result: CompanionGroupResult?) {
+        val asked = (intent as? V1BoardGroupAction.EndProgress)?.groupId
+        intent = null
+        val delivery = result?.takeIf { it.status == CompanionGroupStatus.OK }?.delivery ?: return
+        if (asked == null || delivery.groupId != asked || delivery.number != 0u) return
+        val progress = V1GroupEndProgress(delivery.delivered, delivery.total + delivery.noPair)
+        if (state.endProgress[asked] == progress) return
+        state = state.copy(endProgress = state.endProgress + (asked to progress))
+        changed()
     }
 
     // F8 step 2e: a read-only question that never disturbs the roster view
