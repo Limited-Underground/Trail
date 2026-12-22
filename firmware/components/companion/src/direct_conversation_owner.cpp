@@ -545,6 +545,13 @@ std::optional<DirectTrafficGrant> DirectConversationOwner::traffic_grant(const D
     return DirectTrafficGrant{*slot, record.session, record.generation};
 }
 
+std::uint64_t DirectConversationOwner::held_generation(const DirectBinding& binding) const {
+    const auto slot = scope_slot(binding);
+    if (!slot) return 0;
+    const auto& record = records_[*slot];
+    return record.state == State::accepted ? record.generation : 0;
+}
+
 std::uint64_t DirectConversationOwner::send_generation(const DirectBinding& binding) const {
     const auto grant = traffic_grant(binding);
     return grant ? grant->generation : 0;

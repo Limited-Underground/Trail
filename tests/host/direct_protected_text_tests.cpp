@@ -1581,6 +1581,22 @@ void radio_conversation() {
     pairing_b.bind(*radio_b);
     Air air2{radio_a, *radio_b, queue_a, queue_b, a, b};
     CHECK(owner_b->load() && !owner_b->traffic_grant(*binding_b));
+    f5_test::active_case = "I-333 (D-365): a chat without keys yet holds the phone's texts, in order";
+    // B restarted: its chat has no radio session yet. It stays sendable under
+    // its last generation; the texts wait and go once A is heard.
+    const Packet held_1{'h', '1'}, held_2{'h', '2', '2'};
+    const auto a_cursor = [&] {  // what A's phone has already read
+        DirectReceivedText last{};
+        std::uint32_t after = 0;
+        while (radio_a.received(slot_a, gen_a1, after, last) == DirectResult::ok) after = last.message_id;
+        return after;
+    }();
+    CHECK(radio_b->send(slot_b, gen_b1, 20, held_1.data(), held_1.size()) == DirectResult::ok);
+    CHECK(radio_b->send(slot_b, gen_b1, 21, held_2.data(), held_2.size()) == DirectResult::ok);
+    CHECK(radio_b->send(slot_b, gen_b1, 21, held_2.data(), held_2.size()) == DirectResult::ok);  // a repeat
+    CHECK(radio_b->send(slot_b, gen_b1 + 1, 22, held_2.data(), held_2.size()) == DirectResult::stale);
+    CHECK(radio_b->delivery(slot_b, gen_b1, 20, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::queued);
     for (std::uint64_t spent = 0; spent < 150000 && !(generation(owner_a, *binding_a) > gen_a1 &&
                                                       generation(*owner_b, *binding_b)); spent += 100)
         air2.tick(100);
@@ -1602,6 +1618,16 @@ void radio_conversation() {
                  air.final_passes + air2.final_passes, std::max(air.final_max_writes, air2.final_max_writes));
     CHECK(air.step_max_writes <= 1 && air2.step_max_writes <= 1);
     CHECK(air.final_max_writes <= 12 && air2.final_max_writes <= 12);
+    air2.run(8000);
+    CHECK(radio_a.received(slot_a, gen_a2, a_cursor, in) == DirectResult::ok && in.size == held_1.size() &&
+          std::equal(held_1.begin(), held_1.end(), in.bytes.begin()));
+    CHECK(radio_a.received(slot_a, gen_a2, in.message_id, in) == DirectResult::ok && in.size == held_2.size() &&
+          std::equal(held_2.begin(), held_2.end(), in.bytes.begin()));
+    CHECK(radio_a.received(slot_a, gen_a2, in.message_id, in) == DirectResult::busy);  // the repeat went once
+    CHECK(radio_b->delivery(slot_b, gen_b2, 20, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::delivered);
+    CHECK(radio_b->delivery(slot_b, gen_b2, 21, phase) == DirectResult::ok &&
+          phase == DirectConfigurationDelivery::delivered);
     CHECK(radio_a.send(slot_a, gen_a1, 9, hello.data(), hello.size()) == DirectResult::stale);
     CHECK(radio_a.send(slot_a, gen_a2, 9, hello.data(), hello.size()) == DirectResult::ok);
     air2.run(3000);

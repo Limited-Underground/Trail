@@ -821,8 +821,10 @@ void DirectConversationRadio::mark_collected(std::uint32_t id) {
 }
 
 void DirectConversationRadio::fail_queued_sends() {
+    // I-333: a held text has not gone yet: it waits for its chat's radio.
     for (auto& out : outbox_)
-        if (out.used && out.phase == DirectConfigurationDelivery::queued) out.phase = DirectConfigurationDelivery::failed;
+        if (out.used && out.phase == DirectConfigurationDelivery::queued && !is_held(out))
+            out.phase = DirectConfigurationDelivery::failed;
 }
 
 void DirectConversationRadio::service(bool allowed, bool may_send) {
@@ -844,6 +846,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         const auto entry = owner_->entry(live_->slot);
         if (entry.state != DirectEntryState::accepted || !(entry.binding == live_->binding)) close_live();
     }
+    drop_stale_held();
     step_end(Step::owner);
     const bool opening = !live_;
     if (opening) pick(now);
@@ -932,6 +935,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         send_name(now);
         send_secret(now);
         send_receipt(now);
+        send_held(now);
         step_end(Step::text_frames);
         text_->service(now);
         step_end(Step::text_session);
@@ -1055,10 +1059,76 @@ bool DirectConversationRadio::current(std::size_t slot, std::uint64_t generation
     if (owner_ == nullptr || !owner_->healthy() || slot >= DirectConversationOwner::kConversations) return false;
     const auto entry = owner_->entry(slot);
     if (entry.state != DirectEntryState::accepted) return false;
+    // I-333 (D-365): the live grant, or the generation of a chat that waits
+    // for the radio (its texts are held).
     const auto grant = owner_->traffic_grant(entry.binding);
-    if (!grant || grant->generation != generation) return false;
+    const auto current_generation = grant ? grant->generation : owner_->held_generation(entry.binding);
+    if (current_generation == 0 || current_generation != generation) return false;
     binding = entry.binding;
     return true;
+}
+
+// ---- I-333 (D-365): texts held for a chat without the radio ----
+
+bool DirectConversationRadio::held_waiting(std::size_t slot, const DirectBinding& binding) const {
+    return std::any_of(held_.begin(), held_.end(),
+                       [&](const Held& h) { return h.used && h.slot == slot && h.binding == binding; });
+}
+
+bool DirectConversationRadio::is_held(const Outbound& sent) const {
+    return std::any_of(held_.begin(), held_.end(), [&](const Held& h) {
+        return h.used && h.slot == sent.slot && h.binding == sent.binding && h.id == sent.id;
+    });
+}
+
+DirectResult DirectConversationRadio::hold(std::size_t slot, const DirectBinding& binding, std::uint32_t id,
+                                           const std::uint8_t* bytes, std::size_t size) {
+    for (const auto& h : held_)
+        if (h.used && h.slot == slot && h.binding == binding && h.id == id) return DirectResult::ok;  // a repeat
+    auto free = std::find_if(held_.begin(), held_.end(), [](const Held& h) { return !h.used; });
+    if (free == held_.end()) return DirectResult::busy;
+    *free = {};
+    free->used = true;
+    free->slot = slot;
+    free->binding = binding;
+    free->id = id;
+    free->size = static_cast<std::uint8_t>(size);
+    std::copy_n(bytes, size, free->bytes.begin());
+    free->order = ++order_;
+    auto* earlier = find_sent(slot, binding, id);
+    auto& place = earlier ? *earlier : outbox_place();
+    place = Outbound{true, slot, binding, id, DirectConfigurationDelivery::queued, free->order};
+    return DirectResult::ok;
+}
+
+// The live chat's held texts go, oldest first, one DATA at a time, once the
+// other board has answered since this chat got the radio and answers still
+// (D-365: they go when it is heard).
+void DirectConversationRadio::send_held(std::uint64_t now) {
+    if (!text_ || !live_ || !heard_ms_ || renew_ || text_->data_waiting() ||
+        text_->send_state() == DirectTextSession::SendState::queued)
+        return;
+    Held* next = nullptr;
+    for (auto& h : held_)
+        if (h.used && h.slot == live_->slot && h.binding == live_->binding && (!next || h.order < next->order))
+            next = &h;
+    if (next == nullptr) return;
+    if (!text_->send_text(next->id, {next->bytes.data(), next->size}, now)) return;  // tried again next pass
+    if (auto* sent = find_sent(next->slot, next->binding, next->id)) sent->phase = DirectConfigurationDelivery::queued;
+    sodium_memzero(next->bytes.data(), next->bytes.size());
+    *next = {};
+}
+
+// A held text of a chat that ended, was blocked or changed never goes.
+void DirectConversationRadio::drop_stale_held() {
+    for (auto& h : held_) {
+        if (!h.used) continue;
+        const auto entry = owner_->entry(h.slot);
+        if (entry.state == DirectEntryState::accepted && entry.binding == h.binding) continue;
+        if (auto* sent = find_sent(h.slot, h.binding, h.id)) sent->phase = DirectConfigurationDelivery::failed;
+        sodium_memzero(h.bytes.data(), h.bytes.size());
+        h = {};
+    }
 }
 
 DirectResult DirectConversationRadio::send(std::size_t slot, std::uint64_t generation, std::uint32_t id,
@@ -1066,13 +1136,19 @@ DirectResult DirectConversationRadio::send(std::size_t slot, std::uint64_t gener
     if (owner_ == nullptr || !owner_->healthy()) return DirectResult::unavailable;
     DirectBinding binding{};
     if (!current(slot, generation, binding)) return DirectResult::stale;
-    if (!text_ || !live_ || live_->slot != slot || text_generation_ != generation) return DirectResult::unavailable;
     // IDs with the top bit belong to the board's own frames.
     if (!direct_text_id(id) || bytes == nullptr || size == 0 || size > kDirectConfigurationMaxTextBytes)
         return DirectResult::refused;
     // I-213: the other phone already has it; nothing goes on air again.
     auto* earlier = find_sent(slot, binding, id);
     if (earlier && earlier->phase == DirectConfigurationDelivery::collected) return DirectResult::ok;
+    // I-333 (D-365): a chat without the radio (or not ready on it yet) holds
+    // the text until it has the radio, and so does one with texts still held,
+    // so they keep their order. The live chat whose other board stopped
+    // answering stays as I-320 has it: each text gets its attempt and the
+    // phone resends a failed one (D-264).
+    if (!text_ || !live_ || live_->slot != slot || text_generation_ != generation || held_waiting(slot, binding))
+        return hold(slot, binding, id, bytes, size);
     // One DATA waits at a time; a location frame's single attempt ends within seconds.
     if (text_->data_waiting()) return DirectResult::busy;
     if (!text_->send_text(id, {bytes, size}, port_.now_ms())) {

@@ -169,9 +169,12 @@ DirectConfigurationResult ConfigurationDirectOwner::run(const DeviceNameAuthorit
         case DirectEntryState::waiting_for_peer: result.state = State::waiting_for_peer; break;
         case DirectEntryState::ending: result.state = State::ending; break;
         case DirectEntryState::accepted: {
+            // I-333 (D-365): a chat without the radio (another chat has it, or
+            // it has not opened yet on this boot) stays Ready: its texts wait.
             const auto grant = owner_.traffic_grant(entry.binding);
-            result.state = grant ? State::ready : State::accepted;
-            result.generation = grant ? grant->generation : 0;
+            const auto generation = grant ? grant->generation : owner_.held_generation(entry.binding);
+            result.state = generation ? State::ready : State::accepted;
+            result.generation = generation;
             // D-287: the name the other board sent inside this exact chat's session.
             DirectConfigurationPeerName name{};
             if (traffic_ != nullptr && traffic_->peer_name(command.slot, entry.binding, name) &&

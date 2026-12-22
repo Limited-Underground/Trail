@@ -175,6 +175,10 @@ public:
     DirectResult activate(const DirectBinding&);
     void set_paced(bool paced) { paced_ = paced; }
     [[nodiscard]] std::optional<DirectTrafficGrant> traffic_grant(const DirectBinding&) const;
+    // I-333 (D-365): the traffic generation of an accepted chat that has one,
+    // live or not (0: none). A chat without the radio stays sendable under it:
+    // its texts wait until it has the radio again.
+    [[nodiscard]] std::uint64_t held_generation(const DirectBinding&) const;
     // Checked again by the launch caller for each exact queued generation.
     std::uint64_t send_generation(const DirectBinding&) const;
     bool blocked(const DirectIdentity&) const;

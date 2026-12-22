@@ -272,8 +272,10 @@ void read_reports_ready_only_with_a_live_traffic_grant() {
     CHECK(f.owner.activate(b) == DirectResult::ok);
     const auto ready = f.read(0);
     CHECK(ready.state == State::ready && ready.generation != 0 && ready.binding == wire(b));
-    f.pairing.sessions.erase(b.scope);  // rekey lost
-    CHECK(f.read(0).state == State::accepted);
+    f.pairing.sessions.erase(b.scope);  // rekey lost, or the radio moved to another chat
+    // I-333 (D-365): the chat stays Ready under its generation; texts wait.
+    const auto quiet = f.read(0);
+    CHECK(quiet.state == State::ready && quiet.generation == ready.generation);
     const auto empty = f.read(1);
     CHECK(empty.status == Status::ok && empty.state == State::empty && empty.binding == DirectConfigurationBinding{});
     CHECK(f.read(8).status == Status::refused);
