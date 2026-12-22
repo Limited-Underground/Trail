@@ -186,6 +186,8 @@ class TrailConnectedDeviceService : Service() {
                 V1GroupChatStore.process.sendRefused = operationLog::recordGroupSendRefused
                 // I-330: a chat message turned away is logged by the check's name (never its text).
                 V1DirectChatStore.process.sendRefused = operationLog::recordChatSendRefused
+                // I-453: a device action (such as a pairing request) turned away is logged by the check's name.
+                V1ActionRefusals.logged = operationLog::recordActionRefused
                 // I-373: the steps of a chat started again, by name only.
                 V1DirectChatStore.process.people.step = operationLog::recordChatRestart
                 // D-287: this phone's GPS for the device while it shares and has no fix of its own.

@@ -45,6 +45,16 @@ internal object V1ConversationRules {
     }
 
     /** The newest unseen "Need assistance" (D-221 Q-3): shown across the app until the conversation is opened. */
+    /**
+     * I-453: a text to the paired device still "Waiting" [WAITING_LONG_MILLIS] after it was written: the other device
+     * hasn't been reached, and the devices' pair may be gone. Only texts with a time count.
+     */
+    fun waitingLong(history: List<V1ConversationText>, nowMillis: Long): Boolean = history.any {
+        !it.incoming && it.status == "Waiting" && it.atMillis > 0L && nowMillis - it.atMillis >= WAITING_LONG_MILLIS
+    }
+
+    const val WAITING_LONG_MILLIS = 120_000L
+
     fun pendingAssistance(history: List<V1ConversationText>, seenThrough: Long): V1ConversationText? =
         unread(history, seenThrough).lastOrNull { it.quickStatus == CompanionQuickStatus.NEED_ASSISTANCE }
 

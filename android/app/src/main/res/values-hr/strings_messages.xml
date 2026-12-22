@@ -28,4 +28,5 @@
     <string name="messages_quick_save_new">Spremi brzu poruku</string>
     <string name="messages_quick_save_edit">Spremi promjene</string>
     <string name="messages_quick_cancel">Otkaži uređivanje</string>
+    <string name="messages_pair_missing">Ove poruke čekaju drugi uređaj. Ako i dalje čekaju, dva uređaja možda više nisu uparena: ponovno ih uparite u Uređaj &gt; Upari dva uređaja.</string>
 </resources>

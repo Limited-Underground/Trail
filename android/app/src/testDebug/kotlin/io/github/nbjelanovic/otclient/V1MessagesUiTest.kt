@@ -157,6 +157,23 @@ class V1MessagesUiTest {
         ui.onNodeWithText("Half written").assertExists()
     }
 
+    /** I-453 (2026-12-22 bench): the devices' pair was gone and a text stayed "Waiting" for hours with no word. */
+    @Test fun aTextStillWaitingAfterTwoMinutesSaysThePairMayBeGone() {
+        val waiting = listOf(V1ConversationText("Hello", "Waiting", incoming = false, id = 1L, atMillis = 1_000L))
+        val now = androidx.compose.runtime.mutableLongStateOf(1_000L + V1ConversationRules.WAITING_LONG_MILLIS - 1)
+        val state = androidx.compose.runtime.mutableStateOf(V1TextState(V1QuickStatusRecipient(), history = waiting))
+        ui.setContent { MaterialTheme { V1MessagesScreen("Device connected", {}, initiallyOpen = true,
+            textMessages = state.value, nowMillis = { now.longValue }) } }
+        val note = org.robolectric.RuntimeEnvironment.getApplication().getString(R.string.messages_pair_missing)
+        ui.onNodeWithText(note).assertDoesNotExist()
+        ui.runOnIdle { now.longValue += 1 }
+        ui.onNodeWithText(note).assertExists()
+        // Once it is delivered, the note goes.
+        ui.runOnIdle { state.value = V1TextState(V1QuickStatusRecipient(),
+            history = listOf(V1ConversationText("Hello", "Delivered to the device", incoming = false, id = 1L, atMillis = 1_000L))) }
+        ui.onNodeWithText(note).assertDoesNotExist()
+    }
+
     @Test fun noConversationYetSaysHowToStartOne() {
         ui.setContent { MaterialTheme { V1MessagesScreen("No device connected", {}) } }
         ui.onNodeWithText("No conversations yet").assertExists()

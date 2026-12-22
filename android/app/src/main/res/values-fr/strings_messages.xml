@@ -28,4 +28,5 @@
     <string name="messages_quick_save_new">Enregistrer le message rapide</string>
     <string name="messages_quick_save_edit">Enregistrer les modifications</string>
     <string name="messages_quick_cancel">Annuler la modification</string>
+    <string name="messages_pair_missing">Ces messages attendent l\'autre appareil. S\'ils attendent encore, les deux appareils ne sont peut-être plus jumelés : jumelez-les à nouveau dans Appareil &gt; Jumeler deux appareils.</string>
 </resources>

@@ -27,4 +27,5 @@
     <string name="messages_quick_save_new">Save quick message</string>
     <string name="messages_quick_save_edit">Save changes</string>
     <string name="messages_quick_cancel">Cancel edit</string>
+    <string name="messages_pair_missing">These messages are waiting for the other device. If they keep waiting, the two devices may no longer be paired: pair them again in Device &gt; Pair two devices.</string>
 </resources>

@@ -28,4 +28,5 @@
     <string name="messages_quick_save_new">Schnellnachricht speichern</string>
     <string name="messages_quick_save_edit">Änderungen speichern</string>
     <string name="messages_quick_cancel">Bearbeitung abbrechen</string>
+    <string name="messages_pair_missing">Diese Nachrichten warten auf das andere Gerät. Wenn sie weiter warten, sind die beiden Geräte vielleicht nicht mehr gekoppelt: Kopple sie erneut unter Gerät &gt; Zwei Geräte koppeln.</string>
 </resources>

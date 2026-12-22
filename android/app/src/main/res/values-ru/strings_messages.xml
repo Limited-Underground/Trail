@@ -28,4 +28,5 @@
     <string name="messages_quick_save_new">Сохранить быстрое сообщение</string>
     <string name="messages_quick_save_edit">Сохранить изменения</string>
     <string name="messages_quick_cancel">Отменить изменение</string>
+    <string name="messages_pair_missing">Эти сообщения ждут другое устройство. Если они продолжают ждать, возможно, устройства больше не сопряжены: снова сопрягите их в разделе Устройство &gt; Сопрячь два устройства.</string>
 </resources>

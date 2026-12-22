@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
 import io.github.nbjelanovic.otprotocol.CompanionActionRejectReason
 import io.github.nbjelanovic.otprotocol.CompanionActionRequest
@@ -128,6 +129,61 @@ class V1BoardPairingUiTest {
         ui.onNodeWithText("000042").assertExists()
         ui.runOnIdle { state.value = null }
         ui.onNodeWithText("000042").assertDoesNotExist()
+    }
+
+    /** I-453 (2026-12-22 bench): the keyboard hid Send to my device; its own Send key sends the code. */
+    @Test fun theKeyboardsSendKeySendsAFullCode() {
+        show()
+        ui.onNodeWithText("Join pairing").performClick()
+        val field = ui.onNodeWithText("6-digit pairing code")
+        field.performTextReplacement("12345")
+        field.performImeAction()
+        ui.runOnIdle { assertNull(submitted) }
+        field.performTextReplacement("000019")
+        field.performImeAction()
+        ui.runOnIdle {
+            assertEquals(CompanionEnrollmentRole.RESPONDER, submitted?.enrollmentRole)
+            assertEquals(19, submitted?.pairingCode)
+        }
+    }
+
+    /** I-453: a request that finds the device's lane held waits for it, then says which check turned it away. */
+    @Test fun aRequestWhileTheLaneIsHeldWaitsAndThenSaysWhy() {
+        var accept = false
+        ui.setContent { MaterialTheme { Column {
+            V1BoardPairingPanel(BoardPairingState.Available, clockMillis = { ui.mainClock.currentTime }) { request ->
+                if (accept) { submitted = request; true } else V1ActionRefusals.refuse(V1ActionGuard.TEXT_SENDING)
+            }
+        } } }
+        ui.onNodeWithText("Join pairing").performClick()
+        ui.onNodeWithText("6-digit pairing code").performTextReplacement("000019")
+        ui.mainClock.autoAdvance = false
+        ui.onNodeWithText("Send to my device").performClick()
+        ui.mainClock.advanceTimeBy(100)
+        ui.onNodeWithText("Waiting for your device to finish another request.").assertExists()
+        ui.mainClock.advanceTimeBy(2_000)
+        ui.runOnIdle { assertNull(submitted); accept = true }
+        ui.mainClock.advanceTimeBy(1_000)
+        ui.runOnIdle { assertEquals(19, submitted?.pairingCode) }
+        ui.mainClock.advanceTimeByFrame()
+        ui.onNodeWithText("Waiting for your device to finish another request.").assertDoesNotExist()
+    }
+
+    /** I-453: held for the whole wait, it says what holds the device. */
+    @Test fun aRequestHeldForTheWholeWaitSaysWhatHoldsTheDevice() {
+        ui.setContent { MaterialTheme { Column {
+            V1BoardPairingPanel(BoardPairingState.Available, clockMillis = { ui.mainClock.currentTime }) {
+                V1ActionRefusals.refuse(V1ActionGuard.TEXT_SENDING)
+            }
+        } } }
+        ui.onNodeWithText("Join pairing").performClick()
+        ui.onNodeWithText("6-digit pairing code").performTextReplacement("000019")
+        ui.mainClock.autoAdvance = false
+        ui.onNodeWithText("Send to my device").performClick()
+        ui.mainClock.advanceTimeByFrame()
+        ui.mainClock.advanceTimeBy(BOARD_PAIRING_SEND_WAIT_MS + 1_000)
+        ui.onNodeWithText(boardPairingSendRefusal(V1ActionGuard.TEXT_SENDING)).assertExists()
+        ui.runOnIdle { assertNull(submitted) }
     }
 
     @Test fun joinRequiresSixDigitsAndShowsExplicitRefusalOrDisconnect() {

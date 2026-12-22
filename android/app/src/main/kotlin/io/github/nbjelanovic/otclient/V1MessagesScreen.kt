@@ -687,6 +687,11 @@ private fun V1ConversationScreen(
                         style = MaterialTheme.typography.bodySmall)
                     if (quickStatus.recipient == null) Text(V1QuickStatusComposer.AUTHORITY_UNAVAILABLE,
                         style = MaterialTheme.typography.bodySmall)
+                    // I-453 (2026-12-22 bench): the devices' pair was gone and a text here stayed "Waiting" for hours
+                    // with no word. A text still waiting after 2 minutes says what may be wrong and what to do.
+                    if (V1ConversationRules.waitingLong(history, nowMillis())) {
+                        Text(stringResource(R.string.messages_pair_missing), style = MaterialTheme.typography.bodySmall)
+                    }
                     if (!templatesReadable) Text(stringResource(R.string.messages_templates_unreadable),
                         style = MaterialTheme.typography.bodySmall)
                 }

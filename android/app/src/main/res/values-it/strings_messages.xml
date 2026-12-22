@@ -28,4 +28,5 @@
     <string name="messages_quick_save_new">Salva messaggio rapido</string>
     <string name="messages_quick_save_edit">Salva modifiche</string>
     <string name="messages_quick_cancel">Annulla modifica</string>
+    <string name="messages_pair_missing">Questi messaggi aspettano l\'altro dispositivo. Se continuano ad aspettare, i due dispositivi potrebbero non essere più associati: associali di nuovo in Dispositivo &gt; Associa due dispositivi.</string>
 </resources>
