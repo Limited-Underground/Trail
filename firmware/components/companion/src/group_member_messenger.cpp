@@ -1022,6 +1022,27 @@ std::optional<GroupMemberMessenger::Delivery> GroupMemberMessenger::delivery(std
                     static_cast<std::uint8_t>(bits(s->failed)), s->no_pair};
 }
 
+std::optional<GroupMemberMessenger::Delivery> GroupMemberMessenger::end_progress(std::uint64_t group) {
+    refresh(now_ms_);
+    GroupMemberView view{};
+    if (!have_local_ || !cached_view(group, view) || !view.ended || view.admin != local_) return std::nullopt;
+    Delivery d{};
+    for (std::size_t m = 0; m < view.member_count && m < view.members.size(); ++m) {
+        const auto& member = view.members[m];
+        if (member == local_) continue;
+        const auto found = std::find_if(pairs_.begin(), pairs_.end(), [&](const Pair& p) {
+            return p.used && !p.introduced && p.group == group && p.peer == member;
+        });
+        if (found == pairs_.end()) {
+            ++d.no_pair;
+            continue;
+        }
+        ++d.total;
+        if (found->roster_done == view.version) ++d.delivered;
+    }
+    return d;
+}
+
 bool GroupMemberMessenger::next_inbound(std::uint32_t after, Inbound& out) const {
     const Inbound* best = nullptr;
     for (const auto& entry : inbox_)

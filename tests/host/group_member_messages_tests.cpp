@@ -1096,8 +1096,18 @@ void test_end_group_reaches_the_member() {
     ended.flags = roster::kFlagEnded;
     a.port->hold(ended);
     a.messenger->invalidate();
+    // I-158: the admin's end progress, before the member took the roster.
+    {
+        const auto before = a.messenger->end_progress(kGroup);
+        expect(before && before->total == 1 && before->delivered == 0 && before->no_pair == 0, "reached 0 of 1");
+    }
     w.run(80);
     expect(b.port->offers == 2, "the ended roster reached the member");
+    {
+        const auto after = a.messenger->end_progress(kGroup);
+        expect(after && after->total == 1 && after->delivered == 1, "reached 1 of 1");
+        expect(!b.messenger->end_progress(kGroup), "a member board has no end progress");
+    }
     companion::GroupMemberView view{};
     expect(b.port->view(kGroup, view) && view.ended, "the member holds it as ended");
     b.messenger->invalidate();
