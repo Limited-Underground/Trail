@@ -145,6 +145,8 @@ private:
     persistence::PersistentKvBackend& lane_storage() override { return lanes_; }
     persistence::PersistentKvBackend& number_storage() override { return numbers_; }
     persistence::PersistentKvBackend& receive_storage() override { return receive_; }
+    // D-377 (I-465): received texts kept until the phone collects them.
+    persistence::PersistentKvBackend* inbox_storage() override { return &inbox_; }
     location::v1::Share position(std::uint64_t group, std::uint64_t now_ms) override;
     bool introduced_at(std::size_t index, bool lanes, companion::GroupIntroducedPairs::Link& out) override;
     // D-337 (I-425): member Leave.
@@ -174,6 +176,7 @@ private:
     GroupNvsStorage lanes_{GroupNvsStorage::Store::qr_lanes};
     GroupNvsStorage numbers_{GroupNvsStorage::Store::numbers};
     GroupNvsStorage receive_{GroupNvsStorage::Store::receive};
+    GroupNvsStorage inbox_{GroupNvsStorage::Store::inbox};
     PairStorage pairs_;
     PairSigner signer_;
     persistence::PersistentKvBackend* rosters_{nullptr};
