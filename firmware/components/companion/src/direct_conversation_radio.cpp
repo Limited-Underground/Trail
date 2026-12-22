@@ -1143,11 +1143,11 @@ DirectResult DirectConversationRadio::send(std::size_t slot, std::uint64_t gener
     auto* earlier = find_sent(slot, binding, id);
     if (earlier && earlier->phase == DirectConfigurationDelivery::collected) return DirectResult::ok;
     // I-333 (D-365): a chat without the radio (or not ready on it yet) holds
-    // the text until it has the radio; so does the live chat while the other
-    // board does not answer (renewal runs beside its keys), and one with texts
-    // still held, so they keep their order.
-    if (!text_ || !live_ || live_->slot != slot || text_generation_ != generation || renew_ ||
-        held_waiting(slot, binding))
+    // the text until it has the radio, and so does one with texts still held,
+    // so they keep their order. The live chat whose other board stopped
+    // answering stays as I-320 has it: each text gets its attempt and the
+    // phone resends a failed one (D-264).
+    if (!text_ || !live_ || live_->slot != slot || text_generation_ != generation || held_waiting(slot, binding))
         return hold(slot, binding, id, bytes, size);
     // One DATA waits at a time; a location frame's single attempt ends within seconds.
     if (text_->data_waiting()) return DirectResult::busy;

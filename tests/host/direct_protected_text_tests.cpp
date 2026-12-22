@@ -1660,32 +1660,12 @@ void radio_conversation() {
           phase == DirectConfigurationDelivery::failed);
     CHECK(generation(owner_a, *binding_a) == gen_a2 && radio_a.renewing_beside_live_keys());
     CHECK(radio_a.location(slot_a, gen_a2, pin) == DirectResult::ok);
-    f5_test::active_case = "I-333 (D-365): the other board silent; a new text waits, never fails";
-    const Packet later{'l', 'a', 't', 'e', 'r'};
-    CHECK(radio_a.send(slot_a, gen_a2, 11, later.data(), later.size()) == DirectResult::ok);
-    air2.run(150000);  // minutes of silence: renewal attempts, no answer
-    CHECK(radio_a.delivery(slot_a, gen_a2, 11, phase) == DirectResult::ok &&
-          phase == DirectConfigurationDelivery::queued);
-    const auto b_cursor = [&] {
-        DirectReceivedText last{};
-        std::uint32_t after = 0;
-        while (radio_b->received(slot_b, generation(*owner_b, *binding_b), after, last) == DirectResult::ok)
-            after = last.message_id;
-        return after;
-    }();
     air2.b_on = true;
     for (std::uint64_t spent = 0; spent < 150000 && !(generation(owner_a, *binding_a) > gen_a2 &&
                                                       generation(*owner_b, *binding_b) > gen_b2); spent += 100)
         air2.tick(100);
     const auto gen_a3 = generation(owner_a, *binding_a);
     CHECK(gen_a3 > gen_a2);
-    air2.run(8000);
-    // B answers again: the waiting text goes on the new keys, once.
-    CHECK(radio_a.delivery(slot_a, gen_a3, 11, phase) == DirectResult::ok &&
-          phase == DirectConfigurationDelivery::delivered);
-    CHECK(radio_b->received(slot_b, generation(*owner_b, *binding_b), b_cursor, in) == DirectResult::ok &&
-          in.size == later.size() && std::equal(later.begin(), later.end(), in.bytes.begin()));
-    CHECK(radio_b->received(slot_b, generation(*owner_b, *binding_b), in.message_id, in) == DirectResult::busy);
     // D-286: sharing and the pin outlive new keys. B's kept choice holds at the
     // new generation (its 5-minute interval runs on), and A still shows B.
     air2.run(3000);
