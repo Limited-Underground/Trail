@@ -16,6 +16,7 @@ snapshot, version check, then one request at a time.
 | Status: names, battery, GPS, firmware version, radio | OT-0602 |
 | Groups: list, join by invite code, create and invite, texts, leave, delivery, location agreement | OT-0603 |
 | Direct chats, location sharing, a fixed test position | OT-0604 |
+| A test page in the browser (Messages, Group, Device) for testing without a terminal | OT-0612 |
 | Radio region (US915), "Your name" and "Nearby name" for a new board | OT-0614 |
 
 Not tried on a board yet: the first hardware run is the coordinator's, with the owner present.
@@ -25,8 +26,10 @@ Not tried on a board yet: the first hardware run is the coordinator's, with the 
 Windows 10/11 with Bluetooth LE, Python 3.12 or newer:
 
 ```powershell
-python -m pip install bleak winrt-Windows.Devices.Bluetooth winrt-Windows.Devices.Enumeration
+python -m pip install bleak winrt-Windows.Devices.Bluetooth winrt-Windows.Devices.Enumeration segno
 ```
+
+`segno` draws the invitation QR code on the test page; without it the page shows the invitation as text only.
 
 ## Use
 
@@ -120,6 +123,39 @@ async def main():
 
 asyncio.run(main())
 ```
+
+## How to test on your own
+
+The test page does everything the commands do, with buttons. It is a test tool, not the MeshTrail App
+(D-373): nobody else sees it, and it only works on this PC.
+
+1. **Start it.** Double-click `tools\pc_member\MeshTrail PC member.cmd`, or run
+   `python tools/pc_member gui` from the repository root. A black window opens and your browser shows the page.
+   Keep the black window open; closing it stops the tool. If the browser does not open, copy the address the
+   window shows (it starts with `http://127.0.0.1:`) into the browser.
+2. **Pair the board** (once per board). Open **Device**. Restart the board: for 60 seconds it shows a
+   6-character setup code. Type that code and a name for the board (for example `board-c`), press **Pair**,
+   then type the six-digit passkey the board shows when the page asks. The page claims the board and connects.
+   Next time, choose the board's name and press **Connect**.
+3. **Chat with one person.** Open **Messages** and press **Start a chat**: the page shows a code to tell the
+   other person. Or type their code and press **Join with a code**. When both boards meet, the page shows the
+   other board's Device ID: check it with the other person, then press **Accept**. Choose the chat on the left
+   to read and send. Under each of your messages you see how far it got (sent, delivered, read by their app).
+   Someone nearby asking to chat shows under **Chat requests**.
+4. **Groups.** Open **Group**. To make one, type a name, choose the location rule and press **Create**
+   (Required asks you to agree to share). To invite, type who it is for and press **Invite**: show the QR code
+   to the other phone or copy the text. To join, paste an invitation, press **Check**, agree if asked, then
+   **Join** and confirm on the boards. Group messages are on **Messages** like chats.
+5. **Location.** **Share location** and **Stop sharing** are on each chat and group. **Device** has a test
+   position: type a latitude and longitude and press **Set**; the board uses it as this PC's GPS fix until
+   you press **Off** or close the tool.
+
+The top line shows whether the board is connected or reconnecting; after a board restart it reconnects by
+itself. Messages in grey at the top say what happened, in words. The log rules below apply to the page too.
+
+The page listens on this PC only (127.0.0.1), and its address carries a key that is new each time, so other
+programs cannot use it. Codes, invitations, passkeys and the test position stay in the tool's memory: they are
+not written to the logs or to disk.
 
 ## Logs and saved data
 
