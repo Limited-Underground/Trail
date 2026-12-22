@@ -158,8 +158,16 @@
     <div class="card"><h2>Status</h2>
       <table class="kv" id="statusTable"><tr><td>Not connected</td></tr></table>
       <div class="row"><button class="b" data-act="status">Read again</button></div>
-      <div class="row"><input type="text" id="publicName" placeholder="Name other people see" maxlength="40">
-        <button class="b" id="saveName">Save name</button></div>
+    </div>
+    <div class="card"><h2>Set up this board</h2>
+      <p class="muted">A new board does not transmit until its radio region is saved. The phone app does this at
+        setup; MeshTrail V1 uses US915.</p>
+      <div class="row"><span>Radio region: <strong id="regionNow">-</strong></span>
+        <button class="b primary" id="setRegion">Save US915</button></div>
+      <div class="row"><input type="text" id="deviceName" class="wide" placeholder="Your name (the board's name)" maxlength="32">
+        <button class="b" id="saveDeviceName">Save your name</button></div>
+      <div class="row"><input type="text" id="publicName" class="wide" placeholder="Nearby name (what people nearby see)"
+        maxlength="40"><button class="b" id="saveName">Save nearby name</button></div>
     </div>
     <div class="card"><h2>Pair a new board</h2>
       <p class="muted">Restart the board. For 60 seconds it can pair and shows a 6-character setup code.</p>
@@ -249,6 +257,8 @@ $('connect').onclick = () => act('connect', {label: $('boardSelect').value});
 $('pair').onclick = () => act('pair', {code: $('setupCode').value, label: $('pairLabel').value});
 $('sendPasskey').onclick = () => { act('passkey', {passkey: $('passkey').value}); $('passkey').value = ''; };
 $('saveName').onclick = () => act('public_name', {name: $('publicName').value});
+$('saveDeviceName').onclick = () => act('device_name', {name: $('deviceName').value});
+$('setRegion').onclick = () => act('region', {region: 'US915'});
 $('setPosition').onclick = () => act('position', {lat: $('lat').value, lon: $('lon').value});
 $('positionOff').onclick = () => act('position', {off: true});
 
@@ -367,8 +377,9 @@ function renderDevice(s) {
   $('connInfo').textContent = s.board ? `${s.board}: ${s.connection}` +
     (s.connections > 1 ? ` (connected ${s.connections} times; it reconnects by itself)` : '') : '';
   const st = s.status;
-  const names = {name: 'Board name', public_name: 'Name others see', battery: 'Battery', power: 'Power',
-                 gps: 'GPS', firmware: 'Firmware', radio: 'Radio', location_sharing: 'Location sharing',
+  $('regionNow').textContent = st ? st.region : '-';
+  const names = {name: 'Your name', public_name: 'Nearby name', region: 'Radio region', battery: 'Battery',
+                 power: 'Power', gps: 'GPS', firmware: 'Firmware', radio: 'Radio', location_sharing: 'Location sharing',
                  version_check: 'Version check'};
   $('statusTable').replaceChildren(...(st ? Object.entries(names).map(([k, label]) =>
     el('tr', {}, el('td', {}, label), el('td', {}, st[k] === null || st[k] === undefined ? '-' : String(st[k]).replace(/_/g, ' '))))

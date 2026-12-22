@@ -338,8 +338,38 @@ class GuiApp:
             f'{s.battery_percent}% ({s.battery_mv} mV)', 'power': s.power_source or s.power,
             'gps': s.gnss + (f', {s.gnss_satellites} satellites' if s.gnss_satellites is not None else ''),
             'firmware': s.firmware_version, 'radio': s.radio, 'location_sharing': s.location_sharing,
-            'version_check': s.compatibility}
+            'version_check': s.compatibility, 'region': await self._region_text()}
         return ''
+
+    async def _region_text(self) -> str:
+        try:
+            r = await self.member.region()
+        except (SessionError, asyncio.TimeoutError, TimeoutError):
+            return 'could not read'
+        return r.label if r.selection_id else 'none saved (the board does not transmit)'
+
+    async def _do_region(self, args) -> str:
+        self._need_board()
+        if str(args.get('region', '')).upper() != 'US915':
+            raise Refused('V1 uses US915 only.')
+        self.activity = 'Saving the radio region'
+        reply = await self.member.set_region(1)
+        if reply.kind != 0x82:
+            from .codec import REGION_REASONS  # noqa: PLC0415
+            raise Refused(f'The board did not save the region: {REGION_REASONS.get(reply.status, "refused")}.')
+        await self._do_status({})
+        return 'Radio region saved: US915. The board may transmit now.'
+
+    async def _do_device_name(self, args) -> str:
+        self._need_board()
+        name = str(args.get('name', '')).strip()
+        if not name:
+            raise Refused('Type a name.')
+        reply = await self.member.set_device_name(name)
+        if reply.kind != 0x82:
+            raise Refused('The board did not take that name.')
+        await self._do_status({})
+        return 'Your name saved.'
 
     async def _do_public_name(self, args) -> str:
         self._need_board()
@@ -350,7 +380,7 @@ class GuiApp:
         if reply.kind != 0x82:
             raise Refused('The board did not take that name.')
         await self._do_status({})
-        return 'Name saved.'
+        return 'Nearby name saved.'
 
     # ---- groups
 

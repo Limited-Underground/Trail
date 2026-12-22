@@ -137,6 +137,8 @@ The test page does everything the commands do, with buttons. It is a test tool, 
    6-character setup code. Type that code and a name for the board (for example `board-c`), press **Pair**,
    then type the six-digit passkey the board shows when the page asks. The page claims the board and connects.
    Next time, choose the board's name and press **Connect**.
+   A new board also needs **Set up this board**: press **Save US915** (until then it does not transmit),
+   then save **Your name** and **Nearby name**.
 3. **Chat with one person.** Open **Messages** and press **Start a chat**: the page shows a code to tell the
    other person. Or type their code and press **Join with a code**. When both boards meet, the page shows the
    other board's Device ID: check it with the other person, then press **Accept**. Choose the chat on the left

@@ -15,6 +15,7 @@ import pc_member_direct_tests as direct_tests  # noqa: E402
 import pc_member_groups_tests as group_tests  # noqa: E402
 
 from pc_member import gui  # noqa: E402
+from pc_member import codec  # noqa: E402
 from pc_member.codec import ConfigKind  # noqa: E402
 from pc_member.eventlog import MemoryLog  # noqa: E402
 from pc_member.groups import encode_invite_text  # noqa: E402
@@ -42,6 +43,10 @@ class Rig:
         self.board.handlers[ConfigKind.GROUP_REQUEST] = self.groups.handle
         self.board.handlers[ConfigKind.DIRECT_REQUEST] = self.direct.handle
         self.board.handlers[ConfigKind.LOCATION_REQUEST] = self.groups.handle_location
+        self.region = {'revision': 0, 'selection': 0}
+        self.name = {'revision': 3, 'name': 'Board C'}
+        self.board.handlers[ConfigKind.REGION_REQUEST] = self._region
+        self.board.handlers[ConfigKind.NAME_REQUEST] = self._name
         self.logs: list[MemoryLog] = []
 
         def log_factory(_label):
@@ -54,6 +59,22 @@ class Rig:
             await member.connect()
             return member
         self.app = gui.GuiApp(book=Book(), open_board=open_board, log_factory=log_factory)
+
+    def _region(self, payload):
+        p = codec.decode_region(payload)
+        if p.kind == 1:
+            return codec.encode_region(codec.RegionPayload(0x81, 0, self.region['revision'], self.region['selection']))
+        if p.revision != self.region['revision']:
+            return codec.encode_region(codec.RegionPayload(0x83, 2))
+        self.region = {'revision': p.revision + 1, 'selection': p.selection_id}
+        return codec.encode_region(codec.RegionPayload(0x82, 0, p.revision + 1, p.selection_id))
+
+    def _name(self, payload):
+        p = codec.decode_name(payload)
+        if p.kind == 1:
+            return codec.encode_name(codec.NamePayload(0x81, self.name['revision'], self.name['name']))
+        self.name = {'revision': p.revision + 1, 'name': p.name}
+        return codec.encode_name(codec.NamePayload(0x82, p.revision + 1, p.name))
 
     def text(self) -> str:
         return json.dumps([r for log in self.logs for r in log.records])
@@ -180,6 +201,23 @@ class AppTests(unittest.TestCase):
         self.assertEqual([g['name'] for g in state['groups']], ['Ridge'])
         self.assertEqual([(c['name'], c['ready']) for c in state['chats']], [('Ana', True)])
         json.dumps(state)  # the page reads it as JSON
+
+    def test_set_up_a_new_board(self):
+        async def scenario(rig):
+            await rig.act('connect', label='board-c')
+            before = rig.app.state()['status']['region']
+            refused = await rig.act('region', region='EU868')
+            saved = await rig.act('region', region='US915')
+            named = await rig.act('device_name', name='Trail Bench 3')
+            nearby = await rig.act('public_name', name='Trail Bench 3')
+            return before, refused, saved, named, nearby, rig.app.state()['status']
+        (before, refused, saved, named, nearby, status), rig = run(scenario)
+        self.assertEqual(before, 'none saved (the board does not transmit)')
+        self.assertEqual(refused, {'ok': False, 'error': 'V1 uses US915 only.'})
+        self.assertEqual(saved['message'], 'Radio region saved: US915. The board may transmit now.')
+        self.assertEqual((status['region'], status['name']), ('US915', 'Trail Bench 3'))
+        self.assertEqual(rig.region, {'revision': 1, 'selection': 1})
+        self.assertTrue(named['ok'] and nearby['ok'])
 
     def test_create_invite_shows_code_but_logs_none(self):
         async def scenario(rig):
