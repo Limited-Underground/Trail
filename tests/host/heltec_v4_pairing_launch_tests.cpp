@@ -15,6 +15,8 @@ using namespace opentrail::protocol::pairing;
 using opentrail::target::heltec_v4_bench::HeltecV4Lora;
 namespace link_test = opentrail::target::heltec_v4_bench::lora_link_test;
 namespace mock = radio_mock;
+// D-371: the V4.2 build runs its radio only where the V4.3 probe finds no V4.3.
+constexpr auto kV42Board = opentrail::target::heltec_v43::BoardIdentity::unidentified;
 int failures = 0;
 int groups = 0;
 #define CHECK(x) do { if (!(x)) { ++failures; std::cerr << "FAIL " << __LINE__ << ": " #x "\n"; } } while(false)
@@ -158,7 +160,7 @@ void case_floor(FrameType target,bool version2,bool resend,unsigned backoffs,boo
     CHECK(ready);if(!ready)return;
     mock::reset();Random random;HeltecV4Lora radio{random};g_region_id=1;
     g_board_pairing.coordinator=&a;g_pairing_frame_queued=true;
-    radio.set_transmit_permission(&lora_transmit_permitted,nullptr);CHECK(radio.start());
+    radio.set_transmit_permission(&lora_transmit_permitted,nullptr);radio.set_board_check(kV42Board);CHECK(radio.start());
     CHECK(radio.send({selected.data(),bytes},admitted).accepted());
     mock::airtime_us=1000;
     for(unsigned i=0;i<backoffs;++i) {
@@ -195,14 +197,14 @@ void region_cases() {
     for(unsigned region:{1U,2U}) {
         ++groups;mock::reset();Random random;HeltecV4Lora radio{random};
         g_pairing_frame_queued=false;g_region_id=region;
-        radio.set_transmit_permission(&lora_transmit_permitted,nullptr);CHECK(radio.start());
+        radio.set_transmit_permission(&lora_transmit_permitted,nullptr);radio.set_board_check(kV42Board);CHECK(radio.start());
         const std::array<std::uint8_t,3> beacon{1,2,3};CHECK(radio.send({beacon.data(),beacon.size()},100).accepted());
         radio.launch_queued(100);CHECK((mock::count("start_tx")!=0)==(region==1));
         CHECK(radio.counters().tx_prelaunch_dropped==(region==1?0U:1U));radio.stop();
     }
     ++groups;mock::reset();Random random;HeltecV4Lora radio{random};
     g_pairing_frame_queued=false;g_region_id=1;
-    radio.set_transmit_permission(&lora_transmit_permitted,nullptr);CHECK(radio.start());
+    radio.set_transmit_permission(&lora_transmit_permitted,nullptr);radio.set_board_check(kV42Board);CHECK(radio.start());
     const std::array<std::uint8_t,3> beacon{1,2,3};CHECK(radio.send({beacon.data(),beacon.size()},100).accepted());
     mock::callback=[](const std::string& op){if(op=="cad_result")g_region_id=2;};
     radio.launch_queued(100);CHECK(mock::count("start_tx")==0 && radio.counters().tx_prelaunch_dropped==1);
@@ -214,7 +216,7 @@ void uncertain_launch() {
     FrameBuffer selected{};std::size_t n=0;std::uint64_t now=0;
     CHECK(select_copy(a,b,sa,FrameType::control,false,limits.final_first_send_floor_ms,10,selected,n,now));
     mock::reset();Random random;HeltecV4Lora radio{random};g_region_id=1;g_pairing_frame_queued=true;g_board_pairing.coordinator=&a;
-    radio.set_transmit_permission(&lora_transmit_permitted,nullptr);CHECK(radio.start());
+    radio.set_transmit_permission(&lora_transmit_permitted,nullptr);radio.set_board_check(kV42Board);CHECK(radio.start());
     CHECK(radio.send({selected.data(),n},now).accepted());mock::fault="start_tx";mock::now_us=static_cast<std::int64_t>(now*1000);
     radio.launch_queued(now);CHECK(mock::count("start_tx")==1 && radio.counters().tx_prelaunch_dropped==0);
     CHECK(!radio.running());g_pairing_frame_queued=false;g_board_pairing.coordinator=nullptr;
@@ -230,7 +232,7 @@ void messaging_launch_cases() {
         g_board_messaging = {true, 101, 0};
         const std::array<std::uint8_t, 4> frame{'O', 'T', 'F', '5'};
         radio.set_transmit_permission(&lora_transmit_permitted, nullptr);
-        CHECK(radio.start());
+        radio.set_board_check(kV42Board);CHECK(radio.start());
         CHECK(radio.send({frame.data(), frame.size()}, 100).accepted());
         mock::now_us = 100000;
         mock::callback = [condition](const std::string& operation) {
@@ -261,7 +263,7 @@ void join_launch_cases() {
         g_board_messaging = {true, 0, 0, false};
         const std::array<std::uint8_t, 4> frame{'O', 'T', 'G', 'J'};
         radio.set_transmit_permission(&lora_transmit_permitted, nullptr);
-        CHECK(radio.start());
+        radio.set_board_check(kV42Board);CHECK(radio.start());
         CHECK(radio.send({frame.data(), frame.size()}, 100).accepted());
         radio.launch_queued(100);
         CHECK((mock::count("start_tx") != 0) == (region == 1));
@@ -284,7 +286,7 @@ void join_launch_cases() {
             g_board_messaging = {true, 0, 0, false};
             const std::array<std::uint8_t, 4> frame{'O', 'T', 1, 1};
             radio.set_transmit_permission(&lora_transmit_permitted, nullptr);
-            CHECK(radio.start());
+            radio.set_board_check(kV42Board);CHECK(radio.start());
             CHECK(radio.send({frame.data(), frame.size()}, 100).accepted());
             radio.launch_queued(100);
             CHECK((mock::count("start_tx") != 0) == (region == 1 && allowed));
@@ -308,7 +310,7 @@ void join_launch_cases() {
             g_board_messaging = {true, 0, 0, false};
             const std::array<std::uint8_t, 4> frame{'O', 'T', 1, 1};
             radio.set_transmit_permission(&lora_transmit_permitted, nullptr);
-            CHECK(radio.start());
+            radio.set_board_check(kV42Board);CHECK(radio.start());
             CHECK(radio.send({frame.data(), frame.size()}, 100).accepted());
             radio.launch_queued(100);
             CHECK((mock::count("start_tx") != 0) == (region == 1 && current));
@@ -337,7 +339,7 @@ void discovery_launch_cases() {
             g_board_messaging = {};  // discovery runs only without a board pair
             const std::array<std::uint8_t, 6> frame{'O', 'D', 0x12, 1, 2, 3};
             radio.set_transmit_permission(&lora_transmit_permitted, nullptr);
-            CHECK(radio.start());
+            radio.set_board_check(kV42Board);CHECK(radio.start());
             CHECK(radio.send({frame.data(), frame.size()}, 100).accepted());
             mock::airtime_us = 1000;
             std::uint64_t now = 100;

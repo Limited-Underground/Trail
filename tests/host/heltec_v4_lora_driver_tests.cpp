@@ -3,22 +3,40 @@
 // Covers the F5 R1 review findings F2 to F5 (REVIEW-F5-R1.md). F1 (bounded
 // RadioLib BUSY waits) is a build-graph property checked by the bench target
 // admission test, not here.
+//
+// D-371: built twice, once per board (OPENTRAIL_BOARD_HELTEC_V43 0 and 1). The
+// shared groups run on both; the board groups at the end check the board
+// selection, the board check, the transmit setting and, on V4.3, the KCT8103L
+// front-end sequence.
 
 #include <array>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <string>
+#include <utility>
+#include <vector>
 
+#include "heltec_board_selection.hpp"
 #include "heltec_v4_lora.hpp"
+#include "kct8103l_front_end.hpp"
 #include "opentrail/lora_airtime.hpp"
 
+using opentrail::target::heltec_v4_bench::HeltecBoard;
 using opentrail::target::heltec_v4_bench::HeltecV4Lora;
+using opentrail::target::heltec_v4_bench::kBuiltBoard;
+using opentrail::target::heltec_v43::BoardIdentity;
 using opentrail::radio::RadioError;
 using opentrail::radio::RadioState;
 namespace mock = radio_mock;
 namespace security = opentrail::security;
 
 namespace {
+constexpr bool kV43 = kBuiltBoard == HeltecBoard::v4_3;
+// What the board probe reports on the board this image is built for.
+constexpr BoardIdentity kOwnBoard = kV43 ? BoardIdentity::heltec_v43 : BoardIdentity::unidentified;
+// V4.3: Vfem and CSD settle 1 ms each when the front end comes on.
+constexpr std::int64_t kStartSettleUs = kV43 ? 2'000 : 0;
 int failures = 0;
 #define EXPECT(condition)                                                  \
     do {                                                                   \
@@ -55,6 +73,7 @@ void begin(HeltecV4Lora& d) {
     g_allowed = true;
     g_random = {};
     d.set_transmit_permission(&permission, nullptr);
+    d.set_board_check(kOwnBoard);
     EXPECT(d.start() && d.running() && mock::chip_mode == mock::Mode::rx);
 }
 void queue(HeltecV4Lora& d) {
@@ -78,7 +97,7 @@ void test_active_bench_profile() {
     const auto& config = mock::begin_settings;
     EXPECT(config.frequency_mhz == 925.1F && config.bandwidth_khz == 500.0F);
     EXPECT(config.sf == 7 && config.cr == 5 && config.sync_word == 0x12);
-    EXPECT(config.power_dbm == 2 && config.preamble == 8);
+    EXPECT(config.power_dbm == (kV43 ? -5 : 2) && config.preamble == 8);
     EXPECT(config.tcxo_voltage == 1.8F && !config.use_regulator_ldo);
     EXPECT(mock::count("header") == 1 && mock::crc_bytes == 2 && !mock::ldro_enabled);
 
@@ -219,7 +238,7 @@ void test_missing_cad_completion() {
     queue(d);
     mock::cad_done = false;
     poll(d, 100);
-    EXPECT(mock::now_us == 130000 && !d.running());
+    EXPECT(mock::now_us == 130000 + kStartSettleUs && !d.running());
     EXPECT(d.status().state == RadioState::fault && mock::count("start_tx") == 0);
     EXPECT(mock::count("cad_result") == 0 && d.counters().tx_prelaunch_dropped == 1);
 }
@@ -255,6 +274,7 @@ void test_permission_at_launch() {
     poll(d, 200);
     EXPECT(mock::count("start_tx") == 1);
     mock::reset(); HeltecV4Lora none{g_random};
+    none.set_board_check(kOwnBoard);
     EXPECT(none.start());  // no permission set
     queue(none);
     poll(none, 100);
@@ -348,6 +368,215 @@ void test_command_failures() {
         if (failures != 0) { std::cerr << "  at site " << site << "\n"; break; }
     }
 }
+
+// ---------------------------------------------------------------------------
+// D-371: board selection, board check and transmit setting (both builds)
+// ---------------------------------------------------------------------------
+
+using opentrail::target::heltec_v4_bench::bench_tx_dbm;
+using opentrail::target::heltec_v4_bench::board_name;
+using opentrail::target::heltec_v4_bench::radio_allowed;
+using opentrail::target::heltec_v4_bench::tx_dbm_allowed;
+
+void test_board_selection() {
+    // The transmit settings per board: V4.3 -9 to -5 only (-4 and up wait for
+    // the owner bench, I-243); V4.2 its own setting only. Neither takes the other's.
+    for (int dbm = -12; dbm <= 24; ++dbm) {
+        EXPECT(tx_dbm_allowed(HeltecBoard::v4_3, dbm) == (dbm >= -9 && dbm <= -5));
+        EXPECT(tx_dbm_allowed(HeltecBoard::v4_2, dbm) == (dbm == 2));
+    }
+    EXPECT(bench_tx_dbm(HeltecBoard::v4_3) == -5 && bench_tx_dbm(HeltecBoard::v4_2) == 2);
+    EXPECT(opentrail::target::heltec_v4_bench::kV43TestedCapDbm == -5);
+    // The radio runs only on the board the image is built for.
+    EXPECT(radio_allowed(HeltecBoard::v4_3, BoardIdentity::heltec_v43));
+    EXPECT(!radio_allowed(HeltecBoard::v4_3, BoardIdentity::unidentified));
+    EXPECT(radio_allowed(HeltecBoard::v4_2, BoardIdentity::unidentified));
+    EXPECT(!radio_allowed(HeltecBoard::v4_2, BoardIdentity::heltec_v43));
+    EXPECT(std::strcmp(board_name(HeltecBoard::v4_3), "heltec-v4.3") == 0);
+    EXPECT(std::strcmp(board_name(HeltecBoard::v4_2), "heltec-v4.2") == 0);
+    EXPECT(std::strcmp(board_name(kBuiltBoard), kV43 ? "heltec-v4.3" : "heltec-v4.2") == 0);
+}
+
+// No board check, or a board check that found the other board: start() is
+// refused before any pin or SPI activity.
+void test_board_check_refusal() {
+    constexpr BoardIdentity kOtherBoard = kV43 ? BoardIdentity::unidentified : BoardIdentity::heltec_v43;
+    for (int check = 0; check < 2; ++check) {
+        mock::reset();
+        HeltecV4Lora d{g_random};
+        d.set_transmit_permission(&permission, nullptr);
+        if (check == 1) d.set_board_check(kOtherBoard);
+        EXPECT(!d.board_check_passed());
+        EXPECT(!d.start() && !d.running());
+        EXPECT(mock::calls.empty() && mock::gpio_writes.empty());
+        EXPECT(d.status().last_error == RadioError::not_ready && d.status().state == RadioState::offline);
+    }
+    mock::reset();
+    HeltecV4Lora d{g_random};
+    d.set_board_check(kOwnBoard);
+    EXPECT(d.board_check_passed() && d.start() && d.running());
+}
+
+// V4.2: the GC1109 table on GPIO 7, 2, 46, as before; GPIO 5 never written.
+void test_v42_front_end() {
+    mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+    EXPECT(mock::count("table") == 1);
+    for (const auto& w : mock::gpio_writes) EXPECT(w.pin == 7 || w.pin == 2 || w.pin == 46);
+}
+
+// ---------------------------------------------------------------------------
+// V4.3 KCT8103L front end (W-009 sequence)
+// ---------------------------------------------------------------------------
+
+constexpr int kVfem = 7, kCsd = 2, kCtx = 5, kRst = 12;
+
+std::vector<std::pair<int, int>> writes_from(std::size_t first) {
+    std::vector<std::pair<int, int>> out;
+    for (std::size_t i = first; i < mock::gpio_writes.size(); ++i)
+        out.emplace_back(mock::gpio_writes[i].pin, mock::gpio_writes[i].level);
+    return out;
+}
+std::size_t index_of(const std::string& call, std::size_t from = 0) {
+    for (std::size_t i = from; i < mock::calls.size(); ++i) if (mock::calls[i] == call) return i;
+    return mock::calls.size();
+}
+// The KCT8103L rules over every pin write of a scenario: GPIO46 and any
+// other pin never written; CTX never driven 0 while the SX1262 transmits.
+void check_front_end_rules() {
+    for (const auto& w : mock::gpio_writes) {
+        EXPECT(w.pin == kVfem || w.pin == kCsd || w.pin == kCtx || w.pin == kRst);
+        EXPECT(!(w.pin == kCtx && w.level == 0 && w.chip == mock::Mode::tx));
+    }
+}
+
+void test_v43_start_sequence() {
+    mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+    EXPECT(mock::count("table") == 0);  // no RadioLib switch table on V4.3
+    // Hold before begin: CSD, CTX, Vfem low.
+    const auto begin_at = index_of("begin");
+    EXPECT(index_of("gpio_2") < begin_at && index_of("gpio_5") < begin_at && index_of("gpio_7") < begin_at);
+    const auto w = writes_from(0);
+    EXPECT(w.size() == 5);
+    if (w.size() == 5) {
+        EXPECT(w[0] == std::make_pair(kCsd, 0) && w[1] == std::make_pair(kCtx, 0) &&
+               w[2] == std::make_pair(kVfem, 0));
+        // After begin and a confirmed standby: Vfem, 1 ms, CSD, 1 ms; CTX stays 0.
+        EXPECT(w[3] == std::make_pair(kVfem, 1) && w[4] == std::make_pair(kCsd, 1));
+    }
+    const auto status_at = index_of("get_status", begin_at);
+    const auto vfem_on = index_of("gpio_7", index_of("ldro"));
+    EXPECT(status_at < vfem_on && index_of("delay_1000", vfem_on) < index_of("gpio_2", vfem_on));
+    EXPECT(index_of("delay_1000", index_of("gpio_2", vfem_on)) < index_of("start_rx"));
+    EXPECT(mock::gpio[kCtx] == 0 && mock::gpio[kCsd] == 1 && mock::gpio[kVfem] == 1);
+    check_front_end_rules();
+}
+
+void test_v43_transmit_sequence() {
+    mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+    const auto before = mock::gpio_writes.size();
+    queue(d);
+    poll(d, 100);
+    // CTX = 1, 2 ms, then SetTx.
+    const auto ctx_high = index_of("gpio_5", index_of("cad_result"));
+    EXPECT(ctx_high < index_of("delay_2000", ctx_high) && index_of("delay_2000", ctx_high) < index_of("start_tx"));
+    EXPECT(mock::gpio[kCtx] == 1 && mock::chip_mode == mock::Mode::tx);
+    mock::irq = RADIOLIB_SX126X_IRQ_TX_DONE;
+    poll(d, 400);
+    // CTX = 0 only after finish (standby) and a GetStatus that reports standby.
+    const auto finish = index_of("finish_tx");
+    const auto status = index_of("get_status", finish);
+    const auto ctx_low = index_of("gpio_5", finish);
+    EXPECT(finish < status && status < ctx_low && ctx_low < index_of("start_rx", finish));
+    EXPECT(writes_from(before) == (std::vector<std::pair<int, int>>{{kCtx, 1}, {kCtx, 0}}));
+    EXPECT(d.counters().tx_completed == 1 && d.running() && mock::chip_mode == mock::Mode::rx);
+    EXPECT(mock::gpio[kCtx] == 0 && mock::gpio[kCsd] == 1 && mock::gpio[kVfem] == 1);
+    // CAD busy: CTX untouched until the launch.
+    mock::cad_result = RADIOLIB_LORA_DETECTED;
+    const auto busy_before = mock::gpio_writes.size();
+    queue(d);
+    poll(d, 1000);
+    EXPECT(mock::gpio_writes.size() == busy_before && d.status().transmit_queue_depth == 1);
+    check_front_end_rules();
+}
+
+void test_v43_standby_not_confirmed() {
+    // After a transmit: the chip does not report standby, so CTX stays 1 and
+    // the radio faults in the fault order (CSD, reset, CTX, Vfem).
+    mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+    queue(d);
+    poll(d, 100);
+    const auto before = mock::gpio_writes.size();
+    mock::status_override = 0x6 << 4;  // still TX
+    mock::irq = RADIOLIB_SX126X_IRQ_TX_DONE;
+    poll(d, 400);
+    EXPECT(!d.running() && d.status().state == RadioState::fault && d.counters().tx_completed == 0);
+    EXPECT(writes_from(before) ==
+           (std::vector<std::pair<int, int>>{{kCsd, 0}, {kRst, 0}, {kCtx, 0}, {kVfem, 0}}));
+    // At start: no confirmed standby, so the front end never gets power.
+    mock::reset();
+    HeltecV4Lora e{g_random};
+    e.set_board_check(kOwnBoard);
+    mock::status_override = 0x5 << 4;  // reports RX
+    EXPECT(!e.start() && !e.running() && e.status().state == RadioState::fault);
+    for (const auto& w : mock::gpio_writes) EXPECT(!(w.level == 1));
+    // BUSY stuck high: no status, same refusal.
+    mock::reset();
+    HeltecV4Lora f{g_random};
+    f.set_board_check(kOwnBoard);
+    mock::busy_stuck = true;
+    EXPECT(!f.start() && mock::status_reads == 0);
+    for (const auto& w : mock::gpio_writes) EXPECT(!(w.level == 1));
+    // A transmit timeout: fault order, CTX low only after the reset.
+    mock::reset(); HeltecV4Lora g{g_random}; begin(g);
+    queue(g);
+    poll(g, 100);
+    const auto timeout_before = mock::gpio_writes.size();
+    mock::irq = RADIOLIB_SX126X_IRQ_TIMEOUT;
+    poll(g, 200);
+    EXPECT(writes_from(timeout_before) ==
+           (std::vector<std::pair<int, int>>{{kCsd, 0}, {kRst, 0}, {kCtx, 0}, {kVfem, 0}}));
+    check_front_end_rules();
+}
+
+void test_v43_stop() {
+    mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+    const auto before = mock::gpio_writes.size();
+    d.stop();
+    EXPECT(writes_from(before) == (std::vector<std::pair<int, int>>{{kCtx, 0}, {kCsd, 0}, {kVfem, 0}}));
+    EXPECT(!d.running());
+    check_front_end_rules();
+}
+
+// The front-end class on its own: every refusal.
+class RecordingPort final : public opentrail::target::heltec_v4_bench::FrontEndPort {
+public:
+    std::vector<std::pair<int, int>> writes;
+    std::uint32_t waited{0};
+    void write_pin(int gpio, int level) override { writes.emplace_back(gpio, level); }
+    void delay_us(std::uint32_t us) override { waited += us; }
+};
+
+void test_front_end_rules() {
+    using opentrail::target::heltec_v4_bench::Kct8103lFrontEnd;
+    RecordingPort port;
+    Kct8103lFrontEnd fe{port};
+    fe.hold();
+    EXPECT(!fe.prepare_transmit());               // off: no CTX
+    EXPECT(!fe.power_on(false));                  // no confirmed standby: no supply
+    EXPECT(port.writes.size() == 3);
+    EXPECT(fe.power_on(true) && fe.state() == Kct8103lFrontEnd::State::receive && port.waited == 2'000);
+    EXPECT(!fe.power_on(true));                   // only from off
+    EXPECT(!fe.receive_after_transmit(true));     // nothing to return from
+    EXPECT(fe.prepare_transmit() && fe.ctx() == 1 && port.waited == 4'000);
+    const auto writes = port.writes.size();
+    EXPECT(!fe.receive_after_transmit(false) && fe.ctx() == 1 && port.writes.size() == writes);
+    EXPECT(fe.receive_after_transmit(true) && fe.ctx() == 0);
+    fe.off(false);  // unconfirmed: the fault order
+    EXPECT((std::vector<std::pair<int, int>>(port.writes.end() - 4, port.writes.end())) ==
+           (std::vector<std::pair<int, int>>{{kCsd, 0}, {kRst, 0}, {kCtx, 0}, {kVfem, 0}}));
+    EXPECT(fe.state() == Kct8103lFrontEnd::State::off);
+    for (const auto& w : port.writes) EXPECT(w.first != 46);
+}
 }  // namespace
 
 int main() {
@@ -362,10 +591,24 @@ int main() {
     test_discard_retires_only_unlaunched_queue_entry();
     test_command_failures();
     test_active_bench_profile();
+    test_board_selection();
+    test_board_check_refusal();
+    test_front_end_rules();
+    unsigned groups = 14;
+    if constexpr (kV43) {
+        test_v43_start_sequence();
+        test_v43_transmit_sequence();
+        test_v43_standby_not_confirmed();
+        test_v43_stop();
+        groups += 4;
+    } else {
+        test_v42_front_end();
+        groups += 1;
+    }
     if (failures != 0) {
         std::cerr << failures << " LoRa driver assertion(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "PASS: 11 LoRa driver scenario groups\n";
+    std::cout << "PASS: " << groups << " LoRa driver scenario groups (" << board_name(kBuiltBoard) << ")\n";
     return EXIT_SUCCESS;
 }

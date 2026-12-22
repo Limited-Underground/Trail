@@ -20,6 +20,7 @@
 #include "diagnostic_sensor_display.hpp"
 #include "confirmation_evaluation_config.hpp"
 #include "heltec_startup_display.hpp"
+#include "heltec_board_check.hpp"
 #include "heltec_v4_battery.hpp"
 #include "heltec_v4_gnss.hpp"
 #include "heltec_v4_oled.hpp"
@@ -96,10 +97,13 @@ parameters::Firmware prepare_release_line() {
     const auto* description = esp_app_get_description();
     const auto partition = running_app_offset();
     std::snprintf(g_release_line, sizeof(g_release_line),
-                  "generation=%lu version=%.32s partition=0x%lx",
+                  "generation=%lu version=%.32s partition=0x%lx board=%s",
                   static_cast<unsigned long>(OPENTRAIL_RELEASE_GENERATION),
                   description != nullptr ? description->version : "unknown",
-                  partition);
+                  partition,
+                  // D-371: the board this image is built for, so a wrong-board flash shows at once.
+                  opentrail::target::heltec_v4_bench::board_name(
+                      opentrail::target::heltec_v4_bench::kBuiltBoard));
 
     parameters::Firmware firmware{};
     if (description == nullptr) return firmware;
@@ -536,6 +540,9 @@ opentrail::target::heltec_v4_bench::companion_group_inputs() {
 }
 
 extern "C" void app_main() {
+    // D-371: on a V4.3 build, the radio-off hold again first (the bootloader
+    // hook applied it already); nothing on a V4.2 build.
+    opentrail::target::heltec_v4_bench::apply_board_radio_hold();
     prepare_firmware_line();
     observe_display_result(g_startup_display.start());
     // D-088: the logo dwell counts from when the logo is on screen (start() draws it
@@ -660,6 +667,15 @@ extern "C" void app_main() {
             return g_group_messages.forget_records(group, local, numbers);
         },
         nullptr);
+    // D-371: the radio runs only on the board this image is built for.
+    const auto board_check = opentrail::target::heltec_v4_bench::run_board_check();
+    ESP_LOGI(kLogTag, "board_check built=%s probe=%d/%d -> %s radio=%s",
+             opentrail::target::heltec_v4_bench::board_name(opentrail::target::heltec_v4_bench::kBuiltBoard),
+             board_check.probe.csd_with_vfem_off_pull_up, board_check.probe.csd_with_vfem_on_pull_down,
+             board_check.identity == opentrail::target::heltec_v43::BoardIdentity::heltec_v43
+                 ? "heltec-v4.3" : "not-heltec-v4.3",
+             board_check.radio_allowed ? "allowed" : "refused");
+    g_lora.set_board_check(board_check.identity);
     const bool lora_started = g_lora.start();
     if (lora_started) {
         ESP_LOGI(kLogTag, "lora_link start ok tag=%08lx period_ms=%llu",
