@@ -124,6 +124,37 @@ A message the gateway cannot read as a command with a valid `id` gets no result.
 
 The server answers `ack` with the same `id`, as for a `group_text`; the gateway resends until it does. Events cover changes while the board runs. After every `welcome`, `group.list` and `group.roster` are the truth.
 
+## Asking to join (planned, not built)
+
+People nearby can find a group and ask to join it; its administrator compares a short code and approves or denies ([Groups nearby and request to join](../security/GROUPS_NEARBY_V1.md)). No gateway has this yet: it answers these commands with `unsupported` and sends none of these events.
+
+**Sign-in first.** The server must not offer any of these commands on a page that is open to everyone. It must not offer Approve until both this link and the admin page have sign-in.
+
+| `command` | Fields | Result fields when `ok` is true |
+|---|---|---|
+| `group.discoverable` | `group`, `on` (`"true"` or `"false"`) | `group`, `on` |
+| `join.list` | none | `requests`: up to 3 of `{request, group, name, code, expiresIn, removedBefore}` |
+| `join.approve` | `request`, `name` (optional, 1 to 32 bytes: the name the group will see) | `request`, `group` |
+| `join.deny` | `request` | `request`, `group` |
+
+| `event` | When | Fields besides `id` |
+|---|---|---|
+| `join.requested` | A request is ready to show, with its code | `group`, `request`, `name`, `code`, `expiresIn`, `removedBefore` |
+| `join.ended` | A request left the list | `group`, `request`, `reason`: `joined`, `denied`, `expired`, `replaced` or `failed` |
+| `invite.ended` | An invite was taken back before its time | `group` |
+
+- **`request`** is a random 64-bit number as a decimal string. All requests are gone after a restart (a new `boot`). An Approve that arrives late then gets `not_found` and cannot let in someone else.
+- **`code`** is 4 characters, shown as `K7-42`. The administrator checks that the joining person's phone shows the same code. `removedBefore` is a boolean: this device was removed from the group earlier.
+- **`join.approve`** answers when the invite is on its way. The device is in the group at `member.joined`.
+  - `not_found`: the request has ended.
+  - `busy`: another join is running in this group. The request stays in the list.
+  - `invalid`: the name is not usable or already taken. The request stays in the list.
+  - `full` and `not_admin`: as in [Results](#results).
+- **Trying again.** The gateway remembers the results of `group.discoverable`, `join.approve` and `join.deny`, failures included. After `busy` or `invalid`, send a new command with a new `id`; a corrected name is fine. The old `id` gets the old answer.
+- **QR invites.** Approving takes back an unused QR invite for the same group. The server stops showing that code when its own `join.approve` is `ok`, and at `invite.ended`, which also covers an Approve made on a phone. If someone has already scanned the invite and is joining, `join.approve` answers `busy` and the invite stays.
+- **Time left.** Events are resent unchanged until acknowledged, so `expiresIn` in a late event can be too high. Read `join.list` after every `welcome`, and whenever the exact time matters.
+- `group.list` and `group.roster` gain `discoverable` (boolean).
+
 ## The same code as a phone administrator
 
 | Command | What a phone administrator uses today |

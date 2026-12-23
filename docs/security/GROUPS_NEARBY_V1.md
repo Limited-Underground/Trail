@@ -1,6 +1,6 @@
 # Groups nearby and request to join
 
-Status: design, 2026-12-23 (OT-0647, D-355, D-398). Nothing here is built. It ships after bench testing and is off until then; the V1 scope does not change. The [choices](#choices-made) at the end are settled (D-400).
+Status: design, 2026-12-23 (OT-0647, D-355, D-398). Step 1 of the [build order](#build-order) exists as host-tested code that no firmware image includes (OT-0651); the rest is not built. It ships after bench testing and is off until then; the V1 scope does not change. The [choices](#choices-made) at the end are settled (D-400).
 
 A person opens **Groups nearby**, sees the groups that can be found around them, and taps **Request to join**. The group's admin sees the name and a short code, checks the code with that person, and taps **Approve** or **Deny**. After Approve, the two boards finish the join over the radio by themselves. QR invites stay as they are.
 
@@ -90,7 +90,7 @@ The request layout does not change: the commitment travels in its 8-byte nonce f
 
 These are primitives the firmware already links. The order of steps is the known one from ZRTP and Bluetooth numeric comparison: one side commits before it sees the other side's value.
 
-**One check per request.** The joiner's board takes the first check that names its request and answers only that one. A later, different check is ignored. The admin's board makes one check per request, repeats those same bytes for each copy of the request it hears, and takes only the reveal that opens the commitment. A request is known by its whole frame: a copy with another name is another request, and the joiner ignores the check made for it. Without this rule an attacker could try values until the codes agree. The limit of 6 new requests per 10 minutes counts each request when its check is sent, not when a card appears: a stranger can work out their own code before the reveal and silently drop every attempt that does not match, so those attempts must count too. At most 2 requests per group may wait for their reveal, for 10 s each.
+**One check per request.** The joiner's board takes the first check that names its request and answers only that one. A later, different check is ignored. The admin's board makes one check per request, repeats those same bytes for each copy of the request it hears, and takes only the reveal that opens the commitment. A request is known by its whole frame: a copy with another name is another request, and the joiner ignores the check made for it. Without this rule an attacker could try values until the codes agree. The limit of 6 new requests per 10 minutes counts each request when its check is sent, not when a card appears: a stranger can work out their own code before the reveal and silently drop every attempt that does not match, so those attempts must count too. At most 2 requests per group may wait for their reveal, for 10 s each. A request that takes longer gives up that place but keeps its one check, so a reveal that was lost on the way can still finish it.
 
 ### Why not a code made from the request alone
 
@@ -127,6 +127,10 @@ Today `ConfigurationGroupOwner::join` takes an invite only as pages from the pho
 **Time limits.** 5 minutes for the admin to answer (D-110), then the join's own existing limits (3 minutes to start, 3 minutes to finish).
 
 **Repeats on the air.** The request repeats every 3 s until a check arrives, and stops after 5 minutes. The reveal goes 4 times 3 s apart, then every 30 s until there is an answer. The answer goes at most 4 times 3 s apart, and again for each reveal heard, until the Start arrives. A check goes once per copy of the request heard.
+
+**The two clocks.** The admin's 5 minutes start when its check goes out. The joiner waits from the check it received, plus 15 s for an answer given at the last moment.
+
+**A renamed group** (or a changed rule) forgets the answers it sent under the old name. Someone who picked the old name searches again.
 
 **A restart** of either board forgets every request. The person asks again.
 
@@ -167,7 +171,7 @@ The check protects the group only when the two people really compare, face to fa
 
 **Needs attention in the build**
 
-- The commitment, the one-check rule and the key-to-token check in `resolve_start` carry the security. Each needs a host test that fails when it is removed.
+- The commitment, the one-check rule and the key-to-token check in `resolve_start` carry the security. Each needs a host test that fails when it is removed; `tests/host/group_nearby_mutants.py` removes them one by one and checks that.
 - All ephemeral keys and answer keys are wiped when the request ends, whatever the reason.
 - `frame_signing_input` keeps invites out of the radio signer; route 2 invites go through the existing invite signer and nothing else.
 - Compare tokens, commitments and tags in constant time.
@@ -210,24 +214,9 @@ A phone that disconnects cancels its own request. Requests waiting for an admin 
 
 ## MeshTrail Server as admin
 
-A gateway board is the group's admin, so it does everything above, with the server in the phone's place. These additions to the gateway's dev-1 commands (`docs/firmware/GATEWAY_LINK_COMMANDS.md`, OT-0644) follow its rules: flat objects, string values in commands, new commands allowed within dev-1, `unsupported` from a gateway without them.
+A gateway board is the group's admin, so it does everything above, with the server in the phone's place. The commands and events are in the gateway contract: [Asking to join (planned)](../firmware/GATEWAY_LINK_COMMANDS.md#asking-to-join-planned-not-built).
 
-| `command` | Fields | Result when `ok` |
-|---|---|---|
-| `group.discoverable` | `group`, `on` (`"true"` or `"false"`) | `group`, `on` |
-| `join.list` | none | `requests`: up to 3 of `{request, group, name, code, expiresIn, removedBefore}` |
-| `join.approve` | `request`, `name` (optional, 1 to 32 bytes: the name the group will see) | `request`, `group` |
-| `join.deny` | `request` | `request`, `group` |
-
-| `event` | When | Fields |
-|---|---|---|
-| `join.requested` | A request is ready to show, with its code | `group`, `request`, `name`, `code`, `expiresIn`, `removedBefore` |
-| `join.ended` | A request left the list | `group`, `request`, `reason`: `joined`, `denied`, `expired`, `replaced`, `failed` |
-
-- **Sign-in comes first.** The server must not offer Approve until both the gateway link and the admin page have sign-in. Before that, anyone on the network who opens the page could let a stranger in. It may show requests, and it may offer Deny.
-- `join.approve` answers as soon as the invite is on its way. The device is in the group when `member.joined` arrives.
-- `join.approve` can answer `busy` (another join is running in this group), `full`, `not_found` (the request ended) or `invalid` (the name is not usable or already taken). The request stays in the list after `busy` and `invalid`.
-- `request` is a decimal string, never used twice while the board runs. `group.list` and `group.roster` gain `discoverable`.
+**Sign-in comes first.** The server must not offer any of these commands on a page that is open to everyone, and it must not offer Approve until both the gateway link and the admin page have sign-in. Before that, anyone on the network who opens the page could let a stranger in.
 
 What changes in the server's "asking to join" panel:
 
@@ -251,7 +240,7 @@ A tracker's first group could otherwise be a stranger's who approved faster. The
 ## Storage and memory
 
 - **Flash:** Discoverable per group, and up to 8 removed keys for each of 4 groups: one new namespace, about 1.1 KB, roughly 45 entries. The planned total is 14,470 of 16,128 today. The new namespace joins the storage budget check in the same pull request.
-- **RAM:** requests, group tokens, keys and codes are only in RAM, an estimated 2 KB. The gateway image keeps them in PSRAM where it can.
+- **RAM:** requests, group tokens, keys and codes are only in RAM: about 7.9 KB when both roles are in use (group answers 2.3, the admin's requests 4.2, the joiner's request 0.8, the search 0.6), measured on a PC build. An image without the feature uses none of it. The gateway image keeps them in PSRAM where it can.
 
 ## Build order
 
