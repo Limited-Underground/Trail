@@ -34,6 +34,7 @@
     <string name="location_share_my_location">Dijeli moju lokaciju</string>
     <string name="location_stop_sharing">Prestani dijeliti</string>
     <string name="location_group_requires_sharing">Ova grupa zahtijeva dijeljenje. Da biste ga prekinuli, napustite grupu.</string>
+    <string name="location_group_requires_sharing_admin">Ova grupa zahtijeva dijeljenje. Da biste ga prekinuli, završite grupu.</string>
     <string name="location_stays_on_note">Dijeljenje ostaje uključeno dok ga ne isključiš, i kad je MeshTrail zatvoren i nakon ponovnog pokretanja uređaja.</string>
     <string name="location_phone_sends">Tvoj uređaj trenutno nema GPS signal, pa mu ovaj telefon šalje svoju lokaciju.</string>
     <string name="location_allow_phone">Dopusti lokaciju telefona</string>

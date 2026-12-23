@@ -30,6 +30,12 @@ using MemberKey = std::array<std::uint8_t, 32>;
 [[nodiscard]] std::size_t encode_hello(char* out, std::size_t capacity, std::string_view gateway,
                                        std::string_view firmware);
 [[nodiscard]] std::size_t encode_ping(char* out, std::size_t capacity);
+// The contract: `ping` whenever nothing else was sent for 30 s. The server
+// closes a link silent for 90 s; WebSocket-level pings and pongs do not count.
+inline constexpr std::uint64_t kPingAfterMs = 30000;
+[[nodiscard]] constexpr bool ping_due(std::uint64_t last_sent_ms, std::uint64_t now_ms) {
+    return now_ms >= last_sent_ms && now_ms - last_sent_ms >= kPingAfterMs;
+}
 // Coordinates in 1e-4 degrees, as the board holds them.
 [[nodiscard]] std::size_t encode_position(char* out, std::size_t capacity, std::string_view id,
                                           const MemberKey& member, std::string_view name, std::int32_t latitude_e4,

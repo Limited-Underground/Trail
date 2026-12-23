@@ -56,12 +56,15 @@ internal enum class V1PhoneLocationStep { NONE, ALLOW_PRECISE, TURN_ON_GPS, ALLO
 internal object V1LocationShareRules {
     /**
      * D-393 (I-500, requirement 6): a member of a group whose sharing is Required can't stop sharing and stay; the
-     * note to leave the group takes Stop sharing's place. Null: Stop sharing shows. The administrator (D-360) keeps
-     * Stop sharing until that case is decided.
+     * note to leave the group takes Stop sharing's place. D-395: the administrator (who shares from the start, D-360)
+     * is told to end the group instead. Null: Stop sharing shows.
      */
     @StringRes
-    fun groupStopNote(locationRule: Int, administrator: Boolean?): Int? =
-        if (locationRule == 2 && administrator != true) R.string.location_group_requires_sharing else null
+    fun groupStopNote(locationRule: Int, administrator: Boolean?): Int? = when {
+        locationRule != 2 -> null
+        administrator == true -> R.string.location_group_requires_sharing_admin
+        else -> R.string.location_group_requires_sharing
+    }
 
     @StringRes
     fun mine(status: V1LocationScopeStatus): Int = when (status.sharing) {
