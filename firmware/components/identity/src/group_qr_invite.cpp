@@ -118,7 +118,8 @@ bool valid_label(const Descriptor& value) {
 bool descriptor_shape(const Descriptor& value) {
     return value.group && value.roster_version && value.roster_version != std::numeric_limits<std::uint32_t>::max() &&
            nonzero(value.admin) && nonzero(value.roster_digest) && nonzero(value.invite_id) &&
-           value.rule <= LocationRule::required && valid_label(value);
+           value.rule <= LocationRule::required && (value.route == Route::qr || value.route == Route::approved) &&
+           valid_label(value);
 }
 struct Span {
     const std::uint8_t* ptr;
@@ -245,7 +246,7 @@ bool issue_descriptor(const Descriptor& input, const RosterCrypto& crypto,
     auto* p = candidate.bytes.data();
     put(p, kQrMagic);
     p[4] = kVersion;
-    p[5] = 1;  // QR rendezvous only.
+    p[5] = static_cast<std::uint8_t>(value.route);
     p[6] = static_cast<std::uint8_t>(Role::member);
     put(p + 8, value.admin);
     put_int(p + 40, value.group, 8);
@@ -262,11 +263,12 @@ bool issue_descriptor(const Descriptor& input, const RosterCrypto& crypto,
     return true;
 }
 
-bool verify_descriptor(const DescriptorBytes& input, const RosterCrypto& crypto, Descriptor& out) {
+bool verify_descriptor(const DescriptorBytes& input, const RosterCrypto& crypto, Descriptor& out, Route expected) {
     const auto encoded = input;
     const auto* p = encoded.bytes.data();
     if (encoded.size < kDescriptorBaseBytes || encoded.size > encoded.bytes.size() ||
-        !std::equal(kQrMagic.begin(), kQrMagic.end(), p) || p[4] != kVersion || p[5] != 1 ||
+        !std::equal(kQrMagic.begin(), kQrMagic.end(), p) || p[4] != kVersion ||
+        p[5] != static_cast<std::uint8_t>(expected) ||
         p[6] != static_cast<std::uint8_t>(Role::member) || p[7] != 0 || p[101] != kExpiryPolicy ||
         p[102] > kNameBytes || encoded.size != kDescriptorBaseBytes + p[102]) return false;
     Descriptor value{};
@@ -277,6 +279,7 @@ bool verify_descriptor(const DescriptorBytes& input, const RosterCrypto& crypto,
     get(p + 84, value.invite_id);
     value.rule = static_cast<LocationRule>(p[100]);
     value.label_bytes = p[102];
+    value.route = expected;
     std::copy_n(p + kDescriptorPrefix, value.label_bytes, value.label.begin());
     Fingerprint fingerprint{};
     if (!descriptor_shape(value) || !crypto.fingerprint(value.admin, fingerprint) || !nonzero(fingerprint) ||
@@ -286,7 +289,7 @@ bool verify_descriptor(const DescriptorBytes& input, const RosterCrypto& crypto,
 }
 
 bool scope_digest(const DescriptorBytes& input, const PublicKey& candidate,
-                  const RosterCrypto& crypto, Digest& out) {
+                  const RosterCrypto& crypto, Digest& out, Route expected) {
     const auto encoded = input;
     const auto joiner = candidate;
     Descriptor value{};
@@ -294,7 +297,7 @@ bool scope_digest(const DescriptorBytes& input, const PublicKey& candidate,
     Digest ticket{};
     constexpr std::array<std::uint8_t, 2> roles{
         static_cast<std::uint8_t>(Side::joiner), static_cast<std::uint8_t>(Side::admin)};
-    return verify_descriptor(encoded, crypto, value) && joiner != value.admin &&
+    return verify_descriptor(encoded, crypto, value, expected) && joiner != value.admin &&
            crypto.fingerprint(joiner, initiator) && crypto.fingerprint(value.admin, responder) &&
            nonzero(initiator) && nonzero(responder) && initiator != responder &&
            hash(crypto, "OpenTrail QR Exact Descriptor v1", {{encoded.bytes.data(), encoded.size}}, ticket) &&
@@ -333,6 +336,15 @@ bool verify_start(const RadioFrame& input, const RosterCrypto& crypto, Start& ou
     return true;
 }
 
+bool approved_joiner_matches(const ApprovedJoiner& approved, const PublicKey& joiner, const RosterCrypto& crypto) {
+    Digest digest{};
+    if (!hash(crypto, "MeshTrail reply v1", {span(joiner), span(approved.probe), span(approved.salt)}, digest)) return false;
+    std::uint8_t difference = 0;
+    for (std::size_t i = 0; i < approved.token.size(); ++i)
+        difference = static_cast<std::uint8_t>(difference | (digest[i] ^ approved.token[i]));
+    return difference == 0;
+}
+
 bool resolve_start(const RadioFrame& encoded, const LocalInvites& invitations,
                    const PublicKey& admin, std::uint64_t now, const RosterCrypto& crypto, std::size_t& slot) {
     Start start{};
@@ -347,10 +359,14 @@ bool resolve_start(const RadioFrame& encoded, const LocalInvites& invitations,
         if (!invitation.issued) continue;
         if (!invitation.timing.deadline(end)) return false;
         if (now < invitation.timing.invitation_issued || now >= end) continue;
-        if (!verify_descriptor(*invitation.issued, crypto, value) || value.admin != admin ||
+        if (!verify_descriptor(*invitation.issued, crypto, value, invitation.route()) || value.admin != admin ||
             std::find(groups.begin(), groups.begin() + i, value.group) != groups.begin() + i) return false;
         groups[i] = value.group;
-        if (!scope_digest(*invitation.issued, start.joiner, crypto, expected) || expected != start.scope) continue;
+        if (!scope_digest(*invitation.issued, start.joiner, crypto, expected, invitation.route()) ||
+            expected != start.scope) continue;
+        // An approved invite is for the device the admin approved, whoever
+        // else may have read it.
+        if (invitation.joiner != nullptr && !approved_joiner_matches(*invitation.joiner, start.joiner, crypto)) continue;
         if (matched.has_value()) return false;
         matched = i;
     }
@@ -360,9 +376,11 @@ bool resolve_start(const RadioFrame& encoded, const LocalInvites& invitations,
 }
 
 bool IssuedInvites::issue(const Descriptor& input, Timing timing, std::uint64_t now,
-                          const RosterCrypto& crypto, const RosterSigner& signer, DescriptorBytes& out) {
+                          const RosterCrypto& crypto, const RosterSigner& signer, DescriptorBytes& out,
+                          const ApprovedJoiner* joiner) {
     const auto descriptor = input;
     std::uint64_t end = 0;
+    if ((descriptor.route == Route::approved) != (joiner != nullptr)) return false;
     if (busy_ || now < last_ || now != timing.invitation_issued || !timing.deadline(end)) return false;
     last_ = now;
     Entry* available = nullptr;
@@ -378,7 +396,7 @@ bool IssuedInvites::issue(const Descriptor& input, Timing timing, std::uint64_t 
     const bool signed_ok = issue_descriptor(descriptor, crypto, signer, encoded);
     busy_ = false;
     if (!signed_ok) return false;
-    *available = {encoded, timing, descriptor.group};
+    *available = {encoded, timing, descriptor.group, joiner != nullptr ? std::optional<ApprovedJoiner>{*joiner} : std::nullopt};
     out = encoded;
     return true;
 }
@@ -398,7 +416,8 @@ bool IssuedInvites::revoke(const DescriptorBytes& exact) {
 LocalInvites IssuedInvites::view() const {
     LocalInvites result{};
     for (std::size_t i = 0; i < entries_.size(); ++i) {
-        if (entries_[i].wire.size) result[i] = {&entries_[i].wire, entries_[i].timing};
+        if (entries_[i].wire.size)
+            result[i] = {&entries_[i].wire, entries_[i].timing, entries_[i].joiner ? &*entries_[i].joiner : nullptr};
     }
     return result;
 }
@@ -532,7 +551,8 @@ bool Session::live(std::uint64_t reserve) {
     return deadline_ - now >= reserve;
 }
 
-bool Session::begin(const DescriptorBytes& input, const RadioFrame& start_input, const RadioFrame& reply_input) {
+bool Session::begin(const DescriptorBytes& input, const RadioFrame& start_input, const RadioFrame& reply_input,
+                    Route route) {
     Operation op(*this);
     if (!op) return false;
     const auto encoded = input;
@@ -545,9 +565,9 @@ bool Session::begin(const DescriptorBytes& input, const RadioFrame& start_input,
     Reply reply{};
     Digest expected{}, start_hash{}, origin{};
     if (observed < timing_.invitation_issued || observed >= deadline_ ||
-        !verify_descriptor(encoded, crypto_, descriptor) ||
+        !verify_descriptor(encoded, crypto_, descriptor, route) ||
         !verify_start(start_frame, crypto_, start) || !verify_reply(reply_frame, descriptor.admin, crypto_, reply) ||
-        !scope_digest(encoded, start.joiner, crypto_, expected) || expected != start.scope ||
+        !scope_digest(encoded, start.joiner, crypto_, expected, route) || expected != start.scope ||
         !hash(crypto_, "OpenTrail QR Exact Start v1", {span(start_frame)}, start_hash) ||
         start_hash != reply.start_hash || !distinct(start.fresh, reply.fresh) ||
         signer_.public_key() != (local_ == Side::joiner ? start.joiner : descriptor.admin) ||

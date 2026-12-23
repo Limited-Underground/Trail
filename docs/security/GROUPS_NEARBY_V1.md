@@ -1,6 +1,6 @@
 # Groups nearby and request to join
 
-Status: design, 2026-12-23 (OT-0647, D-355, D-398). Nothing here is built. It ships after bench testing and is off until then; the V1 scope does not change. The [choices](#choices-made) at the end are settled (D-400).
+Status: design, 2026-12-23 (OT-0647, D-355, D-398). Step 1 of the [build order](#build-order) exists as host-tested code that no firmware image includes (OT-0651); the rest is not built. It ships after bench testing and is off until then; the V1 scope does not change. The [choices](#choices-made) at the end are settled (D-400).
 
 A person opens **Groups nearby**, sees the groups that can be found around them, and taps **Request to join**. The group's admin sees the name and a short code, checks the code with that person, and taps **Approve** or **Deny**. After Approve, the two boards finish the join over the radio by themselves. QR invites stay as they are.
 
@@ -90,7 +90,7 @@ The request layout does not change: the commitment travels in its 8-byte nonce f
 
 These are primitives the firmware already links. The order of steps is the known one from ZRTP and Bluetooth numeric comparison: one side commits before it sees the other side's value.
 
-**One check per request.** The joiner's board takes the first check that names its request and answers only that one. A later, different check is ignored. The admin's board makes one check per request, repeats those same bytes for each copy of the request it hears, and takes only the reveal that opens the commitment. A request is known by its whole frame: a copy with another name is another request, and the joiner ignores the check made for it. Without this rule an attacker could try values until the codes agree. The limit of 6 new requests per 10 minutes counts each request when its check is sent, not when a card appears: a stranger can work out their own code before the reveal and silently drop every attempt that does not match, so those attempts must count too. At most 2 requests per group may wait for their reveal, for 10 s each.
+**One check per request.** The joiner's board takes the first check that names its request and answers only that one. A later, different check is ignored. The admin's board makes one check per request, repeats those same bytes for each copy of the request it hears, and takes only the reveal that opens the commitment. A request is known by its whole frame: a copy with another name is another request, and the joiner ignores the check made for it. Without this rule an attacker could try values until the codes agree. The limit of 6 new requests per 10 minutes counts each request when its check is sent, not when a card appears: a stranger can work out their own code before the reveal and silently drop every attempt that does not match, so those attempts must count too. At most 2 requests per group may wait for their reveal, for 10 s each. A request that takes longer gives up that place but keeps its one check, so a reveal that was lost on the way can still finish it.
 
 ### Why not a code made from the request alone
 
@@ -104,7 +104,7 @@ With the commitment, each side's value is fixed before it sees the other's, so a
 
 On Approve, the admin's board:
 
-1. checks again that the group is active, still discoverable by this admin, has room, and is not already running a join;
+1. checks again that the group is active, still discoverable by this admin, has room, and that the board is not already running a join or holding an approved invite, in any of its groups. It runs one join at a time, and a second invite would run out while it waits;
 2. takes back an unused QR invite for the same group. The board keeps one live invite per group, and that one would be out of date after this join anyway;
 3. signs a fresh invite: new invite ID, route byte 2, the group's name as its label, cut to 39 bytes at a character (the full name comes with the roster). Both times in its `Timing` are the moment of approval. Using the request's arrival would leave an invite approved late only seconds to live;
 4. stores with that invite the joiner's token, salt and probe ID;
@@ -127,6 +127,12 @@ Today `ConfigurationGroupOwner::join` takes an invite only as pages from the pho
 **Time limits.** 5 minutes for the admin to answer (D-110), then the join's own existing limits (3 minutes to start, 3 minutes to finish).
 
 **Repeats on the air.** The request repeats every 3 s until a check arrives, and stops after 5 minutes. The reveal goes 4 times 3 s apart, then every 30 s until there is an answer. The answer goes at most 4 times 3 s apart, and again for each reveal heard, until the Start arrives. A check goes once per copy of the request heard.
+
+**The two clocks.** The admin's 5 minutes start when its check goes out. The joiner waits from the check it received, plus 15 s for an answer given at the last moment.
+
+**A renamed group** (or a changed rule) forgets the answers it sent under the old name and ends the requests made under it. Someone who picked the old name searches again.
+
+**Request numbers** are random 64-bit numbers. An Approve meant for an old card, even one from before a restart, never reaches another.
 
 **A restart** of either board forgets every request. The person asks again.
 
@@ -167,7 +173,7 @@ The check protects the group only when the two people really compare, face to fa
 
 **Needs attention in the build**
 
-- The commitment, the one-check rule and the key-to-token check in `resolve_start` carry the security. Each needs a host test that fails when it is removed.
+- The commitment, the one-check rule and the key-to-token check in `resolve_start` carry the security. Each needs a host test that fails when it is removed; `tests/host/group_nearby_mutants.py` removes them one by one and checks that.
 - All ephemeral keys and answer keys are wiped when the request ends, whatever the reason.
 - `frame_signing_input` keeps invites out of the radio signer; route 2 invites go through the existing invite signer and nothing else.
 - Compare tokens, commitments and tags in constant time.
@@ -175,6 +181,8 @@ The check protects the group only when the two people really compare, face to fa
 - The invite's times, its route, the one answer per request and the ignored answers above are each easy to get subtly wrong. Each gets a test.
 
 An independent review of this design on 2026-12-23 found no way into a group without the admin's approval. Its findings (the hidden value, honest odds, the cost of flooding, neutral wording after Deny, and the interface rules) are built in above. It did not cover the app, the gateway commands or the storage figures.
+
+A second independent review, of the host-tested code and of those three plans, also found no way into a group without approval. What it found in the code is fixed and tested. What it found in the plans is in [What the next steps must handle](#what-the-next-steps-must-handle).
 
 ## Airtime
 
@@ -210,24 +218,9 @@ A phone that disconnects cancels its own request. Requests waiting for an admin 
 
 ## MeshTrail Server as admin
 
-A gateway board is the group's admin, so it does everything above, with the server in the phone's place. These additions to the gateway's dev-1 commands (`docs/firmware/GATEWAY_LINK_COMMANDS.md`, OT-0644) follow its rules: flat objects, string values in commands, new commands allowed within dev-1, `unsupported` from a gateway without them.
+A gateway board is the group's admin, so it does everything above, with the server in the phone's place. The commands and events are in the gateway contract: [Asking to join (planned)](../firmware/GATEWAY_LINK_COMMANDS.md#asking-to-join-planned-not-built).
 
-| `command` | Fields | Result when `ok` |
-|---|---|---|
-| `group.discoverable` | `group`, `on` (`"true"` or `"false"`) | `group`, `on` |
-| `join.list` | none | `requests`: up to 3 of `{request, group, name, code, expiresIn, removedBefore}` |
-| `join.approve` | `request`, `name` (optional, 1 to 32 bytes: the name the group will see) | `request`, `group` |
-| `join.deny` | `request` | `request`, `group` |
-
-| `event` | When | Fields |
-|---|---|---|
-| `join.requested` | A request is ready to show, with its code | `group`, `request`, `name`, `code`, `expiresIn`, `removedBefore` |
-| `join.ended` | A request left the list | `group`, `request`, `reason`: `joined`, `denied`, `expired`, `replaced`, `failed` |
-
-- **Sign-in comes first.** The server must not offer Approve until both the gateway link and the admin page have sign-in. Before that, anyone on the network who opens the page could let a stranger in. It may show requests, and it may offer Deny.
-- `join.approve` answers as soon as the invite is on its way. The device is in the group when `member.joined` arrives.
-- `join.approve` can answer `busy` (another join is running in this group), `full`, `not_found` (the request ended) or `invalid` (the name is not usable or already taken). The request stays in the list after `busy` and `invalid`.
-- `request` is a decimal string, never used twice while the board runs. `group.list` and `group.roster` gain `discoverable`.
+**Sign-in comes first.** The server must not offer any of these commands on a page that is open to everyone, and it must not offer Approve until both the gateway link and the admin page have sign-in. Before that, anyone on the network who opens the page could let a stranger in.
 
 What changes in the server's "asking to join" panel:
 
@@ -250,8 +243,8 @@ A tracker's first group could otherwise be a stranger's who approved faster. The
 
 ## Storage and memory
 
-- **Flash:** Discoverable per group, and up to 8 removed keys for each of 4 groups: one new namespace, about 1.1 KB, roughly 45 entries. The planned total is 14,470 of 16,128 today. The new namespace joins the storage budget check in the same pull request.
-- **RAM:** requests, group tokens, keys and codes are only in RAM, an estimated 2 KB. The gateway image keeps them in PSRAM where it can.
+- **Flash:** Discoverable per group, and up to 8 removed keys for each of 4 groups: one new namespace, about 1.1 KB, 39 to 49 entries depending on the record layout. The planned total is 14,470 of 16,128 today. The new namespace joins the storage budget check in the same pull request.
+- **RAM:** requests, group tokens, keys and codes are only in RAM: about 8 KB when both roles are in use (group answers 2.3, the admin's requests 4.3, the joiner's request 0.8, the search 0.6), measured on a PC build. An image without the feature uses none of it. The gateway image keeps them in PSRAM where it can.
 
 ## Build order
 
@@ -260,6 +253,33 @@ A tracker's first group could otherwise be a stranger's who approved faster. The
 3. **App:** Groups nearby, the request screen with the code, the admin's card, the Discoverable switch, in all ten languages.
 4. **Gateway:** the commands and events above.
 5. **Bench:** two boards and two phones, then the gateway board as admin. Includes a deliberate wrong code, Deny, a blocked device, a full group, a restart during a request, and an existing V1 member in the group.
+
+## What the next steps must handle
+
+From the second review, checked against the code of 2026-12-23.
+
+**Board**
+
+- **Pass the route everywhere.** These callers still ask for QR invites only, so an approved join would stop there: `group_qr_join_board_authority.hpp` (pending invite and issued invites), `board_group_join_runtime.cpp` (every `verify_descriptor` and the joiner's `open`) and `companion_group_owner.cpp` (invite list, join, revoke). The pending join has to carry its route. Reading an invite for the phone must refuse route 2.
+- **The approved name is the name that joins.** Today the roster takes the name sent later, inside the join, so a request approved as "Eve" could appear as "Dad". The board keeps the approved name with the invite and uses that one. The server's own `name` goes the same way.
+- **"You removed this device before" is for removals by the admin only.** The only removal today is a member's own Leave, which must not be recorded.
+- **Restarts.** The joiner's claim on the invite survives a restart but the pending join does not, so a restart in between uses the invite up. The admin's board then answers `busy` until that invite ends, up to 3 minutes. Either let a new approval replace one that has not started, or say it on the card.
+- **Searches carry the asker's token.** The board adds it with `add_asker`; without it a blocked device still gets an answer.
+- The new storage namespace goes into the key table and scope list of `pairing_nvs_storage.cpp`, and Forget clears it.
+
+**App**
+
+- **The phone never sees this invite.** With QR it reads the group, its name and the location rule from the code. Here the board has to report the group ID, admin and rule in the request's state, and the app keeps the person's sharing choice until then.
+- New results are needed for busy, full and a name that is not usable, and new operation numbers.
+- Approve needs a phone-unlock step that the app does not have yet.
+- **A short Bluetooth drop must not cancel a request**, most likely while the person is calling the admin. The board allows a short grace period, and says what happens to an answer that arrives with no phone connected.
+- Names with a joined or styled emoji are valid group names but cannot be shown nearby. The Discoverable switch says so.
+
+**Gateway**
+
+- **The board enforces sign-in too.** The link is plain, so anything that answers as the server could send `join.approve`. The board answers `unsupported` until the link is authenticated.
+- The request desk reports why a request ended, for `join.ended` and `invite.ended`.
+- The gateway's outbox holds 16 texts and positions and refuses more when full. Join events need reserved places, and a `join.requested` is dropped once its request has ended.
 
 ## Choices made
 
