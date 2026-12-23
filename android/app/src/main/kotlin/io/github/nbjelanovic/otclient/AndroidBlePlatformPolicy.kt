@@ -414,6 +414,8 @@ internal class AndroidServiceChangedDiscoveryGate {
 }
 
 internal const val ANDROID_GATT_SUCCESS_STATUS = 0
+/** ATT error 0x06, Request Not Supported. */
+internal const val ANDROID_GATT_REQUEST_NOT_SUPPORTED_STATUS = 6
 internal const val ANDROID_GATT_INSUFFICIENT_AUTHENTICATION_STATUS = 5
 internal const val ANDROID_GATT_INSUFFICIENT_AUTHORIZATION_STATUS = 8
 internal const val ANDROID_GATT_INSUFFICIENT_ENCRYPTION_STATUS = 15
@@ -490,6 +492,16 @@ internal object AndroidProtectedProtocolInfoReadPolicy {
 internal object AndroidVersionCheckRefusalPolicy {
     fun refused(status: Int, inFlightVersionCheck: Boolean, ownsCharacteristic: Boolean, deadlinePassed: Boolean): Boolean =
         status != ANDROID_GATT_SUCCESS_STATUS && inFlightVersionCheck && ownsCharacteristic && !deadlinePassed
+}
+
+/**
+ * OT-0632 (firmware #644): a board refuses a well-formed command of this session whose kind or operation it does not
+ * have with ATT error 0x06 (Request Not Supported). Only that write is refused: the board lacks the feature, the link
+ * goes on. Every other refusal (0x08 from older boards included) keeps its meaning.
+ */
+internal object AndroidUnsupportedCommandPolicy {
+    fun refused(status: Int, inFlightVersionCheck: Boolean, ownsCharacteristic: Boolean, deadlinePassed: Boolean): Boolean =
+        status == ANDROID_GATT_REQUEST_NOT_SUPPORTED_STATUS && !inFlightVersionCheck && ownsCharacteristic && !deadlinePassed
 }
 
 internal object AndroidGattCharacteristicOwnershipPolicy {
