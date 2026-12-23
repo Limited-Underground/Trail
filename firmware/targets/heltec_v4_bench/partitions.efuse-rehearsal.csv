@@ -1,0 +1,13 @@
+# A11 step 4 rehearsal only (docs/firmware/EFUSE_REHEARSAL.md). The secure boot
+# and flash encryption bootloader does not fit before a table at 0x8000, so the
+# table is at 0x10000 (CONFIG_PARTITION_TABLE_OFFSET), otadata and nvs follow it
+# and factory starts one 64 KB step later. ota_0, ota_1 and ot_state are as in
+# partitions.csv. `efuse_em` is where ESP-IDF keeps the virtual eFuses.
+# Name, Type, SubType, Offset, Size, Flags
+otadata,data,ota,0x11000,0x2000,
+efuse_em,data,efuse,0x13000,0x2000,
+nvs,data,nvs,0x15000,0x3000,
+factory,app,factory,0x20000,0x4e0000,
+ota_0,app,ota_0,0x500000,0x500000,
+ota_1,app,ota_1,0xa00000,0x500000,
+ot_state,0x40,0x00,0xf00000,0x100000,
