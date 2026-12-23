@@ -251,6 +251,9 @@ public:
     // D-377 (I-465): with keep_texts, received texts are kept in storage.
     bool keep_texts{false};
     persistence::PersistentKvBackend* inbox_storage() override { return keep_texts ? &kv_ : nullptr; }
+    // D-377 part 2: with keep_sent, sent texts are kept in storage.
+    bool keep_sent{false};
+    persistence::PersistentKvBackend* outbox_storage() override { return keep_sent ? &kv_ : nullptr; }
     // I-212: the board's sharing lease, as the location owner reports it.
     // D-286: sharing_on with no frame is a kept choice with no fresh fix.
     std::optional<location::v1::Frame> sharing;
@@ -287,6 +290,7 @@ struct Board {
         }
         port->admin = admin;
         port->keep_texts = keep_texts;
+        port->keep_sent = keep_sent;
         messenger = std::make_unique<Messenger>(*port, air);
     }
     void save() {
@@ -301,6 +305,7 @@ struct Board {
     std::vector<std::uint8_t> saved_bytes;
     bool admin{false};
     bool keep_texts{false};
+    bool keep_sent{false};
 };
 
 struct World {
@@ -541,6 +546,106 @@ void test_kept_texts_full_refuses() {
     std::fprintf(stderr, "  kept texts full refuses: ok\n");
 }
 
+// D-377 part 2: a sent text is kept in storage before its first copy goes.
+// The sender restarts while the member is out of range; once the member is
+// back (heard), the kept text arrives. A text kept 24 h of running time is
+// given up for the members still waiting.
+void test_kept_sent_texts_survive_a_restart() {
+    Board a(16), b(26);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    a.keep_sent = true;
+    a.port->keep_sent = true;
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    w.drop_to_second = true;
+    const auto sent = say(a, "while away", w.now);
+    expect(sent.status == Messenger::Status::ok, "kept and queued");
+    w.run(600);
+    auto d = a.messenger->delivery(kGroup, sent.number);
+    expect(d && d->delivered == 0 && d->failed == 0, "waiting while the member is away");
+    // The sender restarts: the kept text comes back, still waiting.
+    a.save();
+    a.restart();
+    w.run(5);
+    d = a.messenger->delivery(kGroup, sent.number);
+    expect(a.messenger->counters().texts_restored == 1 && d && d->total == 1 && d->delivered == 0,
+           "the kept text came back after the restart");
+    w.drop_to_second = false;
+    w.run(200);
+    d = a.messenger->delivery(kGroup, sent.number);
+    expect(inbox_has(b, "while away") && d && d->delivered == 1, "it arrives once the member is reachable");
+    // Delivered state is kept too.
+    a.save();
+    a.restart();
+    w.run(5);
+    d = a.messenger->delivery(kGroup, sent.number);
+    expect(d && d->delivered == 1, "delivered stays delivered after another restart");
+    // A text that has waited almost 24 h of running time (as saved) is given
+    // up within the next refresh.
+    w.drop_to_second = true;
+    const auto old = say(a, "too old", w.now);
+    w.run(20);
+    {
+        delivery::GroupKeptOutbox out{a.kv};
+        expect(out.load() == delivery::GroupKeptOutboxError::none, "outbox readable");
+        for (std::size_t i = 0; i < delivery::GroupKeptOutbox::kSlots; ++i)
+            if (out.used(i) && out.entry(i).number == old.number) {
+                auto e = out.entry(i);
+                e.age_ms = Messenger::kSentLifetimeMs - 1000;
+                expect(out.save(i, e) == delivery::GroupKeptOutboxError::none, "aged");
+            }
+    }
+    a.save();
+    a.restart();
+    w.run(40);
+    d = a.messenger->delivery(kGroup, old.number);
+    expect(d && d->failed == 1 && d->delivered == 0 && a.messenger->counters().texts_expired == 1,
+           "given up after 24 h of running time");
+    // Clear drops the group's kept sent texts.
+    expect(a.messenger->forget_outbound(kGroup) && !a.messenger->delivery(kGroup, sent.number), "Clear drops them");
+    a.save();
+    a.restart();
+    w.run(5);
+    expect(a.messenger->counters().texts_restored == 0, "and they stay gone after a restart");
+    std::fprintf(stderr, "  kept sent texts survive a restart: ok\n");
+}
+
+// D-377 part 2: at most kSentPerGroup texts of one group are kept; the next
+// one replaces the oldest whose recipients all answered, else the oldest.
+void test_kept_sent_texts_per_group_limit() {
+    Board a(17), b(27);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    const auto first = say(a, "answered", w.now);
+    w.run(20);
+    w.drop_to_second = true;
+    std::vector<std::uint32_t> numbers;
+    for (std::size_t i = 1; i < Messenger::kSentPerGroup; ++i) {
+        numbers.push_back(say(a, "waiting " + std::to_string(i), w.now).number);
+        w.run(5);
+    }
+    // Full: the answered text goes first.
+    const auto ninth = say(a, "ninth", w.now);
+    expect(ninth.status == Messenger::Status::ok && !a.messenger->delivery(kGroup, first.number) &&
+           a.messenger->counters().texts_evicted == 0, "the answered text made room");
+    // Full of waiting texts: the oldest waiting one goes.
+    const auto tenth = say(a, "tenth", w.now);
+    expect(tenth.status == Messenger::Status::ok && !a.messenger->delivery(kGroup, numbers.front()) &&
+           a.messenger->counters().texts_evicted == 1, "the oldest waiting text was evicted");
+    w.drop_to_second = false;
+    w.run(400);
+    // ("waiting 1" was the copy in flight when it was evicted; that copy's
+    // own retries may still reach the member.)
+    expect(inbox_has(b, "tenth") && inbox_has(b, "ninth") && inbox_has(b, "waiting 2") && inbox_has(b, "waiting 7"),
+           "the kept ones arrive once the member is back");
+    std::fprintf(stderr, "  kept sent texts per group limit: ok\n");
+}
+
 // A newer roster on the admin is delivered before the next text.
 void test_roster_update_first() {
     Board a(13), b(23), c(33);
@@ -571,7 +676,8 @@ void test_roster_update_first() {
 }
 
 // A member that refuses the roster never shows texts naming it; the admin
-// gets no ACK and reports the text as failed after the retries.
+// gets no ACK. D-377 part 2: the text waits (not failed) and goes again each
+// time the member is heard, so it arrives once the member holds the roster.
 void test_refused_roster_and_failure() {
     Board a(14), b(24);
     a.port->admin = true;
@@ -586,27 +692,31 @@ void test_refused_roster_and_failure() {
     w.run(600);  // 60 s: past every retry
     expect(!inbox_has(b, "unseen"), "no roster: text not shown");
     const auto d = a.messenger->delivery(kGroup, sent.number);
-    expect(d && d->failed == 1 && d->delivered == 0, "admin reports the failure");
-    // The failed text made the admin send the roster again; B refused that
-    // copy too. Once B accepts, the next failed text brings the roster back.
+    expect(d && d->failed == 0 && d->delivered == 0, "admin shows the text as waiting, not failed");
+    expect(a.messenger->counters().text_waits >= 1, "an unanswered round was counted");
+    // The unanswered text made the admin send the roster again; B refused
+    // that copy too. Once B accepts, the waiting texts arrive.
     b.port->refuse_offers = false;
     const auto nudge = say(a, "nudge", w.now);
     w.run(800);
     expect(b.port->held, "roster accepted on retry");
     const auto dn = a.messenger->delivery(kGroup, nudge.number);
-    expect(dn && dn->failed == 1, "the nudge itself failed (no roster yet)");
-    // Radio silence to B: the next text fails too, and recovers once B is back.
+    const auto du = a.messenger->delivery(kGroup, sent.number);
+    expect(dn && dn->delivered == 1 && du && du->delivered == 1 && inbox_has(b, "unseen") && inbox_has(b, "nudge"),
+           "both waiting texts arrived once the member held the roster");
+    // Radio silence to B: the next text waits, and arrives once B is back.
     w.drop_to_second = true;
     const auto lost = say(a, "lost", w.now);
     w.run(600);
     const auto d2 = a.messenger->delivery(kGroup, lost.number);
-    expect(d2 && d2->failed == 1, "silent member: failed");
+    expect(d2 && d2->failed == 0 && d2->delivered == 0, "silent member: waiting");
     w.drop_to_second = false;
     const auto again = say(a, "again", w.now);
-    w.run(60);
-    expect(inbox_has(b, "again"), "link reopened after a failure");
+    w.run(120);
+    expect(inbox_has(b, "again") && inbox_has(b, "lost"), "both arrive once the member is back");
     const auto d3 = a.messenger->delivery(kGroup, again.number);
-    expect(d3 && d3->delivered == 1, "delivered after recovery");
+    const auto d4 = a.messenger->delivery(kGroup, lost.number);
+    expect(d3 && d3->delivered == 1 && d4 && d4->delivered == 1, "delivered after recovery");
     std::fprintf(stderr, "  refused roster and failures: ok\n");
 }
 
@@ -1652,6 +1762,8 @@ int main() {
     test_restarts();
     test_kept_texts_survive_a_restart();
     test_kept_texts_full_refuses();
+    test_kept_sent_texts_survive_a_restart();
+    test_kept_sent_texts_per_group_limit();
     test_roster_update_first();
     test_end_group_reaches_the_member();
     test_member_wipes_ended_group_keys_once_quiet();
@@ -1675,6 +1787,6 @@ int main() {
     test_member_leave_unseen_removal_then_readded();
     test_member_leave_removal_fails_then_works();
     test_member_leave_ends_on_own_rejoin();
-    std::printf("PASS 32 F8 member message groups\n");
+    std::printf("PASS 34 F8 member message groups\n");
     return 0;
 }

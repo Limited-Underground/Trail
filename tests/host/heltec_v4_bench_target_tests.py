@@ -248,6 +248,8 @@ def admitted_target_sources(cmake: str) -> list[str]:
                                  "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_receive_state.cpp",
                                  # D-377 (I-465): received group texts kept until collected.
                                  "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_kept_inbox.cpp",
+                                 # D-377 part 2: sent group texts kept until confirmed.
+                                 "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_kept_outbox.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_message_numbers.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/protocol/src/packet_v1.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/protocol/src/quick_status_codec.cpp",
@@ -278,7 +280,7 @@ def admitted_target_sources(cmake: str) -> list[str]:
                                  "${OPENTRAIL_COMPONENT_ROOT}/security/src/aead_nonce.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/persistent_storage_kv.cpp",
                                  "${OPENTRAIL_COMPONENT_ROOT}/persistence/src/outbound_counter_lease_store.cpp"} and
-            len(lora_tokens) == 42 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
+            len(lora_tokens) == 43 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
             "LoRa link test sources must remain exact and opt-in")
     ordinary = ordinary[:lora_start] + ordinary[lora_end:]
     # F12 B12: the power-cut hold adds exactly two sources, only to a Link Test image.

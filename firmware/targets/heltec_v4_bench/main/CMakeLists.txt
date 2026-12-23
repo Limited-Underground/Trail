@@ -58,6 +58,8 @@ if(OPENTRAIL_RADIO_RUNTIME)
         "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_receive_state.cpp"
         # D-377 (I-465): received group texts kept until the phone collects them.
         "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_kept_inbox.cpp"
+        # D-377 part 2: sent group texts kept until every recipient confirmed them.
+        "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_kept_outbox.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/delivery/src/group_message_numbers.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/protocol/src/packet_v1.cpp"
         "${OPENTRAIL_COMPONENT_ROOT}/protocol/src/quick_status_codec.cpp"

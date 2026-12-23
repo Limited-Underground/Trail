@@ -24,6 +24,7 @@
 #include "opentrail/group_qr_pair_keys.hpp"
 #include "opentrail/group_qr_receipts.hpp"
 #include "opentrail/group_kept_inbox.hpp"
+#include "opentrail/group_kept_outbox.hpp"
 
 namespace opentrail::target::heltec_v4_bench {
 namespace {
@@ -33,7 +34,9 @@ constexpr std::size_t kQrLaneScope = 7, kNumberScope = 8, kReceiveScope = 9;
 // I-159: introduced pair records and their lanes.
 constexpr std::size_t kPairRecordScope = 10, kPairLaneScope = 11;
 // D-377 (I-465): received group texts kept until the phone collects them.
-constexpr std::size_t kInboxScope = 12, kScopeCount = 13;
+constexpr std::size_t kInboxScope = 12;
+// D-377 part 2: sent group texts kept until every recipient confirmed them.
+constexpr std::size_t kOutboxScope = 13, kScopeCount = 14;
 constexpr auto& kPartition = PairingNvsStorage::kPartition;
 using Catalog = persistence::GroupPairIndex;
 using Roster = identity::roster::DurableGroupRoster;
@@ -88,6 +91,7 @@ constexpr std::array<Scope, kScopeCount> kScopes{{
     {persistence::kGroupPairRecordsNamespace, PairRecords::kRecordBytes, budget::kIntroducedRecordEntries},
     {persistence::kGroupPairLanesNamespace, PairRecords::kLaneRecordBytes, budget::kIntroducedLaneEntries},
     {delivery::GroupKeptInbox::kNamespace, delivery::GroupKeptInbox::kRecordBytes, budget::kGroupInboxEntries - 1},
+    {delivery::GroupKeptOutbox::kNamespace, delivery::GroupKeptOutbox::kRecordBytes, budget::kGroupOutboxEntries - 1},
 }};
 
 // A roster record written by an image before I-158 (OTR1) is smaller. It is
@@ -121,9 +125,11 @@ constexpr std::size_t kPairLaneKeyBase = kPairRecordKeyBase + Catalog::kMaximumP
 constexpr std::size_t kStagedPairKeyIndex = kPairLaneKeyBase + Catalog::kMaximumPairs * QrLanes::kLanes;
 // D-377 (I-465): the kept received texts i00 to i15, after the stage record.
 constexpr std::size_t kInboxKeyBase = kStagedPairKeyIndex + 1;
-constexpr std::size_t kGroupKeys = kInboxKeyBase + delivery::GroupKeptInbox::kSlots;
+// D-377 part 2: the kept sent texts o00 to o23, after them.
+constexpr std::size_t kOutboxKeyBase = kInboxKeyBase + delivery::GroupKeptInbox::kSlots;
+constexpr std::size_t kGroupKeys = kOutboxKeyBase + delivery::GroupKeptOutbox::kSlots;
 // I-199: 8 sender number records and 40 receive histories (were 4 and 20).
-static_assert(kQrLaneKeys == 80 && kGroupKeys == 256);
+static_assert(kQrLaneKeys == 80 && kGroupKeys == 280);
 std::array<bool, kGroupKeys> g_group_records{};
 std::size_t g_mount_users = 0;
 bool g_reset_retired = false;
@@ -330,7 +336,8 @@ bool pairing_key_valid(const pairing_key::Key& key) {
 
 // The group stores a Forget or Clear may erase one record of (I-199, I-160).
 constexpr bool erasable(std::size_t scope) {
-    return scope == kRosterScope || scope == kNumberScope || scope == kReceiveScope || scope == kInboxScope;
+    return scope == kRosterScope || scope == kNumberScope || scope == kReceiveScope || scope == kInboxScope ||
+           scope == kOutboxScope;
 }
 
 std::size_t group_record_slot(std::size_t scope, const char* key) {
@@ -372,6 +379,13 @@ std::size_t group_record_slot(std::size_t scope, const char* key) {
         if (tens > 9 || ones > 9) return kGroupKeys;
         const auto n = tens * 10 + ones;
         return n < delivery::GroupKeptInbox::kSlots ? kInboxKeyBase + n : kGroupKeys;
+    }
+    if (scope == kOutboxScope) {
+        if (key[0] != 'o' || std::strlen(key) != 3) return kGroupKeys;
+        const auto tens = static_cast<unsigned>(key[1] - '0'), ones = static_cast<unsigned>(key[2] - '0');
+        if (tens > 9 || ones > 9) return kGroupKeys;
+        const auto n = tens * 10 + ones;
+        return n < delivery::GroupKeptOutbox::kSlots ? kOutboxKeyBase + n : kGroupKeys;
     }
     if (scope == kPairRecordScope || scope == kPairLaneScope) {
         // p<two digits> (GroupPairIndex slot), and l<lane> for a lane.
@@ -615,6 +629,7 @@ std::size_t group_scope(GroupNvsStorage::Store store) {
     case GroupNvsStorage::Store::pair_records: return kPairRecordScope;
     case GroupNvsStorage::Store::pair_lanes: return kPairLaneScope;
     case GroupNvsStorage::Store::inbox: return kInboxScope;
+    case GroupNvsStorage::Store::outbox: return kOutboxScope;
     }
     return kScopeCount;
 }

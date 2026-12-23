@@ -66,8 +66,14 @@ void GroupMemberMessenger::forget_pair(std::size_t index) {
     for (std::size_t i = 0; i < live_.size(); ++i)
         if (live_[i] && live_[i]->pair == index) drop_live(i);
     const auto bit = bit_of(index);
-    for (auto& sent : sent_)
-        if (sent.used && (sent.recipients & bit) && !((sent.delivered | sent.failed) & bit)) sent.failed |= bit;
+    // D-377 part 2: a member whose pair ended (removed, or the pair replaced)
+    // stops counting: its waiting texts are not delivered.
+    for (std::size_t i = 0; i < sent_.size(); ++i) {
+        auto& sent = sent_[i];
+        if (!sent.used || !(sent.recipients & bit) || ((sent.delivered | sent.failed) & bit)) continue;
+        sent.failed |= bit;
+        persist(i);
+    }
     pair = {};
 }
 
@@ -82,6 +88,9 @@ void GroupMemberMessenger::refresh(std::uint64_t now_ms) {
         views_at_ = now_ms + kViewMs;
     }
     have_local_ = port_.local(local_);
+    // D-377 part 2: the texts kept before a restart come back once.
+    if (!sent_restored_) restore_sent(now_ms);
+    expire_sent(now_ms);
     follow_leave();
     // Whether this board administers each group: once per group, not per pair,
     // and (I-418) kept with the views between their readings.
@@ -780,9 +789,13 @@ void GroupMemberMessenger::finish(std::size_t pair, bool acknowledged) {
             if (acknowledged) {
                 sent->delivered |= bit;
                 ++counters_.delivered;
+                persist(static_cast<std::size_t>(sent - sent_.data()));
             } else {
-                sent->failed |= bit;
-                ++counters_.failed;
+                // D-377 part 2: not failed. The text waits for this member and
+                // goes again once it is heard (any authentic frame or ACK).
+                state.texts_held = true;
+                state.held_heard = state.heard_at;
+                ++counters_.text_waits;
             }
         }
         // A member that does not acknowledge texts may not hold the roster
@@ -923,10 +936,26 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
     }
     const auto bit = bit_of(pair);
     Sent* text = nullptr;
-    for (auto& sent : sent_) {
+    // D-377 part 2: texts to a member that left one unanswered wait until it
+    // is heard again.
+    if (state.texts_held && !texts_wait(state)) state.texts_held = false;
+    for (std::size_t i = 0; i < sent_.size() && !texts_wait(state); ++i) {
+        auto& sent = sent_[i];
         if (!sent.used || sent.group != state.group || !(sent.recipients & bit) ||
             ((sent.delivered | sent.failed) & bit))
             continue;
+        // A kept text names the peer of each recipient position: a pair at
+        // that position with another peer (replaced while the board was off)
+        // is not its recipient.
+        bool same = false;
+        for (std::size_t r = 0; r < sent.count; ++r)
+            if (sent.positions[r] == pair)
+                same = std::equal(sent.peers[r].begin(), sent.peers[r].end(), state.peer.begin());
+        if (!same) {
+            sent.failed |= bit;
+            persist(i);
+            continue;
+        }
         if (!text || sent.order < text->order) text = &sent;
     }
     // Positions go only when the roster and texts have nothing waiting.
@@ -994,17 +1023,142 @@ std::optional<std::uint32_t> GroupMemberMessenger::next_number(std::uint64_t gro
     return next.number;
 }
 
-GroupMemberMessenger::Sent& GroupMemberMessenger::claim_sent() {
-    auto free = std::find_if(sent_.begin(), sent_.end(), [](const Sent& s) { return !s.used; });
-    if (free != sent_.end()) return *free;
-    Sent* oldest_complete = nullptr;
-    Sent* oldest = nullptr;
-    for (auto& s : sent_) {
-        const bool complete = (s.recipients & ~(s.delivered | s.failed)) == 0;
-        if (complete && (!oldest_complete || s.order < oldest_complete->order)) oldest_complete = &s;
-        if (!oldest || s.order < oldest->order) oldest = &s;
+std::size_t GroupMemberMessenger::claim_sent(std::uint64_t group) {
+    // D-377 part 2: at most kSentPerGroup texts of one group, so one busy
+    // group cannot push out the others'. When full, the oldest text whose
+    // recipients all answered goes first, otherwise the oldest.
+    const auto in_group = static_cast<std::size_t>(
+        std::count_if(sent_.begin(), sent_.end(), [&](const Sent& s) { return s.used && s.group == group; }));
+    const bool group_full = in_group >= kSentPerGroup;
+    if (!group_full) {
+        auto free = std::find_if(sent_.begin(), sent_.end(), [](const Sent& s) { return !s.used; });
+        if (free != sent_.end()) return static_cast<std::size_t>(free - sent_.begin());
     }
-    return oldest_complete ? *oldest_complete : *oldest;
+    std::size_t oldest_complete = kSent, oldest = kSent;
+    for (std::size_t i = 0; i < sent_.size(); ++i) {
+        const auto& s = sent_[i];
+        if (!s.used || (group_full && s.group != group)) continue;
+        const bool complete = (s.recipients & ~(s.delivered | s.failed)) == 0;
+        if (complete && (oldest_complete == kSent || s.order < sent_[oldest_complete].order)) oldest_complete = i;
+        if (oldest == kSent || s.order < sent_[oldest].order) oldest = i;
+    }
+    const auto index = oldest_complete != kSent ? oldest_complete : oldest;
+    if (index != oldest_complete) ++counters_.texts_evicted;  // members still waiting lose it
+    return index < kSent ? index : 0;
+}
+
+delivery::GroupKeptOutbox* GroupMemberMessenger::kept_outbox() {
+    auto* storage = port_.outbox_storage();
+    if (!storage) return nullptr;
+    if (!kept_out_) {
+        kept_out_.emplace(*storage);
+        if (kept_out_->load() != delivery::GroupKeptOutboxError::none) {
+            kept_out_.reset();
+            return nullptr;
+        }
+    }
+    return kept_out_->loaded() ? &*kept_out_ : nullptr;
+}
+
+void GroupMemberMessenger::restore_sent(std::uint64_t now_ms) {
+    if (!port_.outbox_storage()) {
+        sent_restored_ = true;
+        return;
+    }
+    auto* kept = kept_outbox();
+    if (!kept) return;  // tried again on the next refresh
+    sent_restored_ = true;
+    for (std::size_t i = 0; i < kSent; ++i) {
+        if (!kept->used(i)) continue;
+        const auto& e = kept->entry(i);
+        Sent s{};
+        s.used = true;
+        s.group = e.group;
+        s.number = e.number;
+        s.order = e.order;
+        s.no_pair = e.no_pair;
+        s.size = e.size;
+        std::copy_n(e.plain.begin(), e.size, s.plain.begin());
+        s.count = e.count;
+        for (std::size_t r = 0; r < e.count; ++r) {
+            const auto& who = e.recipients[r];
+            if (who.position >= kPairs) continue;
+            const auto bit = bit_of(who.position);
+            s.positions[r] = who.position;
+            s.peers[r] = who.peer;
+            s.recipients |= bit;
+            if (who.state == delivery::GroupKeptOutbox::Delivery::delivered) s.delivered |= bit;
+            if (who.state == delivery::GroupKeptOutbox::Delivery::failed) s.failed |= bit;
+        }
+        s.age_ms = e.age_ms;
+        s.kept_at = now_ms;
+        sent_[i] = s;
+        sent_clock_ = std::max(sent_clock_, e.order);
+        ++counters_.texts_restored;
+    }
+}
+
+void GroupMemberMessenger::persist(std::size_t index) {
+    if (index >= kSent || !port_.outbox_storage()) return;
+    auto* kept = kept_outbox();
+    const auto& s = sent_[index];
+    if (!kept || !s.used) {
+        if (!kept) ++counters_.storage_errors;
+        return;
+    }
+    delivery::GroupKeptOutbox::Entry e{};
+    e.group = s.group;
+    e.number = s.number;
+    e.order = s.order;
+    const auto ran = now_ms_ >= s.kept_at ? now_ms_ - s.kept_at : 0;
+    e.age_ms = static_cast<std::uint32_t>(std::min<std::uint64_t>(s.age_ms + ran, kSentLifetimeMs));
+    e.no_pair = s.no_pair;
+    e.size = s.size;
+    std::copy_n(s.plain.begin(), s.size, e.plain.begin());
+    e.count = s.count;
+    for (std::size_t r = 0; r < s.count; ++r) {
+        auto& who = e.recipients[r];
+        const auto bit = bit_of(s.positions[r]);
+        who.position = s.positions[r];
+        who.peer = s.peers[r];
+        who.state = (s.delivered & bit) ? delivery::GroupKeptOutbox::Delivery::delivered
+                    : (s.failed & bit)  ? delivery::GroupKeptOutbox::Delivery::failed
+                                        : delivery::GroupKeptOutbox::Delivery::waiting;
+    }
+    if (kept->save(index, e) != delivery::GroupKeptOutboxError::none) ++counters_.storage_errors;
+}
+
+void GroupMemberMessenger::expire_sent(std::uint64_t now_ms) {
+    for (std::size_t i = 0; i < sent_.size(); ++i) {
+        auto& s = sent_[i];
+        const auto waiting = s.recipients & ~(s.delivered | s.failed);
+        if (!s.used || waiting == 0) continue;
+        const auto ran = now_ms >= s.kept_at ? now_ms - s.kept_at : 0;
+        if (s.age_ms + ran < kSentLifetimeMs) continue;
+        // 24 h of running time: the members still waiting are not delivered.
+        s.failed |= waiting;
+        counters_.failed += bits(waiting);
+        ++counters_.texts_expired;
+        persist(i);
+    }
+}
+
+bool GroupMemberMessenger::forget_outbound(std::uint64_t group) {
+    bool ok = true;
+    auto* kept = port_.outbox_storage() ? kept_outbox() : nullptr;
+    if (port_.outbox_storage() && !kept) ok = false;
+    for (std::size_t i = 0; i < sent_.size(); ++i) {
+        if (!sent_[i].used || sent_[i].group != group) continue;
+        sodium_memzero(&sent_[i], sizeof sent_[i]);
+        sent_[i] = {};
+        if (kept && kept->erase(i) != delivery::GroupKeptOutboxError::none) ok = false;
+    }
+    // A kept text of that group not yet read back (restore failed) goes too.
+    if (kept)
+        for (std::size_t i = 0; i < kSent; ++i)
+            if (kept->used(i) && kept->entry(i).group == group && kept->erase(i) != delivery::GroupKeptOutboxError::none)
+                ok = false;
+    return ok;
 }
 
 GroupMemberMessenger::SendResult GroupMemberMessenger::send_text(std::uint64_t group, const std::uint8_t* text,
@@ -1042,11 +1196,33 @@ GroupMemberMessenger::SendResult GroupMemberMessenger::send_text(std::uint64_t g
         });
         if (found == pairs_.end()) {
             ++staged.no_pair;
-        } else {
-            staged.recipients |= bit_of(static_cast<std::size_t>(found - pairs_.begin()));
+        } else if (staged.count < staged.positions.size()) {
+            const auto position = static_cast<std::size_t>(found - pairs_.begin());
+            staged.recipients |= bit_of(position);
+            // A new text is one more try to a member its earlier texts wait
+            // for (they go first, oldest first).
+            found->texts_held = false;
+            staged.positions[staged.count] = static_cast<std::uint8_t>(position);
+            std::copy_n(member.begin(), staged.peers[staged.count].size(), staged.peers[staged.count].begin());
+            ++staged.count;
         }
     }
-    claim_sent() = staged;
+    staged.kept_at = now_ms;
+    // D-377 part 2: with kept storage, the text is stored before its first
+    // copy goes; a text the board cannot store is not sent.
+    if (port_.outbox_storage() && !sent_restored_) restore_sent(now_ms);
+    const auto index = claim_sent(group);
+    const auto replaced = sent_[index];
+    sent_[index] = staged;
+    if (port_.outbox_storage()) {
+        auto* kept = kept_outbox();
+        const auto errors = counters_.storage_errors;
+        persist(index);
+        if (!kept || counters_.storage_errors != errors) {
+            sent_[index] = replaced;
+            return {Status::uncertain};
+        }
+    }
     ++counters_.sent;
     return {Status::ok, *number, static_cast<std::uint8_t>(bits(staged.recipients)), staged.no_pair};
 }
@@ -1244,8 +1420,14 @@ bool GroupMemberMessenger::launch_allowed() {
 bool GroupMemberMessenger::has_work() const {
     for (const auto& pair : pairs_)
         if (pair.used && pair.flight != Flight::none) return true;
-    for (const auto& s : sent_)
-        if (s.used && (s.recipients & ~(s.delivered | s.failed)) != 0) return true;
+    // D-377 part 2: a kept text waiting for a member not heard since its last
+    // unanswered round is not work until that member is heard.
+    for (const auto& s : sent_) {
+        if (!s.used) continue;
+        const auto waiting = s.recipients & ~(s.delivered | s.failed);
+        for (std::size_t p = 0; p < pairs_.size(); ++p)
+            if ((waiting & bit_of(p)) && pairs_[p].used && !texts_wait(pairs_[p])) return true;
+    }
     return false;
 }
 
@@ -1268,6 +1450,9 @@ void GroupMemberMessenger::reset() {
     for (auto& live : live_) live.reset();
     pairs_ = {};
     sent_ = {};
+    // D-377 part 2: read the kept sent texts again (a factory reset erased them).
+    kept_out_.reset();
+    sent_restored_ = false;
     for (auto& a : assemblies_) sodium_memzero(&a, sizeof a);
     for (auto& n : numbers_) {
         n.owner.reset();
