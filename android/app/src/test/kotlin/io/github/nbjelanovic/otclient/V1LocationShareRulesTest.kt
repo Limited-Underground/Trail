@@ -47,4 +47,14 @@ class V1LocationShareRulesTest {
             V1LocationShareRules.requestResult(CompanionLocationStatus.DENIED, status(V1MySharing.OFF)))
         assertEquals(R.string.location_request_failed, V1LocationShareRules.requestResult(null, peer))
     }
+
+    @Test
+    fun aRequiredGroupsMemberIsToldToLeaveInsteadOfStopping() {
+        // D-393 (I-500): Required is rule 2; Off (0) and Preferred (1) keep Stop sharing, and so does the administrator.
+        assertEquals(R.string.location_group_requires_sharing, V1LocationShareRules.groupStopNote(2, false))
+        assertEquals(R.string.location_group_requires_sharing, V1LocationShareRules.groupStopNote(2, null))
+        assertNull(V1LocationShareRules.groupStopNote(2, true))
+        assertNull(V1LocationShareRules.groupStopNote(1, false))
+        assertNull(V1LocationShareRules.groupStopNote(0, false))
+    }
 }

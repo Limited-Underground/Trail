@@ -386,7 +386,8 @@ internal fun V1BoardGroupPanel(
                             val share = rememberV1LocationShare(id) {
                                 groups.firstOrNull { it.groupId == id }?.let { locationAuthority(it) }
                             }
-                            V1LocationShareControls(share, connected = currentRoster, chat = false)
+                            V1LocationShareControls(share, connected = currentRoster, chat = false,
+                                stopNote = V1LocationShareRules.groupStopNote(group.locationRule, administratorOf(group)))
                             HorizontalDivider()
                         }
                     }

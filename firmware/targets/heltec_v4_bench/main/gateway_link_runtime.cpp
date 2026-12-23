@@ -5,15 +5,18 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <new>
 
 #include "board_group_messages_runtime.hpp"
 #include "esp_event.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lwip/netdb.h"
@@ -41,7 +44,10 @@ std::atomic<bool> g_have_ip{false};
 std::atomic<bool> g_welcomed{false};
 StaticSemaphore_t g_lock_control;
 SemaphoreHandle_t g_lock = nullptr;
-gw::Outbox g_outbox;  // under g_lock
+// Under g_lock. In PSRAM (about 10 KB): the board's internal RAM is the
+// radio's and Bluetooth's (bench 2026-12-23: with it in internal RAM the radio
+// SPI bus found no DMA memory at boot).
+gw::Outbox* g_outbox = nullptr;
 std::atomic<std::uint32_t> g_sent{0}, g_acked{0}, g_errors{0}, g_links{0};
 
 std::uint64_t now_ms() { return static_cast<std::uint64_t>(esp_timer_get_time() / 1000); }
@@ -140,7 +146,7 @@ void handle_text(const char* json, std::size_t size) {
             ESP_LOGW(kTag, "server refused id=%.*s", static_cast<int>(message.id_size), message.id.data());
         }
         if (message.id_size && xSemaphoreTake(g_lock, portMAX_DELAY) == pdTRUE) {
-            if (g_outbox.ack(message.id_view()) && message.type == gw::ServerType::ack) g_acked.fetch_add(1);
+            if (g_outbox->ack(message.id_view()) && message.type == gw::ServerType::ack) g_acked.fetch_add(1);
             xSemaphoreGive(g_lock);
         }
         break;
@@ -166,10 +172,10 @@ void run_link(int sock) {
         if (g_welcomed.load() && xSemaphoreTake(g_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
             std::array<char, gw::kMessageBytes> json{};
             std::size_t json_size = 0;
-            if (auto* entry = g_outbox.due(now_ms())) {
+            if (auto* entry = g_outbox->due(now_ms())) {
                 json_size = entry->size;
                 std::copy_n(entry->json.begin(), json_size, json.begin());
-                g_outbox.mark_sent(*entry, now_ms());
+                g_outbox->mark_sent(*entry, now_ms());
             }
             xSemaphoreGive(g_lock);
             if (json_size) {
@@ -223,7 +229,7 @@ void link_task(void*) {
         }
         g_welcomed.store(false);
         if (xSemaphoreTake(g_lock, portMAX_DELAY) == pdTRUE) {
-            g_outbox.link_lost();
+            g_outbox->link_lost();
             xSemaphoreGive(g_lock);
         }
         vTaskDelay(pdMS_TO_TICKS(backoff));
@@ -247,10 +253,10 @@ std::array<Sent, 16> g_positions{};
 void offer_texts(companion::GroupMemberMessenger& messenger) {
     // Texts the server acknowledged leave the board's kept texts (in the
     // phone's place): every text below the lowest still waiting.
-    const auto lowest = g_outbox.lowest_text_serial();
+    const auto lowest = g_outbox->lowest_text_serial();
     messenger.collect_inbound(lowest ? *lowest - 1 : g_last_serial);
     companion::GroupMemberMessenger::Inbound in{};
-    while (!g_outbox.full() && messenger.next_inbound(g_last_serial, in)) {
+    while (!g_outbox->full() && messenger.next_inbound(g_last_serial, in)) {
         g_last_serial = in.serial;
         gw::MemberKey member{};
         std::copy_n(in.sender.begin(), member.size(), member.begin());
@@ -262,7 +268,7 @@ void offer_texts(companion::GroupMemberMessenger& messenger) {
         const auto size = gw::encode_group_text(json.data(), json.size(), {id, id_size}, in.group, member,
                                                 {name, name_size}, in.text.data(), in.size);
         // A text the contract cannot carry is skipped (and collected).
-        if (size != 0) (void)g_outbox.push(gw::Outbox::Kind::text, in.serial, member, {id, id_size}, json.data(), size);
+        if (size != 0) (void)g_outbox->push(gw::Outbox::Kind::text, in.serial, member, {id, id_size}, json.data(), size);
     }
 }
 
@@ -291,7 +297,7 @@ void offer_positions(companion::GroupMemberMessenger& messenger, std::uint64_t n
         std::array<char, gw::kMessageBytes> json{};
         const auto size = gw::encode_position(json.data(), json.size(), {id, id_size}, member, {name, name_size},
                                               pin.position.latitude_e4, pin.position.longitude_e4);
-        if (size == 0 || !g_outbox.push(gw::Outbox::Kind::position, 0, member, {id, id_size}, json.data(), size))
+        if (size == 0 || !g_outbox->push(gw::Outbox::Kind::position, 0, member, {id, id_size}, json.data(), size))
             continue;
         *slot = {member, pin.position, now};
     }
@@ -299,7 +305,23 @@ void offer_positions(companion::GroupMemberMessenger& messenger, std::uint64_t n
 
 }  // namespace
 
+void log_heap(const char* when) {
+    ESP_LOGI(kTag, "heap %s internal_free=%u dma_free=%u dma_largest=%u internal_minimum=%u psram_free=%u", when,
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DMA)),
+             static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_DMA)),
+             static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
+}
+
 void start_gateway_link() {
+    log_heap("before_wifi");
+    void* outbox = heap_caps_calloc(1, sizeof(gw::Outbox), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!outbox) {
+        ESP_LOGE(kTag, "outbox allocation failed");
+        return;
+    }
+    g_outbox = new (outbox) gw::Outbox();
     g_lock = xSemaphoreCreateMutexStatic(&g_lock_control);
     g_boot_tag = esp_random();
     if (esp_netif_init() != ESP_OK) {
@@ -330,12 +352,15 @@ void start_gateway_link() {
         return;
     }
     std::memset(&config, 0, sizeof config);
-    if (xTaskCreate(&link_task, "gw_link", 6144, nullptr, 4, nullptr) != pdPASS) {
+    // Its stack is in PSRAM too: the link task only uses the network, never
+    // flash, so it never runs while the flash cache is off.
+    if (xTaskCreateWithCaps(&link_task, "gw_link", 6144, nullptr, 4, nullptr, MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGE(kTag, "link task failed");
         return;
     }
     ESP_LOGI(kTag, "gateway started name=%s server=%s:%u", OPENTRAIL_GATEWAY_NAME, OPENTRAIL_GATEWAY_SERVER_HOST,
              static_cast<unsigned>(OPENTRAIL_GATEWAY_SERVER_PORT));
+    log_heap("after_wifi");
 }
 
 void service_gateway_link(std::uint64_t now, BoardGroupMessagesRuntime& messages) {
