@@ -99,8 +99,6 @@ sealed interface V1BoardGroupAction {
     data class Forget(val group: V1BoardGroupSummary) : V1BoardGroupAction
     /** Admin board issues (or repeats) the live invite; [label] is what the joiner sees. */
     data class Invite(val group: V1BoardGroupSummary, val label: String) : V1BoardGroupAction
-    /** I-159: this person's one tap accepting a newer [member] of [group] (D-059). */
-    data class AcceptMember(val group: V1BoardGroupSummary, val member: V1BoardGroupMember) : V1BoardGroupAction
     /** I-159: reads each member's pair state after a roster read. Changes nothing on the device. */
     data object PairStates : V1BoardGroupAction
     /** Joiner board verifies and claims a scanned or pasted invite. */
