@@ -49,15 +49,17 @@ public:
     HeltecV4Lora(const HeltecV4Lora&) = delete;
     HeltecV4Lora& operator=(const HeltecV4Lora&) = delete;
 
-    // The board check result (heltec_v43::probe_board), given before start().
-    // start() refuses unless it is given and matches the built board
-    // (radio_allowed in heltec_board_selection.hpp).
-    void set_board_check(heltec_v43::BoardIdentity probed) {
+    // The board check result (heltec_v43::probe_board; on a G3 build the
+    // memory check, g3_memory_matches), given before start(). start() refuses
+    // unless it is given and matches the built board (radio_allowed in
+    // heltec_board_selection.hpp).
+    void set_board_check(heltec_v43::BoardIdentity probed, bool g3_memory = false) {
         board_checked_ = true;
         probed_board_ = probed;
+        g3_memory_ = g3_memory;
     }
     [[nodiscard]] bool board_check_passed() const {
-        return board_checked_ && radio_allowed(kBuiltBoard, probed_board_);
+        return board_checked_ && radio_allowed(kBuiltBoard, probed_board_, g3_memory_);
     }
     // Configures the front end and the SX1262 and enters receive. Returns false
     // and leaves the radio off (front end unpowered) on any failure.
@@ -124,14 +126,21 @@ private:
     // NSS 8, DIO1 14, RESET 12, BUSY 13; GC1109 front end on GPIO 7, 2, 46.
     // V4.3: the same SX1262 pins (heltec_v43_board.h); KCT8103L front end on
     // GPIO 7 (Vfem), 2 (CSD), 5 (CTX) and SX1262 DIO2 (CPS).
+    // ThinkNode G3: SCK 42, MISO 41, MOSI 40; NSS 39, DIO1 15, RESET 21,
+    // BUSY 47; RF switch supply GPIO45, TX/RX from DIO2 (radio_pins()).
     // I-347: the product HAL copies SPI through one DMA block made at start.
-    HeltecV4RadioHal hal_{9, 11, 10};
-    Module module_{&hal_, 8, 14, 12, 13};
+    HeltecV4RadioHal hal_{radio_pins(kBuiltBoard).sck, radio_pins(kBuiltBoard).miso,
+                          radio_pins(kBuiltBoard).mosi};
+    Module module_{&hal_, static_cast<std::uint32_t>(radio_pins(kBuiltBoard).nss),
+                   static_cast<std::uint32_t>(radio_pins(kBuiltBoard).dio1),
+                   static_cast<std::uint32_t>(radio_pins(kBuiltBoard).reset),
+                   static_cast<std::uint32_t>(radio_pins(kBuiltBoard).busy)};
     SX1262 radio_{&module_};
     FrontEndPins front_end_pins_{hal_};
     Kct8103lFrontEnd front_end_{front_end_pins_};
     bool board_checked_{false};
     heltec_v43::BoardIdentity probed_board_{heltec_v43::BoardIdentity::unidentified};
+    bool g3_memory_{false};
 
     std::array<std::uint8_t, kMtu> tx_{};
     std::array<std::uint8_t, kMtu> rx_{};

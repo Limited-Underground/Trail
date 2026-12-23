@@ -537,6 +537,12 @@ def test_contract() -> None:
         "main/gateway_settings.cmake",
         "sdkconfig.gateway.defaults",
         "gateway.settings.example",
+        # D-396: the ThinkNode G3 board layer (gateway build only): board kind,
+        # its 8 MB table and its flash, PSRAM and console settings.
+        "main/board_kind.hpp",
+        "main/thinknode_g3_extram.lf",
+        "partitions.thinknode-g3.csv",
+        "sdkconfig.thinknode-g3.defaults",
         "bootloader_components/radio_hold_boot_v43_link/CMakeLists.txt",
         "main/idf_component.yml",
         ".gitignore",
@@ -4280,7 +4286,10 @@ def test_radio_hal_spi_never_allocates_per_transfer() -> None:
             "Esp32RadioLibHal pins_;" in declaration and "uint32_t spi_failures() const" in declaration,
             "pins and timing stay with the shared HAL; the failure count is readable")
     lora = (TARGET / "main" / "heltec_v4_lora.hpp").read_text(encoding="utf-8")
-    require('#include "heltec_v4_radio_hal.hpp"' in lora and "HeltecV4RadioHal hal_{9, 11, 10};" in lora and
+    require('#include "heltec_v4_radio_hal.hpp"' in lora and "HeltecV4RadioHal hal_{radio_pins(kBuiltBoard).sck, radio_pins(kBuiltBoard).miso," in lora and
+            # D-396: the pins come from the board kind (Heltec 9, 11, 10; G3 42, 41, 40).
+            "kHeltecRadioPins{9, 11, 10, 8, 14, 12, 13}" in
+            (TARGET / "main" / "board_kind.hpp").read_text(encoding="utf-8") and
             "Esp32RadioLibHal hal_" not in lora,
             "the product LoRa driver must use the product HAL")
     application = SOURCE.read_text(encoding="utf-8")
@@ -4418,6 +4427,26 @@ def test_v1_production_has_no_board_pair() -> None:
             "                     g_board_messaging.phase() == Messaging::Phase::absent) &&"
             in application.replace("\r\n", "\n"),
             "production chats do not wait for the messaging runtime")
+
+
+def test_no_pairing_window_without_a_screen() -> None:
+    # D-396: the pairing PIN is shown on the board's screen only. A board
+    # without one (ThinkNode G3) never opens the window: opening it would fail
+    # at the PIN and stop the runtime at every first boot. A phone meets the
+    # closed window; the code is never fixed, skipped or logged.
+    kinds = (TARGET / "main" / "board_kind.hpp").read_text(encoding="utf-8")
+    runtime = (TARGET / "main" / "companion_nimble_runtime.cpp").read_text(encoding="utf-8").replace("\r\n", "\n")
+    require("constexpr bool board_has_display(HeltecBoard board) { return board != HeltecBoard::thinknode_g3; }" in kinds,
+            "only the G3 has no screen")
+    sync = runtime[runtime.index("case RuntimeEventKind::host_sync: {"):]
+    sync = sync[:sync.index("case RuntimeEventKind::host_reset:")]
+    closed = sync.index("if constexpr (!board_has_display(kBuiltBoard)) {")
+    other = sync.index("} else if (g_boot_unowned) {")
+    require(closed < sync.index("set_pairable_advertising_state(false);") < other < sync.index("open_unowned_boot_window(") and
+            runtime.count("open_unowned_boot_window(") == 1 and "->open_window(" not in runtime,
+            "a board without a screen never opens the pairing window")
+    require("sm_io_cap = BLE_HS_IO_DISPLAY_ONLY;" in runtime and runtime.count("sm_io_cap") == 1 and
+            "ble_hs_cfg.sm_mitm = 1;" in runtime, "pairing always needs the displayed code")
 
 
 def test_v1_production_quiet_pairing_screens() -> None:
@@ -4585,7 +4614,8 @@ def main() -> int:
              test_f5_start_offer_repeats_while_attempt_open, test_f12_cut_hold_surface,
              test_radio_hal_spi_never_allocates_per_transfer, test_v1_production_radio_runtime,
              test_v1_production_has_no_board_pair, test_v1_production_quiet_pairing_screens,
-             test_v1_production_nvs_encryption, test_signed_usb_update_path)
+             test_v1_production_nvs_encryption, test_signed_usb_update_path,
+             test_no_pairing_window_without_a_screen)
     for test in tests:
         test()
         print(f"PASS: {test.__name__}")

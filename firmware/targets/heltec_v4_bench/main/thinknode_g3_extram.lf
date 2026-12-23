@@ -1,0 +1,14 @@
+# D-396, ThinkNode G3 gateway build only (main/CMakeLists.txt adds this file for
+# OPENTRAIL_BOARD=thinknode_g3; sdkconfig.thinknode-g3.defaults turns on the
+# option). The application's own zero-initialised statics (about 187 KB in the
+# gateway image: radio, pairing, group and chat state) go to the G3's 8 MB
+# PSRAM, so internal RAM stays free for Wi-Fi, Bluetooth and the radio's DMA
+# block (I-507). Nothing in this component runs from an interrupt or with the
+# flash cache off, and the radio copies SPI through its own internal DMA block.
+[mapping:opentrail_main_extram]
+archive: libmain.a
+entries:
+    if SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        * (extram_bss)
+    else:
+        * (default)
