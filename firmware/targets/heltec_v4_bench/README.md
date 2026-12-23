@@ -485,7 +485,8 @@ explicit header with CRC, and a +2 dBm chip command. Both boards must log
 trial. The previous 915.000 MHz/125 kHz image cannot exchange packets with this
 image. The bench sends a 21-byte unauthenticated beacon about every 5 s. Each board logs
 `lora_link tx`, `lora_link rx from=... rssi=... snr_q=...` and, with the
-heartbeat, `lora_link counters`; the footer shows the LoRa TX/RX arrow. The
+heartbeat, `lora_link counters` and `lora_link idle_rssi`; every received frame
+also logs `lora_link frame`; the footer shows the LoRa TX/RX arrow. The
 beacon carries the board tag (low four bytes of the factory MAC), a sequence
 number and the last beacon it heard, so one log line shows both directions.
 The beacons exercise the radio alongside Bluetooth and carry no authenticated

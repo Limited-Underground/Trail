@@ -67,8 +67,9 @@ The firmware advertises a bit only when its build serves that feature. Today the
 | 14 | request someone's location in a chat (D-324) |
 | 15 | an ended group's end progress: Group Delivery with number 0 (I-158) |
 | 16 | Group Coming: group operation 18, the texts each member still has coming (D-377 part 3) |
+| 17 | Group Admin: group operation 19, whether this board is a group's administrator (I-501) |
 
-Bits 17–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
+Bits 18–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
 
 Two of them are kept for features that no released build has: 17 (OT-0649) and 18, groups nearby (OT-0658). A development build with `OPENTRAIL_GROUPS_NEARBY` advertises 18. They move into the table when a normal build has them. The next new feature takes 19.
 

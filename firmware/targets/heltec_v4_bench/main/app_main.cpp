@@ -729,6 +729,7 @@ extern "C" void app_main() {
                  ? "heltec-v4.3" : "not-heltec-v4.3",
              board_check.radio_allowed ? "allowed" : "refused");
     g_lora.set_board_check(board_check.identity);
+    g_lora.measure_noise(kLinkTestBeacons);
     const bool lora_started = g_lora.start();
     if (lora_started) {
         ESP_LOGI(kLogTag, "lora_link start ok tag=%08lx period_ms=%llu",
@@ -935,6 +936,17 @@ extern "C" void app_main() {
                     parameter_inputs.packet = {
                         true, got.metadata.received_at_ms,
                         {got.metadata.rssi_dbm, got.metadata.snr_db_quarter, got.metadata.frequency_hz}};
+                }
+                if (kLinkTestBeacons) {
+                    // Range walks: every frame's levels. rssi is all power in
+                    // the channel, signal the packet's own level.
+                    const auto raw = g_lora.last_packet_status();
+                    const auto family = opentrail::protocol::air::classify(rx.data(), got.received_bytes).family;
+                    ESP_LOGI(kLogTag, "lora_link frame bytes=%u family=%s rssi=%d snr_q=%d signal=%d type=%u",
+                             static_cast<unsigned>(got.received_bytes), opentrail::protocol::air::name(family),
+                             static_cast<int>(got.metadata.rssi_dbm), static_cast<int>(got.metadata.snr_db_quarter),
+                             -static_cast<int>(raw[2]) / 2,
+                             static_cast<unsigned>(opentrail::protocol::air::frame_type(rx.data(), got.received_bytes)));
                 }
                 link_test::Beacon incoming{};
                 if (kLinkTestBeacons && link_test::decode(rx.data(), got.received_bytes, incoming) &&
@@ -1264,6 +1276,10 @@ extern "C" void app_main() {
                          static_cast<unsigned long>(c.tx_busy_dropped),
                          static_cast<unsigned long>(c.tx_prelaunch_dropped),
                          static_cast<unsigned long>(g_lora.spi_failures()));
+                // I-512: the channel between packets; a high level means noise around the board.
+                if (const auto noise = g_lora.take_noise(); noise.count != 0)
+                    ESP_LOGI(kLogTag, "lora_link idle_rssi median=%d lowest=%d readings=%u",
+                             noise.median_dbm, noise.lowest_dbm, static_cast<unsigned>(noise.count));
                 ESP_LOGI(kLogTag, "loop_timing pass_max_ms=%lu chat_max_ms=%lu",
                          static_cast<unsigned long>(loop_pass_max_us / 1000),
                          static_cast<unsigned long>(chat_pass_max_us / 1000));

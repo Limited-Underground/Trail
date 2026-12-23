@@ -243,6 +243,46 @@ void test_missing_cad_completion() {
     EXPECT(mock::count("cad_result") == 0 && d.counters().tx_prelaunch_dropped == 1);
 }
 
+// I-512: the channel's noise is read only while receiving with no packet
+// waiting, at most every kNoiseMs, and not right after a packet or a
+// transmission.
+void test_noise_readings() {
+    constexpr auto every = HeltecV4Lora::kNoiseMs;
+    mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+    mock::noise_raw = 0xBE;  // -95 dBm
+    d.service(500);
+    EXPECT(mock::count("noise") == 0);  // off unless a bench build asks
+    d.measure_noise(true);
+    d.service(1000);
+    d.service(1000 + every - 1);
+    EXPECT(mock::count("noise") == 1);
+    mock::noise_raw = 0x96;  // -75 dBm
+    d.service(1000 + every);
+    d.service(1000 + 2 * every);
+    const auto read = d.take_noise();
+    EXPECT(read.count == 3 && read.lowest_dbm == -95 && read.median_dbm == -75);
+    EXPECT(d.take_noise().count == 0);
+    // A waiting packet is taken instead, and the next reading waits.
+    mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
+    d.service(5000);
+    EXPECT(take(d) && mock::count("noise") == 3);
+    d.service(5000 + every - 1);
+    EXPECT(mock::count("noise") == 3);
+    // None during a transmission.
+    queue(d);
+    d.launch_queued(6000);
+    d.service(6000);
+    d.service(6000 + every);
+    EXPECT(mock::count("start_tx") == 1 && mock::count("noise") == 3);
+    mock::irq = RADIOLIB_SX126X_IRQ_TX_DONE;
+    d.service(6300);
+    mock::irq = 0;
+    d.service(6301);
+    EXPECT(mock::count("noise") == 3);
+    d.service(6300 + every);
+    EXPECT(mock::count("noise") == 4 && d.running());
+}
+
 // F3: RadioLib's rule; a header error is fatal only without a valid header.
 void test_header_rule() {
     mock::reset(); HeltecV4Lora d{g_random}; begin(d);
@@ -346,16 +386,17 @@ void test_discard_retires_only_unlaunched_queue_entry() {
 // A failed command latches a fault, lowers the front end and issues no further SPI.
 void test_command_failures() {
     for (const char* site : {"start_tx", "irq", "rx_length", "rx_data", "packet_status",
-                             "finish_rx", "standby", "finish_tx", "start_cad", "cad_result"}) {
+                             "finish_rx", "noise", "standby", "finish_tx", "start_cad", "cad_result"}) {
         mock::reset(); HeltecV4Lora d{g_random}; begin(d);
         const std::string s(site);
         if (s == "start_tx" || s == "standby" || s == "start_cad" || s == "cad_result") {
             queue(d);
         } else if (s == "finish_tx") {
             queue(d); poll(d, 50); mock::irq = RADIOLIB_SX126X_IRQ_TX_DONE;
-        } else {
+        } else if (s != "noise") {
             mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
         }
+        d.measure_noise(true);
         mock::fault = s;
         poll(d, 100);
         EXPECT(!d.running() && d.status().state == RadioState::fault);
@@ -586,6 +627,7 @@ int main() {
     test_always_busy();
     test_missing_cad_completion();
     test_header_rule();
+    test_noise_readings();
     test_permission_at_launch();
     test_late_completion();
     test_discard_retires_only_unlaunched_queue_entry();
@@ -594,7 +636,7 @@ int main() {
     test_board_selection();
     test_board_check_refusal();
     test_front_end_rules();
-    unsigned groups = 14;
+    unsigned groups = 15;
     if constexpr (kV43) {
         test_v43_start_sequence();
         test_v43_transmit_sequence();
