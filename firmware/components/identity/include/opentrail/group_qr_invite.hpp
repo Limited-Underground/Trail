@@ -58,6 +58,11 @@ enum class Kind : std::uint8_t {
     recovery_committed = 10, recovery_aborted = 11,
 };
 enum class Review : std::uint8_t { fingerprints, transcript };
+// How an invite reaches the joiner (the descriptor's route byte). qr: scanned
+// or pasted. approved: sent sealed over the radio after the admin approved a
+// request to join (docs/security/GROUPS_NEARBY_V1.md). 3 is kept for PIN. A
+// caller names the one route it expects; nothing here accepts "either".
+enum class Route : std::uint8_t { qr = 1, approved = 2 };
 
 using Nonce = std::array<std::uint8_t, 16>;
 struct RadioFrame {
@@ -77,6 +82,7 @@ struct Descriptor {
     LocationRule rule{LocationRule::off};
     std::array<std::uint8_t, kNameBytes> label{};
     std::uint8_t label_bytes{};
+    Route route{Route::qr};
 };
 struct Fresh {
     Ephemeral ephemeral{};
@@ -120,16 +126,31 @@ struct Timing {
     std::uint64_t handshake_started{};
     bool deadline(std::uint64_t& out) const;
 };
+// The one device an approved invite is for: the token it asked with, which
+// commits to its identity key (discovery reply token: SHA-256 of "MeshTrail
+// reply v1", key, probe ID and salt, first 10 bytes).
+struct ApprovedJoiner {
+    std::array<std::uint8_t, 4> probe{};
+    std::array<std::uint8_t, 8> salt{};
+    std::array<std::uint8_t, 10> token{};
+};
+bool approved_joiner_matches(const ApprovedJoiner&, const PublicKey& joiner, const RosterCrypto&);
 struct LocalInvite {
     const DescriptorBytes* issued{};
     Timing timing{};
+    // Set for an approved invite and only for one: its route must be
+    // Route::approved, and only this device's Start resolves to it.
+    const ApprovedJoiner* joiner{};
+    [[nodiscard]] Route route() const { return joiner != nullptr ? Route::approved : Route::qr; }
 };
 using LocalInvites = std::array<LocalInvite, kInvites>;
 
 // Codec only. Signing bytes does not insert a locally issued invitation.
 bool issue_descriptor(const Descriptor&, const RosterCrypto&, const RosterSigner&, DescriptorBytes&);
-bool verify_descriptor(const DescriptorBytes&, const RosterCrypto&, Descriptor&);
-bool scope_digest(const DescriptorBytes&, const PublicKey& joiner, const RosterCrypto&, Digest&);
+// Refuses an invite of any route but `expected`.
+bool verify_descriptor(const DescriptorBytes&, const RosterCrypto&, Descriptor&, Route expected = Route::qr);
+bool scope_digest(const DescriptorBytes&, const PublicKey& joiner, const RosterCrypto&, Digest&,
+                  Route expected = Route::qr);
 bool sign_start(const Start&, const RosterCrypto&, const RosterSigner&, RadioFrame&);
 bool verify_start(const RadioFrame&, const RosterCrypto&, Start&);
 bool resolve_start(const RadioFrame&, const LocalInvites&,
@@ -149,7 +170,7 @@ bool frame_signing_input(const std::uint8_t* bytes, std::size_t size);
 class IssuedInvites {
 public:
     bool issue(const Descriptor&, Timing, std::uint64_t now, const RosterCrypto&,
-               const RosterSigner&, DescriptorBytes&);
+               const RosterSigner&, DescriptorBytes&, const ApprovedJoiner* joiner = nullptr);
     bool revoke(const DescriptorBytes&);
     LocalInvites view() const;
 private:
@@ -157,6 +178,7 @@ private:
         DescriptorBytes wire{};
         Timing timing{};
         std::uint64_t group{};
+        std::optional<ApprovedJoiner> joiner{};
     };
     std::array<Entry, kInvites> entries_{};
     std::uint64_t last_{};
@@ -238,7 +260,7 @@ public:
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
 
-    bool begin(const DescriptorBytes&, const RadioFrame& start, const RadioFrame& reply);
+    bool begin(const DescriptorBytes&, const RadioFrame& start, const RadioFrame& reply, Route = Route::qr);
     bool admission(RadioFrame& out);
     bool accept_admission(const RadioFrame&);
     bool enter_transcript();

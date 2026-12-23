@@ -515,6 +515,7 @@ internal class BleGroupRosterSession(
             groupId = scope.groupId,
             version = roster.version,
             locationRule = roster.locationRule,
+            name = roster.name,
             members = roster.members.map {
                 V1BoardGroupMember(it.alias, it.administrator,
                     V1GroupChatRules.tag(it.fingerprint.copyOf(CompanionGroupConfigurationCodec.SENDER_TAG_BYTES)))

@@ -34,6 +34,7 @@
     <string name="location_share_my_location">Поделиться местоположением</string>
     <string name="location_stop_sharing">Остановить передачу</string>
     <string name="location_group_requires_sharing">В этой группе передача обязательна. Чтобы остановить её, выйдите из группы.</string>
+    <string name="location_group_requires_sharing_admin">В этой группе передача обязательна. Чтобы остановить её, завершите группу.</string>
     <string name="location_stays_on_note">Передача остаётся включённой, пока вы её не выключите, — в том числе когда MeshTrail закрыт и после перезапуска устройства.</string>
     <string name="location_phone_sends">У вашего устройства сейчас нет сигнала GPS, поэтому этот телефон отправляет ему своё местоположение.</string>
     <string name="location_allow_phone">Разрешить доступ к местоположению</string>

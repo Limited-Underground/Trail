@@ -14,6 +14,7 @@ import sys
 import unittest
 from types import SimpleNamespace
 import security_policy_invitation_lifecycle_tests as frozen
+import group_nearby_mutants
 from security_policy_lifecycle import dependencies
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -564,6 +565,31 @@ def run(output, cached_component=None, part="all"):
                   [*base, ROOT / "firmware/components/identity/include", ROOT / "firmware/components/companion/include",
                    ROOT / "firmware/components/protocol/include"],
                   (), " QR join conversation groups (pinned libsodium)", defines=("-DOPENTRAIL_QR_REAL_CRYPTO=1",))
+            # OT-0651: groups nearby and request to join, then the same suite
+            # with each security check removed in turn (it must fail each time).
+            nearby_sources = [ROOT / "firmware/components" / name for name in (
+                "companion/src/group_nearby.cpp", "companion/src/group_nearby_crypto.cpp",
+                "companion/src/discovery_tokens.cpp", "companion/src/discovery_owner.cpp",
+                "identity/src/group_qr_invite.cpp", "identity/src/group_roster.cpp",
+                "identity/src/group_pair.cpp")] + [ROOT / "tests/host/group_nearby_tests.cpp"]
+            nearby_includes = [*base, *[ROOT / "firmware/components" / name / "include" for name in
+                                        ("companion", "identity", "protocol")]]
+            suite("group_nearby_tests", nearby_sources, nearby_includes, (), " groups nearby scenario groups",
+                  defines=('-DGROUP_NEARBY_VECTORS="' + (ROOT / "tests/fixtures/group_nearby_v1.tsv").as_posix() + '"',))
+
+            def without_check(original, mutated, name):
+                obj, exe = mutated.with_suffix(".o"), mutated.with_suffix(".exe")
+                units = [obj if source == original else output / "group_nearby_tests" / f"unit-{i}.o"
+                         for i, source in enumerate(nearby_sources)]
+                for command in ([cxx, "-std=c++17", "-fno-exceptions", "-fno-rtti", *flags,
+                                 *includes([*shared_includes, *nearby_includes]), "-c", mutated, "-o", obj],
+                                [cxx, "-Wl,--gc-sections", *crypto_objects, *units, "-o", exe]):
+                    dependencies.subprocess.run([str(part) for part in command], env=env, check=True,
+                                                capture_output=True, timeout=180)
+                return exe
+            removed = group_nearby_mutants.run(output / "group_nearby_mutants", without_check, workers=4)
+            result["suites"]["group_nearby_mutants"] = {"cases": removed}
+            print(f"PASS {len(removed)} removed security checks each fail the groups nearby suite", flush=True)
             crypto_objects.pop()
             suite("enrollment_possession_proof_tests", [*common, ROOT / "tests/host/enrollment_possession_proof_tests.cpp"],
                   base, (), " enrollment possession:")
