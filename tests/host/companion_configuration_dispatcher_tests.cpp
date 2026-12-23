@@ -608,6 +608,39 @@ GroupConfigurationResult group_result(const ConfigurationDispatchResult& result,
     return decoded.value;
 }
 
+// A board tells an app command it does not understand (a newer group
+// operation) from a malformed frame: the envelope still decodes, so the GATT
+// write answers ATT error 0x06 instead of 0x08 and the app keeps the link.
+void unknown_operation_decodes_as_envelope_only() {
+    Harness h(kPublicProfileMinor);
+    const auto discover = group_frame(h, 9, GroupOp::discover);
+    std::array<std::uint8_t, kConfigurationRecordBytes> bytes{};
+    const auto encoded = encode_configuration_frame(discover, bytes.data(), bytes.size());
+    EXPECT(encoded.encoded());
+    EXPECT(decode_configuration_frame(bytes.data(), encoded.encoded_bytes, kPublicProfileMinor).decoded());
+    EXPECT(decode_configuration_envelope(bytes.data(), encoded.encoded_bytes, kPublicProfileMinor).decoded());
+    auto newer = bytes;
+    newer[20 + 5] = 200;  // a group operation this board does not have
+    EXPECT(!decode_configuration_frame(newer.data(), encoded.encoded_bytes, kPublicProfileMinor).decoded());
+    const auto envelope = decode_configuration_envelope(newer.data(), encoded.encoded_bytes, kPublicProfileMinor);
+    EXPECT(envelope.decoded() && envelope.value.kind == kConfigurationGroupCommandKind &&
+           envelope.value.session_nonce == discover.session_nonce && envelope.value.exchange_id == 9);
+    auto unknown_kind = bytes;
+    unknown_kind[6] = 0x3f;  // a kind this board does not have
+    EXPECT(!decode_configuration_frame(unknown_kind.data(), encoded.encoded_bytes, kPublicProfileMinor).decoded());
+    EXPECT(decode_configuration_envelope(unknown_kind.data(), encoded.encoded_bytes, kPublicProfileMinor).decoded());
+    // The envelope itself is still checked: magic, version, length, nonce.
+    auto broken = newer;
+    broken[0] = 'X';
+    EXPECT(!decode_configuration_envelope(broken.data(), encoded.encoded_bytes, kPublicProfileMinor).decoded());
+    EXPECT(!decode_configuration_envelope(newer.data(), encoded.encoded_bytes, 2).decoded());
+    EXPECT(!decode_configuration_envelope(newer.data(), encoded.encoded_bytes - 1, kPublicProfileMinor).decoded());
+    broken = newer;
+    broken[8] = broken[9] = broken[10] = broken[11] = 0;
+    EXPECT(!decode_configuration_envelope(broken.data(), encoded.encoded_bytes, kPublicProfileMinor).decoded());
+    EXPECT(decode_configuration_frame(nullptr, 0, kPublicProfileMinor).error == ConfigurationCodecError::invalid_argument);
+}
+
 void group_backend_availability_is_protected() {
     Harness absent(kPublicProfileMinor);
     const auto discover = group_frame(absent, 2, GroupOp::discover);
@@ -1707,7 +1740,7 @@ void compatibility_exchange_and_window() {
 int main(){compatibility_exchange_and_window();location_configuration_codec_uses_profile_five_and_canonical_bytes();
     location_stays_on_codec_uses_body_version_two();
     protected_location_frames_drive_the_actual_board_lease_owner();
-    parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();group_backend_availability_is_protected();group_member_message_results_correlate();group_locations_codec_and_correlation();group_codec_requires_canonical_version_and_length();group_mutations_correlate_and_replay_once();group_execution_respects_expiry_and_disconnect();direct_backend_absence_is_reported_after_ready();direct_results_correlate_and_replay_once();direct_execution_respects_expiry_and_disconnect();selected_command_gate_admits_direct_chats();chat_and_location_requests_are_wiped();pairing_read_requires_selected_v0_ready_and_matching_response();public_profile_dispatch_composition();protected_snapshot_phone_ready();selected_enrollment_requires_exact_ready_lane();ready_capacity_and_exact_fence();shared_challenge_slot_and_replay();deadline_and_queue_consumption();ambiguity_reconciliation_and_authority_loss();lifecycle_and_malformed_snapshot();challenge_expiry_and_disconnect_clock();exhausted_exchange_and_postcommit_deadline();actual_target_lane_composes_with_dispatcher();region_versions_lane_and_catalog();region_uncertainty_lifecycle_and_queue();
+    parameters_read_requires_confirmed_same_session_continuation();group_roster_readback_requires_canonical_fragment();group_roster_readback_correlates_position_scope_and_lease();unknown_operation_decodes_as_envelope_only();group_backend_availability_is_protected();group_member_message_results_correlate();group_locations_codec_and_correlation();group_codec_requires_canonical_version_and_length();group_mutations_correlate_and_replay_once();group_execution_respects_expiry_and_disconnect();direct_backend_absence_is_reported_after_ready();direct_results_correlate_and_replay_once();direct_execution_respects_expiry_and_disconnect();selected_command_gate_admits_direct_chats();chat_and_location_requests_are_wiped();pairing_read_requires_selected_v0_ready_and_matching_response();public_profile_dispatch_composition();protected_snapshot_phone_ready();selected_enrollment_requires_exact_ready_lane();ready_capacity_and_exact_fence();shared_challenge_slot_and_replay();deadline_and_queue_consumption();ambiguity_reconciliation_and_authority_loss();lifecycle_and_malformed_snapshot();challenge_expiry_and_disconnect_clock();exhausted_exchange_and_postcommit_deadline();actual_target_lane_composes_with_dispatcher();region_versions_lane_and_catalog();region_uncertainty_lifecycle_and_queue();
     if(failures) return 1;
     std::cout<<"PASS: composed configuration dispatcher groups, including protected location and direct conversation flows\n";
     return 0;
