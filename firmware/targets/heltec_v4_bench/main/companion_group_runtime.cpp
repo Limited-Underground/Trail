@@ -17,6 +17,9 @@
 #include "board_messaging_runtime.hpp"
 #include "board_direct_runtime.hpp"
 #include "board_pairing_runtime.hpp"
+#if OPENTRAIL_GROUPS_NEARBY
+#include "board_group_nearby_runtime.hpp"
+#endif
 #include "opentrail/companion_location_owner.hpp"
 #endif
 #include "companion_public_profile_storage.hpp"
@@ -214,6 +217,9 @@ public:
 
     void roster_stored(std::uint64_t group) noexcept override {
         if (g_accepted_handler) g_accepted_handler(g_accepted_context, group);
+#if OPENTRAIL_GROUPS_NEARBY
+        group_nearby_groups_changed();
+#endif
 #if OPENTRAIL_GATEWAY
         if (g_gateway_roster_handler) g_gateway_roster_handler();
 #endif
@@ -426,6 +432,9 @@ public:
             ESP_LOGI("group_cmd", "op=%u status=%u group=%08lx", static_cast<unsigned>(command.operation),
                      static_cast<unsigned>(result.status),
                      static_cast<unsigned long>(command.scope.group_id & 0xffffffffU));
+#if OPENTRAIL_GROUPS_NEARBY
+            group_nearby_groups_changed();
+#endif
             break;
         default:
             break;

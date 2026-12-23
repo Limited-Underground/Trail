@@ -1,6 +1,6 @@
 # Groups nearby and request to join
 
-Status: design, 2026-12-23 (OT-0647, D-355, D-398). Step 1 of the [build order](#build-order) exists as host-tested code that no firmware image includes (OT-0651); the rest is not built. It ships after bench testing and is off until then; the V1 scope does not change. The [choices](#choices-made) at the end are settled (D-400).
+Status: design, 2026-12-23 (OT-0647, D-355, D-398). Step 1 of the [build order](#build-order) and step 2 exist as host-tested code (OT-0651, OT-0658). The board code is only in an image built with `OPENTRAIL_GROUPS_NEARBY`, which is off by default and refused in a V1 production build. It has not run on a board, and the app and gateway steps are not built. It ships after bench testing and is off until then; the V1 scope does not change. The [choices](#choices-made) at the end are settled (D-400).
 
 A person opens **Groups nearby**, sees the groups that can be found around them, and taps **Request to join**. The group's admin sees the name and a short code, checks the code with that person, and taps **Approve** or **Deny**. After Approve, the two boards finish the join over the radio by themselves. QR invites stay as they are.
 
@@ -105,20 +105,21 @@ With the commitment, each side's value is fixed before it sees the other's, so a
 On Approve, the admin's board:
 
 1. checks again that the group is active, still discoverable by this admin, has room, and that the board is not already running a join or holding an approved invite, in any of its groups. It runs one join at a time, and a second invite would run out while it waits;
-2. takes back an unused QR invite for the same group. The board keeps one live invite per group, and that one would be out of date after this join anyway;
-3. signs a fresh invite: new invite ID, route byte 2, the group's name as its label, cut to 39 bytes at a character (the full name comes with the roster). Both times in its `Timing` are the moment of approval. Using the request's arrival would leave an invite approved late only seconds to live;
-4. stores with that invite the joiner's token, salt and probe ID;
-5. sends it sealed, together with the hidden value of the group reply. The first 8 bytes of an invite are constant and are left out, so the largest answer is 235 of the 236 bytes a frame may have.
+2. settles the name the group will see: the one the admin typed, or the one on the card. It must be a usable name that no other member has. A device that is already on the roster keeps the name it has there. That name is kept with the invite, and it is the one that goes into the roster, whatever name the join itself carries later;
+3. takes back an unused QR invite for the same group. The board keeps one live invite per group, and that one would be out of date after this join anyway;
+4. signs a fresh invite: new invite ID, route byte 2, the group's name as its label, cut to 39 bytes at a character (the full name comes with the roster). Both times in its `Timing` are the moment of approval. Using the request's arrival would leave an invite approved late only seconds to live;
+5. stores with that invite the joiner's token, salt and probe ID;
+6. sends it sealed, together with the hidden value of the group reply. The first 8 bytes of an invite are constant and are left out, so the largest answer is 235 of the 236 bytes a frame may have.
 
 The joiner's board opens it, checks the signature, that the admin key and hidden value give the token it picked, that the label cut to 24 bytes is the name it picked, and that the location rule is the one the person agreed to. A difference ends the attempt. It then claims the invite ID and enters the existing pending join. From there nothing is different from QR.
 
-Today `ConfigurationGroupOwner::join` takes an invite only as pages from the phone. The radio needs a second way in that shares all of its checks: not already in the group, at most 4 groups, room for message records, the single-use claim. The person's consent is the Request to join they tapped; an answer to a request this board did not make, or has cancelled, is ignored.
+An invite that came by radio enters through `ConfigurationGroupOwner::join_approved`, which shares all the checks of a scanned one: not already in the group, at most 4 groups, room for message records, the single-use claim. The person's consent is the Request to join they tapped; an answer to a request this board did not make, or has cancelled, is ignored.
 
 **The invite works for one device only.** `resolve_start` must refuse a Start for a route 2 invite unless the Start's identity key matches the stored token. The QR route does not need this, because its invite is never sent by radio. In this route it is the check that turns "approved Eve's request" into "added Eve's device", and it holds even if the sealed answer were read by someone else.
 
 **Both devices confirm each other** without a tap: each board checks the other's full identity key against the token that went into the code, and the signed join proves that the board holds that key.
 
-**The route is part of the interface.** Today `issue_descriptor` writes route 1 and `verify_descriptor` accepts only 1. `Descriptor` gets a route field, `verify_descriptor` takes the one route its caller expects, and `LocalInvite` gets the joiner's token, which a route 2 invite must have. The QR and paste path keeps asking for route 1, so a route 2 invite that is scanned or pasted is refused. The check must not simply be relaxed to accept both.
+**The route is part of the interface.** `Descriptor` has a route field, `verify_descriptor` takes the one route its caller expects, and `LocalInvite` has the joiner's token, which a route 2 invite must have. The QR and paste path asks for route 1, so a route 2 invite that is scanned or pasted is refused. No caller accepts both. Invite and Read Invite never show a route 2 invite to the phone.
 
 **Taking an approval back.** Turning Discoverable off, blocking that device, or ending the group withdraws an approved invite whose join has not started.
 
@@ -205,16 +206,26 @@ The short frames fit the 112 ms limit of the US hopping plan. The answer does no
 
 ## Older devices
 
-- **New feature bit** "groups nearby", the next free one in [the registry](../protocol/COMPATIBILITY.md) when the code lands. A build advertises it only when the feature is switched on in that build. The app hides Groups nearby and the Discoverable switch without it and says "Update your device to use this".
+- **New feature bit** "groups nearby": bit 18, kept for it in [the registry](../protocol/COMPATIBILITY.md). Only a build with the feature advertises it. The app hides Groups nearby and the Discoverable switch without it and says "Update your device to use this".
 - **Frames:** types 3, 6, 7 and 11 are unknown to V1 boards, which drop them. A V1 board already reads the "groups" question in a probe and does not answer it. No version number changes and no protocol step is raised.
 - **Mixed groups:** members on V1 need no update. They see an ordinary new roster. Only the joiner and the admin need the feature.
 - **The joiner's version** is checked in the join itself, as for QR: a board outside the window ends the join and the phone says which device to update.
 
 ## Phone commands
 
-Group operations, numbered when the code lands: set and read a group's Discoverable; search and read the groups found; request to join one; read the request's state and code; cancel it; read waiting requests (name, code, seconds left, removed before); approve or deny one. The join's progress is the existing Join Progress.
+Group operations 20 to 28, in the same frames as the other group commands. The byte layout is at the top of `companion_group_nearby_configuration.hpp`. A build without the feature does not know these operations and refuses them like any other unknown one.
 
-A phone that disconnects cancels its own request. Requests waiting for an admin stay until their 5 minutes end, so they are there when the admin's phone comes back.
+| Operation | Does |
+|---|---|
+| 20 Discoverable | Sets or reads it for one group. Also says whether people nearby can see the group now, and if not, why: the name cannot be shown nearby, or the group is full. |
+| 21 Search, 22 Read Found | Starts or stops a search; reads the groups found, one at a time. |
+| 23 Ask, 24 Ask Status, 25 Cancel Ask | Requests to join a group found; its state, code and time left; ends it. Once approved, the state gives the group, its admin and its location rule, because the phone never sees this invite. |
+| 26 Read Request | One waiting request: name, code, time left, and whether the device was removed before or is in the group now. |
+| 27 Approve, 28 Deny | Answers one request. Approve can carry another name for the group to see. |
+
+The join's progress is the existing Join Progress. New results: `busy` (a join runs, or an approved device is on its way), `full` and `invalid_name`.
+
+**When the phone goes away.** A search and a request survive a Bluetooth drop of up to 2 minutes, because the person may be calling the admin. After that they are cancelled. An approval that arrives during the drop still joins: the person asked for it. Requests waiting for an admin stay until their 5 minutes end, so they are there when the admin's phone comes back. When another owner takes the board, all of them are dropped. Discoverable stays, because it belongs to the board and its groups.
 
 ## MeshTrail Server as admin
 
@@ -243,13 +254,23 @@ A tracker's first group could otherwise be a stranger's who approved faster. The
 
 ## Storage and memory
 
-- **Flash:** Discoverable per group, and up to 8 removed keys for each of 4 groups: one new namespace, about 1.1 KB, 39 to 49 entries depending on the record layout. The planned total is 14,470 of 16,128 today. The new namespace joins the storage budget check in the same pull request.
+- **Flash:** only which groups are Discoverable: one 44-byte record (up to four group IDs and a checksum) in its own namespace `ot_grpnear_v1`, key `record_v1`, in the default NVS partition. That is 5 NVS entries with the namespace's own. A change needs 4 more for a moment. **That partition is small:** about 120 entries were free on a bench board on 2026-12-16, and a full contact list can take about 108 of them ([OT-0582](../progress/2026-12-21-OT-0582.md)). So this fits with about 3 to spare, and the bench has to read the free count again. If there is no room, the setting is not changed and the phone is told so. The group and message records in `ot_state` are not touched, so their budget does not change. It is written only when an admin changes the setting, or when a group in it has ended.
+
+  | When | What happens to it |
+  |---|---|
+  | Update | Stays as it is. After every start each group in it is checked again: this board must still hold and administer it, and it must be active. |
+  | Going back to an older version, or to a build without the feature | Ignored, and nothing is discoverable. If a version with the feature is installed again, the setting comes back, with the same check. |
+  | Factory reset | Erased, by every build from this version on, with or without the feature. An older version's factory reset leaves it. It then names groups the board no longer holds, so nothing is shown, and the next start with the feature clears them. |
+  | End Group, Forget Group, leaving | The group is taken out of the record. |
+  | A record that cannot be read | Damaged or unknown content counts as nothing discoverable. A read error is tried again, and until then no group is shown. |
+
+- **Removed devices:** not kept yet. No phone command removes a member today, so "You removed this device before" never shows. The list comes with the step that gives the admin such a removal.
 - **RAM:** requests, group tokens, keys and codes are only in RAM: about 8 KB when both roles are in use (group answers 2.3, the admin's requests 4.3, the joiner's request 0.8, the search 0.6), measured on a PC build. An image without the feature uses none of it. The gateway image keeps them in PSRAM where it can.
 
 ## Build order
 
-1. **Firmware, host only:** frames 3, 6, 7 and 11; commitment, code and sealing, with vectors from an independent implementation; the group responder and request owner; route 2 invites with the key check. Two simulated boards, with a third that attacks as in rows 1 to 8.
-2. **Firmware, board:** storage, phone commands, feature bit, a build switch that is off by default.
+1. **Done (OT-0651). Firmware, host only:** frames 3, 6, 7 and 11; commitment, code and sealing, with vectors from an independent implementation; the group responder and request owner; route 2 invites with the key check. Two simulated boards, with a third that attacks as in rows 1 to 8.
+2. **Built and host-tested (OT-0658), not yet on a board. Firmware, board:** storage, phone commands, feature bit, a build switch that is off by default.
 3. **App:** Groups nearby, the request screen with the code, the admin's card, the Discoverable switch, in all ten languages.
 4. **Gateway:** the commands and events above.
 5. **Bench:** two boards and two phones, then the gateway board as admin. Includes a deliberate wrong code, Deny, a blocked device, a full group, a restart during a request, and an existing V1 member in the group.
@@ -258,28 +279,26 @@ A tracker's first group could otherwise be a stranger's who approved faster. The
 
 From the second review, checked against the code of 2026-12-23.
 
-**Board**
+**Board** (handled in step 2, with these limits)
 
-- **Pass the route everywhere.** These callers still ask for QR invites only, so an approved join would stop there: `group_qr_join_board_authority.hpp` (pending invite and issued invites), `board_group_join_runtime.cpp` (every `verify_descriptor` and the joiner's `open`) and `companion_group_owner.cpp` (invite list, join, revoke). The pending join has to carry its route. Reading an invite for the phone must refuse route 2.
-- **The approved name is the name that joins.** Today the roster takes the name sent later, inside the join, so a request approved as "Eve" could appear as "Dad". The board keeps the approved name with the invite and uses that one. The server's own `name` goes the same way.
-- **"You removed this device before" is for removals by the admin only.** The only removal today is a member's own Leave, which must not be recorded.
-- **Restarts.** The joiner's claim on the invite survives a restart but the pending join does not, so a restart in between uses the invite up. The admin's board then answers `busy` until that invite ends, up to 3 minutes. Either let a new approval replace one that has not started, or say it on the card.
-- **Searches carry the asker's token.** The board adds it with `add_asker`; without it a blocked device still gets an answer.
-- The new storage namespace goes into the key table and scope list of `pairing_nvs_storage.cpp`, and Forget clears it.
+- **A name is kept only in memory.** If the admin's board restarts in the short time between the end of the join and the new roster, the device joins as "Member 2" (or the next number), as with QR.
+- **A restart of the joiner's board** between the approval and the join uses the invite up. The admin's board then answers `busy` until that invite ends, up to 3 minutes. The card has to say so.
+- **"You removed this device before"** is for removals by the admin only. A member's own Leave must not be recorded as one.
 
 **App**
 
 - **The phone never sees this invite.** With QR it reads the group, its name and the location rule from the code. Here the board has to report the group ID, admin and rule in the request's state, and the app keeps the person's sharing choice until then.
-- New results are needed for busy, full and a name that is not usable, and new operation numbers.
+- `busy`, `full` and `invalid_name` each need their own words. After `invalid_name` the admin can type another name for the same request.
 - Approve needs a phone-unlock step that the app does not have yet.
-- **A short Bluetooth drop must not cancel a request**, most likely while the person is calling the admin. The board allows a short grace period, and says what happens to an answer that arrives with no phone connected.
+- **A short Bluetooth drop must not cancel a request**, most likely while the person is calling the admin. The board allows 2 minutes (see [Phone commands](#phone-commands)); the app reads the request's state again when it reconnects.
 - Names with a joined or styled emoji are valid group names but cannot be shown nearby. The Discoverable switch says so.
 
 **Gateway**
 
 - **The board enforces sign-in too.** The link is plain, so anything that answers as the server could send `join.approve`. The board answers `unsupported` until the link is authenticated.
 - The request desk reports why a request ended, for `join.ended` and `invite.ended`.
-- The gateway's outbox holds 16 texts and positions and refuses more when full. Join events need reserved places, and a `join.requested` is dropped once its request has ended.
+- The gateway's outbox holds 16 messages: texts, positions and group events. When it is full, a group event is offered again later instead of being lost. Join events should do the same, and a `join.requested` is dropped once its request has ended.
+- The command reader has to learn the fields `request` and `on`. `group.discoverable`, `join.approve` and `join.deny` belong to the commands whose results are remembered.
 
 ## Choices made
 

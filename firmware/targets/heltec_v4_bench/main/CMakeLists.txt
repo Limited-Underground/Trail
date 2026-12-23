@@ -93,6 +93,14 @@ if(OPENTRAIL_RADIO_RUNTIME)
         "${OPENTRAIL_COMPONENT_ROOT}/location/include")
     list(APPEND OPENTRAIL_LORA_REQUIRES jgromes__radiolib esp_driver_spi)
 endif()
+# Groups nearby with request to join: only with its switch.
+if(OPENTRAIL_RADIO_RUNTIME AND OPENTRAIL_GROUPS_NEARBY)
+    list(APPEND OPENTRAIL_LORA_SOURCES "board_group_nearby_runtime.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby_crypto.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby_board.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_group_nearby_configuration.cpp")
+endif()
 # F12 B12 power-cut hold: a Link Test bench image only (the top-level CMakeLists
 # refuses it without Link Test and in a V1 production build).
 if(OPENTRAIL_LORA_LINK_TEST AND OPENTRAIL_F12_CUT_TEST)
@@ -241,6 +249,7 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
     OPENTRAIL_V1_PRODUCTION=$<BOOL:${OPENTRAIL_V1_PRODUCTION}>
     OPENTRAIL_USB_UPDATE=$<BOOL:${OPENTRAIL_USB_UPDATE}>
     OPENTRAIL_GATEWAY=$<BOOL:${OPENTRAIL_GATEWAY}>
+    OPENTRAIL_GROUPS_NEARBY=$<BOOL:${OPENTRAIL_GROUPS_NEARBY}>
     OPENTRAIL_LORA_F7_TEXT_TEST=$<BOOL:${OPENTRAIL_LORA_F7_TEXT_TEST}>
     OPENTRAIL_LORA_F7_PHONE_TEST=$<BOOL:${OPENTRAIL_LORA_F7_PHONE_TEST}>
     OPENTRAIL_LORA_F6_PHONE_TEST=$<BOOL:${OPENTRAIL_LORA_F6_PHONE_TEST}>

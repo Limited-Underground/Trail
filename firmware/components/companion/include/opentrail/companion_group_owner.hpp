@@ -194,6 +194,8 @@ public:
     [[nodiscard]] discovery::ApproveStatus approve_joiner(std::uint64_t group,
         const identity::roster::qr::ApprovedJoiner& joiner, std::string_view name,
         identity::roster::qr::DescriptorBytes& out) noexcept;
+    // A join this board accepted waits to start, or was accepted in the last minutes.
+    [[nodiscard]] bool pending_join_now() noexcept { return pending_join(now()) != nullptr; }
     // Takes back the group's approved invite unless its join has started.
     void withdraw_approved(std::uint64_t group) noexcept;
     // Joiner: the invite of an approved request. The same checks as Join, but

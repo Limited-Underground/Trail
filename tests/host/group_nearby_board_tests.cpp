@@ -1,0 +1,788 @@
+// Groups nearby and request to join on whole boards
+// (docs/security/GROUPS_NEARBY_V1.md): the phone commands (encoded, as over
+// Bluetooth), GroupNearbyBoard, the real group owner over its records, and the
+// real group join run with the invite an approval sends. Real pinned libsodium.
+#include "group_nearby_test_support.hpp"
+
+#include "opentrail/companion_group_owner.hpp"
+#include "opentrail/group_nearby_board.hpp"
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+
+namespace {
+using namespace opentrail::companion;
+namespace p = opentrail::persistence;
+using KvError = p::PersistentKvBackendError;
+using Op = GroupNearbyOperation;
+using NearbyStatus = GroupNearbyStatus;
+using Ask = GroupAskState;
+using Shown = GroupNearbyShown;
+using Bytes = std::vector<std::uint8_t>;
+
+class MemoryStore final : public p::PersistentKvBackend {
+public:
+    KvError read_blob(const char*, const char*, const char* key, std::uint8_t* bytes, std::size_t capacity,
+                         std::size_t& size) override {
+        const auto at = records.find(key);
+        if (at == records.end()) return KvError::not_found;
+        size = at->second.size();
+        if (size > capacity) return KvError::invalid_argument;
+        std::copy(at->second.begin(), at->second.end(), bytes);
+        return KvError::none;
+    }
+    KvError write_blob(const char*, const char*, const char* key, const std::uint8_t* bytes, std::size_t size) override {
+        key_ = key;
+        pending_.assign(bytes, bytes + size);
+        erase_ = false;
+        return KvError::none;
+    }
+    KvError erase_key(const char*, const char*, const char* key) override {
+        key_ = key;
+        erase_ = true;
+        return KvError::none;
+    }
+    KvError commit(const char*, const char*) override {
+        if (erase_) records.erase(key_);
+        else records[key_] = pending_;
+        return KvError::none;
+    }
+    std::map<std::string, Bytes> records;
+
+private:
+    std::string key_;
+    Bytes pending_;
+    bool erase_{false};
+};
+
+struct Authority final : DeviceNameAuthoritySource {
+    DeviceNameAuthority state{DeviceNamePhase::connected, {1, 2, 3, 4, 5, 6, 7}, 1000};
+    DeviceNameAuthority current() noexcept override { return state; }
+};
+
+struct Platform final : GroupConfigurationPlatform {
+    Identity& id;
+    Random& random;
+    std::function<void()> stored;
+    std::uint64_t admin_join{0};
+    bool any_join{false}, ready{true};
+    GroupRecordsRoom room{GroupRecordsRoom::room};
+    Platform(Identity& i, Random& rnd) : id(i), random(rnd) {}
+    const r::RosterSigner* prepare() noexcept override { return ready ? &id : nullptr; }
+    bool random_group_id(std::uint64_t& out) noexcept override {
+        std::array<std::uint8_t, 8> b{};
+        (void)random.fill(b.data(), b.size());
+        std::copy(b.begin(), b.end(), reinterpret_cast<std::uint8_t*>(&out));
+        return true;
+    }
+    bool random_invite_id(qr::Nonce& out) noexcept override { return random.fill(out.data(), out.size()).ok(); }
+    const r::RosterSigner* invite_signer(const qr::Descriptor&) noexcept override { return &id; }
+    const r::RosterSigner* successor_signer(const r::Roster&, const r::Roster&) noexcept override { return &id; }
+    void roster_stored(std::uint64_t) noexcept override { if (stored) stored(); }
+    bool qr_join_running(std::uint64_t group) noexcept override { return group != 0 && group == admin_join; }
+    bool any_join_running() noexcept override { return any_join; }
+    GroupRecordsRoom group_records_room(const r::GroupName*, std::size_t, const r::Fingerprint&) noexcept override {
+        return room;
+    }
+};
+
+struct Board final : GroupNearbyPorts {
+    Identity id;
+    Random random;
+    Policy policy;
+    MemoryStore rosters, catalog, joins;
+    Authority phone;
+    Platform platform{id, random};
+    std::unique_ptr<ConfigurationGroupOwner> owner;
+    std::unique_ptr<GroupNearbyBoard> nearby;
+    std::string name;
+    std::optional<DiscoverableRecord> record;
+    bool load_fails{false}, save_fails{false};
+    unsigned saves{0};
+
+    Board(std::uint8_t tag, std::string own) : id(tag), random(tag), name(std::move(own)) { start(); }
+    // Again after a restart: only what is stored remains.
+    void start() {
+        nearby.reset();
+        platform.admin_join = 0;
+        platform.any_join = false;
+        owner = std::make_unique<ConfigurationGroupOwner>(phone, rosters, catalog, joins, crypto, platform);
+        nearby = std::make_unique<GroupNearbyBoard>(random, id.key, policy, crypto, *this);
+        platform.stored = [this] { nearby->groups_changed(); };
+        nearby->service(phone.state);
+    }
+
+    // GroupNearbyPorts, as board_group_nearby_runtime.cpp.
+    GroupState group(GroupId g, Group& out) override {
+        ConfigurationGroupOwner::NearbyGroup held{};
+        using S = ConfigurationGroupOwner::NearbyGroupState;
+        const auto state = owner->nearby_group(g, held);
+        out.rule = static_cast<std::uint8_t>(held.rule);
+        out.name = held.name;
+        out.has_room = held.has_room();
+        return state == S::active ? GroupState::active : state == S::not_ours ? GroupState::not_ours : GroupState::unavailable;
+    }
+    bool member_name(GroupId g, const qr::ApprovedJoiner& device, GroupNearbyName& out) override {
+        GroupConfigurationLabel label{};
+        if (!owner->nearby_member_name(g, device, label)) return false;
+        out = {};
+        out.size = label.size;
+        std::copy_n(label.bytes.begin(), label.size, out.bytes.begin());
+        return true;
+    }
+    ApproveStatus approve(GroupId g, const qr::ApprovedJoiner& device, std::string_view as,
+                          qr::DescriptorBytes& out) override { return owner->approve_joiner(g, device, as, out); }
+    void withdraw(GroupId g) override { owner->withdraw_approved(g); }
+    bool join_running() override { return platform.any_join || owner->pending_join_now(); }
+    GroupId admin_join() override { return platform.admin_join; }
+    bool place_free() override {
+        std::array<std::uint64_t, kConfigurationGroupSlots> held{};
+        std::size_t count = 0;
+        return !owner->messaging_held_groups(held, count) || count < held.size();
+    }
+    GroupConfigurationStatus join(const qr::DescriptorBytes& invite) override { return owner->join_approved(invite); }
+    w::Name<w::kRequestNameMaxBytes> own_name() override {
+        w::Name<w::kRequestNameMaxBytes> out{};
+        out.size = static_cast<std::uint8_t>(name.size());
+        std::copy(name.begin(), name.end(), out.bytes.begin());
+        return out;
+    }
+    Load load(DiscoverableRecord& out) override {
+        if (load_fails) return Load::failed;
+        if (!record) return Load::absent;
+        out = *record;
+        return Load::kept;
+    }
+    bool save(const DiscoverableRecord& value) override {
+        if (save_fails) return false;
+        ++saves;
+        record = value;
+        return true;
+    }
+
+    // One phone command, encoded both ways as over Bluetooth.
+    GroupNearbyResult phone_command(GroupNearbyCommand command) {
+        std::array<std::uint8_t, kConfigurationPayloadBytes> b{};
+        const auto sent = encode_group_nearby_command(command, b.data(), b.size());
+        CHECK(sent.encoded() && is_group_nearby_payload(b.data(), sent.encoded_bytes));
+        const auto heard = decode_group_nearby_command(b.data(), sent.encoded_bytes);
+        CHECK(heard.decoded());
+        CHECK(!decode_group_nearby_command(b.data(), sent.encoded_bytes - 1).decoded());
+        CHECK(!decode_group_nearby_command(b.data(), sent.encoded_bytes + 1).decoded());
+        const auto result = nearby->execute(phone.state.context, heard.value);
+        CHECK(group_nearby_result_matches(heard.value, result));
+        const auto answer = encode_group_nearby_result(result, b.data(), b.size());
+        CHECK(answer.encoded());
+        const auto read = decode_group_nearby_result(b.data(), answer.encoded_bytes);
+        CHECK(read.decoded() && read.value.status == result.status && read.value.operation == result.operation);
+        CHECK(!decode_group_nearby_result(b.data(), answer.encoded_bytes - 1).decoded());
+        CHECK(answer.encoded_bytes == b.size() ||
+              !decode_group_nearby_result(b.data(), answer.encoded_bytes + 1).decoded());
+        return read.value;
+    }
+    GroupNearbyResult discoverable(GroupId g, GroupNearbyAction action) {
+        GroupNearbyCommand c{Op::discoverable};
+        c.group = g;
+        c.action = action;
+        return phone_command(c);
+    }
+    GroupNearbyResult search(bool on = true) {
+        GroupNearbyCommand c{Op::search};
+        c.action = on ? GroupNearbyAction::on : GroupNearbyAction::off;
+        return phone_command(c);
+    }
+    GroupNearbyResult found(std::uint8_t index = 0) {
+        GroupNearbyCommand c{Op::read_found};
+        c.index = index;
+        return phone_command(c);
+    }
+    GroupNearbyResult ask(const w::Token& token) {
+        GroupNearbyCommand c{Op::ask};
+        c.token = token;
+        return phone_command(c);
+    }
+    GroupNearbyResult asked() { return phone_command({Op::ask_status}); }
+    GroupNearbyResult request(std::uint8_t index = 0) {
+        GroupNearbyCommand c{Op::read_request};
+        c.index = index;
+        return phone_command(c);
+    }
+    GroupNearbyResult approve_as(std::uint64_t request, std::string_view as = {}) {
+        GroupNearbyCommand c{Op::approve};
+        c.request = request;
+        c.name.size = static_cast<std::uint8_t>(as.size());
+        std::copy(as.begin(), as.end(), c.name.bytes.begin());
+        return phone_command(c);
+    }
+    GroupNearbyResult deny(std::uint64_t request) {
+        GroupNearbyCommand c{Op::deny};
+        c.request = request;
+        return phone_command(c);
+    }
+    GroupConfigurationResult group_command(const GroupConfigurationCommand& command) {
+        return owner->execute(phone.state.context, command, phone.state.now_ms);
+    }
+    GroupId create(std::string_view label = "Hike group") {
+        GroupConfigurationCommand c{GroupConfigurationOperation::create,
+                                    static_cast<std::uint8_t>(r::LocationRule::required)};
+        c.label.size = static_cast<std::uint8_t>(label.size());
+        std::copy(label.begin(), label.end(), c.label.bytes.begin());
+        const auto made = group_command(c);
+        CHECK(made.status == GroupConfigurationStatus::ok);
+        return made.scope.group_id;
+    }
+};
+std::string str(const GroupNearbyName& name) { return {name.bytes.begin(), name.bytes.begin() + name.size}; }
+
+// The air: every frame one board sends reaches all the others.
+struct Air {
+    std::vector<Board*> boards;
+    std::uint64_t now{1000};
+    unsigned frames{0};
+    void run(std::uint64_t ms) {
+        for (const auto end = now + ms; now < end;) {
+            now += 20;
+            for (auto* b : boards) b->phone.state.now_ms = now;
+            for (auto* b : boards) b->nearby->service(b->phone.state);
+            for (auto* b : boards) {
+                w::AnswerBuffer frame{};
+                std::size_t size = 0;
+                if (!b->nearby->next_frame(now, frame, size)) continue;
+                CHECK(size != 0 && b->nearby->launch_allowed());
+                ++frames;
+                for (auto* other : boards) if (other != b) (void)other->nearby->on_frame(frame.data(), size, now);
+            }
+        }
+    }
+};
+
+struct JoinPort final : qr::Authority {
+    Board& board;
+    qr::Side side;
+    std::optional<qr::Retained> durable;
+    JoinPort(Board& b, qr::Side s) : board(b), side(s) {}
+    std::uint64_t now() const override { return board.phone.state.now_ms; }
+    qr::LocalInvites issued_invites() const override { return board.owner->issued_invites(); }
+    bool fresh_unclaimed(const qr::Nonce& id) const override { return !durable || durable->state.invite_id != id; }
+    bool current(const qr::Descriptor&, const r::PublicKey&, std::uint32_t epoch) const override { return epoch == 7; }
+    bool approve(qr::Review, qr::Side s, const qr::Descriptor&, const r::PublicKey&, const r::Digest&) const override {
+        return s == side;
+    }
+    bool verified_handshake(const r::Digest&, const r::Digest&, const r::Digest&, r::Digest&) const override {
+        return false;
+    }
+    bool persist(const qr::Retained& value, std::uint64_t) override { durable = value; return true; }
+    bool readback(const qr::Retained& value) const override {
+        return durable && durable->decision.transaction == value.decision.transaction &&
+               durable->decision.kind == value.decision.kind;
+    }
+    bool successor_readback(const std::uint8_t*, std::size_t) const override { return true; }
+    std::size_t local_name(qr::MemberName& out) const override {
+        out = {};
+        std::copy(board.name.begin(), board.name.end(), out.begin());
+        return board.name.size();
+    }
+};
+
+// The group join both boards run after an approval, then roster N+1 exactly as
+// BoardGroupJoinRuntime::add_member makes it.
+r::Roster finish_join(Air& air, Board& a, Board& j) {
+    const auto* pending = j.owner->pending_join(air.now);
+    CHECK(pending && pending->descriptor.route == qr::Route::approved);
+    JoinPort ap{a, qr::Side::admin}, jp{j, qr::Side::joiner};
+    GroupQrJoinConversation admin{qr::Side::admin, crypto, a.id, ap, a.id, a.random, boot(3)};
+    GroupQrJoinConversation joiner{qr::Side::joiner, crypto, j.id, jp, j.id, j.random, boot(4)};
+    const auto at = pending->deadline_ms - qr::kRequestMs;
+    CHECK(joiner.open(pending->wire, {at, at}, 7, qr::expected_route(pending->descriptor.route)));
+    using Phase = GroupQrJoinConversation::Phase;
+    for (unsigned i = 0; i < 1200 && !(admin.phase() == Phase::committed && joiner.phase() == Phase::committed); ++i) {
+        for (auto* from : {&joiner, &admin}) {
+            from->service();
+            qr::RadioFrame f{};
+            if (!from->next(f)) continue;
+            from->sent(true);
+            CHECK((from == &joiner ? admin : joiner).receive(f.bytes.data(), f.size));
+        }
+        j.platform.any_join = joiner.phase() != Phase::idle;
+        a.platform.any_join = admin.phase() != Phase::idle;
+        a.platform.admin_join = a.platform.any_join ? pending->descriptor.group : 0;
+        air.run(100);
+    }
+    CHECK(admin.phase() == Phase::committed && joiner.phase() == Phase::committed);
+    CHECK(admin.peer_name() == j.name);
+
+    qr::Descriptor d{};
+    r::Roster current{}, next{}, stored{};
+    std::array<char, r::kMaximumAliasBytes> alias{};
+    std::size_t alias_size = 0, size = 0;
+    std::array<std::uint8_t, r::kMaximumRosterBytes> out{};
+    CHECK(qr::verify_descriptor(admin.invite(), crypto, d, admin.route()) && a.owner->qr_join_roster(d, current));
+    CHECK(a.owner->join_member_alias(d, current, admin.peer_name(), alias, alias_size));
+    const std::string_view name{alias.data(), alias_size};
+    CHECK(admin.successor(current, name, next));
+    CHECK(a.owner->add_qr_join_member(d, admin.peer(), name, out.data(), out.size(), size) ==
+          GroupConfigurationStatus::ok);
+    CHECK(admin.membership(current, name, out.data(), size));
+    CHECK(a.owner->revoke_qr_join_invite(d));
+    a.platform.any_join = j.platform.any_join = false;
+    a.platform.admin_join = 0;
+    CHECK(r::decode(out.data(), size, stored) == r::FormatError::none);
+    return stored;
+}
+std::string member(const r::Roster& roster, const r::PublicKey& key) {
+    for (std::size_t i = 0; i < roster.member_count; ++i)
+        if (roster.members[i].key == key)
+            return {roster.members[i].alias.begin(), roster.members[i].alias.begin() + roster.members[i].alias_bytes};
+    return "?";
+}
+
+// Search, ask and wait until the admin's phone shows the request.
+GroupNearbyResult ask_first_group(Air& air, Board& a, Board& j) {
+    // A group answers at most one new search every 15 seconds.
+    for (unsigned i = 0; i < 3 && !j.found().present; ++i) {
+        CHECK(j.search().searching);
+        for (unsigned s = 0; s < 10 && !j.found().present; ++s) air.run(1000);
+    }
+    const auto group = j.found();
+    CHECK(group.present && j.ask(group.token).status == NearbyStatus::ok);
+    CHECK(j.asked().ask == Ask::asking && j.asked().seconds_left > 0);
+    air.run(5000);
+    CHECK(j.asked().ask == Ask::code_ready);
+    for (std::uint8_t i = 0; i < 3; ++i) {
+        const auto card = a.request(i);
+        if (card.present && card.code == j.asked().code) return card;
+    }
+    CHECK(!"no card with the joiner's code");
+    return {};
+}
+void expire_pending(Air& air) { air.run(qr::kRequestMs + 1000); }
+
+void approved_name_is_the_name_that_joins() {
+    scenario = "the approved name is the name that joins";
+    Board a{21, "Admin"}, j{81, "Eve"};
+    Air air{{&a, &j}};
+    const auto group = a.create();
+    CHECK(a.discoverable(group, GroupNearbyAction::on).shown == Shown::yes);
+    auto card = ask_first_group(air, a, j);
+    CHECK(card.group == group && str(card.name) == "Eve" && !card.already_member && !card.removed_before);
+    CHECK(card.count == 1 && card.seconds_left > 280 && card.seconds_left <= 300);
+    // The admin lets this device in as Dad; its board still says Eve.
+    CHECK(a.approve_as(card.request, "Dad").group == group);
+    CHECK(!a.request().present && a.approve_as(card.request, "Dad").status == NearbyStatus::missing);
+    air.run(5000);
+    const auto joining = j.asked();
+    CHECK(joining.ask == Ask::joining && joining.group == group && joining.admin == a.id.key);
+    CHECK(j.ask(joining.token).status == NearbyStatus::busy);
+    const auto roster = finish_join(air, a, j);
+    CHECK(roster.member_count == 2 && member(roster, j.id.key) == "Dad");
+
+    // The joiner's board lost the group and asks again: the card says who it
+    // is in the group, and it can only come back under that name.
+    j.rosters.records.clear();
+    j.catalog.records.clear();
+    j.start();
+    expire_pending(air);
+    card = ask_first_group(air, a, j);
+    CHECK(card.already_member && str(card.name) == "Dad");
+    CHECK(a.approve_as(card.request, "Eve").status == NearbyStatus::invalid_name && a.request().present);
+    CHECK(a.approve_as(card.request).status == NearbyStatus::ok);
+    air.run(5000);
+    const auto back = finish_join(air, a, j);
+    CHECK(back.member_count == 2 && back.version == roster.version + 1 && member(back, j.id.key) == "Dad");
+    ++groups_passed;
+}
+
+void names_on_approval() {
+    scenario = "names on approval";
+    Board a{22, "Admin"}, j{82, "Eve"}, k{83, "Eve"};
+    Air air{{&a, &j, &k}};
+    const auto group = a.create();
+    CHECK(a.discoverable(group, GroupNearbyAction::on).status == NearbyStatus::ok);
+    auto card = ask_first_group(air, a, j);
+    for (const auto* bad : {" Eve", "Eve ", "a\x01", "\xff"})
+        CHECK(a.approve_as(card.request, bad).status == NearbyStatus::invalid_name);
+    CHECK(a.approve_as(card.request).status == NearbyStatus::ok);  // the name shown
+    air.run(5000);
+    // Its board's name changed while it waited: the approved one stands.
+    j.name = "Dad";
+    CHECK(member(finish_join(air, a, j), j.id.key) == "Eve");
+    expire_pending(air);
+    // Another device that also calls itself Eve needs another name.
+    card = ask_first_group(air, a, k);
+    CHECK(str(card.name) == "Eve" && !card.already_member);
+    CHECK(a.approve_as(card.request).status == NearbyStatus::invalid_name);
+    CHECK(a.approve_as(card.request, "Eve 2").status == NearbyStatus::ok);
+    air.run(5000);
+    const auto roster = finish_join(air, a, k);
+    CHECK(roster.member_count == 3 && member(roster, k.id.key) == "Eve 2" && member(roster, j.id.key) == "Eve");
+    ++groups_passed;
+}
+
+void a_join_settled_later() {
+    scenario = "a join settled later keeps the approved name";
+    // The committed join is settled from its kept receipt, which has no name.
+    for (const bool restarted : {false, true}) {
+        Board a{23, "Admin"}, j{84, "Eve"};
+        Air air{{&a, &j}};
+        const auto group = a.create();
+        CHECK(a.discoverable(group, GroupNearbyAction::on).status == NearbyStatus::ok);
+        const auto card = ask_first_group(air, a, j);
+        CHECK(a.approve_as(card.request, "Dad").status == NearbyStatus::ok);
+        qr::Descriptor d{};
+        const auto invites = a.owner->issued_invites();
+        const auto live = std::find_if(invites.begin(), invites.end(), [](const auto& i) { return i.issued != nullptr; });
+        CHECK(live != invites.end() && live->joiner != nullptr);
+        CHECK(qr::verify_descriptor(*live->issued, crypto, d, qr::Route::approved));
+        if (restarted) a.start();
+        std::array<std::uint8_t, r::kMaximumRosterBytes> out{};
+        std::size_t size = 0;
+        CHECK(a.owner->add_qr_join_member(d, j.id.key, {}, out.data(), out.size(), size) == GroupConfigurationStatus::ok);
+        r::Roster roster{};
+        CHECK(r::decode(out.data(), size, roster) == r::FormatError::none);
+        // The name is in RAM only: after a restart the default stands.
+        CHECK(member(roster, j.id.key) == (restarted ? "Member 2" : "Dad"));
+    }
+    ++groups_passed;
+}
+
+void one_join_at_a_time() {
+    scenario = "one approved join at a time";
+    Board a{24, "Admin"}, j{85, "Eve"}, k{86, "Kim"};
+    Air air{{&a, &j, &k}};
+    const auto group = a.create();
+    CHECK(a.discoverable(group, GroupNearbyAction::on).status == NearbyStatus::ok);
+    // An unused QR invite of the group makes way for the approval.
+    GroupConfigurationCommand invite{GroupConfigurationOperation::invite};
+    {
+        const auto listed = a.group_command({GroupConfigurationOperation::read_roster});
+        CHECK(listed.status == GroupConfigurationStatus::ok);
+        invite.scope = listed.scope;
+        invite.label.size = 4;
+        std::copy_n("Hike", 4, invite.label.bytes.begin());
+    }
+    CHECK(a.group_command(invite).status == GroupConfigurationStatus::ok);
+    const auto first = ask_first_group(air, a, j);
+    const auto second = ask_first_group(air, a, k);
+    CHECK(a.request().count == 2 && first.request != second.request);
+    a.platform.any_join = true;  // a join of any group runs
+    CHECK(a.approve_as(first.request).status == NearbyStatus::busy && a.request().count == 2);
+    a.platform.any_join = false;
+    CHECK(a.approve_as(first.request).status == NearbyStatus::ok);
+    std::size_t live = 0;
+    qr::DescriptorBytes wire{};
+    qr::Nonce invite_id{};
+    for (const auto& i : a.owner->issued_invites()) {
+        if (i.issued == nullptr) continue;
+        ++live;
+        CHECK(i.joiner != nullptr);
+        wire = *i.issued;
+        qr::Descriptor d{};
+        CHECK(qr::verify_descriptor(wire, crypto, d, qr::Route::approved));
+        invite_id = d.invite_id;
+    }
+    CHECK(live == 1);
+    CHECK(a.approve_as(second.request).status == NearbyStatus::busy && a.request().present);
+    // While that device is on its way, no QR code for the group, and its
+    // invite is never read out to the phone or taken as a code.
+    CHECK(a.group_command(invite).status == GroupConfigurationStatus::refused);
+    GroupConfigurationCommand read{GroupConfigurationOperation::read_invite};
+    read.invite.invite_id = invite_id;
+    CHECK(a.group_command(read).status == GroupConfigurationStatus::stale);
+    GroupConfigurationResult pasted{};
+    for (std::size_t offset = 0; offset < wire.size;) {
+        GroupConfigurationCommand part{GroupConfigurationOperation::join};
+        part.invite.offset = static_cast<std::uint16_t>(offset);
+        part.invite.total_bytes = static_cast<std::uint16_t>(wire.size);
+        part.invite.size = static_cast<std::uint8_t>(std::min(part.invite.bytes.size(), wire.size - offset));
+        std::copy_n(wire.bytes.begin() + offset, part.invite.size, part.invite.bytes.begin());
+        offset += part.invite.size;
+        pasted = k.group_command(part);
+    }
+    CHECK(pasted.status == GroupConfigurationStatus::refused && !k.owner->pending_join_now());
+
+    // Discoverable off takes the approval back, unless its join has started.
+    CHECK(!a.discoverable(group, GroupNearbyAction::off).on);
+    for (const auto& i : a.owner->issued_invites()) CHECK(i.issued == nullptr);
+    CHECK(!a.request().present);
+    ++groups_passed;
+}
+
+void full_and_no_place() {
+    scenario = "full group and no place";
+    Board a{25, "Admin"}, j{87, "Eve"};
+    Air air{{&a, &j}};
+    const auto group = a.create();
+    CHECK(a.discoverable(group, GroupNearbyAction::on).shown == Shown::yes);
+    // Four groups already on the joiner's board.
+    std::vector<GroupId> own;
+    for (const auto* label : {"One", "Two", "Three", "Four"}) own.push_back(j.create(label));
+    CHECK(j.search().searching);
+    air.run(3000);
+    CHECK(j.ask(j.found().token).status == NearbyStatus::full);
+    // The group fills up while the device waits.
+    Board k{88, "Kim"};
+    air.boards = {&a, &k};
+    const auto card = ask_first_group(air, a, k);
+    p::GroupPairIndex index(a.catalog, a.id.key);
+    CHECK(index.reopen() == p::GroupPairIndexError::none);
+    r::DurableGroupRoster roster(a.rosters, index, crypto, a.id.key, group, a.id.key);
+    CHECK(roster.reopen() == r::DurableRosterError::none);
+    std::array<std::uint8_t, r::kMaximumRosterBytes> bytes{};
+    r::DurableRosterSnapshot snapshot{};
+    CHECK(roster.snapshot(snapshot, bytes.data(), bytes.size()) == r::DurableRosterError::none);
+    r::Roster now{};
+    CHECK(r::decode(bytes.data(), snapshot.bytes, now) == r::FormatError::none);
+    while (now.member_count < r::kMaximumMembers) {
+        const Identity extra{static_cast<std::uint8_t>(100 + now.member_count)};
+        r::Roster next{};
+        CHECK(r::add_member(now, crypto, extra.key, "Extra " + std::to_string(now.member_count), next) &&
+              r::sign(next, a.id));
+        const auto size = r::encode(next, bytes.data(), bytes.size());
+        CHECK(size != 0 && roster.offer(bytes.data(), size).outcome == r::Outcome::accepted);
+        now = next;
+    }
+    CHECK(a.approve_as(card.request).status == NearbyStatus::full);
+    a.nearby->groups_changed();
+    air.run(100);
+    const auto shown = a.discoverable(group, GroupNearbyAction::read);
+    CHECK(shown.on && shown.shown == Shown::group_full && !a.request().present);
+    CHECK(k.search().searching);
+    air.run(12000);
+    CHECK(k.found().count == 0 && !k.found().searching);
+    ++groups_passed;
+}
+
+void discoverable_is_kept() {
+    scenario = "discoverable is kept";
+    Board a{26, "Admin"}, j{89, "Eve"};
+    Air air{{&a, &j}};
+    const auto unnamed = a.create("");
+    CHECK(a.discoverable(77, GroupNearbyAction::on).status == NearbyStatus::missing && !a.record);
+    CHECK(!a.discoverable(77, GroupNearbyAction::read).on);
+    CHECK(a.discoverable(unnamed, GroupNearbyAction::on).status == NearbyStatus::invalid_name && !a.record);
+    const auto group = a.create();
+    CHECK(!a.discoverable(group, GroupNearbyAction::read).on);
+    a.save_fails = true;
+    CHECK(a.discoverable(group, GroupNearbyAction::on).status == NearbyStatus::uncertain);
+    CHECK(!a.discoverable(group, GroupNearbyAction::read).on);
+    a.save_fails = false;
+    CHECK(a.discoverable(group, GroupNearbyAction::on).shown == Shown::yes && a.saves == 1);
+    CHECK(a.discoverable(group, GroupNearbyAction::on).shown == Shown::yes && a.saves == 1);  // not written again
+    a.start();
+    air.run(100);
+    CHECK(a.discoverable(group, GroupNearbyAction::read).shown == Shown::yes);
+    // Not readable at the start: read again later, never taken as none.
+    a.load_fails = true;
+    a.start();
+    CHECK(a.discoverable(group, GroupNearbyAction::read).status == NearbyStatus::uncertain);
+    a.load_fails = false;
+    air.run(6000);
+    CHECK(a.discoverable(group, GroupNearbyAction::read).shown == Shown::yes);
+    // Identity or records not readable for a while: silent, but not forgotten.
+    a.platform.ready = false;
+    a.nearby->groups_changed();
+    air.run(100);
+    CHECK(a.discoverable(group, GroupNearbyAction::read).shown == Shown::no);
+    CHECK(j.search().searching);
+    air.run(3000);
+    CHECK(j.found().count == 0);
+    a.platform.ready = true;
+    air.run(6000);
+    CHECK(a.discoverable(group, GroupNearbyAction::read).shown == Shown::yes);
+    // Any other record reads as none.
+    for (std::size_t i = 0; i < kDiscoverableRecordBytes; ++i) {
+        auto kept = *a.record;
+        (*a.record)[i] ^= 0x10;
+        a.start();
+        CHECK(!a.discoverable(group, GroupNearbyAction::read).on);
+        *a.record = kept;
+    }
+    a.start();
+    // Off is off at once, also when it cannot be kept.
+    a.save_fails = true;
+    CHECK(a.discoverable(group, GroupNearbyAction::off).status == NearbyStatus::uncertain);
+    CHECK(!a.discoverable(group, GroupNearbyAction::read).on);
+    a.save_fails = false;
+    CHECK(a.discoverable(group, GroupNearbyAction::on).on);
+    // Stop Trust ends it, in the record too.
+    auto listed = a.group_command({GroupConfigurationOperation::read_roster});
+    if (listed.scope.group_id != group) {
+        GroupConfigurationCommand other{GroupConfigurationOperation::read_roster};
+        other.read.slot = 1;
+        listed = a.group_command(other);
+    }
+    CHECK(listed.scope.group_id == group);
+    CHECK(a.group_command({GroupConfigurationOperation::stop_trust, 0, listed.scope}).status ==
+          GroupConfigurationStatus::ok);
+    a.nearby->groups_changed();
+    air.run(100);
+    CHECK(!a.discoverable(group, GroupNearbyAction::read).on);
+    a.start();
+    CHECK(!a.discoverable(group, GroupNearbyAction::read).on);
+    CHECK(std::all_of(a.record->begin() + 8, a.record->begin() + 40, [](std::uint8_t b) { return b == 0; }));
+    ++groups_passed;
+}
+
+void deny_and_cancel() {
+    scenario = "deny, cancel and expiry";
+    Board a{27, "Admin"}, j{90, "Eve"};
+    Air air{{&a, &j}};
+    const auto group = a.create();
+    CHECK(a.discoverable(group, GroupNearbyAction::on).status == NearbyStatus::ok);
+    CHECK(j.asked().ask == Ask::none);
+    CHECK(j.ask({1}).status == NearbyStatus::stale);
+    const auto card = ask_first_group(air, a, j);
+    CHECK(a.deny(card.request ^ 1).status == NearbyStatus::missing);
+    CHECK(a.deny(card.request).group == group && !a.request().present);
+    air.run(5000);
+    CHECK(j.asked().ask == Ask::not_approved);
+    j.name.clear();  // a board without a name cannot ask
+    air.run(16000);
+    CHECK(j.search().searching);
+    air.run(5000);
+    CHECK(j.found().present && j.ask(j.found().token).status == NearbyStatus::invalid_name);
+    j.name = "Eve";
+    air.run(16000);
+    (void)ask_first_group(air, a, j);
+    CHECK(j.phone_command({Op::cancel_ask}).status == NearbyStatus::ok && j.asked().ask == Ask::none);
+    air.run(300000);
+    CHECK(!a.request().present);
+    ++groups_passed;
+}
+
+void phone_gone() {
+    scenario = "the phone goes away";
+    Board a{28, "Admin"}, j{91, "Eve"};
+    Air air{{&a, &j}};
+    const auto group = a.create();
+    CHECK(a.discoverable(group, GroupNearbyAction::on).status == NearbyStatus::ok);
+    auto card = ask_first_group(air, a, j);
+    const auto context = j.phone.state.context;
+    const auto drop = [&](Board& b) { b.phone.state.phase = DeviceNamePhase::disconnected; };
+    const auto back = [&](Board& b) {
+        b.phone.state.phase = DeviceNamePhase::connected;
+        ++b.phone.state.context.transport_generation;
+        ++b.phone.state.context.session_nonce;
+    };
+    // A short drop: the request goes on, and an approval in it still joins.
+    drop(j);
+    air.run(60000);
+    CHECK(j.nearby->execute(context, {Op::ask_status}).status == NearbyStatus::unavailable);
+    CHECK(a.request().present && a.approve_as(card.request).status == NearbyStatus::ok);
+    air.run(5000);
+    back(j);
+    air.run(20);
+    CHECK(j.asked().ask == Ask::joining && j.owner->pending_join_now());
+    CHECK(member(finish_join(air, a, j), j.id.key) == "Eve");
+    // A long one ends the request.
+    Board k{92, "Kim"};
+    expire_pending(air);
+    air.boards = {&a, &k};
+    card = ask_first_group(air, a, k);
+    drop(k);
+    air.run(125000);
+    back(k);
+    air.run(20);
+    CHECK(k.asked().ask == Ask::none && k.found().count == 0);
+    CHECK(a.approve_as(card.request).status == NearbyStatus::ok);
+    air.run(5000);
+    CHECK(!k.owner->pending_join_now());
+    CHECK(!a.discoverable(group, GroupNearbyAction::off).on);
+    air.run(180000);
+    CHECK(a.discoverable(group, GroupNearbyAction::on).on);
+    // Another owner of the board sees nothing of the last one's requests, but
+    // the group stays discoverable: that belongs to the board.
+    Board m{93, "Mia"};
+    air.boards = {&a, &m};
+    card = ask_first_group(air, a, m);
+    ++m.phone.state.context.owner_generation;
+    CHECK(m.nearby->execute(m.phone.state.context, {Op::ask_status}).status == NearbyStatus::unavailable);
+    ++a.phone.state.context.owner_generation;
+    air.run(100);
+    CHECK(m.asked().ask == Ask::none && !a.request().present);
+    CHECK(a.discoverable(group, GroupNearbyAction::read).shown == Shown::yes);
+    ++groups_passed;
+}
+
+void stale_frames_do_not_go() {
+    scenario = "a frame whose reason ended does not go";
+    Board a{29, "Admin"}, j{94, "Eve"};
+    const auto group = a.create();
+    CHECK(a.discoverable(group, GroupNearbyAction::on).status == NearbyStatus::ok);
+    CHECK(j.search().searching);
+    w::AnswerBuffer frame{};
+    std::size_t size = 0;
+    CHECK(j.nearby->next_frame(1100, frame, size) && size != 0 && j.nearby->launch_allowed());
+    CHECK(a.nearby->on_frame(frame.data(), size, 1100));
+    CHECK(!j.search(false).searching && !j.nearby->launch_allowed());
+    for (std::uint64_t at = 1100; !a.nearby->next_frame(at, frame, size); at += 20) CHECK(at < 5000);
+    CHECK(a.nearby->launch_allowed());
+    CHECK(!a.discoverable(group, GroupNearbyAction::off).on && !a.nearby->launch_allowed());
+    CHECK(!a.nearby->next_frame(9000, frame, size));
+    // People nearby's own frames are not taken.
+    w::Probe people{};
+    people.ask = w::kAskPeople;
+    people.id.fill(1);
+    std::array<std::uint8_t, w::kMaxFrameBytes> b{};
+    size = w::encode(people, b.data(), b.size());
+    CHECK(size != 0 && !a.nearby->on_frame(b.data(), size, 9000));
+    ++groups_passed;
+}
+
+void odd_commands() {
+    scenario = "odd commands";
+    std::array<std::uint8_t, kConfigurationPayloadBytes> b{};
+    GroupNearbyCommand none{Op::discoverable};
+    CHECK(!encode_group_nearby_command(none, b.data(), b.size()).encoded());  // no group
+    CHECK(!encode_group_nearby_command({Op::ask}, b.data(), b.size()).encoded());
+    CHECK(!encode_group_nearby_command({Op::deny}, b.data(), b.size()).encoded());
+    CHECK(!encode_group_nearby_command({Op::ask_status}, b.data(), 7).encoded());
+    CHECK(!encode_group_nearby_command({Op::ask_status}, nullptr, 8).encoded());
+    CHECK(encode_group_nearby_command({Op::ask_status}, b.data(), b.size()).encoded_bytes == 8);
+    for (std::size_t i = 0; i < 8; ++i) {
+        auto odd = b;
+        odd[i] ^= 0x40;
+        CHECK(!decode_group_nearby_command(odd.data(), 8).decoded());
+    }
+    const std::array<std::uint8_t, 9> search{'O', 'T', 'G', 'C', 1, 21, 0, 0, 2};
+    CHECK(!decode_group_nearby_command(search.data(), search.size()).decoded());
+    std::array<std::uint8_t, 17> long_name{'O', 'T', 'G', 'C', 1, 27, 0, 0, 1};
+    long_name[16] = 33;
+    CHECK(!decode_group_nearby_command(long_name.data(), long_name.size()).decoded());
+    // Operations next to these belong to the other group commands.
+    for (const std::uint8_t op : {19, 29}) {
+        const std::array<std::uint8_t, 8> other{'O', 'T', 'G', 'C', 1, op, 0, 0};
+        CHECK(!is_group_nearby_payload(other.data(), other.size()));
+    }
+    // A code only with a running request; a joined group only with its admin.
+    GroupNearbyResult r{Op::ask_status, NearbyStatus::ok};
+    CHECK(encode_group_nearby_result(r, b.data(), b.size()).encoded());
+    r.code = {'K', '7', '4', '2'};
+    CHECK(!encode_group_nearby_result(r, b.data(), b.size()).encoded());
+    r.ask = Ask::code_ready;
+    CHECK(encode_group_nearby_result(r, b.data(), b.size()).encoded());
+    r.code[1] = ' ';
+    CHECK(!encode_group_nearby_result(r, b.data(), b.size()).encoded());
+    r.code = {};
+    r.ask = Ask::joining;
+    CHECK(!encode_group_nearby_result(r, b.data(), b.size()).encoded());
+    ++groups_passed;
+}
+}  // namespace
+
+int main() {
+    approved_name_is_the_name_that_joins();
+    names_on_approval();
+    a_join_settled_later();
+    one_join_at_a_time();
+    full_and_no_place();
+    discoverable_is_kept();
+    deny_and_cancel();
+    phone_gone();
+    stale_frames_do_not_go();
+    odd_commands();
+    std::cout << "PASS: " << groups_passed << " groups nearby board scenario groups\n";
+}

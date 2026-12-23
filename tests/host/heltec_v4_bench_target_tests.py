@@ -149,27 +149,45 @@ def without_lora_link_test(source: str) -> str:
     # A11 step 1: the radio runtime blocks are guarded by OPENTRAIL_RADIO_RUNTIME
     # (Link Test or V1 production) under the same exact-block rule.
     # D-374: the gateway build (radio runtime plus the dev-0 link) the same way.
+    # OT-0658: groups nearby the same way, and as the only block allowed inside
+    # another one: exactly its guard, itself without a branch or a deeper block.
+    nested_guard = "#if OPENTRAIL_GROUPS_NEARBY"
     flags = ("OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_RADIO_RUNTIME", "OPENTRAIL_LORA_F7_PHONE_TEST",
-             "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_GATEWAY")
+             "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_GATEWAY", "OPENTRAIL_GROUPS_NEARBY")
     guards = {f"#if {flag}" for flag in flags}
     guards.add("#if OPENTRAIL_LORA_F7_PHONE_TEST || OPENTRAIL_LORA_F6_PHONE_TEST")
-    kept, inside = [], False
+    kept, inside, nested = [], False, False
     for line in source.splitlines(keepends=True):
         directive = line.strip()
         if not inside:
             if directive in guards:
-                inside = True
+                inside, opened = True, directive
                 continue
             require(all(flag not in line for flag in flags),
                     "LoRa link test flag used outside an exact opt-in block")
             kept.append(line)
             continue
+        if directive == nested_guard and not nested and opened != nested_guard:
+            nested = True
+            continue
         require(not directive.startswith(("#if", "#else", "#elif")),
                 "LoRa link test blocks must not nest or branch")
+        if nested and directive.startswith("#endif"):
+            nested = False
+            continue
         if directive.startswith("#endif"):
             inside = False
     require(not inside, "LoRa link test block not closed")
     return "".join(kept)
+
+
+def without_groups_nearby(source: str) -> str:
+    # OT-0658: what every build without groups nearby compiles. The exact-text
+    # checks of the V1 radio paths apply to this.
+    guard = r"^[ ]*#if OPENTRAIL_GROUPS_NEARBY[ ]*\n(?:(?![ ]*#(?:if|el)).*\n)*?[ ]*#endif\b.*\n"
+    kept = re.sub(guard, "", source, flags=re.MULTILINE)
+    require("OPENTRAIL_GROUPS_NEARBY" not in kept, "groups nearby must stand in exact blocks of its own")
+    return kept
 
 
 def test_lora_link_test_filter() -> None:
@@ -181,7 +199,15 @@ def test_lora_link_test_filter() -> None:
     combined = phone.replace("OPENTRAIL_LORA_F7_PHONE_TEST",
                              "OPENTRAIL_LORA_F7_PHONE_TEST || OPENTRAIL_LORA_F6_PHONE_TEST")
     require(without_lora_link_test(combined) == "a\nb\n", "exact shared phone test block must be removed")
+    nested = "a\n#if OPENTRAIL_RADIO_RUNTIME\nx\n#if OPENTRAIL_GROUPS_NEARBY\ny\n#endif\nz\n#endif\nb\n"
+    require(without_lora_link_test(nested) == "a\nb\n", "the exact groups nearby block may stand inside another block")
+    require(without_groups_nearby(nested) == nested.replace("#if OPENTRAIL_GROUPS_NEARBY\ny\n#endif\n", ""),
+            "exactly the groups nearby block must be removed")
     for bypass in (
+        nested.replace("GROUPS_NEARBY", "GROUPS_NEARBY || 1"),
+        nested.replace("\ny\n", "\ny\n#else\nw\n"),
+        nested.replace("\ny\n", "\n#if 1\ny\n#endif\n"),
+        nested.replace("\ny\n", "\n#if OPENTRAIL_GROUPS_NEARBY\ny\n#endif\n"),
         combined.replace("OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_LORA_F6_PHONE_TEST || 1"),
         "#if OPENTRAIL_LORA_LINK_TEST\nx\n#else\nRadioLib y;\n#endif\n",
         "#if OPENTRAIL_LORA_LINK_TEST || 1\nSX126 z;\n#endif\n",
@@ -284,6 +310,17 @@ def admitted_target_sources(cmake: str) -> list[str]:
             len(lora_tokens) == 43 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
             "LoRa link test sources must remain exact and opt-in")
     ordinary = ordinary[:lora_start] + ordinary[lora_end:]
+    # Groups nearby (OT-0658) adds exactly its sources, only with its switch.
+    nearby_start = ordinary.index("if(OPENTRAIL_RADIO_RUNTIME AND OPENTRAIL_GROUPS_NEARBY)")
+    nearby_end = ordinary.index("endif()", nearby_start) + len("endif()")
+    require(set(re.findall(pattern, ordinary[nearby_start:nearby_end])) ==
+            {"board_group_nearby_runtime.cpp", "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby.cpp",
+             "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby_crypto.cpp",
+             "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby_board.cpp",
+             "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_group_nearby_configuration.cpp"} and
+            "list(APPEND OPENTRAIL_LORA_SOURCES" in ordinary[nearby_start:nearby_end],
+            "the groups nearby sources must stay exact and behind their switch")
+    ordinary = ordinary[:nearby_start] + ordinary[nearby_end:]
     # F12 B12: the power-cut hold adds exactly two sources, only to a Link Test image.
     cut_start = ordinary.index("if(OPENTRAIL_LORA_LINK_TEST AND OPENTRAIL_F12_CUT_TEST)")
     cut_end = ordinary.index("endif()", cut_start) + len("endif()")
@@ -490,6 +527,10 @@ def test_contract() -> None:
         "main/heltec_board_check.hpp",
         # D-383: no board pair in V1 production firmware.
         "main/board_pair_policy.hpp",
+        # Groups nearby with request to join (OT-0658), only with its switch.
+        "main/board_group_nearby_runtime.cpp",
+        "main/board_group_nearby_runtime.hpp",
+        "main/group_nearby_storage.hpp",
         # D-374, D-385: the gateway build (Wi-Fi and the dev-0 link to Trail-Server).
         "main/gateway_link_runtime.cpp",
         "main/gateway_link_runtime.hpp",
@@ -3969,7 +4010,7 @@ def test_pairing_queued_launch_behavior():
 
 
 def test_f5_messaging_runtime_surface() -> None:
-    app = SOURCE.read_text(encoding="utf-8")
+    app = without_groups_nearby(SOURCE.read_text(encoding="utf-8"))
     owner = (TARGET / "main/board_messaging_runtime.cpp").read_text(encoding="utf-8")
     storage = (TARGET / "main/pairing_nvs_storage.hpp").read_text(encoding="utf-8")
     gate = app[app.index("bool lora_transmit_permitted("):app.index("#endif", app.index("bool lora_transmit_permitted("))]
@@ -4248,6 +4289,42 @@ def test_radio_hal_spi_never_allocates_per_transfer() -> None:
             "the heartbeat must log internal and DMA heap and SPI failures (I-347)")
 
 
+def test_groups_nearby_switch() -> None:
+    # OT-0658: groups nearby is not in V1. Off by default, refused in a V1
+    # production build, and every use in the target is behind the switch.
+    cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
+    component = MAIN_CMAKE.read_text(encoding="utf-8")
+    require(bool(re.search(r'option\(OPENTRAIL_GROUPS_NEARBY "[^"]+" OFF\)', cmake)),
+            "groups nearby must be a default-off build switch")
+    require("if(OPENTRAIL_GROUPS_NEARBY AND NOT OPENTRAIL_RADIO_RUNTIME)" in cmake and
+            "OPENTRAIL_GROUPS_NEARBY=$<BOOL:${OPENTRAIL_GROUPS_NEARBY}>" in component,
+            "groups nearby needs the radio runtime and one define for the whole target")
+    guard = re.compile(r"#\s*(if|ifdef|ifndef|else|elif|endif)\b(.*)")
+    for name in ("app_main.cpp", "board_group_join_runtime.cpp", "companion_group_runtime.cpp",
+                 "companion_nimble_gatt.cpp", "board_device_features.hpp"):
+        stack: list[bool] = []
+        for line in (TARGET / "main" / name).read_text(encoding="utf-8").splitlines():
+            directive = guard.match(line.strip())
+            if directive is None:
+                require(any(stack) or line.strip().startswith("//") or
+                        re.search(r"board_group_nearby_runtime|group_nearby_|companion_group_nearby", line) is None,
+                        f"{name}: groups nearby code outside its switch: {line.strip()}")
+            elif directive[1] in {"if", "ifdef", "ifndef"}:
+                stack.append(directive[1] == "if" and "OPENTRAIL_GROUPS_NEARBY" in directive[2] and
+                             "!OPENTRAIL_GROUPS_NEARBY" not in directive[2])
+            elif directive[1] == "endif":
+                stack.pop()
+            else:
+                stack[-1] = False
+    # Factory reset erases the kept choice in every build, also one that no
+    # longer has the feature.
+    reset = (TARGET / "main/heltec_v4_factory_reset_storage.cpp").read_text(encoding="utf-8")
+    storage = (TARGET / "main/group_nearby_storage.hpp").read_text(encoding="utf-8")
+    require("kGroupNearbyNvsNamespace" in reset and "OPENTRAIL_GROUPS_NEARBY" not in reset and
+            'kGroupNearbyNvsNamespace[] = "ot_grpnear_v1"' in storage,
+            "factory reset must erase the discoverable choice in every build")
+
+
 def test_v1_production_radio_runtime() -> None:
     # A11 step 1 (D-372): OPENTRAIL_V1_PRODUCTION builds the radio, chats,
     # groups and pairing without Link Test; the #301 guard still refuses every
@@ -4261,7 +4338,7 @@ def test_v1_production_radio_runtime() -> None:
     require(switches is not None and set(switches[1].split()) == {
         "OPENTRAIL_CONNECTION_DIAGNOSTICS", "OPENTRAIL_CONFIRMATION_EVALUATION",
         "OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_LORA_F7_TEXT_TEST", "OPENTRAIL_LORA_F7_PHONE_TEST",
-        "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_F12_CUT_TEST"},
+        "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_F12_CUT_TEST", "OPENTRAIL_GROUPS_NEARBY"},
             "V1 production must refuse every bench switch")
     require('MeshTrail V1 production rejects enabled bench switches' in cmake,
             "the refusal must name the enabled bench switches")
@@ -4466,7 +4543,7 @@ def test_signed_usb_update_path() -> None:
 
 
 def main() -> int:
-    tests = (test_contract, test_lora_link_test_filter, test_executed_oled_startup_flash_plan,
+    tests = (test_contract, test_groups_nearby_switch, test_lora_link_test_filter, test_executed_oled_startup_flash_plan,
              test_physical_flash_plan, test_recovery_partition_layout,
              test_protected_storage_candidate_plan,
              test_authorization_nvs_backend_surface,

@@ -1090,7 +1090,9 @@ discovery::ApproveStatus ConfigurationGroupOwner::approve_joiner(std::uint64_t g
         // It keeps its listed name, so that is the only one to approve.
         if (name.size() != listed.size || !std::equal(name.begin(), name.end(), listed.bytes.begin()))
             return Result::invalid;
-    } else if (std::any_of(held.members.begin(), held.members.begin() + held.member_count,
+    } else if (!protocol::discovery::valid_name(reinterpret_cast<const std::uint8_t*>(name.data()), name.size(),
+                                                roster::kMaximumAliasBytes) ||
+               std::any_of(held.members.begin(), held.members.begin() + held.member_count,
                            [&](const roster::Member& m) {
                                return m.alias_bytes == name.size() &&
                                       std::equal(name.begin(), name.end(), m.alias.begin());
