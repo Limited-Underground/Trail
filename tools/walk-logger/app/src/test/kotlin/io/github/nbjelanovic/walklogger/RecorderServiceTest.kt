@@ -37,7 +37,9 @@ class RecorderServiceTest {
             try {
                 shadowOf(it).idle()
             } catch (e: IllegalStateException) {
-                if (e.message != "Looper is quitting") throw e // a destroyed service ends its thread
+                // A destroyed service ends its thread, sometimes between the check above and here.
+                val ended = e.message == "Looper is quitting" || e.message.orEmpty().endsWith("Is handler thread dead?")
+                if (!ended) throw e
             }
         }
     }
@@ -86,6 +88,25 @@ class RecorderServiceTest {
         idle()
         assertTrue("resumed" in files(".csv").single().readText())
         assertNotNull(RecorderService.status)
+        second.destroy()
+        idle()
+    }
+
+    @Test fun `an open walk from an older version is left alone`() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        val first = Robolectric.buildService(RecorderService::class.java, Intent(RecorderService.START)).create().startCommand(0, 1)
+        idle()
+        first.destroy()
+        idle()
+        val old = files(".csv").single()
+        val older = old.resolveSibling("walk-2026-01-01-000000.csv")
+        assertTrue(old.renameTo(older))
+        older.writeText("utc_ms,kind\n1000,start\n")
+        app.getSharedPreferences("walk", 0).edit().putString("open_file", older.name).commit()
+        val second = Robolectric.buildService(RecorderService::class.java, Intent(RecorderService.START)).create().startCommand(0, 1)
+        idle()
+        assertEquals("utc_ms,kind\n1000,start\n", older.readText())
+        assertEquals(2, files(".csv").size)
         second.destroy()
         idle()
     }

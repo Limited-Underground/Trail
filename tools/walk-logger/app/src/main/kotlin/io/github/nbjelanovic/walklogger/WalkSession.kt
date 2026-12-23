@@ -10,7 +10,8 @@ val PLACES = listOf(
     "Home spot", "Camper corner", "Building",
     "Street", "Switchback", "Test stop",
     "High point", "Back end", "Valley low",
-    "Property corner", "Pines start", "Pines end",
+    "Solar arch", "Photo spot", "Property corner",
+    "Pines start", "Pines end",
 )
 
 /** How long to stand still after a mark, so that the position can be averaged. */
