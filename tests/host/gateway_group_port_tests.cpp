@@ -120,6 +120,7 @@ public:
     }
     companion::GroupConfigurationResult group_messages(const companion::GroupConfigurationCommand& c) noexcept override {
         last = c;
+        if (c.operation == companion::GroupConfigurationOperation::send_group_text) ++sent;
         companion::GroupConfigurationResult r{c.operation, messages};
         r.delivery = {c.text.group_id, c.text.number ? c.text.number : 17, 2, 1, 0, 1};
         return r;
@@ -128,7 +129,7 @@ public:
     bool ready{true};
     std::uint64_t ids{100}, joining{0};
     std::uint8_t invites{0};
-    unsigned wiped{0};
+    unsigned wiped{0}, sent{0};
     companion::GroupRecordsRoom room{companion::GroupRecordsRoom::room};
     companion::GroupConfigurationStatus messages{companion::GroupConfigurationStatus::ok};
     companion::GroupConfigurationCommand last{};
@@ -241,6 +242,12 @@ void invites() {
     b.platform.joining = g;
     CHECK(b.port.invite(g, "", again) == Code::busy);
     b.platform.joining = 0;
+    // The same while the invite they scanned is still live.
+    CHECK(b.port.invite(g, "", again) == Code::ok);
+    b.platform.joining = g;
+    CHECK(b.port.invite(g, "", again) == Code::busy);
+    b.platform.joining = 0;
+    CHECK(b.port.invite(g, "", again) == Code::ok);
     // The roster moves on while an invite is out: busy until it ends.
     const auto ana = b.join(g, 50);
     CHECK(b.port.invite(g, "", again) == Code::ok && b.port.remove(g, ana) == Code::ok);
@@ -261,6 +268,40 @@ void remove_member() {
     CHECK(b.port.remove(g, {1, 2, 3}) == Code::refused && b.port.remove(999, bo) == Code::not_found);
     b.rosters.fail = true;
     CHECK(b.port.remove(g, bo) == Code::uncertain);
+}
+
+// A member the gateway has no connection with and has not heard is removed all
+// the same: the new roster is signed and stored here.
+void remove_out_of_range() {
+    Bench b;
+    const auto g = b.create();
+    const auto bo = b.join(g, 51);
+    GroupInfo info{};
+    CHECK(b.port.info(g, info) == Code::ok && !info.members[1].connected && !info.members[1].heard_ago_s);
+    CHECK(b.port.remove(g, bo) == Code::ok);
+    CHECK(b.port.info(g, info) == Code::ok && info.version == 3 && info.member_count == 1);
+}
+
+// The same id again, as the server sends it after a lost result: run once.
+void repeated_ids() {
+    Bench b;
+    CommandDesk desk;
+    const auto run = [&](const std::string& json) {
+        Command c{};
+        CHECK(decode_command(json.data(), json.size(), c));
+        std::array<char, kResultBytes> out{};
+        return std::string(out.data(), desk.run(c, b.port, out.data(), out.size()));
+    };
+    const std::string create = R"({"type":"command","id":"c-1","command":"group.create","name":"Trip","rule":"off"})";
+    const auto made = run(create);
+    CHECK(made.find("\"ok\":true") != std::string::npos && run(create) == made);
+    std::array<std::uint64_t, kGroups> held{};
+    std::size_t count = 0;
+    CHECK(b.port.groups(held, count) == Code::ok && count == 1);
+    const std::string send = R"({"type":"command","id":"c-2","command":"group.send","group":")" + std::to_string(held[0]) +
+                             R"(","text":"Hello"})";
+    const auto sent = run(send);
+    CHECK(sent.find("\"ok\":true") != std::string::npos && run(send) == sent && b.platform.sent == 1);
 }
 
 void send_and_delivery() {
@@ -347,9 +388,11 @@ int main() {
     storage_failure_is_uncertain();
     invites();
     remove_member();
+    remove_out_of_range();
+    repeated_ids();
     send_and_delivery();
     end_and_forget();
     not_the_admin();
     authority();
-    std::printf("gateway group port: 8 groups passed\n");
+    std::printf("gateway group port: 10 groups passed\n");
 }

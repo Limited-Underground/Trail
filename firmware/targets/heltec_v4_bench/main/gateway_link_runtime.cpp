@@ -44,7 +44,6 @@ constexpr std::uint64_t kPositionScanMs = 5000, kPositionRepeatMs = 60000;
 constexpr std::size_t kReceiveBytes = 1024;
 constexpr std::size_t kFrameBytes = gw::kResultBytes + 14;
 constexpr std::uint64_t kRosterRetryMs = 5000;
-constexpr std::size_t kWaitingCommands = 4;
 
 std::atomic<bool> g_have_ip{false};
 std::atomic<bool> g_welcomed{false};
@@ -59,8 +58,7 @@ gw::Outbox* g_outbox = nullptr;
 // The server's commands on their way to the app task and the one result on its
 // way back (under g_lock), and each task's own working memory. In PSRAM.
 struct CommandState {
-    std::array<gw::Command, kWaitingCommands> waiting{};
-    std::size_t waiting_count{0};
+    gw::CommandQueue waiting{};
     std::array<char, gw::kResultBytes> result{};
     std::size_t result_size{0};
     // Link task only.
@@ -165,13 +163,14 @@ bool take_command(int sock, const char* json, std::size_t size) {
         ESP_LOGW(kTag, "command not readable bytes=%u", static_cast<unsigned>(size));
         return true;
     }
-    bool kept = false;
+    auto offer = gw::CommandQueue::Offer::busy;
     if (xSemaphoreTake(g_lock, portMAX_DELAY) == pdTRUE) {
-        kept = g_commands->waiting_count < kWaitingCommands;
-        if (kept) g_commands->waiting[g_commands->waiting_count++] = command;
+        // g_welcomed is of this link; g_server_dev1 is of the last welcome.
+        offer = g_commands->waiting.offer(command, g_welcomed.load() && g_server_dev1.load());
         xSemaphoreGive(g_lock);
     }
-    if (kept) return true;
+    if (offer == gw::CommandQueue::Offer::ignored) ESP_LOGW(kTag, "command ignored: no dev-1 welcome");
+    if (offer != gw::CommandQueue::Offer::busy) return true;
     std::array<char, 160> busy{};
     const auto n = gw::encode_failure(busy.data(), busy.size(), command.id_view(), gw::Code::busy);
     return n != 0 && send_frame(sock, gw::kOpText, reinterpret_cast<const std::uint8_t*>(busy.data()), n);
@@ -310,7 +309,7 @@ void link_task(void*) {
         if (xSemaphoreTake(g_lock, portMAX_DELAY) == pdTRUE) {
             g_outbox->link_lost();
             // The server sends a command without a result again, same id.
-            g_commands->waiting_count = 0;
+            g_commands->waiting.clear();
             g_commands->result_size = 0;
             xSemaphoreGive(g_lock);
         }
@@ -433,8 +432,8 @@ void serve_commands(std::uint64_t now, companion::GroupMemberMessenger* messenge
     if (!groups.backend || !groups.owner || !groups.authority) return;
     bool have = false;
     if (xSemaphoreTake(g_lock, 0) != pdTRUE) return;
-    if (g_commands->waiting_count && g_commands->result_size == 0) {
-        g_commands->running = g_commands->waiting[0];
+    if (const auto* next = g_commands->waiting.next(); next && g_commands->result_size == 0) {
+        g_commands->running = *next;
         have = true;
     }
     xSemaphoreGive(g_lock);
@@ -465,9 +464,7 @@ void serve_commands(std::uint64_t now, companion::GroupMemberMessenger* messenge
         if (xSemaphoreTake(g_lock, portMAX_DELAY) == pdTRUE) {
             // Gone from the queue meanwhile: the link was lost, and the server
             // asks again (a change is remembered by the desk).
-            if (g_commands->waiting_count && g_commands->waiting[0].id_view() == command.id_view()) {
-                std::move(g_commands->waiting.begin() + 1, g_commands->waiting.end(), g_commands->waiting.begin());
-                --g_commands->waiting_count;
+            if (g_commands->waiting.finish(command.id_view())) {
                 std::copy_n(g_commands->answer.begin(), size, g_commands->result.begin());
                 g_commands->result_size = size;
             }

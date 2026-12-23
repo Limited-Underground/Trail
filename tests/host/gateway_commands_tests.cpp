@@ -312,6 +312,49 @@ struct Sink final : RosterWatch::Sink {
     }
 };
 
+// A new boot starts with an empty memory: the contract's reason for `boot`.
+void new_boot() {
+    Port port;
+    const auto create = command("group.create", R"(,"name":"Trip","rule":"off")", "c9");
+    CommandDesk before, after;
+    const auto first = run(before, port, create);
+    const auto calls = port.calls;
+    CHECK(run(before, port, create) == first && port.calls == calls);
+    static_cast<void>(run(after, port, create));
+    CHECK(port.calls > calls);
+}
+
+void queue() {
+    CommandQueue q;
+    const auto offer = [&q](const std::string& id, bool dev1 = true) {
+        Command c{};
+        CHECK(decode(command("group.list", "", id), c));
+        return q.offer(c, dev1);
+    };
+    using Offer = CommandQueue::Offer;
+    // Without a dev-1 welcome nothing is kept, not even with room.
+    CHECK(offer("x", false) == Offer::ignored && !q.next());
+    for (const char* id : {"1", "2", "3", "4"}) CHECK(offer(id) == Offer::kept);
+    CHECK(offer("5") == Offer::busy && offer("5", false) == Offer::ignored);
+    CHECK(q.next()->id_view() == "1" && !q.finish("2") && q.finish("1") && q.next()->id_view() == "2");
+    CHECK(offer("5") == Offer::kept && offer("6") == Offer::busy);
+    for (const char* id : {"2", "3", "4", "5"}) CHECK(q.finish(id));
+    CHECK(!q.next() && !q.finish("5"));
+    // The link is lost while a command runs: its result goes nowhere.
+    CHECK(offer("7") == Offer::kept);
+    q.clear();
+    CHECK(!q.finish("7") && offer("7") == Offer::kept);
+}
+
+// Planned additions to dev-1 (docs/security/GROUPS_NEARBY_V1.md), not built.
+void not_built_yet() {
+    CommandDesk desk;
+    Port port;
+    for (const char* name : {"group.discoverable", "join.list", "join.approve", "join.deny"})
+        CHECK(run(desk, port, command(name, R"(,"request":"1")", "n")) == failed("unsupported", "n"));
+    CHECK(port.calls == 0);
+}
+
 void events() {
     Port port;
     port.held = {group(5)};
@@ -365,7 +408,10 @@ int main() {
     results();
     largest();
     repeats();
+    new_boot();
+    queue();
+    not_built_yet();
     events();
     hello();
-    std::printf("gateway commands: 7 groups passed\n");
+    std::printf("gateway commands: 10 groups passed\n");
 }

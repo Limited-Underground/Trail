@@ -18,7 +18,7 @@ The link is as open as dev-0: plain, LAN only, no sign-in. With commands, whoeve
   - `protocol`: `"dev-1"`.
   - `boot`: 8 lowercase hex characters, new each time the board starts.
 - A server that knows this contract answers `welcome` with `protocol: "dev-1"`. It sends commands only to a gateway whose `hello` said `dev-1`.
-- The gateway sends `event` messages only after a `welcome` that said `dev-1`.
+- The gateway sends `event` messages only after a `welcome` that said `dev-1`. Until the present link has had that `welcome`, it ignores commands: it does not run them and sends no result.
 - New commands and new optional fields can be added within dev-1. A gateway answers a command it does not have with `unsupported`; both sides ignore fields they do not know.
 
 ## Commands

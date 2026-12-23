@@ -129,6 +129,26 @@ private:
     InviteInfo invite_{};
 };
 
+// Commands waiting for the app task, in the order they came. The caller locks.
+class CommandQueue {
+public:
+    static constexpr std::size_t kWaiting = 4;
+    enum class Offer : std::uint8_t { kept, busy, ignored };
+    // `dev1`: this link's welcome said dev-1. Without it a command is ignored:
+    // not run and not answered. `busy`: no room, answer Code::busy.
+    [[nodiscard]] Offer offer(const Command& command, bool dev1);
+    // The next command; it keeps its place until finish().
+    [[nodiscard]] const Command* next() const { return count_ ? &waiting_[0] : nullptr; }
+    // Takes the next command off if it is still this one. False when it is not:
+    // the link was lost meanwhile, and its result is not sent.
+    [[nodiscard]] bool finish(std::string_view id);
+    void clear() { count_ = 0; }
+
+private:
+    std::array<Command, kWaiting> waiting_{};
+    std::size_t count_{0};
+};
+
 enum class EventKind : std::uint8_t { joined, left, ended };
 struct GroupEvent {
     EventKind kind{EventKind::joined};

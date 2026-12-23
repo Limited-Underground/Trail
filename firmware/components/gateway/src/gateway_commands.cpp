@@ -389,6 +389,20 @@ std::size_t invite_code(char* out, std::size_t capacity, const std::uint8_t* inv
     return w.done();
 }
 
+CommandQueue::Offer CommandQueue::offer(const Command& command, bool dev1) {
+    if (!dev1) return Offer::ignored;
+    if (count_ == kWaiting) return Offer::busy;
+    waiting_[count_++] = command;
+    return Offer::kept;
+}
+
+bool CommandQueue::finish(std::string_view id) {
+    if (!count_ || waiting_[0].id_view() != id) return false;
+    std::move(waiting_.begin() + 1, waiting_.end(), waiting_.begin());
+    --count_;
+    return true;
+}
+
 std::size_t CommandDesk::run(const Command& command, GroupPort& port, char* out, std::size_t capacity) {
     const auto id = command.id_view();
     if (id.empty()) return 0;
