@@ -181,15 +181,18 @@ class V1GroupChatTest {
         assertFalse(h.session.busy)
     }
 
-    @Test fun aDeliveryTheBoardNoLongerKeepsEndsAsNotConfirmed() {
+    @Test fun aDeliveryTheBoardNoLongerKeepsEndsAsNotDelivered() {
         val h = Harness()
         h.session.sendText(5uL, "Hi")
         h.reply(sendResult(5uL, 9u, total = 2, noPair = 0))
         h.session.poll()
+        h.reply(deliveryResult(5uL, 9u, total = 2, noPair = 0, delivered = 1, failed = 0))
+        h.session.poll()
+        // D-377 part 2: "missing" means the device evicted the text; the member still waiting did not get it.
         h.reply(header(12, 5))
         val m = h.store.messages.single()
         assertTrue(m.deliveryFinal)
-        assertEquals("Delivery not confirmed", V1GroupChatRules.deliveryText(m))
+        assertEquals("Delivered to 1 of 2 · 1 not delivered", V1GroupChatRules.deliveryText(m))
         assertTrue(V1GroupChatRules.failed(m))
         // A text with no member to go to is final at once.
         h.session.sendText(5uL, "Hello?")
@@ -200,13 +203,63 @@ class V1GroupChatTest {
         h.session.sendText(5uL, "Anyone?")
         h.reply(sendResult(5uL, 20u, total = 0, noPair = 0))
         assertEquals(GROUP_TEXT_NO_OTHER_MEMBERS, V1GroupChatRules.deliveryText(h.store.messages.last()))
-        // Old sends stop being asked about.
+    }
+
+    @Test fun aTextPastTheWatchWaitsForItsMembersAndIsAskedAboutNowAndThen() {
+        // D-377 part 2: the device keeps the text and sends it again when the member is heard. It is not given up.
+        val h = Harness()
         h.session.sendText(5uL, "Late")
-        h.reply(sendResult(5uL, 11u, total = 1, noPair = 0))
+        h.reply(sendResult(5uL, 11u, total = 2, noPair = 0))
         h.now += V1GroupChatRules.DELIVERY_WATCH_MS + 1
         h.session.poll()
+        assertEquals(12, h.lastOperation())
+        h.reply(deliveryResult(5uL, 11u, total = 2, noPair = 0, delivered = 0, failed = 0))
+        val waiting = h.store.messages.single()
+        assertTrue(waiting.waiting)
+        assertFalse(waiting.deliveryFinal)
+        assertEquals("Not delivered yet · 2 waiting", V1GroupChatRules.deliveryText(waiting))
+        assertFalse(V1GroupChatRules.failed(waiting))
+        // D-276 still holds: no member answered within the watch, so it counts toward a send pause.
+        assertTrue(V1GroupChatRules.unanswered(waiting))
+        // Until the next recheck the polls read new texts.
+        h.session.poll()
         assertEquals(11, h.lastOperation())
-        assertTrue(h.store.messages.last().deliveryFinal)
+        h.reply(header(11, 5))
+        h.now += V1GroupChatRules.DELIVERY_RECHECK_MS
+        h.session.poll()
+        assertEquals(12, h.lastOperation())
+        h.reply(deliveryResult(5uL, 11u, total = 2, noPair = 0, delivered = 1, failed = 0))
+        assertEquals("Delivered to 1 of 2 · 1 waiting", V1GroupChatRules.deliveryText(h.store.messages.single()))
+        h.now += V1GroupChatRules.DELIVERY_RECHECK_MS
+        h.session.poll()
+        // 24 h of the device's running time later it says failed.
+        h.reply(deliveryResult(5uL, 11u, total = 2, noPair = 0, delivered = 1, failed = 1))
+        val done = h.store.messages.single()
+        assertTrue(done.deliveryFinal)
+        assertEquals("Delivered to 1 of 2 · 1 not delivered", V1GroupChatRules.deliveryText(done))
+        h.now += V1GroupChatRules.DELIVERY_RECHECK_MS
+        h.session.poll()
+        assertEquals(11, h.lastOperation())
+    }
+
+    @Test fun waitingTextsAreAskedAboutInTurn() {
+        val h = Harness()
+        h.session.sendText(5uL, "One")
+        h.reply(sendResult(5uL, 1u, total = 1, noPair = 0))
+        h.session.sendText(5uL, "Two")
+        h.reply(sendResult(5uL, 2u, total = 1, noPair = 0))
+        h.now += V1GroupChatRules.DELIVERY_WATCH_MS + 1
+        h.session.poll()
+        h.reply(deliveryResult(5uL, 1u, total = 1, noPair = 0, delivered = 0, failed = 0))
+        h.session.poll()
+        assertEquals(11, h.lastOperation())  // one waiting question per recheck interval
+        h.reply(header(11, 5))
+        h.now += V1GroupChatRules.DELIVERY_RECHECK_MS
+        h.session.poll()
+        // The second text is asked about next (the first was asked last time); its answer is taken for it.
+        h.reply(deliveryResult(5uL, 2u, total = 1, noPair = 0, delivered = 1, failed = 0))
+        assertEquals("Delivered", V1GroupChatRules.deliveryText(h.store.messages.last()))
+        assertEquals("Not delivered yet · 1 waiting", V1GroupChatRules.deliveryText(h.store.messages.first()))
     }
 
     @Test fun aTextTappedWhileTheLaneIsHeldWaitsItsTurnAndQuickStatusesGoFirst() {
