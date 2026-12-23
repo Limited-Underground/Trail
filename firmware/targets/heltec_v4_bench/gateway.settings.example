@@ -1,0 +1,9 @@
+# Gateway build (D-374, D-385): a template with fake values. Copy it OUTSIDE the
+# checkout, put in the real network and server, and build with
+#   -DOPENTRAIL_GATEWAY=ON -DOPENTRAIL_GATEWAY_SETTINGS=<that file>
+# The build refuses a settings file inside the checkout and a missing one.
+wifi_ssid=example-network
+wifi_password=example-password
+server_host=ts-002.lan
+server_port=80
+name=Bench gateway

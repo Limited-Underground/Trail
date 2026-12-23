@@ -9,4 +9,5 @@
     <string name="version_app_step">Protokollstufe der App: %1$d</string>
     <string name="version_device_step">Protokollstufe des Geräts: %1$d</string>
     <string name="version_device_step_unknown">Protokollstufe des Geräts: nicht gemeldet</string>
+    <string name="version_update_device_to_use">Aktualisiere dein Gerät, um das zu nutzen.</string>
 </resources>

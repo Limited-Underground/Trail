@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.github.nbjelanovic.otprotocol.CompanionFeature
 import io.github.nbjelanovic.otprotocol.CompanionLocationStatus
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -260,6 +261,15 @@ internal fun V1LocationStopOnly(share: V1LocationShare) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun V1LocationShareControls(share: V1LocationShare, connected: Boolean, chat: Boolean) {
+    // I-440: sharing in a chat and in a group are separate device features.
+    V1FeatureGate(if (chat) CompanionFeature.TIMED_LOCATION_SHARING else CompanionFeature.GROUP_LOCATIONS) {
+        V1LocationShareControlsShown(share, connected, chat)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun V1LocationShareControlsShown(share: V1LocationShare, connected: Boolean, chat: Boolean) {
     val context = LocalContext.current
     var access by remember { mutableStateOf(context.phoneLocationAccess()) }
     var explain by remember { mutableStateOf(false) }
@@ -305,7 +315,7 @@ internal fun V1LocationShareControls(share: V1LocationShare, connected: Boolean,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.location_allow_all_the_time)) }
             V1PhoneLocationStep.BACKGROUND_CONNECTION, V1PhoneLocationStep.NONE -> Unit
         }
-        if (chat && status.peerShares) {
+        if (chat && status.peerShares) V1FeatureGate(CompanionFeature.REQUEST_LOCATION) {
             OutlinedButton(onClick = share::request, enabled = connected && status.canRequest && !share.waiting,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.location_request)) }
         }
