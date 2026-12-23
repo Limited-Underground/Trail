@@ -8,6 +8,8 @@
 #include <new>
 
 #include "board_group_messages_runtime.hpp"
+#include "companion_group_runtime.hpp"
+#include "companion_nimble_runtime.hpp"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -21,6 +23,8 @@
 #include "freertos/task.h"
 #include "lwip/netdb.h"
 #include "lwip/sockets.h"
+#include "opentrail/gateway_commands.hpp"
+#include "opentrail/gateway_group_port.hpp"
 #include "opentrail/gateway_link_dev0.hpp"
 #include "opentrail/group_member_messenger.hpp"
 // Generated at configure time from the build's local settings file (never in
@@ -38,17 +42,42 @@ constexpr const char* kPath = "/api/gateway/link";
 constexpr std::uint32_t kFirstBackoffMs = 5000, kLongestBackoffMs = 60000;
 constexpr std::uint64_t kPositionScanMs = 5000, kPositionRepeatMs = 60000;
 constexpr std::size_t kReceiveBytes = 1024;
-constexpr std::size_t kFrameBytes = gw::kMessageBytes + 14;
+constexpr std::size_t kFrameBytes = gw::kResultBytes + 14;
+constexpr std::uint64_t kRosterRetryMs = 5000;
+constexpr std::size_t kWaitingCommands = 4;
 
 std::atomic<bool> g_have_ip{false};
 std::atomic<bool> g_welcomed{false};
+// The last welcome said dev-1: the server takes events.
+std::atomic<bool> g_server_dev1{false};
 StaticSemaphore_t g_lock_control;
 SemaphoreHandle_t g_lock = nullptr;
 // Under g_lock. In PSRAM (about 10 KB): the board's internal RAM is the
 // radio's and Bluetooth's (bench 2026-12-23: with it in internal RAM the radio
 // SPI bus found no DMA memory at boot).
 gw::Outbox* g_outbox = nullptr;
+// The server's commands on their way to the app task and the one result on its
+// way back (under g_lock), and each task's own working memory. In PSRAM.
+struct CommandState {
+    std::array<gw::Command, kWaitingCommands> waiting{};
+    std::size_t waiting_count{0};
+    std::array<char, gw::kResultBytes> result{};
+    std::size_t result_size{0};
+    // Link task only.
+    std::array<std::uint8_t, kFrameBytes> frame{};
+    std::array<char, gw::kResultBytes> sending{};
+    gw::Command incoming{};
+    // App task only.
+    gw::Command running{};
+    std::array<char, gw::kResultBytes> answer{};
+    gw::CommandDesk desk{};
+    gw::RosterWatch watch{};
+};
+CommandState* g_commands = nullptr;
+std::atomic<std::uint32_t> g_commands_run{0};
 std::atomic<std::uint32_t> g_sent{0}, g_acked{0}, g_errors{0}, g_links{0};
+
+std::uint32_t g_boot_tag = 0;  // random per boot: hello, position and event ids
 
 std::uint64_t now_ms() { return static_cast<std::uint64_t>(esp_timer_get_time() / 1000); }
 
@@ -75,7 +104,7 @@ bool send_all(int sock, const std::uint8_t* data, std::size_t size) {
 }
 
 bool send_frame(int sock, std::uint8_t opcode, const std::uint8_t* payload, std::size_t size) {
-    std::array<std::uint8_t, kFrameBytes> frame{};
+    auto& frame = g_commands->frame;
     std::array<std::uint8_t, 4> mask{};
     esp_fill_random(mask.data(), mask.size());
     const auto n = gw::websocket_frame(frame.data(), frame.size(), opcode, payload, size, mask);
@@ -129,14 +158,37 @@ int open_link() {
     return sock;
 }
 
-void handle_text(const char* json, std::size_t size) {
+// A server command waits for the app task; false when the link failed.
+bool take_command(int sock, const char* json, std::size_t size) {
+    auto& command = g_commands->incoming;
+    if (!gw::decode_command(json, size, command)) {
+        ESP_LOGW(kTag, "command not readable bytes=%u", static_cast<unsigned>(size));
+        return true;
+    }
+    bool kept = false;
+    if (xSemaphoreTake(g_lock, portMAX_DELAY) == pdTRUE) {
+        kept = g_commands->waiting_count < kWaitingCommands;
+        if (kept) g_commands->waiting[g_commands->waiting_count++] = command;
+        xSemaphoreGive(g_lock);
+    }
+    if (kept) return true;
+    std::array<char, 160> busy{};
+    const auto n = gw::encode_failure(busy.data(), busy.size(), command.id_view(), gw::Code::busy);
+    return n != 0 && send_frame(sock, gw::kOpText, reinterpret_cast<const std::uint8_t*>(busy.data()), n);
+}
+
+// False when the link failed.
+bool handle_text(int sock, const char* json, std::size_t size) {
     gw::ServerMessage message{};
-    if (!gw::decode_server(json, size, message)) return;
+    if (!gw::decode_server(json, size, message)) return true;
     switch (message.type) {
     case gw::ServerType::welcome:
+        g_server_dev1.store(message.dev1);
         g_welcomed.store(true);
-        ESP_LOGI(kTag, "link welcome");
+        ESP_LOGI(kTag, "link welcome protocol=%s", message.dev1 ? "dev-1" : "dev-0");
         break;
+    case gw::ServerType::command:
+        return take_command(sock, json, size);
     case gw::ServerType::ack:
     case gw::ServerType::error:
         // An error names a message the server will never take (it checks the
@@ -153,16 +205,19 @@ void handle_text(const char* json, std::size_t size) {
     default:
         break;
     }
+    return true;
 }
 
 // One open link: hello, then send what is due and read what comes, until
 // either side closes it or it fails.
 void run_link(int sock) {
     std::array<char, gw::kMessageBytes> hello{};
-    char firmware[] = "meshtrail-gateway dev-0";
-    const auto size = gw::encode_hello(hello.data(), hello.size(), OPENTRAIL_GATEWAY_NAME, firmware);
+    char boot[9];
+    std::snprintf(boot, sizeof boot, "%08lx", static_cast<unsigned long>(g_boot_tag));
+    const auto size = gw::encode_hello(hello.data(), hello.size(), OPENTRAIL_GATEWAY_NAME, "meshtrail-gateway dev-1", boot);
     if (size == 0 || !send_frame(sock, gw::kOpText, reinterpret_cast<const std::uint8_t*>(hello.data()), size)) return;
     g_links.fetch_add(1);
+    std::uint64_t last_sent = now_ms();  // our last JSON message (WebSocket pongs do not count)
     std::array<std::uint8_t, kReceiveBytes> in{};
     std::size_t have = 0;
     timeval poll{0, 200000};
@@ -182,7 +237,29 @@ void run_link(int sock) {
                 if (!send_frame(sock, gw::kOpText, reinterpret_cast<const std::uint8_t*>(json.data()), json_size))
                     return;
                 g_sent.fetch_add(1);
+                last_sent = now_ms();
             }
+            std::size_t result_size = 0;
+            if (xSemaphoreTake(g_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
+                result_size = g_commands->result_size;
+                std::copy_n(g_commands->result.begin(), result_size, g_commands->sending.begin());
+                g_commands->result_size = 0;
+                xSemaphoreGive(g_lock);
+            }
+            if (result_size) {
+                if (!send_frame(sock, gw::kOpText,
+                                reinterpret_cast<const std::uint8_t*>(g_commands->sending.data()), result_size))
+                    return;
+                last_sent = now_ms();
+            }
+        }
+        if (g_welcomed.load() && gw::ping_due(last_sent, now_ms())) {
+            std::array<char, 32> ping{};
+            const auto ping_size = gw::encode_ping(ping.data(), ping.size());
+            if (ping_size == 0 ||
+                !send_frame(sock, gw::kOpText, reinterpret_cast<const std::uint8_t*>(ping.data()), ping_size))
+                return;
+            last_sent = now_ms();
         }
         const auto n = recv(sock, in.data() + have, in.size() - have, 0);
         if (n == 0) return;  // closed
@@ -201,7 +278,9 @@ void run_link(int sock) {
             if (header.opcode == gw::kOpClose) return;
             if (header.opcode == gw::kOpPing && !send_frame(sock, gw::kOpPong, payload, length)) return;
             // The server's answers are small single frames.
-            if (header.opcode == gw::kOpText && header.fin) handle_text(reinterpret_cast<const char*>(payload), length);
+            if (header.opcode == gw::kOpText && header.fin &&
+                !handle_text(sock, reinterpret_cast<const char*>(payload), length))
+                return;
             const auto used = header.header_bytes + length;
             std::memmove(in.data(), in.data() + used, have - used);
             have -= used;
@@ -230,6 +309,9 @@ void link_task(void*) {
         g_welcomed.store(false);
         if (xSemaphoreTake(g_lock, portMAX_DELAY) == pdTRUE) {
             g_outbox->link_lost();
+            // The server sends a command without a result again, same id.
+            g_commands->waiting_count = 0;
+            g_commands->result_size = 0;
             xSemaphoreGive(g_lock);
         }
         vTaskDelay(pdMS_TO_TICKS(backoff));
@@ -241,7 +323,6 @@ void link_task(void*) {
 // sent per member.
 std::uint32_t g_last_serial = 0;
 std::uint32_t g_position_count = 0;
-std::uint32_t g_boot_tag = 0;  // random per boot, for position ids
 std::uint64_t g_positions_at = 0;
 struct Sent {
     gw::MemberKey member{};
@@ -303,6 +384,104 @@ void offer_positions(companion::GroupMemberMessenger& messenger, std::uint64_t n
     }
 }
 
+// The app task's view of its members, for one command or look.
+class BoardLinks final : public gw::MemberLinks {
+public:
+    companion::GroupMemberMessenger* messenger{nullptr};
+    std::uint64_t now{0};
+    bool local(gw::MemberKey& out) override { return companion_group_local_key(out); }
+    bool connected(std::uint64_t group, const gw::MemberKey& member) override {
+        return messenger && messenger->paired(group, member);
+    }
+    std::optional<std::uint32_t> heard_ago_s(std::uint64_t group, const gw::MemberKey& member) override {
+        const auto at = messenger ? messenger->last_heard(group, member) : 0;
+        if (at == 0) return std::nullopt;
+        return static_cast<std::uint32_t>(now > at ? (now - at) / 1000 : 0);
+    }
+};
+BoardLinks g_links_view;
+
+// A roster changed (set from inside the group owner's call), or not yet read.
+bool g_rosters_changed = true;
+std::uint64_t g_rosters_at = 0;
+std::uint32_t g_event_count = 0;
+
+class EventSink final : public gw::RosterWatch::Sink {
+public:
+    bool take(const gw::GroupEvent& event) override {
+        if (!g_server_dev1.load()) return true;  // a dev-0 server has no use for it
+        char id[gw::kIdBytes];
+        const auto id_size = static_cast<std::size_t>(
+            std::snprintf(id, sizeof id, "e-%08lx-%lu", static_cast<unsigned long>(g_boot_tag),
+                          static_cast<unsigned long>(++g_event_count)));
+        std::array<char, gw::kMessageBytes> json{};
+        const auto size = gw::encode_event(json.data(), json.size(), {id, id_size}, event);
+        if (size == 0) return true;
+        bool kept = false;
+        if (xSemaphoreTake(g_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
+            kept = g_outbox->push(gw::Outbox::Kind::event, 0, {}, {id, id_size}, json.data(), size);
+            xSemaphoreGive(g_lock);
+        }
+        return kept;
+    }
+};
+
+// At most one command a pass, outside g_lock: it may write flash for a while,
+// and the link task must go on.
+void serve_commands(std::uint64_t now, companion::GroupMemberMessenger* messenger) {
+    const auto groups = companion_gateway_groups();
+    if (!groups.backend || !groups.owner || !groups.authority) return;
+    bool have = false;
+    if (xSemaphoreTake(g_lock, 0) != pdTRUE) return;
+    if (g_commands->waiting_count && g_commands->result_size == 0) {
+        g_commands->running = g_commands->waiting[0];
+        have = true;
+    }
+    xSemaphoreGive(g_lock);
+    const bool look = g_rosters_changed && (g_rosters_at == 0 || now - g_rosters_at >= kRosterRetryMs);
+    if (!have && !look) return;
+    // As for a phone command: never while a factory reset runs. The command
+    // keeps its place until then.
+    if (!try_acquire_companion_factory_reset_serialization()) return;
+    g_links_view.messenger = messenger;
+    g_links_view.now = now;
+    static gw::OwnerGroupPort port{*groups.backend, *groups.owner, *groups.authority, g_links_view,
+                                   OPENTRAIL_GATEWAY_NAME};
+    if (have) {
+        auto& command = g_commands->running;
+        const auto started = esp_timer_get_time();
+        const auto size = g_commands->desk.run(command, port, g_commands->answer.data(), g_commands->answer.size());
+        const auto took = static_cast<unsigned>((esp_timer_get_time() - started) / 1000);
+        // The messenger learns of a new group at once.
+        if (command.kind == gw::CommandKind::create && messenger) messenger->invalidate();
+        g_commands_run.fetch_add(1);
+        // Never the text, names, codes or keys.
+        ESP_LOGI(kTag, "command kind=%u ok=%u bytes=%u ms=%u app_stack minimum_free_bytes=%u internal_minimum=%u",
+                 static_cast<unsigned>(command.kind),
+                 static_cast<unsigned>(std::string_view(g_commands->answer.data(), size).find("\"ok\":true") !=
+                                       std::string_view::npos),
+                 static_cast<unsigned>(size), took, static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
+                 static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)));
+        if (xSemaphoreTake(g_lock, portMAX_DELAY) == pdTRUE) {
+            // Gone from the queue meanwhile: the link was lost, and the server
+            // asks again (a change is remembered by the desk).
+            if (g_commands->waiting_count && g_commands->waiting[0].id_view() == command.id_view()) {
+                std::move(g_commands->waiting.begin() + 1, g_commands->waiting.end(), g_commands->waiting.begin());
+                --g_commands->waiting_count;
+                std::copy_n(g_commands->answer.begin(), size, g_commands->result.begin());
+                g_commands->result_size = size;
+            }
+            xSemaphoreGive(g_lock);
+        }
+    } else {
+        g_rosters_at = now;
+        g_rosters_changed = false;
+        EventSink sink;
+        if (!g_commands->watch.look(port, sink)) g_rosters_changed = true;
+    }
+    release_companion_factory_reset_serialization();
+}
+
 }  // namespace
 
 void log_heap(const char* when) {
@@ -321,7 +500,15 @@ void start_gateway_link() {
         ESP_LOGE(kTag, "outbox allocation failed");
         return;
     }
+    void* commands = heap_caps_calloc(1, sizeof(CommandState), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!commands) {
+        heap_caps_free(outbox);
+        ESP_LOGE(kTag, "command state allocation failed");
+        return;
+    }
     g_outbox = new (outbox) gw::Outbox();
+    g_commands = new (commands) CommandState();
+    register_gateway_roster_handler([] { g_rosters_changed = true; });
     g_lock = xSemaphoreCreateMutexStatic(&g_lock_control);
     g_boot_tag = esp_random();
     if (esp_netif_init() != ESP_OK) {
@@ -364,12 +551,14 @@ void start_gateway_link() {
 }
 
 void service_gateway_link(std::uint64_t now, BoardGroupMessagesRuntime& messages) {
-    if (!g_lock || xSemaphoreTake(g_lock, 0) != pdTRUE) return;
-    if (auto* messenger = messages.gateway_messenger()) {
+    if (!g_lock) return;
+    auto* messenger = messages.gateway_messenger();
+    if (messenger && xSemaphoreTake(g_lock, 0) == pdTRUE) {
         offer_texts(*messenger);
         offer_positions(*messenger, now);
+        xSemaphoreGive(g_lock);
     }
-    xSemaphoreGive(g_lock);
+    serve_commands(now, messenger);
 }
 
 }  // namespace opentrail::target::heltec_v4_bench

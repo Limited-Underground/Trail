@@ -97,7 +97,7 @@ Every command gets one result with its `id`, at most 2 KB. The server does not a
 | `not_admin` | The board does not administer this group. For `invite`, `remove`, `send` and `end`. | Do not offer it. |
 | `refused` | Not possible in the group's present state: an ended group, or removing the gateway. | Read `group.list` and show why. |
 | `full` | No place: 4 groups on the board, 6 members in the group, or no message records left. | Say so. |
-| `busy` | Someone is joining this group now, the last invite names an older roster and has not expired, or too many commands wait. | Try again with a new `id`, within 3 minutes. |
+| `busy` | Someone is joining this group now, the last invite names an older roster and has not expired, the group was created a moment ago and is not ready to send, or too many commands wait. | Try again with a new `id`, within 3 minutes. |
 | `unavailable` | The board cannot do it now (starting, or its identity is in use for a pairing). Nothing changed. | Try again with a new `id`. |
 | `uncertain` | The change may or may not have been saved. | Read `group.list` or `group.roster` before trying again. |
 
