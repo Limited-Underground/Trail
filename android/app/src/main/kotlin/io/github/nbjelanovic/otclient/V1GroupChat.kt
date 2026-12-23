@@ -98,6 +98,12 @@ enum class V1GroupReadStep {
     NEW_BOOT,
     /** The board has no further text (logged once until the next text or board start). */
     NONE_LEFT,
+    /** Shown, but the phone could not save it: read again at the next polls, so the board keeps it meanwhile. */
+    NOT_SAVED,
+    /** Still not saved after several reads: the app read on, and this text is lost if the app restarts. */
+    PASSED_UNSAVED,
+    /** A group was cleared from the device: its texts are no longer kept on the phone. */
+    CLEARED_GROUP,
 }
 
 /**
@@ -348,8 +354,13 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
     private var saved: ByteArray? = null
     /** A new setup while the kept file could not be read yet: its texts belong to the earlier device. */
     private var dropKept = false
-    /** Groups cleared from the device: their texts stay on screen while the app runs, but are not kept. */
-    private val cleared = HashSet<ULong>()
+    /** Groups cleared from the device, with the newest text id then: up to it, texts stay on screen but are not kept. */
+    private val cleared = HashMap<ULong, Long>()
+    /** The last text read is shown but not saved yet: the next read asks for it again, so the board still keeps it. */
+    internal var holding = false
+        private set
+    private var held: UInt? = null
+    private var holds = 0
 
     /**
      * I-504: keep the conversations on the phone from now on, with the read marks [seen], and read back what an
@@ -386,29 +397,56 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
             before.any { it.incoming && it.groupId == m.groupId && it.senderTag == m.senderTag && it.number == m.number } }
         messages = (before + now.map { it.withId(it.id + shift) }).takeLast(V1GroupChatRules.HISTORY_LIMIT)
         nextId += shift
+        cleared.replaceAll { _, id -> id + shift }
         deliveryAskedAt.clear()
         marks?.let { flow ->
             flow.value = (if (dropKept) emptyMap() else kept.seen) + flow.value.mapValues { it.value + shift }
         }
     }
 
-    /** Written only when something kept changed; a failed write is tried again at the next change. */
-    internal fun save() {
-        val target = storage ?: return
-        if (!open()) return
-        val kept = messages.filter { it.groupId !in cleared }
+    /**
+     * Written only when something kept changed; a failed write is tried again at the next change. False when the phone
+     * does not have the current state saved.
+     */
+    internal fun save(): Boolean {
+        val target = storage ?: return true
+        if (!open()) return false
+        val kept = messages.filter { it.id > (cleared[it.groupId] ?: 0L) }
         val groups = kept.mapTo(HashSet()) { it.groupId }
         val snapshot = V1GroupChatSnapshot(nextId, kept,
             marks?.value.orEmpty().filter { (group, id) -> group in groups && id in 1L until nextId })
-        val bytes = V1GroupChatSnapshotCodec.encode(snapshot) ?: return
-        if (saved?.contentEquals(bytes) == true) return
-        if (runCatching { target.save(snapshot) }.getOrDefault(false)) saved = bytes
+        val bytes = V1GroupChatSnapshotCodec.encode(snapshot) ?: return false
+        if (saved?.contentEquals(bytes) == true) return true
+        return runCatching { target.save(snapshot) }.getOrDefault(false).also { if (it) saved = bytes }
+    }
+
+    /**
+     * The next read asks past [serial], which lets the board drop that text, so the phone must have it saved first.
+     * After [SAVE_TRIES] reads the app goes on without: a phone that can't save must still show the texts that follow.
+     */
+    private fun readPast(serial: UInt, number: UInt) {
+        holding = !save() && ++holds < SAVE_TRIES
+        if (holding) {
+            if (held != serial) step(V1GroupReadStep.NOT_SAVED, serial, number)
+            held = serial
+            return
+        }
+        if (holds >= SAVE_TRIES) step(V1GroupReadStep.PASSED_UNSAVED, serial, number)
+        released()
+        lastSerial = serial
+    }
+
+    private fun released() {
+        holding = false
+        held = null
+        holds = 0
     }
 
     /** The device confirmed that this group was cleared: its texts are no longer kept past this run of the app. */
     internal fun groupCleared(groupId: ULong) {
-        cleared += groupId
+        cleared[groupId] = nextId - 1
         save()
+        step(V1GroupReadStep.CLEARED_GROUP, 0u, 0u)
     }
     /**
      * I-331: the group chat's notice, kept with the conversation (as chats outside a group keep theirs), so a Send
@@ -450,6 +488,9 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
     }
 
     companion object {
+        /** Reads of the same text, one per poll, before the app goes on without having saved it. */
+        internal const val SAVE_TRIES = 3
+
         /**
          * I-209: one store for the app process. With background connection off the service's owner
          * closes when MeshTrail leaves the screen and a new one starts on return; a store per owner
@@ -463,23 +504,30 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         missingBefore: Int, conflict: Boolean): V1GroupChatMessage? {
         // A new boot starts serials again; the caller reads from the start of that boot.
         if (this.boot != boot) return null
+        // A kept file that could not be read before goes first, so this text gets its place and number after it.
+        open()
         if (serial <= lastSerial) {
             step(V1GroupReadStep.OLD_SERIAL, serial, number)
             return null
         }
-        lastSerial = serial
+        if (serial == held) {
+            readPast(serial, number)
+            return null
+        }
         // D-377 part 1: the board keeps received texts until this phone's read reaches them, so a text read just
         // before a board restart is offered again after it. Its sender numbers its texts per group and the number
         // never repeats, so the same group, sender and number is the text already shown.
         if (number != 0u && messages.any { it.incoming && it.groupId == groupId && it.senderTag == sender &&
                 it.number == number }) {
             step(V1GroupReadStep.SAME_TEXT, serial, number)
+            readPast(serial, number)
             return null
         }
         val message = V1GroupChatMessage(nextId++, groupId, true, sender, text, nowMillis(), number,
             missingBefore = missingBefore, conflict = conflict)
         add(message)
         step(if (catchingUp) V1GroupReadStep.SHOWN_QUIETLY else V1GroupReadStep.SHOWN, serial, number)
+        readPast(serial, number)
         return message
     }
 
@@ -494,6 +542,7 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         catchingUp = false
         messages = emptyList()
         notices.clear()
+        released()
         if (!opened) dropKept = true
         save()
     }
@@ -507,6 +556,7 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         catchingUp = this.boot == null
         this.boot = boot
         lastSerial = 0u
+        released()
     }
 
     fun sent(groupId: ULong, text: String, delivery: CompanionGroupDelivery): V1GroupChatMessage {
@@ -560,9 +610,7 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
 
     private fun add(message: V1GroupChatMessage) {
         messages = (messages + message).takeLast(V1GroupChatRules.HISTORY_LIMIT)
-        cleared -= message.groupId
-        // I-504: before the next read, which lets the board drop this text.
-        save()
+        if (!message.incoming) save()
     }
 }
 
@@ -755,7 +803,8 @@ internal class BleGroupMessageSession(
                         message.number, message.text, message.missingBefore, message.conflict)
                         ?.takeIf { !store.catchingUp }?.let(onReceived)
                     changed()
-                    more(true)
+                    // I-504: a text not saved yet is asked for again at the next poll, not at once.
+                    if (!store.holding) more(true)
                     return true
                 }
                 if (result.status == CompanionGroupStatus.MISSING) {

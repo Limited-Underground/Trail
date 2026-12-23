@@ -96,6 +96,41 @@ class V1GroupChatSaveTest {
         first.store.groupCleared(5uL)
         assertEquals(listOf("A", "B"), first.texts())
         assertEquals(listOf("B"), Run(disk).texts())
+        // Invited to it again: only its new texts are kept.
+        first.receive(3u, "A2", group = 5uL)
+        assertEquals(listOf("B", "A2"), Run(disk).texts())
+    }
+
+    @Test fun aTextThatCouldNotBeSavedIsNotReadPastSoTheBoardKeepsIt() {
+        val disk = Disk()
+        val run = Run(disk)
+        run.receive(1u, "saved")
+        disk.fails = true
+        assertNotNull(run.receive(2u, "Need assistance"))
+        assertTrue(run.store.holding)
+        // The app stops here: the next run reads the board from the start and finds it.
+        assertEquals(1u, run.store.lastSerial)
+        assertEquals(listOf("saved"), Run(disk.apply { fails = false }).texts())
+        disk.fails = true
+        assertNull(run.receive(2u, "Need assistance"), "shown once")
+        disk.fails = false
+        assertNull(run.receive(2u, "Need assistance"))
+        assertFalse(run.store.holding)
+        assertEquals(2u, run.store.lastSerial)
+        assertEquals(listOf("saved", "Need assistance"), run.texts())
+        assertEquals(run.texts(), Run(disk).texts())
+    }
+
+    @Test fun aPhoneThatCannotSaveStillShowsEveryText() {
+        val disk = Disk().apply { fails = true }
+        val run = Run(disk)
+        val steps = mutableListOf<V1GroupReadStep>()
+        run.store.readStep = { step, _, _ -> steps += step }
+        for (serial in 1u..2u) repeat(V1GroupChatStore.SAVE_TRIES) { run.receive(serial, "text $serial") }
+        assertEquals(listOf("text 1", "text 2"), run.texts())
+        assertEquals(2u, run.store.lastSerial)
+        assertEquals(2, steps.count { it == V1GroupReadStep.NOT_SAVED })
+        assertEquals(2, steps.count { it == V1GroupReadStep.PASSED_UNSAVED })
     }
 
     @Test fun aFileThatFailsToReadIsNeverWrittenOverAndIsReadLater() {
@@ -109,6 +144,7 @@ class V1GroupChatSaveTest {
         run.seen.value = mapOf(5uL to 1L)
         assertContentEquals(before, disk.bytes)
         disk.fails = false
+        run.receive(2u, "while it failed")
         run.receive(3u, "after")
         assertEquals(listOf("kept", "while it failed", "after"), run.texts())
         assertEquals(listOf(1L, 2L, 3L), run.store.messages.map { it.id })
