@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.nbjelanovic.walklogger"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 4 // raise with every build that is handed over
+        versionName = "0.4.0"
     }
 
     compileOptions {

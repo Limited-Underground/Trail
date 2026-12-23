@@ -4,7 +4,11 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -26,6 +30,7 @@ class MainActivity : Activity() {
     private lateinit var main: Button
     private lateinit var info: TextView
     private lateinit var walk: LinearLayout
+    private lateinit var pin: Button
     private lateinit var radio: LinearLayout
     private lateinit var stop: Button
     private lateinit var mark: Button
@@ -34,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var trees: RadioGroup
     private val clock = Handler(Looper.getMainLooper())
     private var resumed = false
+    private var canPin = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,7 +60,9 @@ class MainActivity : Activity() {
         more.text = "Radio test buttons"
         radio.visibility = View.GONE
         walk = column(label("Which way"), legs, label("Mark this place, then stand still"), *places(), more, radio)
-        val all = column(main, info, walk).apply { setPadding(pad, pad, pad, pad) }
+        pin = button(17f, 56) { askForIcon() }
+        pin.text = "Add to home screen"
+        val all = column(main, info, pin, walk).apply { setPadding(pad, pad, pad, pad) }
         setContentView(ScrollView(this).apply {
             addView(all)
             setOnApplyWindowInsetsListener { v, insets ->
@@ -70,6 +78,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        canPin = shortcuts().let { m -> m.isRequestPinShortcutSupported && m.pinnedShortcuts.none { it.id == PIN_ID } }
         if (RecorderService.interrupted(this) && allowed()) RecorderService.send(this, RecorderService.START)
         tick()
     }
@@ -94,6 +103,7 @@ class MainActivity : Activity() {
     private fun show(s: Status?) {
         main.say(if (s == null) "Start" else "Stop")
         walk.visibility = if (s == null) View.GONE else View.VISIBLE
+        pin.visibility = if (s == null && canPin) View.VISIBLE else View.GONE
         if (s == null) {
             info.say(listOfNotNull(
                 RecorderService.lastResult,
@@ -159,6 +169,19 @@ class MainActivity : Activity() {
             .setNegativeButton("Keep recording", null).show()
     }
 
+    /** Installing over USB puts no icon on the home screen. Android asks the owner before it adds one. */
+    private fun askForIcon() {
+        shortcuts().requestPinShortcut(
+            ShortcutInfo.Builder(this, PIN_ID).setShortLabel(getString(R.string.app_name))
+                .setIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
+                .setIntent(Intent(Intent.ACTION_MAIN, null, this, MainActivity::class.java).addCategory(Intent.CATEGORY_LAUNCHER))
+                .build(),
+            null,
+        )
+    }
+
+    private fun shortcuts() = getSystemService(ShortcutManager::class.java)
+
     private fun allowed() = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -203,5 +226,9 @@ class MainActivity : Activity() {
     private fun column(vararg views: View) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         views.forEach { addView(it, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)) }
+    }
+
+    private companion object {
+        const val PIN_ID = "walk-logger"
     }
 }
