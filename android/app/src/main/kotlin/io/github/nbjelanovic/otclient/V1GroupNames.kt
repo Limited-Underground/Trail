@@ -34,6 +34,13 @@ internal object V1GroupNameRules {
     }
 
     fun tooLong(input: String) = input.trim().encodeToByteArray().size > MAX_BYTES
+
+    /**
+     * I-505: the name a group shows under: its own signed name from the roster first (the same on every member's
+     * phone, whoever made the group), then the name this phone kept, then the default.
+     */
+    fun shown(group: V1BoardGroupSummary?, groupId: ULong, store: V1GroupNameStore): String =
+        group?.name?.let(::clean) ?: store.name(groupId) ?: FALLBACK
 }
 
 internal interface V1GroupNameStore {
