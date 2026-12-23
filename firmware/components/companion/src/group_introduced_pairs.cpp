@@ -252,12 +252,15 @@ void GroupIntroducedPairs::sync_peers(Group& group, std::uint64_t now_ms) {
     }
     for (auto& peer : group.peers) {
         if (!peer.used) continue;
-        // A newer member: nothing is stored or answered for it before this
-        // board's person taps to accept it (the roster owner refuses its
-        // records until then). A tap the group owner stored reaches the live
-        // state here.
+        // D-375 (owner, 2026-12-22): inside a group nobody accepts another
+        // member; the admin-signed roster is the consent. A newer member is
+        // accepted here by itself, stored first (the roster owner keeps its
+        // records only for an accepted member), then in the live state; no
+        // tap is asked for. A store that fails is tried again on a later poll.
         bool consented = !peer.peer_newer || state.accepted(peer.key);
-        if (!consented && group.roster->accepted(peer.key)) consented = group.state->accept_member(peer.key);
+        if (!consented && (group.roster->accepted(peer.key) ||
+                           group.roster->accept_member(peer.key) == RosterError::none))
+            consented = group.state->accept_member(peer.key);
         if (consented && !peer.hydrated && now_ms >= peer.retry_at) add_peer(group, peer, now_ms);
     }
 }
@@ -851,10 +854,6 @@ IntroducedPairState GroupIntroducedPairs::state(std::uint64_t group, const roste
         if (!peer.used || peer.key != member) continue;
         if (peer.stage == Stage::committed) return IntroducedPairState::connected;
         if (peer.failed) return IntroducedPairState::failed;
-        const auto status = held->state->pair_status(peer.key);
-        const bool history = status && status->history;
-        if (peer.peer_newer && !history && !held->state->roster().accepted(peer.key))
-            return IntroducedPairState::needs_your_ok;
         if (peer.own || peer.stage == Stage::activating ||
             std::any_of(peer.answers.begin(), peer.answers.end(), [](const Answer& a) { return a.live; }))
             return IntroducedPairState::connecting;

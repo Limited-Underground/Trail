@@ -6,8 +6,9 @@
 // The admin's signed roster vouches for every member. Two members who are not
 // the admin set up their own pair over the radio, with no in-person step:
 // - the newer member (by its "added in" roster version) starts the first
-//   handshake; the older member's board answers only after its person
-//   accepted the newer member with one tap (D-059);
+//   handshake and the older member's board answers it: since D-375
+//   (2026-12-22) no member taps to accept another, the admin-signed roster is
+//   the consent (D-059 part 4 had asked the older member for one tap);
 // - after a restart or recovery each pair rekeys on its own, with no tap
 //   (D-059): either side may start, the higher epoch wins a crossing;
 // - the handshake, epochs, crossing rules and every check against the roster
@@ -85,8 +86,8 @@ static_assert(kHeaderBytes == 34 && kStartBytes == 219 && kReplyBytes == 178 && 
 enum class IntroducedPairState : std::uint8_t {
     none = 0,           // not an introduced pair of this board (the admin, itself, not listed)
     connected = 1,      // keys on this boot: texts and positions reach this member
-    needs_your_ok = 2,  // a newer member waits for this person's one tap (D-059)
-    waiting = 3,        // waiting for the other member: their OK, or their board in range
+    needs_your_ok = 2,  // no longer reported (D-375: no member taps); kept so the value stays reserved
+    waiting = 3,        // waiting for the other member's board to be in range
     connecting = 4,     // a handshake is running
     failed = 5,         // storage refused or failed; retried later
 };
