@@ -99,6 +99,16 @@ public:
         ch(static_cast<char>('0' + frac / 10 % 10));
         ch(static_cast<char>('0' + frac % 10));
     }
+    // Quarters as a whole number, or a decimal without trailing zeros.
+    void quarters(std::int32_t v) {
+        static constexpr std::string_view kPart[] = {"", ".25", ".5", ".75"};
+        if (v < 0) {
+            ch('-');
+            v = -v;
+        }
+        unsigned_number(static_cast<std::uint64_t>(v / 4));
+        raw(kPart[v % 4]);
+    }
     [[nodiscard]] std::size_t done() const { return failed_ ? 0 : size_; }
 
 private:

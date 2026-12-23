@@ -82,10 +82,11 @@ class Commands(Rig):
                    'version': 2, 'members': 2}]
         self.assertEqual(self.type(board, 'list', ok=True, groups=listed)['command'], 'group.list')
         roster = [{'member': 'cd' * 32, 'name': 'Gate', 'role': 'admin'},
-                  {'member': KEY, 'name': 'Ana', 'role': 'member', 'connected': True, 'heardAgo': 4}]
+                  {'member': KEY, 'name': 'Ana', 'role': 'member', 'connected': True, 'heardAgo': 4, 'rssi': -97, 'snr': -9.25,
+                   'signalAgo': 5}]
         self.type(board, 'roster 1', ok=True, group=GROUP, name='Ridge team', rule='optional', state='active',
                   version=2, members=roster)
-        self.assertIn('Ana (abababab): member, connected, heard 4 s ago', self.said[-1])
+        self.assertIn('Ana (abababab): member, connected, heard 4 s ago, signal -97 dBm, SNR -9.25 dB (5 s ago)', self.said[-1])
         self.assertIn('Gate (cdcdcdcd): admin, this gateway', self.said[-1])
         sent = self.type(board, 'send "Ridge team" Don\'t wait at gate #2', ok=True, group=GROUP, number='17', sentTo=1,
                          noPair=0)
