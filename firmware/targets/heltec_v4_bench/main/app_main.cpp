@@ -20,6 +20,7 @@
 #include "diagnostic_sensor_display.hpp"
 #include "confirmation_evaluation_config.hpp"
 #include "heltec_startup_display.hpp"
+#include "board_pair_policy.hpp"
 #include "heltec_board_check.hpp"
 #if OPENTRAIL_USB_UPDATE
 #include "usb_update_runtime.hpp"
@@ -864,7 +865,10 @@ extern "C" void app_main() {
             if (tx_allowed && !g_board_pairing.active()) {
                 using Messaging = opentrail::target::heltec_v4_bench::BoardMessagingRuntime;
                 using Pairing = opentrail::target::heltec_v4_bench::BoardPairingRuntime;
-                if (g_board_messaging.phase() == Messaging::Phase::not_started) {
+                // D-383: no retained board pair (and so no paired link) in V1
+                // production firmware; it never starts there.
+                if (!opentrail::target::heltec_v4_bench::kBoardPairAvailable) {
+                } else if (g_board_messaging.phase() == Messaging::Phase::not_started) {
                     g_board_messaging.begin(elapsed_ms);
                 } else if (g_board_messaging.phase() == Messaging::Phase::absent &&
                            g_board_pairing.phase() == Pairing::Phase::paired &&
@@ -1001,8 +1005,12 @@ extern "C" void app_main() {
                 using Messaging = opentrail::target::heltec_v4_bench::BoardMessagingRuntime;
                 using Pairing = opentrail::target::heltec_v4_bench::BoardPairingRuntime;
                 const auto pairing_phase = g_board_pairing.phase();
+                // D-383: in production there is never a board pair, so the
+                // messaging runtime never starts (its phase stays not_started).
                 const bool chats_allowed = g_lora.running() &&
-                    g_board_messaging.phase() == Messaging::Phase::absent && !g_board_pairing.active() &&
+                    (!opentrail::target::heltec_v4_bench::kBoardPairAvailable ||
+                     g_board_messaging.phase() == Messaging::Phase::absent) &&
+                    !g_board_pairing.active() &&
                     !g_board_pairing.ended_in_last_service() &&
                     pairing_phase != Pairing::Phase::running && pairing_phase != Pairing::Phase::paired &&
                     pairing_phase != Pairing::Phase::closed;
