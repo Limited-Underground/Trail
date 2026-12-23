@@ -163,8 +163,36 @@ class MeshTrailOperationLogTest {
         val log = MeshTrailOperationLog(directory)
         val input = "TEST secret pair 123456 at 1.234 2.345".toByteArray()
         assertFalse(log.recordDeviceParameters(3, input))
-        assertEquals("MeshTrail operation log\nLog format 2\nTimes are seconds since logging started and may restart when the app restarts.\n+3s  Device parameters: invalid record\n", log.exportText())
+        assertEquals("MeshTrail operation log\nLog format 2\nTimes are seconds since logging started and may restart when the app restarts.\nBoard readings, about every 30 seconds:\n+3s  Device parameters: invalid record\n", log.exportText())
         assertFalse(directory.listFiles()!!.single().readText().contains("123456"))
+    }
+
+    @Test fun aDayOfBoardReadingsNeverPushesOutAnEvent() {
+        // I-504: on 2026-12-23 the log held about 4 minutes, all of it board readings.
+        val directory = temp.newFolder()
+        val log = MeshTrailOperationLog(directory)
+        assertTrue(log.append(0, MeshTrailLogKind.GROUP_READ, "SHOWN serial=1 number=2"))
+        val readings = listOf(
+            MeshTrailLogKind.PARAMETERS to "sequence=1 age_ms=300 uptime_ms=900",
+            MeshTrailLogKind.BATTERY to "age_ms=400 millivolts=3700 percent=42",
+            MeshTrailLogKind.FIRMWARE to "age_ms=600 release_generation=7 partition_offset=65536",
+        )
+        for (second in 1L..86_400L step 3) log.recordReadings(second, readings)
+        val text = MeshTrailOperationLog(directory).exportText()
+        assertTrue(text.contains("+0s  Group text read: SHOWN serial=1 number=2\n"))
+        // Newest readings kept, one set per half minute, within the size limits.
+        assertTrue(text.contains("+86371s  Board battery:"))
+        assertFalse(text.contains("+86374s  Board battery:"))
+        assertTrue(directory.listFiles()!!.filter { it.name.startsWith("readings-") }.all { it.length() <= 16 * 1024 })
+        assertTrue(MeshTrailLogKind.entries.filter { it.reading }.first() == MeshTrailLogKind.PARAMETERS)
+    }
+
+    @Test fun aFullLogStillFitsTheSupportReportsAttachment() {
+        val log = MeshTrailOperationLog(temp.newFolder())
+        repeat(2_000) { log.append(it.toLong(), MeshTrailLogKind.GROUP_READ, "SHOWN serial=$it number=$it") }
+        repeat(1_000) { log.append(it.toLong(), MeshTrailLogKind.PACKET,
+            "age_ms=1 rssi_dbm=-90 snr_quarter_db=8 frequency_hz=915000000") }
+        assertTrue(meshTrailLogAttachment(log.exportText()) != null)
     }
 
     @Test fun decodedRecordAddsOnlyApprovedParametersWithAgesAndKnownZero() {
