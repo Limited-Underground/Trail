@@ -44,8 +44,11 @@ enum class Feature : std::uint8_t {
     // each member's board still has coming. A board without it does not decode
     // the operation.
     group_coming = 16,
+    // I-501: Group Admin (group operation 19) answers whether this board is a
+    // group's administrator, for a phone that lost its own record of it.
+    group_admin = 17,
 };
-inline constexpr std::size_t kFeatureCount = 17;
+inline constexpr std::size_t kFeatureCount = 18;
 
 [[nodiscard]] constexpr std::uint64_t feature_bit(Feature feature) {
     return std::uint64_t{1} << static_cast<unsigned>(feature);

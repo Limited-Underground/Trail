@@ -296,7 +296,9 @@ def admitted_target_sources(cmake: str) -> list[str]:
     gateway_start = ordinary.index("if(OPENTRAIL_GATEWAY)")
     gateway_end = ordinary.index("endif()", gateway_start) + len("endif()")
     require(set(re.findall(pattern, ordinary[gateway_start:gateway_end])) ==
-            {"gateway_link_runtime.cpp", "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_link_dev0.cpp"} and
+            {"gateway_link_runtime.cpp", "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_link_dev0.cpp",
+             "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_commands.cpp",
+             "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_group_port.cpp"} and
             "list(APPEND OPENTRAIL_GATEWAY_SOURCES" in ordinary[gateway_start:gateway_end] and
             ordinary.count("${OPENTRAIL_GATEWAY_SOURCES}") == 1,
             "the gateway link sources must stay exact and gateway build only")
@@ -4289,9 +4291,14 @@ def test_v1_production_radio_runtime() -> None:
             "if(OPENTRAIL_LORA_LINK_TEST)" not in main_cmake,
             "sources and the RadioLib link follow the radio runtime, not Link Test")
     require("constexpr bool kLinkTestBeacons = OPENTRAIL_LORA_LINK_TEST;" in application and
-            application.count("kLinkTestBeacons") == 3 and
+            application.count("kLinkTestBeacons") == 5 and
             "if (kLinkTestBeacons && link_test::decode(" in application,
             "bench beacons are sent and heard only in Link Test builds")
+    frame_log = application.split("if (kLinkTestBeacons) {", 1)[1].split("link_test::Beacon incoming{};", 1)[0]
+    require("g_lora.measure_noise(kLinkTestBeacons);" in application and
+            application.count("measure_noise(") == 1 and
+            application.count("lora_link frame ") == 1 and "lora_link frame " in frame_log,
+            "frame levels and idle noise are measured only in Link Test builds")
     require("#if OPENTRAIL_LORA_LINK_TEST" not in application,
             "the application's radio blocks follow the radio runtime")
 

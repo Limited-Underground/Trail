@@ -111,6 +111,36 @@ class V1GroupChatTest {
     }
 
     /** A reconnect to the same boot (no restart) shows nothing twice and goes on after the last serial. */
+    /** I-504: every read answer is logged with what became of it, by step, serial and number only. */
+    @Test fun eachReadAnswerIsLoggedWithWhatBecameOfIt() {
+        val h = Harness()
+        val steps = mutableListOf<String>()
+        h.store.readStep = { step, serial, number -> steps += "$step $serial $number" }
+        h.session.poll()
+        h.reply(message(boot = 7u, serial = 1u, text = "Hi", number = 4u))
+        h.session.poll()
+        h.reply(message(boot = 7u, serial = 1u, text = "Hi", number = 4u))
+        h.session.poll()
+        h.reply(header(11, 5))
+        // Asked again with nothing new: not logged a second time.
+        h.session.poll()
+        h.reply(header(11, 5))
+        // Serial 1 again is old; serial 2 repeats the sender and number 4 (a text already shown).
+        h.session.poll()
+        h.reply(message(boot = 7u, serial = 1u, text = "Hi", number = 4u))
+        h.session.poll()
+        h.reply(message(boot = 7u, serial = 2u, text = "Hi", number = 4u))
+        h.session.poll()
+        h.reply(message(boot = 7u, serial = 3u, text = "Later", number = 5u))
+        h.store.newBoard()
+        assertEquals(listOf("NEW_BOOT 0 0", "SHOWN_QUIETLY 1 4", "NONE_LEFT 1 0", "OLD_SERIAL 1 4", "SAME_TEXT 2 4",
+            "SHOWN 3 5", "CLEARED_NEW_SETUP 0 0"), steps)
+        // The support log takes exactly these and never a text.
+        val kind = MeshTrailLogKind.GROUP_READ
+        assertTrue(V1GroupReadStep.entries.all { kind.accepts("$it serial=4294967295 number=0") })
+        assertFalse(kind.accepts("SHOWN serial=3 number=5 Later"))
+    }
+
     @Test fun aReconnectToTheSameBootShowsNothingTwice() {
         val store = V1GroupChatStore { 1_000_000L }
         val before = Harness(store)
