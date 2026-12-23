@@ -1,4 +1,5 @@
 #include "board_device_features.hpp"
+#include "board_kind.hpp"
 #include "board_pair_policy.hpp"
 #include "companion_public_profile_storage.hpp"
 #include "companion_nimble_runtime.hpp"
@@ -1351,7 +1352,12 @@ CompanionBleRuntimeError apply_event(const RuntimeEvent& event) {
             // A fresh unowned boot gets exactly one automatic PIN window. It
             // is opened before advertising fields are configured, so a
             // pairable marker can never precede the locally visible PIN.
-            if (g_boot_unowned) {
+            // D-396: a board without a screen (ThinkNode G3) has nowhere to
+            // show the PIN. Its window never opens: a phone that tries to
+            // pair meets the closed window and is disconnected.
+            if constexpr (!board_has_display(kBuiltBoard)) {
+                set_pairable_advertising_state(false);
+            } else if (g_boot_unowned) {
                 PairingLock lock{pdMS_TO_TICKS(50)};
                 if (!lock.locked() || g_pairing_window == nullptr ||
                     g_boot_pairing_attempted) {

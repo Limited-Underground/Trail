@@ -722,6 +722,7 @@ extern "C" void app_main() {
         ESP_LOGI(kLogTag, "board_check g3 flash_bytes=%lu psram_bytes=%lu -> %s",
                  static_cast<unsigned long>(board_check.flash_bytes),
                  static_cast<unsigned long>(board_check.psram_bytes), board_check.g3_memory ? "g3" : "not-g3");
+        ESP_LOGI(kLogTag, "no screen for a pairing PIN: Bluetooth pairing stays closed");
     }
     g_lora.set_board_check(board_check.identity, board_check.g3_memory);
     const bool lora_started = g_lora.start();

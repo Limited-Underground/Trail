@@ -4332,6 +4332,26 @@ def test_v1_production_has_no_board_pair() -> None:
             "production chats do not wait for the messaging runtime")
 
 
+def test_no_pairing_window_without_a_screen() -> None:
+    # D-396: the pairing PIN is shown on the board's screen only. A board
+    # without one (ThinkNode G3) never opens the window: opening it would fail
+    # at the PIN and stop the runtime at every first boot. A phone meets the
+    # closed window; the code is never fixed, skipped or logged.
+    kinds = (TARGET / "main" / "board_kind.hpp").read_text(encoding="utf-8")
+    runtime = (TARGET / "main" / "companion_nimble_runtime.cpp").read_text(encoding="utf-8").replace("\r\n", "\n")
+    require("constexpr bool board_has_display(HeltecBoard board) { return board != HeltecBoard::thinknode_g3; }" in kinds,
+            "only the G3 has no screen")
+    sync = runtime[runtime.index("case RuntimeEventKind::host_sync: {"):]
+    sync = sync[:sync.index("case RuntimeEventKind::host_reset:")]
+    closed = sync.index("if constexpr (!board_has_display(kBuiltBoard)) {")
+    other = sync.index("} else if (g_boot_unowned) {")
+    require(closed < sync.index("set_pairable_advertising_state(false);") < other < sync.index("open_unowned_boot_window(") and
+            runtime.count("open_unowned_boot_window(") == 1 and "->open_window(" not in runtime,
+            "a board without a screen never opens the pairing window")
+    require("sm_io_cap = BLE_HS_IO_DISPLAY_ONLY;" in runtime and runtime.count("sm_io_cap") == 1 and
+            "ble_hs_cfg.sm_mitm = 1;" in runtime, "pairing always needs the displayed code")
+
+
 def test_v1_production_quiet_pairing_screens() -> None:
     # D-388 (2026-12-22): a V1 production board draws no enrollment review
     # pages and no pairing status row; the Bluetooth PAIR page stays. Review
@@ -4497,7 +4517,8 @@ def main() -> int:
              test_f5_start_offer_repeats_while_attempt_open, test_f12_cut_hold_surface,
              test_radio_hal_spi_never_allocates_per_transfer, test_v1_production_radio_runtime,
              test_v1_production_has_no_board_pair, test_v1_production_quiet_pairing_screens,
-             test_v1_production_nvs_encryption, test_signed_usb_update_path)
+             test_v1_production_nvs_encryption, test_signed_usb_update_path,
+             test_no_pairing_window_without_a_screen)
     for test in tests:
         test()
         print(f"PASS: {test.__name__}")
