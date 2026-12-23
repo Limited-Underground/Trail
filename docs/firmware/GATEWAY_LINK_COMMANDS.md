@@ -107,7 +107,7 @@ A message the gateway cannot read as a command with a valid `id` gets no result.
 
 - The gateway remembers the results of the last 8 commands that change something (`create`, `remove`, `send`, `end`, `forget`). The same `id` again gets the same result and is not run again.
 - No result after 10 s, or the link dropped: send the same command with the same `id`.
-- The memory ends when the board restarts, which the server sees as a new `boot`. A command without a result is then unknown. Read `group.list` (and `group.roster`) to see whether it took effect, and do not resend `group.create` or `group.send` blindly: it could make a second group or send the text twice.
+- The memory ends when the board restarts, which the server sees as a new `boot`. A command without a result is then unknown. Read `group.list` (and `group.roster`) to see whether it took effect, and do not resend `group.create` or `group.send` blindly: after a restart the board runs them again, which makes a second group or sends the text twice. Neither command shows whether a text went out, so let the person decide whether to send it again.
 - Commands run one at a time, in order. Up to 4 can wait; one more gets `busy`.
 
 ## Events

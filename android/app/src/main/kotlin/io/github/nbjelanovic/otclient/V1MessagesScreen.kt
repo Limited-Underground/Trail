@@ -155,8 +155,8 @@ internal fun V1MessagesScreen(
         val ids = (if (groupChat.available == true) active.map { it.groupId } else emptyList()) +
             groupChat.messages.map { it.groupId }
         ids.distinct().map { id ->
-            V1GroupConversationEntry(id, names.name(id) ?: V1GroupNameRules.FALLBACK, active.firstOrNull { it.groupId == id },
-                names.administrator(id))
+            val group = active.firstOrNull { it.groupId == id }
+            V1GroupConversationEntry(id, V1GroupNameRules.shown(group, id, names), group, names.administrator(id))
         }
     }
     val selectedGroup = (V1ConversationKey.parse(selected) as? V1ConversationKey.Group)?.let { key ->
