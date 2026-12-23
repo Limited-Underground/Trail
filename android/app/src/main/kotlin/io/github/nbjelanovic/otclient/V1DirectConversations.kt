@@ -255,6 +255,19 @@ class V1DirectConversations(
     /** D-306: a sent text in this chat has gone unanswered. */
     fun unanswered(binding: CompanionDirectBinding) = messages[binding].orEmpty().any(V1DirectChatPause::unanswered)
 
+    /**
+     * I-511: a text in this chat went unanswered and the other device was not heard since it was sent. Once heard,
+     * the chat works again: the waiting texts go over it, and it is not started again for them.
+     */
+    fun unansweredAndUnheard(binding: CompanionDirectBinding): Boolean {
+        val heard = heardAt[binding] ?: Long.MIN_VALUE
+        return messages[binding].orEmpty().any { V1DirectChatPause.unanswered(it) && it.atMillis >= heard }
+    }
+
+    /** I-511: the device with key [peer] was heard in a chat after [sinceMillis]. */
+    fun heardAfter(peer: ByteArray, sinceMillis: Long): Boolean =
+        heardAt.any { (binding, at) -> at > sinceMillis && binding.peer.contentEquals(peer) }
+
     fun conversation(binding: CompanionDirectBinding) = slots.firstOrNull { it?.binding == binding }
     fun messages(binding: CompanionDirectBinding): List<V1DirectMessage> {
         // I-238: the resend window also ends for a chat that is not Ready (the other device stays off, the chat
@@ -565,7 +578,7 @@ class V1DirectConversations(
         for (i in list.indices) {
             val m = list[i]
             if (m.retrying && m.nextAttemptMillis > now && (m.delivery == CompanionDirectDelivery.FAILED ||
-                    m.delivery == CompanionDirectDelivery.UNCONFIRMED)) list[i] = m.copy(nextAttemptMillis = now)
+                    m.delivery == CompanionDirectDelivery.UNCONFIRMED)) list[i] = m.copy(nextAttemptMillis = now, attempts = 0)
         }
     }
 
@@ -985,14 +998,17 @@ class V1DirectConversations(
                     continue
                 }
                 val due = if (renewed) minOf(m.nextAttemptMillis, now) else m.nextAttemptMillis
+                // I-511: the waits after that start short again; those counted while it was away say nothing now.
+                val attempts = if (renewed) 0 else m.attempts
                 if (m.outgoing && m.generation != result.generation &&
                     (m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED)
-                ) list[i] = m.copy(delivery = CompanionDirectDelivery.UNCONFIRMED, missedAck = true, nextAttemptMillis = due)
+                ) list[i] = m.copy(delivery = CompanionDirectDelivery.UNCONFIRMED, missedAck = true,
+                    nextAttemptMillis = due, attempts = attempts)
                 // Reached the other device: the board still answers for its id, so keep asking for the receipt (D-264).
                 else if (m.outgoing && m.generation != result.generation && m.delivery == CompanionDirectDelivery.DELIVERED)
                     list[i] = m.copy(generation = result.generation)
                 else if (m.retrying && m.generation != result.generation && (m.delivery == CompanionDirectDelivery.FAILED ||
-                        m.delivery == CompanionDirectDelivery.UNCONFIRMED)) list[i] = m.copy(nextAttemptMillis = due)
+                        m.delivery == CompanionDirectDelivery.UNCONFIRMED)) list[i] = m.copy(nextAttemptMillis = due, attempts = attempts)
             }
         }
         settleRestored(now)

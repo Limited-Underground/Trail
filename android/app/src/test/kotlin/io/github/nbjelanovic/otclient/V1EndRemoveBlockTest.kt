@@ -4,10 +4,12 @@ import io.github.nbjelanovic.otprotocol.CompanionContactsOnlyAction
 import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
 import io.github.nbjelanovic.otprotocol.CompanionDirectCommand
 import io.github.nbjelanovic.otprotocol.CompanionDirectConfigurationCodec
+import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
 import io.github.nbjelanovic.otprotocol.CompanionDirectOperation
 import io.github.nbjelanovic.otprotocol.CompanionDirectRole
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
+import io.github.nbjelanovic.otprotocol.CompanionOutgoingState
 import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -128,6 +130,77 @@ class V1EndRemoveBlockTest {
             }
         }
         assertEquals(before + 1, h.sent.count { (it.second as? CompanionDirectCommand.Send)?.text?.text == "one" })
+    }
+
+    @Test
+    fun aDeviceBackInRangeGetsTheWaitingTextsInOrderAndTheRestartIsDropped() {
+        // I-511 (2026-12-23 walk): four texts waited while the other device was out of range and a quiet restart was
+        // asked for. The devices agreed new keys, but the restart's start was begun anyway, which closed the chat's
+        // radio for 5 minutes, and nothing went.
+        val h = Harness()
+        val steps = mutableListOf<V1RestartStep>()
+        h.store.people.step = { steps += it }
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        h.now += 1_000L
+        for (text in listOf("two", "three")) {
+            assertTrue(h.session.submit(V1DirectAction.Send(binding, text)))
+            h.answer(plainOf(CompanionDirectOperation.SEND, CompanionDirectStatus.BUSY))
+        }
+        h.now += DIRECT_NO_ANSWER_MILLIS
+        // Out of range: the device lists the chat as Ready all along and takes no text.
+        var generation = 3uL
+        val went = mutableListOf<String>()
+        fun poll(times: Int, taken: Boolean) = repeat(times) {
+            h.now += 1_000L
+            if (!h.session.poll()) return@repeat
+            when (val c = h.last.second) {
+                is CompanionDirectCommand.Read -> h.answer(read(0, CompanionDirectState.READY, generation, scope)
+                    .takeIf { c.slot == 0 } ?: BleDirectSessionTest.readEmpty(c.slot))
+                is CompanionDirectCommand.Send -> {
+                    if (taken) went += c.text.text
+                    h.answer(plainOf(CompanionDirectOperation.SEND,
+                        if (taken) CompanionDirectStatus.OK else CompanionDirectStatus.BUSY))
+                }
+                is CompanionDirectCommand.PollDelivery -> h.answer(delivery(c,
+                    if (taken) CompanionDirectDelivery.COLLECTED else CompanionDirectDelivery.QUEUED))
+                is CompanionDirectCommand.Again -> h.answer(plainOf(CompanionDirectOperation.AGAIN))
+                CompanionDirectCommand.ReadStart -> if (taken) h.answer(startAsker()) else h.answerQuietly(c)
+                CompanionDirectCommand.ReadOutgoing -> h.answer(outgoing(CompanionOutgoingState.WAITING.wire))
+                else -> h.answerQuietly(c)
+            }
+        }
+        poll(180, taken = false)
+        assertEquals(1, h.sent.count { it.second is CompanionDirectCommand.Again })
+        assertTrue(went.isEmpty())
+        // Back in range: the devices agree new keys. All go once, in order, within half a minute, with no start begun.
+        generation = 4uL
+        poll(30, taken = true)
+        assertEquals(listOf("one", "two", "three"), went)
+        assertTrue(V1RestartStep.CHAT_BACK in steps)
+        poll(300, taken = true)
+        assertEquals(listOf("one", "two", "three"), went)
+        assertTrue(h.sent.none { it.second is CompanionDirectCommand.Begin })
+        assertEquals(1, h.sent.count { it.second is CompanionDirectCommand.Again })
+    }
+
+    @Test
+    fun aTextSentWhileARestartRunsDoesNotAllowAnotherStraightAfterIt() {
+        val h = Harness()
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        h.now += DIRECT_NO_ANSWER_MILLIS
+        h.pollFor<CompanionDirectCommand.Again>(20); h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "Need assistance")))
+        h.answer(plainOf(CompanionDirectOperation.SEND))
+        assertEquals(1, h.store.restartAllowed.size)
+        h.pollFor<CompanionDirectCommand.ReadOutgoing>(20); h.answer(outgoing(CompanionOutgoingState.NO_ANSWER.wire))
+        assertTrue(h.store.restartAllowed.isEmpty())
+        // The next text the person sends allows one again (D-381).
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "I'm OK"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        assertEquals(1, h.store.restartAllowed.size)
     }
 
     @Test
@@ -824,6 +897,11 @@ class V1EndRemoveBlockTest {
         it[8] = CompanionDirectRole.START.wire.toByte(); it[9] = 0; it[10] = 1
         ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putInt(12, 482913).putInt(16, 60_000)
     }
+    private fun delivery(c: CompanionDirectCommand.PollDelivery, phase: CompanionDirectDelivery) =
+        header(24, CompanionDirectOperation.DELIVERY).also {
+            it[8] = c.slot.toByte(); it[9] = phase.wire.toByte()
+            ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(12, c.generation.toLong()).putInt(20, c.messageId.toInt())
+        }
     private fun outgoing(state: Int) = header(12, CompanionDirectOperation.OUTGOING).also { it[8] = state.toByte() }
     private fun contactsOnly(on: Boolean) = header(12, CompanionDirectOperation.CONTACTS_ONLY).also { it[8] = if (on) 1 else 0 }
 
