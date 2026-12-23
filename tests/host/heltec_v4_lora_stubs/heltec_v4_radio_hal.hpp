@@ -4,14 +4,15 @@
 namespace opentrail::target::heltec_v4_bench {
 class HeltecV4RadioHal {
 public:
-    HeltecV4RadioHal(int, int, int) {}
+    HeltecV4RadioHal(int sck, int miso, int mosi) { radio_mock::hal_pins = {sck, miso, mosi}; }
     void yield() { radio_mock::now_us += 1000; }
     std::uint32_t spi_failures() const { return 0; }
     void delayMicroseconds(std::uint32_t us) {
         radio_mock::now_us += us;
         (void)radio_mock::op("delay_" + std::to_string(us));
     }
-    std::uint32_t digitalRead(std::uint32_t pin) { return pin == 13 && radio_mock::busy_stuck ? 1U : 0U; }
+    // BUSY: GPIO13 on the Heltec boards, GPIO47 on the ThinkNode G3.
+    std::uint32_t digitalRead(std::uint32_t pin) { return (pin == 13 || pin == 47) && radio_mock::busy_stuck ? 1U : 0U; }
     void digitalWrite(std::uint32_t, std::uint32_t) {}
     void spiBeginTransaction() {}
     void spiEndTransaction() {}

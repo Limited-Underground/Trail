@@ -1,0 +1,10 @@
+# MeshTrail gateway layout for the ELECROW ThinkNode G3 (8 MB flash), D-396.
+# The Heltec layout (partitions.csv) needs 16 MB. The gateway build has no
+# update path, so there are no update slots; 0x400000-0x700000 stays free for
+# one later. ot_state keeps its type, subtype and size; only its address moves
+# (board_kind.hpp, state_partition).
+# Name, Type, SubType, Offset, Size, Flags
+otadata,data,ota,0x9000,0x2000,
+nvs,data,nvs,0xd000,0x3000,
+factory,app,factory,0x10000,0x3f0000,
+ot_state,0x40,0x00,0x700000,0x100000,

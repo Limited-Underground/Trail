@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "board_kind.hpp"
 #include "board_storage_budget.hpp"
 #include "pairing_nvs_reset.hpp"
 
@@ -77,8 +78,9 @@ public:
     static constexpr std::uint64_t kCapacity = pairing_key::kCapacity;
     static constexpr char kPartition[] = "ot_state";
     static constexpr char kNamespace[] = "ot_pair";
-    static constexpr std::uint32_t kPartitionAddress = 0xf00000;
-    static constexpr std::uint32_t kPartitionBytes = 0x100000;
+    // D-396: below 8 MB on the ThinkNode G3 (partitions.thinknode-g3.csv).
+    static constexpr std::uint32_t kPartitionAddress = state_partition(kBuiltBoard).address;
+    static constexpr std::uint32_t kPartitionBytes = state_partition(kBuiltBoard).bytes;
     // 256 pages x 126 entries in ot_state.
     static constexpr std::size_t kTotalEntries = 256 * 126;
     // D-163 models 899 resident payload tuples at five entries each.
