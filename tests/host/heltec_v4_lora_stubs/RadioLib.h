@@ -22,6 +22,7 @@ constexpr std::int16_t RADIOLIB_ERR_SPI_CMD_TIMEOUT = -705;
 constexpr std::uint16_t RADIOLIB_SX126X_CMD_GET_IRQ_STATUS = 0x12;
 constexpr std::uint16_t RADIOLIB_SX126X_CMD_GET_RX_BUFFER_STATUS = 0x13;
 constexpr std::uint16_t RADIOLIB_SX126X_CMD_GET_PACKET_STATUS = 0x14;
+constexpr std::uint16_t RADIOLIB_SX126X_CMD_GET_RSSI_INST = 0x15;
 constexpr std::uint16_t RADIOLIB_SX126X_CMD_READ_BUFFER = 0x1e;
 constexpr std::uint16_t RADIOLIB_SX126X_IRQ_TX_DONE = 0x01;
 constexpr std::uint16_t RADIOLIB_SX126X_IRQ_RX_DONE = 0x02;
@@ -53,6 +54,7 @@ inline std::uint16_t irq = 0;
 inline std::size_t length = 3;
 inline std::array<std::uint8_t, 255> packet{};
 inline std::array<std::uint8_t, 3> packet_status{0xA0, 0xFC, 0xB4};
+inline std::uint8_t noise_raw = 0xBE;
 inline std::array<std::uint8_t, 255> transmitted{};
 inline std::size_t transmitted_bytes = 0;
 inline std::array<int, 47> gpio{};
@@ -80,6 +82,7 @@ inline void reset() {
     chip_mode = Mode::standby; calls.clear(); fault.clear(); irq = 0; length = 3;
     packet.fill(0); packet[0] = 7; packet[1] = 8; packet[2] = 9;
     packet_status = {0xA0, 0xFC, 0xB4};
+    noise_raw = 0xBE;
     transmitted.fill(0); transmitted_bytes = 0; gpio.fill(0); now_us = 100000; callback = {};
     gpio_writes.clear(); status_override = -1; status_reads = 0; busy_stuck = false;
     cad_done = true; cad_result = RADIOLIB_CHANNEL_FREE; airtime_us = 31'001; measured_bytes = 0;
@@ -121,6 +124,12 @@ public:
             if (const auto r = radio_mock::op("packet_status")) return r;
             if (size != 3) return -1;
             for (std::size_t i = 0; i < 3; ++i) data[i] = radio_mock::packet_status[i];
+            return 0;
+        }
+        if (command == RADIOLIB_SX126X_CMD_GET_RSSI_INST) {
+            if (const auto r = radio_mock::op("noise")) return r;
+            if (size != 1) return -1;
+            data[0] = radio_mock::noise_raw;
             return 0;
         }
         return -1;
