@@ -186,6 +186,34 @@ class V1EndRemoveBlockTest {
     }
 
     @Test
+    fun anOlderUnansweredTextDoesNotRestartTheChatTheMomentANewOneIsSent() {
+        // I-511 (2026-12-23, 14:02): one ordinary text restarted the chat at once.
+        val h = Harness()
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "old"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        h.now += DIRECT_NO_ANSWER_MILLIS
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        assertTrue(h.store.model.noteUnanswered(binding))
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "new"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        fun poll(times: Int) = repeat(times) {
+            if (!h.session.poll()) return@repeat
+            when (val c = h.last.second) {
+                is CompanionDirectCommand.Read -> h.answer(read(0, CompanionDirectState.READY, 3uL, scope)
+                    .takeIf { c.slot == 0 } ?: BleDirectSessionTest.readEmpty(c.slot))
+                is CompanionDirectCommand.Send -> h.answer(plainOf(CompanionDirectOperation.SEND))
+                is CompanionDirectCommand.Again -> h.answer(plainOf(CompanionDirectOperation.AGAIN, CompanionDirectStatus.BUSY))
+                else -> h.answerQuietly(c)
+            }
+        }
+        poll(20)
+        assertTrue(h.sent.none { it.second is CompanionDirectCommand.Again })
+        // The new text goes unanswered too: now once, and a busy device's refusal is not asked again.
+        h.now += DIRECT_NO_ANSWER_MILLIS
+        poll(60)
+        assertEquals(1, h.sent.count { it.second is CompanionDirectCommand.Again })
+    }
+
+    @Test
     fun aTextSentWhileARestartRunsDoesNotAllowAnotherStraightAfterIt() {
         val h = Harness()
         h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))

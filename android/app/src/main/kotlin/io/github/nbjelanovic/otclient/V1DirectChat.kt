@@ -886,7 +886,7 @@ internal class BleDirectSession(
         if (!idle || store.available != true || !store.blockedKnown || store.people.againActive) return null
         for (chat in chats) {
             val id = restartId(chat.binding.peer)
-            if (id !in store.restartAllowed || !store.model.unansweredAndUnheard(chat.binding)) continue
+            if (id !in store.restartAllowed || !store.model.newestUnanswered(chat.binding)) continue
             val contact = store.contacts.all().firstOrNull { it.sameKey(chat.binding.peer) } ?: continue
             if (store.blocked.any { it?.contentEquals(chat.binding.peer) == true }) continue
             val command = store.people.startAgain(contact, store.peerName(chat) ?: "", quiet = true) ?: return null

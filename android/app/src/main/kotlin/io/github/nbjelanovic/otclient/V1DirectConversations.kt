@@ -256,12 +256,13 @@ class V1DirectConversations(
     fun unanswered(binding: CompanionDirectBinding) = messages[binding].orEmpty().any(V1DirectChatPause::unanswered)
 
     /**
-     * I-511: a text in this chat went unanswered and the other device was not heard since it was sent. Once heard,
-     * the chat works again: the waiting texts go over it, and it is not started again for them.
+     * I-511: the newest text the person sent in this chat went unanswered itself (an older one's silence does not
+     * count for it), and the other device was not heard since. Once heard, the chat works again: the waiting texts
+     * go over it, and it is not started again for them.
      */
-    fun unansweredAndUnheard(binding: CompanionDirectBinding): Boolean {
-        val heard = heardAt[binding] ?: Long.MIN_VALUE
-        return messages[binding].orEmpty().any { V1DirectChatPause.unanswered(it) && it.atMillis >= heard }
+    fun newestUnanswered(binding: CompanionDirectBinding): Boolean {
+        val newest = messages[binding].orEmpty().lastOrNull { it.outgoing } ?: return false
+        return V1DirectChatPause.unanswered(newest) && newest.atMillis >= (heardAt[binding] ?: Long.MIN_VALUE)
     }
 
     /** I-511: the device with key [peer] was heard in a chat after [sinceMillis]. */
