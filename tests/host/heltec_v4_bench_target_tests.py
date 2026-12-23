@@ -296,7 +296,9 @@ def admitted_target_sources(cmake: str) -> list[str]:
     gateway_start = ordinary.index("if(OPENTRAIL_GATEWAY)")
     gateway_end = ordinary.index("endif()", gateway_start) + len("endif()")
     require(set(re.findall(pattern, ordinary[gateway_start:gateway_end])) ==
-            {"gateway_link_runtime.cpp", "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_link_dev0.cpp"} and
+            {"gateway_link_runtime.cpp", "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_link_dev0.cpp",
+             "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_commands.cpp",
+             "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_group_port.cpp"} and
             "list(APPEND OPENTRAIL_GATEWAY_SOURCES" in ordinary[gateway_start:gateway_end] and
             ordinary.count("${OPENTRAIL_GATEWAY_SOURCES}") == 1,
             "the gateway link sources must stay exact and gateway build only")

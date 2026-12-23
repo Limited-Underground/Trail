@@ -1059,6 +1059,39 @@ $builds = @(
         )
     },
     @{
+        Name = 'gateway link commands dev-1: decoding, results, repeats and events (D-374)'
+        Output = Join-Path $buildDirectory 'gateway_commands_tests.exe'
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\components\gateway\src\gateway_link_dev0.cpp'),
+            (Join-Path $projectRoot 'firmware\components\gateway\src\gateway_commands.cpp'),
+            (Join-Path $projectRoot 'tests\host\gateway_commands_tests.cpp')
+        )
+    },
+    @{
+        Name = 'gateway link commands on the durable group owner (D-374)'
+        Output = Join-Path $buildDirectory 'gateway_group_port_tests.exe'
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\components\gateway\src\gateway_commands.cpp'),
+            (Join-Path $projectRoot 'firmware\components\gateway\src\gateway_group_port.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_group_owner.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_device_name_owner.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_device_name_codec.cpp'),
+            (Join-Path $projectRoot 'firmware\components\identity\src\durable_group_roster.cpp'),
+            (Join-Path $projectRoot 'firmware\components\identity\src\group_roster.cpp'),
+            (Join-Path $projectRoot 'firmware\components\identity\src\group_pair.cpp'),
+            (Join-Path $projectRoot 'firmware\components\identity\src\group_qr_invite.cpp'),
+            (Join-Path $projectRoot 'firmware\components\persistence\src\group_pair_index.cpp'),
+            (Join-Path $projectRoot 'firmware\components\persistence\src\group_join_claims.cpp'),
+            (Join-Path $projectRoot 'firmware\components\persistence\src\group_qr_receipts.cpp'),
+            (Join-Path $projectRoot 'firmware\components\persistence\src\configuration_store.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_configuration_codec.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_direct_configuration.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_public_profile_codec.cpp'),
+            (Join-Path $projectRoot 'firmware\components\companion\src\companion_confirmation_codec.cpp'),
+            (Join-Path $projectRoot 'tests\host\gateway_group_port_tests.cpp')
+        )
+    },
+    @{
         Name = 'durable group receive window (V1 pairwise groups, step 3b)'
         Output = Join-Path $buildDirectory 'group_receive_state_tests.exe'
         Sources = @(
@@ -2800,6 +2833,11 @@ if ($LASTEXITCODE -ne 0) {
 & $python.Source -X utf8 -B (Join-Path $projectRoot 'tests\host\pc_member_gui_tests.py')
 if ($LASTEXITCODE -ne 0) {
     throw 'PC member tool test page tests failed.'
+}
+
+& $python.Source -X utf8 -B (Join-Path $projectRoot 'tests\host\gateway_link_client_tests.py')
+if ($LASTEXITCODE -ne 0) {
+    throw 'Gateway link test client tests failed.'
 }
 
 & $python.Source (Join-Path $projectRoot 'tests\host\ot147_heltec_v4_live_status_authority_tests.py')
