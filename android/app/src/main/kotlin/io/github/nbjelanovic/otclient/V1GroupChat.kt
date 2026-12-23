@@ -7,6 +7,7 @@ import io.github.nbjelanovic.otprotocol.CompanionGroupOperation
 import io.github.nbjelanovic.otprotocol.CompanionGroupResult
 import io.github.nbjelanovic.otprotocol.CompanionGroupStatus
 import io.github.nbjelanovic.otprotocol.CompanionQuickStatus
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * Task 5 (F8 member messages): the group conversation. The board keeps only its last 16 received and
@@ -42,6 +43,11 @@ class V1GroupChatMessage internal constructor(
     internal fun with(delivery: CompanionGroupDelivery, final: Boolean) = V1GroupChatMessage(
         id, groupId, incoming, senderTag, text, atMillis, number, delivery, final, missingBefore, conflict, pauseCleared,
         waiting,
+    )
+
+    internal fun withId(id: Long) = V1GroupChatMessage(
+        id, groupId, incoming, senderTag, text, atMillis, number, delivery, deliveryFinal, missingBefore, conflict,
+        pauseCleared, waiting,
     )
 
     internal fun pauseCleared() = V1GroupChatMessage(
@@ -263,7 +269,10 @@ internal object V1GroupChatRules {
     }
 }
 
-/** Process memory: the conversation survives reconnects and the screen being rebuilt, not an app restart. */
+/**
+ * The conversation survives reconnects and the screen being rebuilt and, once a storage is attached (I-504), an app
+ * restart. The board drops a text once the phone has read past it, so the phone's copy is then the only one.
+ */
 class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = System::currentTimeMillis) {
     var available: Boolean? = null
     /**
@@ -329,6 +338,78 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
      */
     var catchingUp = false
     private var nextId = 1L
+
+    private var storage: V1GroupChatStorage? = null
+    private var marks: MutableStateFlow<Map<ULong, Long>>? = null
+    /** The kept file was read (or set aside), so it may be written. */
+    internal var opened = false
+        private set
+    /** What the file holds now. */
+    private var saved: ByteArray? = null
+    /** A new setup while the kept file could not be read yet: its texts belong to the earlier device. */
+    private var dropKept = false
+    /** Groups cleared from the device: their texts stay on screen while the app runs, but are not kept. */
+    private val cleared = HashSet<ULong>()
+
+    /**
+     * I-504: keep the conversations on the phone from now on, with the read marks [seen], and read back what an
+     * earlier run of the app kept. Only the first storage counts.
+     */
+    internal fun attach(storage: V1GroupChatStorage, seen: MutableStateFlow<Map<ULong, Long>>) {
+        if (this.storage != null) return
+        this.storage = storage
+        marks = seen
+        save()
+    }
+
+    /** As for chats outside a group (#467 review): a file that failed to read this time is never written over. */
+    private fun open(): Boolean {
+        if (opened) return true
+        val target = storage ?: return false
+        when (val result = runCatching { target.load() }.getOrDefault(V1GroupChatLoad.Failed)) {
+            is V1GroupChatLoad.Found -> {
+                restore(result.snapshot)
+                saved = V1GroupChatSnapshotCodec.encode(result.snapshot)
+            }
+            V1GroupChatLoad.Unreadable -> if (!runCatching { target.keepAside() }.getOrDefault(false)) return false
+            V1GroupChatLoad.Failed -> return false
+        }
+        opened = true
+        return true
+    }
+
+    /** The kept texts go first; anything this run already has (a late read after a failed one) is numbered after them. */
+    private fun restore(kept: V1GroupChatSnapshot) {
+        val shift = kept.nextId - 1
+        val before = if (dropKept) emptyList() else kept.messages
+        val now = messages.filterNot { m -> m.incoming && m.number != 0u &&
+            before.any { it.incoming && it.groupId == m.groupId && it.senderTag == m.senderTag && it.number == m.number } }
+        messages = (before + now.map { it.withId(it.id + shift) }).takeLast(V1GroupChatRules.HISTORY_LIMIT)
+        nextId += shift
+        deliveryAskedAt.clear()
+        marks?.let { flow ->
+            flow.value = (if (dropKept) emptyMap() else kept.seen) + flow.value.mapValues { it.value + shift }
+        }
+    }
+
+    /** Written only when something kept changed; a failed write is tried again at the next change. */
+    internal fun save() {
+        val target = storage ?: return
+        if (!open()) return
+        val kept = messages.filter { it.groupId !in cleared }
+        val groups = kept.mapTo(HashSet()) { it.groupId }
+        val snapshot = V1GroupChatSnapshot(nextId, kept,
+            marks?.value.orEmpty().filter { (group, id) -> group in groups && id in 1L until nextId })
+        val bytes = V1GroupChatSnapshotCodec.encode(snapshot) ?: return
+        if (saved?.contentEquals(bytes) == true) return
+        if (runCatching { target.save(snapshot) }.getOrDefault(false)) saved = bytes
+    }
+
+    /** The device confirmed that this group was cleared: its texts are no longer kept past this run of the app. */
+    internal fun groupCleared(groupId: ULong) {
+        cleared += groupId
+        save()
+    }
     /**
      * I-331: the group chat's notice, kept with the conversation (as chats outside a group keep theirs), so a Send
      * turned away says why also while no connection is ready, and a text that waited and never went is not forgotten.
@@ -413,6 +494,8 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         catchingUp = false
         messages = emptyList()
         notices.clear()
+        if (!opened) dropKept = true
+        save()
     }
 
     /** I-504: the board answered a read with no further text. */
@@ -452,6 +535,7 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         if (!acked(before) && acked(messages)) messages = messages.map {
             if (!it.incoming && it.groupId == groupId && V1GroupChatRules.unanswered(it)) it.pauseCleared() else it
         }
+        save()
     }
 
     /** The oldest sent text whose counts may still change, if it is young enough to ask about. */
@@ -463,6 +547,7 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
             if (!it.incoming && !it.deliveryFinal && !it.waiting && it.delivery != null &&
                 now - it.atMillis > V1GroupChatRules.DELIVERY_WATCH_MS) it.waiting() else it
         }
+        save()
         val open = messages.filter { !it.incoming && !it.deliveryFinal && it.delivery != null }
         open.firstOrNull { !it.waiting }?.let { return it }
         val last = waitingAskedAt
@@ -475,6 +560,9 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
 
     private fun add(message: V1GroupChatMessage) {
         messages = (messages + message).takeLast(V1GroupChatRules.HISTORY_LIMIT)
+        cleared -= message.groupId
+        // I-504: before the next read, which lets the board drop this text.
+        save()
     }
 }
 

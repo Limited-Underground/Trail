@@ -1,0 +1,154 @@
+package io.github.nbjelanovic.otclient
+
+import io.github.nbjelanovic.otprotocol.CompanionGroupDelivery
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** I-504: the group conversations are kept on the phone across an app restart. */
+class V1GroupChatSaveTest {
+    /** The file, as bytes: what one run of the app writes and the next one reads. */
+    private class Disk : V1GroupChatStorage {
+        var bytes: ByteArray? = null
+        var fails = false
+        var writes = 0
+        var aside = 0
+        override fun load(): V1GroupChatLoad = when {
+            fails -> V1GroupChatLoad.Failed
+            else -> bytes?.let { b -> V1GroupChatSnapshotCodec.decode(b)?.let { V1GroupChatLoad.Found(it) } ?: V1GroupChatLoad.Unreadable }
+                ?: V1GroupChatLoad.Found(V1GroupChatSnapshot())
+        }
+        override fun save(snapshot: V1GroupChatSnapshot): Boolean {
+            if (fails) return false
+            writes++
+            bytes = V1GroupChatSnapshotCodec.encode(snapshot)
+            return bytes != null
+        }
+        override fun keepAside(): Boolean { aside++; bytes = null; return true }
+    }
+
+    /** One run of the app. */
+    private class Run(val disk: Disk, attach: Boolean = true) {
+        val seen = MutableStateFlow<Map<ULong, Long>>(emptyMap())
+        val store = V1GroupChatStore { 1_000_000L }
+        init { if (attach) attach() }
+        fun attach() = store.attach(disk, seen)
+        fun receive(serial: UInt, text: String, number: UInt = serial, group: ULong = 5uL, boot: UInt = 7u): V1GroupChatMessage? {
+            if (store.boot != boot) store.restarted(boot)
+            return store.received(boot, serial, group, SENDER, number, text, 0, false)
+        }
+        fun texts() = store.messages.map { it.text }
+    }
+
+    @Test fun anAppRestartKeepsTheTextsTheirDeliveryAndWhatWasSeen() {
+        val disk = Disk()
+        val first = Run(disk)
+        val hello = assertNotNull(first.receive(1u, "hello from C"))
+        // Kept at once: the next read lets the board drop it.
+        assertEquals(listOf("hello from C"), Run(disk).texts())
+        first.seen.value = mapOf(5uL to hello.id)
+        first.receive(2u, "T1")
+        first.store.sent(5uL, "Got it", CompanionGroupDelivery(5uL, 9u, total = 2, noPair = 1))
+        first.store.delivery(CompanionGroupDelivery(5uL, 9u, total = 2, noPair = 0, delivered = 1), 5uL, 9u)
+
+        val second = Run(disk)
+        assertEquals(listOf("hello from C", "T1", "Got it"), second.texts())
+        assertEquals(CompanionGroupDelivery(5uL, 9u, 2, 1, 1), second.store.messages.last().delivery)
+        assertEquals(listOf("T1"), V1GroupChatUnread.unread(second.store.messages, second.seen.value).map { it.text })
+        // The board offers T1 again (the app stopped before it read past it): shown once; the next one is new.
+        assertNull(second.receive(2u, "T1"))
+        val next = assertNotNull(second.receive(3u, "T2"))
+        assertTrue(next.id > second.store.messages[2].id)
+        assertEquals(listOf("T1", "T2"), V1GroupChatUnread.unread(second.store.messages, second.seen.value).map { it.text })
+    }
+
+    @Test fun nothingIsWrittenWhenNothingKeptChanged() {
+        val disk = Disk()
+        val run = Run(disk)
+        run.store.sent(5uL, "Hi", CompanionGroupDelivery(5uL, 1u, total = 1, noPair = 0))
+        val writes = disk.writes
+        repeat(3) { run.store.delivery(CompanionGroupDelivery(5uL, 1u, total = 1, noPair = 0), 5uL, 1u) }
+        assertEquals(writes, disk.writes)
+    }
+
+    @Test fun aNewSetupForgetsTheKeptTextsAndNewOnesAreStillUnread() {
+        val disk = Disk()
+        val first = Run(disk)
+        repeat(3) { first.receive((it + 1).toUInt(), "old $it") }
+        first.seen.value = mapOf(5uL to 3L)
+        first.store.newBoard()
+        val second = Run(disk)
+        assertTrue(second.store.messages.isEmpty())
+        // I-209: ids go on, so a new text is never below an old read mark.
+        assertEquals(4L, assertNotNull(second.receive(1u, "new")).id)
+    }
+
+    @Test fun aClearedGroupStaysOnScreenButIsNotKept() {
+        val disk = Disk()
+        val first = Run(disk)
+        first.receive(1u, "A", group = 5uL)
+        first.receive(2u, "B", group = 6uL)
+        first.store.groupCleared(5uL)
+        assertEquals(listOf("A", "B"), first.texts())
+        assertEquals(listOf("B"), Run(disk).texts())
+    }
+
+    @Test fun aFileThatFailsToReadIsNeverWrittenOverAndIsReadLater() {
+        val disk = Disk()
+        Run(disk).receive(1u, "kept")
+        val before = assertNotNull(disk.bytes)
+        disk.fails = true
+        val run = Run(disk)
+        assertFalse(run.store.opened)
+        run.receive(2u, "while it failed")
+        run.seen.value = mapOf(5uL to 1L)
+        assertContentEquals(before, disk.bytes)
+        disk.fails = false
+        run.receive(3u, "after")
+        assertEquals(listOf("kept", "while it failed", "after"), run.texts())
+        assertEquals(listOf(1L, 2L, 3L), run.store.messages.map { it.id })
+        assertEquals(mapOf(5uL to 2L), run.seen.value)
+        assertEquals(run.texts(), Run(disk).texts())
+    }
+
+    @Test fun aNewSetupWhileTheFileCouldNotBeReadDropsTheEarlierDevicesTexts() {
+        val disk = Disk()
+        Run(disk).receive(1u, "earlier device")
+        disk.fails = true
+        val run = Run(disk)
+        run.store.newBoard()
+        disk.fails = false
+        run.receive(1u, "this device")
+        assertEquals(listOf("this device"), run.texts())
+        assertEquals(listOf("this device"), Run(disk).texts())
+    }
+
+    @Test fun anUnreadableFileIsSetAsideAndNewTextsAreKept() {
+        val disk = Disk().apply { bytes = byteArrayOf(9, 9, 9) }
+        Run(disk).receive(1u, "new")
+        assertEquals(1, disk.aside)
+        assertEquals(listOf("new"), Run(disk).texts())
+    }
+
+    @Test fun theNewestTextsFitAndDamagedFilesAreRefused() {
+        val disk = Disk()
+        val run = Run(disk)
+        val long = "\u0436".repeat(40)  // 80 bytes
+        for (n in 1u..205u) run.receive(n, long, group = n.toULong())
+        run.seen.value = run.store.messages.associate { it.groupId to it.id }
+        run.store.save()
+        val bytes = assertNotNull(disk.bytes)
+        assertTrue(bytes.size <= V1GroupChatSnapshotCodec.MAX_BYTES)
+        assertEquals(V1GroupChatRules.HISTORY_LIMIT, Run(disk).texts().size)
+        assertNull(V1GroupChatSnapshotCodec.decode(bytes.copyOf(bytes.size - 1)))
+        assertNull(V1GroupChatSnapshotCodec.decode(bytes + 0))
+        assertNull(V1GroupChatSnapshotCodec.decode(bytes.copyOf().also { it[0] = 2 }))
+    }
+
+    private companion object { const val SENDER = "0102030405060708" }
+}

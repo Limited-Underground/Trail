@@ -82,6 +82,7 @@ internal class BleConfigurationSession(
         allocate = allocate,
         send = { exchange, payload -> transmit(CompanionGroupConfigurationCodec.REQUEST_KIND, exchange, payload) },
         changed = { update(state.copy(busy = busy)) },
+        onCleared = { groupChat?.groupCleared(it) },
     ) else null
 
     private val groupMessages: BleGroupMessageSession? = if (groups != null && groupChat != null) BleGroupMessageSession(

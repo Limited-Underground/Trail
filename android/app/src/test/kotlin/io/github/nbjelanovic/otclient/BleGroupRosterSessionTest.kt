@@ -187,7 +187,9 @@ class BleGroupRosterSessionTest {
         assertTrue(h.session.submit(V1BoardGroupAction.Forget(removed)))
         h.expect(wire.message(wire.FORGET_GROUP) + wire.scope())
         h.deliver(wire.message(wire.FORGET_GROUP) + wire.scope())
+        assertTrue(h.cleared.isEmpty(), "not before the device reads its place back free")
         (0..3).forEach(h::missing)
+        assertEquals(listOf(removed.groupId), h.cleared)
         assertTrue(h.session.state.groups.isEmpty() && h.session.state.canCreate)
         assertEquals("Cleared. Its place on this device is free for another group.", h.session.state.notice)
     }
@@ -450,7 +452,10 @@ class BleGroupRosterSessionTest {
             allocate = { nextExchange++ },
             send = { exchange, payload -> sent.add(Sent(exchange, payload)) },
             changed = {},
+            onCleared = { cleared += it },
         )
+        /** I-504: the groups whose texts are no longer kept. */
+        val cleared = mutableListOf<ULong>()
 
         fun expect(payload: ByteArray) = assertContentEquals(payload, last.payload)
 
