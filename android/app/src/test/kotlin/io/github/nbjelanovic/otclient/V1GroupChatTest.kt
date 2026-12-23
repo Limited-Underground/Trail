@@ -506,13 +506,35 @@ class V1GroupChatTest {
         assertFalse(w.session.state().sending)
     }
 
-    @Test fun softwareWithoutGroupMessagesStopsTheQuestions() {
+    @Test fun anUnavailableAnswerWaitsAndThenAsksAgain() {
         val h = Harness()
         h.session.poll()
         h.reply(header(11, 1))
         assertEquals(false, h.session.state().available)
         assertFalse(h.session.poll())
         assertFalse(h.session.sendText(5uL, "Hi"))
+        // 2026-12-22 night bench: the answer was only for that moment (the device busy right after a join), and group
+        // chat stayed off for the whole app run. It is asked again GROUP_UNAVAILABLE_RETRY_MS later.
+        h.now += GROUP_UNAVAILABLE_RETRY_MS - 1
+        assertFalse(h.session.poll())
+        h.now += 1
+        assertTrue(h.session.poll())
+        assertEquals(11, h.lastOperation())
+        h.reply(header(11, 5))  // nothing kept: group texts work after all
+        assertEquals(true, h.session.state().available)
+        assertTrue(h.session.sendText(5uL, "Hi"))
+    }
+
+    @Test fun aNewConnectionAsksAgainAtOnceAfterAnUnavailableAnswer() {
+        val h = Harness()
+        h.session.poll()
+        h.reply(header(11, 1))
+        assertFalse(h.session.poll())
+        val next = Harness(h.store)
+        assertTrue(next.session.poll())
+        next.reply(header(11, 1))  // an older device keeps saying so: asked once more each connection or 30 s
+        assertEquals(false, next.session.state().available)
+        assertFalse(next.session.poll())
     }
 
     @Test fun rules() {

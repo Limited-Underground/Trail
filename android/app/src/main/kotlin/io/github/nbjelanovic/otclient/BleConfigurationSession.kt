@@ -144,9 +144,11 @@ internal class BleConfigurationSession(
         notice = groupChat?.notice, noticeGroup = groupChat?.noticeGroup,
         notices = groupChat?.noticesByGroup.orEmpty())
 
-    /** Group texts can be asked for: the board has a group and its software didn't refuse them. */
-    val groupChatPollable: Boolean get() = groupMessages != null && groupMessages.available != false &&
-        boardGroupState().groups.any { it.active }
+    /**
+     * Group texts can be asked for: the board has a group. After an "unavailable" answer the poll timer keeps
+     * running and the session itself waits before asking again (2026-12-22 night bench).
+     */
+    val groupChatPollable: Boolean get() = groupMessages != null && boardGroupState().groups.any { it.active }
 
     /**
      * [laneFree] false: the runtime's shared lane is held for a moment (I-331); the text waits its turn. Another request
