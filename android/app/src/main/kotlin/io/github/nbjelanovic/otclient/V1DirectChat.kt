@@ -1,5 +1,6 @@
 package io.github.nbjelanovic.otclient
 
+import io.github.nbjelanovic.otprotocol.CompanionFeature
 import io.github.nbjelanovic.otprotocol.CompanionApprovalKind
 import io.github.nbjelanovic.otprotocol.CompanionContactsOnlyAction
 import io.github.nbjelanovic.otprotocol.CompanionDirectBinding
@@ -571,6 +572,15 @@ internal class BleDirectSession(
 ) {
     private class Pending(val exchange: UInt, val command: CompanionDirectCommand, val user: Boolean)
     private var pending: Pending? = null
+    /** OT-0632: the feature behind the command now out, should the board say it doesn't have it; null for the basics. */
+    internal val pendingFeature: CompanionFeature? get() = when (pending?.command) {
+        is CompanionDirectCommand.BlockKey, is CompanionDirectCommand.ContactsOnly -> CompanionFeature.CONTACTS_ONLY_BLOCKED
+        is CompanionDirectCommand.Again, CompanionDirectCommand.ReadStart -> CompanionFeature.START_CHAT_AGAIN
+        is CompanionDirectCommand.Search, is CompanionDirectCommand.ReadHeard, is CompanionDirectCommand.Ask,
+        CompanionDirectCommand.ReadOutgoing, is CompanionDirectCommand.ReadRequest, is CompanionDirectCommand.Answer ->
+            CompanionFeature.PEOPLE_NEARBY
+        else -> null
+    }
     /** A request the person made while the shared lane was busy; it goes out before any poll. */
     private var userNext: CompanionDirectCommand? = null
     /** I-332: the approval card a waiting Approve or Reject answers; it goes only while that card is still open. */

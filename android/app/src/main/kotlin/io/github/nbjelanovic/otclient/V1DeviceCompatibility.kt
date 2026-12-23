@@ -22,6 +22,9 @@ data class V1DeviceCompatibility(
 
     fun has(feature: CompanionFeature): Boolean = !updateNeeded && features and feature.mask != 0uL
 
+    /** OT-0632: the board refused [feature]'s command as not supported; it is off for the rest of this connection. */
+    fun without(feature: CompanionFeature): V1DeviceCompatibility = copy(features = features and feature.mask.inv())
+
     /**
      * I-158: only a device that said it has [CompanionFeature.GROUP_END_PROGRESS] is asked how far an end went;
      * a device without it refuses the read and the link drops.

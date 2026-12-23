@@ -241,6 +241,11 @@ sealed interface BleGattEvent {
      * refuses the unknown kind 0x0d; the link goes on.
      */
     data object VersionCheckRefused : BleGattEvent
+    /**
+     * OT-0632 (firmware #644): the board refused a command's write with ATT 0x06, Request Not Supported: it lacks that
+     * kind or operation. The command gets no answer; the link goes on.
+     */
+    data object CommandNotSupported : BleGattEvent
     data class Failed(val failure: BleGattFailure) : BleGattEvent
     data object Disconnected : BleGattEvent
 }
@@ -2503,6 +2508,15 @@ class BleCompanionRuntime(
             }
             return
         }
+        if (event is BleGattEvent.CommandNotSupported) {
+            // OT-0632: the command now out is one this board doesn't have. Its feature is off for this connection,
+            // the command ends as unanswered at once, and the link stays (never an authorization loss).
+            if (state is BleRuntimeState.Ready && configurationSession?.commandNotSupported() == true) {
+                armConfigurationTimeout()
+                pumpAutomaticConfiguration()
+            }
+            return
+        }
         if (deliveringAuthorizationObserver) {
             failAndRelease(BleRuntimeFailure.PROTOCOL_VIOLATION)
             return
@@ -2533,7 +2547,7 @@ class BleCompanionRuntime(
             is BleGattEvent.ProtectedProtocolInfoRead -> onProtectedProtocolInfo(companion, purpose, event.value)
             BleGattEvent.StreamIndicationsSubscribed -> onStreamSubscribed(companion)
             is BleGattEvent.StreamIndication -> onStreamValue(companion, event.value)
-            is BleGattEvent.RemoteSignalRead, BleGattEvent.VersionCheckRefused -> Unit
+            is BleGattEvent.RemoteSignalRead, BleGattEvent.VersionCheckRefused, BleGattEvent.CommandNotSupported -> Unit
             is BleGattEvent.Failed -> {
                 val claimOwnsFailure = authorizationClaimOwnsFailure()
                 val quietReconnect = !claimOwnsFailure && event.failure == BleGattFailure.AUTHORIZATION_REJECTED &&

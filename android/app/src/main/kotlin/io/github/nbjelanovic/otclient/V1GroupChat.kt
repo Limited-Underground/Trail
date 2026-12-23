@@ -1,5 +1,6 @@
 package io.github.nbjelanovic.otclient
 
+import io.github.nbjelanovic.otprotocol.CompanionFeature
 import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
 import io.github.nbjelanovic.otprotocol.CompanionGroupDelivery
 import io.github.nbjelanovic.otprotocol.CompanionGroupOperation
@@ -475,6 +476,12 @@ internal class BleGroupMessageSession(
 
     val busy get() = pending != null
     val pendingExchange get() = pending?.exchange
+    /** OT-0632: the feature behind the question now out, should the board say it doesn't have it. */
+    internal val pendingFeature: CompanionFeature? get() = when (pending?.operation) {
+        null -> null
+        CompanionGroupOperation.GROUP_COMING -> CompanionFeature.GROUP_COMING
+        else -> CompanionFeature.GROUP_MESSAGES
+    }
     val available get() = store.available
     /** I-331: a text of the person's waits for the lane; the runtime sends it as soon as the lane is free. */
     val waiting get() = !closed && (textNext.isNotEmpty() || statusNext.isNotEmpty())

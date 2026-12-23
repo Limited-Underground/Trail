@@ -50,6 +50,12 @@ class AndroidGattCommandQueueTest {
         assertTrue(queue.submit(name, write))
         assertFalse(queue.inFlightVersionCheck)
         assertFalse(AndroidVersionCheckRefusalPolicy.refused(refusal, queue.inFlightVersionCheck, true, false))
+        // OT-0632: ATT 0x06 on any other command is "not supported"; 0x08 keeps its meaning.
+        assertTrue(AndroidUnsupportedCommandPolicy.refused(ANDROID_GATT_REQUEST_NOT_SUPPORTED_STATUS, queue.inFlightVersionCheck, true, false))
+        assertFalse(AndroidUnsupportedCommandPolicy.refused(refusal, queue.inFlightVersionCheck, true, false))
+        assertFalse(AndroidUnsupportedCommandPolicy.refused(ANDROID_GATT_REQUEST_NOT_SUPPORTED_STATUS, queue.inFlightVersionCheck, false, false))
+        assertFalse(AndroidUnsupportedCommandPolicy.refused(ANDROID_GATT_REQUEST_NOT_SUPPORTED_STATUS, queue.inFlightVersionCheck, true, true))
+        assertFalse(AndroidUnsupportedCommandPolicy.refused(ANDROID_GATT_REQUEST_NOT_SUPPORTED_STATUS, true, true, false), "the version check has its own path")
     }
 
     @Test fun indicationBeforeWriteCallbackQueuesOneOwnedSuccessorAndDrainsOnce() {
