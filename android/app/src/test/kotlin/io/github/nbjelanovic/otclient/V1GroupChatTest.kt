@@ -63,10 +63,10 @@ class V1GroupChatTest {
         assertFalse(h.more)
         // The board restarted: its serials start again.
         h.session.poll()
-        h.reply(message(boot = 8u, serial = 1u, text = "Back"))
+        h.reply(message(boot = 8u, serial = 1u, text = "Back", number = 13u))
         h.session.poll()
         assertEquals(0, after(h.sent.last().second))
-        h.reply(message(boot = 8u, serial = 1u, text = "Back"))
+        h.reply(message(boot = 8u, serial = 1u, text = "Back", number = 13u))
         assertEquals(listOf("Hi", "On my way", "Back"), h.store.messages.map { it.text })
         // After a board restart the texts are new: notified.
         assertEquals(listOf("Back"), h.received.map { it.text })
@@ -98,11 +98,11 @@ class V1GroupChatTest {
         h.reply(header(11, 5))
         h.session.poll()
         assertEquals(0, after(h.sent.last().second))
-        h.reply(message(boot = 8u, serial = 1u, text = "after restart"))
+        h.reply(message(boot = 8u, serial = 1u, text = "after restart", number = 13u))
         assertTrue(h.more)
         h.session.poll()
         assertEquals(0, after(h.sent.last().second))
-        h.reply(message(boot = 8u, serial = 1u, text = "after restart"))
+        h.reply(message(boot = 8u, serial = 1u, text = "after restart", number = 13u))
         assertEquals(listOf("Hi", "On my way", "after restart"), store.messages.map { it.text })
         // A text after a board restart is new: notified without reopening the app.
         assertEquals(listOf("after restart"), h.received.map { it.text })
@@ -430,6 +430,23 @@ class V1GroupChatTest {
         assertNull(V1GroupChatRules.notice(h.session.state(), 5uL, false))
     }
 
+    // D-377 part 1 (firmware #626): a text the phone read but had not yet confirmed to the board before it restarted
+    // is offered again after the restart. The same group, sender and number is shown once and not notified again.
+    @Test fun aTextOfferedAgainAfterABoardRestartIsShownOnce() {
+        val store = V1GroupChatStore { 1_000_000L }
+        store.restarted(7u)
+        store.catchingUp = false
+        assertNotNull(store.received(7u, 1u, 5uL, "0102030405060708", 11u, "Hi", 0, false))
+        store.restarted(8u)
+        assertNull(store.received(8u, 1u, 5uL, "0102030405060708", 11u, "Hi", 0, false), "already shown")
+        // The read goes on past it: the next text is new.
+        assertNotNull(store.received(8u, 2u, 5uL, "0102030405060708", 12u, "On my way", 0, false))
+        // Another sender, or the same number in another group, is a different text.
+        assertNotNull(store.received(8u, 3u, 5uL, "1112131415161718", 11u, "Me too", 0, false))
+        assertNotNull(store.received(8u, 4u, 6uL, "0102030405060708", 11u, "Other group", 0, false))
+        assertEquals(listOf("Hi", "On my way", "Me too", "Other group"), store.messages.map { it.text })
+    }
+
     @Test fun aDeviceSetUpAnewIsReadFromTheStartWithoutNotifying() {
         // I-214: with one store per app process, the texts another device had kept were notified as new when the
         // phone was set up with that device in the same app run.
@@ -540,11 +557,11 @@ class V1GroupChatTest {
     private fun header(operation: Int, status: Int) =
         byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, operation.toByte(), status.toByte(), 0)
 
-    private fun message(boot: UInt, serial: UInt, text: String, group: ULong = 5uL): ByteArray {
+    private fun message(boot: UInt, serial: UInt, text: String, group: ULong = 5uL, number: UInt = serial + 10u): ByteArray {
         val bytes = text.encodeToByteArray()
         val b = java.nio.ByteBuffer.allocate(39 + bytes.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         b.put(header(11, 0)).putInt(boot.toInt()).putInt(serial.toInt()).putLong(group.toLong())
-        b.put(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)).putInt(serial.toInt() + 10).put(0).put(0).put(bytes.size.toByte()).put(bytes)
+        b.put(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)).putInt(number.toInt()).put(0).put(0).put(bytes.size.toByte()).put(bytes)
         return b.array()
     }
 
