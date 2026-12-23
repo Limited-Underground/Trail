@@ -940,6 +940,8 @@ internal class BleDirectSession(
             result is CompanionDirectResult.Plain && command is CompanionDirectCommand.Forget -> when (result.status) {
                 CompanionDirectStatus.OK -> {
                     V1PendingStops.cancelPeer(command.peer)
+                    // D-346: a removed person is not shared with again by itself in a later chat.
+                    V1RememberedSharing.forget(command.peer)
                     store.contacts.remove(command.peer)
                     V1ContactsRevision.bump()
                     runCatching { store.contactRemoved(command.peer) }
@@ -1114,6 +1116,8 @@ internal class BleDirectSession(
             is CompanionDirectCommand.BlockKey -> when (status) {
                 CompanionDirectStatus.OK -> {
                     V1PendingStops.cancelPeer(command.peer)
+                    // D-346: as Block in a chat (Stop sharing), a device blocked from Contacts is forgotten too.
+                    V1RememberedSharing.forget(command.peer)
                     // D-295: one tap each to hide from people nearby and to take only contacts' requests.
                     store.afterBlock = true
                     readAll()
