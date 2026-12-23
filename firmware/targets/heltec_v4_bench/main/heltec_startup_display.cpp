@@ -221,7 +221,8 @@ bool StartupDisplayOwner::show_view(const StartupDisplayView& view) {
         (!view.has_footer || view_.footer.columns == view.footer.columns)) {
         return true;
     }
-    if (pairing_pin_visible_ || review_.lease ||
+    // D-388: a quiet review leaves the screen to the normal view.
+    if (pairing_pin_visible_ || (review_.lease && !quiet_review_) ||
         factory_reset_overlay_ != FactoryResetOverlay::none) {
         view_ = view;
         has_view_ = true;
@@ -261,7 +262,7 @@ bool StartupDisplayOwner::render_enrollment_review(std::uint64_t lease,
     if (review_.revision == std::numeric_limits<std::uint64_t>::max() ||
         revision != review_.revision + 1 ||
         !security_evaluation::enrollment_review_cells_valid(layout) ||
-        !port_.render_enrollment_review(layout)) {
+        (!quiet_review_ && !port_.render_enrollment_review(layout))) {
         fail_enrollment_review();
         return false;
     }

@@ -556,6 +556,8 @@ extern "C" void app_main() {
     // A11 step 3: the signed USB update reader, and this boot's trial state.
     opentrail::target::heltec_v4_bench::start_usb_update();
 #endif
+    // D-388: no enrollment review pages on a V1 production board's screen.
+    g_startup_display.set_quiet_enrollment_review(opentrail::target::heltec_v4_bench::kQuietPairingScreens);
     observe_display_result(g_startup_display.start());
     // D-088: the logo dwell counts from when the logo is on screen (start() draws it
     // after the OLED power-settle and I2C setup), not from app entry.
@@ -1091,7 +1093,9 @@ extern "C" void app_main() {
         using PairingPhase = opentrail::target::heltec_v4_bench::BoardPairingRuntime::Phase;
         using PairingLine = opentrail::ui::oled_presentation::BoardPairing;
         const auto pairing_phase = g_board_pairing.phase();
+        // D-388: no pairing status row on a V1 production board.
         g_oled_port.set_board_pairing(
+            opentrail::target::heltec_v4_bench::kQuietPairingScreens ? PairingLine::none :
             pairing_phase == PairingPhase::running ? PairingLine::in_progress :
             pairing_phase == PairingPhase::paired ? PairingLine::paired_here :
             pairing_phase == PairingPhase::failed ? PairingLine::failed : PairingLine::none);
