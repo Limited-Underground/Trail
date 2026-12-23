@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.nbjelanovic.otprotocol.CompanionFeature
 import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
 import io.github.nbjelanovic.otprotocol.CompanionGroupInvite
 import io.github.nbjelanovic.otprotocol.CompanionGroupJoinStep
@@ -590,7 +591,9 @@ private fun V1BoardGroupScreen(
     Text("Group rule: location sharing ${location.lowercase()}", style = MaterialTheme.typography.bodyLarge)
     if (onOpenChat != null || onSettings != null) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (onOpenChat != null) Button(onClick = onOpenChat) { Text("Open group chat") }
+            if (onOpenChat != null) V1FeatureGate(CompanionFeature.GROUP_MESSAGES) {
+                Button(onClick = onOpenChat) { Text("Open group chat") }
+            }
             if (onSettings != null) OutlinedButton(onClick = onSettings) { Text(stringResource(R.string.group_settings)) }
         }
     }
@@ -636,8 +639,10 @@ private fun V1BoardGroupScreen(
     if (leaving) {
         Text(stringResource(R.string.group_leaving))
         TextButton(enabled = canChange, onClick = onStopHere) { Text(stringResource(R.string.group_stop_here_now)) }
-    } else OutlinedButton(enabled = canChange, onClick = onRemove) {
-        Text(if (administrator == true) GROUP_END else "Leave group")
+    } else V1FeatureGate(if (administrator == true) CompanionFeature.END_FORGET_GROUP else CompanionFeature.MEMBER_LEAVE) {
+        OutlinedButton(enabled = canChange, onClick = onRemove) {
+            Text(if (administrator == true) GROUP_END else "Leave group")
+        }
     }
 }
 

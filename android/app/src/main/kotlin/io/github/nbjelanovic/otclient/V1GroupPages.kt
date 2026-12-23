@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import io.github.nbjelanovic.otprotocol.CompanionFeature
 
 /**
  * Visual Batch 2 items 2.6 and 2.7 (D-349): the Group tab is a list of groups; Join, Create and each group open their
@@ -142,9 +143,15 @@ internal fun V1GroupListButtons(
         }
         button(stringResource(R.string.group_list_refresh), canRefresh, onRefresh)
         if (showJoinCreate) {
-            button(stringResource(R.string.group_list_join), canJoinCreate, onJoin)
+            // I-440: a device without invite joins shows Join as unavailable; the line is under the buttons.
+            button(stringResource(R.string.group_list_join),
+                canJoinCreate && !LocalV1DeviceCompatibility.current.lacks(CompanionFeature.QR_INVITE_JOIN), onJoin)
             button(stringResource(R.string.group_list_create), canJoinCreate, onCreate)
         }
+    }
+    if (showJoinCreate && LocalV1DeviceCompatibility.current.lacks(CompanionFeature.QR_INVITE_JOIN)) {
+        Text(stringResource(R.string.version_update_device_to_use), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

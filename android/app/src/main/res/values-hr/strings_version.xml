@@ -9,4 +9,5 @@
     <string name="version_app_step">Razina protokola aplikacije: %1$d</string>
     <string name="version_device_step">Razina protokola uređaja: %1$d</string>
     <string name="version_device_step_unknown">Razina protokola uređaja: nije javljena</string>
+    <string name="version_update_device_to_use">Ažurirajte uređaj da biste ovo koristili.</string>
 </resources>

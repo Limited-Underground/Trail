@@ -9,4 +9,5 @@
     <string name="version_app_step">Ниво протокола апликације: %1$d</string>
     <string name="version_device_step">Ниво протокола уређаја: %1$d</string>
     <string name="version_device_step_unknown">Ниво протокола уређаја: није јављен</string>
+    <string name="version_update_device_to_use">Ажурирајте уређај да бисте ово користили.</string>
 </resources>

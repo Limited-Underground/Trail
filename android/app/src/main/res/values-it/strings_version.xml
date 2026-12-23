@@ -9,4 +9,5 @@
     <string name="version_app_step">Livello di protocollo dell’app: %1$d</string>
     <string name="version_device_step">Livello di protocollo del dispositivo: %1$d</string>
     <string name="version_device_step_unknown">Livello di protocollo del dispositivo: non indicato</string>
+    <string name="version_update_device_to_use">Aggiorna il tuo dispositivo per usare questa funzione.</string>
 </resources>

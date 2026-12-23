@@ -9,4 +9,5 @@
     <string name="version_app_step">Уровень протокола приложения: %1$d</string>
     <string name="version_device_step">Уровень протокола устройства: %1$d</string>
     <string name="version_device_step_unknown">Уровень протокола устройства: не сообщён</string>
+    <string name="version_update_device_to_use">Обновите устройство, чтобы пользоваться этим.</string>
 </resources>
