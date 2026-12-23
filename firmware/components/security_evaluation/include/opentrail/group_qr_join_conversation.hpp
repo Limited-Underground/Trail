@@ -180,6 +180,7 @@ public:
     // The other board's identity, and the invite this join runs under.
     [[nodiscard]] const identity::roster::PublicKey& peer() const { return peer_key_; }
     [[nodiscard]] const identity::roster::qr::DescriptorBytes& invite() const { return descriptor_; }
+    [[nodiscard]] identity::roster::qr::Route route() const { return route_; }
 
     // Admin board, after both boards committed: shape roster N+1 (the session
     // checks the current roster against the invite), then confirm the signed
@@ -202,7 +203,7 @@ public:
     // Joiner only: the invite this board verified and claimed, the local
     // timing of that Join, and the authoritative pair epoch.
     bool open(const identity::roster::qr::DescriptorBytes& invite, identity::roster::qr::Timing timing,
-              std::uint32_t epoch) {
+              std::uint32_t epoch, identity::roster::qr::Route route = identity::roster::qr::Route::qr) {
         namespace qr = identity::roster::qr;
         if (side_ != Side::joiner || phase_ != Phase::idle) return false;
         // The join starts now: it runs to its own limit, not the invite's.
@@ -215,9 +216,9 @@ public:
         qr::Start start{};
         start.epoch = epoch;
         start.joiner = signer_.public_key();
-        if (!epoch || !timing.deadline(deadline_) || !qr::verify_descriptor(invite, crypto_, descriptor) ||
+        if (!epoch || !timing.deadline(deadline_) || !qr::verify_descriptor(invite, crypto_, descriptor, route) ||
             descriptor.admin == start.joiner || !fresh(start.fresh) ||
-            !qr::scope_digest(invite, start.joiner, crypto_, start.scope) ||
+            !qr::scope_digest(invite, start.joiner, crypto_, start.scope, route) ||
             !qr::sign_start(start, crypto_, signer_, start_) ||
             !identity_.begin_noise(noise_, Side::joiner, descriptor.admin, ephemeral_, start.scope)) {
             return fail();
@@ -228,6 +229,7 @@ public:
         if (!noise_.write(message.data(), message.size(), size) ||
             !qr_join::encode_noise(1, start.scope, message.data(), size, noise_local_[0])) return fail();
         descriptor_ = invite;
+        route_ = route;
         peer_key_ = descriptor.admin;
         timing_ = timing;
         scope_ = start.scope;
@@ -543,7 +545,7 @@ private:
             return;
         }
         auto& session = session_.emplace(Side::admin, timing, crypto_, signer_, static_cast<identity::roster::qr::Authority&>(*this));
-        if (!session.begin(*invites[slot].issued, frame, reply)) {
+        if (!session.begin(*invites[slot].issued, frame, reply, invites[slot].route())) {
             // A Start this board cannot use leaves it free for the right one.
             session_.reset();
             wipe_ephemeral();
@@ -555,6 +557,7 @@ private:
         }
         wipe_ephemeral();
         descriptor_ = *invites[slot].issued;
+        route_ = invites[slot].route();
         peer_key_ = start.joiner;
         timing_ = timing;
         deadline_ = deadline;
@@ -580,7 +583,7 @@ private:
             return;
         }
         auto& session = session_.emplace(Side::joiner, timing_, crypto_, signer_, static_cast<identity::roster::qr::Authority&>(*this));
-        if (!session.begin(descriptor_, start_, frame)) { session_.reset(); return; }
+        if (!session.begin(descriptor_, start_, frame, route_)) { session_.reset(); return; }
         reply_ = frame;
         latest_.reset();  // the admin has the Start
     }
@@ -640,6 +643,7 @@ private:
     identity::roster::qr::Timing timing_{};
     std::uint64_t deadline_{};
     identity::roster::qr::DescriptorBytes descriptor_{};
+    identity::roster::qr::Route route_{identity::roster::qr::Route::qr};
     identity::roster::Digest scope_{};
     identity::roster::PublicKey peer_key_{};
     RadioFrame start_{}, reply_{};
