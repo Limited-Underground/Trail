@@ -43,6 +43,10 @@ internal class MeshTrailOperationLogging private constructor(context: Context) {
     /** I-331: which check turned a group message away, by name only. */
     fun recordGroupSendRefused(guard: V1GroupSendGuard) = record(MeshTrailLogKind.GROUP_SEND_REFUSED, guard.name)
 
+    /** I-504: what became of a group text the board offered (no text, no sender). */
+    fun recordGroupRead(step: V1GroupReadStep, serial: UInt, number: UInt) =
+        record(MeshTrailLogKind.GROUP_READ, "${step.name} serial=$serial number=$number")
+
     /** I-453: which check turned a device action away, by name only. */
     fun recordActionRefused(guard: V1ActionGuard) = record(MeshTrailLogKind.ACTION_REFUSED, guard.name)
 

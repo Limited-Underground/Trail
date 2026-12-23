@@ -76,6 +76,25 @@ data class V1GroupChatState(
 }
 
 /**
+ * I-504: what the app did with each answer to Read Group Messages, for the support log (with the board's serial and
+ * the sender's number, never the text or who sent it). A text the board kept that never shows can then be traced.
+ */
+enum class V1GroupReadStep {
+    /** Shown and notified. */
+    SHOWN,
+    /** Shown without a notification: kept on the board before this app first reached it. */
+    SHOWN_QUIETLY,
+    /** Not shown: the same group, sender and number is already in the conversation. */
+    SAME_TEXT,
+    /** Not shown: its serial is not past the last one read in this board start. */
+    OLD_SERIAL,
+    /** The board started anew (or this is the first answer): read again from the start. */
+    NEW_BOOT,
+    /** The board has no further text (logged once until the next text or board start). */
+    NONE_LEFT,
+}
+
+/**
  * I-331: the check that turned a group Send away. The person sees [notice] in the group chat (the D-276 pause also
  * shows its own notice with Try again); the support log keeps only the name, never the text.
  */
@@ -322,6 +341,17 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
     val noticeGroup: ULong? get() = notices.keys.lastOrNull()
     /** I-331: hears the check that turned a group Send away (the service writes its name to the support log). */
     internal var sendRefused: (V1GroupSendGuard) -> Unit = {}
+    /** I-504: hears what became of each read answer: step, the board's serial and the sender's number. */
+    internal var readStep: (V1GroupReadStep, UInt, UInt) -> Unit = { _, _, _ -> }
+
+    /** The app asks every few seconds: "none left" is logged once after each text or board start, not on every ask. */
+    private var noneLeftLogged = false
+
+    private fun step(step: V1GroupReadStep, serial: UInt, number: UInt) {
+        if (step == V1GroupReadStep.NONE_LEFT && noneLeftLogged) return
+        noneLeftLogged = step == V1GroupReadStep.NONE_LEFT
+        runCatching { readStep(step, serial, number) }
+    }
 
     /** [groupId] null clears every group's notice; [text] null clears that group's. */
     internal fun notify(groupId: ULong?, text: String?) {
@@ -352,16 +382,23 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         missingBefore: Int, conflict: Boolean): V1GroupChatMessage? {
         // A new boot starts serials again; the caller reads from the start of that boot.
         if (this.boot != boot) return null
-        if (serial <= lastSerial) return null
+        if (serial <= lastSerial) {
+            step(V1GroupReadStep.OLD_SERIAL, serial, number)
+            return null
+        }
         lastSerial = serial
         // D-377 part 1: the board keeps received texts until this phone's read reaches them, so a text read just
         // before a board restart is offered again after it. Its sender numbers its texts per group and the number
         // never repeats, so the same group, sender and number is the text already shown.
         if (number != 0u && messages.any { it.incoming && it.groupId == groupId && it.senderTag == sender &&
-                it.number == number }) return null
+                it.number == number }) {
+            step(V1GroupReadStep.SAME_TEXT, serial, number)
+            return null
+        }
         val message = V1GroupChatMessage(nextId++, groupId, true, sender, text, nowMillis(), number,
             missingBefore = missingBefore, conflict = conflict)
         add(message)
+        step(if (catchingUp) V1GroupReadStep.SHOWN_QUIETLY else V1GroupReadStep.SHOWN, serial, number)
         return message
     }
 
@@ -378,8 +415,12 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         notices.clear()
     }
 
+    /** I-504: the board answered a read with no further text. */
+    fun readNoneLeft() = step(V1GroupReadStep.NONE_LEFT, lastSerial, 0u)
+
     /** The board restarted (or this is the first answer): read its kept texts from the start. */
     fun restarted(boot: UInt) {
+        step(V1GroupReadStep.NEW_BOOT, 0u, 0u)
         catchingUp = this.boot == null
         this.boot = boot
         lastSerial = 0u
@@ -629,7 +670,10 @@ internal class BleGroupMessageSession(
                     more(true)
                     return true
                 }
-                if (result.status == CompanionGroupStatus.MISSING) store.catchingUp = false
+                if (result.status == CompanionGroupStatus.MISSING) {
+                    store.catchingUp = false
+                    store.readNoneLeft()
+                }
             }
             else -> Unit
         }

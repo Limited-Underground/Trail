@@ -77,6 +77,10 @@ internal enum class MeshTrailLogKind(val label: String, private val shape: Regex
     CHAT_SEND_REFUSED("Chat send refused", enumChoices(V1DirectSendGuard.entries)),
     /** I-331: the check that turned a group message away; the message itself never enters the log. */
     GROUP_SEND_REFUSED("Group send refused", enumChoices(V1GroupSendGuard.entries)),
+    /** I-504: what became of a group text the board offered: step, board serial and sender number, never the text. */
+    GROUP_READ("Group text read", Regex(
+        "(${enumChoices(V1GroupReadStep.entries).pattern}) serial=$UNSIGNED number=$UNSIGNED",
+    )),
     /** I-453: the check that turned a device action (pairing, quick status, settings) away, by name only. */
     ACTION_REFUSED("Device action refused", enumChoices(V1ActionGuard.entries)),
     /** I-373: the steps of a chat started again, by name only (no key, name or code). */
