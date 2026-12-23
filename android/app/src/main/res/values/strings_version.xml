@@ -8,4 +8,6 @@
     <string name="version_app_step">App protocol step: %1$d</string>
     <string name="version_device_step">Device protocol step: %1$d</string>
     <string name="version_device_step_unknown">Device protocol step: not reported</string>
+    <!-- I-440 (D-352): in place of a feature the connected device lacks. -->
+    <string name="version_update_device_to_use">Update your device to use this.</string>
 </resources>
