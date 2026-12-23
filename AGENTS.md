@@ -1,5 +1,7 @@
 # MeshTrail agent guide
 
+On the maintainer's PC this repository sits in the Limited Underground workspace. Its rules in `C:\Projects\LimitedUnderground\AGENTS.md` come first, including the device register; where this file disagrees, the workspace file wins and this file should be corrected.
+
 ## Scope
 
 This repository contains MeshTrail Firmware and MeshTrail App. Keep project files within the maintainer-approved checkout and assigned scope. If reusable code becomes justified, document the dependency and evaluate a separately versioned library first. The human-readable rules and handoff linked below govern any developer or AI; user-local skills are optional routing aids, never additional authority or prerequisites.

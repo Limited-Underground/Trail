@@ -8,7 +8,8 @@ The checked-in helper is `tools/heltec_development_identity.py`. It reads the
 base MAC with esptool 5.3.1 `read-mac` while the isolated device is already in
 ROM download mode and stores the exact binding in the ignored local registry:
 
-`C:\lu\OpenTrail\.private\development-device-identities.json`
+`.private\development-device-identities.json` in the checkout (on the maintainer's PC
+`C:\Projects\LimitedUnderground\Trail\.private\development-device-identities.json`)
 
 Enrollment:
 
