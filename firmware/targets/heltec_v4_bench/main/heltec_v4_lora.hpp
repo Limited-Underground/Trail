@@ -19,6 +19,7 @@
 #include "heltec_board_selection.hpp"
 #include "heltec_v4_radio_hal.hpp"
 #include "kct8103l_front_end.hpp"
+#include "lora_packet_status.hpp"
 #include "opentrail/radio_transport.hpp"
 #include "opentrail/secure_random.hpp"
 
@@ -75,6 +76,10 @@ public:
     [[nodiscard]] std::uint32_t spi_failures() const { return hal_.spi_failures(); }
     // Raw GetPacketStatus bytes of the last received frame (bench diagnostic).
     [[nodiscard]] std::array<std::uint8_t, 3> last_packet_status() const { return last_packet_status_; }
+    // I-512: channel power read while receiving and no packet waits, at most
+    // every kNoiseMs; the readings since the last call.
+    static constexpr std::uint64_t kNoiseMs = 250;
+    [[nodiscard]] ChannelNoise::Reading take_noise() { return noise_.take(); }
 
     [[nodiscard]] std::size_t mtu() const override { return kMtu; }
     [[nodiscard]] radio::TransportStatus status() const override;
@@ -138,6 +143,8 @@ private:
     unsigned backoffs_{0};
     LoraCounters counters_{};
     std::array<std::uint8_t, 3> last_packet_status_{};
+    ChannelNoise noise_{};
+    std::uint64_t next_noise_ms_{0};
     radio::RadioError last_error_{radio::RadioError::none};
     bool running_{false};
     bool transmitting_{false};

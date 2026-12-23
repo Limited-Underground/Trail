@@ -1221,6 +1221,10 @@ extern "C" void app_main() {
                          static_cast<unsigned long>(c.tx_busy_dropped),
                          static_cast<unsigned long>(c.tx_prelaunch_dropped),
                          static_cast<unsigned long>(g_lora.spi_failures()));
+                // I-512: the channel between packets; a high floor means noise around the board.
+                const auto noise = g_lora.take_noise();
+                ESP_LOGI(kLogTag, "lora_link noise lowest_dbm=%d average_dbm=%d readings=%lu",
+                         noise.lowest_dbm, noise.average_dbm, static_cast<unsigned long>(noise.count));
                 ESP_LOGI(kLogTag, "loop_timing pass_max_ms=%lu chat_max_ms=%lu",
                          static_cast<unsigned long>(loop_pass_max_us / 1000),
                          static_cast<unsigned long>(chat_pass_max_us / 1000));
