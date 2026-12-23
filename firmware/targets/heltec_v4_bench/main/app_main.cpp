@@ -1150,6 +1150,11 @@ extern "C" void app_main() {
             pairing_phase == PairingPhase::failed ? PairingLine::failed : PairingLine::none);
         sections.mark(LoopSections::nearby);
 #endif
+#if OPENTRAIL_GATEWAY
+        // I-514: the signal of the frame a group member sent in this pass, if any.
+        opentrail::target::heltec_v4_bench::note_gateway_signal(
+            elapsed_ms, g_group_messages, g_lora.last_packet_status());
+#endif
         g_gnss.service(elapsed_ms);
         opentrail::target::heltec_v4_bench::publish_companion_gnss_observation(
             g_gnss.initialized(),

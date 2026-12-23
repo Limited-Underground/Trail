@@ -76,7 +76,7 @@ Notes for each:
 | `role` | `admin` or `member`. The gateway itself is the `admin` of a group it runs. |
 | `connected` | The gateway and this member have keys for each other. Left out for the gateway itself. |
 | `heardAgo` | Seconds since the gateway last heard this member. Left out when it has not since it started. |
-| `rssi` | Received signal strength in dBm, a whole number from -200 to 0: how strongly the gateway received the last frame from this member's board. Closer to 0 is stronger. |
+| `rssi` | Received signal strength in dBm, a whole number from -200 to 0: how strongly the gateway received the last frame from this member's board. The signal itself, without the noise around it (the radio's signal RSSI). Closer to 0 is stronger. |
 | `snr` | Signal-to-noise ratio of the same frame in dB, in steps of 0.25, from -40 to 40. Negative is normal: LoRa works below the noise. Left out if the radio gave none. |
 | `signalAgo` | Seconds since that frame. Always there with `rssi`, and never without it. |
 | `battery`, `kind` | Reserved, optional: battery percent and device type. Left out: members do not send them to a group. |

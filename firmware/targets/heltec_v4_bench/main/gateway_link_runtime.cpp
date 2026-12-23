@@ -70,6 +70,7 @@ struct CommandState {
     std::array<char, gw::kResultBytes> answer{};
     gw::CommandDesk desk{};
     gw::RosterWatch watch{};
+    gw::SignalBook signals{};
 };
 CommandState* g_commands = nullptr;
 std::atomic<std::uint32_t> g_commands_run{0};
@@ -397,6 +398,9 @@ public:
         if (at == 0) return std::nullopt;
         return static_cast<std::uint32_t>(now > at ? (now - at) / 1000 : 0);
     }
+    std::optional<gw::Signal> signal(const gw::MemberKey& member) override {
+        return g_commands->signals.find(member, now);
+    }
 };
 BoardLinks g_links_view;
 
@@ -545,6 +549,18 @@ void start_gateway_link() {
     ESP_LOGI(kTag, "gateway started name=%s server=%s:%u", OPENTRAIL_GATEWAY_NAME, OPENTRAIL_GATEWAY_SERVER_HOST,
              static_cast<unsigned>(OPENTRAIL_GATEWAY_SERVER_PORT));
     log_heap("after_wifi");
+}
+
+void note_gateway_signal(std::uint64_t now, BoardGroupMessagesRuntime& messages,
+                         const std::array<std::uint8_t, 3>& packet_status) {
+    auto* messenger = g_commands ? messages.gateway_messenger() : nullptr;
+    gw::MemberKey member{};
+    if (!messenger || !messenger->heard_from(now, member)) return;
+    // SX126x GetPacketStatus: byte 2 is the signal's own level (-value/2 dBm),
+    // byte 1 the SNR (signed quarter dB). Byte 0 counts the noise as well, so
+    // it hardly falls any more for a member far away.
+    g_commands->signals.note(member, static_cast<std::int16_t>(-static_cast<int>(packet_status[2]) / 2),
+                             static_cast<std::int16_t>(static_cast<std::int8_t>(packet_status[1])), now);
 }
 
 void service_gateway_link(std::uint64_t now, BoardGroupMessagesRuntime& messages) {

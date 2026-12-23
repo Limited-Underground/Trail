@@ -6,6 +6,7 @@
 // docs/firmware/GATEWAY_LINK_COMMANDS.md). No keys, frames or storage go over
 // the link. Built only with OPENTRAIL_GATEWAY.
 
+#include <array>
 #include <cstdint>
 
 namespace opentrail::target::heltec_v4_bench {
@@ -19,5 +20,10 @@ void start_gateway_link();
 // the board drop texts the server acknowledged; then runs at most one waiting
 // server command.
 void service_gateway_link(std::uint64_t now_ms, BoardGroupMessagesRuntime& messages);
+// App task, after the radio part of the same pass (same
+// now_ms): keeps its signal for the member it came from, if it was a member's.
+// `packet_status` is the radio's raw GetPacketStatus of that frame.
+void note_gateway_signal(std::uint64_t now_ms, BoardGroupMessagesRuntime& messages,
+                         const std::array<std::uint8_t, 3>& packet_status);
 
 }  // namespace opentrail::target::heltec_v4_bench
