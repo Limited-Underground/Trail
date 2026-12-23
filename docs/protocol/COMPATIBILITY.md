@@ -67,8 +67,9 @@ The firmware advertises a bit only when its build serves that feature. Today the
 | 14 | request someone's location in a chat (D-324) |
 | 15 | an ended group's end progress: Group Delivery with number 0 (I-158) |
 | 16 | Group Coming: group operation 18, the texts each member still has coming (D-377 part 3) |
+| 17 | Group Admin: group operation 19, whether this board is a group's administrator (I-501) |
 
-Bits 17–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
+Bits 18–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
 
 **A command the board does not understand.** A board refuses at the GATT write any command it cannot decode, so the app must only send what the board's feature bits say it has. From OT-0632 the refusal tells two cases apart:
 - ATT error **0x06** (request not supported) is for a well-formed command of the current session (right envelope, version and session nonce) whose kind or operation the board does not have, such as a newer group operation. The app should treat it as "this board lacks that feature" and keep the link.

@@ -133,6 +133,17 @@ GroupConfigurationResult ConfigurationGroupOwner::execute(
         return create(context, admitted_ms, request, *signer, slots, catalog == IndexError::missing);
     case Operation::read_roster:
         return read(request, slots);
+    case Operation::group_admin: {
+        // I-501: from the held record, whatever its roster state.
+        const auto held = std::find_if(slots.begin(), slots.end(), [&](const Slot& slot) {
+            return slot.group_id != 0 && slot.group_id == request.text.group_id;
+        });
+        if (held == slots.end()) return {request.operation, Status::missing};
+        GroupConfigurationResult result{request.operation, Status::ok};
+        result.pairs.group_id = held->group_id;
+        result.pairs.admin = held->admin == signer->public_key();
+        return result;
+    }
     case Operation::stop_trust:
         return stored(stop_trust(context, admitted_ms, request, slots));
     case Operation::forget_group:
