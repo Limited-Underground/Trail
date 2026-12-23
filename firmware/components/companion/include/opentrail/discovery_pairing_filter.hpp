@@ -41,7 +41,7 @@ public:
     // hears nothing from the other board ends after this long. It used to hold
     // the chat radio closed for its request's whole five minutes, also when
     // the other board had dropped its own start.
-    static constexpr std::uint64_t kAgainUnansweredMs = 30000;
+    static constexpr std::uint64_t kAgainUnansweredMs = 60000;
 
     void begin(const std::optional<PairingStart>& start, std::uint64_t now_ms = 0) {
         start_ = start;
