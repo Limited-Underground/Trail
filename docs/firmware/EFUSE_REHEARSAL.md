@@ -20,7 +20,25 @@ With secure boot and flash encryption the bootloader is 45,056 bytes, 49,152 wit
 
 The rehearsal therefore has the partition table at 0x10000, which leaves 64 KB for the bootloader. `otadata` and `nvs` follow it, and the first app slot starts at 0x20000 and is 64 KB shorter (4.9 MB, for an app of about 1.3 MB). The update slots and `ot_state` do not move, and open boards keep today's layout.
 
-I recommend the same layout for the step 5 build. It must be right before the first production board: the bootloader and the table cannot be written over USB afterwards.
+### Which layout for production boards
+
+Two choices are open for the step 5 build. It must be right before the first production board: the bootloader and the table cannot be written over USB afterwards.
+
+| | Table at 0x10000 | Table stays at 0x8000, bootloader without log text |
+|---|---|---|
+| Room for the bootloader | 65,536 bytes | 32,768 bytes |
+| Bootloader with its signature | 49,152 bytes | 32,768 bytes, the whole space |
+| Room left before the build stops fitting | About 19 KB | About 3.6 KB (25,024 bytes of program in 28,672) |
+| What moves | `otadata`, `nvs`, the first app slot (0x20000, 64 KB shorter) | Nothing |
+| What stays | Update slots, `ot_state` | Everything |
+| A new production board | Full erase at the first install | The same |
+| A board already in use | Full erase: groups, chats, contacts and identity are lost | The same. Its `nvs` and `ot_state` are not encrypted, and the production build reads only encrypted ones |
+| If the first boot fails | The bootloader says why | No bootloader text; only the chip's own ROM lines |
+| Firmware Loader | The app offset, the flash layout, the protected range and the expected `partition=0x10000` start-up line are constants for today's layout, and a release pins the digest of `partitions.csv` | Offsets still match. The Loader has no install or update path for a locked board yet, so it needs new work here too |
+
+Log level Warning with the table moved to 0xA000 would keep `nvs` and the app in place, but leaves only 512 bytes.
+
+I recommend the table at 0x10000. Keeping today's layout saves nobody's data, because either way a board in use needs a full erase. It would cost the only explanation of a failed first boot, on the one start that burns eFuses for good, and most of the room for a later ESP-IDF version. The price is a second layout for the Firmware Loader to know. Open boards keep today's layout.
 
 ## The guards
 
