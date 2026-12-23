@@ -1125,11 +1125,17 @@ discovery::ApproveStatus ConfigurationGroupOwner::approve_joiner(std::uint64_t g
         (void)issued_.revoke(copy);
     }
     if (!issued_.issue(descriptor, {at, at}, at, crypto_, *invite_signer, out, &joiner)) return Result::busy;
-    auto& kept = approved_name_.emplace();
+    auto& kept = approved_names_[next_approved_name_];
+    next_approved_name_ = (next_approved_name_ + 1) % approved_names_.size();
+    kept = {};
     kept.invite_id = descriptor.invite_id;
     std::copy(name.begin(), name.end(), kept.name.begin());
     kept.size = name.size();
     return Result::ok;
+}
+
+void ConfigurationGroupOwner::join_ended(const roster::qr::Nonce& invite_id) noexcept {
+    if (pending_ && pending_->descriptor.invite_id == invite_id) pending_.reset();
 }
 
 void ConfigurationGroupOwner::withdraw_approved(std::uint64_t group) noexcept {

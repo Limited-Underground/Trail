@@ -194,8 +194,11 @@ public:
     [[nodiscard]] discovery::ApproveStatus approve_joiner(std::uint64_t group,
         const identity::roster::qr::ApprovedJoiner& joiner, std::string_view name,
         identity::roster::qr::DescriptorBytes& out) noexcept;
-    // A join this board accepted waits to start, or was accepted in the last minutes.
+    // A join this board accepted waits to start or runs.
     [[nodiscard]] bool pending_join_now() noexcept { return pending_join(now()) != nullptr; }
+    // Joiner: that join has ended, whatever its result. Its invite is used up,
+    // so nothing waits for it any more.
+    void join_ended(const identity::roster::qr::Nonce& invite_id) noexcept;
     // Takes back the group's approved invite unless its join has started.
     void withdraw_approved(std::uint64_t group) noexcept;
     // Joiner: the invite of an approved request. The same checks as Join, but
@@ -328,15 +331,18 @@ private:
     JoinUpload upload_{};
     std::optional<GroupPendingJoin> pending_;
 #if OPENTRAIL_GROUPS_NEARBY
-    // The name approved with the latest approved invite (one at a time).
+    // The names approved with the latest approved invites. One approval runs at
+    // a time; the earlier ones are for a join that is still being settled.
     struct ApprovedName {
         identity::roster::qr::Nonce invite_id{};
         std::array<char, identity::roster::kMaximumAliasBytes> name{};
         std::size_t size{0};
     };
-    std::optional<ApprovedName> approved_name_;
+    std::array<ApprovedName, 4> approved_names_{};
+    std::size_t next_approved_name_{0};
     [[nodiscard]] const ApprovedName* approved_name(const identity::roster::qr::Nonce& invite_id) const noexcept {
-        return approved_name_ && approved_name_->invite_id == invite_id ? &*approved_name_ : nullptr;
+        for (const auto& kept : approved_names_) if (kept.size != 0 && kept.invite_id == invite_id) return &kept;
+        return nullptr;
     }
 #endif
 };

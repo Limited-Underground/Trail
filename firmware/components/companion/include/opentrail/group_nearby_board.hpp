@@ -70,6 +70,7 @@ struct GroupNearbyTiming {
     std::uint64_t phone_grace_ms{120000};
     std::uint64_t retry_ms{5000};        // storage or identity not readable
     std::uint64_t blocked_check_ms{2000};
+    std::uint64_t late_ms{5000};         // a queued answer this late no longer goes; the other side asks again
 };
 
 class GroupNearbyBoard final : public ConfigurationGroupNearbyBackend, private JoinInviteIssuer {
@@ -155,6 +156,8 @@ private:
 
     std::array<Choice, kNearbyGroups> choices_{};
     bool loaded_{false}, refresh_{true};
+    bool unread_{false};   // a chosen group could not be read at the last look
+    bool unsaved_{false};  // the last write failed
     std::uint64_t load_at_ms_{0}, refresh_at_ms_{0}, blocked_at_ms_{0};
     std::array<Out, 8> outbox_{};
     std::uint32_t epoch_{1}, handed_{0};

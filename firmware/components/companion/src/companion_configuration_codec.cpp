@@ -1,7 +1,7 @@
 #include "opentrail/companion_configuration_codec.hpp"
 #include "opentrail/companion_compatibility.hpp"
 #include "opentrail/companion_group_configuration.hpp"
-#include "opentrail/group_invite_routes.hpp"  // OPENTRAIL_GROUPS_NEARBY
+// Not defined: off. This file must not need the identity component.
 #if OPENTRAIL_GROUPS_NEARBY
 #include "opentrail/companion_group_nearby_configuration.hpp"
 #endif

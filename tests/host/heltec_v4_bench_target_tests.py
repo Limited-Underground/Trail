@@ -4310,12 +4310,25 @@ def test_groups_nearby_switch() -> None:
                         re.search(r"board_group_nearby_runtime|group_nearby_|companion_group_nearby", line) is None,
                         f"{name}: groups nearby code outside its switch: {line.strip()}")
             elif directive[1] in {"if", "ifdef", "ifndef"}:
-                stack.append(directive[1] == "if" and "OPENTRAIL_GROUPS_NEARBY" in directive[2] and
-                             "!OPENTRAIL_GROUPS_NEARBY" not in directive[2])
+                stack.append(directive[1] == "if" and directive[2].strip() == "OPENTRAIL_GROUPS_NEARBY")
             elif directive[1] == "endif":
                 stack.pop()
             else:
                 stack[-1] = False
+    direct = [(TARGET / "main" / name).read_text(encoding="utf-8")
+              for name in ("board_direct_runtime.cpp", "board_direct_runtime.hpp")]
+    require(all("direct_conversation_owner()" not in without_groups_nearby(text) for text in direct),
+            "the direct chats' owner is handed out only to groups nearby")
+    # An approval is one join: used up when the join ends, whatever its result,
+    # on both boards; and no other approval while a roster N+1 is unsettled.
+    join = (TARGET / "main/board_group_join_runtime.cpp").read_text(encoding="utf-8")
+    ended = join[join.index("if ((linger_until_ != 0 && now_ms >= linger_until_) || idle_admin) {"):]
+    ended = ended[:ended.index("parts.conversation.reset();")]
+    require("phase != Phase::committed && conversation.side() == qr::Side::admin &&\n"
+            "                route_of(conversation) == qr::Route::approved" in ended and
+            ended.count("group->revoke_qr_join_invite(d)") == 2 and "group->join_ended(*last_opened_)" in ended and
+            "parts_->recovery->pending()" in join,
+            "an ended join uses up its approval")
     # Factory reset erases the kept choice in every build, also one that no
     # longer has the feature.
     reset = (TARGET / "main/heltec_v4_factory_reset_storage.cpp").read_text(encoding="utf-8")

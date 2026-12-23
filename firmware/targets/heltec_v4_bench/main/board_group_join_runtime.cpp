@@ -298,7 +298,9 @@ bool BoardGroupJoinRuntime::on_receive(const std::uint8_t* bytes, std::size_t si
 void BoardGroupJoinRuntime::service(std::uint64_t now_ms) {
     advance(now_ms);
 #if OPENTRAIL_GROUPS_NEARBY
-    group_any_join_running(active());
+    // Also while a finished join still waits for its roster N+1: another
+    // approval now could make that roster out of date.
+    group_any_join_running(active() || (parts_ && parts_->recovery && parts_->recovery->pending()));
 #endif
     publish(now_ms);
 }
@@ -362,6 +364,18 @@ void BoardGroupJoinRuntime::advance(std::uint64_t now_ms) {
                 qr::Descriptor d{};
                 if (qr::verify_descriptor(conversation.invite(), parts.crypto, d, route_of(conversation))) (void)group->revoke_qr_join_invite(d);
             }
+#if OPENTRAIL_GROUPS_NEARBY
+            // One approval is one join, whatever its result: a device that was
+            // blocked or turned away meanwhile must not start again with it.
+            if (phase != Phase::committed && conversation.side() == qr::Side::admin &&
+                route_of(conversation) == qr::Route::approved) {
+                qr::Descriptor d{};
+                if (qr::verify_descriptor(conversation.invite(), parts.crypto, d, qr::Route::approved))
+                    (void)group->revoke_qr_join_invite(d);
+            }
+            // The joiner's side too: nothing waits for this invite any more.
+            if (conversation.side() == qr::Side::joiner && last_opened_) group->join_ended(*last_opened_);
+#endif
             parts.desk->reset();
             parts.conversation.reset();
             running_group_ = 0;

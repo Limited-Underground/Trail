@@ -121,7 +121,7 @@ An invite that came by radio enters through `ConfigurationGroupOwner::join_appro
 
 **The route is part of the interface.** `Descriptor` has a route field, `verify_descriptor` takes the one route its caller expects, and `LocalInvite` has the joiner's token, which a route 2 invite must have. The QR and paste path asks for route 1, so a route 2 invite that is scanned or pasted is refused. No caller accepts both. Invite and Read Invite never show a route 2 invite to the phone.
 
-**Taking an approval back.** Turning Discoverable off, blocking that device, or ending the group withdraws an approved invite whose join has not started.
+**Taking an approval back.** Turning Discoverable off, blocking that device, or ending the group withdraws an approved invite whose join has not started. An approval is good for one join: when that join ends, the invite is used up, also when the join failed. The person then asks again.
 
 **Deny** sends the sealed "not approved" answer, and the joiner sees "Request ended. Ask the group's admin." (D-400). The wording is neutral because the joiner's board cannot be sure who answered: a stranger who gets their check in first can send the same thing. A denied or expired request does not come back as a card, and its copies are ignored until it would have expired.
 
@@ -262,10 +262,11 @@ A tracker's first group could otherwise be a stranger's who approved faster. The
   | Going back to an older version, or to a build without the feature | Ignored, and nothing is discoverable. If a version with the feature is installed again, the setting comes back, with the same check. |
   | Factory reset | Erased, by every build from this version on, with or without the feature. An older version's factory reset leaves it. It then names groups the board no longer holds, so nothing is shown, and the next start with the feature clears them. |
   | End Group, Forget Group, leaving | The group is taken out of the record. |
-  | A record that cannot be read | Damaged or unknown content counts as nothing discoverable. A read error is tried again, and until then no group is shown. |
+  | A record that cannot be read | Damaged or unknown content counts as nothing discoverable. A read error is tried again, and until then no group is shown. If a write fails, the phone is told, and sending the setting again writes it again. |
 
 - **Removed devices:** not kept yet. No phone command removes a member today, so "You removed this device before" never shows. The list comes with the step that gives the admin such a removal.
-- **RAM:** requests, group tokens, keys and codes are only in RAM: about 8 KB when both roles are in use (group answers 2.3, the admin's requests 4.3, the joiner's request 0.8, the search 0.6), measured on a PC build. An image without the feature uses none of it. The gateway image keeps them in PSRAM where it can.
+- **RAM:** requests, group tokens, keys and codes are only in RAM: about 10 KB in one block, measured on a PC build. Every image with the feature keeps it in PSRAM; without free PSRAM the feature stays off. An image without the feature uses none of it.
+- **While the board's identity or storage cannot be read** (a chat pairing holds the identity for a moment), searches get no answer. Waiting requests and an approval on its way stay.
 
 ## Build order
 
@@ -281,7 +282,7 @@ From the second review, checked against the code of 2026-12-23.
 
 **Board** (handled in step 2, with these limits)
 
-- **A name is kept only in memory.** If the admin's board restarts in the short time between the end of the join and the new roster, the device joins as "Member 2" (or the next number), as with QR.
+- **Names are kept only in memory**, for the last 4 approvals. If the admin's board restarts in the short time between the end of the join and the new roster, the device joins as "Member 2" (or the next number), as with QR.
 - **A restart of the joiner's board** between the approval and the join uses the invite up. The admin's board then answers `busy` until that invite ends, up to 3 minutes. The card has to say so.
 - **"You removed this device before"** is for removals by the admin only. A member's own Leave must not be recorded as one.
 

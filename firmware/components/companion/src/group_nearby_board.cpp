@@ -66,13 +66,17 @@ void GroupNearbyBoard::drop_queued() {
 
 template <class T>
 void GroupNearbyBoard::queue(const T& frame, std::uint64_t due_ms) {
-    // Full: this copy is not sent. The other side asks again.
+    Out next{};
+    next.size = static_cast<std::uint8_t>(wire::encode(frame, next.bytes.data(), next.bytes.size()));
+    next.due_ms = due_ms;
+    Out* place = nullptr;
     for (auto& o : outbox_) {
-        if (o.size != 0) continue;
-        o.size = static_cast<std::uint8_t>(wire::encode(frame, o.bytes.data(), o.bytes.size()));
-        o.due_ms = due_ms;
-        return;
+        // The same frame still waits: once is enough.
+        if (o.size != 0 && o.size == next.size && o.bytes == next.bytes) return;
+        if (o.size == 0 && place == nullptr) place = &o;
     }
+    // Full: this copy is not sent. The other side asks again.
+    if (place != nullptr) *place = next;
 }
 
 // ---- the kept choice ----
@@ -98,12 +102,18 @@ bool GroupNearbyBoard::load() {
 bool GroupNearbyBoard::save(const std::array<Choice, kNearbyGroups>& choices) {
     std::array<GroupId, kNearbyGroups> ids{};
     for (std::size_t i = 0; i < ids.size(); ++i) ids[i] = choices[i].id;
-    return ports_.save(encode(ids));
+    // After a failure flash may hold another choice than RAM: the next change
+    // writes, also one that changes nothing here.
+    unsaved_ = !ports_.save(encode(ids));
+    return !unsaved_;
 }
 
 GroupNearbyPorts::GroupState GroupNearbyBoard::apply(Choice& choice) {
     GroupNearbyPorts::Group group{};
     const auto state = ports_.group(choice.id, group);
+    // Not readable now (a pairing holds the identity, or storage failed): the
+    // waiting requests stay, but searches get no answer until it is.
+    if (state == State::unavailable) return state;
     const auto before = choice.shown;
     choice.shown = GroupNearbyShown::no;
     if (state == State::active) {
@@ -111,7 +121,6 @@ GroupNearbyPorts::GroupState GroupNearbyBoard::apply(Choice& choice) {
                        : desk_.set_group(choice.id, group.name.bytes.data(), group.name.size, group.rule)
                            ? GroupNearbyShown::yes : GroupNearbyShown::name_not_usable;
     }
-    // Not readable now: nobody is told about it until it is.
     if (choice.shown != GroupNearbyShown::yes) desk_.group_off(choice.id);
     if (choice.shown != before) drop_queued();
     return state;
@@ -120,12 +129,13 @@ GroupNearbyPorts::GroupState GroupNearbyBoard::apply(Choice& choice) {
 void GroupNearbyBoard::refresh() {
     if (!load() || !refresh_ || latest_ms_ < refresh_at_ms_) return;
     refresh_ = false;
+    unread_ = false;
     bool gone = false;
     for (auto& choice : choices_) {
         if (choice.id == 0) continue;
         const auto state = apply(choice);
         if (state == State::unavailable) {
-            refresh_ = true;
+            refresh_ = unread_ = true;
             refresh_at_ms_ = latest_ms_ + timing_.retry_ms;
         }
         // Ended, forgotten or not this board's any more: the choice goes too.
@@ -242,6 +252,7 @@ bool GroupNearbyBoard::on_frame(const std::uint8_t* data, std::size_t size, std:
     if (frame.type == wire::FrameType::probe) {
         if ((frame.probe.ask & wire::kAskGroups) == 0) return false;
         ++counters_.probes;
+        if (unread_) return (frame.probe.ask & wire::kAskPeople) == 0;
         const auto replies = responder_.on_probe(frame.probe, now_ms);
         for (std::size_t i = 0; i < replies.count; ++i) {
             queue(replies.at[i].frame, now_ms + replies.at[i].slot * timing_.slot_ms);
@@ -262,6 +273,8 @@ bool GroupNearbyBoard::next_frame(std::uint64_t now_ms, wire::AnswerBuffer& out,
     now_ms = seen(now_ms);
     size = 0;
     Out* due = nullptr;
+    for (auto& o : outbox_)
+        if (o.size != 0 && now_ms >= o.due_ms + timing_.late_ms) o = {};
     for (auto& o : outbox_)
         if (o.size != 0 && o.due_ms <= now_ms && (due == nullptr || o.due_ms < due->due_ms)) due = &o;
     SentFrame sent{};
@@ -321,9 +334,9 @@ GroupNearbyResult GroupNearbyBoard::discoverable(const GroupNearbyCommand& comma
         return std::find_if(choices_.begin(), choices_.end(), [&](const Choice& c) { return c.id == id; });
     };
     auto at = find(command.group);
-    if (command.action == GroupNearbyAction::off && at != choices_.end()) {
-        // Off at once, also when it cannot be kept.
-        *at = {};
+    if (command.action == GroupNearbyAction::off && (at != choices_.end() || unsaved_)) {
+        // Off at once, also when it cannot be kept. Off again tries once more.
+        if (at != choices_.end()) *at = {};
         desk_.group_off(command.group);
         drop_queued();
         if (!save(choices_)) return {command.operation, Status::uncertain};
@@ -344,11 +357,13 @@ GroupNearbyResult GroupNearbyBoard::discoverable(const GroupNearbyCommand& comma
             next[static_cast<std::size_t>(at - choices_.begin())].id = command.group;
             if (!save(next)) return {command.operation, Status::uncertain};
             at->id = command.group;
+        } else if (unsaved_ && !save(choices_)) {
+            return {command.operation, Status::uncertain};
         }
         if (apply(*at) == State::unavailable) groups_changed();
     }
     result.on = at != choices_.end();
-    if (result.on) result.shown = at->shown;
+    if (result.on && !unread_) result.shown = at->shown;
     return result;
 }
 

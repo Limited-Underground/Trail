@@ -327,8 +327,10 @@ r::Roster finish_join(Air& air, Board& a, Board& j) {
           GroupConfigurationStatus::ok);
     CHECK(admin.membership(current, name, out.data(), size));
     CHECK(a.owner->revoke_qr_join_invite(d));
+    j.owner->join_ended(d.invite_id);
     a.platform.any_join = j.platform.any_join = false;
     a.platform.admin_join = 0;
+    CHECK(!j.owner->pending_join_now());
     CHECK(r::decode(out.data(), size, stored) == r::FormatError::none);
     return stored;
 }
@@ -358,7 +360,6 @@ GroupNearbyResult ask_first_group(Air& air, Board& a, Board& j) {
     CHECK(!"no card with the joiner's code");
     return {};
 }
-void expire_pending(Air& air) { air.run(qr::kRequestMs + 1000); }
 
 void approved_name_is_the_name_that_joins() {
     scenario = "the approved name is the name that joins";
@@ -384,7 +385,6 @@ void approved_name_is_the_name_that_joins() {
     j.rosters.records.clear();
     j.catalog.records.clear();
     j.start();
-    expire_pending(air);
     card = ask_first_group(air, a, j);
     CHECK(card.already_member && str(card.name) == "Dad");
     CHECK(a.approve_as(card.request, "Eve").status == NearbyStatus::invalid_name && a.request().present);
@@ -409,7 +409,6 @@ void names_on_approval() {
     // Its board's name changed while it waited: the approved one stands.
     j.name = "Dad";
     CHECK(member(finish_join(air, a, j), j.id.key) == "Eve");
-    expire_pending(air);
     // Another device that also calls itself Eve needs another name.
     card = ask_first_group(air, a, k);
     CHECK(str(card.name) == "Eve" && !card.already_member);
@@ -445,6 +444,67 @@ void a_join_settled_later() {
         // The name is in RAM only: after a restart the default stands.
         CHECK(member(roster, j.id.key) == (restarted ? "Member 2" : "Dad"));
     }
+    ++groups_passed;
+}
+
+// Two approvals before the first join is settled: each keeps its own name.
+void two_joins_settled_later() {
+    scenario = "each approval keeps its own name";
+    Board a{33, "Admin"}, j{97, "Eve"}, k{98, "Kim"};
+    Air air{{&a, &j, &k}};
+    const auto group = a.create();
+    CHECK(a.discoverable(group, GroupNearbyAction::on).status == NearbyStatus::ok);
+    const auto approved = [&](Board& who, std::string_view as) {
+        CHECK(a.approve_as(ask_first_group(air, a, who).request, as).status == NearbyStatus::ok);
+        qr::Descriptor d{};
+        for (const auto& i : a.owner->issued_invites())
+            if (i.issued != nullptr) CHECK(qr::verify_descriptor(*i.issued, crypto, d, qr::Route::approved));
+        // The join starts and ends; its roster N+1 is not stored yet.
+        a.platform.admin_join = group;
+        air.run(100);
+        a.platform.admin_join = 0;
+        CHECK(a.owner->revoke_qr_join_invite(d));
+        return d;
+    };
+    const auto first = approved(j, "Dad");
+    (void)approved(k, "Mom");
+    std::array<std::uint8_t, r::kMaximumRosterBytes> out{};
+    std::size_t size = 0;
+    r::Roster roster{};
+    CHECK(a.owner->add_qr_join_member(first, j.id.key, {}, out.data(), out.size(), size) == GroupConfigurationStatus::ok);
+    CHECK(r::decode(out.data(), size, roster) == r::FormatError::none && member(roster, j.id.key) == "Dad");
+    ++groups_passed;
+}
+
+// A pairing holds this board's identity for a moment.
+void not_readable_for_a_moment() {
+    scenario = "a waiting request survives a moment of unreadable identity";
+    Board a{34, "Admin"}, j{99, "Eve"}, k{100, "Kim"};
+    Air air{{&a, &j, &k}};
+    const auto group = a.create();
+    CHECK(a.discoverable(group, GroupNearbyAction::on).status == NearbyStatus::ok);
+    const auto card = ask_first_group(air, a, j);
+    air.run(20000);  // the group may answer a new search again
+    a.platform.ready = false;
+    a.nearby->groups_changed();
+    air.run(100);
+    CHECK(a.request().present && a.request().code == j.asked().code);
+    CHECK(a.discoverable(group, GroupNearbyAction::read).shown == Shown::no);
+    CHECK(k.search().searching);
+    air.run(3000);
+    CHECK(k.found().count == 0);
+    CHECK(a.approve_as(card.request).status == NearbyStatus::unavailable && a.request().present);
+    a.platform.ready = true;
+    air.run(6000);
+    CHECK(a.discoverable(group, GroupNearbyAction::read).shown == Shown::yes);
+    CHECK(a.approve_as(card.request).status == NearbyStatus::ok);
+    // An approval on its way survives it too.
+    a.platform.ready = false;
+    a.nearby->groups_changed();
+    air.run(5000);
+    CHECK(j.asked().ask == Ask::joining);
+    a.platform.ready = true;
+    CHECK(member(finish_join(air, a, j), j.id.key) == "Eve");
     ++groups_passed;
 }
 
@@ -605,7 +665,15 @@ void discoverable_is_kept() {
     a.save_fails = true;
     CHECK(a.discoverable(group, GroupNearbyAction::off).status == NearbyStatus::uncertain);
     CHECK(!a.discoverable(group, GroupNearbyAction::read).on);
+    // Off again must not say it is done while flash still says On.
+    CHECK(a.discoverable(group, GroupNearbyAction::off).status == NearbyStatus::uncertain);
     a.save_fails = false;
+    const auto saves = a.saves;
+    CHECK(a.discoverable(group, GroupNearbyAction::off).status == NearbyStatus::ok && a.saves == saves + 1);
+    CHECK(a.discoverable(group, GroupNearbyAction::off).status == NearbyStatus::ok && a.saves == saves + 1);
+    a.start();
+    air.run(100);
+    CHECK(!a.discoverable(group, GroupNearbyAction::read).on);
     CHECK(a.discoverable(group, GroupNearbyAction::on).on);
     // Stop Trust ends it, in the record too.
     auto listed = a.group_command({GroupConfigurationOperation::read_roster});
@@ -679,7 +747,6 @@ void phone_gone() {
     CHECK(member(finish_join(air, a, j), j.id.key) == "Eve");
     // A long one ends the request.
     Board k{92, "Kim"};
-    expire_pending(air);
     air.boards = {&a, &k};
     card = ask_first_group(air, a, k);
     drop(k);
@@ -722,6 +789,15 @@ void stale_frames_do_not_go() {
     CHECK(a.nearby->launch_allowed());
     CHECK(!a.discoverable(group, GroupNearbyAction::off).on && !a.nearby->launch_allowed());
     CHECK(!a.nearby->next_frame(9000, frame, size));
+    // While the radio is held, one copy of an answer waits, and not for long.
+    CHECK(a.discoverable(group, GroupNearbyAction::on).on && j.search().searching);
+    std::uint64_t at = 30000;
+    a.phone.state.now_ms = j.phone.state.now_ms = at;
+    j.nearby->service(j.phone.state);
+    a.nearby->service(a.phone.state);
+    CHECK(j.search().searching && j.nearby->next_frame(at, frame, size));
+    CHECK(a.nearby->on_frame(frame.data(), size, at));
+    CHECK(!a.nearby->next_frame(at + 7000, frame, size));
     // People nearby's own frames are not taken.
     w::Probe people{};
     people.ask = w::kAskPeople;
@@ -777,6 +853,8 @@ int main() {
     approved_name_is_the_name_that_joins();
     names_on_approval();
     a_join_settled_later();
+    two_joins_settled_later();
+    not_readable_for_a_moment();
     one_join_at_a_time();
     full_and_no_place();
     discoverable_is_kept();
