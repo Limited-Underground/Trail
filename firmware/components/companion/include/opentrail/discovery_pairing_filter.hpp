@@ -37,9 +37,22 @@ inline bool pairing_frame_allowed(const std::optional<PairingStart>& start, cons
 // picked key and never after the attempt ended.
 class DiscoveryPairingGuard {
 public:
-    void begin(const std::optional<PairingStart>& start) {
+    // I-511 (range walk 2026-12-23): a pairing that starts a chat again and
+    // hears nothing from the other board ends after this long. It used to hold
+    // the chat radio closed for its request's whole five minutes, also when
+    // the other board had dropped its own start.
+    static constexpr std::uint64_t kAgainUnansweredMs = 30000;
+
+    void begin(const std::optional<PairingStart>& start, std::uint64_t now_ms = 0) {
         start_ = start;
         settled_ = false;
+        begun_ms_ = now_ms;
+    }
+    // The start to give up now, if any.
+    [[nodiscard]] std::optional<PairingStart> gave_up(bool heard_peer, std::uint64_t now_ms) const {
+        if (!start_ || !start_->again || heard_peer || now_ms < begun_ms_ ||
+            now_ms - begun_ms_ < kAgainUnansweredMs) return std::nullopt;
+        return start_;
     }
     void end() {
         start_.reset();
@@ -64,6 +77,7 @@ public:
 private:
     std::optional<PairingStart> start_;
     bool settled_{false};
+    std::uint64_t begun_ms_{0};
 };
 
 }  // namespace opentrail::companion::discovery

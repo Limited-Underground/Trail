@@ -95,6 +95,8 @@ bool BoardDiscovery::queue(const Frame& frame, std::uint64_t not_before_ms) {
 void BoardDiscovery::expire_starts(std::uint64_t now_ms) {
     for (std::size_t i = 0; i < starts_.size(); ++i) {
         if (starts_[i] && starts_[i]->machine_deadline_ms <= now_ms) {
+            if (starts_[i]->again && starts_[i]->role == PairingRole::responder)
+                requests_.withdraw_answer(starts_[i]->answer_nonce);
             starts_[i].reset();
             start_read_[i] = false;
             ++start_counters_.starts_expired;
@@ -102,12 +104,20 @@ void BoardDiscovery::expire_starts(std::uint64_t now_ms) {
     }
 }
 
+template <class Pred>
+std::optional<IdentityKey> BoardDiscovery::working(std::uint64_t now_ms, Pred pred) const {
+    if (live_chat_ == nullptr) return std::nullopt;
+    for (std::size_t i = 0; i < LiveChatPort::kChats; ++i)
+        if (const auto peer = live_chat_->working_peer(i, now_ms); peer && pred(*peer)) return peer;
+    return std::nullopt;
+}
+
 void BoardDiscovery::drop_live_starts(std::uint64_t now_ms) {
-    if (live_chat_ == nullptr) return;
-    const auto peer = live_chat_->live_peer(now_ms);
-    if (!peer) return;
     for (std::size_t i = 0; i < starts_.size(); ++i) {
-        if (starts_[i] && starts_[i]->again && candidate_matches(*starts_[i], *peer)) {
+        if (starts_[i] && starts_[i]->again &&
+            working(now_ms, [&](const IdentityKey& peer) { return candidate_matches(*starts_[i], peer); })) {
+            // I-511: this board will not pair, so its answer goes out no more.
+            if (starts_[i]->role == PairingRole::responder) requests_.withdraw_answer(starts_[i]->answer_nonce);
             starts_[i].reset();
             start_read_[i] = false;
             ++start_counters_.starts_live;
@@ -174,8 +184,24 @@ bool BoardDiscovery::on_frame(const std::uint8_t* data, std::size_t size, std::u
             // D-295: a request to start again is answered here at once, only
             // while the phone can run the pairing and no other start waits.
             pull_starts(now_ms);
-            const bool may_answer = phone_linked_ && !responder_waiting(now_ms);
+            // I-511 (range walk 2026-12-23): this board used to answer a
+            // request to start again a chat that works here and then drop its
+            // own start (I-411). The asker paired with nobody for five
+            // minutes, its chat radio closed. Such a request is not answered:
+            // the working chat renews its keys instead, which the asker's
+            // chat takes.
+            drop_live_starts(now_ms);
+            const auto asker = frame.request.kind != wire::RequestKind::again ? std::nullopt :
+                working(now_ms, [&](const IdentityKey& peer) {
+                    return token_matches(peer, again_probe(frame.request.nonce), frame.request.own_salt,
+                                         frame.request.own);
+                });
+            const bool may_answer = phone_linked_ && !asker && !responder_waiting(now_ms);
             const auto result = requests_.on_request(frame.request, now_ms, may_answer);
+            if (asker) {
+                if (requests_.again_open(frame.request, now_ms)) live_chat_->asked_again(*asker, now_ms);
+                break;
+            }
             if (result == RequestResult::answered) {
                 if (const auto answer = requests_.stored_answer(frame.request, now_ms)) {
                     (void)queue(*answer, now_ms + timing_.answer_after_ms);
@@ -325,7 +351,7 @@ DirectConfigurationResult BoardDiscovery::discovery(const DirectConfigurationCom
             }
             if (!responder_.has_name()) { result.status = Status::refused; break; }
             // I-411: the chat with this device works: nothing to start again.
-            if (live_chat_ != nullptr && live_chat_->live_peer(now_ms) == std::optional<IdentityKey>{peer}) {
+            if (working(now_ms, [&](const IdentityKey& works) { return works == peer; })) {
                 ++start_counters_.again_refused_live;
                 result.status = Status::busy;
                 break;

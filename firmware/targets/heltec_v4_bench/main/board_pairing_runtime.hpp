@@ -60,6 +60,8 @@ public:
         const companion::SelectedEnrollmentRequest&) { return std::nullopt; }
     // The pairing from that start reached its key and both boards committed.
     virtual void discovery_paired(const companion::discovery::PairingStart&, std::uint64_t /*now_ms*/) {}
+    // I-511: nobody answered the pairing from that start.
+    virtual void discovery_unanswered(const companion::discovery::PairingStart&, std::uint64_t /*now_ms*/) {}
 };
 
 class BoardPairingRuntime final : private companion::DeviceNameAuthoritySource {
