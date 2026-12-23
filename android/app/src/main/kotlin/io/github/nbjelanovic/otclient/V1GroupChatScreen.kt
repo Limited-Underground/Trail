@@ -37,7 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -257,7 +257,7 @@ private fun V1GroupMessageBubble(message: V1GroupChatMessage, entry: V1GroupConv
                     val meta = listOfNotNull(
                         V1ConversationRules.timeLabel(message.atMillis, nowMillis).takeIf { it.isNotEmpty() },
                         V1GroupChatRules.deliveryText(message, V1GroupDeliveryWords.AndroidResources(
-                            LocalContext.current.resources)).takeIf { !message.incoming },
+                            LocalResources.current)).takeIf { !message.incoming },
                     ).joinToString(" · ")
                     if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall,
                         color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
