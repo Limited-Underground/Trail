@@ -84,6 +84,10 @@ public:
     // record could not be confirmed gone.
     [[nodiscard]] bool forget_records(const identity::roster::GroupName& group,
                                       const identity::roster::Fingerprint& local, bool numbers);
+    // Gateway build (D-374): the messenger for the gateway link, which reads
+    // and collects texts and positions in the phone's place. App task only,
+    // as for phone commands; null when the runtime cannot start.
+    [[nodiscard]] companion::GroupMemberMessenger* gateway_messenger() { return begin() ? messenger_ : nullptr; }
 
 private:
     class Air final : public radio::RadioTransport {

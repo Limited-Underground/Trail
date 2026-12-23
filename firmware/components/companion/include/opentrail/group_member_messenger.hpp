@@ -310,6 +310,9 @@ public:
     // roster, with a location rule that is not off.
     [[nodiscard]] std::size_t pin_count(std::uint64_t group, std::uint64_t now_ms);
     [[nodiscard]] bool pin_at(std::uint64_t group, std::size_t index, std::uint64_t now_ms, Pin& out);
+    // Gateway build (D-374): the index-th position this board holds in any
+    // group, under the same rules.
+    [[nodiscard]] bool any_pin_at(std::size_t index, std::uint64_t now_ms, Pin& out);
 
     // Radio: true when a group pair link took the frame.
     bool on_receive(const std::uint8_t* frame, std::size_t size, std::uint64_t now_ms);

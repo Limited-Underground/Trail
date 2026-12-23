@@ -54,6 +54,9 @@
 #if OPENTRAIL_LORA_F7_PHONE_TEST || OPENTRAIL_LORA_F6_PHONE_TEST
 #include "board_phone_text_backend.hpp"
 #endif
+#if OPENTRAIL_GATEWAY
+#include "gateway_link_runtime.hpp"
+#endif
 
 namespace {
 using opentrail::target::heltec_v4_bench::HeltecV4Oled;
@@ -741,6 +744,10 @@ extern "C" void app_main() {
     opentrail::target::heltec_v4_bench::direct_radio().set_step_clock(
         +[]() -> std::int64_t { return esp_timer_get_time(); });
 #endif
+#if OPENTRAIL_GATEWAY
+    // D-374: Wi-Fi and the dev-0 link to Trail-Server.
+    opentrail::target::heltec_v4_bench::start_gateway_link();
+#endif
     while (true) {
 #if OPENTRAIL_RADIO_RUNTIME
         const auto pass_started_us = esp_timer_get_time();
@@ -772,6 +779,10 @@ extern "C" void app_main() {
             static_cast<std::uint64_t>(esp_timer_get_time() / 1000);
 #if OPENTRAIL_USB_UPDATE
         opentrail::target::heltec_v4_bench::usb_update_tick(elapsed_ms);
+#endif
+#if OPENTRAIL_GATEWAY
+        // D-374: hand new group texts and positions to the dev-0 link.
+        opentrail::target::heltec_v4_bench::service_gateway_link(elapsed_ms, g_group_messages);
 #endif
         const auto runtime_result =
             opentrail::target::heltec_v4_bench::
