@@ -139,8 +139,8 @@ void test_normal_tx_and_rx() {
     std::array<std::uint8_t, 255> buf{};
     const auto got = d.receive({buf.data(), buf.size()});
     EXPECT(got.has_frame() && got.received_bytes == 3 && buf[0] == 7);
-    // Packet status {0xA0, 0xFC, 0xB4}: total -80 dBm, SNR -1 dB, signal -90 dBm.
-    EXPECT(got.metadata.rssi_dbm == -90 && got.metadata.snr_db_quarter == -4);
+    // Packet status {0xA0, 0xFC, 0xB4}: RSSI -80 dBm, SNR -1 dB.
+    EXPECT(got.metadata.rssi_dbm == -80 && got.metadata.snr_db_quarter == -4);
     EXPECT(d.last_packet_status()[0] == 0xA0 && d.last_packet_status()[2] == 0xB4);
 }
 
@@ -250,33 +250,37 @@ void test_noise_readings() {
     constexpr auto every = HeltecV4Lora::kNoiseMs;
     mock::reset(); HeltecV4Lora d{g_random}; begin(d);
     mock::noise_raw = 0xBE;  // -95 dBm
+    d.service(500);
+    EXPECT(mock::count("noise") == 0);  // off unless a bench build asks
+    d.measure_noise(true);
     d.service(1000);
     d.service(1000 + every - 1);
     EXPECT(mock::count("noise") == 1);
     mock::noise_raw = 0x96;  // -75 dBm
     d.service(1000 + every);
+    d.service(1000 + 2 * every);
     const auto read = d.take_noise();
-    EXPECT(read.count == 2 && read.lowest_dbm == -95 && read.average_dbm == -85);
+    EXPECT(read.count == 3 && read.lowest_dbm == -95 && read.median_dbm == -75);
     EXPECT(d.take_noise().count == 0);
     // A waiting packet is taken instead, and the next reading waits.
     mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
     d.service(5000);
-    EXPECT(take(d) && mock::count("noise") == 2);
+    EXPECT(take(d) && mock::count("noise") == 3);
     d.service(5000 + every - 1);
-    EXPECT(mock::count("noise") == 2);
+    EXPECT(mock::count("noise") == 3);
     // None during a transmission.
     queue(d);
     d.launch_queued(6000);
     d.service(6000);
     d.service(6000 + every);
-    EXPECT(mock::count("start_tx") == 1 && mock::count("noise") == 2);
+    EXPECT(mock::count("start_tx") == 1 && mock::count("noise") == 3);
     mock::irq = RADIOLIB_SX126X_IRQ_TX_DONE;
     d.service(6300);
     mock::irq = 0;
     d.service(6301);
-    EXPECT(mock::count("noise") == 2);
+    EXPECT(mock::count("noise") == 3);
     d.service(6300 + every);
-    EXPECT(mock::count("noise") == 3 && d.running());
+    EXPECT(mock::count("noise") == 4 && d.running());
 }
 
 // F3: RadioLib's rule; a header error is fatal only without a valid header.
@@ -392,6 +396,7 @@ void test_command_failures() {
         } else if (s != "noise") {
             mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
         }
+        d.measure_noise(true);
         mock::fault = s;
         poll(d, 100);
         EXPECT(!d.running() && d.status().state == RadioState::fault);

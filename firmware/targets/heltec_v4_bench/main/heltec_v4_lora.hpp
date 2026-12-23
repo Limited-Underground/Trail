@@ -79,6 +79,7 @@ public:
     // I-512: channel power read while receiving and no packet waits, at most
     // every kNoiseMs; the readings since the last call.
     static constexpr std::uint64_t kNoiseMs = 250;
+    void measure_noise(bool on) { measure_noise_ = on; }  // off unless a bench build asks
     [[nodiscard]] ChannelNoise::Reading take_noise() { return noise_.take(); }
 
     [[nodiscard]] std::size_t mtu() const override { return kMtu; }
@@ -144,6 +145,7 @@ private:
     LoraCounters counters_{};
     std::array<std::uint8_t, 3> last_packet_status_{};
     ChannelNoise noise_{};
+    bool measure_noise_{false};
     std::uint64_t next_noise_ms_{0};
     radio::RadioError last_error_{radio::RadioError::none};
     bool running_{false};

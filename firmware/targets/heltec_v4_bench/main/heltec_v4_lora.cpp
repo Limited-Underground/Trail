@@ -366,7 +366,9 @@ void HeltecV4Lora::service(std::uint64_t now_ms) {
         return;
     }
 
-    // 3. Receiving with no packet waiting: read the channel's noise now and then.
+    // 3. Receiving with no packet waiting: read the channel's noise now and then
+    //    (bench builds). One short SPI read; the receiver keeps listening.
+    if (!measure_noise_) return;
     if (!receiving_) {
         next_noise_ms_ = now_ms + kNoiseMs;
     } else if (now_ms >= next_noise_ms_) {

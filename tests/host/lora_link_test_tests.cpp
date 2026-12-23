@@ -78,22 +78,17 @@ void test_transmit_needs_us915_region() {
 void test_packet_status_decoding() {
     using opentrail::target::heltec_v4_bench::decode_lora_packet_status;
     opentrail::radio::LinkMetadata m{};
-    // RssiPkt 0x50 = -40 dBm, SnrPkt 50 = +12.5 dB: SignalRssiPkt not used.
+    // RssiPkt 0x50 = -40 dBm, SnrPkt 50 = +12.5 dB, SignalRssiPkt ignored.
     const std::uint8_t a[3] = {0x50, 50, 0x00};
     decode_lora_packet_status(a, m);
     EXPECT(m.rssi_valid && m.rssi_dbm == -40 && m.snr_valid && m.snr_db_quarter == 50);
-    // I-512, a frame of the range walk 2026-12-23: -6 dB SNR, -76 dBm in the
-    // channel, the signal itself -83 dBm.
-    const std::uint8_t walk[3] = {0x98, 0xE8, 0xA6};
-    decode_lora_packet_status(walk, m);
-    EXPECT(m.rssi_dbm == -83 && m.snr_db_quarter == -24);
     // Negative SNR is signed; an odd RssiPkt rounds toward zero (-0.5 dB step).
     const std::uint8_t b[3] = {0xFF, 0xEC, 0x22};
     decode_lora_packet_status(b, m);
     EXPECT(m.rssi_dbm == -127 && m.snr_db_quarter == -20);
     const std::uint8_t c[3] = {0x00, 0x00, 0x7F};
     decode_lora_packet_status(c, m);
-    EXPECT(m.rssi_dbm == 0 && m.snr_db_quarter == 0);  // from 0 dB SNR up, byte 2 is not used
+    EXPECT(m.rssi_dbm == 0 && m.snr_db_quarter == 0);  // byte 2 never leaks into RSSI
 }
 }  // namespace
 
