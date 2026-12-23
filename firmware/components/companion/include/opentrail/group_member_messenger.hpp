@@ -350,6 +350,14 @@ public:
     void introduced_ending(std::size_t index);
     // True when this board has a pair (QR-joined or introduced) with `member` in `group`.
     [[nodiscard]] bool paired(std::uint64_t group, const identity::roster::PublicKey& member);
+    // Gateway build (D-374): when a frame or an acknowledgement last came from
+    // `member` on this boot, over any pair with it in `group`; 0 for never.
+    [[nodiscard]] std::uint64_t last_heard(std::uint64_t group, const identity::roster::PublicKey& member) const {
+        std::uint64_t at = 0;
+        for (const auto& p : pairs_)
+            if (p.used && p.heard && p.group == group && p.peer == member && p.heard_at > at) at = p.heard_at;
+        return at;
+    }
     // D-337 (I-425), member board: ask the admin to take this board off the
     // group's roster. The request goes to the admin's pair (ahead of texts and
     // positions) until acknowledged; the admin's roster N+1 then reaches this

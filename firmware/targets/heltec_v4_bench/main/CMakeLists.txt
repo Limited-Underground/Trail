@@ -111,7 +111,9 @@ if(OPENTRAIL_GATEWAY)
     opentrail_gateway_settings_header("${OPENTRAIL_GATEWAY_SETTINGS}" "${OPENTRAIL_COMPONENT_ROOT}/../.."
         "${CMAKE_CURRENT_BINARY_DIR}/gateway_generated/gateway_settings.h")
     list(APPEND OPENTRAIL_GATEWAY_SOURCES "gateway_link_runtime.cpp"
-        "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_link_dev0.cpp")
+        "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_link_dev0.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_commands.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_group_port.cpp")
     list(APPEND OPENTRAIL_GATEWAY_INCLUDES "${OPENTRAIL_COMPONENT_ROOT}/gateway/include"
         "${CMAKE_CURRENT_BINARY_DIR}/gateway_generated")
     list(APPEND OPENTRAIL_GATEWAY_REQUIRES esp_wifi esp_netif esp_event lwip)
