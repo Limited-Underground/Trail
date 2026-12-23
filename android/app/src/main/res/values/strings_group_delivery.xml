@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English is the base language. The group chat's line under a sent text: what happened to it (D-377);
+     every string here must also be in each values-*/strings_group_delivery.xml. See android/docs/LANGUAGES.md. -->
+<resources>
+    <string name="group_delivery_sending">Sending</string>
+    <string name="group_delivery_no_one_else">Not sent: there\'s no one else in this group</string>
+    <string name="group_delivery_no_member_connected">Not sent: no member is connected with your device yet</string>
+    <string name="group_delivery_delivered">Delivered</string>
+    <string name="group_delivery_not_delivered">Not delivered</string>
+    <string name="group_delivery_not_confirmed">Delivery not confirmed</string>
+    <string name="group_delivery_rest_not_confirmed">not confirmed for the rest</string>
+    <string name="group_delivery_not_delivered_yet">Not delivered yet</string>
+    <plurals name="group_delivery_to_all">
+        <item quantity="one">Delivered to all %d</item>
+        <item quantity="other">Delivered to all %d</item>
+    </plurals>
+    <plurals name="group_delivery_of">
+        <item quantity="one">Delivered to %1$d of %2$d</item>
+        <item quantity="other">Delivered to %1$d of %2$d</item>
+    </plurals>
+    <plurals name="group_delivery_of_still_sending">
+        <item quantity="one">Delivered to %1$d of %2$d, still sending</item>
+        <item quantity="other">Delivered to %1$d of %2$d, still sending</item>
+    </plurals>
+    <plurals name="group_delivery_sending_to">
+        <item quantity="one">Sending to %d</item>
+        <item quantity="other">Sending to %d</item>
+    </plurals>
+    <plurals name="group_delivery_failed">
+        <item quantity="one">%d not delivered</item>
+        <item quantity="other">%d not delivered</item>
+    </plurals>
+    <plurals name="group_delivery_waiting">
+        <item quantity="one">%d waiting</item>
+        <item quantity="other">%d waiting</item>
+    </plurals>
+    <plurals name="group_delivery_not_connected">
+        <item quantity="one">%d member not connected yet</item>
+        <item quantity="other">%d members not connected yet</item>
+    </plurals>
+</resources>
