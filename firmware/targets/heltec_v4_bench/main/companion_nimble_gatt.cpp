@@ -861,7 +861,21 @@ int command_access(std::uint16_t connection_handle,
             // Normalize only the version byte for the selected dispatcher.
             request[5] = kSelectedConfigurationMinor;
             const auto frame = decode_configuration_frame(encoded.data, encoded.size, kSelectedConfigurationMinor);
-            if (!frame.decoded()) return refuse_selected_command(length > 6 ? request[6] : 0, 3);
+            if (!frame.decoded()) {
+                // A well-formed app command of this session that this board
+                // does not understand (a newer operation or kind): ATT error
+                // 0x06, request not supported, so the app keeps the link and
+                // knows the board lacks it. Anything else stays 0x08.
+                const auto envelope = decode_configuration_envelope(encoded.data, encoded.size,
+                                                                    kSelectedConfigurationMinor);
+                if (envelope.decoded() && envelope.value.kind < 0x80 &&
+                    envelope.value.minor_version == kPublicProfileMinor &&
+                    envelope.value.session_nonce == authority.context.session_nonce) {
+                    refuse_selected_command(envelope.value.kind, 6);
+                    return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+                }
+                return refuse_selected_command(length > 6 ? request[6] : 0, 3);
+            }
             const SelectedCommandGate gate{kSelectedConfigurationMinor, wire_minor,
                 g_location_backend != nullptr, g_direct_backend != nullptr,
                 g_phone_status.ready(authority, status.transport_generation)};

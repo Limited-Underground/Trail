@@ -340,7 +340,7 @@ ConfigurationEncodeResult encode_configuration_frame(const ConfigurationFrame& f
     std::copy(f.payload.begin(),f.payload.begin()+f.payload_bytes,b.begin()+20);
     return emit(b.data(),20+f.payload_bytes,out,cap);
 }
-ConfigurationDecodeResult<ConfigurationFrame> decode_configuration_frame(const std::uint8_t* b, std::size_t n,std::uint8_t expected) {
+ConfigurationDecodeResult<ConfigurationFrame> decode_configuration_envelope(const std::uint8_t* b, std::size_t n,std::uint8_t expected) {
     if (b == nullptr || n < 20 || n > 148) return {};
     const auto size = read<std::uint16_t>(b+18);
     if (!magic(b,"OTC0") || b[4] || b[5]!=expected || (b[5]!=2 && b[5]!=3 && b[5]!=kPublicProfileMinor && b[5]!=kConfirmationEvaluationMinor) || b[7] || b[16] || b[17] != 1 || n != 20U+size)
@@ -349,9 +349,18 @@ ConfigurationDecodeResult<ConfigurationFrame> decode_configuration_frame(const s
     f.minor_version=b[5];
     f.kind = b[6]; f.session_nonce = read<std::uint32_t>(b+8); f.exchange_id = read<std::uint32_t>(b+12);
     f.payload_bytes = size;
+    if (f.session_nonce == 0 || f.exchange_id == 0 || size > kConfigurationPayloadBytes)
+        return {ConfigurationCodecError::malformed, {}};
     std::copy(b+20,b+n,f.payload.begin());
-    if (!frame_valid(f)) return {ConfigurationCodecError::malformed, {}};
     return {ConfigurationCodecError::none,f};
+}
+ConfigurationDecodeResult<ConfigurationFrame> decode_configuration_frame(const std::uint8_t* b, std::size_t n,std::uint8_t expected) {
+    const auto envelope = decode_configuration_envelope(b, n, expected);
+    if (!envelope.decoded()) return envelope.error == ConfigurationCodecError::malformed
+        ? ConfigurationDecodeResult<ConfigurationFrame>{ConfigurationCodecError::malformed, {}}
+        : ConfigurationDecodeResult<ConfigurationFrame>{};
+    if (!frame_valid(envelope.value)) return {ConfigurationCodecError::malformed, {}};
+    return envelope;
 }
 bool configuration_transport_compatible(const ConfigurationInfo& i, std::uint8_t requested,
     std::uint16_t mtu, std::size_t send, std::size_t receive, bool indications) {

@@ -58,6 +58,12 @@ template<class T> struct ConfigurationDecodeResult {
 [[nodiscard]] ConfigurationDecodeResult<ConfigurationInfo> decode_configuration_info(const std::uint8_t*, std::size_t, std::uint8_t expected_minor_version=2);
 [[nodiscard]] ConfigurationEncodeResult encode_configuration_frame(const ConfigurationFrame&, std::uint8_t*, std::size_t);
 [[nodiscard]] ConfigurationDecodeResult<ConfigurationFrame> decode_configuration_frame(const std::uint8_t*, std::size_t, std::uint8_t expected_minor_version=2);
+// The frame's envelope only (magic, version, nonce, exchange, length), without
+// checking the payload for its kind. A board uses it to tell an app command it
+// does not understand (a newer operation or kind) from a malformed frame, and
+// answers the first with ATT error 0x06 (request not supported) instead of
+// 0x08, so the app keeps the link (docs/protocol/COMPATIBILITY.md).
+[[nodiscard]] ConfigurationDecodeResult<ConfigurationFrame> decode_configuration_envelope(const std::uint8_t*, std::size_t, std::uint8_t expected_minor_version=2);
 [[nodiscard]] ConfigurationEncodeResult encode_configuration_time_payload(const ConfigurationTimePayload&, std::uint8_t*, std::size_t);
 [[nodiscard]] ConfigurationDecodeResult<ConfigurationTimePayload> decode_configuration_time_payload(const std::uint8_t*, std::size_t);
 [[nodiscard]] ConfigurationEncodeResult encode_configuration_region_payload(const ConfigurationRegionPayload&, std::uint8_t*, std::size_t);
