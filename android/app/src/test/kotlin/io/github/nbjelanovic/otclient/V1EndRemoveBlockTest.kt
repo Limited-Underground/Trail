@@ -78,6 +78,13 @@ class V1EndRemoveBlockTest {
         }
     }
 
+    /** I-511: a quiet restart reads the chat once more before it begins the start; here it is still silent. */
+    private fun Harness.stillSilent() {
+        assertTrue(session.poll())
+        assertEquals(CompanionDirectCommand.Read(0), last.second)
+        answer(read(0, CompanionDirectState.READY, 3uL, scope))
+    }
+
     @Test
     fun aContactsUnansweredTextRestartsTheChatByItselfWithNothingShown() {
         // D-306: the other person ended the chat; this phone's text goes unanswered. As they are a contact, the chat
@@ -100,6 +107,7 @@ class V1EndRemoveBlockTest {
         assertEquals(V1DirectChatRules.WAITING_FOR_ACCEPT,
             V1DirectChatRules.deliveryText(asked.messages.single(), asked.awaitingAccept))
         h.pollFor<CompanionDirectCommand.ReadStart>(20); h.answer(startAsker())
+        h.stillSilent()
         assertTrue(h.session.poll())
         assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.START, 482913, peopleNearby = true), h.last.second)
         // They accepted: the chat is being set up, so the text no longer waits for an Accept.
@@ -132,120 +140,123 @@ class V1EndRemoveBlockTest {
         assertEquals(before + 1, h.sent.count { (it.second as? CompanionDirectCommand.Send)?.text?.text == "one" })
     }
 
-    @Test
-    fun aDeviceBackInRangeGetsTheWaitingTextsInOrderAndTheRestartIsDropped() {
-        // I-511 (2026-12-23 walk): four texts waited while the other device was out of range and a quiet restart was
-        // asked for. The devices agreed new keys, but the restart's start was begun anyway, which closed the chat's
-        // radio for 5 minutes, and nothing went.
+    /**
+     * The range walk of 2026-12-23: a contact's chat whose other device goes out of range and comes back. This phone's
+     * device lists the chat as Ready all along; back in range, the devices agree new keys.
+     */
+    private inner class Walk {
         val h = Harness()
-        val steps = mutableListOf<V1RestartStep>()
-        h.store.people.step = { steps += it }
-        h.store.startReads = true  // as the service sets it: the device's start is read now and then
-        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
-        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
-        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plainOf(CompanionDirectOperation.SEND))
-        h.now += 1_000L
-        for (text in listOf("two", "three")) {
-            assertTrue(h.session.submit(V1DirectAction.Send(binding, text)))
-            h.answer(plainOf(CompanionDirectOperation.SEND, CompanionDirectStatus.BUSY))
-        }
-        h.now += DIRECT_NO_ANSWER_MILLIS
-        // Out of range: the device lists the chat as Ready all along and takes no text.
-        var generation = 3uL
-        val went = mutableListOf<String>()
-        fun poll(times: Int, taken: Boolean) = repeat(times) {
-            h.now += 1_000L
-            if (!h.session.poll()) return@repeat
-            when (val c = h.last.second) {
-                is CompanionDirectCommand.Read -> h.answer(read(0, CompanionDirectState.READY, generation, scope)
-                    .takeIf { c.slot == 0 } ?: BleDirectSessionTest.readEmpty(c.slot))
-                is CompanionDirectCommand.Send -> {
-                    if (taken) went += c.text.text
-                    h.answer(plainOf(CompanionDirectOperation.SEND,
-                        if (taken) CompanionDirectStatus.OK else CompanionDirectStatus.BUSY))
-                }
-                is CompanionDirectCommand.PollDelivery -> h.answer(delivery(c,
-                    if (taken) CompanionDirectDelivery.COLLECTED else CompanionDirectDelivery.QUEUED))
-                is CompanionDirectCommand.Again -> h.answer(plainOf(CompanionDirectOperation.AGAIN))
-                CompanionDirectCommand.ReadStart -> if (taken) h.answer(startAsker()) else h.answerQuietly(c)
-                CompanionDirectCommand.ReadOutgoing -> h.answer(outgoing(CompanionOutgoingState.WAITING.wire))
-                else -> h.answerQuietly(c)
-            }
-        }
-        poll(180, taken = false)
-        assertEquals(1, h.sent.count { it.second is CompanionDirectCommand.Again })
-        assertTrue(went.isEmpty())
-        // Back in range: the devices agree new keys. All go once, in order, within half a minute, with no start begun.
-        generation = 4uL
-        poll(30, taken = true)
-        assertEquals(listOf("one", "two", "three"), went)
-        assertTrue(V1RestartStep.CHAT_BACK in steps)
-        poll(300, taken = true)
-        assertEquals(listOf("one", "two", "three"), went)
-        assertTrue(h.sent.none { it.second is CompanionDirectCommand.Begin })
-        assertEquals(1, h.sent.count { it.second is CompanionDirectCommand.Again })
-    }
-
-    @Test
-    fun theWalksOldRestartRequestIsDroppedWhenItsStartComesAfterTheChatWorksAgain() {
-        // I-511, the 13:52 case of the 2026-12-23 walk, step by step: a quiet restart ends without an answer, a later
-        // text asks for another one, the chat works again with new keys, and only then the device offers the start of
-        // that old request. Begun, it closed the chat's radio for 5 minutes; now it is left alone.
-        val h = Harness()
-        val steps = mutableListOf<V1RestartStep>()
-        h.store.people.step = { steps += it }
-        h.store.startReads = true  // as the service sets it: the device's start is read now and then
-        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
-        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
-        var generation = 3uL
+        val steps = mutableListOf<V1RestartStep>().also { list -> h.store.people.step = { list += it } }
         var inRange = false
+            set(value) { field = value; if (value) { generation++; backAt = h.now } }
         var request = CompanionOutgoingState.WAITING
+        /** The texts the device sent on once the other one was back, in order. */
         val went = mutableListOf<String>()
-        fun answer(c: CompanionDirectCommand) = when (c) {
-            is CompanionDirectCommand.Read -> h.answer(read(0, CompanionDirectState.READY, generation, scope)
-                .takeIf { c.slot == 0 } ?: BleDirectSessionTest.readEmpty(c.slot))
+        /** Seconds from being back in range until each of them went. */
+        val wentAfter = mutableListOf<Long>()
+        private var backAt = 0L
+        private val ids = mutableSetOf<UInt>()
+        private var generation = 3uL
+        private fun chat() = read(0, CompanionDirectState.READY, generation, scope)
+
+        init {
+            h.store.startReads = true  // as the service sets it: the device's start is read now and then
+            h.session.connected(); h.drainReads(mapOf(0 to chat()))
+            h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        }
+
+        /** [taken]: this phone's own device takes the text, whether or not the other one is there. */
+        fun type(text: String, taken: Boolean = false) {
+            assertTrue(h.session.submit(V1DirectAction.Send(binding, text)))
+            if (taken) h.answer(plainOf(CompanionDirectOperation.SEND)) else answer()
+        }
+
+        private fun answer() {
+            val c = h.last.second
+            // The device refuses a command that still names the keys before the ones it has now.
+            val asked = when (c) {
+                is CompanionDirectCommand.Send -> c.text.generation
+                is CompanionDirectCommand.PollDelivery -> c.generation
+                is CompanionDirectCommand.PollReceived -> c.generation
+                else -> generation
+            }
+            if (asked != generation) h.answer(plainOf(h.wireOperation(c), CompanionDirectStatus.STALE)) else answer(c)
+        }
+
+        private fun answer(c: CompanionDirectCommand) = when (c) {
+            is CompanionDirectCommand.Read -> h.answer(if (c.slot == 0) chat() else BleDirectSessionTest.readEmpty(c.slot))
             is CompanionDirectCommand.Send -> {
-                if (inRange) went += c.text.text
+                if (inRange) { went += c.text.text; wentAfter += (h.now - backAt) / 1_000L; ids += c.text.messageId }
                 h.answer(plainOf(CompanionDirectOperation.SEND, if (inRange) CompanionDirectStatus.OK else CompanionDirectStatus.BUSY))
             }
             is CompanionDirectCommand.PollDelivery -> h.answer(delivery(c,
-                if (inRange) CompanionDirectDelivery.COLLECTED else CompanionDirectDelivery.QUEUED))
+                if (c.messageId in ids) CompanionDirectDelivery.COLLECTED else CompanionDirectDelivery.QUEUED))
             is CompanionDirectCommand.Again -> h.answer(plainOf(CompanionDirectOperation.AGAIN))
+            // The old request's start comes only now.
             CompanionDirectCommand.ReadStart -> if (inRange) h.answer(startAsker()) else h.answerQuietly(c)
             CompanionDirectCommand.ReadOutgoing -> h.answer(outgoing(request.wire))
             else -> h.answerQuietly(c)
         }
-        fun poll(times: Int) = repeat(times) {
-            h.now += 1_000L
-            if (h.session.poll()) answer(h.last.second)
+
+        /** Runs at the app's own pace, so the times are the real ones. */
+        fun run(seconds: Int) {
+            val end = h.now + seconds * 1_000L
+            while (h.now < end) {
+                h.now += h.session.pollDelayMillis() ?: 1_000L
+                if (h.session.poll()) answer()
+            }
         }
-        fun type(text: String) {
-            assertTrue(h.session.submit(V1DirectAction.Send(binding, text))); answer(h.last.second)
-        }
-        fun asked() = h.sent.count { it.second is CompanionDirectCommand.Again }
-        type("walk test 6")
-        poll(90)
-        assertEquals(1, asked())
-        type("walk test 7")
-        request = CompanionOutgoingState.NO_ANSWER
-        poll(10)
-        assertEquals(V1RestartStep.NOT_CONNECTED, steps.last { it != V1RestartStep.START_NOT_ASKED })
-        request = CompanionOutgoingState.WAITING
-        poll(20)
-        assertEquals(1, asked(), "the text typed while the first ran asks for no second one")
-        type("walk test 8")
-        poll(90)
-        assertEquals(2, asked())
-        assertTrue(h.store.people.quietAskingKey != null)
-        // Back in range: new keys, the chat works, and the old request's start is offered.
-        inRange = true
-        generation = 4uL
-        poll(60)
-        assertTrue(h.sent.any { it.second is CompanionDirectCommand.ReadStart })
-        assertTrue(h.sent.none { it.second is CompanionDirectCommand.Begin })
-        assertTrue(V1RestartStep.CHAT_BACK in steps)
-        assertEquals(listOf("walk test 6", "walk test 7", "walk test 8"), went)
-        assertEquals(2, asked())
+
+        val asked get() = h.sent.count { it.second is CompanionDirectCommand.Again }
+        val begun get() = h.sent.count { it.second is CompanionDirectCommand.Begin }
+    }
+
+    @Test
+    fun aDeviceBackInRangeGetsTheWaitingTextsInOrderAndTheRestartIsDropped() {
+        // I-511: texts waited while the other device was out of range and a quiet restart was asked for. Back in
+        // range, its start was begun anyway, which closed the chat's radio for 5 minutes, and nothing went.
+        val walk = Walk()
+        walk.type("one", taken = true)
+        listOf("two", "three", "four").forEach { walk.type(it) }
+        walk.run(100)
+        assertEquals(1, walk.asked)
+        assertTrue(walk.went.isEmpty())
+        walk.inRange = true
+        walk.run(60)
+        assertEquals(listOf("one", "two", "three", "four"), walk.went, "all within a minute, in order; went after ${walk.wentAfter} s")
+        assertTrue(V1RestartStep.CHAT_BACK in walk.steps)
+        walk.run(600)
+        assertEquals(4, walk.went.size, "each once")
+        assertEquals(0, walk.begun)
+        assertEquals(1, walk.asked)
+    }
+
+    @Test
+    fun theWalksOldRestartRequestIsDroppedWhenItsStartComesAfterTheChatWorksAgain() {
+        // I-511, the 13:52 case, step by step: a quiet restart ends without an answer, a later status asks for another
+        // one, the chat works again with new keys, and only then the device offers the start of that old request.
+        val walk = Walk()
+        walk.type("walk test 6", taken = true)
+        walk.run(90)
+        assertEquals(1, walk.asked)
+        walk.type("walk test 7")
+        walk.request = CompanionOutgoingState.NO_ANSWER
+        walk.run(15)
+        assertTrue(V1RestartStep.NOT_CONNECTED in walk.steps)
+        walk.request = CompanionOutgoingState.WAITING
+        walk.run(120)
+        assertEquals(1, walk.asked, "the text typed while the first ran asks for no second one")
+        // Two texts unanswered: sending is paused, but a quick status always goes, as on the walk.
+        walk.type("Need assistance")
+        walk.run(90)
+        assertEquals(2, walk.asked)
+        assertTrue(walk.h.store.people.quietAskingKey != null)
+        walk.inRange = true
+        walk.run(60)
+        assertEquals(0, walk.begun)
+        assertTrue(V1RestartStep.CHAT_BACK in walk.steps)
+        assertEquals(listOf("Need assistance", "walk test 6", "walk test 7"), walk.went, "went after ${walk.wentAfter} s")
+        assertEquals(2, walk.asked)
     }
 
     @Test
@@ -307,6 +318,7 @@ class V1EndRemoveBlockTest {
         h.now += DIRECT_NO_ANSWER_MILLIS
         h.pollFor<CompanionDirectCommand.Again>(20); h.answer(plainOf(CompanionDirectOperation.AGAIN))
         h.pollFor<CompanionDirectCommand.ReadStart>(20); h.answer(startAsker())
+        h.stillSilent()
         assertTrue(h.session.poll()); h.answer(plainOf(CompanionDirectOperation.BEGIN))
         assertTrue(h.session.poll()); h.answer(reviewed(peer, scope2))
         assertTrue(h.session.poll()); h.answer(plainOf(CompanionDirectOperation.ACCEPT))
@@ -346,6 +358,7 @@ class V1EndRemoveBlockTest {
         h.now += DIRECT_NO_ANSWER_MILLIS
         h.pollFor<CompanionDirectCommand.Again>(20); h.answer(plainOf(CompanionDirectOperation.AGAIN))
         h.pollFor<CompanionDirectCommand.ReadStart>(20); h.answer(startAsker())
+        h.stillSilent()
         assertTrue(h.session.poll()); h.answer(plainOf(CompanionDirectOperation.BEGIN))
         assertTrue(h.session.poll()); h.answer(reviewed(peer, scope2))
         assertTrue(h.session.poll()); h.answer(plainOf(CompanionDirectOperation.ACCEPT))
@@ -494,6 +507,7 @@ class V1EndRemoveBlockTest {
         assertContentEquals(peer, again.peer)
         h.answer(plainOf(CompanionDirectOperation.AGAIN))
         h.pollFor<CompanionDirectCommand.ReadStart>(20); h.answer(startAsker())
+        h.stillSilent()
         assertTrue(h.session.poll())
         assertEquals(CompanionDirectCommand.Begin(CompanionDirectRole.START, 482913, peopleNearby = true), h.last.second)
         assertTrue(V1RestartStep.START_READ in steps)
