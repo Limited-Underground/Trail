@@ -20,6 +20,9 @@
 #include "opentrail/companion_location_owner.hpp"
 #endif
 #include "companion_public_profile_storage.hpp"
+#if OPENTRAIL_GATEWAY
+#include "opentrail/gateway_group_port.hpp"
+#endif
 #include "opentrail/group_qr_pair_keys.hpp"
 #include "pairing_nvs_storage.hpp"
 
@@ -109,6 +112,11 @@ GroupMessageHandler g_message_handler = nullptr;
 void* g_message_context = nullptr;
 MemberAcceptedHandler g_accepted_handler = nullptr;
 void* g_accepted_context = nullptr;
+#if OPENTRAIL_GATEWAY
+void (*g_gateway_roster_handler)() = nullptr;
+gateway::ServerAuthority* g_server_authority = nullptr;
+companion::ConfigurationGroupBackend* g_logged_backend = nullptr;
+#endif
 std::uint64_t g_qr_join_running = 0;  // #579 review: app task only
 #if OPENTRAIL_GROUPS_NEARBY
 bool g_any_join_running = false;
@@ -206,6 +214,9 @@ public:
 
     void roster_stored(std::uint64_t group) noexcept override {
         if (g_accepted_handler) g_accepted_handler(g_accepted_context, group);
+#if OPENTRAIL_GATEWAY
+        if (g_gateway_roster_handler) g_gateway_roster_handler();
+#endif
 #if OPENTRAIL_RADIO_RUNTIME
         // D-291 item 2: this roster may set the rule Off; the location owner
         // looks on its next pass (not from inside the group owner's call).
@@ -349,8 +360,17 @@ companion::ConfigurationGroupOwner& group_owner(companion::DeviceNameAuthoritySo
     static BoardGroupPlatform platform{companion_group_inputs()};
     g_platform = &platform;
     static HeltecGroupRosterCrypto crypto;
+#if OPENTRAIL_GATEWAY
+    // The owner sees the phone's authority, or the server's while the app task
+    // runs one of its commands.
+    static gateway::ServerAuthority server{authority};
+    g_server_authority = &server;
+    static companion::ConfigurationGroupOwner owner{
+        server, platform.rosters, platform.catalog, platform.joins, crypto, platform};
+#else
     static companion::ConfigurationGroupOwner owner{
         authority, platform.rosters, platform.catalog, platform.joins, crypto, platform};
+#endif
     g_started_owner = &owner;
     return owner;
 }
@@ -420,8 +440,16 @@ private:
 companion::ConfigurationGroupBackend& companion_group_backend(
     companion::DeviceNameAuthoritySource& authority) {
     static LoggedGroupBackend logged{group_owner(authority)};
+#if OPENTRAIL_GATEWAY
+    g_logged_backend = &logged;
+#endif
     return logged;
 }
+
+#if OPENTRAIL_GATEWAY
+GatewayGroups companion_gateway_groups() { return {g_logged_backend, g_started_owner, g_server_authority}; }
+void register_gateway_roster_handler(void (*handler)()) { g_gateway_roster_handler = handler; }
+#endif
 
 companion::ConfigurationGroupOwner* companion_group_owner_started() { return g_started_owner; }
 

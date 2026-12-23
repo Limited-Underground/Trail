@@ -27,8 +27,10 @@ using MemberKey = std::array<std::uint8_t, 32>;
 
 // JSON encoders. Each returns the bytes written (no terminator), or 0 when a
 // field is outside the contract or the object does not fit in `capacity`.
+// With `boot` (8 hex characters, new each start) it also says the board speaks
+// dev-1 (gateway_commands.hpp); a dev-0 server ignores both fields.
 [[nodiscard]] std::size_t encode_hello(char* out, std::size_t capacity, std::string_view gateway,
-                                       std::string_view firmware);
+                                       std::string_view firmware, std::string_view boot = {});
 [[nodiscard]] std::size_t encode_ping(char* out, std::size_t capacity);
 // The contract: `ping` whenever nothing else was sent for 30 s. The server
 // closes a link silent for 90 s; WebSocket-level pings and pongs do not count.
@@ -58,6 +60,7 @@ struct ServerMessage {
     ServerType type{ServerType::unknown};
     std::array<char, kServerIdBytes> id{};
     std::size_t id_size{0};
+    bool dev1{false};  // a welcome that said protocol dev-1
     [[nodiscard]] std::string_view id_view() const { return {id.data(), id_size}; }
 };
 // Reads "type" and "id" from one server object. False when it is not an
@@ -95,7 +98,7 @@ class Outbox {
 public:
     static constexpr std::size_t kSlots = 16;
     static constexpr std::uint64_t kResendMs = 10000;
-    enum class Kind : std::uint8_t { text, position };
+    enum class Kind : std::uint8_t { text, position, event };
     struct Entry {
         bool used{false};
         Kind kind{Kind::text};

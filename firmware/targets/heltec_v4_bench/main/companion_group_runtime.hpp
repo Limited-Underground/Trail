@@ -6,6 +6,7 @@
 #include "opentrail/secure_random.hpp"
 
 namespace opentrail::companion { class ConfigurationGroupOwner; class ConfigurationLocationOwner; }
+namespace opentrail::gateway { class ServerAuthority; }
 namespace opentrail::persistence { class GroupQrPairKeys; class PersistentKvBackend; }
 
 namespace opentrail::target::heltec_v4_bench {
@@ -102,6 +103,20 @@ persistence::PersistentKvBackend* companion_group_catalog_storage();
 // I-158: this board's roster alias from its stored public name, cut to a whole
 // character within the alias limit. False when no usable name is stored.
 bool board_public_alias(std::array<char, identity::roster::kMaximumAliasBytes>& out, std::size_t& size);
+
+#if OPENTRAIL_GATEWAY
+// D-374: the group owner for the server's commands (app task only, with the
+// factory-reset serialization held, as for a phone command). Null members
+// until the companion runtime has built it.
+struct GatewayGroups {
+    companion::ConfigurationGroupBackend* backend{nullptr};
+    companion::ConfigurationGroupOwner* owner{nullptr};
+    gateway::ServerAuthority* authority{nullptr};
+};
+GatewayGroups companion_gateway_groups();
+// Told when a roster or a group's end was stored; it must only take note.
+void register_gateway_roster_handler(void (*handler)());
+#endif
 
 #if OPENTRAIL_RADIO_RUNTIME
 companion::ConfigurationLocationBackend& companion_location_backend(
