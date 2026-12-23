@@ -41,8 +41,11 @@ Owner choices this design follows:
    a reboot or recovery, with no confirmation step (D-059).
 6. A board stops sending positions to a member it has not heard from with the
    current roster for 10 minutes (D-059).
-7. Each member taps once to accept a new member before its board pairs with
-   them (D-059).
+7. No member taps to accept another: the admin-signed roster is the consent,
+   and each board pairs with every member on it by itself (D-375, 2026-12-22,
+   "Inside a group, users should not have to accept another user in order to
+   exchange messages within the chat. If admin device is lost, that is
+   irrelevant."; replaces D-059 part 4).
 8. A board holds at most 4 groups and 8 outside-group conversations (D-059).
 9. Group texts are at most 80 bytes, in one radio frame (D-059).
 10. Rosters are the only group data that may be split across radio frames
@@ -70,7 +73,7 @@ Owner choices this design follows:
 | Accepted rule | Change |
 |---|---|
 | Enrollment: verification "is scoped to one pair and attempt, not a general certificate authority". | A group admin's roster can vouch for identities inside that group only. That trust is used only for pairs inside the same group; it never shortens or replaces the in-person check for an outside-group conversation, and never carries to another group, even if the same key is in both rosters. |
-| Enrollment: "Remote unattended first enrollment is excluded." | Introduced pairs (two non-admin members of one group) are set up remotely from the roster, after each member's own tap to accept (see [Joining](#joining)). This is the only exception. |
+| Enrollment: "Remote unattended first enrollment is excluded." | Introduced pairs (two non-admin members of one group) are set up remotely from the admin-signed roster, with no tap on either board (D-375; see [Joining](#joining)). This is the only exception. |
 | Enrollment: a routine rekey needs a new invitation and a local transcript confirmation. | For every V1 pair (group pairs and outside-group conversation pairs) a rekey is automatic: no invitation, no confirmation. All other rekey rules stay. |
 | [Group lifecycle v0](GROUP_LIFECYCLE_V0.md): shared "current group material", 16-member rosters, repeater role, administrator promotion, whole-group epoch advance on revocation. | Superseded for V1 groups, except the rules listed in [What remains from group lifecycle v0](#what-remains-from-group-lifecycle-v0). |
 
@@ -222,12 +225,12 @@ Nothing is sent over the radio.
 2. **New roster.** The admin board publishes roster N+1 with the joiner added
    (using the receipt from step 1) and sends it to every member, including the
    joiner, as described in [Roster delivery](#roster-delivery).
-3. **Each member accepts.** Each existing member's board shows the new member
-   (alias and fingerprint) and asks its user to accept, one tap. Until the
-   user accepts, that board does not pair with the new member and the app
-   shows "waiting for your OK". Declining is shown to the admin.
-4. **Introduced pairs.** Each pair of the new member and an accepting member
-   runs the introduced-pair handshake below.
+3. **No member accepts (D-375).** Each existing member's board takes the new
+   member from the admin-signed roster by itself: it records the acceptance
+   that the roster owner needs, with no tap and no "waiting for your OK".
+   (D-059 part 4 had asked each member for one tap.)
+4. **Introduced pairs.** The new member and each existing member run the
+   introduced-pair handshake below.
 5. **Fully joined.** The joiner is fully joined when it has an active pair
    with every other member. Until then the app shows, per member, whether the
    pair is ready, waiting for acceptance or failed, and messages reach only
@@ -309,7 +312,7 @@ or moved, and every setup, rekey, activation and commit goes through it. It
 alone can issue a verified binding. Each pair record is bound to the group name, both
 identities and both members' "added in" versions: applying a roster that removes
 or re-adds a member ends that record, so a re-added member needs a new first
-pairing and a new acceptance tap. Applying any new roster drops attempts made
+pairing and a new acceptance (made by the board itself since D-375). Applying any new roster drops attempts made
 under the old one; a binding in ACTIVATION_POSSIBLE cannot commit under a
 changed roster. The group state signs only with this board's own identity, takes
 challenges only from the board's random source, answers only starts whose
@@ -540,9 +543,12 @@ have not yet updated, and that nothing already received can be taken back.
 - If the admin's board is **stolen**, whoever holds it holds the admin signing
   key. Protections: additions need the admin board's own in-person enrollment
   receipt (a thief must enroll a device in person on the stolen board); every
-  member must tap to accept each new member; every roster change is shown on
-  every board; and any member can stop trusting the group. Members should do
-  that as soon as they learn the admin board is lost.
+  roster change is shown on every board; and any member can stop trusting the
+  group. Members should do that as soon as they learn the admin board is lost.
+  Since D-375 members no longer tap to accept a new member, so a thief who
+  enrolls a device in person on the stolen board reaches every member's chat
+  without a further step; the owner accepted this ("If admin device is lost,
+  that is irrelevant.").
 
 ## Storage
 
@@ -1223,14 +1229,15 @@ who starts, the acceptance tap, epochs (D-072, D-074), the 60-second limit
 (D-073), crossing starts, roster checks. The durable history, activation intent
 and the four lanes of each binding are `GroupPairRecords`'. The board adds:
 
-**Acceptance (D-059).** The older member's person taps Accept for the newer
-member (OTGC 14 below). The group owner keeps the tap in the durable roster
-record; the roster owner gives out no pair records for a newer member before
-that tap, so nothing is stored or answered for it until then. A removed and
-re-added member needs a new tap.
+**Acceptance (D-375, replaces the D-059 tap).** The older member's board
+accepts the newer member by itself as soon as its roster lists it: it stores
+the acceptance in the durable roster record (the roster owner still gives out
+pair records only for an accepted member), then answers. No person taps. A
+removed and re-added member is accepted again the same way. OTGC 14 (Accept)
+is still taken and changes nothing.
 
 **Who starts.** The newer member starts the first handshake (introduce); the
-older member's board answers only after its tap. After a restart each pair
+older member's board answers (no tap, D-375). After a restart each pair
 rekeys with no tap: either side may start, the board with the higher
 fingerprint waits 8 seconds first so two restarted boards rarely cross, and
 the crossing rule decides when they do. A start is repeated every 6 seconds
@@ -1316,17 +1323,17 @@ whole partition, both namespaces included.
   does not hold, `refused` on the admin board, for the admin, this board
   itself, an unknown or ambiguous member, or a member added before this
   board.
-- Group Pairs states: 1 connected, 2 needs your OK, 3 waiting (for their tap
-  or their board), 4 connecting, 5 failed (records refused or a storage
+- Group Pairs states: 1 connected, 2 needs your OK (no longer reported,
+  D-375; the value stays reserved), 3 waiting (for their board), 4 connecting, 5 failed (records refused or a storage
   failure; tried again). It lists every other member in roster order; a pair
   with or as the admin is connected when its QR pair link exists.
 - Ordinary builds answer Group Pairs `unavailable`.
 
 **App.** After each roster read the app asks Group Pairs for every group of
-three or more members and shows each member's state on the Group tab, with an
-Accept button for a member that needs this person's OK. After an Accept the
-tab asks Group Pairs again by itself every 3 seconds until that member shows
-connected or failed, or 30 seconds have passed (D-260 part 4). A text sent
+three or more members and shows each member's state on the Group tab. Since
+D-375 there is no Accept button and no "New member · accept to connect your
+devices" row: no member needs this person's OK (the D-260 part 4 Accept
+follow-up goes with it). A text sent
 before a pair existed, or one that failed during a rekey, is not sent again
 (D-260 part 3). A text's delivery
 line says how many members are "not connected yet"; it drops to none once the
@@ -1334,15 +1341,17 @@ pairs exist.
 
 **Host tests** (`group_introduced_pairs_tests`, real libsodium, real roster
 owner, pair index, records, handshake state, Packet-v1 engine and messenger,
-three to four boards): the tap before any answer; the full handshake with
+three to four boards): the newer member accepted with no tap, durably, and
+the pair made once the two are in range (D-375); the full handshake with
 matching keys per direction; fan-out from each member to everyone; a board
 not on the signed roster and a tampered start get no answer; rekey after one
 or both boards restart (epoch 2, then 3, new keys, no tap); a lost confirm and
 lost tags, including giving up after 60 seconds; removal ending the pair; a
-later member needing each older member's own tap while the existing pair
-stays; no handshake while the identity is held elsewhere; unanswered starts
+later member pairing with each older member with no tap while the existing
+pair stays; no handshake while the identity is held elsewhere; unanswered starts
 backing off (20, 40, 80, 160, 320 seconds, then capped at 10 minutes) and
-the gap returning to 20 seconds after a tap or a frame from that member;
+the gap returning to 20 seconds after a roster change or a frame from that
+member;
 every start, reply, confirm and tag replayed after the commit, at once and
 after 60 seconds, changing nothing.
 
@@ -1366,6 +1375,7 @@ still recommended later.
 6. Group Pairs is asked only for groups of three or more members.
 7. The newer member's tap is not needed: it accepted the group by joining in
    person with the admin; only the older member taps (design step 3).
+   Replaced by D-375 (2026-12-22): neither member taps.
 
 ## Implementation order
 
