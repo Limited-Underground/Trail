@@ -248,6 +248,9 @@ public:
     persistence::PersistentKvBackend& lane_storage() override { return kv_; }
     persistence::PersistentKvBackend& number_storage() override { return kv_; }
     persistence::PersistentKvBackend& receive_storage() override { return kv_; }
+    // D-377 (I-465): with keep_texts, received texts are kept in storage.
+    bool keep_texts{false};
+    persistence::PersistentKvBackend* inbox_storage() override { return keep_texts ? &kv_ : nullptr; }
     // I-212: the board's sharing lease, as the location owner reports it.
     // D-286: sharing_on with no frame is a kept choice with no fresh fix.
     std::optional<location::v1::Frame> sharing;
@@ -283,6 +286,7 @@ struct Board {
             port->held = true;
         }
         port->admin = admin;
+        port->keep_texts = keep_texts;
         messenger = std::make_unique<Messenger>(*port, air);
     }
     void save() {
@@ -296,6 +300,7 @@ struct Board {
     std::unique_ptr<Messenger> messenger;
     std::vector<std::uint8_t> saved_bytes;
     bool admin{false};
+    bool keep_texts{false};
 };
 
 struct World {
@@ -464,6 +469,76 @@ void test_restarts() {
     w.run(20);
     expect(inbox_has(a, "back"), "admin receives after member restart");
     std::fprintf(stderr, "  restarts: ok\n");
+}
+
+// D-377 part 1 (I-465): a text the board acknowledged is kept in storage
+// until the phone collects it, across a restart before the phone read it.
+void test_kept_texts_survive_a_restart() {
+    Board a(14), b(24);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    b.keep_texts = true;
+    b.port->keep_texts = true;
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    const auto sent = say(a, "kept one", w.now);
+    w.run(20);
+    auto d = a.messenger->delivery(kGroup, sent.number);
+    expect(d && d->delivered == 1, "the member acknowledged the text");
+    // The member restarts before its phone read anything.
+    b.save();
+    b.restart();
+    b.messenger->collect_inbound(0);  // the phone's first read after the restart
+    expect(inbox_has(b, "kept one"), "the acknowledged text survived the restart");
+    // The phone collects it (reads after its serial): it leaves storage.
+    Messenger::Inbound in{};
+    expect(b.messenger->next_inbound(0, in), "kept text readable");
+    b.messenger->collect_inbound(in.serial);
+    expect(!b.messenger->next_inbound(0, in), "a collected text is gone");
+    b.save();
+    b.restart();
+    b.messenger->collect_inbound(0);
+    expect(!b.messenger->next_inbound(0, in), "and stays gone after another restart");
+    // Serials go on above the collected one.
+    const auto second = say(a, "kept two", w.now);
+    w.run(20);
+    expect(b.messenger->next_inbound(0, in) && in.serial > 1 && in.number == second.number,
+           "a later text gets a higher serial");
+    std::fprintf(stderr, "  kept texts survive a restart: ok\n");
+}
+
+// D-377 (I-465): with every kept slot holding an uncollected text, the next
+// text is refused (no ACK); once the phone collects, texts get through again.
+void test_kept_texts_full_refuses() {
+    Board a(15), b(25);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    b.keep_texts = true;
+    b.port->keep_texts = true;
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    for (std::size_t i = 0; i < delivery::GroupKeptInbox::kSlots; ++i) {
+        expect(say(a, "fill " + std::to_string(i), w.now).status == Messenger::Status::ok, "fill");
+        w.run(20);
+    }
+    expect(inbox_count(b) == delivery::GroupKeptInbox::kSlots, "every slot holds a text");
+    const auto over = say(a, "one too many", w.now);
+    w.run(20);
+    expect(b.messenger->counters().inbox_full >= 1 && !inbox_has(b, "one too many"),
+           "the text over the limit is refused, not shown");
+    auto d = a.messenger->delivery(kGroup, over.number);
+    expect(d && d->delivered == 0, "and not acknowledged");
+    // The phone collects everything; the next text is kept again.
+    Messenger::Inbound in{};
+    std::uint32_t last = 0;
+    while (b.messenger->next_inbound(last, in)) last = in.serial;
+    b.messenger->collect_inbound(last);
+    expect(say(a, "after collecting", w.now).status == Messenger::Status::ok, "send after collect");
+    w.run(40);
+    expect(inbox_has(b, "after collecting"), "texts get through once the phone collected");
+    std::fprintf(stderr, "  kept texts full refuses: ok\n");
 }
 
 // A newer roster on the admin is delivered before the next text.
@@ -1575,6 +1650,8 @@ int main() {
     test_roster_then_texts();
     test_replay();
     test_restarts();
+    test_kept_texts_survive_a_restart();
+    test_kept_texts_full_refuses();
     test_roster_update_first();
     test_end_group_reaches_the_member();
     test_member_wipes_ended_group_keys_once_quiet();
@@ -1598,6 +1675,6 @@ int main() {
     test_member_leave_unseen_removal_then_readded();
     test_member_leave_removal_fails_then_works();
     test_member_leave_ends_on_own_rejoin();
-    std::printf("PASS 30 F8 member message groups\n");
+    std::printf("PASS 32 F8 member message groups\n");
     return 0;
 }

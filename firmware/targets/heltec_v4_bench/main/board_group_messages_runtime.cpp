@@ -224,14 +224,24 @@ companion::GroupRecordsRoom BoardGroupMessagesRuntime::records_room(const identi
 
 bool BoardGroupMessagesRuntime::forget_records(const identity::roster::GroupName& group,
                                                const identity::roster::Fingerprint& local, bool numbers) {
-    if (!numbers_.ready() || !receive_.ready()) return false;
+    if (!numbers_.ready() || !receive_.ready() || !inbox_.ready()) return false;
+    // D-377 (I-465): the group's kept texts go too.
+    bool inbox = false;
+    if (messenger_) {
+        inbox = messenger_->forget_inbound(group.group_id);
+    } else {
+        delivery::GroupKeptInbox kept(inbox_);
+        inbox = kept.load() == delivery::GroupKeptInboxError::none &&
+                kept.forget_group(group.group_id) == delivery::GroupKeptInboxError::none;
+    }
     const auto histories = delivery::GroupReceiveState::forget(receive_, local, group);
     const auto number = numbers ? delivery::GroupMessageNumbers::forget(numbers_, local, group)
                                 : delivery::GroupMessageNumberError::none;
     // I-160: the error each one returned (0 none); number 255: kept (a member's).
-    ESP_LOGI(kTag, "group records freed histories=%u number=%u", static_cast<unsigned>(histories),
-             numbers ? static_cast<unsigned>(number) : 255U);
-    return histories == delivery::GroupReceiveStateError::none && number == delivery::GroupMessageNumberError::none;
+    ESP_LOGI(kTag, "group records freed histories=%u number=%u inbox=%u", static_cast<unsigned>(histories),
+             numbers ? static_cast<unsigned>(number) : 255U, inbox ? 1U : 0U);
+    return inbox && histories == delivery::GroupReceiveStateError::none &&
+           number == delivery::GroupMessageNumberError::none;
 }
 
 bool BoardGroupMessagesRuntime::begin() {
@@ -240,6 +250,7 @@ bool BoardGroupMessagesRuntime::begin() {
     // The stores mount only once the group owner exists (after the companion
     // runtime started).
     if (companion_group_owner_started() == nullptr || !lanes_.ready() || !numbers_.ready() || !receive_.ready() ||
+        !inbox_.ready() ||
         !pairs_.ready() || companion_group_roster_storage() == nullptr || companion_group_catalog_storage() == nullptr) {
         retry_at_ = now_ms_ + kRetryMs;
         return false;
@@ -410,6 +421,9 @@ companion::GroupConfigurationResult BoardGroupMessagesRuntime::command(
         break;
     }
     case Operation::read_group_messages: {
+        // D-377 (I-465): the phone holds every text up to `after`; those leave
+        // the board's kept texts, and the next one goes to the phone.
+        messenger_->collect_inbound(c.text.after);
         Messenger::Inbound in{};
         if (!messenger_->next_inbound(c.text.after, in)) {
             result.status = Status::missing;
