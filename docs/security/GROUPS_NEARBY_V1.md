@@ -1,6 +1,6 @@
 # Groups nearby and request to join
 
-Status: design, 2026-12-23 (OT-0647, D-355, D-398). Nothing here is built. It ships after bench testing and is off until then; the V1 scope does not change. The [open choices](#open-choices) are proposals until they are decided.
+Status: design, 2026-12-23 (OT-0647, D-355, D-398). Nothing here is built. It ships after bench testing and is off until then; the V1 scope does not change. The [choices](#choices-made) at the end are settled (D-400).
 
 A person opens **Groups nearby**, sees the groups that can be found around them, and taps **Request to join**. The group's admin sees the name and a short code, checks the code with that person, and taps **Approve** or **Deny**. After Approve, the two boards finish the join over the radio by themselves. QR invites stay as they are.
 
@@ -122,7 +122,7 @@ Today `ConfigurationGroupOwner::join` takes an invite only as pages from the pho
 
 **Taking an approval back.** Turning Discoverable off, blocking that device, or ending the group withdraws an approved invite whose join has not started.
 
-**Deny** sends the sealed "not approved" answer, and the joiner sees "Request ended. Ask the group's admin." (choice 3 below). The wording is neutral because the joiner's board cannot be sure who answered: a stranger who gets their check in first can send the same thing. A denied or expired request does not come back as a card, and its copies are ignored until it would have expired.
+**Deny** sends the sealed "not approved" answer, and the joiner sees "Request ended. Ask the group's admin." (D-400). The wording is neutral because the joiner's board cannot be sure who answered: a stranger who gets their check in first can send the same thing. A denied or expired request does not come back as a card, and its copies are ignored until it would have expired.
 
 **Time limits.** 5 minutes for the admin to answer (D-110), then the join's own existing limits (3 minutes to start, 3 minutes to finish).
 
@@ -142,7 +142,7 @@ Today `ConfigurationGroupOwner::join` takes an invite only as pages from the pho
 - A group's Discoverable is separate from the person's own. An admin can hide themselves and still run a group people can find, and the other way round. "Only my contacts can ask to chat" is about chats and does not affect joining.
 - There is no Mute on this card. A request carries a new token each time, so muting one hides nothing from someone who keeps asking. Turning Discoverable off is the tool that works, and the card points to it after the third request in 10 minutes.
 - A member still on the roster whose device lost the group can rejoin a full group by QR, as today. A full group does not answer searches, so this route is not for that case.
-- **Removed members.** The board keeps the keys of the last 8 people removed from each group. Their request still shows, marked "You removed this device before", and the admin decides. The D-271 design refused them on every route. That suited PIN joins, where nobody looks; here it would only stop an admin from undoing a mistake. This is choice 4.
+- **Removed members.** The board keeps the keys of the last 8 people removed from each group. Their request still shows, marked "You removed this device before", and the admin decides. The D-271 design refused them on every route. That suited PIN joins, where nobody looks; here it would only stop an admin from undoing a mistake (D-400).
 
 ## Security review
 
@@ -224,6 +224,7 @@ A gateway board is the group's admin, so it does everything above, with the serv
 | `join.requested` | A request is ready to show, with its code | `group`, `request`, `name`, `code`, `expiresIn`, `removedBefore` |
 | `join.ended` | A request left the list | `group`, `request`, `reason`: `joined`, `denied`, `expired`, `replaced`, `failed` |
 
+- **Sign-in comes first.** The server must not offer Approve until both the gateway link and the admin page have sign-in. Before that, anyone on the network who opens the page could let a stranger in. It may show requests, and it may offer Deny.
 - `join.approve` answers as soon as the invite is on its way. The device is in the group when `member.joined` arrives.
 - `join.approve` can answer `busy` (another join is running in this group), `full`, `not_found` (the request ended) or `invalid` (the name is not usable or already taken). The request stays in the list after `busy` and `invalid`.
 - `request` is a decimal string, never used twice while the board runs. `group.list` and `group.roster` gain `discoverable`.
@@ -260,12 +261,14 @@ A tracker's first group could otherwise be a stranger's who approved faster. The
 4. **Gateway:** the commands and events above.
 5. **Bench:** two boards and two phones, then the gateway board as admin. Includes a deliberate wrong code, Deny, a blocked device, a full group, a restart during a request, and an existing V1 member in the group.
 
-## Open choices
+## Choices made
 
-| # | Choice | Proposal |
-|---|---|---|
-| 1 | How a group is found | It answers when someone nearby is looking. No constant broadcast. |
-| 2 | Who checks the code | The admin compares it and taps Approve. The joiner sees the same code and has nothing more to tap. |
-| 3 | After Deny | The joiner sees "Request ended. Ask the group's admin." at once, rather than waiting 5 minutes. A blocked device still hears nothing. |
-| 4 | Someone removed before asks again | The admin sees "You removed this device before" and decides, rather than an automatic refusal. |
-| 5 | Joining by PIN | Left out for now. Approval first; PIN can follow with the room kept for it. |
+Settled 2026-12-23 (D-400).
+
+| # | Choice | Settled as | Replaces |
+|---|---|---|---|
+| 1 | How a group is found | It answers when someone nearby is looking. No constant broadcast. | "Announces itself" in D-355 |
+| 2 | Who checks the code | The admin compares it with the joiner's phone and taps Approve. The joiner sees the same code and taps nothing more. | |
+| 3 | After Deny | The joiner sees "Request ended. Ask the group's admin." at once. A blocked device hears nothing. | |
+| 4 | Someone removed before asks again | The admin sees "You removed this device before" and decides. | The automatic refusal in the D-271 design |
+| 5 | Joining by PIN | Left out for now, with the room kept for it. | PIN as a second method in the first version (D-272) |
