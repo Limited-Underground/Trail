@@ -117,6 +117,43 @@ void test_save_survives_restart() {
     EXPECT(fourth.load() == GroupKeptOutboxError::none && !fourth.used(0) && fourth.used(23));
 }
 
+// I-499: which members took an ended group's roster survives a restart, beside
+// the kept texts, and goes when the group is forgotten.
+void test_ended_progress() {
+    Kv kv;
+    {
+        GroupKeptOutbox out{kv};
+        EXPECT(out.add_ended_reached(7, 3, 1) == GroupKeptOutboxError::not_loaded);
+        EXPECT(out.load() == GroupKeptOutboxError::none && out.ended_reached(7, 3) == 0);
+        EXPECT(out.add_ended_reached(0, 3, 1) == GroupKeptOutboxError::invalid);
+        EXPECT(out.add_ended_reached(7, 3, 8) == GroupKeptOutboxError::invalid);
+        EXPECT(out.save(23, text(7, 1, 1)) == GroupKeptOutboxError::none);
+        EXPECT(out.add_ended_reached(7, 3, 1) == GroupKeptOutboxError::none);
+        EXPECT(out.add_ended_reached(7, 3, 4) == GroupKeptOutboxError::none);
+        EXPECT(out.add_ended_reached(9, 2, 2) == GroupKeptOutboxError::none);
+    }
+    GroupKeptOutbox again{kv};
+    EXPECT(again.load() == GroupKeptOutboxError::none && again.used(23) && again.dropped() == 0);
+    EXPECT(again.ended_reached(7, 3) == 0x12 && again.ended_reached(9, 2) == 0x04 && again.ended_reached(7, 4) == 0);
+    // A member already recorded writes nothing (a write would fail here).
+    kv.fail_write = true;
+    EXPECT(again.add_ended_reached(7, 3, 1) == GroupKeptOutboxError::none && again.loaded());
+    kv.fail_write = false;
+    EXPECT(again.forget_ended(7) == GroupKeptOutboxError::none && again.ended_reached(7, 3) == 0);
+    GroupKeptOutbox third{kv};
+    EXPECT(third.load() == GroupKeptOutboxError::none && third.ended_reached(7, 3) == 0 &&
+           third.ended_reached(9, 2) == 0x04);
+    // Four other groups still fit once the old ones are gone; a fifth takes a place.
+    for (std::uint64_t g = 20; g < 24; ++g) EXPECT(third.add_ended_reached(g, 1, 0) == GroupKeptOutboxError::none);
+    EXPECT(third.ended_reached(23, 1) == 1);
+    // Damaged: the count is lost, the texts and the outbox are not.
+    kv.committed.rbegin()->second[6] ^= 0x01;  // o24 is the last key
+    GroupKeptOutbox damaged{kv};
+    EXPECT(damaged.load() == GroupKeptOutboxError::none && damaged.used(23) && damaged.dropped() == 1 &&
+           damaged.ended_reached(23, 1) == 0);
+    EXPECT(damaged.add_ended_reached(23, 1, 0) == GroupKeptOutboxError::none && damaged.ended_reached(23, 1) == 1);
+}
+
 void test_invalid_refused() {
     Kv kv;
     GroupKeptOutbox out{kv};
@@ -162,12 +199,13 @@ void test_damage_and_failures() {
 
 int main() {
     test_save_survives_restart();
+    test_ended_progress();
     test_invalid_refused();
     test_damage_and_failures();
     if (failures != 0) {
         std::cerr << failures << " kept group outbox assertion(s) failed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "PASS: 3 kept group outbox scenario groups\n";
+    std::cout << "PASS: 4 kept group outbox scenario groups\n";
     return EXIT_SUCCESS;
 }

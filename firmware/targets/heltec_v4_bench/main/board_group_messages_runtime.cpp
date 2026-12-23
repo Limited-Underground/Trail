@@ -255,6 +255,7 @@ bool BoardGroupMessagesRuntime::forget_records(const identity::roster::GroupName
         for (std::size_t i = 0; gone && i < delivery::GroupKeptOutbox::kSlots; ++i)
             if (sent.used(i) && sent.entry(i).group == group.group_id)
                 gone = sent.erase(i) == delivery::GroupKeptOutboxError::none;
+        gone = gone && sent.forget_ended(group.group_id) == delivery::GroupKeptOutboxError::none;
         inbox = inbox && gone;
     }
     const auto histories = delivery::GroupReceiveState::forget(receive_, local, group);

@@ -879,6 +879,15 @@ bool GroupMemberMessenger::send_roster_piece(std::size_t pair, Live& live, std::
     if (state.roster_offset >= size) {
         state.roster_done = state.roster_version;
         ++counters_.rosters_sent;
+        // I-499 (D-231): the end progress survives this board's restart.
+        if ((decoded.flags & roster::kFlagEnded) != 0 && port_.outbox_storage()) {
+            auto* kept = kept_outbox();
+            for (std::size_t m = 0; m < decoded.member_count; ++m)
+                if (decoded.members[m].key == state.peer &&
+                    (!kept || kept->add_ended_reached(state.group, decoded.version, m) !=
+                                  delivery::GroupKeptOutboxError::none))
+                    ++counters_.storage_errors;
+        }
         return false;
     }
     const auto n = std::min(wire::kRosterPieceBytes, size - state.roster_offset);
@@ -1309,6 +1318,7 @@ bool GroupMemberMessenger::forget_outbound(std::uint64_t group) {
         for (std::size_t i = 0; i < kSent; ++i)
             if (kept->used(i) && kept->entry(i).group == group && kept->erase(i) != delivery::GroupKeptOutboxError::none)
                 ok = false;
+    if (kept && kept->forget_ended(group) != delivery::GroupKeptOutboxError::none) ok = false;
     return ok;
 }
 
@@ -1403,6 +1413,9 @@ std::optional<GroupMemberMessenger::Delivery> GroupMemberMessenger::end_progress
     GroupMemberView view{};
     if (!have_local_ || !cached_view(group, view) || !view.ended || view.admin != local_) return std::nullopt;
     Delivery d{};
+    // I-499: also those reached before this board's last restart.
+    auto* kept = port_.outbox_storage() ? kept_outbox() : nullptr;
+    const unsigned reached = kept ? kept->ended_reached(group, view.version) : 0U;
     for (std::size_t m = 0; m < view.member_count && m < view.members.size(); ++m) {
         const auto& member = view.members[m];
         if (member == local_) continue;
@@ -1414,7 +1427,7 @@ std::optional<GroupMemberMessenger::Delivery> GroupMemberMessenger::end_progress
             continue;
         }
         ++d.total;
-        if (found->roster_done == view.version) ++d.delivered;
+        if (found->roster_done == view.version || ((reached >> m) & 1U) != 0) ++d.delivered;
     }
     return d;
 }
