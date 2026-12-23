@@ -184,6 +184,12 @@ public:
     // newer membership): the kept record goes, and pair keys a Stop Trust left
     // for it stay (they may already be the new join's).
     virtual void leave_dropped(std::uint64_t group) { (void)group; }
+    // I-504: a received text was kept for the phone under `serial` (for the
+    // board's log; never the text itself).
+    virtual void text_kept(std::uint64_t group, const identity::roster::PublicKey& sender, std::uint32_t number,
+                           std::uint32_t serial) {
+        (void)group, (void)sender, (void)number, (void)serial;
+    }
     // D-377 part 1 (I-465): where received texts are kept until the phone
     // collects them (GroupKeptInbox). Null keeps them in RAM only, as before.
     [[nodiscard]] virtual persistence::PersistentKvBackend* inbox_storage() { return nullptr; }

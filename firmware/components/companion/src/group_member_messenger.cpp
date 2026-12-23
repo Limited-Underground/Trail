@@ -584,6 +584,7 @@ bool GroupMemberMessenger::take_text(std::size_t pair, protocol::v1::View plain)
         ++counters_.storage_errors;
         return false;
     }
+    port_.text_kept(state.group, state.peer, entry.number, entry.serial);
     return true;
 }
 
