@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-23 (group delivery lines, D-377). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="group_delivery_sending">Отправляется</string>
+    <string name="group_delivery_no_one_else">Не отправлено: в этой группе больше никого нет</string>
+    <string name="group_delivery_no_member_connected">Не отправлено: ни один участник ещё не подключён к вашему устройству</string>
+    <string name="group_delivery_delivered">Доставлено</string>
+    <string name="group_delivery_not_delivered">Не доставлено</string>
+    <string name="group_delivery_not_confirmed">Доставка не подтверждена</string>
+    <string name="group_delivery_rest_not_confirmed">для остальных не подтверждено</string>
+    <string name="group_delivery_not_delivered_yet">Ещё не доставлено</string>
+    <plurals name="group_delivery_to_all">
+        <item quantity="one">Доставлено всем (%d)</item>
+        <item quantity="few">Доставлено всем (%d)</item>
+        <item quantity="many">Доставлено всем (%d)</item>
+        <item quantity="other">Доставлено всем (%d)</item>
+    </plurals>
+    <plurals name="group_delivery_of">
+        <item quantity="one">Доставлено %1$d из %2$d</item>
+        <item quantity="few">Доставлено %1$d из %2$d</item>
+        <item quantity="many">Доставлено %1$d из %2$d</item>
+        <item quantity="other">Доставлено %1$d из %2$d</item>
+    </plurals>
+    <plurals name="group_delivery_of_still_sending">
+        <item quantity="one">Доставлено %1$d из %2$d, отправка продолжается</item>
+        <item quantity="few">Доставлено %1$d из %2$d, отправка продолжается</item>
+        <item quantity="many">Доставлено %1$d из %2$d, отправка продолжается</item>
+        <item quantity="other">Доставлено %1$d из %2$d, отправка продолжается</item>
+    </plurals>
+    <plurals name="group_delivery_sending_to">
+        <item quantity="one">Отправляется (%d)</item>
+        <item quantity="few">Отправляется (%d)</item>
+        <item quantity="many">Отправляется (%d)</item>
+        <item quantity="other">Отправляется (%d)</item>
+    </plurals>
+    <plurals name="group_delivery_failed">
+        <item quantity="one">%d не доставлено</item>
+        <item quantity="few">%d не доставлено</item>
+        <item quantity="many">%d не доставлено</item>
+        <item quantity="other">%d не доставлено</item>
+    </plurals>
+    <plurals name="group_delivery_waiting">
+        <item quantity="one">%d ждёт</item>
+        <item quantity="few">%d ждут</item>
+        <item quantity="many">%d ждут</item>
+        <item quantity="other">%d ждут</item>
+    </plurals>
+    <plurals name="group_delivery_not_connected">
+        <item quantity="one">%d участник ещё не подключён</item>
+        <item quantity="few">%d участника ещё не подключены</item>
+        <item quantity="many">%d участников ещё не подключены</item>
+        <item quantity="other">%d участника ещё не подключены</item>
+    </plurals>
+</resources>

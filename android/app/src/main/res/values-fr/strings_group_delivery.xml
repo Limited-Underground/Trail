@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-23 (group delivery lines, D-377). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="group_delivery_sending">Envoi en cours</string>
+    <string name="group_delivery_no_one_else">Non envoyé : personne d’autre dans ce groupe</string>
+    <string name="group_delivery_no_member_connected">Non envoyé : aucun membre n’est encore connecté à votre appareil</string>
+    <string name="group_delivery_delivered">Remis</string>
+    <string name="group_delivery_not_delivered">Non remis</string>
+    <string name="group_delivery_not_confirmed">Remise non confirmée</string>
+    <string name="group_delivery_rest_not_confirmed">non confirmé pour les autres</string>
+    <string name="group_delivery_not_delivered_yet">Pas encore remis</string>
+    <plurals name="group_delivery_to_all">
+        <item quantity="one">Remis à %d</item>
+        <item quantity="many">Remis aux %d</item>
+        <item quantity="other">Remis aux %d</item>
+    </plurals>
+    <plurals name="group_delivery_of">
+        <item quantity="one">Remis à %1$d sur %2$d</item>
+        <item quantity="many">Remis à %1$d sur %2$d</item>
+        <item quantity="other">Remis à %1$d sur %2$d</item>
+    </plurals>
+    <plurals name="group_delivery_of_still_sending">
+        <item quantity="one">Remis à %1$d sur %2$d, envoi en cours</item>
+        <item quantity="many">Remis à %1$d sur %2$d, envoi en cours</item>
+        <item quantity="other">Remis à %1$d sur %2$d, envoi en cours</item>
+    </plurals>
+    <plurals name="group_delivery_sending_to">
+        <item quantity="one">Envoi à %d</item>
+        <item quantity="many">Envoi à %d</item>
+        <item quantity="other">Envoi à %d</item>
+    </plurals>
+    <plurals name="group_delivery_failed">
+        <item quantity="one">%d non remis</item>
+        <item quantity="many">%d non remis</item>
+        <item quantity="other">%d non remis</item>
+    </plurals>
+    <plurals name="group_delivery_waiting">
+        <item quantity="one">%d en attente</item>
+        <item quantity="many">%d en attente</item>
+        <item quantity="other">%d en attente</item>
+    </plurals>
+    <plurals name="group_delivery_not_connected">
+        <item quantity="one">%d membre pas encore connecté</item>
+        <item quantity="many">%d membres pas encore connectés</item>
+        <item quantity="other">%d membres pas encore connectés</item>
+    </plurals>
+</resources>
