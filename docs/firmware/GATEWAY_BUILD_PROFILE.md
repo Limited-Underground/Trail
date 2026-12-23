@@ -39,15 +39,58 @@ What is built:
   - with `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY`, the two board-pair state objects (`g_board_pairing`, `g_board_messaging`, about 83 KB, marked `EXT_RAM_BSS_ATTR`) and the static data Wi-Fi and lwIP allow there are in PSRAM. In the other images the attribute is empty and they stay where they were.
 
   Static internal RAM left over (DIRAM, `esp_idf_size`, same commit): Link Test 52,060 B, the first gateway image 2,080 B, the gateway image now 128,160 B. The boot log's `gateway: heap before_wifi` and `heap after_wifi` lines give the running numbers for the measurement plan below.
-- **Link task** (`main/gateway_link_runtime.cpp`): joins the network, opens the link, sends `hello`, then sends what is due and reads the answers. It reconnects after 5 s, backing off to 60 s, as the contract asks.
+- **Link task** (`main/gateway_link_runtime.cpp`): joins the network, opens the link, sends `hello`, then sends what is due and reads the answers. After 30 s without sending anything it sends the contract's `ping`, because the server closes a link that is silent for 90 s. It reconnects after 5 s, backing off to 60 s, as the contract asks.
 - **What it forwards.** Each pass of the app task hands new group texts and positions to the outbox, in the phone's place: texts the board took (`next_inbound`), and each member's current position (`any_pin_at`), when it moves or once a minute. The board keeps a text until the server acknowledges it, as it keeps one until the phone collects it (D-377). A text's id is made of its group, its sender and the sender's message number, so it stays the same across a restart and the server never applies it twice. A text the contract cannot carry is skipped. Member names are "Member" and the first 4 bytes of the key in hex, until rosters carry names to this link.
 
 What step 1 does not do yet:
-- **Bluetooth stays on.** The board is set up and joins its group from its phone, as any board does, and keeps doing so with the gateway image. This leaves G-1 open on purpose. Turning Bluetooth off, the command queue below and the RAM measurement plan are the next steps.
-- No commands from the server (sending a group text, creating a group). Their contract is [Gateway link commands (dev-1)](GATEWAY_LINK_COMMANDS.md); the board side comes next (OT-0645).
+- **Bluetooth stays on.** The board is set up and joins its group from its phone, as any board does, and keeps doing so with the gateway image. This leaves G-1 open on purpose. Turning Bluetooth off and the RAM measurement plan are still to do.
 - The gateway collects the texts it has forwarded, so a phone connected to a gateway board does not see them in its chat list.
 
 **Next gate:** a bench session with the owner: a Heltec V4 with the gateway image, set up and in a group with a second board, appears on TS-002's map with its position, and a group text from the second board shows on the server.
+
+## Step 2: the server's group commands (built, not yet on a board)
+
+[Gateway link commands (dev-1)](GATEWAY_LINK_COMMANDS.md) is the contract. In the gateway image only:
+- **One group implementation.** `OwnerGroupPort` (`firmware/components/gateway`) turns each command into the operation a phone administrator uses today and gives it to the same group owner, on the same task and storage. `group.remove` uses the path a member's own Leave takes on the administrator's board (D-337). The keys stay on the board.
+- **In place of the phone's authority.** The owner accepts work only from a live, admitted phone. `ServerAuthority` stands in for it only while a server command runs; at any other time the phone's own rules apply unchanged. This is what G-1 has to replace: today the link has no sign-in, so whoever controls the server end administers the gateway's groups.
+- **Two tasks.** The link task reads a command and puts it in a queue of four. The app task runs one per pass and hands back the result. The queue, the results and the remembered ids are in PSRAM.
+- **Events.** A stored roster is compared with the last one, and each difference goes to the outbox as `member.joined`, `member.left` or `group.ended`.
+- **Log.** Each command logs its kind, whether it went well, its time in ms, the app task's lowest free stack and `internal_minimum`. It never logs a name, a text, an invite or a key.
+
+### Trying the commands without the server
+
+`tools/gateway_link_client.py` is the server's end of the link on a PC. The board connects to it, and the commands are typed in a terminal. It shows an invite as a QR code on a page only this PC can open (with `segno` installed). With `--server` it passes positions and texts on to a real server, which sees a dev-0 gateway.
+
+```powershell
+python tools/gateway_link_client.py --port 8090 --server ts-002.lan
+```
+
+Build the gateway image with a settings file whose `server_host` is the PC's LAN address and `server_port` is 8090. Windows may ask once to let Python accept connections: allow private networks only. Type `help` for the commands.
+
+### Bench table
+
+Devices: the gateway board (Heltec V4.3, gateway image), a phone with its own board, the PC with the client, and the server. Before step 1, both boards run images that can be restored.
+
+| Step | Device | Action | Info |
+|---|---|---|---|
+| 1 | PC | Start the client with `--server`. | "waiting for the gateway board on port 8090". |
+| 2 | Gateway board | Flash the gateway image and restart. | The client shows "connected (meshtrail-gateway dev-1, dev-1)", then "passing positions and texts on". Note `heap after_wifi` in the serial log. |
+| 3 | PC | `list` | The groups the board already holds. With 4 groups there is no room for a new one. |
+| 4 | PC | `create "Bench server" optional` | OK, version 1. `list` shows it with 1 member, administrator. |
+| 5 | PC | `invite "Bench server"` | A QR code opens in the browser. It lives 3 minutes. |
+| 6 | Phone | Scan the QR code in the app and join, with sharing on. | Nothing to press on the gateway. The client shows `member.joined`. |
+| 7 | PC | `roster "Bench server"` | Two members. The phone's member becomes "connected" within a minute or so. |
+| 8 | PC | `send "Bench server" Hello from the gateway` | OK with a number. The text appears on the phone; nobody accepts anything (D-375). |
+| 9 | PC | `delivery "Bench server"` | Delivered to 1 of 1. |
+| 10 | PC | `again` after another `send` | The same number again, and the phone shows that text once. |
+| 11 | Phone | Send a group text. | It shows in the client and on the server. |
+| 12 | Phone | Move, or wait a minute, with a GPS fix. | The position shows in the client and on the server's map. |
+| 13 | PC | Leave the client alone for 3 minutes. | The link stays open (the board's 30 s ping). |
+| 14 | PC | `drop` | The board reconnects by itself in about 5 s. |
+| 15 | PC | `remove "Bench server" NAME` | OK, a new version, then `member.left`. The phone shows it is no longer in the group. |
+| 16 | PC, Phone | `invite` again (`busy` until the first invite is 3 minutes old), join again, then `end "Bench server"`. | The client shows `group.ended`; the phone shows the group ended. |
+| 17 | PC | `delivery "Bench server" 0`, then `forget "Bench server"` once it says 1 of 1. | `list` no longer shows the group. |
+| 18 | Gateway board | Read the serial log. | Every `internal_minimum` at least 16384, `spi_failed=0`, no panic. Note the longest `ms=`. |
 
 ## The boundary: an internal queue at the companion-command level
 
