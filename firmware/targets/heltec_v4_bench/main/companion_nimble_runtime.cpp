@@ -1,4 +1,5 @@
 #include "board_device_features.hpp"
+#include "board_pair_policy.hpp"
 #include "companion_public_profile_storage.hpp"
 #include "companion_nimble_runtime.hpp"
 
@@ -257,6 +258,17 @@ public:
 #if OPENTRAIL_CONFIRMATION_EVALUATION
                 return false;
 #else
+                // D-383: no "Pair two boards" in V1 production firmware: the
+                // request is answered as an unsupported action, and nothing
+                // is admitted or started.
+                if constexpr (!kBoardPairAvailable) {
+                    response.kind = 0x82;
+                    encoded = encode_companion_action_result(
+                        {action.value.kind, action.value.quick_status, 0, CompanionActionDisposition::rejected,
+                         CompanionActionRejectReason::unsupported_action},
+                        {response.payload.data(), response.payload.size()});
+                    if (!encoded.encoded()) return false;
+                } else {
                 // R2a: lane and gate failures stay unanswered; a request-level
                 // refusal gets a correlated rejected result the phone can show.
                 const auto admission = admit_selected_enrollment_request(request_context,
@@ -276,6 +288,7 @@ public:
                      reason},
                     {response.payload.data(), response.payload.size()});
                 if (!encoded.encoded()) return false;
+                }
 #endif
             } else {
             if (g_factory_reset_action_authority == nullptr) return false;

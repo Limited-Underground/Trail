@@ -476,6 +476,8 @@ def test_contract() -> None:
         "main/kct8103l_front_end.hpp",
         "main/heltec_board_check.cpp",
         "main/heltec_board_check.hpp",
+        # D-383: no board pair in V1 production firmware.
+        "main/board_pair_policy.hpp",
         "bootloader_components/radio_hold_boot_v43_link/CMakeLists.txt",
         "main/idf_component.yml",
         ".gitignore",
@@ -4270,6 +4272,33 @@ def test_v1_production_radio_runtime() -> None:
             "the application's radio blocks follow the radio runtime")
 
 
+def test_v1_production_has_no_board_pair() -> None:
+    # D-383 (2026-12-22): no "Pair two boards" in V1 production firmware. The
+    # phone's request is answered as an unsupported action before any
+    # admission, the retained-pair messaging runtime never starts, and chats
+    # do not wait for it; bench builds keep both.
+    main = TARGET / "main"
+    policy = (main / "board_pair_policy.hpp").read_text(encoding="utf-8")
+    runtime = (main / "companion_nimble_runtime.cpp").read_text(encoding="utf-8")
+    application = SOURCE.read_text(encoding="utf-8")
+    require("inline constexpr bool kBoardPairAvailable = OPENTRAIL_V1_PRODUCTION == 0;" in policy,
+            "the board pair is available only outside V1 production")
+    request = runtime.index("if (action.value.kind == CompanionActionKind::start_enrollment) {")
+    gate = runtime.index("if constexpr (!kBoardPairAvailable) {", request)
+    admit = runtime.index("admit_selected_enrollment_request(request_context,", request)
+    require(gate < admit and "CompanionActionRejectReason::unsupported_action}" in runtime[gate:admit],
+            "production refuses the board-pair request as unsupported before admission")
+    require(application.count("kBoardPairAvailable") == 2 and
+            "if (!opentrail::target::heltec_v4_bench::kBoardPairAvailable) {\n"
+            "                } else if (g_board_messaging.phase() == Messaging::Phase::not_started) {"
+            in application.replace("\r\n", "\n"),
+            "production never starts the retained-pair messaging runtime")
+    require("(!opentrail::target::heltec_v4_bench::kBoardPairAvailable ||\n"
+            "                     g_board_messaging.phase() == Messaging::Phase::absent) &&"
+            in application.replace("\r\n", "\n"),
+            "production chats do not wait for the messaging runtime")
+
+
 def test_v1_production_nvs_encryption() -> None:
     # A11 step 2 (D-372): a V1 production image opens `nvs` and `ot_state`
     # with NVS encryption (HMAC key in eFuse KEY5); every other image refuses
@@ -4410,7 +4439,7 @@ def main() -> int:
              test_f5_exchange_fits_status_session_cap,
              test_f5_start_offer_repeats_while_attempt_open, test_f12_cut_hold_surface,
              test_radio_hal_spi_never_allocates_per_transfer, test_v1_production_radio_runtime,
-             test_v1_production_nvs_encryption, test_signed_usb_update_path)
+             test_v1_production_has_no_board_pair, test_v1_production_nvs_encryption, test_signed_usb_update_path)
     for test in tests:
         test()
         print(f"PASS: {test.__name__}")

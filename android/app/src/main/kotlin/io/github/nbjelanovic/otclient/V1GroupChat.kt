@@ -92,6 +92,9 @@ enum class V1GroupSendGuard(val notice: String) {
     UPDATE_NEEDED("Not sent: the app or your device needs an update first."),
 }
 
+/** How long after an "unavailable" answer the device is asked about group texts again (same connection). */
+internal const val GROUP_UNAVAILABLE_RETRY_MS = 30_000L
+
 /** I-446: a group text with no other member in the group to go to. */
 internal const val GROUP_TEXT_NO_OTHER_MEMBERS = "Not sent: there's no one else in this group"
 
@@ -200,6 +203,29 @@ internal object V1GroupChatRules {
 /** Process memory: the conversation survives reconnects and the screen being rebuilt, not an app restart. */
 class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = System::currentTimeMillis) {
     var available: Boolean? = null
+    /**
+     * 2026-12-22 night bench: one "unavailable" answer (the device's group records or key briefly busy, as right after
+     * a join) turned group chat off for the rest of the app run: no group in Messages, no Open group chat, and texts
+     * the device received were never read. Now the next connection, or [GROUP_UNAVAILABLE_RETRY_MS]
+     * later, asks again.
+     */
+    private var unavailableAtMillis: Long? = null
+
+    internal fun markUnavailable() {
+        available = false
+        unavailableAtMillis = nowMillis()
+    }
+
+    /** True when the device may be asked about group texts now. */
+    internal fun askable(): Boolean {
+        if (available != false) return true
+        val at = unavailableAtMillis ?: return true
+        val elapsed = nowMillis() - at
+        return elapsed < 0 || elapsed >= GROUP_UNAVAILABLE_RETRY_MS
+    }
+
+    /** A new connection: a device that said "unavailable" on the last one is asked again at once. */
+    internal fun connectionStarted() { unavailableAtMillis = null }
     var messages: List<V1GroupChatMessage> = emptyList()
         private set
     var boot: UInt? = null
@@ -358,6 +384,8 @@ internal class BleGroupMessageSession(
      */
     private var bootConfirmed = false
 
+    init { store.connectionStarted() }
+
     val busy get() = pending != null
     val pendingExchange get() = pending?.exchange
     val available get() = store.available
@@ -430,7 +458,7 @@ internal class BleGroupMessageSession(
 
     /** One question to the board: the person's waiting text first, a delivery still under way, then the next text. */
     fun poll(): Boolean {
-        if (busy || !isCurrent() || store.available == false) return false
+        if (busy || !isCurrent() || !store.askable()) return false
         if (waiting) return sendWaiting()
         val open = store.pendingDelivery()
         if (open != null) {
@@ -451,7 +479,7 @@ internal class BleGroupMessageSession(
             return true
         }
         if (result.status == CompanionGroupStatus.UNAVAILABLE) {
-            store.available = false
+            store.markUnavailable()
             changed()
             return true
         }
