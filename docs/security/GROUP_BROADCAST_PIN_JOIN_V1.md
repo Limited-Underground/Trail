@@ -5,6 +5,11 @@ groups join with the QR invite on phones ([Group design](GROUP_PAIRWISE_V1.md),
 "Invite and Join"). Needs an independent security review before it is built,
 like the QR route (D-058).
 
+**Replaced in part, 2026-12-23:** [Groups nearby and request to join](GROUPS_NEARBY_V1.md)
+covers finding a group and approval by the admin. It has no beacon, and the
+invite's route byte 2 now means "approved by the admin"; a PIN join takes 3.
+The PIN handshake below is still only a design.
+
 ## Goal
 
 Any device (phone, MeshTrail Console or another device) can join a group

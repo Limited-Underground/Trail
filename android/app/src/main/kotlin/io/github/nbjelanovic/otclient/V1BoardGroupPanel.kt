@@ -84,8 +84,8 @@ internal fun V1BoardGroupPanel(
         groups.associate { it.groupId to V1GroupNameEntry(names.name(it.groupId), names.administrator(it.groupId)) }
     }
     // A page that holds its group while the device answers (the groups are empty then) reads the phone's record.
-    fun nameOf(group: V1BoardGroupSummary) =
-        (if (group.groupId in known) known[group.groupId]?.name else names.name(group.groupId)) ?: V1GroupNameRules.FALLBACK
+    fun nameOf(group: V1BoardGroupSummary) = group.name.let(V1GroupNameRules::clean)
+        ?: (if (group.groupId in known) known[group.groupId]?.name else names.name(group.groupId)) ?: V1GroupNameRules.FALLBACK
     fun administratorOf(group: V1BoardGroupSummary) =
         if (group.groupId in known) known[group.groupId]?.administrator else names.administrator(group.groupId)
     var newName by rememberSaveable { mutableStateOf("") }
@@ -386,7 +386,8 @@ internal fun V1BoardGroupPanel(
                             val share = rememberV1LocationShare(id) {
                                 groups.firstOrNull { it.groupId == id }?.let { locationAuthority(it) }
                             }
-                            V1LocationShareControls(share, connected = currentRoster, chat = false)
+                            V1LocationShareControls(share, connected = currentRoster, chat = false,
+                                stopNote = V1LocationShareRules.groupStopNote(group.locationRule, administratorOf(group)))
                             HorizontalDivider()
                         }
                     }

@@ -2469,6 +2469,26 @@ class BleCompanionRuntimeTest {
         assertFalse(checkNotNull(f.pairingState()).isBusy(f.now))
     }
 
+    /** I-504 (bench 2026-12-23): board B restarted, the S24 reconnected, and the group chat lost its earlier texts. */
+    @Test fun aSavedBoardsReconnectKeepsTheGroupChatAndOnlyANewSetupClearsIt() {
+        fun store() = V1GroupChatStore { 1_000_000L }.also {
+            it.restarted(7u)
+            assertNotNull(it.received(7u, 1u, 5uL, "0102030405060708", 2u, "T1", 0, false))
+        }
+        val kept = store()
+        val f = ConfigurationFixture(profile = 5, groupStore = kept)
+        assertEquals(listOf("T1"), kept.messages.map { it.text })
+        f.gatt.emit(BleGattEvent.Disconnected)
+        f.scheduler.runNext()
+        f.negotiate(18u)
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+        assertEquals(listOf("T1"), kept.messages.map { it.text })
+        // Add device (I-214): the device may be another one, so its conversation starts empty.
+        val cleared = store()
+        ConfigurationFixture(profile = 5, firstSetup = true, groupStore = cleared)
+        assertTrue(cleared.messages.isEmpty())
+    }
+
     @Test fun pairingReconnectReadsFreshHistoryWithoutReplayingStartOrAcceptingOldCallbacks() {
         val f = ConfigurationFixture(profile = 5, pairingResults = true)
         f.name(); f.clock()

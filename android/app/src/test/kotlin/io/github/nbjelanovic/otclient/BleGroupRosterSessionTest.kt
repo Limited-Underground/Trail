@@ -414,6 +414,35 @@ class BleGroupRosterSessionTest {
         assertEquals(0, h.sent.count { it.payload[5] == wire.ACCEPT_MEMBER.toByte() })
     }
 
+    /** I-505: a group made by another client shows under the name its signed roster carries. */
+    @Test
+    fun theGroupsSignedNameIsKept() {
+        val old = checkNotNull(io.github.nbjelanovic.otprotocol.GroupRosterWire.decode(wire.rosterBytes()))
+        val bytes = checkNotNull(io.github.nbjelanovic.otprotocol.GroupRosterWire.encode(
+            io.github.nbjelanovic.otprotocol.GroupRoster(old.groupId, old.version, old.previous, old.locationRule,
+                old.members, old.signature(), label = "Bench_C")))
+        val h = Harness()
+        h.refresh()
+        h.roster(0, bytes = bytes, scope = wire.scopeFor(bytes))
+        (1..3).forEach(h::missing)
+        val group = h.session.state.groups.single()
+        assertEquals("Bench_C", group.name)
+        val saved = object : V1GroupNameStore {
+            override fun name(groupId: ULong) = "boardA"
+            override fun administrator(groupId: ULong): Boolean? = null
+            override fun save(groupId: ULong, name: String, administrator: Boolean) = true
+        }
+        // The signed name comes before the name this phone kept; a roster without one keeps the phone's name.
+        assertEquals("Bench_C", V1GroupNameRules.shown(group, group.groupId, saved))
+        assertEquals("boardA", V1GroupNameRules.shown(group.copy(name = ""), group.groupId, saved))
+        assertEquals("boardA", V1GroupNameRules.shown(null, group.groupId, saved))
+        assertEquals(V1GroupNameRules.FALLBACK, V1GroupNameRules.shown(null, group.groupId, object : V1GroupNameStore {
+            override fun name(groupId: ULong): String? = null
+            override fun administrator(groupId: ULong): Boolean? = null
+            override fun save(groupId: ULong, name: String, administrator: Boolean) = true
+        }))
+    }
+
     /** I-159: the pair states can be read again without a roster read (Refresh). */
     @Test
     fun pairStatesCanBeReadAgainWithoutARosterRead() {
