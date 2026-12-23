@@ -42,4 +42,10 @@
     <string name="group_row_ended">Завершена</string>
     <string name="group_row_removed">Удалена с этого устройства</string>
     <string name="group_row_leaving">Выход из группы</string>
+    <plurals name="group_texts_coming">
+        <item quantity="one">%1$d сообщение от %2$s ещё в пути</item>
+        <item quantity="few">%1$d сообщения от %2$s ещё в пути</item>
+        <item quantity="many">%1$d сообщений от %2$s ещё в пути</item>
+        <item quantity="other">%1$d сообщения от %2$s ещё в пути</item>
+    </plurals>
 </resources>

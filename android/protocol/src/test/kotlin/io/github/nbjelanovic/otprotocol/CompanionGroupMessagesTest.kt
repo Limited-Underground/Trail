@@ -167,5 +167,26 @@ class CompanionGroupMessagesTest {
         assertTrue(assertNotNull(empty.pairs).members.isEmpty())
     }
 
+    /** D-377 part 3 Group Coming (18): the Group Pairs layout, each entry's last byte the count (firmware #639). */
+    @Test
+    fun groupComingUsesThePairsLayoutWithCounts() {
+        val coming = assertNotNull(codec.groupComing(5uL))
+        assertContentEquals(hex("4f54474301120000" + "0500000000000000"), coming)
+        assertTrue(codec.validCommand(coming))
+        assertNull(codec.groupComing(0uL))
+        val listed = hex("4f54474301120000" + "0500000000000000" + "02" + "0102030405060708" + "00" +
+            "1112131415161718" + "ff")
+        val result = assertNotNull(codec.decodeResult(listed))
+        assertNull(result.pairs)
+        val members = assertNotNull(result.coming).members
+        assertEquals(listOf(0, 255), members.map { it.count })
+        assertContentEquals(hex("1112131415161718"), members[1].member)
+        assertFalse(members[1].toString().contains("11"))
+        assertNull(codec.decodeResult(listed.copyOf(listed.size - 1)))
+        assertNull(codec.decodeResult(listed.copyOf().also { for (i in 17..24) it[i] = 0 }))
+        // A device without the feature is never asked: it is not part of what a pre-check device serves.
+        assertEquals(0uL, CompanionFeature.BEFORE_VERSION_CHECK and CompanionFeature.GROUP_COMING.mask)
+    }
+
     private fun hex(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 }

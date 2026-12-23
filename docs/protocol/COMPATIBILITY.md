@@ -66,8 +66,9 @@ The firmware advertises a bit only when its build serves that feature. Today the
 | 13 | contacts-only setting and the blocked list |
 | 14 | request someone's location in a chat (D-324) |
 | 15 | an ended group's end progress: Group Delivery with number 0 (I-158) |
+| 16 | Group Coming, operation 18: texts still coming from each member (D-377 part 3). The app asks only a board that advertises it; a board without it does not answer the command. |
 
-Bits 16–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
+Bits 17–63 are free. A new feature takes the next free bit, in this table, in the same pull request as its code.
 
 ## Board and board, over the radio
 

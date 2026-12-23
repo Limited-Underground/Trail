@@ -65,6 +65,8 @@ data class V1GroupChatState(
     val noticeGroup: ULong? = null,
     /** #450 review: every group's own notice; [notice] is the newest of them. */
     val notices: Map<ULong, String> = emptyMap(),
+    /** D-377 part 3: per group, per sender tag, the texts the device still expects from that member (only above 0). */
+    val coming: Map<ULong, Map<String, Int>> = emptyMap(),
 ) {
     internal fun conversation(groupId: ULong) = messages.filter { it.groupId == groupId }
     /** D-276: whether sending to this group is paused. */
@@ -104,6 +106,9 @@ enum class V1GroupSendGuard(val notice: String) {
     /** D-354: the version check found the app or the device must be updated first. */
     UPDATE_NEEDED("Not sent: the app or your device needs an update first."),
 }
+
+/** D-377 part 3: how often the device is asked how many texts are still coming (one group per question). */
+internal const val GROUP_COMING_MS = 15_000L
 
 /** How long after an "unavailable" answer the device is asked about group texts again (same connection). */
 internal const val GROUP_UNAVAILABLE_RETRY_MS = 30_000L
@@ -249,11 +254,36 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
 
     /** A new connection: a device that said "unavailable" on the last one is asked again at once. */
     internal fun connectionStarted() { unavailableAtMillis = null }
+
+    /** A new connection: the last device's counts no longer hold, and the first question goes at once. */
+    internal fun comingCleared() { coming = emptyMap(); comingAskedAt = null }
     var messages: List<V1GroupChatMessage> = emptyList()
         private set
     /** D-377 part 2: when each waiting text was last asked about. */
     private val deliveryAskedAt = HashMap<Long, Long>()
     private var waitingAskedAt: Long? = null
+
+    /** D-377 part 3: the device's last Group Coming answers, this connection only (counts above 0). */
+    var coming: Map<ULong, Map<String, Int>> = emptyMap()
+        private set
+    private var comingAskedAt: Long? = null
+    private var comingTurn = 0
+
+    /** The group to ask Group Coming about now, in turn, at most once every [GROUP_COMING_MS]. */
+    internal fun nextComingGroup(groups: List<ULong>): ULong? {
+        coming = coming.filterKeys { it in groups }
+        if (groups.isEmpty()) return null
+        val now = nowMillis()
+        val last = comingAskedAt
+        if (last != null && now - last >= 0 && now - last < GROUP_COMING_MS) return null
+        comingAskedAt = now
+        return groups[comingTurn++ % groups.size]
+    }
+
+    internal fun comingAnswered(groupId: ULong, counts: Map<String, Int>) {
+        val shown = counts.filterValues { it > 0 }
+        coming = if (shown.isEmpty()) coming - groupId else coming + (groupId to shown)
+    }
     var boot: UInt? = null
         private set
     var lastSerial: UInt = 0u
@@ -402,6 +432,8 @@ internal class BleGroupMessageSession(
     private val send: (UInt, ByteArray) -> Boolean,
     private val changed: () -> Unit,
     private val onReceived: (V1GroupChatMessage) -> Unit = {},
+    /** D-377 part 3: the active groups to ask Group Coming about; empty when the device lacks the feature. */
+    private val comingGroups: () -> List<ULong> = { emptyList() },
 ) {
     private class Pending(val exchange: UInt, val operation: CompanionGroupOperation, val groupId: ULong = 0uL,
         val number: UInt = 0u, val text: String = "", val waited: Boolean = false)
@@ -424,7 +456,7 @@ internal class BleGroupMessageSession(
      */
     private var bootConfirmed = false
 
-    init { store.connectionStarted() }
+    init { store.connectionStarted(); store.comingCleared() }
 
     val busy get() = pending != null
     val pendingExchange get() = pending?.exchange
@@ -434,7 +466,7 @@ internal class BleGroupMessageSession(
 
     fun state() = V1GroupChatState(store.available, store.messages,
         sending = pending?.operation == CompanionGroupOperation.SEND_GROUP_TEXT || waiting,
-        notice = store.notice, noticeGroup = store.noticeGroup, notices = store.noticesByGroup)
+        notice = store.notice, noticeGroup = store.noticeGroup, notices = store.noticesByGroup, coming = store.coming)
 
     /** I-331: a group Send turned away says why in its chat, and the check is logged by name. */
     fun refuse(groupId: ULong, guard: V1GroupSendGuard, notice: String = guard.notice): Boolean {
@@ -505,6 +537,10 @@ internal class BleGroupMessageSession(
             val payload = CompanionGroupConfigurationCodec.groupDelivery(open.groupId, open.number) ?: return false
             return request(Pending(0u, CompanionGroupOperation.GROUP_DELIVERY, open.groupId, open.number), payload)
         }
+        store.nextComingGroup(comingGroups())?.let { group ->
+            val payload = CompanionGroupConfigurationCodec.groupComing(group) ?: return false
+            return request(Pending(0u, CompanionGroupOperation.GROUP_COMING, group), payload)
+        }
         return request(Pending(0u, CompanionGroupOperation.READ_GROUP_MESSAGES),
             CompanionGroupConfigurationCodec.readGroupMessages(if (store.boot == null || !bootConfirmed) 0u else store.lastSerial))
     }
@@ -516,6 +552,14 @@ internal class BleGroupMessageSession(
         pending = null
         if (result == null || result.operation != request.operation) {
             finish(request)
+            return true
+        }
+        if (request.operation == CompanionGroupOperation.GROUP_COMING) {
+            // D-377 part 3: only a count; an answer other than OK (the group not ready, gone) shows nothing for it.
+            val coming = result.coming?.takeIf { result.status == CompanionGroupStatus.OK && it.groupId == request.groupId }
+            store.comingAnswered(request.groupId,
+                coming?.members?.associate { V1GroupChatRules.tag(it.member) to it.count }.orEmpty())
+            changed()
             return true
         }
         if (result.status == CompanionGroupStatus.UNAVAILABLE) {

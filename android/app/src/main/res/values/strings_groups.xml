@@ -42,4 +42,9 @@
     <string name="group_row_ended">Ended</string>
     <string name="group_row_removed">Removed from this device</string>
     <string name="group_row_leaving">Leaving</string>
+    <!-- D-377 part 3: texts the device still expects from a member (shown only above 0). -->
+    <plurals name="group_texts_coming">
+        <item quantity="one">%1$d text from %2$s still coming</item>
+        <item quantity="other">%1$d texts from %2$s still coming</item>
+    </plurals>
 </resources>

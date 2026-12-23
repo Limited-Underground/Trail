@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -182,6 +183,12 @@ internal fun V1GroupConversationScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (messages.isEmpty()) Text("No messages yet. Write the first one below.", style = MaterialTheme.typography.bodyMedium)
             messages.forEach { V1GroupMessageBubble(it, entry, nowMillis()) }
+            // D-377 part 3: texts from a member the device knows were sent but has not received yet.
+            chat.coming[entry.groupId]?.forEach { (tag, count) ->
+                Text(pluralStringResource(R.plurals.group_texts_coming, count, count,
+                    V1GroupChatRules.senderName(tag, entry.group, entry.administrator)),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (chat.sending) Text("Sending to your device…", style = MaterialTheme.typography.bodySmall)
             V1GroupChatRules.notice(chat, entry.groupId, sendRefused)?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)

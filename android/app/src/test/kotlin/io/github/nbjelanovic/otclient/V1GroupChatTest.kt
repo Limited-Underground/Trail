@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 /** Task 5 (F8 member messages): the phone side of the group conversation. */
 class V1GroupChatTest {
     /** [shared] stands for the runtime's store, which outlives each connection's session. */
-    private class Harness(shared: V1GroupChatStore? = null) {
+    private class Harness(shared: V1GroupChatStore? = null, val comingGroups: MutableList<ULong> = mutableListOf()) {
         var now = 1_000_000L
         val store = shared ?: V1GroupChatStore { now }
         val sent = mutableListOf<Pair<UInt, ByteArray>>()
@@ -27,7 +27,7 @@ class V1GroupChatTest {
         val refused = mutableListOf<V1GroupSendGuard>().also { list -> store.sendRefused = { list += it } }
         val session = BleGroupMessageSession(store, isCurrent = { current }, allocate = { next++ },
             send = { exchange, payload -> sent += exchange to payload; writes }, changed = { changes++ },
-            onReceived = { received += it })
+            onReceived = { received += it }, comingGroups = { comingGroups })
 
         fun reply(payload: ByteArray) = session.receive(sent.last().first,
             CompanionGroupConfigurationCodec.decodeResult(payload)) { more = it }
@@ -628,6 +628,47 @@ class V1GroupChatTest {
 
     private fun after(command: ByteArray) =
         java.nio.ByteBuffer.wrap(command, 8, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
+
+    @Test fun theDeviceIsAskedWhatIsStillComingNowAndThen() {
+        // D-377 part 3: only a device with Group Coming is asked; a group whose count is 0 shows nothing.
+        val h = Harness(comingGroups = mutableListOf(5uL))
+        assertTrue(h.session.poll())
+        assertEquals(18, h.lastOperation())
+        h.reply(coming(5uL, listOf(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8) to 3, byteArrayOf(9, 9, 9, 9, 9, 9, 9, 9) to 0)))
+        assertEquals(mapOf(5uL to mapOf("0102030405060708" to 3)), h.session.state().coming)
+        // The texts are read between the questions.
+        h.session.poll()
+        assertEquals(11, h.lastOperation())
+        h.reply(header(11, 5))
+        h.now += GROUP_COMING_MS
+        h.session.poll()
+        assertEquals(18, h.lastOperation())
+        h.reply(coming(5uL, listOf(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8) to 0)))
+        assertTrue(h.session.state().coming.isEmpty())
+        // An answer other than OK changes nothing else: group chat stays available.
+        h.now += GROUP_COMING_MS
+        h.session.poll()
+        h.reply(header(18, 1))
+        assertTrue(h.session.state().coming.isEmpty())
+        assertTrue(h.store.askable())
+        // A new connection drops the last device's counts.
+        h.now += GROUP_COMING_MS
+        h.session.poll()
+        h.reply(coming(5uL, listOf(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8) to 2)))
+        assertEquals(1, h.session.state().coming.size)
+        val next = Harness(h.store)
+        assertTrue(next.session.state().coming.isEmpty())
+        // Without the feature (no groups to ask about) it is never asked.
+        next.session.poll()
+        assertEquals(11, next.lastOperation())
+    }
+
+    private fun coming(group: ULong, members: List<Pair<ByteArray, Int>>): ByteArray {
+        val b = java.nio.ByteBuffer.allocate(17 + members.size * 9).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        b.put(header(18, 0)).putLong(group.toLong()).put(members.size.toByte())
+        members.forEach { (tag, count) -> b.put(tag).put(count.toByte()) }
+        return b.array()
+    }
 
     private fun header(operation: Int, status: Int) =
         byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, operation.toByte(), status.toByte(), 0)

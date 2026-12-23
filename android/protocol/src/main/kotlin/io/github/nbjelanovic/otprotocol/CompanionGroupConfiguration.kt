@@ -32,6 +32,12 @@ enum class CompanionGroupOperation(val wire: Int) {
      * new roster then reaches this board, which reports the group as removed.
      */
     LEAVE_GROUP(17),
+    /**
+     * D-377 part 3: for each other member of a group, how many of its texts this board still expects (missing and
+     * not answered "gone"). Group in; the Group Pairs layout out, each entry's last byte the count (0 to 255). Asked
+     * only of a device that reports [CompanionFeature.GROUP_COMING]: an older one does not answer it at all.
+     */
+    GROUP_COMING(18),
 }
 
 /** I-159: whether this board has a pair with another member of a group (Group Pairs). */
@@ -61,6 +67,16 @@ class CompanionGroupPair(member: ByteArray, val state: CompanionGroupPairState) 
 
 /** Group Pairs result (every other member, in roster order) and Accept Member result (one member). */
 data class CompanionGroupPairs(val groupId: ULong, val members: List<CompanionGroupPair>)
+
+/** D-377 part 3: one other member of a group and the [count] of its texts still coming. */
+class CompanionGroupComingMember(member: ByteArray, val count: Int) {
+    private val tag = member.copyOf()
+    val member: ByteArray get() = tag.copyOf()
+    override fun toString() = "CompanionGroupComingMember(count=$count, member=redacted)"
+}
+
+/** D-377 part 3: Group Coming result (every other member, in roster order). */
+data class CompanionGroupComing(val groupId: ULong, val members: List<CompanionGroupComingMember>)
 
 /**
  * One member position a board received (I-212 Read Group Locations): the [index]th of [count] in
@@ -219,6 +235,7 @@ data class CompanionGroupResult(
     val delivery: CompanionGroupDelivery? = null,
     val location: CompanionGroupLocation? = null,
     val pairs: CompanionGroupPairs? = null,
+    val coming: CompanionGroupComing? = null,
 )
 
 class CompanionGroupRosterMember(
@@ -362,6 +379,14 @@ object CompanionGroupConfigurationCodec {
         }
     }
 
+    /** D-377 part 3: how many texts are still coming from each other member of [groupId]. */
+    fun groupComing(groupId: ULong): ByteArray? {
+        if (groupId == 0uL) return null
+        return command(PAIRS_COMMAND_BYTES, CompanionGroupOperation.GROUP_COMING).also {
+            littleEndian(it).putLong(HEADER_BYTES, groupId.toLong())
+        }
+    }
+
     private fun decodePairsResult(
         operation: CompanionGroupOperation,
         status: CompanionGroupStatus,
@@ -376,6 +401,15 @@ object CompanionGroupConfigurationCodec {
         if (bytes.size < PAIRS_RESULT_FIXED) return null
         val count = u8(bytes[HEADER_BYTES + 8])
         if (count > MAX_PAIR_MEMBERS || bytes.size != PAIRS_RESULT_FIXED + count * PAIRS_ENTRY_BYTES) return null
+        if (operation == CompanionGroupOperation.GROUP_COMING) {
+            val coming = (0 until count).map { i ->
+                val at = PAIRS_RESULT_FIXED + i * PAIRS_ENTRY_BYTES
+                val tag = bytes.copyOfRange(at, at + SENDER_TAG_BYTES)
+                if (tag.all { it == 0.toByte() }) return null
+                CompanionGroupComingMember(tag, u8(bytes[at + SENDER_TAG_BYTES]))
+            }
+            return CompanionGroupResult(operation, status, coming = CompanionGroupComing(group, coming))
+        }
         val members = (0 until count).map { i ->
             val at = PAIRS_RESULT_FIXED + i * PAIRS_ENTRY_BYTES
             val tag = bytes.copyOfRange(at, at + SENDER_TAG_BYTES)
@@ -674,7 +708,7 @@ object CompanionGroupConfigurationCodec {
             CompanionGroupOperation.READ_GROUP_MESSAGES -> bytes.size == READ_MESSAGES_COMMAND_BYTES
             CompanionGroupOperation.READ_GROUP_LOCATIONS -> bytes.size == LOCATIONS_COMMAND_BYTES &&
                 littleEndian(bytes).getLong(HEADER_BYTES) != 0L && u8(bytes[HEADER_BYTES + 8]) < MAX_LOCATION_PEERS
-            CompanionGroupOperation.GROUP_PAIRS -> bytes.size == PAIRS_COMMAND_BYTES &&
+            CompanionGroupOperation.GROUP_PAIRS, CompanionGroupOperation.GROUP_COMING -> bytes.size == PAIRS_COMMAND_BYTES &&
                 littleEndian(bytes).getLong(HEADER_BYTES) != 0L
             // D-375: retired; never a valid command from this app.
             CompanionGroupOperation.ACCEPT_MEMBER -> false
@@ -707,7 +741,7 @@ object CompanionGroupConfigurationCodec {
             operation != CompanionGroupOperation.JOIN) return null
         if (operation == CompanionGroupOperation.JOIN_PROGRESS) return decodeJoinProgress(status, bytes)
         if (operation == CompanionGroupOperation.READ_GROUP_LOCATIONS) return decodeLocationResult(status, bytes)
-        if (operation == CompanionGroupOperation.GROUP_PAIRS)
+        if (operation == CompanionGroupOperation.GROUP_PAIRS || operation == CompanionGroupOperation.GROUP_COMING)
             return decodePairsResult(operation, status, bytes)
         if (operation == CompanionGroupOperation.SEND_GROUP_TEXT || operation == CompanionGroupOperation.READ_GROUP_MESSAGES ||
             operation == CompanionGroupOperation.GROUP_DELIVERY
