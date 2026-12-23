@@ -47,6 +47,14 @@ constexpr std::array<std::uint8_t, kInviteConstantBytes> kInviteConstant{
 
 // ---- GroupResponder ----
 
+bool GroupResponder::shows(GroupId group, const std::uint8_t* name, std::size_t size, std::uint8_t rule) const {
+    wire::Name<wire::kGroupNameMaxBytes> fitted{};
+    return group != 0 && fit_name(name, size, fitted) &&
+           std::any_of(groups_.begin(), groups_.end(), [&](const Group& g) {
+               return g.id == group && g.rule == rule && g.name == fitted;
+           });
+}
+
 bool GroupResponder::set_group(GroupId group, const std::uint8_t* name, std::size_t size, std::uint8_t rule) {
     wire::Name<wire::kGroupNameMaxBytes> fitted{};
     if (group == 0 || rule > 2 || !fit_name(name, size, fitted)) {
@@ -61,7 +69,7 @@ bool GroupResponder::set_group(GroupId group, const std::uint8_t* name, std::siz
     if (place == nullptr) return false;
     if (place->id != group) {
         *place = {};
-    } else if (place->rule != rule || !(place->name == fitted)) {
+    } else if (!shows(group, name, size, rule)) {
         forget(static_cast<std::size_t>(place - groups_.data()));
     }
     place->id = group;
@@ -192,8 +200,7 @@ void GroupResponder::reset() {
     for (auto& r : recent_) wipe(r.hidden);
     groups_ = {};
     recent_ = {};
-    sent_ = {};
-    next_sent_ = first_group_ = 0;
+    first_group_ = 0;
 }
 
 // ---- GroupJoinDesk ----
@@ -211,12 +218,32 @@ void GroupJoinDesk::clear(Entry& entry) {
     entry = {};
 }
 
+void GroupJoinDesk::retire(Entry& entry) {
+    wipe(entry.secret);
+    wipe(entry.key);
+    wipe(entry.hidden);
+    entry.state = State::done;
+}
+
+bool GroupJoinDesk::draw_id(JoinRequestId& id) {
+    std::array<std::uint8_t, sizeof(JoinRequestId)> bytes{};
+    if (!fill(random_, bytes)) return false;
+    id = 0;
+    for (const auto b : bytes) id = id << 8U | b;
+    return id != 0 && std::none_of(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.id == id; });
+}
+
+bool GroupJoinDesk::set_group(GroupId group, const std::uint8_t* name, std::size_t size, std::uint8_t rule) {
+    if (responder_.shows(group, name, size, rule)) return true;
+    const bool ok = responder_.set_group(group, name, size, rule);
+    end_requests(group);
+    return ok;
+}
+
 void GroupJoinDesk::expire(std::uint64_t now_ms) {
     for (auto& e : entries_) {
         if (e.state == State::empty) continue;
-        // An unanswered request ends and is forgotten at the same moment; an
-        // answered one, whose keys are gone, is remembered for longer.
-        if (now_ms >= e.deadline_ms) e.state = State::done;
+        if (now_ms >= e.deadline_ms) retire(e);
         if (e.state == State::done && now_ms >= e.remembered_ms) clear(e);
     }
 }
@@ -224,18 +251,20 @@ void GroupJoinDesk::expire(std::uint64_t now_ms) {
 std::optional<wire::JoinCheck> GroupJoinDesk::on_request(const wire::Request& request, std::uint64_t now_ms) {
     now_ms = observe(now_ms);
     if (request.kind != wire::RequestKind::join) return std::nullopt;
-    const auto reply = responder_.recent(request.target, now_ms);
-    if (!reply || reply->frame.mode != wire::JoinMode::approved) return std::nullopt;
     SentFrame sent{};
     if (!as_sent(request, sent)) return std::nullopt;
     // One check per request, however often it is heard and whatever became of
     // it: a second key for the same request would be a free try at the code.
+    // Before the reply is looked up: the check can be asked for again as long
+    // as the request lives, which may be longer than the reply.
     for (auto& e : entries_) {
         if (e.state == State::empty || !same_frame(e.request_sent, sent)) continue;
         if (e.state != State::checked || now_ms < e.next_check_ms) return std::nullopt;
         e.next_check_ms = now_ms + limits_.again_ms;
         return e.check;
     }
+    const auto reply = responder_.recent(request.target, now_ms);
+    if (!reply || reply->frame.mode != wire::JoinMode::approved) return std::nullopt;
     if (policy_.blocked(reply->frame.probe, request.own_salt, request.own)) return std::nullopt;
     std::size_t waiting = 0, unrevealed = 0;
     Entry* place = nullptr;
@@ -254,7 +283,7 @@ std::optional<wire::JoinCheck> GroupJoinDesk::on_request(const wire::Request& re
     if (place == nullptr || taken == nullptr || recent >= limits_.new_per_window || waiting >= kWaitingJoins ||
         unrevealed >= limits_.unrevealed_per_group) return std::nullopt;
     Entry e{};
-    if (!fill(random_, e.secret) || !join_public_key(e.secret, e.check.key) || !as_sent(reply->frame, e.reply)) {
+    if (!draw_id(e.id) || !fill(random_, e.secret) || !join_public_key(e.secret, e.check.key) || !as_sent(reply->frame, e.reply)) {
         clear(e);
         return std::nullopt;
     }
@@ -279,7 +308,7 @@ std::optional<wire::JoinCheck> GroupJoinDesk::on_request(const wire::Request& re
     return place->check;
 }
 
-std::optional<std::uint32_t> GroupJoinDesk::on_reveal(const wire::JoinReveal& reveal, std::uint64_t now_ms) {
+std::optional<JoinRequestId> GroupJoinDesk::on_reveal(const wire::JoinReveal& reveal, std::uint64_t now_ms) {
     now_ms = observe(now_ms);
     std::size_t shown = 0;
     for (const auto& e : entries_) if (e.state == State::shown) ++shown;
@@ -300,12 +329,12 @@ std::optional<std::uint32_t> GroupJoinDesk::on_reveal(const wire::JoinReveal& re
         const bool ok = join_answer_key(e.secret, reveal.key, transcript, e.key);
         wipe(e.secret);
         if (!ok) {
-            e.state = State::done;
+            retire(e);
             return std::nullopt;
         }
         e.code = join_code(transcript);
         e.removed_before = policy_.removed_before(e.group, e.probe, e.request.own_salt, e.request.own);
-        e.id = next_id_++;
+        e.order = next_order_++;
         e.state = State::shown;
         return e.id;
     }
@@ -319,16 +348,16 @@ std::optional<WaitingJoin> GroupJoinDesk::waiting(std::size_t index, std::uint64
     for (std::size_t i = 0; i <= index; ++i) {
         found = nullptr;
         for (const auto& e : entries_)
-            if (e.state == State::shown && e.id > after && (found == nullptr || e.id < found->id)) found = &e;
+            if (e.state == State::shown && e.order > after && (found == nullptr || e.order < found->order)) found = &e;
         if (found == nullptr) return std::nullopt;
-        after = found->id;
+        after = found->order;
     }
     return WaitingJoin{found->id, found->group, found->request.name, found->code,
                        static_cast<std::uint32_t>(found->deadline_ms - now_ms), found->removed_before};
 }
 
-GroupJoinDesk::Entry* GroupJoinDesk::find_shown(std::uint32_t id) {
-    for (auto& e : entries_) if (e.state == State::shown && e.id == id) return &e;
+GroupJoinDesk::Entry* GroupJoinDesk::find(JoinRequestId id, State state) {
+    for (auto& e : entries_) if (e.state == state && e.id == id) return &e;
     return nullptr;
 }
 
@@ -339,7 +368,7 @@ bool GroupJoinDesk::finish(Entry& e, JoinVerdict verdict, const std::uint8_t* bo
     wipe(e.key);
     wipe(e.hidden);
     if (!ok) {
-        e.state = State::done;
+        retire(e);
         return false;
     }
     e.state = verdict == JoinVerdict::invite ? State::approved : State::denied;
@@ -349,27 +378,38 @@ bool GroupJoinDesk::finish(Entry& e, JoinVerdict verdict, const std::uint8_t* bo
     return true;
 }
 
-ApproveStatus GroupJoinDesk::approve(std::uint32_t id, std::uint64_t now_ms) {
+ApproveStatus GroupJoinDesk::approve(JoinRequestId id, std::uint64_t now_ms) {
     now_ms = observe(now_ms);
-    auto* e = find_shown(id);
+    auto* e = find(id, State::shown);
     if (e == nullptr) return ApproveStatus::not_found;
-    if (!responder_.has_group(e->group) || policy_.blocked(e->probe, e->request.own_salt, e->request.own)) {
-        e->state = State::done;
-        wipe(e->key);
+    if (policy_.blocked(e->probe, e->request.own_salt, e->request.own)) {
+        retire(*e);
         return ApproveStatus::not_found;
     }
+    // One in all groups: the board runs one join at a time, and a second
+    // invite would run out while it waits.
     for (const auto& other : entries_)
-        if (other.state == State::approved && other.group == e->group) return ApproveStatus::busy;
+        if (other.state == State::approved || other.state == State::issuing) return ApproveStatus::busy;
     const qr::ApprovedJoiner joiner{e->probe, e->request.own_salt, e->request.own};
     qr::DescriptorBytes invite{};
-    const auto status = issuer_.issue(e->group, joiner, now_ms, invite);
+    const auto group = e->group;
+    e->state = State::issuing;
+    const auto status = issuer_.issue(group, joiner, now_ms, invite);
+    // The call may have ended this request: then nothing may be sealed, and an
+    // invite that was made is taken back.
+    e = find(id, State::issuing);
+    if (e == nullptr) {
+        if (status == ApproveStatus::ok) issuer_.withdraw(group);
+        return ApproveStatus::not_found;
+    }
+    e->state = State::shown;
     if (status != ApproveStatus::ok) return status;
     std::array<std::uint8_t, wire::kJoinBodyMaxBytes> body{};
     const bool fits = invite.size > kInviteConstantBytes &&
                       invite.size - kInviteConstantBytes + sizeof(HiddenValue) <= body.size() &&
                       std::equal(kInviteConstant.begin(), kInviteConstant.end(), invite.bytes.begin());
     if (!fits) {
-        issuer_.withdraw(e->group);
+        issuer_.withdraw(group);
         return ApproveStatus::invalid;
     }
     std::copy(e->hidden.begin(), e->hidden.end(), body.begin());
@@ -379,7 +419,7 @@ ApproveStatus GroupJoinDesk::approve(std::uint32_t id, std::uint64_t now_ms) {
     const bool sealed = finish(*e, JoinVerdict::invite, body.data(), size, now_ms);
     wipe(body);
     if (!sealed) {
-        issuer_.withdraw(e->group);
+        issuer_.withdraw(group);
         return ApproveStatus::invalid;
     }
     // The answer lives as long as its invite; the request stays remembered.
@@ -388,34 +428,41 @@ ApproveStatus GroupJoinDesk::approve(std::uint32_t id, std::uint64_t now_ms) {
     return ApproveStatus::ok;
 }
 
-bool GroupJoinDesk::deny(std::uint32_t id, std::uint64_t now_ms) {
+bool GroupJoinDesk::deny(JoinRequestId id, std::uint64_t now_ms) {
     now_ms = observe(now_ms);
-    auto* e = find_shown(id);
+    auto* e = find(id, State::shown);
     return e != nullptr && finish(*e, JoinVerdict::not_approved, nullptr, 0, now_ms);
 }
 
 void GroupJoinDesk::join_started(GroupId group) {
-    for (auto& e : entries_) if (e.state == State::approved && e.group == group) e.state = State::done;
+    for (auto& e : entries_) if (e.state == State::approved && e.group == group) retire(e);
 }
 
 void GroupJoinDesk::group_off(GroupId group) {
     responder_.clear_group(group);
+    end_requests(group);
+}
+
+void GroupJoinDesk::end_requests(GroupId group) {
+    bool approved = false;
     for (auto& e : entries_) {
         if (e.state == State::empty || e.group != group) continue;
-        if (e.state == State::approved) issuer_.withdraw(group);
+        approved |= e.state == State::approved;
         clear(e);
     }
+    // Last: the call may lead back here.
+    if (approved) issuer_.withdraw(group);
 }
 
 void GroupJoinDesk::blocked_changed() {
     for (auto& e : entries_) {
         if (e.state == State::empty || !policy_.blocked(e.probe, e.request.own_salt, e.request.own)) continue;
-        if (e.state == State::approved) issuer_.withdraw(e.group);
+        const bool approved = e.state == State::approved;
+        const auto group = e.group;
         // Remembered, not cleared: a copy must not become a new request if the
         // device is unblocked at once.
-        wipe(e.secret);
-        wipe(e.key);
-        e.state = State::done;
+        retire(e);
+        if (approved) issuer_.withdraw(group);
     }
 }
 
@@ -438,7 +485,14 @@ std::optional<wire::JoinAnswer> GroupJoinDesk::next_answer(std::uint64_t now_ms)
 
 void GroupJoinDesk::reset() {
     // The limit stays: a reset must not hand out more tries.
-    for (auto& e : entries_) clear(e);
+    bool approved = false;
+    GroupId group = 0;
+    for (auto& e : entries_) {
+        if (e.state == State::approved) { approved = true; group = e.group; }
+        clear(e);
+    }
+    responder_.reset();
+    if (approved) issuer_.withdraw(group);
 }
 
 // ---- GroupSearch ----
@@ -476,8 +530,11 @@ bool GroupSearch::on_reply(const wire::GroupReply& reply) {
 
 std::uint64_t GroupJoinAsker::observe(std::uint64_t now_ms) {
     latest_ms_ = std::max(latest_ms_, now_ms);
-    if ((status_ == AskStatus::asking || status_ == AskStatus::code_ready) && latest_ms_ >= deadline_ms_)
-        end(AskStatus::no_answer);
+    if (latest_ms_ >= deadline_ms_) {
+        if (status_ == AskStatus::asking || status_ == AskStatus::code_ready) end(AskStatus::no_answer);
+        // Nobody took the invite in time: the admin's board has dropped it.
+        if (status_ == AskStatus::approved) end(AskStatus::failed);
+    }
     return latest_ms_;
 }
 
@@ -486,12 +543,10 @@ void GroupJoinAsker::end(AskStatus status) {
     wipe(key_);
     code_ = {};
     status_ = status;
+    if (status != AskStatus::approved) invite_ = {};
 }
 
-void GroupJoinAsker::cancel() {
-    end(AskStatus::none);
-    invite_ = {};
-}
+void GroupJoinAsker::cancel() { end(AskStatus::none); }
 
 bool GroupJoinAsker::ask(const wire::GroupReply& group, const std::uint8_t* name, std::size_t size,
                          std::uint64_t now_ms) {
@@ -566,7 +621,7 @@ bool GroupJoinAsker::accept_invite(const std::array<std::uint8_t, wire::kJoinBod
 }
 
 void GroupJoinAsker::on_answer(const wire::JoinAnswer& answer, std::uint64_t now_ms) {
-    (void)observe(now_ms);
+    now_ms = observe(now_ms);
     if (status_ != AskStatus::code_ready || answer.joiner != request_.own) return;
     std::array<std::uint8_t, wire::kJoinBodyMaxBytes> body{};
     std::size_t size = 0;
@@ -577,6 +632,7 @@ void GroupJoinAsker::on_answer(const wire::JoinAnswer& answer, std::uint64_t now
         end(AskStatus::not_approved);
     } else {
         end(accept_invite(body, size) ? AskStatus::approved : AskStatus::failed);
+        deadline_ms_ = now_ms + qr::kInviteMs;
     }
     wipe(body);
 }
@@ -601,7 +657,8 @@ AskStatus GroupJoinAsker::status(std::uint64_t now_ms) {
     return status_;
 }
 
-bool GroupJoinAsker::take_invite(qr::DescriptorBytes& out) {
+bool GroupJoinAsker::take_invite(std::uint64_t now_ms, qr::DescriptorBytes& out) {
+    (void)observe(now_ms);
     if (status_ != AskStatus::approved || invite_.size == 0) return false;
     out = invite_;
     cancel();

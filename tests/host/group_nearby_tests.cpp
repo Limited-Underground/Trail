@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <string>
@@ -117,6 +118,7 @@ struct Issuer final : JoinInviteIssuer {
     ApproveStatus refuse{ApproveStatus::ok};
     unsigned issued{0}, withdrawn{0};
     qr::DescriptorBytes last{};
+    std::function<void()> meanwhile;  // what the board does during the call
     explicit Issuer(const Identity& a) : admin(a) {}
     qr::Descriptor describe(GroupId group, qr::Route route) const {
         qr::Descriptor d{};
@@ -142,6 +144,7 @@ struct Issuer final : JoinInviteIssuer {
         if (!store.issue(describe(group, qr::Route::approved), {now, now}, now, crypto, admin, out, &joiner))
             return ApproveStatus::busy;
         last = out;
+        if (meanwhile) meanwhile();
         return ApproveStatus::ok;
     }
     void withdraw(GroupId) override {
@@ -163,7 +166,7 @@ struct Admin {
         CHECK(share(kHike, kHikeName));
     }
     bool share(GroupId group, std::string_view name, std::uint8_t rule = 2) {
-        return responder.set_group(group, reinterpret_cast<const std::uint8_t*>(name.data()), name.size(), rule);
+        return desk.set_group(group, reinterpret_cast<const std::uint8_t*>(name.data()), name.size(), rule);
     }
 };
 struct Joiner {
@@ -232,7 +235,7 @@ w::JoinReveal reveal(Joiner& j, const w::JoinCheck& c, std::uint64_t now) {
     return *frame;
 }
 // Up to the admin's card; returns its number.
-std::uint32_t card(Joiner& j, Admin& a, std::uint64_t now, std::string_view name = "Eve") {
+JoinRequestId card(Joiner& j, Admin& a, std::uint64_t now, std::string_view name = "Eve") {
     const auto request = ask(j, find(j, a, now), now, name);
     const auto c = a.desk.on_request(request, now);
     CHECK(c);
@@ -413,7 +416,7 @@ void approve_and_join() {
     j.asker.on_answer(air(*answer).answer, now);
     CHECK(j.asker.status(now) == AskStatus::approved && code_of(j.asker.code()).empty());
     qr::DescriptorBytes invite{};
-    CHECK(j.asker.take_invite(invite) && !j.asker.take_invite(invite) && j.asker.status(now) == AskStatus::none);
+    CHECK(j.asker.take_invite(1000, invite) && !j.asker.take_invite(1000, invite) && j.asker.status(now) == AskStatus::none);
     qr::Descriptor d{};
     CHECK(qr::verify_descriptor(invite, crypto, d, qr::Route::approved) && d.group == kHike && d.admin == a.id.key);
     // Scanned or pasted, the same invite is refused.
@@ -706,12 +709,18 @@ void limits() {
     // Requests that never reveal: a stranger dropping the codes that do not
     // match, all through 10 minutes, each after the last gave up its place.
     unsigned checks = 0;
-    for (unsigned i = 0; i < 30; ++i) {
+    for (unsigned i = 0; i < 20; ++i) {
         Joiner s(static_cast<std::uint8_t>(30 + i));
-        const auto now = 1000 + i * 19000ULL;
+        const auto now = 1000 + i * 29000ULL;
         if (a.desk.on_request(ask(s, find(s, a, now), now), now)) ++checks;
         CHECK(checks == std::min(i + 1, 6U));
     }
+
+    // A reset does not give them back.
+    a.desk.reset();
+    CHECK(a.share(kHike, kHikeName));
+    Joiner late(99);
+    CHECK(!a.desk.on_request(ask(late, find(late, a, 598000), 598000), 598000));
 
     scenario = "the window slides";
     Admin z;
@@ -725,6 +734,16 @@ void limits() {
     const auto later = find(again, z, 601000);
     CHECK(z.desk.on_request(ask(again, later, 601000), 601000));
     CHECK(!z.desk.on_request(ask(more, later, 601000), 601000));
+
+    scenario = "a lost check can be asked for again after its reply ran out";
+    Admin y;
+    Joiner slow, other(34);
+    const auto old = find(slow, y, 1000);
+    const auto request = ask(slow, old, 296000);
+    const auto checked_ = y.desk.on_request(request, 296000);
+    const auto again_check = y.desk.on_request(request, 302000);
+    CHECK(checked_ && again_check && bytes_of(*checked_) == bytes_of(*again_check));
+    CHECK(!y.desk.on_request(ask(other, old, 302000), 302000));
 
     scenario = "two unrevealed per group, three waiting";
     Admin b;
@@ -753,12 +772,13 @@ void full_cards() {
     std::uint64_t now = 1000;
     for (std::uint8_t i = 0; i < 4; ++i) {
         Joiner j(static_cast<std::uint8_t>(50 + i));
-        const auto c = a.desk.on_request(ask(j, group, now), now);
+        const auto request = ask(j, group, now);
+        const auto c = a.desk.on_request(request, now);
         CHECK(c);
         reveals.push_back(reveal(j, *c, now));
         now += 11000;
     }
-    std::vector<std::uint32_t> ids;
+    std::vector<JoinRequestId> ids;
     for (int i = 0; i < 3; ++i) { const auto id = a.desk.on_reveal(reveals[i], now); CHECK(id); ids.push_back(*id); }
     CHECK(!a.desk.on_reveal(reveals[3], now) && !a.desk.waiting(3, now));
     CHECK(a.desk.waiting(0, now)->id == ids[0] && a.desk.waiting(2, now)->id == ids[2]);
@@ -823,6 +843,55 @@ void one_answer_only() {
     k.asker.on_answer(*b.desk.next_answer(1000), 1000);
     CHECK(k.asker.status(1000) == AskStatus::none);
 
+    scenario = "a blocked device's key is wiped";
+    {
+        Admin g;
+        Joiner u;
+        const auto asking = ask(u, find(u, g, 1000), 1000);
+        const auto checked_ = g.desk.on_request(asking, 1000);
+        CHECK(checked_);
+        const auto secret = u.random.keys.back();
+        const auto shown = reveal(u, *checked_, 1000);
+        SentFrame s1{}, s2{}, s3{}, s4{};
+        CHECK(as_sent(g.responder.recent(asking.target, 1000)->frame, s1) && as_sent(asking, s2) &&
+              as_sent(*checked_, s3) && as_sent(shown, s4));
+        AnswerKey k1{};
+        CHECK(join_answer_key(secret, checked_->key, join_transcript(s1, s2, s3, s4), k1));
+        CHECK(g.desk.on_reveal(shown, 1000) && holds(g.desk, k1));
+        g.policy.blocks.push_back(u.id.key);
+        g.desk.blocked_changed();
+        CHECK(!holds(g.desk, k1));
+    }
+
+    scenario = "an invite nobody took runs out";
+    {
+        Admin g;
+        Joiner u;
+        CHECK(g.desk.approve(card(u, g, 1000), 1000) == ApproveStatus::ok);
+        u.asker.on_answer(*g.desk.next_answer(1000), 1000);
+        qr::DescriptorBytes none{};
+        CHECK(u.asker.status(180999) == AskStatus::approved && !u.asker.take_invite(181000, none) &&
+              u.asker.status(181000) == AskStatus::failed);
+    }
+
+    scenario = "a joiner's clock that steps back";
+    {
+        Admin g;
+        Joiner u;
+        CHECK(u.ask(find(u, g, 200000), "Eve", 200000));
+        SentFrame out{};
+        CHECK(u.asker.next_frame(1000, out) && u.asker.status(500000) == AskStatus::no_answer);
+    }
+
+    scenario = "asking for one's own group";
+    {
+        Admin g;
+        Joiner self(21);
+        CHECK(self.id.key == g.id.key && g.desk.approve(card(self, g, 1000), 1000) == ApproveStatus::ok);
+        self.asker.on_answer(*g.desk.next_answer(1000), 1000);
+        CHECK(self.asker.status(1000) == AskStatus::failed);
+    }
+
     scenario = "expiry wipes";
     Admin d;
     Joiner m;
@@ -868,7 +937,7 @@ void kept_out() {
     n.policy.blocks.push_back(d.id.key);
     n.asker.on_answer(*d.desk.next_answer(1000), 1000);
     qr::DescriptorBytes none{};
-    CHECK(n.asker.status(1000) == AskStatus::failed && !n.asker.take_invite(none));
+    CHECK(n.asker.status(1000) == AskStatus::failed && !n.asker.take_invite(1000, none));
 
     scenario = "Discoverable off";
     Admin e;
@@ -884,6 +953,84 @@ void kept_out() {
     CHECK(e.issuer.withdrawn == 1 && !e.desk.waiting(0, 1000) && !e.desk.next_answer(1000));
     CHECK(!e.issuer.store.view()[0].issued && !e.desk.on_request(ask(s, group, 1000), 1000));
     CHECK(s.search.start() && e.responder.on_probe(*s.search.next_probe(60000), 60000).count == 0);
+
+    scenario = "a new name or rule ends the requests";
+    for (const bool rename : {false, true}) {
+        Admin g;
+        Joiner u, v(84);
+        CHECK(g.desk.approve(card(u, g, 1000), 1000) == ApproveStatus::ok);
+        CHECK(g.share(kHike, kHikeName) && g.issuer.withdrawn == 0);  // nothing changed
+        const auto later = card(v, g, 20000);
+        CHECK(rename ? g.share(kHike, "Another name") : g.share(kHike, kHikeName, 1));
+        CHECK(g.issuer.withdrawn == 1 && !g.desk.next_answer(20000) && !g.desk.waiting(0, 20000));
+        CHECK(g.desk.approve(later, 20000) == ApproveStatus::not_found && g.issuer.issued == 1);
+    }
+    {
+        Admin g;
+        Joiner u;
+        CHECK(g.desk.approve(card(u, g, 1000), 1000) == ApproveStatus::ok);
+        CHECK(!g.share(kHike, " Hike") && g.issuer.withdrawn == 1 && !g.desk.next_answer(1000));
+    }
+
+    scenario = "the request ends while its invite is made";
+    for (int how = 0; how < 3; ++how) {
+        Admin g;
+        Joiner u;
+        const auto id_ = card(u, g, 1000);
+        g.issuer.meanwhile = [&] {
+            CHECK(g.desk.approve(id_, 1000) == ApproveStatus::not_found);  // no second one meanwhile
+            if (how == 0) g.desk.group_off(kHike);
+            if (how == 1) { g.policy.blocks.push_back(u.id.key); g.desk.blocked_changed(); }
+            if (how == 2) g.desk.reset();
+        };
+        CHECK(g.desk.approve(id_, 1000) == ApproveStatus::not_found && !g.desk.next_answer(1000));
+        CHECK(g.issuer.issued == 1 && g.issuer.withdrawn == 1 && !g.issuer.store.view()[0].issued);
+    }
+
+    scenario = "an answered request is still known";
+    {
+        Admin g;
+        Joiner u;
+        const auto asking = ask(u, find(u, g, 1000), 1000);
+        const auto c1 = g.desk.on_request(asking, 1000);
+        CHECK(c1);
+        const auto shown = g.desk.on_reveal(reveal(u, *c1, 1000), 1000);
+        CHECK(shown && g.desk.approve(*shown, 1000) == ApproveStatus::ok);
+        g.desk.join_started(kHike);
+        // A new check for it would be a second try at the code.
+        CHECK(!g.desk.on_request(asking, 3000) && !g.desk.on_request(asking, 200000));
+    }
+
+    scenario = "one approval at a time on the board";
+    {
+        Admin g;
+        CHECK(g.share(kCamp, "Camp"));
+        Joiner u, v(85);
+        CHECK(u.search.start());
+        const auto both = g.responder.on_probe(*u.search.next_probe(1000), 1000);
+        CHECK(both.count == 2);
+        std::array<JoinRequestId, 2> ids{};
+        for (std::size_t i = 0; i < 2; ++i) {
+            auto& who = i == 0 ? u : v;
+            const auto c1 = g.desk.on_request(ask(who, both.at[i].frame, 1000), 1000);
+            CHECK(c1);
+            const auto shown = g.desk.on_reveal(reveal(who, *c1, 1000), 1000);
+            CHECK(shown);
+            ids[i] = *shown;
+        }
+        CHECK(g.desk.approve(ids[0], 1000) == ApproveStatus::ok && g.desk.approve(ids[1], 1000) == ApproveStatus::busy);
+        CHECK(g.issuer.issued == 1 && g.desk.waiting(0, 1000)->id == ids[1]);
+    }
+
+    scenario = "request numbers after a restart";
+    {
+        Admin g, h;
+        Joiner u, v(86);
+        std::array<std::uint8_t, 5> other_state{};  // the next boot draws other values
+        CHECK(h.random.fill(other_state.data(), other_state.size()).ok());
+        const auto before = card(u, g, 1000), after = card(v, h, 1000);
+        CHECK(before != after && before > 0xffffffffULL && h.desk.approve(before, 1000) == ApproveStatus::not_found);
+    }
 
     scenario = "removed before";
     Admin f;
@@ -998,7 +1145,6 @@ void odd_input() {
     Joiner n;
     const auto id = card(n, d, 1000);
     d.desk.reset();
-    d.responder.reset();
     CHECK(!d.desk.waiting(0, 1000) && d.desk.approve(id, 1000) == ApproveStatus::not_found &&
           !d.responder.has_group(kHike));
     ++groups_passed;

@@ -73,7 +73,8 @@ struct SentGroupReply {
 };
 
 // The admin board's answers. A group is here only while it is discoverable,
-// active and has room.
+// active and has room. GroupJoinDesk sets the groups, so that a change also
+// ends the requests made under the old one.
 class GroupResponder {
 public:
     struct Reply {
@@ -90,19 +91,19 @@ public:
     GroupResponder(const GroupResponder&) = delete;
     GroupResponder& operator=(const GroupResponder&) = delete;
 
-    // Discoverable on, or a new name or rule. False, and the group is not
-    // discoverable, for an invalid name or rule or a fifth group. A changed
-    // name or rule forgets the replies sent with the old one.
-    bool set_group(GroupId group, const std::uint8_t* name, std::size_t size, std::uint8_t rule);
-    // Off, full or ended. Its sent tokens are forgotten, so no request can name
-    // them. Go through GroupJoinDesk::group_off, which also ends its requests.
-    void clear_group(GroupId group);
     [[nodiscard]] bool has_group(GroupId group) const;
     [[nodiscard]] Replies on_probe(const wire::Probe& probe, std::uint64_t now_ms);
     [[nodiscard]] std::optional<SentGroupReply> recent(const wire::Token& token, std::uint64_t now_ms) const;
-    void reset();
 
 private:
+    friend class GroupJoinDesk;
+    [[nodiscard]] bool shows(GroupId group, const std::uint8_t* name, std::size_t size, std::uint8_t rule) const;
+    // A changed name or rule forgets the replies sent with the old one.
+    bool set_group(GroupId group, const std::uint8_t* name, std::size_t size, std::uint8_t rule);
+    // Its sent tokens are forgotten, so no request can name them.
+    void clear_group(GroupId group);
+    // The hourly budget stays: a reset must not buy more airtime.
+    void reset();
     struct Group {
         GroupId id{0};
         std::uint8_t rule{0};
@@ -160,8 +161,10 @@ struct JoinLimits {
 enum class ApproveStatus : std::uint8_t { ok, busy, full, not_found, invalid };
 
 // The board's invite signer and store. Before issuing it checks that the group
-// is active, has room and runs no join, and takes back an unused QR invite. The
-// invite is signed with both times at `now` and bound to `joiner`.
+// is active and has room and that this board runs no join in any group (it runs
+// one at a time), and takes back an unused QR invite. The invite is signed with
+// both times at `now` and bound to `joiner`. Both calls may lead back into the
+// desk (a group that ends, a device that is blocked).
 class JoinInviteIssuer {
 public:
     virtual ~JoinInviteIssuer() = default;
@@ -171,8 +174,12 @@ public:
     virtual void withdraw(GroupId) = 0;
 };
 
+// Random, so a late answer to an old card never reaches another one, not even
+// after a restart. Never zero.
+using JoinRequestId = std::uint64_t;
+
 struct WaitingJoin {
-    std::uint32_t id{0};
+    JoinRequestId id{0};
     GroupId group{0};
     wire::Name<wire::kRequestNameMaxBytes> name{};
     JoinCode code{};
@@ -189,15 +196,20 @@ public:
     GroupJoinDesk& operator=(const GroupJoinDesk&) = delete;
     ~GroupJoinDesk() { reset(); }
 
+    // Discoverable on, or a new name or rule, which ends the requests made
+    // under the old one. False, and the group is not discoverable, for an
+    // invalid name or rule or a fifth group.
+    bool set_group(GroupId group, const std::uint8_t* name, std::size_t size, std::uint8_t rule);
+
     // The check to send for this request (kind join), if any.
     [[nodiscard]] std::optional<wire::JoinCheck> on_request(const wire::Request& request, std::uint64_t now_ms);
     // The new card's number when this reveal completes a request.
-    std::optional<std::uint32_t> on_reveal(const wire::JoinReveal& reveal, std::uint64_t now_ms);
+    std::optional<JoinRequestId> on_reveal(const wire::JoinReveal& reveal, std::uint64_t now_ms);
 
     // Waiting cards, oldest first; nothing past the last one.
     [[nodiscard]] std::optional<WaitingJoin> waiting(std::size_t index, std::uint64_t now_ms);
-    [[nodiscard]] ApproveStatus approve(std::uint32_t id, std::uint64_t now_ms);
-    bool deny(std::uint32_t id, std::uint64_t now_ms);
+    [[nodiscard]] ApproveStatus approve(JoinRequestId id, std::uint64_t now_ms);
+    bool deny(JoinRequestId id, std::uint64_t now_ms);
 
     // The approved device's Start was accepted: the answer stops.
     void join_started(GroupId group);
@@ -207,13 +219,15 @@ public:
     void blocked_changed();
     // An answer to transmit now.
     [[nodiscard]] std::optional<wire::JoinAnswer> next_answer(std::uint64_t now_ms);
+    // Also turns every group off.
     void reset();
 
 private:
-    enum class State : std::uint8_t { empty, checked, shown, approved, denied, done };
+    enum class State : std::uint8_t { empty, checked, shown, issuing, approved, denied, done };
     struct Entry {
         State state{State::empty};
-        std::uint32_t id{0};
+        JoinRequestId id{0};
+        std::uint32_t order{0};  // of the card
         GroupId group{0};
         wire::ProbeId probe{};
         HiddenValue hidden{};
@@ -235,7 +249,10 @@ private:
     std::uint64_t observe(std::uint64_t now_ms);
     void expire(std::uint64_t now_ms);
     static void clear(Entry& entry);
-    Entry* find_shown(std::uint32_t id);
+    static void retire(Entry& entry);  // over, but its copies are still ignored
+    bool draw_id(JoinRequestId& id);
+    void end_requests(GroupId group);
+    Entry* find(JoinRequestId id, State state);
     bool finish(Entry& entry, JoinVerdict verdict, const std::uint8_t* body, std::size_t size, std::uint64_t now_ms);
 
     security::SecureRandomSource& random_;
@@ -247,7 +264,7 @@ private:
     // window (5 minutes to answer and 3 for the invite), so none is pushed out.
     std::array<Entry, kNewJoinsPerWindow> entries_{};
     std::array<std::optional<std::uint64_t>, kNewJoinsPerWindow> taken_{};
-    std::uint32_t next_id_{1};
+    std::uint32_t next_order_{1};
     std::uint64_t latest_ms_{0};
 };
 
@@ -300,8 +317,8 @@ public:
     [[nodiscard]] AskStatus status(std::uint64_t now_ms);
     // Empty until both boards have it.
     [[nodiscard]] const JoinCode& code() const { return code_; }
-    // Once, while approved.
-    bool take_invite(qr::DescriptorBytes& out);
+    // Once, while approved and at most as long as an invite lives.
+    bool take_invite(std::uint64_t now_ms, qr::DescriptorBytes& out);
     void cancel();
 
 private:

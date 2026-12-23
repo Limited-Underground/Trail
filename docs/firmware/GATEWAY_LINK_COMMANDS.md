@@ -128,7 +128,7 @@ The server answers `ack` with the same `id`, as for a `group_text`; the gateway 
 
 People nearby can find a group and ask to join it; its administrator compares a short code and approves or denies ([Groups nearby and request to join](../security/GROUPS_NEARBY_V1.md)). No gateway has this yet: it answers these commands with `unsupported` and sends none of these events.
 
-**Sign-in first.** The server must not offer any of these commands on a page that is open to everyone. It must not offer Approve until both this link and the admin page have sign-in.
+**Sign-in first.** The server must not offer any of these commands on a page that is open to everyone. It must not offer Approve until both this link and the admin page have sign-in. The gateway enforces its part: it answers `join.approve` with `unsupported` until the link is authenticated.
 
 | `command` | Fields | Result fields when `ok` is true |
 |---|---|---|
@@ -147,7 +147,7 @@ People nearby can find a group and ask to join it; its administrator compares a 
 - **`code`** is 4 characters, shown as `K7-42`. The administrator checks that the joining person's phone shows the same code. `removedBefore` is a boolean: this device was removed from the group earlier.
 - **`join.approve`** answers when the invite is on its way. The device is in the group at `member.joined`.
   - `not_found`: the request has ended.
-  - `busy`: another join is running in this group. The request stays in the list.
+  - `busy`: another join is running or approved on this gateway, in any group. The request stays in the list.
   - `invalid`: the name is not usable or already taken. The request stays in the list.
   - `full` and `not_admin`: as in [Results](#results).
 - **Trying again.** The gateway remembers the results of `group.discoverable`, `join.approve` and `join.deny`, failures included. After `busy` or `invalid`, send a new command with a new `id`; a corrected name is fine. The old `id` gets the old answer.
