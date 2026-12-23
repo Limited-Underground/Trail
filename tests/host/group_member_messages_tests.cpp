@@ -253,6 +253,18 @@ public:
     // D-377 (I-465): with keep_texts, received texts are kept in storage.
     bool keep_texts{false};
     persistence::PersistentKvBackend* inbox_storage() override { return keep_texts ? &kv_ : nullptr; }
+    // I-504: each kept text is reported (for the board's log).
+    std::size_t kept_reports{0};
+    std::uint32_t kept_number{0}, kept_serial{0};
+    roster::PublicKey kept_sender{};
+    void text_kept(std::uint64_t group, const roster::PublicKey& sender, std::uint32_t number,
+                   std::uint32_t serial) override {
+        if (group != kGroup) return;
+        ++kept_reports;
+        kept_sender = sender;
+        kept_number = number;
+        kept_serial = serial;
+    }
     // D-377 part 2: with keep_sent, sent texts are kept in storage.
     bool keep_sent{false};
     persistence::PersistentKvBackend* outbox_storage() override { return keep_sent ? &kv_ : nullptr; }
@@ -494,6 +506,13 @@ void test_kept_texts_survive_a_restart() {
     w.run(20);
     auto d = a.messenger->delivery(kGroup, sent.number);
     expect(d && d->delivered == 1, "the member acknowledged the text");
+    // I-504: the kept text was reported once, with its sender, number and serial.
+    {
+        Messenger::Inbound first{};
+        expect(b.port->kept_reports == 1 && b.port->kept_sender == a.key && b.port->kept_number == sent.number &&
+                   b.messenger->next_inbound(0, first) && b.port->kept_serial == first.serial,
+               "the kept text is reported with its serial");
+    }
     // The member restarts before its phone read anything.
     b.save();
     b.restart();

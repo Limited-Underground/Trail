@@ -164,6 +164,8 @@ private:
     KeptLeave kept_leave(std::uint64_t& group, std::uint32_t& version) override;
     void leave_done(std::uint64_t group) override;
     void leave_dropped(std::uint64_t group) override;
+    void text_kept(std::uint64_t group, const identity::roster::PublicKey& sender, std::uint32_t number,
+                   std::uint32_t serial) override;
     bool wipe_ended_group_keys(std::uint64_t group) override;
     void introduced_opened(std::size_t index, const identity::roster::Digest& transaction) override;
     // IntroducedPairsPort
@@ -209,6 +211,8 @@ private:
     bool in_service_{false};
     std::uint64_t now_ms_{0}, retry_at_{0};
     std::uint32_t boot_{0};
+    // I-504: the last phone read logged, so an idle phone's repeated empty reads log once.
+    std::uint32_t logged_read_after_{0xffffffffU};
     bool may_send_{false}, queued_{false}, closed_{false};
 };
 
