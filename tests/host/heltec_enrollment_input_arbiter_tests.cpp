@@ -161,5 +161,16 @@ int main(){unsigned groups=0;
      f.tick(60,false);assert(owner.poll());mine.approve=true;f.tick(80,false);assert(owner.poll());
      std::optional<ReviewedEnrollmentIdentity> reviewed;assert(owner.take_review(reviewed)&&reviewed);
      port.cancel();assert(mine.ends==2);++groups;}
+    // D-388: with a quiet display (V1 production) the review runs exactly the
+    // same: the approver sees both pages' frames, is asked for the page
+    // "on screen" (its revision) and its approval confirms. Approval never
+    // depends on the page being drawn.
+    {Fixture f;f.display.set_quiet_enrollment_review(true);assert(f.start());
+     EnrollmentDeviceObservation o{};assert(f.io.observe(o));assert(o.display_revision==2);
+     assert(f.approver.shows==2 && f.approver.frame.revision==2 && f.approver.frame.subject==f.peer);
+     assert(f.display.enrollment_review_status().revision==2);
+     assert(f.review(60,false));assert(f.review(80,true));
+     std::optional<ReviewedEnrollmentIdentity> reviewed;assert(f.owner->take_review(reviewed)&&reviewed);
+     f.port.cancel();++groups;}
     std::cout<<"PASS "<<groups<<" actual enrollment input arbiter groups\n";
 }

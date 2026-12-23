@@ -21,4 +21,13 @@ namespace opentrail::target::heltec_v4_bench {
 
 inline constexpr bool kBoardPairAvailable = OPENTRAIL_V1_PRODUCTION == 0;
 
+// D-388 (owner, 2026-12-22): V1 production firmware keeps the pairing process
+// off the board's screen. The Bluetooth "PAIR" page (the passkey the person
+// types into the phone) stays. The enrollment review pages (group join, direct
+// chat by code, people nearby) are drawn nowhere: since D-271 nobody compares
+// or approves them on the board, the session checks the match and the route
+// or the phone approves. The "PAIRING... / PAIRED - THIS BOARD / PAIRING
+// FAILED" row is off; the app shows all progress. Bench builds show both.
+inline constexpr bool kQuietPairingScreens = OPENTRAIL_V1_PRODUCTION != 0;
+
 }  // namespace opentrail::target::heltec_v4_bench

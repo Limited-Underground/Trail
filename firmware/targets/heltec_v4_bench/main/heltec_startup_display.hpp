@@ -151,6 +151,13 @@ public:
         std::uint64_t revision, const security_evaluation::EnrollmentReviewLayout&);
     [[nodiscard]] bool release_enrollment_review(std::uint64_t lease);
     [[nodiscard]] EnrollmentDisplayStatus enrollment_review_status() const { return review_; }
+    // D-388 (owner, 2026-12-22): V1 production firmware shows no enrollment
+    // review pages. Since D-271 nobody compares or approves them on the board
+    // (the route or the phone approves; the session checks the match), so a
+    // quiet owner runs the same lease and revisions without drawing them, and
+    // the normal view keeps updating underneath. Bench builds draw them.
+    void set_quiet_enrollment_review(bool quiet) { quiet_review_ = quiet; }
+    [[nodiscard]] bool quiet_enrollment_review() const { return quiet_review_; }
 
 private:
     enum class FactoryResetOverlay : std::uint8_t {
@@ -165,6 +172,7 @@ private:
     StartupDisplayPort& port_;
     EnrollmentDisplayStatus review_{};
     std::uint64_t last_review_lease_{};
+    bool quiet_review_{false};
     ui::SetupCode setup_code_{};
     StartupDisplayStatus status_{};
     StartupDisplayView view_{};

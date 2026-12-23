@@ -4299,6 +4299,30 @@ def test_v1_production_has_no_board_pair() -> None:
             "production chats do not wait for the messaging runtime")
 
 
+def test_v1_production_quiet_pairing_screens() -> None:
+    # D-388 (2026-12-22): a V1 production board draws no enrollment review
+    # pages and no pairing status row; the Bluetooth PAIR page stays. Review
+    # approval never depends on the display (the quiet owner still runs the
+    # lease and revisions; host-tested in heltec_startup_display_tests).
+    main = TARGET / "main"
+    policy = (main / "board_pair_policy.hpp").read_text(encoding="utf-8")
+    owner = DISPLAY_OWNER.read_text(encoding="utf-8")
+    application = SOURCE.read_text(encoding="utf-8").replace("\r\n", "\n")
+    require("inline constexpr bool kQuietPairingScreens = OPENTRAIL_V1_PRODUCTION != 0;" in policy,
+            "quiet pairing screens in V1 production only")
+    require("(!quiet_review_ && !port_.render_enrollment_review(layout))" in owner and
+            "(review_.lease && !quiet_review_)" in owner,
+            "a quiet review draws nothing and leaves the normal view updating")
+    require("g_startup_display.set_quiet_enrollment_review(opentrail::target::heltec_v4_bench::kQuietPairingScreens);\n"
+            "    observe_display_result(g_startup_display.start());" in application,
+            "the display owner is quiet before it starts")
+    require("opentrail::target::heltec_v4_bench::kQuietPairingScreens ? PairingLine::none :" in application,
+            "no pairing status row in production")
+    require("render_pairing_pin" in DISPLAY_OWNER.read_text(encoding="utf-8") and
+            application.count("kQuietPairingScreens") == 2,
+            "the Bluetooth PAIR page is untouched")
+
+
 def test_v1_production_nvs_encryption() -> None:
     # A11 step 2 (D-372): a V1 production image opens `nvs` and `ot_state`
     # with NVS encryption (HMAC key in eFuse KEY5); every other image refuses
@@ -4439,7 +4463,8 @@ def main() -> int:
              test_f5_exchange_fits_status_session_cap,
              test_f5_start_offer_repeats_while_attempt_open, test_f12_cut_hold_surface,
              test_radio_hal_spi_never_allocates_per_transfer, test_v1_production_radio_runtime,
-             test_v1_production_has_no_board_pair, test_v1_production_nvs_encryption, test_signed_usb_update_path)
+             test_v1_production_has_no_board_pair, test_v1_production_quiet_pairing_screens,
+             test_v1_production_nvs_encryption, test_signed_usb_update_path)
     for test in tests:
         test()
         print(f"PASS: {test.__name__}")
