@@ -45,7 +45,7 @@ One flat JSON object: string values only, no nested objects or arrays, at most 1
 
 Notes for each:
 
-- **`group.list`**: what the board holds now. `state` is `active` or `ended`; `admin` is true when this board administers the group; `members` is a count that includes the board. Read it after every `welcome`.
+- **`group.list`**: what the board holds now. `state` is `active`, `ended`, or `left` (the board was removed from a group someone else runs; only `group` and `state` are given then); `admin` is true when this board administers the group; `members` is a count that includes the board. Read it after every `welcome`.
 - **`group.create`**: a new group with the gateway as its only member and its administrator. A board holds at most 4 groups.
   - `off`: no positions in this group.
   - `optional`: each person chooses whether to share.
@@ -61,7 +61,7 @@ Notes for each:
 - **`group.send`**: sent as the administrator. `number` names the text for `group.delivery`; `sentTo` members have a connection to the gateway and `noPair` do not have one yet. `ok` means the board has taken the text, not that anyone has it. The gateway's own texts do not come back as `group_text`.
 - **`group.delivery`**: `delivered` counts boards that confirmed. It never means read.
 - **`group.end`**: ends the group for everyone. The board keeps the group, `ended`, while it tells the members. Repeating it is `ok`.
-- **`group.forget`**: clears an ended group from the board and frees its place. It also drops the keys used to tell the members, so do it once `group.delivery` with `"0"` shows them all told, or when no one is left to tell. An active group is `refused`; one the board does not hold is `not_found`.
+- **`group.forget`**: clears an `ended` or `left` group from the board and frees its place. It also drops the keys used to tell the members, so do it once `group.delivery` with `"0"` shows them all told, or when no one is left to tell. An active group is `refused`; one the board does not hold is `not_found`.
 
 ### Members in `group.roster`
 
@@ -94,7 +94,7 @@ Every command gets one result with its `id`, at most 2 KB. The server does not a
 | `unsupported` | This gateway does not have the command. | Hide the feature for this gateway. |
 | `invalid` | A field is missing, malformed or out of range. | Fix it; do not resend. |
 | `not_found` | The board does not hold this group, or no longer knows this `number`. | Read `group.list`. |
-| `not_admin` | The board is in the group but does not administer it. | Do not offer it. |
+| `not_admin` | The board does not administer this group. For `invite`, `remove`, `send` and `end`. | Do not offer it. |
 | `refused` | Not possible in the group's present state: an ended group, or removing the gateway. | Read `group.list` and show why. |
 | `full` | No place: 4 groups on the board, 6 members in the group, or no message records left. | Say so. |
 | `busy` | Someone is joining this group now, the last invite names an older roster and has not expired, or too many commands wait. | Try again with a new `id`, within 3 minutes. |
@@ -105,7 +105,7 @@ A message the gateway cannot read as a command with a valid `id` gets no result.
 
 ## Repeats and restarts
 
-- The gateway remembers the results of the last 8 commands that change something. The same `id` again gets the same result and is not run again.
+- The gateway remembers the results of the last 8 commands that change something (`create`, `remove`, `send`, `end`, `forget`). The same `id` again gets the same result and is not run again.
 - No result after 10 s, or the link dropped: send the same command with the same `id`.
 - The memory ends when the board restarts, which the server sees as a new `boot`. A command without a result is then unknown. Read `group.list` (and `group.roster`) to see whether it took effect, and do not resend `group.create` or `group.send` blindly: it could make a second group or send the text twice.
 - Commands run one at a time, in order. Up to 4 can wait; one more gets `busy`.
