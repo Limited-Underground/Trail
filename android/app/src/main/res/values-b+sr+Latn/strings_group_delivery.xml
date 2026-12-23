@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-23 (group delivery lines, D-377). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="group_delivery_sending">Šalje se</string>
+    <string name="group_delivery_no_one_else">Nije poslato: u ovoj grupi nema nikog drugog</string>
+    <string name="group_delivery_no_member_connected">Nije poslato: nijedan član još nije povezan sa vašim uređajem</string>
+    <string name="group_delivery_delivered">Isporučeno</string>
+    <string name="group_delivery_not_delivered">Nije isporučeno</string>
+    <string name="group_delivery_not_confirmed">Isporuka nije potvrđena</string>
+    <string name="group_delivery_rest_not_confirmed">za ostale nije potvrđeno</string>
+    <string name="group_delivery_not_delivered_yet">Još nije isporučeno</string>
+    <plurals name="group_delivery_to_all">
+        <item quantity="one">Isporučeno svima (%d)</item>
+        <item quantity="few">Isporučeno svima (%d)</item>
+        <item quantity="other">Isporučeno svima (%d)</item>
+    </plurals>
+    <plurals name="group_delivery_of">
+        <item quantity="one">Isporučeno %1$d od %2$d</item>
+        <item quantity="few">Isporučeno %1$d od %2$d</item>
+        <item quantity="other">Isporučeno %1$d od %2$d</item>
+    </plurals>
+    <plurals name="group_delivery_of_still_sending">
+        <item quantity="one">Isporučeno %1$d od %2$d, još se šalje</item>
+        <item quantity="few">Isporučeno %1$d od %2$d, još se šalje</item>
+        <item quantity="other">Isporučeno %1$d od %2$d, još se šalje</item>
+    </plurals>
+    <plurals name="group_delivery_sending_to">
+        <item quantity="one">Šalje se (%d)</item>
+        <item quantity="few">Šalje se (%d)</item>
+        <item quantity="other">Šalje se (%d)</item>
+    </plurals>
+    <plurals name="group_delivery_failed">
+        <item quantity="one">%d nije isporučeno</item>
+        <item quantity="few">%d nisu isporučena</item>
+        <item quantity="other">%d nije isporučeno</item>
+    </plurals>
+    <plurals name="group_delivery_waiting">
+        <item quantity="one">%d čeka</item>
+        <item quantity="few">%d čekaju</item>
+        <item quantity="other">%d čeka</item>
+    </plurals>
+    <plurals name="group_delivery_not_connected">
+        <item quantity="one">%d član još nije povezan</item>
+        <item quantity="few">%d člana još nisu povezana</item>
+        <item quantity="other">%d članova još nije povezano</item>
+    </plurals>
+</resources>
