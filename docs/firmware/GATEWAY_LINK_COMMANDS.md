@@ -1,0 +1,138 @@
+# Gateway link commands (dev-1)
+
+How MeshTrail Server runs a group through its gateway board: the commands the server sends, the board's answers, and the events the board sends when a group changes. It adds to the development link dev-0 (Trail-Server `docs/contracts/gateway-link-dev.md`), which still defines the connection, `hello`, `ping`, `position`, `group_text`, `ack` and `error`. The board side is [the gateway build](GATEWAY_BUILD_PROFILE.md).
+
+**Status:** contract, 2026-12-23 (OT-0644). The board does not answer commands yet; OT-0645 builds it, in the gateway image only.
+
+## What stays on the board
+
+The gateway board is the group's administrator. Its identity key signs every roster and invite, and it holds the keys it shares with each member. None of these ever go over this link. The server sends an intent ("remove this member") and gets the outcome.
+
+There is no single group key in MeshTrail: each two members share their own pair keys. So there is no key to hand to the server and none to change for everyone when a member goes (see `group.remove`).
+
+The link is as open as dev-0: plain, LAN only, no sign-in. With commands, whoever controls the server end can run the gateway's groups. Server ownership (G-1 in the build profile) and link security must be in place before this leaves development. Until then the server must not offer these commands to everyone who can open its public map.
+
+## Versions
+
+- The gateway's `hello` gains two fields. A dev-0 server ignores them.
+  - `protocol`: `"dev-1"`.
+  - `boot`: 8 lowercase hex characters, new each time the board starts.
+- A server that knows this contract answers `welcome` with `protocol: "dev-1"`. It sends commands only to a gateway whose `hello` said `dev-1`.
+- The gateway sends `event` messages only after a `welcome` that said `dev-1`.
+- New commands and new optional fields can be added within dev-1. A gateway answers a command it does not have with `unsupported`; both sides ignore fields they do not know.
+
+## Commands
+
+```json
+{"type":"command","id":"c-1041","command":"group.send","group":"8123456789012345678","text":"Meet at the gate"}
+```
+
+One flat JSON object: string values only, no nested objects or arrays, at most 1000 bytes. `\u` escapes are accepted. `id` is 1 to 64 printable ASCII characters without spaces, quotes or backslashes, chosen by the server and never used for another command.
+
+`group` is the group id in decimal, always as a string: it is a 64-bit number and does not survive as a JSON number. `member` is the whole member key, 64 lowercase hex characters.
+
+| `command` | Fields | Result fields when `ok` is true |
+|---|---|---|
+| `group.list` | none | `groups`: up to 4 of `{group, name, rule, state, admin, version, members}` |
+| `group.create` | `name` (1 to 47 bytes), `rule` (`off`, `optional` or `required`) | `group`, `version` |
+| `group.invite` | `group`, `label` (optional, 1 to 47 bytes: who is inviting, shown on the joining phone; the gateway's name if left out) | `group`, `code`, `expiresIn` |
+| `group.roster` | `group` | `group`, `name`, `rule`, `state`, `version`, `members` (below) |
+| `group.remove` | `group`, `member` | `group`, `version` |
+| `group.send` | `group`, `text` (1 to 80 bytes UTF-8) | `group`, `number`, `sentTo`, `noPair` |
+| `group.delivery` | `group`, `number` (decimal string, from `group.send`; `"0"` asks how far the group's end went) | `group`, `number`, `delivered`, `total`, `failed`, `noPair` |
+| `group.end` | `group` | `group`, `version` |
+| `group.forget` | `group` | `group` |
+
+Notes for each:
+
+- **`group.list`**: what the board holds now. `state` is `active` or `ended`; `admin` is true when this board administers the group; `members` is a count that includes the board. Read it after every `welcome`.
+- **`group.create`**: a new group with the gateway as its only member and its administrator. A board holds at most 4 groups.
+  - `off`: no positions in this group.
+  - `optional`: each person chooses whether to share.
+  - `required`: sharing is a condition of being in the group.
+
+  The rule and the name are signed into the group and cannot be changed afterwards.
+- **`group.invite`**: `code` is exactly the text a phone administrator shows today, `MESHTRAIL-INVITE-1:` and up to 383 base64url characters. Draw it as a QR code, and offer the same text to copy and paste. There is no shorter code: MeshTrail has none today.
+  - `expiresIn` is whole seconds from this answer. An invite lives 180 s. A phone that scanned it in time may finish joining after it ends.
+  - One invite is live per group. Asking again returns the same code with the time left; its first `label` stays.
+  - The joining phone's board must be in LoRa range of the gateway. The gateway admits it with nothing to press; the joining person confirms on their own phone.
+  - Up to 6 members in a group, the gateway included.
+- **`group.remove`**: the gateway signs a new roster without the member and sends it to every member's board. From that moment the gateway sends the removed member nothing. Each other member stops when the new roster reaches its board, so one that is out of range may still send to the removed member until then. Removing someone who is not on the roster is `ok`, so a repeat is harmless. The gateway cannot remove itself; use `group.end`.
+- **`group.send`**: sent as the administrator. `number` names the text for `group.delivery`; `sentTo` members have a connection to the gateway and `noPair` do not have one yet. `ok` means the board has taken the text, not that anyone has it. The gateway's own texts do not come back as `group_text`.
+- **`group.delivery`**: `delivered` counts boards that confirmed. It never means read.
+- **`group.end`**: ends the group for everyone. The board keeps the group, `ended`, while it tells the members. Repeating it is `ok`.
+- **`group.forget`**: clears an ended group from the board and frees its place. It also drops the keys used to tell the members, so do it once `group.delivery` with `"0"` shows them all told, or when no one is left to tell. An active group is `refused`; one the board does not hold is `not_found`.
+
+### Members in `group.roster`
+
+```json
+{"member":"<64 hex>","name":"Ana","role":"member","connected":true,"heardAgo":42}
+```
+
+| Field | Meaning |
+|---|---|
+| `member` | The member key, as in `position` and `group_text`. |
+| `name` | The name signed into the roster, 1 to 32 bytes. |
+| `role` | `admin` or `member`. The gateway itself is the `admin` of a group it runs. |
+| `connected` | The gateway and this member have keys for each other. Left out for the gateway itself. |
+| `heardAgo` | Seconds since the gateway last heard this member. Left out when it has not since it started. |
+| `rssi`, `snr`, `battery`, `kind` | Reserved, all optional: signal of the last frame, battery percent, and device type. The first version leaves all four out: the board does not keep signal by member, and members do not send battery or device type to a group. |
+
+Leave a field that is not there out of the screen, or show it as unknown. Do not show it as zero.
+
+## Results
+
+```json
+{"type":"result","id":"c-1041","ok":true,"group":"8123456789012345678","number":"17","sentTo":3,"noPair":0}
+{"type":"result","id":"c-1041","ok":false,"code":"not_admin"}
+```
+
+Every command gets one result with its `id`, at most 2 KB. The server does not acknowledge it. `group` and `number` are strings; `ok`, `admin` and `connected` are booleans; the rest are numbers or strings as shown.
+
+| `code` | Meaning | What the server does |
+|---|---|---|
+| `unsupported` | This gateway does not have the command. | Hide the feature for this gateway. |
+| `invalid` | A field is missing, malformed or out of range. | Fix it; do not resend. |
+| `not_found` | The board does not hold this group, or no longer knows this `number`. | Read `group.list`. |
+| `not_admin` | The board is in the group but does not administer it. | Do not offer it. |
+| `refused` | Not possible in the group's present state: an ended group, or removing the gateway. | Read `group.list` and show why. |
+| `full` | No place: 4 groups on the board, 6 members in the group, or no message records left. | Say so. |
+| `busy` | Someone is joining this group now, the last invite names an older roster and has not expired, or too many commands wait. | Try again with a new `id`, within 3 minutes. |
+| `unavailable` | The board cannot do it now (starting, or its identity is in use for a pairing). Nothing changed. | Try again with a new `id`. |
+| `uncertain` | The change may or may not have been saved. | Read `group.list` or `group.roster` before trying again. |
+
+A message the gateway cannot read as a command with a valid `id` gets no result.
+
+## Repeats and restarts
+
+- The gateway remembers the results of the last 8 commands that change something. The same `id` again gets the same result and is not run again.
+- No result after 10 s, or the link dropped: send the same command with the same `id`.
+- The memory ends when the board restarts, which the server sees as a new `boot`. A command without a result is then unknown. Read `group.list` (and `group.roster`) to see whether it took effect, and do not resend `group.create` or `group.send` blindly: it could make a second group or send the text twice.
+- Commands run one at a time, in order. Up to 4 can wait; one more gets `busy`.
+
+## Events
+
+```json
+{"type":"event","id":"e-1f2e3d4c-7","event":"member.joined","group":"8123456789012345678","version":3,"member":"<64 hex>","name":"Ana"}
+```
+
+| `event` | When | Fields besides `id` |
+|---|---|---|
+| `member.joined` | Someone was added to a group the gateway holds | `group`, `version`, `member`, `name` |
+| `member.left` | Someone left or was removed | `group`, `version`, `member`, `name` |
+| `group.ended` | The group ended | `group`, `version` |
+
+The server answers `ack` with the same `id`, as for a `group_text`; the gateway resends until it does. Events cover changes while the board runs. After every `welcome`, `group.list` and `group.roster` are the truth.
+
+## The same code as a phone administrator
+
+| Command | What a phone administrator uses today |
+|---|---|
+| `group.create` | Create (OTGC 2) |
+| `group.invite` | Invite and Read Invite (OTGC 5 and 6); the text form is the app's |
+| `group.list`, `group.roster` | Read Roster (OTGC 4) and Group Pairs (OTGC 15) |
+| `group.send`, `group.delivery` | Send Group Text and Group Delivery (OTGC 10 and 12) |
+| `group.end`, `group.forget` | End Group and Forget Group (OTGC 9 and 16) |
+| `group.remove` | **No phone command yet.** The board already does it when a member asks to leave (D-337): the same signed roster without that member. |
+
+The gateway calls the group owner that serves the phone, on the same task and storage. There is no second group implementation.
