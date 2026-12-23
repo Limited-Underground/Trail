@@ -618,6 +618,40 @@ class V1EndRemoveBlockTest {
         assertTrue(h.sent.none { it.second == CompanionDirectCommand.ReadStart })
     }
 
+    /** D-346: the phone's memory of whom it shares with, kept in memory for the test. */
+    private class SharingInMemory : V1RememberedSharingStorage {
+        var lines: Set<String> = emptySet()
+        override fun load() = lines
+        override fun save(lines: Set<String>): Boolean { this.lines = lines; return true }
+    }
+
+    @Test
+    fun removeAndBlockFromContactsForgetTheRememberedSharing() {
+        V1RememberedSharing.reset()
+        try {
+            V1RememberedSharing.attach(SharingInMemory())
+            val h = Harness()
+            h.session.connected(); h.drainReads()
+            h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+            V1RememberedSharing.remember(peer)
+            assertTrue(h.session.submit(V1DirectAction.RemoveContact(peer)))
+            // Refused: nothing changes.
+            h.answer(plainOf(CompanionDirectOperation.FORGET, CompanionDirectStatus.REFUSED))
+            assertTrue(V1RememberedSharing.shares(peer))
+            assertTrue(h.session.submit(V1DirectAction.RemoveContact(peer)))
+            h.answer(plainOf(CompanionDirectOperation.FORGET))
+            assertFalse(V1RememberedSharing.shares(peer))
+
+            h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+            V1RememberedSharing.remember(peer)
+            assertTrue(h.session.submit(V1DirectAction.BlockContact(h.store.contacts.all().single())))
+            h.answer(plainOf(CompanionDirectOperation.BLOCK_KEY))
+            assertFalse(V1RememberedSharing.shares(peer))
+        } finally {
+            V1RememberedSharing.reset()
+        }
+    }
+
     @Test
     fun removeAsksTheDeviceFirst() {
         val h = Harness()
