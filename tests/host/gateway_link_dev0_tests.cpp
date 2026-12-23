@@ -40,6 +40,8 @@ void test_messages() {
            "firmware cut to 64 bytes");
     n = encode_ping(buf, sizeof buf);
     expect(text_of(buf, n) == R"({"type":"ping"})", "ping");
+    expect(!ping_due(1000, 1000) && !ping_due(1000, 30999) && ping_due(1000, 31000), "ping after 30 s of silence");
+    expect(!ping_due(5000, 4000), "no ping when the last send is ahead of the clock read");
 
     const auto member = key_of(0x10);
     char name[kNameBytes];

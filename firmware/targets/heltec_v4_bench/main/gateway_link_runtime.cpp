@@ -163,6 +163,7 @@ void run_link(int sock) {
     const auto size = gw::encode_hello(hello.data(), hello.size(), OPENTRAIL_GATEWAY_NAME, firmware);
     if (size == 0 || !send_frame(sock, gw::kOpText, reinterpret_cast<const std::uint8_t*>(hello.data()), size)) return;
     g_links.fetch_add(1);
+    std::uint64_t last_sent = now_ms();  // our last JSON message (WebSocket pongs do not count)
     std::array<std::uint8_t, kReceiveBytes> in{};
     std::size_t have = 0;
     timeval poll{0, 200000};
@@ -182,7 +183,16 @@ void run_link(int sock) {
                 if (!send_frame(sock, gw::kOpText, reinterpret_cast<const std::uint8_t*>(json.data()), json_size))
                     return;
                 g_sent.fetch_add(1);
+                last_sent = now_ms();
             }
+        }
+        if (g_welcomed.load() && gw::ping_due(last_sent, now_ms())) {
+            std::array<char, 32> ping{};
+            const auto ping_size = gw::encode_ping(ping.data(), ping.size());
+            if (ping_size == 0 ||
+                !send_frame(sock, gw::kOpText, reinterpret_cast<const std::uint8_t*>(ping.data()), ping_size))
+                return;
+            last_sent = now_ms();
         }
         const auto n = recv(sock, in.data() + have, in.size() - have, 0);
         if (n == 0) return;  // closed
