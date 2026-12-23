@@ -544,22 +544,43 @@ class V1DirectConversations(
         val conversation = conversation(binding)?.takeIf { it.composerEnabled } ?: return null
         val list = messages[binding] ?: return null
         val now = elapsedMillis()
+        giveUpOld(list, now)
+        return dueIndexes(list, now).firstNotNullOfOrNull { resend(conversation, binding, list, it, now) }
+    }
+
+    /** The sent texts to go again now, in the order they go. */
+    private fun dueIndexes(list: List<V1DirectMessage>, now: Long): List<Int> {
         // I-322: while the device holds back a quick status, other texts wait, so the status is the
         // first thing the device takes once it is free.
         val statusHeld = list.any { it.retrying && it.heldSinceMillis > 0L && V1SendPause.alwaysSent(it.text) }
-        giveUpOld(list, now)
         // The oldest sent text not known to be at the other device: on its way (null or queued), failed or unconfirmed.
         val head = list.indexOfFirst { ordered(it, now) }
-        for (i in list.indices) {
+        return list.indices.filter { i ->
             val m = list[i]
-            if (!m.retrying || m.delivery == null || m.delivery == CompanionDirectDelivery.QUEUED) continue
-            if (statusHeld && !V1SendPause.alwaysSent(m.text)) continue
-            if (ordered(m, now) && i != head) continue
-            if (now < m.nextAttemptMillis) continue
-            return resend(conversation, binding, list, i, now) ?: continue
+            m.retrying && m.delivery != null && m.delivery != CompanionDirectDelivery.QUEUED &&
+                (!statusHeld || V1SendPause.alwaysSent(m.text)) && (!ordered(m, now) || i == head) &&
+                now >= m.nextAttemptMillis
         }
-        return null
     }
+
+    /** I-511: a text of a Ready chat that did not reach the other device goes again now. */
+    fun resendReady(): Boolean {
+        val now = elapsedMillis()
+        return conversations.any { chat ->
+            val list = messages[chat.binding].orEmpty()
+            chat.composerEnabled && dueIndexes(list, now).any { list[it].delivery != CompanionDirectDelivery.DELIVERED }
+        }
+    }
+
+    /** I-511: a text the device took less than a minute ago is on its way, and others wait behind it. */
+    fun othersWaitBehind(binding: CompanionDirectBinding): Boolean {
+        val now = elapsedMillis()
+        val list = messages[binding].orEmpty()
+        return list.any { it.outgoing && it.delivery == CompanionDirectDelivery.QUEUED && it.takenAtMillis > 0L &&
+            now - it.takenAtMillis < DIRECT_NO_ANSWER_MILLIS } &&
+            list.any { it.retrying && (it.delivery == CompanionDirectDelivery.FAILED || it.delivery == CompanionDirectDelivery.UNCONFIRMED) }
+    }
+
 
     /**
      * I-351: a sent text still to reach the other device, which keeps its place in the send order. One the device has

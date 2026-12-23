@@ -222,8 +222,8 @@ class V1EndRemoveBlockTest {
         assertEquals(1, walk.asked)
         assertTrue(walk.went.isEmpty())
         walk.inRange = true
-        walk.run(60)
-        assertEquals(listOf("one", "two", "three", "four"), walk.went, "all within a minute, in order; went after ${walk.wentAfter} s")
+        walk.run(30)
+        assertEquals(listOf("one", "two", "three", "four"), walk.went, "all within 30 seconds, in order; went after ${walk.wentAfter} s")
         assertTrue(V1RestartStep.CHAT_BACK in walk.steps)
         walk.run(600)
         assertEquals(4, walk.went.size, "each once")
