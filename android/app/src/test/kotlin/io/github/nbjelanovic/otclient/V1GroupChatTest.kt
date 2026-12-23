@@ -202,7 +202,7 @@ class V1GroupChatTest {
         // I-446: every other member has left; nobody to connect with, so it says there's no one else.
         h.session.sendText(5uL, "Anyone?")
         h.reply(sendResult(5uL, 20u, total = 0, noPair = 0))
-        assertEquals(GROUP_TEXT_NO_OTHER_MEMBERS, V1GroupChatRules.deliveryText(h.store.messages.last()))
+        assertEquals("Not sent: there's no one else in this group", V1GroupChatRules.deliveryText(h.store.messages.last()))
     }
 
     @Test fun aTextPastTheWatchWaitsForItsMembersAndIsAskedAboutNowAndThen() {
@@ -609,6 +609,16 @@ class V1GroupChatTest {
         assertEquals("Not delivered", V1GroupChatRules.deliveryText(
             sent.with(CompanionGroupDelivery(5uL, 1u, 1, 0, 0, 1), true)))
         assertEquals("Delivered", V1GroupChatRules.deliveryText(sent.with(CompanionGroupDelivery(5uL, 1u, 1, 0, 1, 0), true)))
+        // Every delivery line comes from strings_group_delivery.xml; the English reads as before.
+        fun line(d: CompanionGroupDelivery?, final: Boolean) =
+            V1GroupChatRules.deliveryText(if (d == null) V1GroupChatMessage(1, 5uL, false, "", "x", 0L, 1u) else sent.with(d, final))
+        assertEquals("Sending", line(null, false))
+        assertEquals("Not sent: no member is connected with your device yet", line(CompanionGroupDelivery(5uL, 1u, 0, 2), true))
+        assertEquals("Delivered to all 3", line(CompanionGroupDelivery(5uL, 1u, 3, 0, 3, 0), true))
+        assertEquals("Delivery not confirmed", line(CompanionGroupDelivery(5uL, 1u, 3, 0, 0, 0), true))
+        assertEquals("Delivered to 1 of 3 · not confirmed for the rest", line(CompanionGroupDelivery(5uL, 1u, 3, 0, 1, 0), true))
+        assertEquals("Delivered to 1 of 3, still sending", line(CompanionGroupDelivery(5uL, 1u, 3, 0, 1, 0), false))
+        assertEquals("Sending to 3 · 2 members not connected yet", line(CompanionGroupDelivery(5uL, 1u, 3, 2), false))
         val help = V1GroupChatMessage(2, 5uL, true, "aa00000000000000", "Need assistance", 0L, 2u)
         assertTrue(help.assistance)
         assertEquals(help, V1GroupChatUnread.pendingAssistance(listOf(help), emptyMap()))

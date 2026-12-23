@@ -114,8 +114,19 @@ internal const val GROUP_COMING_MS = 15_000L
 /** How long after an "unavailable" answer the device is asked about group texts again (same connection). */
 internal const val GROUP_UNAVAILABLE_RETRY_MS = 30_000L
 
-/** I-446: a group text with no other member in the group to go to. */
-internal const val GROUP_TEXT_NO_OTHER_MEMBERS = "Not sent: there's no one else in this group"
+/**
+ * The words of a sent group text's delivery line, from the app's string resources (ten languages). [AndroidResources]
+ * is the app's; the tests read the English resource file.
+ */
+internal interface V1GroupDeliveryWords {
+    fun text(id: Int): String
+    fun plural(id: Int, count: Int, vararg args: Any): String
+
+    class AndroidResources(private val resources: android.content.res.Resources) : V1GroupDeliveryWords {
+        override fun text(id: Int): String = resources.getString(id)
+        override fun plural(id: Int, count: Int, vararg args: Any): String = resources.getQuantityString(id, count, *args)
+    }
+}
 
 internal object V1GroupChatRules {
     const val HISTORY_LIMIT = 200
@@ -159,26 +170,30 @@ internal object V1GroupChatRules {
         return groupMemberLine(member, thisPhoneAdministers)
     }
 
-    /** What happened to a sent text, in plain words. */
-    fun deliveryText(message: V1GroupChatMessage): String {
-        val d = message.delivery ?: return "Sending"
-        val noPair = if (d.noPair == 0) "" else " · ${d.noPair} " + (if (d.noPair == 1) "member" else "members") + " not connected yet"
+    /** What happened to a sent text, in plain words, in the app's language (strings_group_delivery.xml). */
+    fun deliveryText(message: V1GroupChatMessage, words: V1GroupDeliveryWords): String {
+        val d = message.delivery ?: return words.text(R.string.group_delivery_sending)
         // I-446: with every other member gone there is no one to send to; say so, not that no one is connected.
-        if (d.total == 0 && d.noPair == 0) return GROUP_TEXT_NO_OTHER_MEMBERS
-        if (d.total == 0) return "Not sent: no member is connected with your device yet"
-        val main = when {
-            d.delivered == d.total -> if (d.total == 1) "Delivered" else "Delivered to all ${d.total}"
-            d.failed == d.total -> "Not delivered"
-            d.delivered + d.failed == d.total -> "Delivered to ${d.delivered} of ${d.total} · ${d.failed} not delivered"
-            message.deliveryFinal && d.delivered == 0 -> "Delivery not confirmed"
-            message.deliveryFinal -> "Delivered to ${d.delivered} of ${d.total} · not confirmed for the rest"
-            message.waiting -> (if (d.delivered > 0) "Delivered to ${d.delivered} of ${d.total}" else "Not delivered yet") +
-                (if (d.failed > 0) " · ${d.failed} not delivered" else "") +
-                " · ${d.total - d.delivered - d.failed} waiting"
-            d.delivered > 0 -> "Delivered to ${d.delivered} of ${d.total}, still sending"
-            else -> "Sending to ${d.total}"
+        if (d.total == 0 && d.noPair == 0) return words.text(R.string.group_delivery_no_one_else)
+        if (d.total == 0) return words.text(R.string.group_delivery_no_member_connected)
+        fun of() = words.plural(R.plurals.group_delivery_of, d.total, d.delivered, d.total)
+        fun failed() = words.plural(R.plurals.group_delivery_failed, d.failed, d.failed)
+        val parts = when {
+            d.delivered == d.total -> listOf(if (d.total == 1) words.text(R.string.group_delivery_delivered)
+                else words.plural(R.plurals.group_delivery_to_all, d.total, d.total))
+            d.failed == d.total -> listOf(words.text(R.string.group_delivery_not_delivered))
+            d.delivered + d.failed == d.total -> listOf(of(), failed())
+            message.deliveryFinal && d.delivered == 0 -> listOf(words.text(R.string.group_delivery_not_confirmed))
+            message.deliveryFinal -> listOf(of(), words.text(R.string.group_delivery_rest_not_confirmed))
+            message.waiting -> listOfNotNull(
+                if (d.delivered > 0) of() else words.text(R.string.group_delivery_not_delivered_yet),
+                failed().takeIf { d.failed > 0 },
+                (d.total - d.delivered - d.failed).let { words.plural(R.plurals.group_delivery_waiting, it, it) })
+            d.delivered > 0 -> listOf(words.plural(R.plurals.group_delivery_of_still_sending, d.total, d.delivered, d.total))
+            else -> listOf(words.plural(R.plurals.group_delivery_sending_to, d.total, d.total))
         }
-        return main + noPair
+        val noPair = if (d.noPair == 0) null else words.plural(R.plurals.group_delivery_not_connected, d.noPair, d.noPair)
+        return (parts + listOfNotNull(noPair)).joinToString(" · ")
     }
 
     /**
