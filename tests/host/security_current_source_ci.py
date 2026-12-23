@@ -609,11 +609,11 @@ def run(output, cached_component=None, part="all"):
                 return build
             removed = group_nearby_mutants.run(
                 output / "group_nearby_mutants", without_check("group_nearby_tests", nearby_sources, nearby_includes),
-                workers=4)
+                workers=4, env=env)
             removed.update(group_nearby_mutants.run(
                 output / "group_nearby_board_mutants",
                 without_check("group_nearby_board_tests", board_sources, board_includes, board_defines),
-                workers=4, mutants=group_nearby_mutants.BOARD_MUTANTS))
+                workers=4, mutants=group_nearby_mutants.BOARD_MUTANTS, env=env))
             result["suites"]["group_nearby_mutants"] = {"cases": removed}
             print(f"PASS {len(removed)} removed security checks each fail the groups nearby suites", flush=True)
             crypto_objects.pop()

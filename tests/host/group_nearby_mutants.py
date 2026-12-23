@@ -124,9 +124,10 @@ BOARD_MUTANTS = (
 )
 
 
-def run(directory, build, workers=1, mutants=MUTANTS):
+def run(directory, build, workers=1, mutants=MUTANTS, env=None):
     """build(original, mutated, name) -> the test program with that one file
-    replaced. Returns the scenario each removed check broke."""
+    replaced. env is the one the suites run with (the compiler's own runtime
+    first). Returns the scenario each removed check broke."""
     directory.mkdir(parents=True, exist_ok=True)
 
     def one(mutant):
@@ -136,7 +137,8 @@ def run(directory, build, workers=1, mutants=MUTANTS):
             raise RuntimeError(f"mutant_out_of_date: {name}")
         mutated = directory / (name + ".cpp")
         mutated.write_text(text.replace(check, without), encoding="utf-8", newline="\n")
-        done = subprocess.run([str(build(ROOT / path, mutated, name))], capture_output=True, text=True, timeout=60)
+        done = subprocess.run([str(build(ROOT / path, mutated, name))], capture_output=True, text=True, timeout=60,
+                              env=env)
         # A failed CHECK, not a crash or a program that did not run.
         if done.returncode != 1 or not done.stderr.startswith("FAIL "):
             raise RuntimeError(f"check_not_covered: {name}: {done.returncode} {done.stdout}{done.stderr}")
