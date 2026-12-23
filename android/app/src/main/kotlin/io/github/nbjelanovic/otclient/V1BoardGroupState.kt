@@ -54,6 +54,8 @@ data class V1BoardGroupSummary(
     val distrusted: Boolean,
     /** I-158 / D-231: the administrator ended the group for everyone; nothing more goes. */
     val ended: Boolean = false,
+    /** I-505: the group's name from its signed roster; empty when the roster has none. */
+    val name: String = "",
 ) {
     /** The group is live on this device: neither removed from it nor ended. */
     val active get() = !distrusted && !ended
