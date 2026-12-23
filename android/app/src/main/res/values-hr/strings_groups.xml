@@ -42,4 +42,9 @@
     <string name="group_row_ended">Završena</string>
     <string name="group_row_removed">Uklonjena s ovog uređaja</string>
     <string name="group_row_leaving">Izlazak u tijeku</string>
+    <plurals name="group_texts_coming">
+        <item quantity="one">%1$d poruka od %2$s još stiže</item>
+        <item quantity="few">%1$d poruke od %2$s još stižu</item>
+        <item quantity="other">%1$d poruka od %2$s još stiže</item>
+    </plurals>
 </resources>

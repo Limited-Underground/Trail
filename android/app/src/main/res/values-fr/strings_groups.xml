@@ -42,4 +42,9 @@
     <string name="group_row_ended">Terminé</string>
     <string name="group_row_removed">Retiré de cet appareil</string>
     <string name="group_row_leaving">Départ en cours</string>
+    <plurals name="group_texts_coming">
+        <item quantity="one">%1$d message de %2$s encore en route</item>
+        <item quantity="other">%1$d messages de %2$s encore en route</item>
+        <item quantity="many">%1$d messages de %2$s encore en route</item>
+    </plurals>
 </resources>

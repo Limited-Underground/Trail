@@ -91,6 +91,12 @@ internal class BleConfigurationSession(
         send = { exchange, payload -> transmit(CompanionGroupConfigurationCodec.REQUEST_KIND, exchange, payload) },
         changed = { update(state.copy(busy = busy)) },
         onReceived = onGroupReceived,
+        comingGroups = {
+            val compatibility = state.compatibility
+            if (compatibility == null || compatibility.verdict == V1CompatibilityVerdict.CHECKING ||
+                !compatibility.has(CompanionFeature.GROUP_COMING)) emptyList()
+            else boardGroupState().groups.filter { it.active }.map { it.groupId }
+        },
     ) else null
     private val direct: BleDirectSession? = if (groups != null && directChat != null) BleDirectSession(
         store = directChat,
