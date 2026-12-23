@@ -65,6 +65,13 @@ Secure boot and flash encryption share the board's 6 eFuse key blocks. Here: 3 f
 
 Signing happens on the owner's PC, offline. The build makes an unsigned image, and the owner signs it with `espsecure` using the key from the drive, then removes the drive. A session (Claude, Codex or a person) can prepare the unsigned image and the steps but never handles the key.
 
+## Known gaps
+
+- **The production boot self-check is shorter (A11 step 2, OT-0610).** A V1 production image skips the in-memory reboot part of `run_companion_authorization_storage_self_check()`. It runs only the admission check (`run_ordinary_storage_self_check()`: the closed-target preflight must stop exactly at the unimplemented OAP0 protected store).
+  - Reason: the full check's first gate expects NVS encryption to be off. Its source, `companion_authorization_storage.cpp`, is pinned historical evidence (OTRBC0 raw-byte checkout), so it must stay byte-identical and cannot learn the production case.
+  - The skipped part is component logic, the same in every build; bench builds and the host tests still run it.
+  - **The step 4 rehearsal and the step 5 dry run must check this:** the production image logs `companion boot self-check PASS` with NVS encryption on.
+
 ## Recommended order
 
 1. **Product target.** Make a firmware target where `OPENTRAIL_V1_PRODUCTION=ON` builds: the radio, chats, groups and pairing without the Link Test switch, with the #301 guards still refusing every bench switch. Host tests and both builds. *PC only.*
