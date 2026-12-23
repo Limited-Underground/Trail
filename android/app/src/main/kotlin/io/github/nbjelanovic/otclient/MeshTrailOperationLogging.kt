@@ -77,7 +77,7 @@ internal class MeshTrailOperationLogging private constructor(context: Context) {
     fun recordDeviceParameters(snapshot: CompanionDeviceParameters) {
         val seconds = seconds()
         val entries = meshTrailParameterEntries(snapshot)
-        enqueue { store?.appendBatch(seconds, entries) }
+        enqueue { store?.recordReadings(seconds, entries) }
     }
 
     suspend fun exportText(): String? = suspendCancellableCoroutine { continuation ->

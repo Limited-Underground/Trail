@@ -132,8 +132,9 @@ class V1GroupChatTest {
         h.reply(message(boot = 7u, serial = 2u, text = "Hi", number = 4u))
         h.session.poll()
         h.reply(message(boot = 7u, serial = 3u, text = "Later", number = 5u))
+        h.store.newBoard()
         assertEquals(listOf("NEW_BOOT 0 0", "SHOWN_QUIETLY 1 4", "NONE_LEFT 1 0", "OLD_SERIAL 1 4", "SAME_TEXT 2 4",
-            "SHOWN 3 5"), steps)
+            "SHOWN 3 5", "CLEARED_NEW_SETUP 0 0"), steps)
         // The support log takes exactly these and never a text.
         val kind = MeshTrailLogKind.GROUP_READ
         assertTrue(V1GroupReadStep.entries.all { kind.accepts("$it serial=4294967295 number=0") })

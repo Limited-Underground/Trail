@@ -15,6 +15,10 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.zip.CRC32
 
 private const val SEGMENT_BYTES = 32 * 1024
+/** I-504: the board's readings have segments of their own, half the size, so they never push an event out. */
+private const val READING_SEGMENT_BYTES = SEGMENT_BYTES / 2
+/** The app reads the board every few seconds; the log keeps one set of readings per this long. */
+private const val READING_INTERVAL_SECONDS = 30L
 private const val MAX_VALUE_CHARS = 320
 private const val UNSIGNED = "(0|[1-9][0-9]{0,9})"
 private const val SIGNED = "(0|-?[1-9][0-9]{0,3})"
@@ -85,6 +89,7 @@ internal enum class MeshTrailLogKind(val label: String, private val shape: Regex
     ACTION_REFUSED("Device action refused", enumChoices(V1ActionGuard.entries)),
     /** I-373: the steps of a chat started again, by name only (no key, name or code). */
     CHAT_RESTART("Chat restart", enumChoices(V1RestartStep.entries)),
+    /** Board readings from here on ([reading]): a new event kind goes above this line. */
     PARAMETERS("Device parameters", Regex(
         "invalid record|sequence=$UNSIGNED age_ms=$UNSIGNED uptime_ms=(0|[1-9][0-9]{0,19})",
     )),
@@ -108,16 +113,26 @@ internal enum class MeshTrailLogKind(val label: String, private val shape: Regex
     STORAGE("Board storage", metrics("used_entries=$UNSIGNED free_entries=$UNSIGNED total_entries=$UNSIGNED")),
     FIRMWARE("Board software", metrics("release_generation=$UNSIGNED partition_offset=$UNSIGNED"));
 
+    /** A routine board reading, repeated for as long as a device is connected. Everything else is an event. */
+    val reading: Boolean get() = this >= PARAMETERS
+
     fun accepts(value: String): Boolean = value.length <= MAX_VALUE_CHARS && shape.matches(value)
 }
 
-/** Two oldest-first segments in the app's no-backup directory. The owner never passes user text. */
+/**
+ * Two oldest-first segments of events and two of board readings, in the app's no-backup directory. The owner never
+ * passes user text.
+ */
 internal class MeshTrailOperationLog(
     private val directory: File,
     private val segmentBytes: Int = SEGMENT_BYTES,
 ) {
     private val previous = File(directory, "previous.log")
     private val current = File(directory, "current.log")
+    private val previousReadings = File(directory, "readings-previous.log")
+    private val currentReadings = File(directory, "readings-current.log")
+    private val readingSegmentBytes = minOf(segmentBytes, READING_SEGMENT_BYTES)
+    private var readingsAt: Long? = null
 
     init {
         require(segmentBytes in 128..SEGMENT_BYTES)
@@ -137,6 +152,13 @@ internal class MeshTrailOperationLog(
         return appendBatch(seconds, meshTrailParameterEntries(snapshot))
     }
 
+    /** One set of board readings, at most one per [READING_INTERVAL_SECONDS]. */
+    @Synchronized
+    fun recordReadings(seconds: Long, entries: List<Pair<MeshTrailLogKind, String>>): Boolean {
+        readingsAt?.let { if (seconds - it in 0 until READING_INTERVAL_SECONDS) return false }
+        return appendBatch(seconds, entries).also { if (it) readingsAt = seconds }
+    }
+
     @Synchronized
     internal fun appendBatch(seconds: Long, entries: List<Pair<MeshTrailLogKind, String>>): Boolean {
         if (!elapsedSeconds.matches(seconds.toString()) || entries.any { !it.first.accepts(it.second) }) return false
@@ -146,6 +168,10 @@ internal class MeshTrailOperationLog(
                 append(line).append('\t').append(checksum(line)).append('\n')
             }
         }.toByteArray(Charsets.UTF_8)
+        val readings = entries.isNotEmpty() && entries.all { it.first.reading }
+        val current = if (readings) currentReadings else current
+        val previous = if (readings) previousReadings else previous
+        val segmentBytes = if (readings) readingSegmentBytes else segmentBytes
         if (payload.size > segmentBytes) return false
 
         return try {
@@ -175,14 +201,18 @@ internal class MeshTrailOperationLog(
 
     @Synchronized
     fun exportText(): String {
-        val segments = listOf(readSegment(previous), readSegment(current))
+        val events = listOf(readSegment(previous), readSegment(current))
+        val readings = listOf(readSegment(previousReadings), readSegment(currentReadings))
+        val segments = events + readings
         return buildString {
             appendLine("MeshTrail operation log")
             appendLine("Log format 2")
             appendLine("Times are seconds since logging started and may restart when the app restarts.")
             if (segments.any { it.corrupt }) appendLine("Some entries were unreadable.")
             if (segments.all { it.rows.isEmpty() }) appendLine("No events recorded yet.")
-            for (segment in segments) segment.rows.forEach { appendLine(it) }
+            for (segment in events) segment.rows.forEach { appendLine(it) }
+            if (readings.any { it.rows.isNotEmpty() }) appendLine("Board readings, about every 30 seconds:")
+            for (segment in readings) segment.rows.forEach { appendLine(it) }
         }
     }
 
