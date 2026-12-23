@@ -74,6 +74,8 @@ data class V1GroupChatState(
     val notices: Map<ULong, String> = emptyMap(),
     /** D-377 part 3: per group, per sender tag, the texts the device still expects from that member (only above 0). */
     val coming: Map<ULong, Map<String, Int>> = emptyMap(),
+    /** I-504: saving on this phone keeps failing (as with a full phone), so new messages may be gone after a restart. */
+    val notKept: Boolean = false,
 ) {
     internal fun conversation(groupId: ULong) = messages.filter { it.groupId == groupId }
     /** D-276: whether sending to this group is paused. */
@@ -102,6 +104,8 @@ enum class V1GroupReadStep {
     NOT_SAVED,
     /** Still not saved after several reads: the app read on, and this text is lost if the app restarts. */
     PASSED_UNSAVED,
+    /** Saving works again: everything on screen that is to be kept is saved now. */
+    SAVED_AGAIN,
     /** A group was cleared from the device: its texts are no longer kept on the phone. */
     CLEARED_GROUP,
 }
@@ -361,6 +365,11 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         private set
     private var held: UInt? = null
     private var holds = 0
+    /** Saving failed for about 10 seconds; the group chats say so until it works again. */
+    internal var notKept = false
+        private set
+    /** Polls in a row that found something unsaved and could not save it. */
+    private var missedSaves = 0
 
     /**
      * I-504: keep the conversations on the phone from now on, with the read marks [seen], and read back what an
@@ -405,10 +414,19 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
     }
 
     /**
-     * Written only when something kept changed; a failed write is tried again at the next change. False when the phone
-     * does not have the current state saved.
+     * Written only when something kept changed; a failed write is tried again at the next change and at each poll
+     * ([readNoneLeft]). False when the phone does not have the current state saved.
      */
-    internal fun save(): Boolean {
+    internal fun save(): Boolean = write().also { done ->
+        if (!done) return@also
+        missedSaves = 0
+        if (notKept) {
+            notKept = false
+            step(V1GroupReadStep.SAVED_AGAIN, 0u, 0u)
+        }
+    }
+
+    private fun write(): Boolean {
         val target = storage ?: return true
         if (!open()) return false
         val kept = messages.filter { it.id > (cleared[it.groupId] ?: 0L) }
@@ -423,15 +441,21 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
     /**
      * The next read asks past [serial], which lets the board drop that text, so the phone must have it saved first.
      * After [SAVE_TRIES] reads the app goes on without: a phone that can't save must still show the texts that follow.
+     * From then on each text gets one try, so a full phone does not show every one of them 10 seconds late. All of
+     * them stay in memory and are saved together once saving works.
      */
     private fun readPast(serial: UInt, number: UInt) {
-        holding = !save() && ++holds < SAVE_TRIES
+        val done = save()
+        holding = !done && !notKept && ++holds < SAVE_TRIES
         if (holding) {
             if (held != serial) step(V1GroupReadStep.NOT_SAVED, serial, number)
             held = serial
             return
         }
-        if (holds >= SAVE_TRIES) step(V1GroupReadStep.PASSED_UNSAVED, serial, number)
+        if (!done) {
+            notKept = true
+            step(V1GroupReadStep.PASSED_UNSAVED, serial, number)
+        }
         released()
         lastSerial = serial
     }
@@ -548,7 +572,13 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
     }
 
     /** I-504: the board answered a read with no further text. */
-    fun readNoneLeft() = step(V1GroupReadStep.NONE_LEFT, lastSerial, 0u)
+    fun readNoneLeft() {
+        step(V1GroupReadStep.NONE_LEFT, lastSerial, 0u)
+        // What is still unsaved is tried again at each poll, the person's own texts included.
+        if (save() || notKept) return
+        if (++missedSaves == 1) step(V1GroupReadStep.NOT_SAVED, 0u, 0u)
+        if (missedSaves >= SAVE_TRIES) notKept = true
+    }
 
     /** The board restarted (or this is the first answer): read its kept texts from the start. */
     fun restarted(boot: UInt) {
@@ -665,7 +695,8 @@ internal class BleGroupMessageSession(
 
     fun state() = V1GroupChatState(store.available, store.messages,
         sending = pending?.operation == CompanionGroupOperation.SEND_GROUP_TEXT || waiting,
-        notice = store.notice, noticeGroup = store.noticeGroup, notices = store.noticesByGroup, coming = store.coming)
+        notice = store.notice, noticeGroup = store.noticeGroup, notices = store.noticesByGroup, coming = store.coming,
+        notKept = store.notKept)
 
     /** I-331: a group Send turned away says why in its chat, and the check is logged by name. */
     fun refuse(groupId: ULong, guard: V1GroupSendGuard, notice: String = guard.notice): Boolean {

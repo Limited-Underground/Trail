@@ -16,6 +16,8 @@ class V1GroupChatSaveTest {
     private class Disk : V1GroupChatStorage {
         var bytes: ByteArray? = null
         var fails = false
+        /** A full phone: what is there reads fine, nothing new can be written. */
+        var full = false
         var writes = 0
         var aside = 0
         override fun load(): V1GroupChatLoad = when {
@@ -24,7 +26,7 @@ class V1GroupChatSaveTest {
                 ?: V1GroupChatLoad.Found(V1GroupChatSnapshot())
         }
         override fun save(snapshot: V1GroupChatSnapshot): Boolean {
-            if (fails) return false
+            if (fails || full) return false
             writes++
             bytes = V1GroupChatSnapshotCodec.encode(snapshot)
             return bytes != null
@@ -121,16 +123,54 @@ class V1GroupChatSaveTest {
         assertEquals(run.texts(), Run(disk).texts())
     }
 
-    @Test fun aPhoneThatCannotSaveStillShowsEveryText() {
-        val disk = Disk().apply { fails = true }
+    @Test fun aFullPhoneStillShowsEveryTextSaysSoAndSavesThemAllOnceThereIsRoom() {
+        val disk = Disk()
+        val run = Run(disk)
+        run.receive(1u, "kept")
+        val before = assertNotNull(disk.bytes)
+        disk.full = true
+        val steps = mutableListOf<Pair<V1GroupReadStep, UInt>>()
+        run.store.readStep = { step, serial, _ -> steps += step to serial }
+        // Three polls, about 10 seconds: shown at the first, and the board keeps it meanwhile.
+        assertNotNull(run.receive(2u, "Need assistance"))
+        assertFalse(run.store.notKept)
+        assertNull(run.receive(2u, "Need assistance"))
+        assertEquals(1u, run.store.lastSerial)
+        assertNull(run.receive(2u, "Need assistance"))
+        assertEquals(2u, run.store.lastSerial)
+        assertTrue(run.store.notKept)
+        // The next ones show without that wait, and the person's own text too.
+        assertNotNull(run.receive(3u, "At the bridge"))
+        assertEquals(3u, run.store.lastSerial)
+        run.store.sent(5uL, "Coming", CompanionGroupDelivery(5uL, 1u, total = 1, noPair = 0))
+        run.store.readNoneLeft()
+        assertEquals(listOf("kept", "Need assistance", "At the bridge", "Coming"), run.texts())
+        assertContentEquals(before, disk.bytes)
+        assertEquals(listOf(2u), steps.filter { it.first == V1GroupReadStep.NOT_SAVED }.map { it.second })
+        assertEquals(listOf(2u, 3u), steps.filter { it.first == V1GroupReadStep.PASSED_UNSAVED }.map { it.second })
+        // Room again: the next poll saves all of them with nothing new said, and the note goes.
+        disk.full = false
+        run.store.readNoneLeft()
+        assertFalse(run.store.notKept)
+        assertEquals(1, steps.count { it.first == V1GroupReadStep.SAVED_AGAIN })
+        assertEquals(run.texts(), Run(disk).texts())
+    }
+
+    @Test fun thePersonsOwnTextOnAFullPhoneIsTriedAgainAndTheNoteComesAfterThreePolls() {
+        val disk = Disk().apply { full = true }
         val run = Run(disk)
         val steps = mutableListOf<V1GroupReadStep>()
         run.store.readStep = { step, _, _ -> steps += step }
-        for (serial in 1u..2u) repeat(V1GroupChatStore.SAVE_TRIES) { run.receive(serial, "text $serial") }
-        assertEquals(listOf("text 1", "text 2"), run.texts())
-        assertEquals(2u, run.store.lastSerial)
-        assertEquals(2, steps.count { it == V1GroupReadStep.NOT_SAVED })
-        assertEquals(2, steps.count { it == V1GroupReadStep.PASSED_UNSAVED })
+        run.store.sent(5uL, "Hi", CompanionGroupDelivery(5uL, 1u, total = 1, noPair = 0))
+        repeat(V1GroupChatStore.SAVE_TRIES - 1) { run.store.readNoneLeft() }
+        assertFalse(run.store.notKept)
+        run.store.readNoneLeft()
+        assertTrue(run.store.notKept)
+        assertEquals(1, steps.count { it == V1GroupReadStep.NOT_SAVED })
+        disk.full = false
+        run.store.readNoneLeft()
+        assertFalse(run.store.notKept)
+        assertEquals(listOf("Hi"), Run(disk).texts())
     }
 
     @Test fun aFileThatFailsToReadIsNeverWrittenOverAndIsReadLater() {

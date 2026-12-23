@@ -199,6 +199,9 @@ internal fun V1GroupConversationScreen(
             V1GroupChatRules.notice(chat, entry.groupId, sendRefused)?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
+            // I-504: the texts still show; only keeping them fails.
+            if (chat.notKept) Text(stringResource(R.string.group_chat_not_kept), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error)
             V1SendPauseNotice(pause, enabled = canSend) { send(it) }
             when {
                 chat.available == false -> Text("This device's software can't send group messages.",
