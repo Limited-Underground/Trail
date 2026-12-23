@@ -862,5 +862,5 @@ int main() {
     phone_gone();
     stale_frames_do_not_go();
     odd_commands();
-    std::cout << "PASS: " << groups_passed << " groups nearby board scenario groups\n";
+    std::cout << "PASS " << groups_passed << " groups nearby board scenario groups\n";
 }
