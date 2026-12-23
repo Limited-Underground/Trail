@@ -45,5 +45,6 @@
     <plurals name="group_texts_coming">
         <item quantity="one">%1$d messaggio da %2$s ancora in arrivo</item>
         <item quantity="other">%1$d messaggi da %2$s ancora in arrivo</item>
+        <item quantity="many">%1$d messaggi da %2$s ancora in arrivo</item>
     </plurals>
 </resources>

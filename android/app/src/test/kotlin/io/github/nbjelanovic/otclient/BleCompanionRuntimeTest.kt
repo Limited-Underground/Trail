@@ -4215,7 +4215,7 @@ class BleCompanionRuntimeTest {
                 val number = java.nio.ByteBuffer.wrap(payload, 16, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
                 le(24, 12).putLong(wire.GROUP_ID.toLong()).putInt(number).put(1).put(0).put(1).put(0).array()
             }
-            11, 13 -> header(operation, 5)
+            11, 13, 18 -> header(operation, 5)
             else -> error("unexpected group request $operation")
         }
         var served: Pair<Any, UInt>? = null

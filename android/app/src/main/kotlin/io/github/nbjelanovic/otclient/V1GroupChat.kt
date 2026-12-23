@@ -255,8 +255,8 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
     /** A new connection: a device that said "unavailable" on the last one is asked again at once. */
     internal fun connectionStarted() { unavailableAtMillis = null }
 
-    /** A new connection: the last device's counts no longer hold, and the first question goes at once. */
-    internal fun comingCleared() { coming = emptyMap(); comingAskedAt = null }
+    /** A new connection: the last device's counts no longer hold; the texts are read first, the first question later. */
+    internal fun comingCleared() { coming = emptyMap(); comingAskedAt = nowMillis() }
     var messages: List<V1GroupChatMessage> = emptyList()
         private set
     /** D-377 part 2: when each waiting text was last asked about. */

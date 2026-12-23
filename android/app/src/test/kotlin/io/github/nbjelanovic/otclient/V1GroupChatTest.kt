@@ -632,6 +632,11 @@ class V1GroupChatTest {
     @Test fun theDeviceIsAskedWhatIsStillComingNowAndThen() {
         // D-377 part 3: only a device with Group Coming is asked; a group whose count is 0 shows nothing.
         val h = Harness(comingGroups = mutableListOf(5uL))
+        // The texts are read first after connecting; the first question goes a little later.
+        assertTrue(h.session.poll())
+        assertEquals(11, h.lastOperation())
+        h.reply(header(11, 5))
+        h.now += GROUP_COMING_MS
         assertTrue(h.session.poll())
         assertEquals(18, h.lastOperation())
         h.reply(coming(5uL, listOf(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8) to 3, byteArrayOf(9, 9, 9, 9, 9, 9, 9, 9) to 0)))
