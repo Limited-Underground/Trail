@@ -146,6 +146,22 @@ BoardGroupMessagesRuntime::KeptLeave BoardGroupMessagesRuntime::kept_leave(std::
     return kept > 0 ? KeptLeave::kept : kept == 0 ? KeptLeave::none : KeptLeave::unavailable;
 }
 
+namespace {
+// I-504: a sender is named in the log by the first four bytes of its key.
+unsigned long sender_tag(const identity::roster::PublicKey& key) {
+    return (static_cast<unsigned long>(key[0]) << 24) | (static_cast<unsigned long>(key[1]) << 16) |
+           (static_cast<unsigned long>(key[2]) << 8) | static_cast<unsigned long>(key[3]);
+}
+}  // namespace
+
+// I-504: where each received text is, for a bench that loses one: kept here,
+// then read by the phone. Group, sender, number and serial only, never the text.
+void BoardGroupMessagesRuntime::text_kept(std::uint64_t group, const identity::roster::PublicKey& sender,
+                                          std::uint32_t number, std::uint32_t serial) {
+    ESP_LOGI(kTag, "text kept serial=%lu group=%016llx sender=%08lx number=%lu", static_cast<unsigned long>(serial),
+             static_cast<unsigned long long>(group), sender_tag(sender), static_cast<unsigned long>(number));
+}
+
 void BoardGroupMessagesRuntime::leave_dropped(std::uint64_t group) {
     ESP_LOGI(kTag, "leave over: a member again");
     group_leave_dropped(group);
@@ -434,8 +450,17 @@ companion::GroupConfigurationResult BoardGroupMessagesRuntime::command(
         Messenger::Inbound in{};
         if (!messenger_->next_inbound(c.text.after, in)) {
             result.status = Status::missing;
+            // I-504: only a read that moved past something is logged when nothing is left.
+            if (c.text.after != logged_read_after_) {
+                logged_read_after_ = c.text.after;
+                ESP_LOGI(kTag, "phone read after=%lu gave none", static_cast<unsigned long>(c.text.after));
+            }
             break;
         }
+        logged_read_after_ = c.text.after;
+        ESP_LOGI(kTag, "phone read after=%lu gave serial=%lu group=%016llx sender=%08lx number=%lu",
+                 static_cast<unsigned long>(c.text.after), static_cast<unsigned long>(in.serial),
+                 static_cast<unsigned long long>(in.group), sender_tag(in.sender), static_cast<unsigned long>(in.number));
         result.status = Status::ok;
         auto& m = result.message;
         m.boot = boot_;
