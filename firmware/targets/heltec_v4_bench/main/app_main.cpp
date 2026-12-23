@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_partition.h"
@@ -182,9 +183,12 @@ constexpr std::uint64_t kLoraActivityVisibleMs = 1500;
 opentrail::protocol::air::NewerFrameCounter g_air_newer{};
 std::uint64_t g_air_newer_logged_ms{0};
 // V1 F5 R2a: first board pairing over LoRa (D-085, D-086).
-opentrail::target::heltec_v4_bench::BoardPairingRuntime g_board_pairing{
+// The two largest state objects (about 83 KB). EXT_RAM_BSS_ATTR places them in
+// PSRAM only where CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY is on (the
+// gateway build, whose Wi-Fi needs the internal RAM); elsewhere it is empty.
+EXT_RAM_BSS_ATTR opentrail::target::heltec_v4_bench::BoardPairingRuntime g_board_pairing{
     g_factory_reset_input, g_board_pairing_random, opentrail::target::heltec_v4_bench::phone_approvals()};
-opentrail::target::heltec_v4_bench::BoardMessagingRuntime g_board_messaging{
+EXT_RAM_BSS_ATTR opentrail::target::heltec_v4_bench::BoardMessagingRuntime g_board_messaging{
     g_lora, g_board_pairing_random};
 // Same app task owns the one-entry queue and this exact pairing-copy tag.
 bool g_pairing_frame_queued = false;
