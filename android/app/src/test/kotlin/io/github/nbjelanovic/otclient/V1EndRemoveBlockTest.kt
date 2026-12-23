@@ -214,8 +214,8 @@ class V1EndRemoveBlockTest {
             }
         }
         assertEquals(1, again)
-        // That one got no answer: the 10 minutes count from it.
-        assertTrue(h.store.autoRestarted.isNotEmpty())
+        // D-381: that restart used up the text "two" sent; the next needs a new text.
+        assertTrue(h.store.restartAllowed.isEmpty())
     }
 
     @Test
@@ -411,7 +411,7 @@ class V1EndRemoveBlockTest {
     }
 
     @Test
-    fun aQuietRestartThatGetsNoAnswerShowsNothingAndWaitsBeforeTheNext() {
+    fun aQuietRestartThatGetsNoAnswerShowsNothingAndOnlyANewTextStartsTheNext() {
         val h = Harness()
         h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
         h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
@@ -420,7 +420,7 @@ class V1EndRemoveBlockTest {
         h.pollFor<CompanionDirectCommand.Again>(20)
         h.answer(plainOf(CompanionDirectOperation.AGAIN, CompanionDirectStatus.STALE))
         assertNull(h.session.state().people.again)  // no "can't be reached", no "chat once more"
-        // Not again before DIRECT_AUTO_RESTART_MILLIS (the chat stays listed meanwhile).
+        // Not again by itself (the chat stays listed meanwhile).
         fun keepPolling(times: Int) = repeat(times) {
             if (!h.session.poll()) return@repeat
             when (val c = h.last.second) {
@@ -432,7 +432,16 @@ class V1EndRemoveBlockTest {
         }
         keepPolling(30)
         assertEquals(1, h.sent.count { it.second is CompanionDirectCommand.Again })
-        h.elapsed += DIRECT_AUTO_RESTART_MILLIS
+        // D-381 (I-463): no restart on a timer, however long the chat stays unanswered, across a reconnect too.
+        h.elapsed += 60L * 60_000L
+        h.now += 60L * 60_000L
+        keepPolling(30)
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        keepPolling(30)
+        assertEquals(1, h.sent.count { it.second is CompanionDirectCommand.Again })
+        // A new text the person sends allows one more.
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "two"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        h.now += DIRECT_NO_ANSWER_MILLIS
         keepPolling(30)
         assertEquals(2, h.sent.count { it.second is CompanionDirectCommand.Again })
     }
