@@ -493,6 +493,7 @@ def test_contract() -> None:
         "main/gateway_link_runtime.hpp",
         "main/gateway_settings.cmake",
         "sdkconfig.gateway.defaults",
+        "gateway.settings.example",
         "bootloader_components/radio_hold_boot_v43_link/CMakeLists.txt",
         "main/idf_component.yml",
         ".gitignore",

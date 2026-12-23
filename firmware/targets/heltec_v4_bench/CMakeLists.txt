@@ -110,6 +110,10 @@ if(OPENTRAIL_GATEWAY)
         set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
     endif()
     list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.gateway.defaults")
+    # Its own build label, so it is never taken for a phone build.
+    if(NOT PROJECT_VER)
+        set(PROJECT_VER "gateway-dev")
+    endif()
 endif()
 # A V1 production build is a release: it carries a release generation of 1 or more.
 if(OPENTRAIL_V1_PRODUCTION AND OPENTRAIL_RELEASE_GENERATION STREQUAL "0")

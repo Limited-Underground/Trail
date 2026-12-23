@@ -1,1 +1,5 @@
 /managed_components/
+# Gateway build (D-374): a real settings file holds a Wi-Fi password and
+# belongs outside the checkout; never commit one.
+gateway.settings
+*.gateway.settings

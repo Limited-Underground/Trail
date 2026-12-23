@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
@@ -111,6 +112,10 @@ parameters::Firmware prepare_release_line() {
                   // D-371: the board this image is built for, so a wrong-board flash shows at once.
                   opentrail::target::heltec_v4_bench::board_name(
                       opentrail::target::heltec_v4_bench::kBuiltBoard));
+#if OPENTRAIL_GATEWAY
+    // D-374: the gateway build names itself in the boot log too.
+    std::strncat(g_release_line, " profile=gateway", sizeof(g_release_line) - std::strlen(g_release_line) - 1);
+#endif
 
     parameters::Firmware firmware{};
     if (description == nullptr) return firmware;
@@ -294,6 +299,13 @@ void prepare_firmware_line() {
     const esp_app_desc_t* description = esp_app_get_description();
     const char* version = description != nullptr ? description->version : "UNKNOWN";
     std::array<char, 40> line{};
+#if OPENTRAIL_GATEWAY
+    // D-374: a gateway image says so on the board screen, so it is never taken
+    // for a phone build at the bench.
+    std::snprintf(line.data(), line.size(), "GATEWAY %.30s", version);
+    g_oled_port.set_firmware_line(line.data());
+    return;
+#endif
     if (OPENTRAIL_RELEASE_GENERATION != 0) {
         std::snprintf(line.data(), line.size(), "FW R%lu %.32s",
                       static_cast<unsigned long>(OPENTRAIL_RELEASE_GENERATION), version);
