@@ -2,7 +2,7 @@
 
 How MeshTrail Server runs a group through its gateway board: the commands the server sends, the board's answers, and the events the board sends when a group changes. It adds to the development link dev-0 (Trail-Server `docs/contracts/gateway-link-dev.md`), which still defines the connection, `hello`, `ping`, `position`, `group_text`, `ack` and `error`. The board side is [the gateway build](GATEWAY_BUILD_PROFILE.md).
 
-**Status:** contract, 2026-12-23 (OT-0644). The board does not answer commands yet; OT-0645 builds it, in the gateway image only.
+**Status:** contract 2026-12-23 (OT-0644); the board side is built in the gateway image only (OT-0645), host-tested, not yet on a board. To try the commands without MeshTrail Server, use the [bench client](GATEWAY_BUILD_PROFILE.md#trying-the-commands-without-the-server).
 
 ## What stays on the board
 
@@ -18,7 +18,7 @@ The link is as open as dev-0: plain, LAN only, no sign-in. With commands, whoeve
   - `protocol`: `"dev-1"`.
   - `boot`: 8 lowercase hex characters, new each time the board starts.
 - A server that knows this contract answers `welcome` with `protocol: "dev-1"`. It sends commands only to a gateway whose `hello` said `dev-1`.
-- The gateway sends `event` messages only after a `welcome` that said `dev-1`.
+- The gateway sends `event` messages only after a `welcome` that said `dev-1`. Until the present link has had that `welcome`, it ignores commands: it does not run them and sends no result.
 - New commands and new optional fields can be added within dev-1. A gateway answers a command it does not have with `unsupported`; both sides ignore fields they do not know.
 
 ## Commands
@@ -97,7 +97,7 @@ Every command gets one result with its `id`, at most 2 KB. The server does not a
 | `not_admin` | The board does not administer this group. For `invite`, `remove`, `send` and `end`. | Do not offer it. |
 | `refused` | Not possible in the group's present state: an ended group, or removing the gateway. | Read `group.list` and show why. |
 | `full` | No place: 4 groups on the board, 6 members in the group, or no message records left. | Say so. |
-| `busy` | Someone is joining this group now, the last invite names an older roster and has not expired, or too many commands wait. | Try again with a new `id`, within 3 minutes. |
+| `busy` | Someone is joining this group now, the last invite names an older roster and has not expired, the group was created a moment ago and is not ready to send, or too many commands wait. | Try again with a new `id`, within 3 minutes. |
 | `unavailable` | The board cannot do it now (starting, or its identity is in use for a pairing). Nothing changed. | Try again with a new `id`. |
 | `uncertain` | The change may or may not have been saved. | Read `group.list` or `group.roster` before trying again. |
 
@@ -107,7 +107,7 @@ A message the gateway cannot read as a command with a valid `id` gets no result.
 
 - The gateway remembers the results of the last 8 commands that change something (`create`, `remove`, `send`, `end`, `forget`). The same `id` again gets the same result and is not run again.
 - No result after 10 s, or the link dropped: send the same command with the same `id`.
-- The memory ends when the board restarts, which the server sees as a new `boot`. A command without a result is then unknown. Read `group.list` (and `group.roster`) to see whether it took effect, and do not resend `group.create` or `group.send` blindly: it could make a second group or send the text twice.
+- The memory ends when the board restarts, which the server sees as a new `boot`. A command without a result is then unknown. Read `group.list` (and `group.roster`) to see whether it took effect, and do not resend `group.create` or `group.send` blindly: after a restart the board runs them again, which makes a second group or sends the text twice. Neither command shows whether a text went out, so let the person decide whether to send it again.
 - Commands run one at a time, in order. Up to 4 can wait; one more gets `busy`.
 
 ## Events
