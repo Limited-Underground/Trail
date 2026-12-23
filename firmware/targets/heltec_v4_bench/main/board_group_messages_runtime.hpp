@@ -170,6 +170,7 @@ private:
     persistence::PersistentKvBackend& catalog() override;
     persistence::PersistentKvBackend& pair_records() override { return pairs_; }
     companion::GroupConfigurationResult group_pairs(const companion::GroupConfigurationCommand&);
+    companion::GroupConfigurationResult group_coming(const companion::GroupConfigurationCommand&);
 
     HeltecV4Lora& radio_;
     security::SecureRandomSource& random_;
