@@ -256,6 +256,11 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         if (this.boot != boot) return null
         if (serial <= lastSerial) return null
         lastSerial = serial
+        // D-377 part 1: the board keeps received texts until this phone's read reaches them, so a text read just
+        // before a board restart is offered again after it. Its sender numbers its texts per group and the number
+        // never repeats, so the same group, sender and number is the text already shown.
+        if (number != 0u && messages.any { it.incoming && it.groupId == groupId && it.senderTag == sender &&
+                it.number == number }) return null
         val message = V1GroupChatMessage(nextId++, groupId, true, sender, text, nowMillis(), number,
             missingBefore = missingBefore, conflict = conflict)
         add(message)
