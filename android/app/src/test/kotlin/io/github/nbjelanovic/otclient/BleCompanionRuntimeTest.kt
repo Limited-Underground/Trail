@@ -2483,6 +2483,12 @@ class BleCompanionRuntimeTest {
         f.negotiate(18u)
         assertIs<BleRuntimeState.Ready>(f.runtime.state)
         assertEquals(listOf("T1"), kept.messages.map { it.text })
+        // The board restarted: it offers T1 again (shown once) and then T2, which is notified as new.
+        kept.restarted(8u)
+        assertNull(kept.received(8u, 1u, 5uL, "0102030405060708", 2u, "T1", 0, false))
+        assertNotNull(kept.received(8u, 2u, 5uL, "0102030405060708", 3u, "T2", 0, false))
+        assertFalse(kept.catchingUp)
+        assertEquals(listOf("T1", "T2"), kept.messages.map { it.text })
         // Add device (I-214): the device may be another one, so its conversation starts empty.
         val cleared = store()
         ConfigurationFixture(profile = 5, firstSetup = true, groupStore = cleared)

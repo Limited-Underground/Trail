@@ -92,6 +92,8 @@ enum class V1GroupReadStep {
     NEW_BOOT,
     /** The board has no further text (logged once until the next text or board start). */
     NONE_LEFT,
+    /** The whole group conversation was cleared: this phone was set up with a device anew. */
+    CLEARED_NEW_SETUP,
 }
 
 /**
@@ -413,6 +415,7 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         catchingUp = false
         messages = emptyList()
         notices.clear()
+        step(V1GroupReadStep.CLEARED_NEW_SETUP, 0u, 0u)
     }
 
     /** I-504: the board answered a read with no further text. */
