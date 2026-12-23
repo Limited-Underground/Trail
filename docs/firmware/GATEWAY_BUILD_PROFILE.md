@@ -44,7 +44,7 @@ What is built:
 
 What step 1 does not do yet:
 - **Bluetooth stays on.** The board is set up and joins its group from its phone, as any board does, and keeps doing so with the gateway image. This leaves G-1 open on purpose. Turning Bluetooth off, the command queue below and the RAM measurement plan are the next steps.
-- No commands from the server (sending a group text, creating a group).
+- No commands from the server (sending a group text, creating a group). Their contract is [Gateway link commands (dev-1)](GATEWAY_LINK_COMMANDS.md); the board side comes next (OT-0645).
 - The gateway collects the texts it has forwarded, so a phone connected to a gateway board does not see them in its chat list.
 
 **Next gate:** a bench session with the owner: a Heltec V4 with the gateway image, set up and in a group with a second board, appears on TS-002's map with its position, and a group text from the second board shows on the server.

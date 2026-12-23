@@ -50,10 +50,12 @@ class V1LocationShareRulesTest {
 
     @Test
     fun aRequiredGroupsMemberIsToldToLeaveInsteadOfStopping() {
-        // D-393 (I-500): Required is rule 2; Off (0) and Preferred (1) keep Stop sharing, and so does the administrator.
+        // D-393 (I-500): Required is rule 2; Off (0) and Preferred (1) keep Stop sharing. D-395: the administrator is
+        // told to end the group.
         assertEquals(R.string.location_group_requires_sharing, V1LocationShareRules.groupStopNote(2, false))
         assertEquals(R.string.location_group_requires_sharing, V1LocationShareRules.groupStopNote(2, null))
-        assertNull(V1LocationShareRules.groupStopNote(2, true))
+        assertEquals(R.string.location_group_requires_sharing_admin, V1LocationShareRules.groupStopNote(2, true))
+        assertNull(V1LocationShareRules.groupStopNote(1, true))
         assertNull(V1LocationShareRules.groupStopNote(1, false))
         assertNull(V1LocationShareRules.groupStopNote(0, false))
     }
