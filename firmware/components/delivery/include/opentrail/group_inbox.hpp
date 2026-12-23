@@ -100,6 +100,9 @@ private:
     static void observe(Window& window, GroupContent content, const DecodedGroupFrame& frame,
                         GroupReceiveResult& result);
     static std::uint32_t count_missing(const Window& window);
+    // D-377 part 3: the missing numbers themselves, newest first (at most
+    // kGroupInboxWindow). Returns how many were written.
+    static std::size_t list_missing(const Window& window, std::uint32_t* out, std::size_t capacity);
 
     Sender* find(const GroupMemberId& id);
     const Sender* find(const GroupMemberId& id) const;

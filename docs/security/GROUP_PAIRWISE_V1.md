@@ -1323,6 +1323,7 @@ whole partition, both namespaces included.
 |---|---:|---|---|
 | Accept Member | 14 | Group ID (8), member (first 8 bytes of its key) | The same group ID and member |
 | Group Pairs | 15 | Group ID (8) | Group ID (8), count (1, 0 to 5), then per other member: member (8), state (1) |
+| Group Coming (D-377 part 3) | 18 | Group ID (8) | As Group Pairs, with per other member: member (8), texts still coming (1, 0 to 255) |
 
 - Accept Member is a roster change: it needs the current protected session
   and admission like Stop Trust. It returns `missing` for a group this board

@@ -484,6 +484,8 @@ companion::GroupConfigurationResult BoardGroupMessagesRuntime::command(
     }
     case Operation::group_pairs:
         return group_pairs(c);
+    case Operation::group_coming:
+        return group_coming(c);
     default:
         result.status = Status::refused;
         break;
@@ -515,6 +517,28 @@ companion::GroupConfigurationResult BoardGroupMessagesRuntime::group_pairs(
         } else {
             entry.state = pair_state_of(introduced_->state(c.text.group_id, member));
         }
+    }
+    return result;
+}
+
+// D-377 part 3: how many texts from each other member this board still
+// expects (none for a member with no pair: nothing is counted from it).
+companion::GroupConfigurationResult BoardGroupMessagesRuntime::group_coming(
+    const companion::GroupConfigurationCommand& c) {
+    companion::GroupConfigurationResult result{c.operation, Status::missing};
+    companion::GroupMemberView v{};
+    roster::PublicKey local{};
+    if (!view(c.text.group_id, v) || !companion_group_local_key(local)) return result;
+    result.status = Status::ok;
+    auto& pairs = result.pairs;
+    pairs.group_id = c.text.group_id;
+    for (std::size_t m = 0; m < v.member_count && pairs.count < pairs.entries.size(); ++m) {
+        const auto& member = v.members[m];
+        if (member == local) continue;
+        auto& entry = pairs.entries[pairs.count++];
+        std::copy_n(member.begin(), entry.member.size(), entry.member.begin());
+        const auto coming = messenger_->coming(c.text.group_id, member);
+        entry.coming = static_cast<std::uint8_t>(std::min<std::uint32_t>(coming.value_or(0), 0xff));
     }
     return result;
 }

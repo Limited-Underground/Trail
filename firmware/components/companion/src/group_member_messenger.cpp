@@ -426,6 +426,11 @@ bool GroupMemberMessenger::admit_plain(std::size_t pair, protocol::v1::View plai
         return assembly && assembly->group == state.group && assembly->version == version &&
                assembly->total == total && assembly->received == offset;
     }
+    if (kind == wire::kWant || kind == wire::kGone) {
+        // D-377 part 3: this member asks for one of this board's texts in the
+        // pair's group, or answers that it no longer keeps one asked for.
+        return plain.size == wire::kGapPlaintext && get_be(plain.data + 1, 4) != 0;
+    }
     return false;
 }
 
@@ -444,6 +449,17 @@ void GroupMemberMessenger::delivered(std::size_t pair, protocol::v1::View plain)
     // D-377 (I-465): a text was taken (numbered and kept) at admission,
     // before its ACK.
     if (plain.data[0] == wire::kText) return;
+    if ((plain.data[0] == wire::kWant || plain.data[0] == wire::kGone) && plain.size == wire::kGapPlaintext) {
+        const auto number = static_cast<std::uint32_t>(get_be(plain.data + 1, 4));
+        if (plain.data[0] == wire::kWant) {
+            take_want(pair, number);
+            return;
+        }
+        ++counters_.gone_received;
+        for (auto& ask : pairs_[pair].asks)
+            if (ask.number == number) ask.gone = true;
+        return;
+    }
     if (plain.data[0] == wire::kPosition) {
         loc::Frame frame{};
         if (!loc::decode_frame(plain.data + 1, plain.size - 1, frame)) return;
@@ -537,6 +553,11 @@ bool GroupMemberMessenger::take_text(std::size_t pair, protocol::v1::View plain)
         return false;
     }
     const auto outcome = result.disposition->outcome;
+    // D-377 part 3: the window changed; its missing numbers are read again
+    // before the next ask.
+    if (result.disposition->missing_before > 0 ||
+        std::any_of(state.asks.begin(), state.asks.end(), [](const Pair::Ask& a) { return a.number != 0; }))
+        pairs_[pair].gaps_dirty = true;
     // Already shown, too old or not for this roster: acknowledged, not shown.
     if (outcome != delivery::GroupReceive::shown && outcome != delivery::GroupReceive::conflict) return true;
     delivery::DecodedGroupFrame frame{};
@@ -610,6 +631,7 @@ bool GroupMemberMessenger::on_receive(const std::uint8_t* frame, std::size_t siz
         using Received = GroupPairChannel::Received;
         if (result == Received::delivered || result == Received::duplicate || result == Received::acknowledged) {
             pairs_[pair].heard_at = now_ms;
+            pairs_[pair].heard = true;
             pairs_[pair].roster_retry_at = 0;
         }
         switch (result) {
@@ -958,10 +980,20 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
         }
         if (!text || sent.order < text->order) text = &sent;
     }
-    // Positions go only when the roster and texts have nothing waiting.
+    // D-377 part 3: then "gone" answers and asks for missing numbers.
+    if (state.gaps_dirty && held) check_gaps(pair);
+    const auto since = [&](std::uint64_t at) { return now_ms >= at ? now_ms - at : 0; };
+    const bool can_ask = state.heard && since(state.heard_at) < kSilentMs;
+    const bool ask_due =
+        can_ask && std::any_of(state.asks.begin(), state.asks.end(), [&](const Pair::Ask& a) {
+            return a.number != 0 && !a.gone && (a.asked_at == 0 || since(a.asked_at) >= kAskIntervalMs);
+        });
+    const bool gap_work = !roster_work && !text && (state.gone_queue[0] != 0 || ask_due);
+    // Positions go only when the roster, texts and gap work have nothing waiting.
     std::optional<loc::Frame> position;
-    const bool position_work = !roster_work && !text && held && position_due(pair, view, now_ms, position);
-    if (!roster_work && !text && !position_work) return;
+    const bool position_work =
+        !roster_work && !text && !gap_work && held && position_due(pair, view, now_ms, position);
+    if (!roster_work && !text && !gap_work && !position_work) return;
     auto* live = live_for(pair, now_ms, true);
     if (!live || live->channel->busy()) return;
     if (roster_work) {
@@ -976,6 +1008,10 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
         state.flight = Flight::text;
         state.flight_id = id;
         state.flight_number = text->number;
+        return;
+    }
+    if (gap_work) {
+        (void)send_gap(pair, *live, now_ms);
         return;
     }
     std::array<std::uint8_t, wire::kPositionPlaintext> plain{};
@@ -994,6 +1030,120 @@ void GroupMemberMessenger::pump(std::size_t pair, std::uint64_t now_ms) {
     state.flight_stop = position->event == loc::Event::stop;
     if (!state.flight_stop) state.position_maybe = true;
     ++counters_.positions_sent;
+}
+
+// ---- Gap check (D-377 part 3) ----
+
+bool GroupMemberMessenger::missing_numbers(const Pair& state,
+                                           std::array<std::uint32_t, delivery::kGroupInboxWindow>& out,
+                                           std::size_t& count) {
+    count = 0;
+    GroupMemberView view{};
+    roster::GroupName name{};
+    roster::Fingerprint local{}, sender{};
+    if (!state.used || !cached_view(state.group, view) || !group_name(state.group, view, name) ||
+        !port_.fingerprint(local_, local) || !port_.fingerprint(state.peer, sender))
+        return false;
+    delivery::GroupReceiveState history(port_.receive_storage(), name, local, sender);
+    return history.missing_numbers(out, count) == delivery::GroupReceiveStateError::none;
+}
+
+void GroupMemberMessenger::check_gaps(std::size_t pair) {
+    auto& state = pairs_[pair];
+    std::array<std::uint32_t, delivery::kGroupInboxWindow> missing{};
+    std::size_t n = 0;
+    if (!missing_numbers(state, missing, n)) return;  // read again next time
+    state.gaps_dirty = false;
+    const auto end = missing.begin() + static_cast<std::ptrdiff_t>(n);
+    // A number that arrived is no longer asked for.
+    for (auto& ask : state.asks)
+        if (ask.number != 0 && std::find(missing.begin(), end, ask.number) == end) ask = {};
+    // The newest missing numbers first, as many as there are places.
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto number = missing[i];
+        if (std::any_of(state.asks.begin(), state.asks.end(), [&](const Pair::Ask& a) { return a.number == number; }))
+            continue;
+        auto free = std::find_if(state.asks.begin(), state.asks.end(), [](const Pair::Ask& a) { return a.number == 0; });
+        if (free == state.asks.end()) break;
+        *free = {number, 0, false};
+    }
+}
+
+void GroupMemberMessenger::take_want(std::size_t pair, std::uint32_t number) {
+    auto& state = pairs_[pair];
+    ++counters_.wants_received;
+    const auto bit = bit_of(pair);
+    if (auto* sent = sent_for(state.group, number); sent && (sent->recipients & bit) && !(sent->delivered & bit)) {
+        bool same = false;
+        for (std::size_t r = 0; r < sent->count; ++r)
+            if (sent->positions[r] == pair)
+                same = std::equal(sent->peers[r].begin(), sent->peers[r].end(), state.peer.begin());
+        if (same) {
+            // Still kept for this member: it goes again (a failed recipient,
+            // its pair since made again with the same member, counts again).
+            sent->failed &= ~bit;
+            state.texts_held = false;
+            persist(static_cast<std::size_t>(sent - sent_.data()));
+            ++counters_.resent_on_want;
+            return;
+        }
+    }
+    // Not kept (evicted, given up, never sent to it, or already confirmed):
+    // "gone", once. A full queue drops it; the member asks again later.
+    if (std::find(state.gone_queue.begin(), state.gone_queue.end(), number) != state.gone_queue.end()) return;
+    auto free = std::find(state.gone_queue.begin(), state.gone_queue.end(), 0U);
+    if (free != state.gone_queue.end()) *free = number;
+}
+
+bool GroupMemberMessenger::send_gap(std::size_t pair, Live& live, std::uint64_t now_ms) {
+    auto& state = pairs_[pair];
+    std::array<std::uint8_t, wire::kGapPlaintext> plain{};
+    Pair::Ask* ask = nullptr;
+    if (state.gone_queue[0] != 0) {
+        plain[0] = wire::kGone;
+        put_be(plain.data() + 1, 4, state.gone_queue[0]);
+    } else {
+        const auto since = [&](std::uint64_t at) { return now_ms >= at ? now_ms - at : 0; };
+        for (auto& a : state.asks)
+            if (a.number != 0 && !a.gone && (a.asked_at == 0 || since(a.asked_at) >= kAskIntervalMs) &&
+                (!ask || a.number < ask->number))
+                ask = &a;
+        if (!ask) return false;
+        plain[0] = wire::kWant;
+        put_be(plain.data() + 1, 4, ask->number);
+    }
+    const auto id = next_id_++;
+    if (next_id_ == 0) next_id_ = 1;
+    if (!live.channel->send(id, {plain.data(), plain.size()}, now_ms)) return false;
+    state.flight_id = id;
+    if (ask) {
+        // Counted as asked when it goes: at most once per kAskIntervalMs.
+        ask->asked_at = now_ms != 0 ? now_ms : 1;
+        state.flight = Flight::want;
+        ++counters_.wants_sent;
+    } else {
+        std::copy(state.gone_queue.begin() + 1, state.gone_queue.end(), state.gone_queue.begin());
+        state.gone_queue.back() = 0;
+        state.flight = Flight::gone;
+        ++counters_.gone_sent;
+    }
+    return true;
+}
+
+std::optional<std::uint32_t> GroupMemberMessenger::coming(std::uint64_t group, const roster::PublicKey& member) {
+    for (const auto& state : pairs_) {
+        if (!state.used || state.group != group || state.peer != member) continue;
+        std::array<std::uint32_t, delivery::kGroupInboxWindow> missing{};
+        std::size_t n = 0;
+        if (!missing_numbers(state, missing, n)) return std::nullopt;
+        std::uint32_t count = 0;
+        for (std::size_t i = 0; i < n; ++i)
+            if (!std::any_of(state.asks.begin(), state.asks.end(),
+                             [&](const Pair::Ask& a) { return a.number == missing[i] && a.gone; }))
+                ++count;
+        return count;
+    }
+    return std::nullopt;
 }
 
 std::optional<std::uint32_t> GroupMemberMessenger::next_number(std::uint64_t group, const roster::GroupName& name) {
@@ -1419,7 +1569,9 @@ bool GroupMemberMessenger::launch_allowed() {
 
 bool GroupMemberMessenger::has_work() const {
     for (const auto& pair : pairs_)
-        if (pair.used && pair.flight != Flight::none) return true;
+        if (pair.used && (pair.flight != Flight::none || pair.gone_queue[0] != 0)) return true;
+    // D-377 part 3: a "gone" answer waiting is work; asks are not (one per
+    // number per kAskIntervalMs, sent with the pair's other traffic).
     // D-377 part 2: a kept text waiting for a member not heard since its last
     // unanswered round is not work until that member is heard.
     for (const auto& s : sent_) {
