@@ -1136,6 +1136,16 @@ $builds = @(
         )
     },
     @{
+        Name = 'product LoRa driver, ThinkNode G3 build (D-396: G3 pins, RF switch, memory check)'
+        Output = Join-Path $buildDirectory 'thinknode_g3_lora_driver_tests.exe'
+        Arguments = @('-I', (Join-Path $projectRoot 'tests\host\heltec_v4_lora_stubs'), '-DOPENTRAIL_BOARD_THINKNODE_G3=1')
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\targets\heltec_v4_bench\main\heltec_v4_lora.cpp'),
+            (Join-Path $projectRoot 'tests\host\heltec_v4_lora_driver_tests.cpp'),
+            (Join-Path $projectRoot 'firmware\components\radio\src\lora_airtime.cpp')
+        )
+    },
+    @{
         Name = 'radio SPI bounce copy, no per-transfer allocation (I-347)'
         Output = Join-Path $buildDirectory 'spi_bounce_transfer_tests.exe'
         Arguments = @('-I', (Join-Path $projectRoot 'firmware\targets\heltec_v4_bench\main\radio_hal'))

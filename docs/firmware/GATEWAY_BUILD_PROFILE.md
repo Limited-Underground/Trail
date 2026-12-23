@@ -19,7 +19,7 @@ A gateway with its own SX1262 driver and framing would have to re-implement all 
 | Bluetooth | On | **Off** (frees RAM, and there is no phone) |
 | Wi-Fi | Off | On, with lwIP |
 | Radio, pairing, chats, groups, location | Same code | Same code |
-| Boards | Heltec V4.2, V4.3 | Heltec V4 first (V4.2 or V4.3, `OPENTRAIL_BOARD`). ThinkNode G3 only after a board layer is written for it and it has been on a bench, as the V4.3 was (#613). |
+| Boards | Heltec V4.2, V4.3 | Heltec V4 first (V4.2 or V4.3, `OPENTRAIL_BOARD`). ThinkNode G3: board layer built (`OPENTRAIL_BOARD=thinknode_g3`, US915; [THINKNODE_G3_TARGET.md](THINKNODE_G3_TARGET.md)), not yet on a bench. |
 
 It is a build profile of the Heltec V4 bench target, like `OPENTRAIL_V1_PRODUCTION` (A11 step 1), for example `OPENTRAIL_GATEWAY=ON`. It needs the radio runtime and refuses Bluetooth and every bench switch.
 

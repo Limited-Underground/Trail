@@ -55,7 +55,13 @@ inline std::array<std::uint8_t, 255> packet{};
 inline std::array<std::uint8_t, 3> packet_status{0xA0, 0xFC, 0xB4};
 inline std::array<std::uint8_t, 255> transmitted{};
 inline std::size_t transmitted_bytes = 0;
-inline std::array<int, 47> gpio{};
+inline std::array<int, 49> gpio{};
+// D-396: the pins the driver gave the HAL (SCK, MISO, MOSI), the Module (NSS,
+// DIO1, reset, BUSY) and the RF switch table (first pin), recorded at construction.
+inline std::array<int, 3> hal_pins{};
+inline std::array<std::uint32_t, 4> module_pins{};
+inline std::uint32_t table_first_pin = 0;
+inline std::array<int, 3> table_first_levels{};  // idle, rx, tx
 // Every GPIO write in order (pin, level), and the chip mode the KCT8103L CTX
 // pin met at each write (V4.3 front-end rules).
 struct GpioWrite { int pin; int level; Mode chip; };
@@ -100,8 +106,14 @@ public:
     static constexpr std::size_t RFSWITCH_MAX_PINS = 5;
     static constexpr unsigned MODE_IDLE = 0, MODE_RX = 1, MODE_TX = 2;
     struct RfSwitchMode_t { unsigned mode; std::array<int, 5> values; };
-    template<class Hal> Module(Hal*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {}
-    void setRfSwitchTable(const std::uint32_t*, const RfSwitchMode_t*) { (void)radio_mock::op("table"); }
+    template<class Hal> Module(Hal*, std::uint32_t nss, std::uint32_t dio1, std::uint32_t reset, std::uint32_t busy) {
+        radio_mock::module_pins = {nss, dio1, reset, busy};
+    }
+    void setRfSwitchTable(const std::uint32_t* pins, const RfSwitchMode_t* modes) {
+        radio_mock::table_first_pin = pins[0];
+        for (unsigned i = 0; i < 3; ++i) radio_mock::table_first_levels[i] = modes[i].values[0];
+        (void)radio_mock::op("table");
+    }
     std::int16_t SPIreadStream(std::uint16_t command, std::uint8_t* data, std::size_t size,
                                bool = true, bool = true) {
         if (command == RADIOLIB_SX126X_CMD_GET_IRQ_STATUS) {

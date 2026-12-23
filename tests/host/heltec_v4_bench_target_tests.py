@@ -494,6 +494,12 @@ def test_contract() -> None:
         "main/gateway_settings.cmake",
         "sdkconfig.gateway.defaults",
         "gateway.settings.example",
+        # D-396: the ThinkNode G3 board layer (gateway build only): board kind,
+        # its 8 MB table and its flash, PSRAM and console settings.
+        "main/board_kind.hpp",
+        "main/thinknode_g3_extram.lf",
+        "partitions.thinknode-g3.csv",
+        "sdkconfig.thinknode-g3.defaults",
         "bootloader_components/radio_hold_boot_v43_link/CMakeLists.txt",
         "main/idf_component.yml",
         ".gitignore",
@@ -4237,7 +4243,10 @@ def test_radio_hal_spi_never_allocates_per_transfer() -> None:
             "Esp32RadioLibHal pins_;" in declaration and "uint32_t spi_failures() const" in declaration,
             "pins and timing stay with the shared HAL; the failure count is readable")
     lora = (TARGET / "main" / "heltec_v4_lora.hpp").read_text(encoding="utf-8")
-    require('#include "heltec_v4_radio_hal.hpp"' in lora and "HeltecV4RadioHal hal_{9, 11, 10};" in lora and
+    require('#include "heltec_v4_radio_hal.hpp"' in lora and "HeltecV4RadioHal hal_{radio_pins(kBuiltBoard).sck, radio_pins(kBuiltBoard).miso," in lora and
+            # D-396: the pins come from the board kind (Heltec 9, 11, 10; G3 42, 41, 40).
+            "kHeltecRadioPins{9, 11, 10, 8, 14, 12, 13}" in
+            (TARGET / "main" / "board_kind.hpp").read_text(encoding="utf-8") and
             "Esp32RadioLibHal hal_" not in lora,
             "the product LoRa driver must use the product HAL")
     application = SOURCE.read_text(encoding="utf-8")
