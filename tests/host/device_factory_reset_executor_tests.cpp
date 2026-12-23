@@ -242,6 +242,44 @@ void test_restore_distinguishes_old_unowned_and_incoherent_state() {
            DeviceFactoryResetPhase::reconciliation_required);
 }
 
+// D-396: a board no phone can pair with keeps user data and has no bond. Only
+// an executor told so accepts that mix, and only that one.
+void test_user_data_without_bonds_only_when_allowed() {
+    for (const bool allowed : {false, true}) {
+        for (const bool user_absent : {false, true}) {
+            for (const bool bonds_empty : {false, true}) {
+                Marker marker{};
+                UserDomain user{};
+                user.absent = user_absent;
+                BondDomain bonds{};
+                bonds.empty = bonds_empty;
+                DeviceFactoryResetExecutor executor{marker, user, bonds, allowed};
+                const bool good = user_absent == bonds_empty ||
+                                  (allowed && !user_absent && bonds_empty);
+                EXPECT(executor.restore().accepted() == good);
+                EXPECT(executor.status().phase ==
+                       (!good ? DeviceFactoryResetPhase::reconciliation_required
+                        : user_absent ? DeviceFactoryResetPhase::idle_unowned
+                                      : DeviceFactoryResetPhase::idle_old_state));
+                EXPECT(user.erases == 0 && bonds.erases == 0 && marker.commits == 0);
+            }
+        }
+        // The same rule while running.
+        Marker marker{};
+        UserDomain user{};
+        user.absent = true;
+        BondDomain bonds{};
+        bonds.empty = true;
+        DeviceFactoryResetExecutor executor{marker, user, bonds, allowed};
+        EXPECT(executor.restore().accepted());
+        user.absent = false;
+        EXPECT(executor.refresh_idle_ownership().accepted() == allowed);
+        user.absent = true;
+        bonds.empty = false;
+        EXPECT(!executor.refresh_idle_ownership().accepted());
+    }
+}
+
 void test_refresh_tracks_ownership_established_after_boot() {
     // Boot unowned, then a phone pairs without a restart.
     Marker marker{};
@@ -988,6 +1026,7 @@ static_assert(std::is_trivially_copyable_v<DeviceFactoryResetResult>);
 
 int main() {
     test_restore_distinguishes_old_unowned_and_incoherent_state();
+    test_user_data_without_bonds_only_when_allowed();
     test_refresh_tracks_ownership_established_after_boot();
     test_refresh_fails_closed_on_unreadable_or_marked_state();
     test_known_no_change_commit_preserves_old_state();
@@ -1013,6 +1052,6 @@ int main() {
                   << " device factory-reset executor assertion(s) failed\n";
         return 1;
     }
-    std::cout << "PASS: 21 device factory-reset executor scenario groups\n";
+    std::cout << "PASS: 22 device factory-reset executor scenario groups\n";
     return 0;
 }

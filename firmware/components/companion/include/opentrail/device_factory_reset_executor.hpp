@@ -137,9 +137,15 @@ struct DeviceFactoryResetResult {
 // callback recursion; it is not a mutex.
 class DeviceFactoryResetExecutor final {
 public:
+    //
+    // user_data_without_bonds: only for a board no phone can ever pair with
+    // (no screen for the code; its server runs it). Such a board keeps its own
+    // identity and groups with an empty bond domain, so that one mix is
+    // idle_old_state. Bonds without user data stay incoherent everywhere.
     DeviceFactoryResetExecutor(DeviceFactoryResetMarkerPort& marker,
                                DeviceFactoryResetUserDomainPort& user_domain,
-                               DeviceFactoryResetBondDomainPort& bond_domain);
+                               DeviceFactoryResetBondDomainPort& bond_domain,
+                               bool user_data_without_bonds = false);
 
     // Boot entry. A committed marker always resumes cleanup. With no marker,
     // exact empty domains restore idle_unowned; exact nonempty domains restore
@@ -183,6 +189,10 @@ public:
     [[nodiscard]] DeviceFactoryResetStatus status() const;
 
 private:
+    [[nodiscard]] bool coherent(bool user_absent, bool bonds_absent) const {
+        return user_absent == bonds_absent ||
+               (user_data_without_bonds_ && bonds_absent);
+    }
     [[nodiscard]] DeviceFactoryResetResult reject(
         DeviceFactoryResetError error);
     [[nodiscard]] DeviceFactoryResetResult enter_reconciliation(
@@ -196,6 +206,7 @@ private:
     DeviceFactoryResetMarkerPort& marker_;
     DeviceFactoryResetUserDomainPort& user_domain_;
     DeviceFactoryResetBondDomainPort& bond_domain_;
+    const bool user_data_without_bonds_;
     DeviceFactoryResetPhase phase_{DeviceFactoryResetPhase::not_restored};
     DeviceFactoryResetMarkerState marker_state_{
         DeviceFactoryResetMarkerState::invalid};

@@ -550,6 +550,19 @@ def run(output, cached_component=None, part="all"):
                    *[ROOT / "firmware/components" / name / "include" for name in
                      ("companion", "identity", "radio", "protocol", "location", "time")]],
                   (), " actual retained identity owner groups", cases=("boot-and-sign", "roster-handoff", "roster-early-handoff"))
+            # D-396: the identity a board without a screen makes at its first start.
+            suite("first_enrollment_identity_tests", [*common, pairing_reset_stub,
+                  ROOT / "tests/host/first_enrollment_identity_tests.cpp",
+                  ROOT / "firmware/components/identity/src/group_roster.cpp",
+                  ROOT / "firmware/components/companion/src/device_factory_reset_executor.cpp",
+                  *[ROOT / "firmware/targets/heltec_v4_bench/main" / name for name in
+                    ("first_enrollment_identity.cpp", "heltec_enrollment_identity_owner.cpp",
+                     "heltec_group_roster_identity.cpp", "enrollment_identity_nvs_storage.cpp",
+                     "heltec_v4_factory_reset_storage.cpp")]],
+                  [*base, ROOT / "tests/host/fixtures/identity_nvs", ROOT / "firmware/targets/heltec_v4_bench/main",
+                   *[ROOT / "firmware/components" / name / "include" for name in
+                     ("companion", "identity", "radio", "protocol", "location", "time")]],
+                  (), " first-start identity groups")
             # I-397: the QR group join over the radio (Noise XK, admission,
             # confirmation, receipts, staged pair keys), real pinned libsodium
             # and its Ed25519 points, as f5_rekey_status_ci.py --suite qr-join.
