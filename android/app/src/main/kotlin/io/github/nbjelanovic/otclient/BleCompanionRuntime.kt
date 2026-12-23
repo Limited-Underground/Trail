@@ -759,7 +759,10 @@ class BleCompanionRuntime(
         // phone and goes by itself once the chat is back (D-264), instead of Send being turned off.
         if (session == null && !deliveringObserver) {
             var refused: V1DirectSendGuard? = null
-            if (directChatStore.model.sendLater(action.binding, action.text) { refused = it }) return true
+            if (directChatStore.model.sendLater(action.binding, action.text) { refused = it }) {
+                directChatStore.textSent(action.binding.peer)  // D-381
+                return true
+            }
             // Not a Ready chat, or paused: the usual "not connected" refusal; a text that can't be sent says so.
             refused?.takeIf { it != V1DirectSendGuard.CHAT_NOT_READY && it != V1DirectSendGuard.NOT_CONNECTED }?.let {
                 directChatStore.refuse(it, action.binding)

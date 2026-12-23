@@ -17,7 +17,7 @@ import pc_member_tests as base  # noqa: E402  (shared fake board; also puts tool
 from pc_member import codec_group as g, codec_location as loc  # noqa: E402
 from pc_member.codec import ConfigKind  # noqa: E402
 from pc_member.eventlog import MemoryLog  # noqa: E402
-from pc_member.groups import GroupClient, decode_invite_text, encode_invite_text  # noqa: E402
+from pc_member.groups import GroupClient, decode_invite_text, encode_invite_text, invite_text_problem  # noqa: E402
 from pc_member.session import MemberSession, SessionError  # noqa: E402
 
 STATUS = {name: i for i, name in enumerate(g.STATUSES)}
@@ -55,6 +55,47 @@ def invite_bytes(admin: bytes, group_id: int, version: int, rule: int, label: st
     out[103:103 + len(raw)] = raw
     out[103 + len(raw):] = bytes([5]) * (len(out) - 103 - len(raw))
     return bytes(out)
+
+
+def app_accepts(text: str):
+    """The app's own rules, written out from the Kotlin and not from the tool's codec: V1InviteCodeText.decode
+    (prefix, base64url without padding, at most 400 characters and 287 bytes, encodes back exactly) and then
+    CompanionGroupConfigurationCodec.decodeInvite (167..287 bytes, OTGQ 1 1 2 0, exactly 167 + label bytes, rule
+    0..2, byte 101 = 1, a group and version that are not zero, a valid UTF-8 label, an invite id not all zero).
+    Returns (size, label) or None."""
+    import base64
+    import re
+    trimmed = text.strip()
+    if not trimmed.startswith('MESHTRAIL-INVITE-1:'):
+        return None
+    body = trimmed[len('MESHTRAIL-INVITE-1:'):]
+    if not body or len(body) > 400 or not re.fullmatch(r'[A-Za-z0-9_-]+', body) or len(body) % 4 == 1:
+        return None
+    raw = base64.urlsafe_b64decode(body + '=' * (-len(body) % 4))
+    if len(raw) > 287 or 'MESHTRAIL-INVITE-1:' + base64.urlsafe_b64encode(raw).decode().rstrip('=') != trimmed:
+        return None
+    if not 167 <= len(raw) <= 287 or raw[:8] != b'OTGQ\x01\x01\x02\x00':
+        return None
+    label_bytes, rule = raw[102], raw[100]
+    if len(raw) != 167 + label_bytes or rule > 2 or raw[101] != 1:
+        return None
+    if int.from_bytes(raw[40:48], 'big') == 0 or int.from_bytes(raw[48:52], 'big') == 0 or not any(raw[84:100]):
+        return None
+    try:
+        label = raw[103:103 + label_bytes].decode('utf-8')
+    except UnicodeDecodeError:
+        return None
+    if not label or label[0] == ' ' or label[-1] == ' ':
+        return None
+    return len(raw), label
+
+
+# The firmware-made invite from android/protocol/src/test/.../CompanionGroupInviteTest.kt (177 bytes).
+FIRMWARE_ADMIN = bytes([0x11]) * 32
+FIRMWARE_INVITE_ID = bytes(range(0xa0, 0xb0))
+FIRMWARE_INVITE = bytes.fromhex(
+    '4f54475101010200' + '11' * 32 + '0807060504030201' + '00000003' + '22' * 32 +
+    'a0a1a2a3a4a5a6a7a8a9aaabacadaeaf' + '01010a' + '547261696c2063726577' + '5c' * 64)
 
 
 class FakeGroups:
@@ -178,6 +219,17 @@ def tsv(name: str) -> list:
     return base.tsv_rows(name)
 
 
+class FirmwareInviteGroups(FakeGroups):
+    """Hands out the firmware's own invite bytes, in its 96-byte pages."""
+
+    def handle(self, p: bytes) -> bytes:
+        if p[5] == g.Op.INVITE:
+            scope = g.read_scope(p, H)
+            self.invites[FIRMWARE_INVITE_ID] = FIRMWARE_INVITE
+            return header(p[5]) + scope.encode() + FIRMWARE_INVITE_ID + struct.pack('<H', len(FIRMWARE_INVITE))
+        return super().handle(p)
+
+
 class GroupVectorTests(unittest.TestCase):
     def test_group_message_vectors(self):
         rows = tsv('companion_group_messages_v1.tsv')
@@ -236,6 +288,48 @@ class GroupFlowTests(unittest.TestCase):
             finally:
                 await member.close()
         return asyncio.run(go()), log
+
+    def test_tool_made_invite_is_one_the_app_takes(self):
+        """A code the tool made must pass the app's rules: size, magic and label."""
+        groups = FakeGroups()
+
+        async def scenario(client):
+            group = await client.create('Bench_C', 'preferred', share=True)
+            return await client.invite(group, 'note20')
+        code, log = self.run_with(groups, scenario)
+        self.assertEqual(app_accepts(code), (173, 'note20'))
+        self.assertEqual(len(code), 250)
+        made = [r for r in log.records if r['event'] == 'invite_made']
+        self.assertEqual((made[0]['length'], made[0]['characters']), (173, 250))
+
+        groups = FirmwareInviteGroups()
+        groups.add(0, 0x0807060504030201, 3, 1, [('Admin', FIRMWARE_ADMIN, 1)], 'Trail crew')
+
+        async def from_firmware(client):
+            found = await client.refresh()
+            return await client.invite(found[0], 'Trail crew')
+        code, _log = self.run_with(groups, from_firmware)
+        self.assertEqual(decode_invite_text(code), FIRMWARE_INVITE)
+        self.assertEqual(app_accepts(code), (177, 'Trail crew'))
+
+    def test_cut_short_code_is_named(self):
+        groups = FakeGroups()
+
+        async def scenario(client):
+            group = await client.create('Bench_C', 'preferred', share=True)
+            return await client.invite(group, 'note20')
+        code, _log = self.run_with(groups, scenario)
+        cut = code[:19 + 170]  # what reached the app at the bench: 127 bytes
+        self.assertIsNone(app_accepts(cut))
+        self.assertEqual(invite_text_problem(cut),
+                         'that invite code is cut short: 127 of 173 bytes (189 of 250 characters); copy all of it')
+        with self.assertRaisesRegex(SessionError, 'cut short: 127 of 173'):
+            GroupClient.review(cut)
+        self.assertIn('cut short', invite_text_problem(code[:19 + 40]))
+        self.assertIn('line break', invite_text_problem(code[:120] + '\n' + code[120:]))
+        self.assertIn('must start with', invite_text_problem(code[3:]))
+        self.assertIsNone(invite_text_problem(code))
+        self.assertIsNone(invite_text_problem('  ' + code + '\r\n'))
 
     def test_list_reads_every_slot_and_long_rosters(self):
         groups = FakeGroups()

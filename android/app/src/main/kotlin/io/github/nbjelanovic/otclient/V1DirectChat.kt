@@ -431,10 +431,13 @@ class V1DirectChatStore internal constructor(internal val nowMillis: () -> Long 
     /** D-271 request cards (I-415): the device's waiting chat requests and this person's answers. */
     internal val requests = V1ChatRequests { elapsedMillis() }
     /**
-     * D-306: when this phone last restarted the chat with each device by itself (by the device's key). Kept by the
-     * store, so the 10-minute limit holds across reconnects.
+     * D-381 (refines D-306): the devices (by key) whose chat may be restarted by itself once, because the person sent
+     * a new text there. A restart uses it up; only the next text the person sends allows another. Kept by the store,
+     * so a text sent before a reconnect still counts.
      */
-    internal val autoRestarted = HashMap<String, Long>()
+    internal val restartAllowed = HashSet<String>()
+    /** D-381: the person sent a new text to [peer]: if it goes unanswered, its chat may be restarted once. */
+    internal fun textSent(peer: ByteArray) { restartAllowed.add(restartId(peer)) }
     /** D-306 review: the device's blocked list has been read on this connection (no restart before that). */
     internal var blockedKnown = false
     init {
@@ -544,12 +547,7 @@ internal const val DIRECT_IDLE_POLL_MILLIS = 6_000L
 /** D-295: among the automatic reads, the device's start is asked every this many polls. */
 internal const val DIRECT_START_EVERY_POLLS = 3
 
-/**
- * D-306: a chat whose texts go unanswered is restarted by this phone by itself (the other person may have ended
- * it; as long as each is the other's contact the chat simply goes on), at most this often per device, so a person
- * who is only away costs little airtime.
- */
-internal const val DIRECT_AUTO_RESTART_MILLIS = 10L * 60_000L
+internal fun restartId(peer: ByteArray) = peer.joinToString("") { "%02x".format(it) }
 /** I-342: how long after a nearby request was answered or accepted its new contact counts as from people nearby. */
 internal const val NEARBY_START_WINDOW_MILLIS = 10L * 60_000L
 /** Unanswered or refused location polls in a row before this link stops asking (an older board). */
@@ -649,9 +647,9 @@ internal class BleDirectSession(
         if (store.notice == V1DirectChatRules.ACTION_NOT_CONNECTED) notify(null)
         store.model.linkChanged()
         // I-373 (2026-12-16 bench, R1): a quiet restart the new connection cuts short (the device forgets this
-        // phone's request with the old connection, D-309's quiet reconnect included) goes again on this one, not
-        // [DIRECT_AUTO_RESTART_MILLIS] later. Only a restart the other device did not answer waits that long.
-        store.people.quietRestartKey?.let { key -> store.autoRestarted.remove(key.joinToString("") { "%02x".format(it) }) }
+        // phone's request with the old connection, D-309's quiet reconnect included) goes again on this one: the
+        // text that allowed it still counts (D-381).
+        store.people.quietRestartKey?.let { key -> store.restartAllowed.add(restartId(key)) }
         store.people.linkChanged()
         store.requests.disconnected()
         store.shareChoice = false
@@ -697,7 +695,10 @@ internal class BleDirectSession(
                 }
                 val command = store.model.send(action.binding, action.text) { store.refuse(it, action.binding) }
                     as? CompanionDirectCommand.Send
-                if (command != null) (if (status) statusNext else textNext).addLast(command)
+                if (command != null) {
+                    (if (status) statusNext else textNext).addLast(command)
+                    store.textSent(action.binding.peer)
+                }
                 changed()
                 return command != null
             }
@@ -722,6 +723,7 @@ internal class BleDirectSession(
                 }
                 // I-330: every check that turns the text away says why in this chat.
                 model.send(action.binding, action.text) { store.refuse(it, action.binding) }
+                    ?.also { store.textSent(action.binding.peer) }
             }
             is V1DirectAction.End -> model.end(action.binding)
             is V1DirectAction.Block -> model.conversation(action.binding)?.let { model.block(action.binding) }
@@ -859,21 +861,19 @@ internal class BleDirectSession(
     /**
      * D-306: when the other person ended the chat, this phone's texts go unanswered; if they are a contact, the
      * chat starts again by itself (OTDC 28, quiet: nothing shows), the window continues and the texts go again
-     * under the new keys. A person only away is asked again at most every [DIRECT_AUTO_RESTART_MILLIS], counted from
-     * the last restart that did not get the chat going (after one that worked, [DIRECT_NO_ANSWER_MILLIS], I-419).
+     * under the new keys. D-381 (I-463, 2026-12-22 bench): only a new text the person sent starts it, once per text;
+     * nothing restarts on a timer. A restart repeated every 10 minutes for an unanswered chat held the device's
+     * radio for 5 minutes each time, and group texts to it were lost.
      */
     private fun autoRestart(chats: List<V1DirectConversation>, idle: Boolean): CompanionDirectCommand? {
         if (!idle || store.available != true || !store.blockedKnown || store.people.againActive) return null
-        val now = store.elapsedMillis()
         for (chat in chats) {
-            if (!store.model.unanswered(chat.binding)) continue
+            val id = restartId(chat.binding.peer)
+            if (id !in store.restartAllowed || !store.model.unanswered(chat.binding)) continue
             val contact = store.contacts.all().firstOrNull { it.sameKey(chat.binding.peer) } ?: continue
             if (store.blocked.any { it?.contentEquals(chat.binding.peer) == true }) continue
-            val id = contact.key.joinToString("") { "%02x".format(it) }
-            val last = store.autoRestarted[id]
-            if (last != null && now - last in 0 until DIRECT_AUTO_RESTART_MILLIS) continue
             val command = store.people.startAgain(contact, store.peerName(chat) ?: "", quiet = true) ?: return null
-            store.autoRestarted[id] = now
+            store.restartAllowed.remove(id)
             return command
         }
         return null
@@ -1067,14 +1067,7 @@ internal class BleDirectSession(
         if (wasAgain && !model.startingAgain) {
             val ended = model.invite as? V1DirectInvite.Ended
             val started = ended?.outcome == V1DirectOutcome.CONNECTED
-            // I-419 (2026-12-17 night bench): a quiet restart that worked used up the contact's 10 minutes, so the
-            // next one (the contact removed and its text unanswered) waited about 7 min. The 10 minutes count only
-            // from a restart that did not get the chat going again; after one that worked, the next may go once the
-            // texts sent again in the new chat have had [DIRECT_NO_ANSWER_MILLIS] to be answered.
-            val quiet = store.people.quietRestartKey
             store.people.againEnded(started)
-            if (started && quiet != null) store.autoRestarted[quiet.joinToString("") { "%02x".format(it) }] =
-                store.elapsedMillis() - DIRECT_AUTO_RESTART_MILLIS + DIRECT_NO_ANSWER_MILLIS
         }
         // Requirement 7: a choice made during the invitation follows the chat it started.
         val invite = model.invite

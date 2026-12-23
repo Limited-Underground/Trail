@@ -196,23 +196,6 @@ internal fun V1BoardGroupPanel(
             delay(JOIN_PROGRESS_POLL_MS)
         }
     }
-    // I-159 (D-260 part 4): after an Accept, the pair states are read again by
-    // themselves: every 3 seconds until that member shows Connected (or
-    // Failed), or 30 seconds have passed. Refresh still reads them at any time.
-    var watchPair by remember { mutableStateOf<Pair<ULong, String>?>(null) }
-    val latestGroups by rememberUpdatedState(groups)
-    LaunchedEffect(watchPair, connected) {
-        val (groupId, tag) = watchPair ?: return@LaunchedEffect
-        if (!connected) return@LaunchedEffect
-        val until = System.currentTimeMillis() + PAIR_WATCH_MS
-        while (System.currentTimeMillis() < until) {
-            delay(PAIR_POLL_MS)
-            if (pairWatchDone(latestGroups, groupId, tag)) break
-            if (!latestBusy) latestAction(V1BoardGroupAction.PairStates)
-        }
-        watchPair = null
-    }
-
     // I-446 (2026-12-21 bench): after a Leave the group stayed live on the member's list until someone tapped Refresh.
     // While a Leave waits for the administrator's device, the groups are read again every 10 seconds, so the group
     // shows as removed (with Clear) once that device has taken this one off.
@@ -378,10 +361,6 @@ internal fun V1BoardGroupPanel(
                                 locations = state.locations.filter { it.groupId == group.groupId }), base)
                         },
                         onInvite = { send(V1BoardGroupAction.Invite(group, nameOf(group))) },
-                        onAccept = { member ->
-                            send(V1BoardGroupAction.AcceptMember(group, member))
-                            if (!actionDidNotStart) watchPair = group.groupId to member.senderTag
-                        },
                         onRemove = { removingKey = V1GroupDialogKey(group) },
                         // D-340: while the leave waits for the administrator's device, stop here at once (Stop Trust);
                         // the device keeps sending the leave, so the administrator still removes this one when next in range.
@@ -549,7 +528,6 @@ internal fun groupMemberLine(member: V1BoardGroupMember, thisPhoneAdministers: B
  */
 internal fun groupPairText(state: CompanionGroupPairState?): String = when (state) {
     CompanionGroupPairState.CONNECTED -> "Connected"
-    CompanionGroupPairState.NEEDS_YOUR_OK -> "New member · accept to connect your devices"
     CompanionGroupPairState.WAITING -> "Not connected yet · waiting for their device"
     CompanionGroupPairState.CONNECTING -> "Connecting"
     CompanionGroupPairState.FAILED -> "Not connected yet · your device keeps trying"
@@ -566,7 +544,6 @@ private fun V1BoardGroupScreen(
     joinProgress: V1BoardGroupJoinProgress?,
     locations: GroupLocationSnapshot?,
     onInvite: () -> Unit,
-    onAccept: (V1BoardGroupMember) -> Unit,
     onRemove: () -> Unit,
     onStopHere: () -> Unit,
     onClear: () -> Unit,
@@ -643,10 +620,6 @@ private fun V1BoardGroupScreen(
                     // 2.9: each member opens their own page.
                     V1GroupMemberRow(if (pair.isEmpty()) groupMemberLine(member, administrator)
                         else "${groupMemberLine(member, administrator)} · $pair") { onOpenMember(index) }
-                    // I-159 / D-059: one tap lets this device pair with a member who joined after it.
-                    if (member.pairState == CompanionGroupPairState.NEEDS_YOUR_OK) {
-                        OutlinedButton(enabled = canChange, onClick = { onAccept(member) }) { Text("Accept ${member.alias}") }
-                    }
                 }
                 // Only the administrator's device can invite; a member's phone hides the button.
                 if (administrator != false) {
@@ -720,18 +693,6 @@ private fun V1BoardGroupCreate(
 private const val GROUP_TAB_LOCATION = 1
 private const val GROUP_TAB_MAP = 2
 internal const val MAX_GROUP_MEMBERS = 6
-private const val PAIR_POLL_MS = 3_000L
-private const val PAIR_WATCH_MS = 30_000L
-
-/**
- * I-159: the automatic pair-state reads after an Accept stop once that member is connected or failed
- * (an unknown state, or groups still being read, keeps them going until the 30 seconds pass).
- */
-internal fun pairWatchDone(groups: List<V1BoardGroupSummary>, groupId: ULong, tag: String): Boolean {
-    val state = groups.firstOrNull { it.groupId == groupId && it.active }
-        ?.members?.firstOrNull { it.senderTag == tag }?.pairState ?: return false
-    return state == CompanionGroupPairState.CONNECTED || state == CompanionGroupPairState.FAILED
-}
 private const val JOIN_PROGRESS_POLL_MS = 2_000L
 /** I-446: how often the groups are read again while a Leave waits for the administrator's device. */
 internal const val LEAVE_POLL_MS = 10_000L

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
+import subprocess
 
 from .cli import command, extension
 from .groups import GroupClient
@@ -62,7 +64,23 @@ async def _invite(member, args):
     if len(args) < 2:
         raise SessionError('usage: invite GROUP LABEL')
     text = await client(member).invite(await _group(member, args[0]), ' '.join(args[1:]))
-    print(f'  {text}')
+    # On its own line with no indent, and on the clipboard: a terminal copy of the long line can wrap or cut
+    # it short. The page (`gui`) shows it as a QR code too, the one way a phone camera can take it.
+    copied = copy_to_clipboard(text)
+    print(f'  invite code, {len(text)} characters (works once, for 3 minutes)'
+          f'{"; also copied to the clipboard" if copied else ""}:')
+    print(text)
+
+
+def copy_to_clipboard(text: str) -> bool:
+    """Windows' clip.exe; False where it is missing or fails (nothing is printed or logged about it)."""
+    clip = shutil.which('clip')
+    if clip is None:
+        return False
+    try:
+        return subprocess.run([clip], input=text.encode('utf-16-le'), timeout=5).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 @command('invite-check', 'invite-check CODE          show what an invite code is for, without joining')

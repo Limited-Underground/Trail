@@ -247,7 +247,7 @@ class AppTests(unittest.TestCase):
         (check, refused, bad), rig = run(scenario)
         self.assertEqual((check['label'], check['rule']), ('Lake loop', 'required'))
         self.assertFalse(refused['ok'])
-        self.assertEqual(bad, {'ok': False, 'error': 'That is not a MeshTrail invite code'})
+        self.assertEqual(bad, {'ok': False, 'error': 'That is not a MeshTrail invite code (it must start with MESHTRAIL-INVITE-1:)'})
         self.assertNotIn(code[25:70], rig.text())
 
     def test_group_texts_and_delivery(self):

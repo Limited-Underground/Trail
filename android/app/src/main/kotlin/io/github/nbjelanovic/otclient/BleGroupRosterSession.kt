@@ -157,10 +157,6 @@ internal class BleGroupRosterSession(
             is V1BoardGroupAction.Forget -> current(action.group)?.let { V1BoardGroupAction.Forget(it) }
             is V1BoardGroupAction.EndGroup -> current(action.group)?.let { V1BoardGroupAction.EndGroup(it) }
             is V1BoardGroupAction.Invite -> current(action.group)?.let { action.copy(group = it) }
-            is V1BoardGroupAction.AcceptMember -> current(action.group)?.let { group ->
-                group.members.firstOrNull { it.senderTag == action.member.senderTag }
-                    ?.let { V1BoardGroupAction.AcceptMember(group, it) }
-            }
             else -> null
         } ?: action
     }
@@ -183,7 +179,6 @@ internal class BleGroupRosterSession(
             is V1BoardGroupAction.Forget -> action.group
             is V1BoardGroupAction.EndGroup -> action.group
             is V1BoardGroupAction.Invite -> action.group
-            is V1BoardGroupAction.AcceptMember -> action.group
             else -> null
         }
         // I-199: only a group already removed from the device (or, I-158, ended) is cleared; every other action
@@ -200,13 +195,6 @@ internal class BleGroupRosterSession(
         }
         val (operation, payload) = when (action) {
             V1BoardGroupAction.JoinProgress, V1BoardGroupAction.PairStates, is V1BoardGroupAction.EndProgress -> return null
-            is V1BoardGroupAction.AcceptMember -> {
-                val member = checkNotNull(target).summary.members.firstOrNull {
-                    it == action.member && !it.administrator && it.senderTag.length == 16
-                } ?: return null
-                CompanionGroupOperation.ACCEPT_MEMBER to
-                    (CompanionGroupConfigurationCodec.acceptMember(target.scope.groupId, tagBytes(member.senderTag)) ?: return null)
-            }
             V1BoardGroupAction.Refresh ->
                 CompanionGroupOperation.DISCOVER to CompanionGroupConfigurationCodec.discover()
             is V1BoardGroupAction.Create -> {
@@ -259,8 +247,6 @@ internal class BleGroupRosterSession(
             result.operation == CompanionGroupOperation.DISCOVER -> readSlot()
             result.operation == CompanionGroupOperation.READ_INVITE -> readInvitePage(result)
             result.operation == CompanionGroupOperation.JOIN -> joined(result)
-            // The tap is kept in the device's roster record: read the groups again.
-            result.operation == CompanionGroupOperation.ACCEPT_MEMBER -> readSlot()
             else -> {
                 val scope = result.scope
                 if (scope == null || expectedScope?.let { it != scope } == true) fail()
@@ -567,10 +553,6 @@ internal class BleGroupRosterSession(
                 if (match == null || !match.active || issued == null) return fail()
                 "Invitation ready. It works once, for 3 minutes."
             }
-            is V1BoardGroupAction.AcceptMember -> {
-                if (match == null || !match.active) return fail()
-                "Accepted. Your device connects with theirs when both are in range."
-            }
             is V1BoardGroupAction.Join -> {
                 val accepted = joinReview ?: return fail()
                 "Your device accepted the invitation to ${accepted.label}. Joining finishes when " +
@@ -638,9 +620,6 @@ internal class BleGroupRosterSession(
                 "Your device refused this invitation. It may be damaged or your own, or this device " +
                     "already has four groups."
             intent is V1BoardGroupAction.Join -> "Couldn't confirm the invitation. Refresh groups before trying again."
-            intent is V1BoardGroupAction.AcceptMember && status == CompanionGroupStatus.REFUSED ->
-                "Your device can't accept this member. Only a member who joined after you needs your OK."
-            intent is V1BoardGroupAction.AcceptMember -> "Couldn't confirm the acceptance. Refresh groups and try again."
             intent is V1BoardGroupAction.Leave && status == CompanionGroupStatus.UNAVAILABLE -> GROUP_LEAVE_UNAVAILABLE
             intent is V1BoardGroupAction.Leave && status == CompanionGroupStatus.STALE ->
                 "The group changed. Refresh groups and try again."
@@ -679,7 +658,6 @@ internal class BleGroupRosterSession(
         issued = null
     }
 
-    private fun tagBytes(hex: String) = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
 
     private fun request(operation: CompanionGroupOperation, payload: ByteArray, announce: Boolean = false): Boolean {
         lastOperation = operation

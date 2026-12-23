@@ -364,19 +364,29 @@ struct Three {
     }
 };
 
-// C joined after B, so C starts; B answers only after its person's tap.
+// C joined after B, so C starts and B answers. D-375 (2026-12-22): no tap
+// on either board; the admin-signed roster is the consent.
 void test_consent_then_handshake() {
     Three t;
+    // B and C out of range of each other at first (the admin hears both).
+    const auto apart = [](std::size_t from, std::size_t to, const std::vector<std::uint8_t>&) {
+        return !((from == 1 && to == 2) || (from == 2 && to == 1));
+    };
+    t.world.filter = apart;
     t.world.run(30);
-    expect(t.b.intro->state(kGroup, t.c.key) == State::needs_your_ok, "B shows: C waits for your OK");
+    expect(t.b.intro->state(kGroup, t.c.key) != State::needs_your_ok, "B never asks its person about C");
     expect(t.c.intro->state(kGroup, t.b.key) == State::connecting ||
                t.c.intro->state(kGroup, t.b.key) == State::waiting,
            "C waits for B");
     expect(t.a.intro->state(kGroup, t.b.key) == State::none, "the admin has no introduced pairs");
+    // B accepted the newer member by itself, durably.
+    {
+        auto o = t.b.owner(t.a.key, 2, false);
+        expect(o->roster.accepted(t.c.key), "B's roster store holds C as accepted, with no tap");
+    }
     t.world.run(300);
     expect(t.c.intro->counters().starts >= 1, "C started the introduce");
-    expect(t.b.intro->counters().replies == 0, "B did not answer before the tap");
-    expect(!connected(t.b, t.c), "no pair without the tap");
+    expect(!connected(t.b, t.c), "no pair while out of range");
     // Before the pair: C's text reaches the admin only.
     const auto early = say(t.c, "before the pair", t.world.now);
     expect(early.status == Messenger::Status::ok && early.recipients == 1 && early.no_pair == 1,
@@ -384,8 +394,9 @@ void test_consent_then_handshake() {
     t.world.run(100);
     expect(inbox_has(t.a, "before the pair") && !inbox_has(t.b, "before the pair"), "admin only");
 
-    accept(t.b, t.c, t.a.key);
-    expect(t.world.run_until(1500, [&] { return connected(t.b, t.c); }), "B and C pair after the tap");
+    // In range: they pair by themselves.
+    t.world.filter = nullptr;
+    expect(t.world.run_until(1500, [&] { return connected(t.b, t.c); }), "B and C pair with no tap");
     expect(t.b.intro->counters().replies >= 1 && t.c.intro->counters().confirms >= 1 &&
                t.c.intro->counters().activations >= 1,
            "start, reply, confirm and activation all ran");
@@ -576,7 +587,8 @@ void test_removal_ends_pair() {
     std::fprintf(stderr, "  removal ends the pair: ok\n");
 }
 
-// A third member joins later: the existing pair stays, the new one needs both taps.
+// A third member joins later: the existing pair stays; the new member pairs
+// with both, with no tap (D-375).
 void test_new_member_keeps_existing_pair() {
     Three t;
     Node d(4);
@@ -587,14 +599,11 @@ void test_new_member_keeps_existing_pair() {
     t.group.add(d, "Dee");
     t.world.run(50);
     expect(link_of(t.b).transaction == before.transaction, "the B-C binding survives the new roster");
-    expect(t.b.intro->state(kGroup, d.key) == State::needs_your_ok &&
-               t.c.intro->state(kGroup, d.key) == State::needs_your_ok,
-           "B and C each need their own tap for D");
-    accept(t.b, d, t.a.key);
-    expect(t.world.run_until(1500, [&] { return connected(t.b, d); }), "B and D pair after B's tap");
-    expect(t.c.intro->state(kGroup, d.key) == State::needs_your_ok, "C still waits for its own tap");
-    accept(t.c, d, t.a.key);
-    expect(t.world.run_until(1500, [&] { return connected(t.c, d); }), "C and D pair after C's tap");
+    expect(t.b.intro->state(kGroup, d.key) != State::needs_your_ok &&
+               t.c.intro->state(kGroup, d.key) != State::needs_your_ok,
+           "neither B nor C asks its person about D");
+    expect(t.world.run_until(1500, [&] { return connected(t.b, d); }), "B and D pair with no tap");
+    expect(t.world.run_until(1500, [&] { return connected(t.c, d); }), "C and D pair with no tap");
     t.world.run(30);
     const auto sent = say(d, "hi all", t.world.now);
     expect(sent.recipients == 3 && sent.no_pair == 0, "D's text goes to all three");
@@ -622,7 +631,10 @@ void test_no_identity_no_handshake() {
 void test_start_backoff() {
     Three t;
     using companion::introduced_wire::Kind;
-    // B never taps: C's starts go unanswered. Record when each starts.
+    // B is out of C's range: C's starts go unanswered. Record when each starts.
+    t.world.filter = [](std::size_t from, std::size_t to, const std::vector<std::uint8_t>&) {
+        return !((from == 1 && to == 2) || (from == 2 && to == 1));
+    };
     std::vector<std::uint64_t> at;
     std::uint32_t seen = 0;
     bool idle_in_gap = false;
@@ -667,9 +679,9 @@ void test_start_backoff() {
     expect(t.c.intro->on_receive(frame.data(), frame.size(), t.world.now), "C takes B's frame");
     expect(t.c.intro->start_gap(0) == Introducer::kStartGapMs, "a frame heard from B resets the gap");
 
-    // And once B taps, the next start within the short gap pairs them.
-    accept(t.b, t.c, t.a.key);
-    expect(t.world.run_until(1500, [&] { return connected(t.b, t.c); }), "paired after the tap");
+    // And once B is in range, the next start within the short gap pairs them.
+    t.world.filter = nullptr;
+    expect(t.world.run_until(1500, [&] { return connected(t.b, t.c); }), "paired once in range");
     std::fprintf(stderr, "  start backoff and reset: ok\n");
 }
 
