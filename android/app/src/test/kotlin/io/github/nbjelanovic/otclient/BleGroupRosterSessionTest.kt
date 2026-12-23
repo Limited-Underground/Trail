@@ -378,9 +378,12 @@ class BleGroupRosterSessionTest {
         }
     }
 
-    /** I-159: pair states are read after the roster; the tap is sent and read back. */
+    /**
+     * I-159: pair states are read after the roster. D-375 (firmware #627): a member's device accepts an introduced
+     * pair by itself; an older device's state 2 (once "needs your OK") reads as waiting, and nothing is sent for it.
+     */
     @Test
-    fun pairStatesFollowTheRosterAndAcceptIsReadBack() {
+    fun pairStatesFollowTheRosterAndAnOldNeedsYourOkReadsAsWaiting() {
         val h = Harness()
         val bytes = wire.threeMemberRoster()
         val scope = wire.scopeFor(bytes)
@@ -395,27 +398,21 @@ class BleGroupRosterSessionTest {
         h.deliver(wire.message(wire.GROUP_PAIRS) + wire.groupIdBytes() + byteArrayOf(2) +
             ByteArray(8) { 0x23 } + byteArrayOf(1) + ByteArray(8) { 0x55 } + byteArrayOf(2))
         val read = h.session.state.groups.single()
-        assertEquals(listOf(CompanionGroupPairState.CONNECTED, null, CompanionGroupPairState.NEEDS_YOUR_OK),
+        assertEquals(listOf(CompanionGroupPairState.CONNECTED, null, CompanionGroupPairState.WAITING),
             read.members.map { it.pairState })
         assertFalse(h.session.state.busy)
-
-        val cal = read.members[2]
-        assertFalse(h.session.submit(V1BoardGroupAction.AcceptMember(read, read.members[0])))  // the admin
-        assertTrue(h.session.submit(V1BoardGroupAction.AcceptMember(read, cal)))
-        h.expect(wire.message(wire.ACCEPT_MEMBER) + wire.groupIdBytes() + ByteArray(8) { 0x55 })
-        h.deliver(wire.message(wire.ACCEPT_MEMBER) + wire.groupIdBytes() + ByteArray(8) { 0x55 })
+        assertEquals(0, h.sent.count { it.payload[5] == wire.ACCEPT_MEMBER.toByte() })
+        // An older device answers "unavailable": the states stay unknown, nothing fails.
+        h.refresh()
         h.roster(0, bytes = bytes, scope = scope)
         (1..3).forEach(h::missing)
-        assertTrue(assertNotNull(h.session.state.notice).contains("Accepted"))
         h.expect(wire.message(wire.GROUP_PAIRS) + wire.groupIdBytes())
-        // An older device answers "unavailable": the states stay unknown, nothing fails.
         h.deliver(wire.message(wire.GROUP_PAIRS, 1))
         assertTrue(h.session.state.groups.single().members.all { it.pairState == null })
-        assertTrue(assertNotNull(h.session.state.notice).contains("Accepted"))
-        assertEquals(1, h.sent.count { it.payload[5] == wire.ACCEPT_MEMBER.toByte() })
+        assertEquals(0, h.sent.count { it.payload[5] == wire.ACCEPT_MEMBER.toByte() })
     }
 
-    /** I-159 (D-260 part 4): after an Accept the tab asks for the pair states again by itself. */
+    /** I-159: the pair states can be read again without a roster read (Refresh). */
     @Test
     fun pairStatesCanBeReadAgainWithoutARosterRead() {
         val h = Harness()
@@ -440,10 +437,6 @@ class BleGroupRosterSessionTest {
         assertEquals(CompanionGroupPairState.CONNECTED, after.members[2].pairState)
         assertEquals(before.members.map { it.alias }, after.members.map { it.alias })  // no roster read
         assertFalse(h.session.state.busy)
-        val tag = after.members[2].senderTag
-        assertFalse(pairWatchDone(listOf(before), before.groupId, tag))
-        assertTrue(pairWatchDone(listOf(after), after.groupId, tag))
-        assertFalse(pairWatchDone(emptyList(), after.groupId, tag))  // groups still being read
     }
 
     private class Harness {
