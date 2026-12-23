@@ -80,16 +80,27 @@ So an acknowledged text could be lost. The same probably happened to "gA from A"
 
 **Delivery line:** "delivered n of m". A member that has not confirmed shows as waiting (not delivered, not failed) until 24 h of running time pass; then it shows as failed. An evicted text is no longer known to the board: the delivery answer for its number is "missing", which the app shows as not delivered.
 
-## Part 3: gap check (next PR)
+## Part 3: gap check (built, OT-0618)
 
 **Asking**
-- New member-message content kind **7, "want"**: group header plus sender number. It is sent over the pair to the sender when the receiver's window shows a missing number.
-- The receiver asks at most once per number per 10 minutes, and only from a member it can hear.
-- The sender answers by queuing that text again if it is still kept. Otherwise it answers kind **8, "gone"** with the number, and the receiver stops counting it as coming.
+- New member-message kinds over the pair: **8, "want"** and **9, "gone"**. Each is the kind and a message number (5 bytes). Kind 7 is the leave (D-337). The pair names the group and both members.
+- A receiver whose window for a sender shows missing numbers asks that sender for them:
+  - the newest 8 missing numbers are tracked per member;
+  - each number is asked for at most once per 10 minutes;
+  - asks go only to a member heard (an authentic frame or ACK) within the last 10 minutes.
+- Asks go after the roster and texts and before positions, one frame in flight per pair as before. A number that arrives is no longer asked for.
+- The window starts at the first number seen from that member, so earlier numbers (from before this board joined) never count.
+
+**Answering**
+- If the sender still keeps the text for that member, it goes again (`resent_on_want`). This includes a recipient that stopped counting when its pair ended and that the same member's pair now holds again.
+- Otherwise (evicted, given up after 24 h, never sent to that member, or already confirmed) the sender answers "gone" once. The receiver then never asks for that number again on this boot, and it no longer counts as coming. After a restart it may ask once more and get "gone" again.
 
 **Telling the phone**
-- The group read answer gains, per sender, the count of numbers still coming: missing, asked for, and not answered "gone".
-- New companion protocol field; the app needs to show it.
+- New companion operation **Group Coming (18)**. Its command is the group, like Group Pairs.
+- The result has the Group Pairs layout (every other member, in roster order). Each entry's last byte is the count of that member's numbers this board still expects (missing and not answered "gone", at most 255) instead of the pair state.
+- A member with no pair counts 0.
+
+**Counters:** `wants_sent`, `wants_received`, `resent_on_want`, `gone_sent`, `gone_received`.
 
 ## Relaying later
 
@@ -108,7 +119,7 @@ A relayed text needs to prove who wrote it, because the relay re-encrypts it for
 - **Flooding.**
   - A member can fill the 16 kept slots only with texts the owner has not collected; further texts are refused and retried, never dropped silently.
   - The sender bounds (24 texts, 8 per group, 24 h) cap what one board can make another hold.
-  - "want" is rate-limited per number.
+  - "want" is limited to once per number per 10 minutes and to members heard recently. A sender queues at most 4 "gone" answers per pair and drops further ones (the member asks again later).
 - **Replay.** Resends are new Packet-v1 frames with fresh counters. The group number de-duplicates them, and the conflict rule still flags reuse of a number with different content.
 - **Removed members.** A removed member's texts are refused by the roster check. The sender stops keeping copies for them.
 
@@ -118,4 +129,4 @@ A relayed text needs to prove who wrote it, because the relay re-encrypts it for
   - Drop an incoming group text that repeats a group, sender and number already shown.
   - Treat a text received again after a board restart as old news (it already does, "catching up").
 - **Part 2 (built):** the delivery line counts waiting members as waiting (delivered and failed both short of the total) until the board says "failed" (24 h) or the number is "missing" (evicted).
-- **Part 3:** show "N from <member> still coming" from the new group read field.
+- **Part 3 (built):** read Group Coming (operation 18) and show "N from <member> still coming" where the count is above 0.

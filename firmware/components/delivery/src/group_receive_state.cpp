@@ -269,4 +269,15 @@ GroupReceiveGaps GroupReceiveState::missing() {
     return {result, result == Error::none ? GroupInbox::count_missing(window) : 0};
 }
 
+GroupReceiveStateError GroupReceiveState::missing_numbers(std::array<std::uint32_t, kGroupInboxWindow>& out,
+                                                          std::size_t& count) {
+    out = {};
+    count = 0;
+    Window window{};
+    const char* free_key = nullptr;
+    const auto result = load(window, free_key);
+    if (result == Error::none) count = GroupInbox::list_missing(window, out.data(), out.size());
+    return result;
+}
+
 }  // namespace opentrail::delivery

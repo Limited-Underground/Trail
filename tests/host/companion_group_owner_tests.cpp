@@ -1701,6 +1701,34 @@ void pair_codec_round_trips() {
     empty.pairs.group_id = 5;
     out = encode_group_configuration_result(empty, wire.data(), wire.size());
     CHECK(out.error == ConfigurationCodecError::none && out.encoded_bytes == 17);
+    // D-377 part 3: Group Coming, the same layout with a count per member.
+    GroupConfigurationCommand coming_command{Operation::group_coming};
+    coming_command.text.group_id = 5;
+    encoded = encode_group_configuration_command(coming_command, wire.data(), wire.size());
+    CHECK(encoded.error == ConfigurationCodecError::none && encoded.encoded_bytes == 16);
+    decoded = decode_group_configuration_command(wire.data(), encoded.encoded_bytes);
+    CHECK(decoded.error == ConfigurationCodecError::none && decoded.value.operation == Operation::group_coming &&
+          decoded.value.text == coming_command.text);
+    GroupConfigurationResult coming{Operation::group_coming, Status::ok};
+    coming.pairs.group_id = 5;
+    coming.pairs.count = 2;
+    coming.pairs.entries[0].member = {1, 9, 9, 9, 9, 9, 9, 9};
+    coming.pairs.entries[0].coming = 3;
+    coming.pairs.entries[1].member = {2, 9, 9, 9, 9, 9, 9, 9};
+    coming.pairs.entries[1].coming = 255;
+    out = encode_group_configuration_result(coming, wire.data(), wire.size());
+    CHECK(out.error == ConfigurationCodecError::none && out.encoded_bytes == 8 + 9 + 2 * 9 &&
+          wire[8 + 9 + 8] == 3 && wire[8 + 9 + 9 + 8] == 255);
+    back = decode_group_configuration_result(wire.data(), out.encoded_bytes);
+    CHECK(back.error == ConfigurationCodecError::none && back.value.pairs == coming.pairs);
+    auto coming_with_state = coming;
+    coming_with_state.pairs.entries[0].state = GroupPairState::connected;
+    CHECK(encode_group_configuration_result(coming_with_state, wire.data(), wire.size()).error !=
+          ConfigurationCodecError::none);
+    auto pairs_with_count = listed;
+    pairs_with_count.pairs.entries[0].coming = 1;
+    CHECK(encode_group_configuration_result(pairs_with_count, wire.data(), wire.size()).error !=
+          ConfigurationCodecError::none);
     // Pair fields on other results are refused.
     GroupConfigurationResult sent{Operation::send_group_text, Status::ok};
     sent.delivery = {5, 9, 2, 0, 0, 1};
