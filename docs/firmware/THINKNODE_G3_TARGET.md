@@ -105,14 +105,14 @@ RAM, not flash, is what failed on the first Heltec gateway image (I-507: `ESP_ER
 - `CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536`: 64 KB of internal RAM is kept for DMA and internal-only allocations (the SPI bus, the radio's DMA block, Wi-Fi's DMA buffers), which ordinary allocations cannot use up.
 - `CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y`: the NimBLE host keeps its pools in PSRAM.
 - Wi-Fi and lwIP buffers in PSRAM where they can go (`sdkconfig.gateway.defaults`).
-- `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y` with `main/thinknode_g3_extram.lf`: the application's own zero-initialised statics (`.bss` of `libmain.a`: radio, pairing, group and chat state, 187,163 bytes) go to PSRAM; lwIP's do too (ESP-IDF's own mapping). Nothing in `main` runs from an interrupt or with the flash cache off, and the radio copies SPI through its own internal DMA block (I-347), so none of it needs internal RAM. G3 builds only; the Heltec images are unchanged.
+- `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y` with `main/thinknode_g3_extram.lf`: the application's own zero-initialised statics (`.bss` of `libmain.a`: radio, pairing, group and chat state, 188,354 bytes) go to PSRAM; lwIP's do too (ESP-IDF's own mapping). Nothing in `main` runs from an interrupt or with the flash cache off, and the radio copies SPI through its own internal DMA block (I-347), so none of it needs internal RAM. G3 builds only; the Heltec images keep their statics where they were.
 
-Static RAM from `esp_idf_size` on each image's map file, ESP-IDF 6.0.2, Trail main `f97462d5` plus this change, the same fake settings file (built outside the checkout, then deleted):
+Static RAM from `esp_idf_size` on each image's map file, ESP-IDF 6.0.2, Trail main `9d6bb703` plus this change, the same fake settings file (built outside the checkout, then deleted):
 
 | Image | Internal RAM (DIRAM) used | Left of 341,760 | In PSRAM (static) | App image |
 |---|---|---|---|---|
-| Heltec V4.2 gateway (`heltec_v4_2`) | 213,616 | **128,144** | 98,108 | 1,671,856 bytes |
-| ThinkNode G3 gateway (`thinknode_g3`) | 108,378 | **233,382** | 201,572 | 1,632,192 bytes |
+| Heltec V4.2 gateway (`heltec_v4_2`) | 214,848 | **126,912** | 98,108 | 1,684,928 bytes |
+| ThinkNode G3 gateway (`thinknode_g3`) | 108,410 | **233,350** | 202,772 | 1,644,368 bytes |
 
 For comparison, the Heltec V4.2 gateway image before OT-0641 (Trail main `d77a2418`) left 2,064 bytes, which fits the I-507 boot loop. The G3 app image fills 40 % of its 3.9 MB slot.
 
