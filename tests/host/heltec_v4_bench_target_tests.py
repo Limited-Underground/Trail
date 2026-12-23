@@ -148,8 +148,9 @@ def without_lora_link_test(source: str) -> str:
     # what a normal build compiles and every original check still applies to it.
     # A11 step 1: the radio runtime blocks are guarded by OPENTRAIL_RADIO_RUNTIME
     # (Link Test or V1 production) under the same exact-block rule.
+    # D-374: the gateway build (radio runtime plus the dev-0 link) the same way.
     flags = ("OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_RADIO_RUNTIME", "OPENTRAIL_LORA_F7_PHONE_TEST",
-             "OPENTRAIL_LORA_F6_PHONE_TEST")
+             "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_GATEWAY")
     guards = {f"#if {flag}" for flag in flags}
     guards.add("#if OPENTRAIL_LORA_F7_PHONE_TEST || OPENTRAIL_LORA_F6_PHONE_TEST")
     kept, inside = [], False
@@ -291,6 +292,15 @@ def admitted_target_sources(cmake: str) -> list[str]:
             "list(APPEND OPENTRAIL_LORA_SOURCES" in ordinary[cut_start:cut_end],
             "the F12 power-cut hold sources must stay exact and Link Test only")
     ordinary = ordinary[:cut_start] + ordinary[cut_end:]
+    # D-374, D-385: the gateway build adds exactly its link sources, only with OPENTRAIL_GATEWAY.
+    gateway_start = ordinary.index("if(OPENTRAIL_GATEWAY)")
+    gateway_end = ordinary.index("endif()", gateway_start) + len("endif()")
+    require(set(re.findall(pattern, ordinary[gateway_start:gateway_end])) ==
+            {"gateway_link_runtime.cpp", "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_link_dev0.cpp"} and
+            "list(APPEND OPENTRAIL_GATEWAY_SOURCES" in ordinary[gateway_start:gateway_end] and
+            ordinary.count("${OPENTRAIL_GATEWAY_SOURCES}") == 1,
+            "the gateway link sources must stay exact and gateway build only")
+    ordinary = ordinary[:gateway_start] + ordinary[gateway_end:]
     ordinary_tokens = re.findall(pattern, ordinary)
     require("if(OPENTRAIL_CONFIRMATION_EVALUATION)" in evaluation and
             set(evaluation_tokens) == expected_evaluation and len(evaluation_tokens) == 7,
@@ -478,6 +488,12 @@ def test_contract() -> None:
         "main/heltec_board_check.hpp",
         # D-383: no board pair in V1 production firmware.
         "main/board_pair_policy.hpp",
+        # D-374, D-385: the gateway build (Wi-Fi and the dev-0 link to Trail-Server).
+        "main/gateway_link_runtime.cpp",
+        "main/gateway_link_runtime.hpp",
+        "main/gateway_settings.cmake",
+        "sdkconfig.gateway.defaults",
+        "gateway.settings.example",
         "bootloader_components/radio_hold_boot_v43_link/CMakeLists.txt",
         "main/idf_component.yml",
         ".gitignore",
@@ -4247,9 +4263,17 @@ def test_v1_production_radio_runtime() -> None:
             "V1 production must refuse every bench switch")
     require('MeshTrail V1 production rejects enabled bench switches' in cmake,
             "the refusal must name the enabled bench switches")
-    require("if(OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_V1_PRODUCTION)\n"
+    # D-374: and in the gateway build, a development build that refuses Link Test,
+    # the evaluations, the USB update path, V1 production and a release generation.
+    require("if(OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_V1_PRODUCTION OR OPENTRAIL_GATEWAY)\n"
             "    set(OPENTRAIL_RADIO_RUNTIME ON CACHE INTERNAL" in cmake,
-            "the radio runtime is built in Link Test and V1 production builds only")
+            "the radio runtime is built in Link Test, gateway and V1 production builds only")
+    gateway = re.search(r"foreach\(gateway_excluded IN ITEMS([^)]*)\)", cmake)
+    require(gateway is not None and set(gateway[1].split()) == {
+        "OPENTRAIL_V1_PRODUCTION", "OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_CONFIRMATION_EVALUATION",
+        "OPENTRAIL_USB_UPDATE", "OPENTRAIL_CONNECTION_DIAGNOSTICS"} and
+            "The gateway build is a development build only (release generation 0)" in cmake,
+            "the gateway build must stay a development build apart from the other profiles")
     require("if(OPENTRAIL_V1_PRODUCTION AND OPENTRAIL_RELEASE_GENERATION STREQUAL \"0\")" in cmake,
             "a V1 production build must carry a release generation")
     require("OPENTRAIL_LORA_LINK_TEST AND NOT OPENTRAIL_RELEASE_GENERATION STREQUAL" in cmake,

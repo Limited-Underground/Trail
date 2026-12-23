@@ -1,0 +1,129 @@
+#pragma once
+
+// Gateway build (D-374), development link dev-0 (D-385): the plain JSON
+// messages a gateway board sends to Trail-Server over a LAN WebSocket, the
+// server answers it reads, the WebSocket framing, and the outbox of messages
+// waiting for the server's ack. Contract: Trail-Server
+// docs/contracts/gateway-link-dev.md. Plain and LAN-only on purpose; no keys,
+// frames or storage ever go over this link, only decoded group texts and
+// member positions this board already shows its phone.
+//
+// Everything here is host-testable: no sockets, no clock, no allocation.
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+namespace opentrail::gateway {
+
+inline constexpr std::size_t kMessageBytes = 512;  // our largest JSON object
+inline constexpr std::size_t kIdBytes = 48;        // our message ids (text_id, "p-<boot>-<n>")
+inline constexpr std::size_t kServerIdBytes = 64;  // the contract's longest id
+inline constexpr std::size_t kNameBytes = 32;
+inline constexpr std::size_t kTextBytes = 90;
+using MemberKey = std::array<std::uint8_t, 32>;
+
+// JSON encoders. Each returns the bytes written (no terminator), or 0 when a
+// field is outside the contract or the object does not fit in `capacity`.
+[[nodiscard]] std::size_t encode_hello(char* out, std::size_t capacity, std::string_view gateway,
+                                       std::string_view firmware);
+[[nodiscard]] std::size_t encode_ping(char* out, std::size_t capacity);
+// Coordinates in 1e-4 degrees, as the board holds them.
+[[nodiscard]] std::size_t encode_position(char* out, std::size_t capacity, std::string_view id,
+                                          const MemberKey& member, std::string_view name, std::int32_t latitude_e4,
+                                          std::int32_t longitude_e4);
+// `text` is the member's text as received (1 to 90 bytes). Bytes that are not
+// valid UTF-8 are replaced by '?', so the server never refuses it as text.
+[[nodiscard]] std::size_t encode_group_text(char* out, std::size_t capacity, std::string_view id, std::uint64_t group,
+                                            const MemberKey& member, std::string_view name, const std::uint8_t* text,
+                                            std::size_t size);
+// A group text's id, the same across restarts and resends: its group, its
+// sender and the sender's message number, which together name one text.
+[[nodiscard]] std::size_t text_id(char* out, std::size_t capacity, std::uint64_t group, const MemberKey& sender,
+                                  std::uint32_t number);
+// The name shown for a member until rosters carry names to this link:
+// "Member " and the first 4 bytes of its key in hex.
+[[nodiscard]] std::size_t member_name(const MemberKey& member, char* out, std::size_t capacity);
+
+enum class ServerType : std::uint8_t { unknown, welcome, pong, ack, error, command };
+struct ServerMessage {
+    ServerType type{ServerType::unknown};
+    std::array<char, kServerIdBytes> id{};
+    std::size_t id_size{0};
+    [[nodiscard]] std::string_view id_view() const { return {id.data(), id_size}; }
+};
+// Reads "type" and "id" from one server object. False when it is not an
+// object with a string "type".
+[[nodiscard]] bool decode_server(const char* json, std::size_t size, ServerMessage& out);
+
+// WebSocket (RFC 6455), client side.
+// The opening request for ws://host:port/path with the 16-byte key.
+[[nodiscard]] std::size_t websocket_request(char* out, std::size_t capacity, std::string_view host,
+                                            std::uint16_t port, std::string_view path,
+                                            const std::array<std::uint8_t, 16>& key);
+// True for a complete response head ("\r\n\r\n" seen) with status 101.
+[[nodiscard]] bool websocket_accepted(const char* response, std::size_t size);
+inline constexpr std::uint8_t kOpText = 0x1, kOpClose = 0x8, kOpPing = 0x9, kOpPong = 0xA;
+// One final client frame, masked with `mask`. Returns the bytes written.
+[[nodiscard]] std::size_t websocket_frame(std::uint8_t* out, std::size_t capacity, std::uint8_t opcode,
+                                          const std::uint8_t* payload, std::size_t size,
+                                          const std::array<std::uint8_t, 4>& mask);
+struct FrameHeader {
+    bool fin{false};
+    std::uint8_t opcode{0};
+    std::uint64_t length{0};
+    std::size_t header_bytes{0};
+};
+enum class FrameParse : std::uint8_t { need_more, ok, invalid };
+// A server frame's header. Invalid: reserved bits set, a masked frame (a
+// server never masks), a control frame over 125 bytes or fragmented, or a
+// payload over `limit`.
+[[nodiscard]] FrameParse websocket_parse(const std::uint8_t* data, std::size_t size, std::uint64_t limit,
+                                         FrameHeader& out);
+
+// Messages waiting for the server's ack (the contract: resend anything not
+// acknowledged; the server applies a repeated id once).
+class Outbox {
+public:
+    static constexpr std::size_t kSlots = 16;
+    static constexpr std::uint64_t kResendMs = 10000;
+    enum class Kind : std::uint8_t { text, position };
+    struct Entry {
+        bool used{false};
+        Kind kind{Kind::text};
+        std::uint32_t serial{0};  // texts: the board's inbound serial
+        MemberKey member{};
+        std::array<char, kIdBytes> id{};
+        std::uint8_t id_size{0};
+        std::array<char, kMessageBytes> json{};
+        std::uint16_t size{0};
+        std::uint32_t order{0};
+        bool sent{false};
+        std::uint64_t sent_at{0};
+        [[nodiscard]] std::string_view id_view() const { return {id.data(), id_size}; }
+    };
+
+    // A position replaces one still waiting for the same member. False when
+    // the outbox is full or the entry is invalid.
+    [[nodiscard]] bool push(Kind kind, std::uint32_t serial, const MemberKey& member, std::string_view id,
+                            const char* json, std::size_t size);
+    // The oldest entry not sent on this link, or sent kResendMs ago or more.
+    [[nodiscard]] Entry* due(std::uint64_t now_ms);
+    void mark_sent(Entry& entry, std::uint64_t now_ms);
+    // The server acknowledged `id`: it leaves. False for an id not waiting.
+    bool ack(std::string_view id);
+    // The link closed: everything goes again on the next one.
+    void link_lost();
+    // The lowest inbound serial still waiting (texts the board must keep).
+    [[nodiscard]] std::optional<std::uint32_t> lowest_text_serial() const;
+    [[nodiscard]] std::size_t used() const;
+    [[nodiscard]] bool full() const { return used() == kSlots; }
+
+private:
+    std::array<Entry, kSlots> slots_{};
+    std::uint32_t next_order_{1};
+};
+
+}  // namespace opentrail::gateway

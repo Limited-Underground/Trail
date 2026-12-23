@@ -197,6 +197,7 @@ $commonArguments = @(
     '-I', (Join-Path $projectRoot 'firmware\components\protocol\include'),
     '-I', (Join-Path $projectRoot 'firmware\components\identity\include'),
     '-I', (Join-Path $projectRoot 'firmware\components\delivery\include'),
+    '-I', (Join-Path $projectRoot 'firmware\components\gateway\include'),
     '-I', (Join-Path $projectRoot 'firmware\components\diagnostics\include'),
     '-I', (Join-Path $projectRoot 'firmware\components\diagnostics\test_support'),
     '-I', (Join-Path $projectRoot 'firmware\components\location\include'),
@@ -1047,6 +1048,14 @@ $builds = @(
         Sources = @(
             (Join-Path $projectRoot 'firmware\components\delivery\src\group_kept_outbox.cpp'),
             (Join-Path $projectRoot 'tests\host\group_kept_outbox_tests.cpp')
+        )
+    },
+    @{
+        Name = 'gateway link dev-0: JSON, WebSocket framing and outbox (D-374, D-385)'
+        Output = Join-Path $buildDirectory 'gateway_link_dev0_tests.exe'
+        Sources = @(
+            (Join-Path $projectRoot 'firmware\components\gateway\src\gateway_link_dev0.cpp'),
+            (Join-Path $projectRoot 'tests\host\gateway_link_dev0_tests.cpp')
         )
     },
     @{
