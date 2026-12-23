@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
+#include "board_kind.hpp"
 
 namespace opentrail::heltec_v4 {
 namespace {
@@ -50,6 +51,11 @@ class DividerGuard {
 bool battery_init() {
   if (initialized) {
     return true;
+  }
+  // D-396: no battery input on the G3; GPIO37 is an octal PSRAM line there.
+  if constexpr (!opentrail::target::heltec_v4_bench::board_has_battery_input(
+                    opentrail::target::heltec_v4_bench::kBuiltBoard)) {
+    return false;
   }
 
   gpio_config_t control_config{};
@@ -99,6 +105,10 @@ bool battery_init() {
 }
 
 BatteryReading battery_read() {
+  if constexpr (!opentrail::target::heltec_v4_bench::board_has_battery_input(
+                    opentrail::target::heltec_v4_bench::kBuiltBoard)) {
+    return {false, 0, 0};  // no divider pin to touch
+  }
   if (!battery_init()) {
     static_cast<void>(disable_divider());
     return {false, 0, 0};
