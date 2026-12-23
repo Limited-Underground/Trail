@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -108,6 +109,8 @@ internal fun V1HomeScreen(
         is BleRuntimeState.AwaitingAuthorization -> "Let this phone connect"
         else -> if (bluetooth?.savedBoardRetryPending == true) "Waiting for device" else "No device connected"
     }
+    // I-440: screens hide a feature the device lacks ("Update your device to use this").
+    CompositionLocalProvider(LocalV1DeviceCompatibility provides readySession?.configuration?.compatibility) {
     Column(Modifier.fillMaxSize()) {
     // D-354: the app or the device must be updated first; messages stay readable.
     V1UpdateNeededBanner(readySession?.configuration?.compatibility)
@@ -217,6 +220,7 @@ internal fun V1HomeScreen(
             }
         } },
     )
+    }
     }
 }
 

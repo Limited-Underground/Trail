@@ -65,6 +65,7 @@ import androidx.lifecycle.compose.currentStateAsState
 import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
 import io.github.nbjelanovic.otprotocol.CompanionDirectRole
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
+import io.github.nbjelanovic.otprotocol.CompanionFeature
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -96,11 +97,15 @@ internal fun V1DirectChatButtons(
     onEnterCode: () -> Unit,
 ) {
     if (state.available != true) return
-    Button(onClick = onAddPerson, modifier = Modifier.heightIn(min = 48.dp)) { Text(V1PeopleNearbyText.TITLE) }
+    V1FeatureGate(CompanionFeature.PEOPLE_NEARBY) {
+        Button(onClick = onAddPerson, modifier = Modifier.heightIn(min = 48.dp)) { Text(V1PeopleNearbyText.TITLE) }
+    }
     // Wraps at large text and on narrow phones (D-219: 320 dp, 200 %).
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = onStart, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_start)) }
-        OutlinedButton(onClick = onEnterCode, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_enter_code)) }
+    V1FeatureGate(CompanionFeature.DIRECT_MESSAGES_PAIRING) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onStart, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_start)) }
+            OutlinedButton(onClick = onEnterCode, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_enter_code)) }
+        }
     }
 }
 
@@ -233,7 +238,9 @@ private fun EndedCard(
 private fun StartCard(state: V1DirectChatState, onAction: (V1DirectAction) -> Boolean) {
     DirectCard(stringResource(R.string.direct_meet_title)) {
         Text(stringResource(R.string.direct_meet_body))
-        ShareChoice(stringResource(R.string.direct_share_on_accept), state, onAction)
+        V1FeatureGate(CompanionFeature.TIMED_LOCATION_SHARING) {
+            ShareChoice(stringResource(R.string.direct_share_on_accept), state, onAction)
+        }
         Button(onClick = { onAction(V1DirectAction.StartChat) }, enabled = !state.busy,
             modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_show_code)) }
     }
@@ -309,15 +316,19 @@ private fun ReviewCard(invite: V1DirectInvite.Review, state: V1DirectChatState, 
             Text(if (existing.conversation.state == CompanionDirectState.ENDING) V1DirectChatRules.NEW_CHAT_AFTER_END
                 else V1DirectChatRules.REPLACES_CHAT)
         }
-        ShareChoice(stringResource(R.string.direct_share_in_chat), state, onAction)
+        V1FeatureGate(CompanionFeature.TIMED_LOCATION_SHARING) {
+            ShareChoice(stringResource(R.string.direct_share_in_chat), state, onAction)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onAction(V1DirectAction.Accept) }, enabled = !state.busy,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_accept)) }
             OutlinedButton(onClick = { onAction(V1DirectAction.Decline) }, enabled = !state.busy,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_decline)) }
         }
-        TextButton(onClick = { onAction(V1DirectAction.BlockInvite) }, enabled = !state.busy,
-            modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_block_device)) }
+        V1FeatureGate(CompanionFeature.CONTACTS_ONLY_BLOCKED) {
+            TextButton(onClick = { onAction(V1DirectAction.BlockInvite) }, enabled = !state.busy,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.direct_block_device)) }
+        }
     }
 }
 

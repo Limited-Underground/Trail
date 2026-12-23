@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
+import io.github.nbjelanovic.otprotocol.CompanionFeature
 import io.github.nbjelanovic.otprotocol.MeshTrailContact
 import io.github.nbjelanovic.otprotocol.MeshTrailContactSource
 
@@ -300,7 +301,8 @@ internal fun V1ChatOptionsScreen(
             // D-295: a chat that can't connect (its keys don't work, for example the other side ended it) can be
             // started again with a contact, without a code or an Accept. The messages stay. Under every tab, so it is
             // found where the chat's state is said.
-            if (contact != null && chat.conversation.state == CompanionDirectState.ACCEPTED) {
+            if (contact != null && chat.conversation.state == CompanionDirectState.ACCEPTED) V1FeatureGate(
+                CompanionFeature.START_CHAT_AGAIN) {
                 val again = state.people.again
                 OutlinedButton(onClick = { onAction(V1DirectAction.StartAgain(contact, personName ?: chat.name)) },
                     enabled = connected && !state.busy && state.people.again.let { it == null ||
@@ -382,7 +384,7 @@ internal fun V1ContactScreen(
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(V1ChatOptionsText.UNBLOCK) }
             // I-373: a device that could not unblock it says so here, where the person tapped.
             state.notice?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-        } else if (contact != null) {
+        } else if (contact != null) V1FeatureGate(CompanionFeature.START_CHAT_AGAIN) {
             // D-295: a contact's chat starts again without a code or an Accept (the first-time steps).
             val again = state.people.again
             val busy = again is V1StartAgain.Asking || again is V1StartAgain.Connecting
