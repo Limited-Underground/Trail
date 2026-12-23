@@ -2,7 +2,7 @@
 
 How MeshTrail Server runs a group through its gateway board: the commands the server sends, the board's answers, and the events the board sends when a group changes. It adds to the development link dev-0 (Trail-Server `docs/contracts/gateway-link-dev.md`), which still defines the connection, `hello`, `ping`, `position`, `group_text`, `ack` and `error`. The board side is [the gateway build](GATEWAY_BUILD_PROFILE.md).
 
-**Status:** contract, 2026-12-23 (OT-0644). The board does not answer commands yet; OT-0645 builds it, in the gateway image only.
+**Status:** contract 2026-12-23 (OT-0644); the board side is built in the gateway image only (OT-0645), host-tested, not yet on a board. To try the commands without MeshTrail Server, use the [bench client](GATEWAY_BUILD_PROFILE.md#trying-the-commands-without-the-server).
 
 ## What stays on the board
 
