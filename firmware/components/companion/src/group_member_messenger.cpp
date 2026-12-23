@@ -1499,6 +1499,22 @@ bool GroupMemberMessenger::pin_at(std::uint64_t group, std::size_t index, std::u
     return false;
 }
 
+bool GroupMemberMessenger::any_pin_at(std::size_t index, std::uint64_t now_ms, Pin& out) {
+    refresh(now_ms);
+    for (auto& state : pairs_) {
+        if (!state.used || !pin_current(state, now_ms)) continue;
+        if (index-- != 0) continue;
+        out = {};
+        out.group = state.group;
+        out.member = state.peer;
+        out.position = state.pin_position;
+        out.age_ms = state.pin_age_ms + static_cast<std::uint32_t>(now_ms - state.pin_at);
+        out.stale = out.age_ms >= kStalePinMs;
+        return true;
+    }
+    return false;
+}
+
 // ---- Poll ----
 
 void GroupMemberMessenger::service(std::uint64_t now_ms) {
