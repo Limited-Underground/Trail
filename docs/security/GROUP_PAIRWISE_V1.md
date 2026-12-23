@@ -468,6 +468,12 @@ sent messages. When a new message needs room, the oldest complete message
 otherwise the oldest. A member removed from the roster stops counting. There is
 no relaying.
 
+**Delivery (D-377, [GROUP_DELIVERY_V1.md](GROUP_DELIVERY_V1.md)).** A receiving
+board keeps each group text in storage before it acknowledges it, until the
+owner's phone collects it (built, I-465). A sender keeping unconfirmed copies
+for 24 hours and a receiver asking for missing numbers are designed there and
+come next; they replace D-260 part 3 below.
+
 ## Roster delivery
 
 **Fragmented transfer (D-060).** A 6-member roster is at most 584 bytes
@@ -1328,7 +1334,7 @@ Accept button for a member that needs this person's OK. After an Accept the
 tab asks Group Pairs again by itself every 3 seconds until that member shows
 connected or failed, or 30 seconds have passed (D-260 part 4). A text sent
 before a pair existed, or one that failed during a rekey, is not sent again
-(D-260 part 3). A text's delivery
+(D-260 part 3; replaced by D-377, [GROUP_DELIVERY_V1.md](GROUP_DELIVERY_V1.md)). A text's delivery
 line says how many members are "not connected yet"; it drops to none once the
 pairs exist.
 

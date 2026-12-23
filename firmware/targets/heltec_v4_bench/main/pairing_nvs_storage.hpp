@@ -314,7 +314,7 @@ public:
     // receive history. I-159: pair_records and pair_lanes, the introduced
     // pairs' records and lanes (GroupPairRecords).
     enum class Store { roster, catalog, join, qr_receipts, qr_pair_keys, qr_lanes, numbers, receive, pair_records,
-                       pair_lanes };
+                       pair_lanes, inbox };
 
     explicit GroupNvsStorage(Store store) : store_(store) {}
     ~GroupNvsStorage() override;

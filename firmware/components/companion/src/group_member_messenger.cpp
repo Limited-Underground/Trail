@@ -382,7 +382,7 @@ bool GroupMemberMessenger::admit_plain(std::size_t pair, protocol::v1::View plai
             ++counters_.refused;
             return false;
         }
-        return true;
+        return take_text(pair, plain);
     }
     if (kind == wire::kPosition) {
         // I-212: a position (or "stopped") from a member of this board's
@@ -432,36 +432,9 @@ void GroupMemberMessenger::delivered(std::size_t pair, protocol::v1::View plain)
     const auto state = pairs_[pair];
     if (!state.used || !plain.data || plain.size < 2) return;
     ++counters_.received;
-    if (plain.data[0] == wire::kText) {
-        GroupMemberView view{};
-        roster::GroupName name{};
-        roster::Fingerprint local{}, sender{};
-        if (!cached_view(state.group, view) || !group_name(state.group, view, name) ||
-            !port_.fingerprint(local_, local) || !port_.fingerprint(state.peer, sender)) {
-            ++counters_.storage_errors;
-            return;
-        }
-        const delivery::GroupView group_view{view.version, prefix_of(view.digest),
-                                             view.rule != roster::LocationRule::off};
-        const delivery::SenderStanding standing{listed(view, state.peer), true};
-        delivery::GroupReceiveState history(port_.receive_storage(), name, local, sender);
-        const auto result = history.receive(standing, group_view, delivery::GroupContent::text, plain.data + 1,
-                                            plain.size - 1);
-        if (result.error != delivery::GroupReceiveStateError::none || !result.disposition) {
-            ++counters_.storage_errors;
-            return;
-        }
-        const auto outcome = result.disposition->outcome;
-        if (outcome != delivery::GroupReceive::shown && outcome != delivery::GroupReceive::conflict) return;
-        delivery::DecodedGroupFrame frame{};
-        if (delivery::decode_group_frame(delivery::GroupContent::text, plain.data + 1, plain.size - 1, frame) !=
-            delivery::GroupFrameError::none)
-            return;
-        push_inbound(state.group, state.peer, frame.header.message_number,
-                     outcome == delivery::GroupReceive::conflict, result.disposition->missing_before, frame.body,
-                     frame.body_size);
-        return;
-    }
+    // D-377 (I-465): a text was taken (numbered and kept) at admission,
+    // before its ACK.
+    if (plain.data[0] == wire::kText) return;
     if (plain.data[0] == wire::kPosition) {
         loc::Frame frame{};
         if (!loc::decode_frame(plain.data + 1, plain.size - 1, frame)) return;
@@ -506,6 +479,82 @@ void GroupMemberMessenger::delivered(std::size_t pair, protocol::v1::View plain)
             invalidate();
         }
     }
+}
+
+delivery::GroupKeptInbox* GroupMemberMessenger::kept_inbox() {
+    auto* storage = port_.inbox_storage();
+    if (!storage) return nullptr;
+    if (!kept_) {
+        kept_.emplace(*storage);
+        if (kept_->load() != delivery::GroupKeptInboxError::none) {
+            kept_.reset();
+            return nullptr;
+        }
+    }
+    return kept_->loaded() ? &*kept_ : nullptr;
+}
+
+bool GroupMemberMessenger::take_text(std::size_t pair, protocol::v1::View plain) {
+    const auto& state = pairs_[pair];
+    // With kept storage, a text this board cannot keep is refused before its
+    // number counts as received: no ACK, and its sender tries again.
+    const bool keeping = port_.inbox_storage() != nullptr;
+    auto* kept = kept_inbox();
+    if (keeping && !kept) {
+        ++counters_.storage_errors;
+        return false;
+    }
+    if (kept && !kept->has_room()) {
+        ++counters_.inbox_full;
+        ++counters_.refused;
+        return false;
+    }
+    GroupMemberView view{};
+    roster::GroupName name{};
+    roster::Fingerprint local{}, sender{};
+    if (!cached_view(state.group, view) || !group_name(state.group, view, name) ||
+        !port_.fingerprint(local_, local) || !port_.fingerprint(state.peer, sender)) {
+        ++counters_.storage_errors;
+        return false;
+    }
+    const delivery::GroupView group_view{view.version, prefix_of(view.digest),
+                                         view.rule != roster::LocationRule::off};
+    const delivery::SenderStanding standing{listed(view, state.peer), true};
+    delivery::GroupReceiveState history(port_.receive_storage(), name, local, sender);
+    const auto result =
+        history.receive(standing, group_view, delivery::GroupContent::text, plain.data + 1, plain.size - 1);
+    if (result.error != delivery::GroupReceiveStateError::none || !result.disposition) {
+        ++counters_.storage_errors;
+        return false;
+    }
+    const auto outcome = result.disposition->outcome;
+    // Already shown, too old or not for this roster: acknowledged, not shown.
+    if (outcome != delivery::GroupReceive::shown && outcome != delivery::GroupReceive::conflict) return true;
+    delivery::DecodedGroupFrame frame{};
+    if (delivery::decode_group_frame(delivery::GroupContent::text, plain.data + 1, plain.size - 1, frame) !=
+        delivery::GroupFrameError::none)
+        return true;
+    if (!kept) {
+        push_inbound(state.group, state.peer, frame.header.message_number,
+                     outcome == delivery::GroupReceive::conflict, result.disposition->missing_before, frame.body,
+                     frame.body_size);
+        return true;
+    }
+    delivery::GroupKeptInbox::Entry entry{};
+    entry.group = state.group;
+    std::copy_n(state.peer.begin(), entry.sender.size(), entry.sender.begin());
+    entry.number = frame.header.message_number;
+    entry.conflict = outcome == delivery::GroupReceive::conflict;
+    entry.missing_before = static_cast<std::uint8_t>(std::min<std::uint32_t>(result.disposition->missing_before, 0xff));
+    entry.size = static_cast<std::uint8_t>(std::min<std::size_t>(frame.body_size, entry.text.size()));
+    std::copy_n(frame.body, entry.size, entry.text.begin());
+    if (kept->keep(entry) != delivery::GroupKeptInboxError::none) {
+        // The number already counts as received: only a failing flash gets
+        // here, and the kept inbox stops (storage_errors).
+        ++counters_.storage_errors;
+        return false;
+    }
+    return true;
 }
 
 void GroupMemberMessenger::push_inbound(std::uint64_t group, const roster::PublicKey& sender, std::uint32_t number,
@@ -1043,7 +1092,35 @@ std::optional<GroupMemberMessenger::Delivery> GroupMemberMessenger::end_progress
     return d;
 }
 
+void GroupMemberMessenger::collect_inbound(std::uint32_t after) {
+    // Also loads the kept texts after a restart, before the phone's first read.
+    auto* kept = kept_inbox();
+    if (kept && kept->collect(after) != delivery::GroupKeptInboxError::none) ++counters_.storage_errors;
+}
+
+bool GroupMemberMessenger::forget_inbound(std::uint64_t group) {
+    for (auto& entry : inbox_)
+        if (entry.group == group) entry = {};
+    if (!port_.inbox_storage()) return true;
+    auto* kept = kept_inbox();
+    return kept && kept->forget_group(group) == delivery::GroupKeptInboxError::none;
+}
+
 bool GroupMemberMessenger::next_inbound(std::uint32_t after, Inbound& out) const {
+    if (kept_ && kept_->loaded()) {
+        delivery::GroupKeptInbox::Entry entry{};
+        if (!kept_->next(after, entry)) return false;
+        out = {};
+        out.serial = entry.serial;
+        out.group = entry.group;
+        std::copy_n(entry.sender.begin(), out.sender.size(), out.sender.begin());
+        out.number = entry.number;
+        out.conflict = entry.conflict;
+        out.missing_before = entry.missing_before;
+        out.size = entry.size;
+        std::copy_n(entry.text.begin(), entry.size, out.text.begin());
+        return true;
+    }
     const Inbound* best = nullptr;
     for (const auto& entry : inbox_)
         if (entry.serial != 0 && entry.serial > after && (!best || entry.serial < best->serial)) best = &entry;
@@ -1200,6 +1277,8 @@ void GroupMemberMessenger::reset() {
     refresh_at_ = 0;
     views_at_ = 0;
     handing_.reset();
+    // Read the kept texts again from storage (a factory reset erased it).
+    kept_.reset();
     // A position already in the radio stays refused: its pair is gone now.
 }
 
