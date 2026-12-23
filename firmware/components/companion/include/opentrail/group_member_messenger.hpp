@@ -42,6 +42,7 @@
 #include "opentrail/group_member_leave.hpp"
 #include "opentrail/group_introduced_pairs.hpp"
 #include "opentrail/group_kept_inbox.hpp"
+#include "opentrail/group_kept_outbox.hpp"
 #include "opentrail/group_message_numbers.hpp"
 #include "opentrail/group_pair_channel.hpp"
 #include "opentrail/group_qr_pair_keys.hpp"
@@ -179,6 +180,9 @@ public:
     // D-377 part 1 (I-465): where received texts are kept until the phone
     // collects them (GroupKeptInbox). Null keeps them in RAM only, as before.
     [[nodiscard]] virtual persistence::PersistentKvBackend* inbox_storage() { return nullptr; }
+    // D-377 part 2: where sent texts are kept until every recipient confirmed
+    // them (GroupKeptOutbox). Null keeps them in RAM only.
+    [[nodiscard]] virtual persistence::PersistentKvBackend* outbox_storage() { return nullptr; }
     // I-314: a member board holds the admin's "group ended" roster and the
     // admin has gone quiet on that pair (it has the member's ACK): the
     // group's pair keys can go. True once they are gone.
@@ -198,7 +202,11 @@ public:
     static constexpr std::size_t kPairs = kQrPairs + kIntroducedPairs;
     static_assert(kPairs <= 64, "delivery masks hold one bit per pair position");
     static constexpr std::size_t kLive = 3;      // pair links open at once
-    static constexpr std::size_t kSent = 8;      // sent texts tracked
+    // D-377 part 2: sent texts kept until every recipient confirmed them, at
+    // most kSentPerGroup per group, each for kSentLifetimeMs of running time.
+    static constexpr std::size_t kSent = delivery::GroupKeptOutbox::kSlots;
+    static constexpr std::size_t kSentPerGroup = delivery::GroupKeptOutbox::kPerGroup;
+    static constexpr std::uint32_t kSentLifetimeMs = delivery::GroupKeptOutbox::kLifetimeMs;
     static constexpr std::size_t kInbox = 16;    // received texts kept for the phone
     static constexpr std::uint64_t kRefreshMs = 2000;
     // I-418 (bench 2026-12-19/20): each roster view reads and verifies the
@@ -261,6 +269,10 @@ public:
         // D-377 (I-465): texts refused (no ACK) because every kept slot holds
         // a text the phone has not collected; the sender tries again.
         std::uint32_t inbox_full{0};
+        // D-377 part 2: unanswered text rounds (the text waits until the
+        // member is heard), texts given up (24 h) and evicted, and kept texts
+        // read back after a restart.
+        std::uint32_t text_waits{0}, texts_expired{0}, texts_evicted{0}, texts_restored{0};
     };
     // A member's last received position (I-212).
     struct Pin {
@@ -291,6 +303,8 @@ public:
     void collect_inbound(std::uint32_t after);
     // I-160: Clear drops the group's kept texts. False when they could not go.
     [[nodiscard]] bool forget_inbound(std::uint64_t group);
+    // D-377 part 2: Clear and Stop Trust drop the group's kept sent texts too.
+    [[nodiscard]] bool forget_outbound(std::uint64_t group);
     // I-212: the members of `group` whose position this board holds, in pair
     // order; `index` picks one. Only positions under this board's current
     // roster, with a location rule that is not off.
@@ -358,6 +372,10 @@ private:
         bool flight_stop{false};
         std::uint64_t position_at{0};  // last position sent (attempted)
         std::uint64_t heard_at{0};     // last authentic frame or ACK from it
+        // D-377 part 2: a text round to it went unanswered when heard_at was
+        // held_heard; its texts wait until it is heard again.
+        bool texts_held{false};
+        std::uint64_t held_heard{0};
         // I-158 review: a roster this silent member did not take waits until
         // this time (one try per kSilentCheckInMs; a frame heard from it ends
         // the wait), so an ended group's roster to a member that cleared it or
@@ -391,6 +409,15 @@ private:
         std::uint8_t size{0};
         std::uint32_t order{0};
         std::array<std::uint8_t, group_member_wire::kTextPlaintext> plain{};
+        // D-377 part 2: which pair (and peer) each recipient bit is, so a
+        // kept text read back after a restart reaches the same members only;
+        // and its running-time age (age_ms when kept_at was now).
+        std::uint8_t count{0};
+        std::array<std::uint8_t, delivery::GroupKeptOutbox::kRecipients> positions{};
+        std::array<std::array<std::uint8_t, delivery::GroupKeptOutbox::kPeerPrefixBytes>,
+                   delivery::GroupKeptOutbox::kRecipients> peers{};
+        std::uint32_t age_ms{0};
+        std::uint64_t kept_at{0};
     };
     struct Assembly {  // member side, one per group record
         std::uint64_t group{0};
@@ -426,7 +453,13 @@ private:
     [[nodiscard]] bool pin_current(const Pair& state, std::uint64_t now_ms);
     [[nodiscard]] Sent* sent_for(std::uint64_t group, std::uint32_t number);
     [[nodiscard]] const Sent* sent_for(std::uint64_t group, std::uint32_t number) const;
-    [[nodiscard]] Sent& claim_sent();
+    [[nodiscard]] std::size_t claim_sent(std::uint64_t group);
+    // D-377 part 2: the kept sent texts (loaded once, after a restart too).
+    [[nodiscard]] delivery::GroupKeptOutbox* kept_outbox();
+    void restore_sent(std::uint64_t now_ms);
+    void persist(std::size_t index);
+    void expire_sent(std::uint64_t now_ms);
+    [[nodiscard]] bool texts_wait(const Pair& state) const { return state.texts_held && state.heard_at == state.held_heard; }
     [[nodiscard]] Assembly* assembly_for(std::uint64_t group);
     [[nodiscard]] std::optional<std::uint32_t> next_number(std::uint64_t group, const identity::roster::GroupName&);
     void push_inbound(std::uint64_t group, const identity::roster::PublicKey& sender, std::uint32_t number,
@@ -439,6 +472,8 @@ private:
     std::array<Sent, kSent> sent_{};
     std::array<Inbound, kInbox> inbox_{};
     std::optional<delivery::GroupKeptInbox> kept_;
+    std::optional<delivery::GroupKeptOutbox> kept_out_;
+    bool sent_restored_{false};
     std::array<Assembly, persistence::GroupQrPairKeys::kGroups> assemblies_{};
     std::array<Numbers, persistence::GroupQrPairKeys::kGroups> numbers_{};
     struct ViewCache {

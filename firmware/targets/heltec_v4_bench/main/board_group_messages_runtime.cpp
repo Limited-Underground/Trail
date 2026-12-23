@@ -224,15 +224,22 @@ companion::GroupRecordsRoom BoardGroupMessagesRuntime::records_room(const identi
 
 bool BoardGroupMessagesRuntime::forget_records(const identity::roster::GroupName& group,
                                                const identity::roster::Fingerprint& local, bool numbers) {
-    if (!numbers_.ready() || !receive_.ready() || !inbox_.ready()) return false;
-    // D-377 (I-465): the group's kept texts go too.
+    if (!numbers_.ready() || !receive_.ready() || !inbox_.ready() || !outbox_.ready()) return false;
+    // D-377 (I-465): the group's kept texts go too (part 2: the sent ones too).
     bool inbox = false;
     if (messenger_) {
         inbox = messenger_->forget_inbound(group.group_id);
+        inbox = messenger_->forget_outbound(group.group_id) && inbox;
     } else {
         delivery::GroupKeptInbox kept(inbox_);
         inbox = kept.load() == delivery::GroupKeptInboxError::none &&
                 kept.forget_group(group.group_id) == delivery::GroupKeptInboxError::none;
+        delivery::GroupKeptOutbox sent(outbox_);
+        bool gone = sent.load() == delivery::GroupKeptOutboxError::none;
+        for (std::size_t i = 0; gone && i < delivery::GroupKeptOutbox::kSlots; ++i)
+            if (sent.used(i) && sent.entry(i).group == group.group_id)
+                gone = sent.erase(i) == delivery::GroupKeptOutboxError::none;
+        inbox = inbox && gone;
     }
     const auto histories = delivery::GroupReceiveState::forget(receive_, local, group);
     const auto number = numbers ? delivery::GroupMessageNumbers::forget(numbers_, local, group)
@@ -250,7 +257,7 @@ bool BoardGroupMessagesRuntime::begin() {
     // The stores mount only once the group owner exists (after the companion
     // runtime started).
     if (companion_group_owner_started() == nullptr || !lanes_.ready() || !numbers_.ready() || !receive_.ready() ||
-        !inbox_.ready() ||
+        !inbox_.ready() || !outbox_.ready() ||
         !pairs_.ready() || companion_group_roster_storage() == nullptr || companion_group_catalog_storage() == nullptr) {
         retry_at_ = now_ms_ + kRetryMs;
         return false;

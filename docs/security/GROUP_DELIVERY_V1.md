@@ -60,20 +60,25 @@ So an acknowledged text could be lost. The same probably happened to "gA from A"
 - A flash failure after the receive window moved, but before the record was written, loses that one text. It is counted in `storage_errors`, and the kept inbox stops until restart.
 - A text the phone read, but whose collection had not reached the board before a restart (the next read carries `after`), is handed out again. The app should drop a repeat of the same group, sender and number (see "What the app needs").
 
-## Part 2: the sender keeps and retries (next PR)
+## Part 2: the sender keeps and retries (built, OT-0618)
 
-**Storage**
-- In `ot_state`, namespace `ot_group_out`. The sender keeps the plaintext group frame (95 bytes) of each text, with a bit per recipient pair still unconfirmed.
-- Proposed bounds: **24 kept texts** on the board, at most **8 per group**, for **24 hours of board running time**. The board has no reliable clock while off, so time it is switched off does not count.
-- When full, the oldest text whose recipients are all confirmed goes first, otherwise the oldest. An eviction is logged, and the phone sees that text as "not delivered" to the members still unconfirmed.
+**Storage** (`GroupKeptOutbox`, `firmware/components/delivery`)
+- In `ot_state`, namespace `ot_group_out`, keys `o00` to `o23`, one 176-byte record per sent text.
+- A record holds:
+  - the plaintext group frame (95 bytes) the pair channel sends;
+  - for each recipient (at most 5), its pair position, the first 8 bytes of its public key, and its state: waiting, delivered or failed;
+  - the text's order and its age in board running time.
+- Bounds (D-377, owner-confirmed): **24 kept texts** on the board, at most **8 per group**, for **24 hours of board running time**. The board has no reliable clock while off, so time it is switched off does not count. The age is saved with each change, so time since the last change before a power cut is not counted either.
+- When a group already has 8, or the board 24, the oldest text whose recipients all answered goes first, otherwise the oldest; that eviction is counted (`texts_evicted`). A copy of the evicted text already in flight on a pair still finishes its own retries.
 
 **Sending**
-- A text is kept before its first copy goes; a restart keeps it.
-- On any authentic frame or ACK from a member (`heard_at`), its unconfirmed texts are queued again, oldest first, one in flight per pair, as today.
+- A text is stored before its first copy goes. A text the board cannot store is not sent (the phone gets "uncertain" and may try again). A restart reads the kept texts back, and each waiting one goes once.
+- A text round a member leaves unanswered (the pair channel's own retries ran out) no longer marks it failed. That member's texts wait until it is heard again: any authentic frame or ACK from it (`heard_at`). Then its waiting texts go again, oldest first, one in flight per pair, as before. A new text to that member is one more try at once.
 - Each resend is a new Packet-v1 DATA over the pair. The group message number is unchanged, so the receiver's window de-duplicates it.
-- A member removed from the roster stops counting. Clear and Stop Trust drop the group's kept texts.
+- A recipient stops counting (failed) when its pair ends or is replaced, or when the pair at its position names another peer after a restart. Clear and Stop Trust drop the group's kept texts (`forget_outbound`).
+- A text waiting only for members not heard since their last unanswered round is not "work" (`has_work`).
 
-**Delivery line:** "delivered n of m". A member that has not confirmed shows as waiting, not failed, until 24 h pass or the text is evicted.
+**Delivery line:** "delivered n of m". A member that has not confirmed shows as waiting (not delivered, not failed) until 24 h of running time pass; then it shows as failed. An evicted text is no longer known to the board: the delivery answer for its number is "missing", which the app shows as not delivered.
 
 ## Part 3: gap check (next PR)
 
@@ -112,5 +117,5 @@ A relayed text needs to prove who wrote it, because the relay re-encrypts it for
 - **Now (part 1):**
   - Drop an incoming group text that repeats a group, sender and number already shown.
   - Treat a text received again after a board restart as old news (it already does, "catching up").
-- **Part 2:** the delivery line counts waiting members as waiting until the board says "not delivered" (evicted or 24 h).
+- **Part 2 (built):** the delivery line counts waiting members as waiting (delivered and failed both short of the total) until the board says "failed" (24 h) or the number is "missing" (evicted).
 - **Part 3:** show "N from <member> still coming" from the new group read field.
