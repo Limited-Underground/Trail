@@ -1,6 +1,10 @@
 #include "opentrail/companion_configuration_codec.hpp"
 #include "opentrail/companion_compatibility.hpp"
 #include "opentrail/companion_group_configuration.hpp"
+#include "opentrail/group_invite_routes.hpp"  // OPENTRAIL_GROUPS_NEARBY
+#if OPENTRAIL_GROUPS_NEARBY
+#include "opentrail/companion_group_nearby_configuration.hpp"
+#endif
 #include "opentrail/companion_direct_configuration.hpp"
 #include "opentrail/companion_location_codec.hpp"
 #include "opentrail/companion_device_name_codec.hpp"
@@ -93,6 +97,11 @@ bool frame_valid(const ConfigurationFrame& f) {
         return f.minor_version == kPublicProfileMinor &&
             decode_configuration_location_result(f.payload.data(), f.payload_bytes).decoded();
     case kConfigurationGroupCommandKind:
+#if OPENTRAIL_GROUPS_NEARBY
+        if (is_group_nearby_payload(f.payload.data(), f.payload_bytes))
+            return f.minor_version == kPublicProfileMinor &&
+                decode_group_nearby_command(f.payload.data(), f.payload_bytes).decoded();
+#endif
         return f.minor_version == kPublicProfileMinor &&
             decode_group_configuration_command(f.payload.data(), f.payload_bytes).decoded();
     case kConfigurationDirectCommandKind:
@@ -102,6 +111,11 @@ bool frame_valid(const ConfigurationFrame& f) {
         return f.minor_version == kPublicProfileMinor &&
             decode_direct_configuration_result(f.payload.data(), f.payload_bytes).decoded();
     case kConfigurationGroupResultKind:
+#if OPENTRAIL_GROUPS_NEARBY
+        if (is_group_nearby_payload(f.payload.data(), f.payload_bytes))
+            return f.minor_version == kPublicProfileMinor &&
+                decode_group_nearby_result(f.payload.data(), f.payload_bytes).decoded();
+#endif
         return f.minor_version == kPublicProfileMinor &&
             decode_group_configuration_result(f.payload.data(), f.payload_bytes).decoded();
     // D-353: the compatibility exchange (OTCV; a longer payload is fine).

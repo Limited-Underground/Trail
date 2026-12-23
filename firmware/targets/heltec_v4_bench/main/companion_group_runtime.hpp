@@ -64,6 +64,13 @@ bool companion_group_wipe_pair_keys(std::uint64_t group);
 // #579 review: the group whose admin-side QR join has started and not finished
 // (0: none), set by the join runtime every pass; Invite refuses that group.
 void group_qr_join_running(std::uint64_t group);
+#if OPENTRAIL_GROUPS_NEARBY
+// Groups nearby: that group, and whether any join runs (either side), set by
+// the join runtime every pass.
+std::uint64_t group_admin_join_running();
+void group_any_join_running(bool running);
+bool group_any_join_running();
+#endif
 // #549 review: the leave is over because this board is a member again: the
 // record goes, pair keys stay.
 void group_leave_dropped(std::uint64_t group);

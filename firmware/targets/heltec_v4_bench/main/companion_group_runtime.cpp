@@ -110,6 +110,9 @@ void* g_message_context = nullptr;
 MemberAcceptedHandler g_accepted_handler = nullptr;
 void* g_accepted_context = nullptr;
 std::uint64_t g_qr_join_running = 0;  // #579 review: app task only
+#if OPENTRAIL_GROUPS_NEARBY
+bool g_any_join_running = false;
+#endif
 LeaveHandler g_leave_handler = nullptr;
 void* g_leave_context = nullptr;
 JoinCompletedHandler g_join_completed_handler = nullptr;
@@ -188,6 +191,10 @@ public:
     bool qr_join_running(std::uint64_t group) noexcept override {
         return group != 0 && g_qr_join_running == group;
     }
+
+#if OPENTRAIL_GROUPS_NEARBY
+    bool any_join_running() noexcept override { return g_any_join_running; }
+#endif
 
     bool request_leave(std::uint64_t group) noexcept override {
         return g_leave_handler != nullptr && g_leave_handler(g_leave_context, group);
@@ -469,6 +476,11 @@ int group_leave_kept(std::uint64_t& group, std::uint32_t& version) {
 }
 
 void group_qr_join_running(std::uint64_t group) { g_qr_join_running = group; }
+#if OPENTRAIL_GROUPS_NEARBY
+std::uint64_t group_admin_join_running() { return g_qr_join_running; }
+void group_any_join_running(bool running) { g_any_join_running = running; }
+bool group_any_join_running() { return g_any_join_running; }
+#endif
 
 void group_leave_done(std::uint64_t group) {
     KeptLeave leave{};

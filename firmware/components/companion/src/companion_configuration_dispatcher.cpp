@@ -359,6 +359,25 @@ ConfigurationDispatchResult ConfigurationDispatcher::execute() {
     if (request.kind == kConfigurationGroupCommandKind) {
         if (authority_.now_ms < request_admitted_ms_ ||
             authority_.now_ms - request_admitted_ms_ >= 5000) return finish(nullptr);
+#if OPENTRAIL_GROUPS_NEARBY
+        if (is_group_nearby_payload(request.payload.data(), request.payload_bytes)) {
+            const auto nearby = decode_group_nearby_command(request.payload.data(), request.payload_bytes);
+            if (!nearby.decoded()) return finish(nullptr);
+            GroupNearbyResult answer{nearby.value.operation, GroupNearbyStatus::unavailable};
+            if (group_nearby_ != nullptr) {
+                if (!refresh() || !ready_ || authority_.context != request_context_ ||
+                    authority_.now_ms < request_admitted_ms_ ||
+                    authority_.now_ms - request_admitted_ms_ >= 5000) return finish(nullptr);
+                answer = group_nearby_->execute(request_context_, nearby.value);
+                if (!group_nearby_result_matches(nearby.value, answer)) return finish(nullptr);
+            }
+            response.kind = kConfigurationGroupResultKind;
+            const auto written = encode_group_nearby_result(answer, response.payload.data(), response.payload.size());
+            if (!written.encoded()) return finish(nullptr);
+            response.payload_bytes = static_cast<std::uint16_t>(written.encoded_bytes);
+            return finish(&response);
+        }
+#endif
         const auto command = decode_group_configuration_command(request.payload.data(), request.payload_bytes);
         if (!command.decoded()) return finish(nullptr);
 

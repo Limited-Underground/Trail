@@ -12,6 +12,7 @@
 #include "esp_log.h"
 #include "heltec_enrollment_identity_owner.hpp"
 #include "opentrail/companion_group_owner.hpp"
+#include "opentrail/group_invite_routes.hpp"
 #include "opentrail/group_qr_member_recovery.hpp"
 #include "opentrail/group_qr_join_board_authority.hpp"
 #include "opentrail/group_qr_join_conversation.hpp"
@@ -42,6 +43,9 @@ bool live_invite(const qr::LocalInvites& invites, std::uint64_t now) {
     }
     return false;
 }
+
+// The invite this join runs with keeps the route it was opened with.
+qr::Route route_of(const GroupQrJoinConversation& conversation) { return qr::expected_route(conversation.route()); }
 
 const char* phase_name(Phase phase) {
     switch (phase) {
@@ -120,7 +124,7 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
     bool successor_readback(const std::uint8_t* bytes, std::size_t size) const override {
         auto* group = companion_group_owner_started();
         qr::Descriptor d{};
-        return group && conversation && qr::verify_descriptor(conversation->invite(), crypto, d) &&
+        return group && conversation && qr::verify_descriptor(conversation->invite(), crypto, d, route_of(*conversation)) &&
                group->qr_join_successor_readback(d, bytes, size);
     }
 
@@ -164,7 +168,7 @@ struct BoardGroupJoinRuntime::Parts final : security_evaluation::GroupQrJoinBoar
                          const security_evaluation::GroupQrNoiseBinding::Key& receive) override {
         qr::Descriptor d{};
         auto* keys = companion_group_pair_keys();
-        if (!qr::verify_descriptor(invite, crypto, d) || keys == nullptr) return false;
+        if (!qr::verify_descriptor(invite, crypto, d, route_of(*conversation)) || keys == nullptr) return false;
         persistence::GroupQrPairKeys::Entry entry{};
         entry.peer = peer;
         entry.epoch = epoch;
@@ -293,6 +297,9 @@ bool BoardGroupJoinRuntime::on_receive(const std::uint8_t* bytes, std::size_t si
 
 void BoardGroupJoinRuntime::service(std::uint64_t now_ms) {
     advance(now_ms);
+#if OPENTRAIL_GROUPS_NEARBY
+    group_any_join_running(active());
+#endif
     publish(now_ms);
 }
 
@@ -331,7 +338,7 @@ void BoardGroupJoinRuntime::advance(std::uint64_t now_ms) {
         if (conversation.side() == qr::Side::admin && phase != Phase::idle && !finished) {
             if (running_group_ == 0) {
                 qr::Descriptor d{};
-                if (qr::verify_descriptor(conversation.invite(), parts.crypto, d)) running_group_ = d.group;
+                if (qr::verify_descriptor(conversation.invite(), parts.crypto, d, route_of(conversation))) running_group_ = d.group;
             }
         } else {
             running_group_ = 0;
@@ -353,7 +360,7 @@ void BoardGroupJoinRuntime::advance(std::uint64_t now_ms) {
         if ((linger_until_ != 0 && now_ms >= linger_until_) || idle_admin) {
             if (phase == Phase::committed && conversation.side() == qr::Side::admin) {
                 qr::Descriptor d{};
-                if (qr::verify_descriptor(conversation.invite(), parts.crypto, d)) (void)group->revoke_qr_join_invite(d);
+                if (qr::verify_descriptor(conversation.invite(), parts.crypto, d, route_of(conversation))) (void)group->revoke_qr_join_invite(d);
             }
             parts.desk->reset();
             parts.conversation.reset();
@@ -377,7 +384,8 @@ void BoardGroupJoinRuntime::advance(std::uint64_t now_ms) {
         auto& conversation = parts.conversation.emplace(qr::Side::joiner, parts.crypto, *parts.signer,
                                                         *parts.joiner_authority, parts, random_, parts.boot);
         const qr::Timing timing{pending->deadline_ms - qr::kRequestMs, pending->deadline_ms - qr::kRequestMs};
-        const bool opened = conversation.open(pending->wire, timing, GroupQrJoinBoardAuthority::kFirstPairEpoch);
+        const bool opened = conversation.open(pending->wire, timing, GroupQrJoinBoardAuthority::kFirstPairEpoch,
+                                              qr::expected_route(pending->descriptor.route));
         ESP_LOGI(kTag, "joiner open=%u", static_cast<unsigned>(opened));
         return;
     }
@@ -395,7 +403,7 @@ void BoardGroupJoinRuntime::activate_pair(Parts& parts, const std::array<std::ui
                                           const std::array<std::uint8_t, 32>& receive) {
     auto& conversation = *parts.conversation;
     qr::Descriptor d{};
-    if (!qr::verify_descriptor(conversation.invite(), parts.crypto, d)) return;
+    if (!qr::verify_descriptor(conversation.invite(), parts.crypto, d, route_of(conversation))) return;
     const auto kept = parts.receipts->find(d.invite_id);
     if (!kept || kept->decision.kind != qr::Kind::committed || kept->peer != conversation.peer() ||
         !parts.receipts->readback(*kept)) {
@@ -477,9 +485,16 @@ void BoardGroupJoinRuntime::add_member(companion::ConfigurationGroupOwner& group
     std::size_t alias_size = 0;
     // I-158: the joiner's own public name from its signed admission frame, or
     // "Member N" when it sent none, it is not a usable alias, or it is taken.
-    if (!qr::verify_descriptor(conversation.invite(), parts.crypto, d) || !group.qr_join_roster(d, current) ||
+    if (!qr::verify_descriptor(conversation.invite(), parts.crypto, d, route_of(conversation)) ||
+        !group.qr_join_roster(d, current) ||
+#if OPENTRAIL_GROUPS_NEARBY
+        // An approved device joins under the name its admin approved, whatever
+        // name it sends inside the join.
+        !group.join_member_alias(d, current, conversation.peer_name(), alias, alias_size)) {
+#else
         !companion::ConfigurationGroupOwner::qr_join_member_alias(current, conversation.peer_name(), alias,
                                                                   alias_size)) {
+#endif
         ESP_LOGW(kTag, "roster N+1: current roster unavailable");
         return;
     }
@@ -522,10 +537,11 @@ void BoardGroupJoinRuntime::publish(std::uint64_t now_ms) {
         if (progress_group_ == 0) {
             qr::Descriptor d{};
             if (phase != Phase::idle) {
-                if (qr::verify_descriptor(conversation->invite(), parts_->crypto, d)) progress_group_ = d.group;
+                if (qr::verify_descriptor(conversation->invite(), parts_->crypto, d, route_of(*conversation))) progress_group_ = d.group;
             } else if (auto* group = companion_group_owner_started()) {
                 for (const auto& invite : group->issued_invites())
-                    if (invite.issued && qr::verify_descriptor(*invite.issued, parts_->crypto, d)) {
+                    if (invite.issued &&
+                        qr::verify_descriptor(*invite.issued, parts_->crypto, d, qr::expected_route(invite.route()))) {
                         progress_group_ = d.group;
                         break;
                     }
