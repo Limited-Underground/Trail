@@ -817,6 +817,31 @@ void test_review_lease_and_latest_view() {
     require(!owner.release_enrollment_review(lease) && owner.enrollment_review_status().lease==other,"stale release cannot steal owner");
 }
 
+// D-388: a quiet review (V1 production) runs the same lease and revisions,
+// draws no review page, and leaves the normal view updating.
+void test_quiet_review_draws_nothing() {
+    using opentrail::security_evaluation::EnrollmentReviewLayout;
+    FakeDisplayPort port; StartupDisplayOwner owner(port); std::uint64_t lease=0,other=0;
+    owner.set_quiet_enrollment_review(true);
+    require(owner.quiet_enrollment_review(),"quiet set");
+    require(owner.start() && owner.show(StartupDisplayFrame::ble_advertising),"quiet start");
+    require(owner.acquire_enrollment_review(lease) && lease,"quiet review lease");
+    require(!owner.acquire_enrollment_review(other) && other==0,"still exclusive");
+    EnrollmentReviewLayout layout{};
+    require(owner.render_enrollment_review(lease,1,layout) && owner.render_enrollment_review(lease,2,layout),
+            "quiet revisions succeed");
+    require(owner.enrollment_review_status().revision==2,"revisions published as before");
+    require(port.review_calls==0,"no review page drawn");
+    const auto views=port.views.size();
+    require(owner.show(StartupDisplayFrame::ble_connected) && port.views.size()==views+1,
+            "the normal view keeps updating under a quiet review");
+    require(owner.release_enrollment_review(lease) && port.views.back().frame==StartupDisplayFrame::ble_connected,
+            "released to the latest view");
+    // A skipped revision is still refused, exactly as with drawn pages.
+    require(owner.acquire_enrollment_review(other) && other>lease,"fresh quiet lease");
+    require(!owner.render_enrollment_review(other,2,layout) && port.review_calls==0,"skipped revision refused");
+}
+
 void test_review_reset_preemption() {
     for (const bool committing : {false,true}) {
         FakeDisplayPort port; StartupDisplayOwner owner(port); std::uint64_t lease{};
@@ -857,6 +882,7 @@ void test_review_failure_concealment() {
 
 int main() {
     test_review_lease_and_latest_view();
+    test_quiet_review_draws_nothing();
     test_review_reset_preemption();
     test_review_failure_concealment();
     test_setup_fallback_requires_current_unowned_authority();
@@ -875,6 +901,6 @@ int main() {
     test_pairing_pin_is_transient_and_clear_restores_latest_footer();
     test_factory_reset_overlay_suppresses_redraw_and_restores_latest_view();
     test_factory_reset_render_and_restore_failures_conceal();
-    std::cout << "19 Heltec startup display groups passed.\n";
+    std::cout << "20 Heltec startup display groups passed.\n";
     return 0;
 }
