@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.PermissionInfo
+import android.content.pm.ShortcutManager
 import android.location.Location
 import android.location.LocationManager
 import android.os.SystemClock
@@ -170,5 +171,19 @@ class RecorderServiceTest {
         val all = ArrayList<android.view.View>()
         activity.window.decorView.findViewsWithText(all, "Start", android.view.View.FIND_VIEWS_WITH_TEXT)
         assertEquals(1, all.size)
+    }
+
+    @Test fun `offers a home screen icon while not recording`() {
+        val manager = app.getSystemService(ShortcutManager::class.java)
+        shadowOf(manager).setIsRequestPinShortcutSupported(true)
+        val screen = Robolectric.buildActivity(MainActivity::class.java).setup()
+        view(screen.get(), "Add to home screen").performClick()
+        assertEquals("Walk Logger", manager.pinnedShortcuts.single().shortLabel)
+        screen.pause().resume()
+        ShadowLooper.idleMainLooper()
+        val left = ArrayList<android.view.View>()
+        screen.get().window.decorView.findViewsWithText(left, "Add to home screen", android.view.View.FIND_VIEWS_WITH_TEXT)
+        assertEquals(0, left.size)
+        screen.pause()
     }
 }
