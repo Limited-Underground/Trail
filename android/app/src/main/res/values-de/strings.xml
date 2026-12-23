@@ -34,6 +34,7 @@
     <string name="location_share_my_location">Meinen Standort teilen</string>
     <string name="location_stop_sharing">Teilen beenden</string>
     <string name="location_group_requires_sharing">Diese Gruppe verlangt das Teilen. Um es zu beenden, verlasse die Gruppe.</string>
+    <string name="location_group_requires_sharing_admin">Diese Gruppe verlangt das Teilen. Um es zu beenden, beende die Gruppe.</string>
     <string name="location_stays_on_note">Das Teilen bleibt an, bis du es ausschaltest – auch wenn MeshTrail geschlossen ist und nachdem dein Gerät neu startet.</string>
     <string name="location_phone_sends">Dein Gerät hat gerade kein GPS-Signal, deshalb sendet dieses Telefon seinen Standort an dein Gerät.</string>
     <string name="location_allow_phone">Telefonstandort erlauben</string>
