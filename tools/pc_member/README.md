@@ -20,6 +20,7 @@ snapshot, version check, then one request at a time.
 | Radio region (US915), "Your name" and "Nearby name" for a new board | OT-0614 |
 | Sends this PC's time of day to the board, as the app does; clean close and connect retries | OT-0615 |
 | Warns before connecting when the device register (D-380) shows someone else holds the board | OT-0616 |
+| Invite codes checked against the app's rules before they are shown; a cut-short code is named as such | OT-0625 |
 
 Not tried on a board yet: the first hardware run is the coordinator's, with the owner present.
 
@@ -32,6 +33,11 @@ python -m pip install bleak winrt-Windows.Devices.Bluetooth winrt-Windows.Device
 ```
 
 `segno` draws the invitation QR code on the test page; without it the page shows the invitation as text only.
+The QR code is the dependable way to get an invitation from this PC to a phone. The app's invite screen blocks
+screenshots, so a phone-made invitation cannot reach the PC either, unless a camera reads it. In the CLI,
+`invite GROUP LABEL` prints the code on a line of its own and copies it to the clipboard. Copy from the terminal
+only with care: a wrapped line can cut the code short, and the app then calls it not a MeshTrail invite code.
+`invite-check CODE` reports a cut copy as "cut short: 127 of 173 bytes".
 
 ## Use
 

@@ -27,6 +27,35 @@ def encode_invite_text(invite: bytes) -> str:
     return INVITE_PREFIX + base64.urlsafe_b64encode(invite).decode('ascii').rstrip('=')
 
 
+def invite_text_problem(text: str) -> Optional[str]:
+    """Why an invitation text would be refused, in words, or None when it reads as an invite. The commonest
+    cause at the bench is a copy cut short (a wrapped terminal line): the label length inside the
+    invite says how long the whole invite must be, so a cut copy is named as such."""
+    trimmed = text.strip()
+    if not trimmed.startswith(INVITE_PREFIX):
+        return f'that is not a MeshTrail invite code (it must start with {INVITE_PREFIX})'
+    body = trimmed[len(INVITE_PREFIX):]
+    if not _INVITE_BODY.match(body):
+        return 'that invite code has characters it cannot contain (a line break or a space inside it?)'
+    whole = body[:-1] if len(body) % 4 == 1 else body  # a cut can leave one character no byte uses
+    try:
+        raw = base64.urlsafe_b64decode(whole + '=' * (-len(whole) % 4))
+    except ValueError:
+        raw = b''
+    if raw[:4] == b'OTGQ' and len(raw) > 102:
+        need = g.MIN_INVITE_BYTES + raw[102]
+        if len(raw) < need:
+            return (f'that invite code is cut short: {len(raw)} of {need} bytes '
+                    f'({len(trimmed)} of {len(encode_invite_text(bytes(need)))} characters); copy all of it')
+    elif raw[:4] == b'OTGQ' and len(raw) < g.MIN_INVITE_BYTES:
+        return (f'that invite code is cut short: {len(raw)} bytes, at least {g.MIN_INVITE_BYTES} needed; '
+                'copy all of it')
+    raw = decode_invite_text(trimmed)
+    if raw is None or g.decode_invite(raw) is None:
+        return 'that is not a MeshTrail invite code'
+    return None
+
+
 def decode_invite_text(text: str) -> Optional[bytes]:
     """V1InviteCodeText.decode: the prefix, base64url without padding, and it must encode back exactly."""
     trimmed = text.strip()
@@ -223,16 +252,19 @@ class GroupClient:
         if decoded is None or decoded.group_id != group.group_id or decoded.admin != group.scope.admin or \
                 decoded.invite_id != invite_id:
             raise SessionError('the invite the board made does not match the group')
-        self.log.write('invite_made', slot=group.slot, length=total)
+        text = encode_invite_text(bytes(data))
+        if decode_invite_text(text) != bytes(data) or invite_text_problem(text) is not None:
+            raise SessionError('the invite code did not read back (a tool fault): make a new one')
+        self.log.write('invite_made', slot=group.slot, length=total, characters=len(text))
         await self.refresh()
-        return encode_invite_text(bytes(data))
+        return text
 
     @staticmethod
     def review(text: str) -> g.Invite:
         raw = decode_invite_text(text)
         invite = g.decode_invite(raw) if raw else None
         if invite is None:
-            raise SessionError('that is not a MeshTrail invite code')
+            raise SessionError(invite_text_problem(text) or 'that is not a MeshTrail invite code')
         return invite
 
     async def join(self, text: str, share: bool = False, wait_s: float = 180.0) -> Optional[Group]:
@@ -244,7 +276,7 @@ class GroupClient:
         raw = decode_invite_text(text)
         invite = g.decode_invite(raw) if raw else None
         if invite is None:
-            raise SessionError('that is not a MeshTrail invite code')
+            raise SessionError(invite_text_problem(text) or 'that is not a MeshTrail invite code')
         if invite.location_rule == 'required' and not share:
             raise SessionError('this group requires location sharing: join with `share` to agree')
         await self.refresh()
