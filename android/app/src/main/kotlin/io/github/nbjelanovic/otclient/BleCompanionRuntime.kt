@@ -2789,7 +2789,8 @@ class BleCompanionRuntime(
         protocolInfo=decoded
         normalProfileConfirmedAfterPromotion=true
         // I-214: a device set up anew may be another device: its kept group texts are read as old news, not notified.
-        groupChatStore.newBoard()
+        // I-504: a saved device that reconnects goes through the same claim; its conversation stays.
+        if (!claim.automaticReturningOwner) groupChatStore.newBoard()
         operationTimeoutLease?.close();operationTimeoutLease=null
         continueAfterAuthorizationPromotion(companion,claim)
     }

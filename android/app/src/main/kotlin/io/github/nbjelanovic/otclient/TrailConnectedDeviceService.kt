@@ -184,6 +184,8 @@ class TrailConnectedDeviceService : Service() {
                 V1DirectChatStore.process.model.attach(AndroidV1DirectChatStorage(applicationContext))
                 // I-331: a group message turned away is logged by the check's name (never its text).
                 V1GroupChatStore.process.sendRefused = operationLog::recordGroupSendRefused
+                // I-504: what became of each group text the board offered (step, serial, number; never the text).
+                V1GroupChatStore.process.readStep = operationLog::recordGroupRead
                 // I-330: a chat message turned away is logged by the check's name (never its text).
                 V1DirectChatStore.process.sendRefused = operationLog::recordChatSendRefused
                 // I-453: a device action (such as a pairing request) turned away is logged by the check's name.

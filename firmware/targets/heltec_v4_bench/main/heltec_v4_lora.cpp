@@ -372,6 +372,7 @@ void HeltecV4Lora::service(std::uint64_t now_ms) {
     //    (review F5: a latched TX_DONE serviced late is a completion, not a
     //    fault). Only a missing completion past the limit is a device fault.
     if (transmitting_) {
+        next_noise_ms_ = now_ms + kNoiseMs;
         const bool dio1 = gpio_get_level(static_cast<gpio_num_t>(kDio1Pin)) != 0;
         const bool expired = now_ms - tx_started_ms_ >= kMaximumTransmitMs;
         if (!dio1 && !expired) return;
@@ -393,6 +394,20 @@ void HeltecV4Lora::service(std::uint64_t now_ms) {
         if (!take_received_frame(irq, now_ms)) return;
         if (!ok(radio_.finishReceive())) return;
         (void)arm_receive();
+        next_noise_ms_ = now_ms + kNoiseMs;
+        return;
+    }
+
+    // 3. Receiving with no packet waiting: read the channel's noise now and then
+    //    (bench builds). One short SPI read; the receiver keeps listening.
+    if (!measure_noise_) return;
+    if (!receiving_) {
+        next_noise_ms_ = now_ms + kNoiseMs;
+    } else if (now_ms >= next_noise_ms_) {
+        next_noise_ms_ = now_ms + kNoiseMs;
+        std::uint8_t raw = 0;
+        if (!ok(module_.SPIreadStream(RADIOLIB_SX126X_CMD_GET_RSSI_INST, &raw, 1))) return;
+        noise_.add(raw);
     }
 }
 

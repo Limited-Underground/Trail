@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <vector>
 
@@ -108,6 +109,20 @@ void families_and_versions() {
     CHECK(air::classify(short_ascii.data(), short_ascii.size()).family == air::Family::unknown);
 }
 
+// I-512: the bench line for each received frame names its family and type.
+void names_and_types() {
+    CHECK(std::strcmp(air::name(air::Family::unknown), "unknown") == 0);
+    CHECK(std::strcmp(air::name(air::Family::f5_rekey), "f5_rekey") == 0);
+    CHECK(std::strcmp(air::name(air::Family::pair_packet), "pair_packet") == 0);
+    CHECK(std::strcmp(air::name(static_cast<air::Family>(air::kFamilyCount)), "unknown") == 0);
+    const std::array<std::uint8_t, 3> pairing{'O', 'P', (3u << 4) | 1u}, nearby{'O', 'D', (1u << 4) | 2u};
+    CHECK(air::frame_type(pairing.data(), pairing.size()) == 1);
+    CHECK(air::frame_type(nearby.data(), nearby.size()) == 2);
+    const std::array<std::uint8_t, 6> packet{'O', 'T', 1, 2, 0, 44};
+    CHECK(air::frame_type(packet.data(), packet.size()) == 2);
+    CHECK(air::frame_type(packet.data(), 5) == 0 && air::frame_type(nullptr, 9) == 0);
+}
+
 void counter_counts_only_newer() {
     air::NewerFrameCounter counter;
     auto current = ascii("OTGP", 1), newer = ascii("OTGP", 2), unknown = ascii("OTQQ", 7);
@@ -120,8 +135,9 @@ void counter_counts_only_newer() {
 
 int main() {
     families_and_versions();
+    names_and_types();
     counter_counts_only_newer();
     if (failures) return EXIT_FAILURE;
-    std::cout << "PASS: 2 air frame version groups (9 families, newer-partner counter)\n";
+    std::cout << "PASS: 3 air frame version groups (9 families, newer-partner counter)\n";
     return EXIT_SUCCESS;
 }
