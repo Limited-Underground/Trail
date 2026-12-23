@@ -2,8 +2,19 @@ package io.github.nbjelanovic.walklogger
 
 import java.io.Closeable
 
-val LEGS = listOf("House", "Back", "Valley", "Front")
+val LEGS = listOf("Home", "Back", "Valley", "Front")
 val TREES = listOf("open", "some", "dense")
+
+/** Places the walker marks with one tap. */
+val PLACES = listOf(
+    "Home spot", "Camper corner", "Building",
+    "Street", "Switchback", "Test stop",
+    "High point", "Back end", "Valley low",
+    "Property corner", "Pines start", "Pines end",
+)
+
+/** How long to stand still after a mark, so that the position can be averaged. */
+const val STAND_MS = 30_000L
 
 /** What the screen shows. */
 data class Status(
@@ -14,6 +25,8 @@ data class Status(
     val textsSent: Int = 0,
     val textEvents: Int = 0,
     val marks: Int = 0,
+    val lastMark: String? = null,
+    val lastMarkMs: Long = 0,
     val leg: String = LEGS.first(),
     val stop: Int? = null,
     val trees: String = "",
@@ -25,11 +38,14 @@ data class Status(
 /** One walk, without anything of Android in it. Used from one thread only. */
 class WalkSession(private val log: WalkLog, startedMs: Long, barometer: Boolean, before: Before? = null) : Closeable {
     /** Where an interrupted walk was, read from its own file. */
-    class Before(val place: Place, val stopsDone: Map<String, Int>, val marks: Int)
+    class Before(val place: Place, val stopsDone: Map<String, Int>, val marks: Int, val points: Int, val startedMs: Long?)
 
     private val stopsDone = before?.stopsDone.orEmpty().toMutableMap()
     var status = Status(startedMs, barometer = barometer, file = log.file.name).let {
-        if (before == null) it else it.copy(leg = before.place.leg, stop = before.place.stop, trees = before.place.trees, marks = before.marks)
+        if (before == null) it else it.copy(
+            startedMs = before.startedMs ?: startedMs, leg = before.place.leg, stop = before.place.stop, trees = before.place.trees,
+            marks = before.marks, points = before.points,
+        )
     }
         private set
     private val heights = HeightFilter()
@@ -40,7 +56,7 @@ class WalkSession(private val log: WalkLog, startedMs: Long, barometer: Boolean,
         log.event(
             "start", startedMs, place,
             (if (before != null) "resumed after an interruption; " else "") +
-                "heights: metres above the WGS84 ellipsoid; barometer: ${if (barometer) "yes" else "no"}",
+                "alt_m and elev_m are above the WGS84 ellipsoid, msl_m is above sea level by Android's own model; barometer: ${if (barometer) "yes" else "no"}",
         )
     }
 
@@ -59,7 +75,7 @@ class WalkSession(private val log: WalkLog, startedMs: Long, barometer: Boolean,
     }
 
     fun mark(nowMs: Long, note: String) {
-        status = status.copy(marks = status.marks + 1)
+        status = status.copy(marks = status.marks + 1, lastMark = note.trim().ifEmpty { "Mark" }, lastMarkMs = nowMs)
         log.event("mark", nowMs, place, "M${status.marks} ${note.trim()}".trim())
     }
 
@@ -107,14 +123,18 @@ class WalkSession(private val log: WalkLog, startedMs: Long, barometer: Boolean,
             val stops = mutableMapOf<String, Int>()
             var place = Place(LEGS.first(), null, "")
             var marks = 0
+            var points = 0
+            var startedMs: Long? = null
             for (r in lines.map(WalkLog::split)) {
-                if (r.size != WalkLog.COLUMNS || r[11] !in LEGS) continue // the header, or a row cut off by the crash
-                val stop = r[12].toIntOrNull()
-                if (r[1] == "arrive" && stop != null) stops[r[11]] = stop
+                if (r.size != WalkLog.COLUMNS || r[WalkLog.LEG] !in LEGS) continue // the header, or a row cut off by the crash
+                val stop = r[WalkLog.STOP].toIntOrNull()
+                if (r[1] == "arrive" && stop != null) stops[r[WalkLog.LEG]] = stop
                 if (r[1] == "mark") marks++
-                place = Place(r[11], if (r[1] == "leave") null else stop, r[13])
+                if (r[1] == "fix") points++
+                startedMs = startedMs ?: r[0].toLongOrNull()
+                place = Place(r[WalkLog.LEG], if (r[1] == "leave") null else stop, r[WalkLog.TREES_BETWEEN])
             }
-            return Before(place, stops, marks)
+            return Before(place, stops, marks, points, startedMs)
         }
     }
 }

@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var main: Button
     private lateinit var info: TextView
     private lateinit var walk: LinearLayout
+    private lateinit var radio: LinearLayout
     private lateinit var stop: Button
     private lateinit var mark: Button
     private lateinit var note: EditText
@@ -47,8 +48,12 @@ class MainActivity : Activity() {
         }
         note = EditText(this).apply { hint = "Short note for the mark (optional)"; inputType = InputType.TYPE_CLASS_TEXT; maxLines = 1 }
         mark = button(20f, 72) { RecorderService.send(this, RecorderService.MARK, note.text.toString()); note.text.clear(); showSoon() }
-        mark.text = "Mark this place"
-        walk = column(label("Leg"), legs, label("Trees between me and the house"), trees, stop, note, mark)
+        mark.text = "Mark with this note"
+        radio = column(label("Trees between me and home"), trees, stop, note, mark)
+        val more = button(15f, 48) { radio.visibility = if (radio.visibility == View.GONE) View.VISIBLE else View.GONE }
+        more.text = "Radio test buttons"
+        radio.visibility = View.GONE
+        walk = column(label("Which way"), legs, label("Mark this place, then stand still"), *places(), more, radio)
         val all = column(main, info, walk).apply { setPadding(pad, pad, pad, pad) }
         setContentView(ScrollView(this).apply {
             addView(all)
@@ -110,8 +115,12 @@ class MainActivity : Activity() {
                 else -> "GPS: within ${s.accM?.let { "%.0f m".format(it) } ?: "unknown"}"
             },
             "Barometer: ${if (s.barometer) "yes" else "no, GPS height only"}",
-            "MeshTrail texts sent: ${s.textsSent} (events: ${s.textEvents})",
+            "MeshTrail texts sent: ${s.textsSent} (events: ${s.textEvents})".takeIf { s.textEvents > 0 },
             "Marks: ${s.marks}",
+            s.lastMark?.let {
+                val left = (s.lastMarkMs + STAND_MS - now + 999) / 1000
+                if (left > 0) "$it: STAND STILL, $left s" else "$it: done, walk on"
+            },
             s.file,
         ).joinToString("\n"))
         stop.say(if (s.stop == null) "At stop" else "Leave ${s.leg} ${s.stop}")
@@ -162,6 +171,16 @@ class MainActivity : Activity() {
         minimumHeight = dp(height)
         setOnClickListener { action() }
     }
+
+    private fun places() = PLACES.chunked(3).map { names ->
+        LinearLayout(this).apply {
+            names.forEach { name ->
+                val b = button(15f, 64) { RecorderService.send(this@MainActivity, RecorderService.MARK, name); showSoon() }
+                b.text = name
+                addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+            }
+        }
+    }.toTypedArray()
 
     private fun choice(names: List<String>, action: String) = RadioGroup(this).apply {
         orientation = LinearLayout.HORIZONTAL

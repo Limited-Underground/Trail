@@ -20,6 +20,7 @@ data class Fix(
     val speedMps: Float?,
     val pressureHpa: Double?,
     val elevM: Double?,
+    val mslM: Double? = null,
 )
 
 /**
@@ -80,7 +81,7 @@ class WalkLog(val file: File) : Closeable {
         write(
             listOf(
                 utcMs.toString(), kind, n(f?.lat, 7), n(f?.lon, 7), n(f?.accM, 1), n(more?.altM, 1), n(more?.altAccM, 1),
-                n(more?.speedMps, 2), n(more?.pressureHpa, 3), n(more?.elevM, 1), age, place.leg, place.stop?.toString().orEmpty(),
+                n(more?.speedMps, 2), n(more?.pressureHpa, 3), n(more?.elevM, 1), n(more?.mslM, 1), age, place.leg, place.stop?.toString().orEmpty(),
                 place.trees, event, chat, number, note,
             ).joinToString(",") { quote(it) },
         )
@@ -89,7 +90,7 @@ class WalkLog(val file: File) : Closeable {
     private fun write(line: String) = out.write((line + "\n").toByteArray())
 
     companion object {
-        const val HEADER = "utc_ms,kind,lat,lon,acc_m,alt_m,alt_acc_m,speed_mps,pressure_hpa,elev_m,age_ms,leg,stop,trees,event,chat,n,note"
+        const val HEADER = "utc_ms,kind,lat,lon,acc_m,alt_m,alt_acc_m,speed_mps,pressure_hpa,elev_m,msl_m,age_ms,leg,stop,trees,event,chat,n,note"
 
         fun quote(value: String): String {
             val line = value.replace(Regex("[\\r\\n]+"), " ")
@@ -128,11 +129,12 @@ class WalkLog(val file: File) : Closeable {
                 write("</$tag>\n")
             }
             gpx.bufferedWriter().use { w ->
-                w.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"walk-logger\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
+                w.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"walk-logger\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n" +
+                    "<metadata><desc>Heights are metres above the WGS84 ellipsoid, not above sea level.</desc></metadata>\n")
                 rows { r ->
                     when (r[1]) {
-                        "mark", "arrive" -> w.point("wpt", r, listOf(r[1], r[11], r[12], r[17]).filter { it.isNotEmpty() }.joinToString(" "))
-                        "text" -> w.point("wpt", r, "text ${r[14]} ${r[15]} ${r[16]}")
+                        "mark", "arrive" -> w.point("wpt", r, listOf(r[1], r[LEG], r[STOP], r[NOTE]).filter { it.isNotEmpty() }.joinToString(" "))
+                        "text" -> w.point("wpt", r, "text ${r[EVENT]} ${r[CHAT]} ${r[NUMBER]}")
                     }
                 }
                 w.write("<trk><trkseg>\n")
@@ -141,6 +143,14 @@ class WalkLog(val file: File) : Closeable {
             }
         }
 
-        val COLUMNS = HEADER.split(",").size
+        private val NAMES = HEADER.split(",")
+        val COLUMNS = NAMES.size
+        val LEG = NAMES.indexOf("leg")
+        val STOP = NAMES.indexOf("stop")
+        val TREES_BETWEEN = NAMES.indexOf("trees")
+        private val EVENT = NAMES.indexOf("event")
+        private val CHAT = NAMES.indexOf("chat")
+        private val NUMBER = NAMES.indexOf("n")
+        private val NOTE = NAMES.indexOf("note")
     }
 }

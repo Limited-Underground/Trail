@@ -33,7 +33,7 @@ class WalkLogTest {
         s.trees("dense"); s.leg(4000, "Back"); s.arrive(5000); s.leave(6000); s.arrive(7000)
         s.leg(8000, "Valley"); s.arrive(9000); s.end(9500)
         assertEquals(
-            listOf("start House ", "arrive House 1", "leave House 1", "leg Back ", "arrive Back 1", "leave Back 1", "arrive Back 2",
+            listOf("start Home ", "arrive Home 1", "leave Home 1", "leg Back ", "arrive Back 1", "leave Back 1", "arrive Back 2",
                 "leave Back 2", "leg Valley ", "arrive Valley 1", "leave Valley 1", "end Valley "),
             rows().map { "${it["kind"]} ${it["leg"]} ${it["stop"]}" },
         )
@@ -44,7 +44,7 @@ class WalkLogTest {
         session().apply { leg(1200, "Back"); arrive(1300); leave(1400); trees("some"); arrive(1500); mark(1600, ""); fix(fix(2000)); close() }
         csv.appendText("17000,fi")
         val s = WalkSession(WalkLog(csv), 9000, barometer = true, csv.useLines { WalkSession.before(it) })
-        assertEquals(listOf("Back", 2, "some", 1), s.status.run { listOf(leg, stop, trees, marks) })
+        assertEquals(listOf("Back", 2, "some", 1, 1, 1000L), s.status.run { listOf(leg, stop, trees, marks, points, startedMs) })
         s.leave(9100); s.arrive(9500); s.end(9900)
         val good = rows().filter { it.size == columns.size }.drop(7)
         assertEquals(listOf("start 2", "leave 2", "arrive 3", "leave 3", "end "), good.map { "${it["kind"]} ${it["stop"]}" })
@@ -65,7 +65,7 @@ class WalkLogTest {
         WalkLog.writeGpx(csv, gpx)
         val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(gpx)
         assertEquals(2, doc.getElementsByTagName("trkpt").length)
-        assertEquals(listOf("mark House M1 a<b & c", "arrive House 1", "text delivered group 1"),
+        assertEquals(listOf("mark Home M1 a<b & c", "arrive Home 1", "text delivered group 1"),
             (0 until 3).map { doc.getElementsByTagName("name").item(it).textContent })
         assertEquals("1970-01-01T00:00:02Z", doc.getElementsByTagName("trkpt").item(0).lastChild.textContent)
     }

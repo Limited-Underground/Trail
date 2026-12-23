@@ -9,6 +9,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.SystemClock
 import android.widget.RadioButton
+import android.widget.TextView
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -116,7 +117,25 @@ class RecorderServiceTest {
         ShadowLooper.idleMainLooper()
         assertNull(shadowOf(app).nextStartedService)
         assertTrue((view(screen.get(), "Front") as RadioButton).isChecked)
+        view(screen.get(), "Radio test buttons").performClick()
         assertTrue((view(screen.get(), "some") as RadioButton).isChecked)
+        screen.pause()
+        service.destroy()
+        idle()
+    }
+
+    @Test fun `one tap marks a place by name and says how long to stand still`() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        val service = Robolectric.buildService(RecorderService::class.java, Intent(RecorderService.START)).create().startCommand(0, 1)
+        idle()
+        val screen = Robolectric.buildActivity(MainActivity::class.java).setup()
+        shadowOf(app).clearStartedServices()
+        view(screen.get(), "Switchback").performClick()
+        service.get().onStartCommand(shadowOf(app).nextStartedService, 0, 2)
+        idle()
+        ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS)
+        assertTrue("Switchback: STAND STILL" in (view(screen.get(), "STAND STILL") as TextView).text)
+        assertTrue(files(".csv").single().readLines().last().endsWith(",M1 Switchback"))
         screen.pause()
         service.destroy()
         idle()

@@ -20,6 +20,7 @@ import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.location.altitude.AltitudeConverter
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -42,6 +43,9 @@ class RecorderService : Service() {
     private var csv: File? = null
     private var pressureSum = 0.0
     private var pressureCount = 0
+
+    @delegate:SuppressLint("NewApi") // used only behind the version check in seaLevel()
+    private val seaLevelModel by lazy { AltitudeConverter() }
 
     private val gps = object : LocationListener {
         override fun onLocationChanged(location: Location) = record { it.fix(toFix(location)) }
@@ -136,10 +140,26 @@ class RecorderService : Service() {
         val pressure = if (pressureCount > 0) pressureSum / pressureCount else null
         pressureSum = 0.0
         pressureCount = 0
+        val seaLevel = seaLevel(l)
         return Fix(
             utc, l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else null, if (l.hasAltitude()) l.altitude else null,
-            if (l.hasVerticalAccuracy()) l.verticalAccuracyMeters else null, if (l.hasSpeed()) l.speed else null, pressure, null,
+            if (l.hasVerticalAccuracy()) l.verticalAccuracyMeters else null, if (l.hasSpeed()) l.speed else null, pressure, null, seaLevel,
         )
+    }
+
+    /** Android 14 and later can work this out on the phone, without the internet. */
+    private fun seaLevel(l: Location): Double? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || !l.hasAltitude()) return null
+        if (!l.hasMslAltitude()) {
+            try {
+                seaLevelModel.addMslAltitudeToLocation(this, l)
+            } catch (e: IOException) {
+                return null
+            } catch (e: IllegalArgumentException) {
+                return null
+            }
+        }
+        return if (l.hasMslAltitude()) l.mslAltitudeMeters else null
     }
 
     /** Runs on the work thread. A full disk must show on the screen, not end the recording. */
@@ -229,7 +249,7 @@ class RecorderService : Service() {
         private const val OPEN_FILE = "open_file"
         private const val CHANNEL = "recording"
         private const val NOTIFICATION_ID = 1
-        private const val FIX_EVERY_MS = 2000L
+        private const val FIX_EVERY_MS = 1000L
         private const val MAX_WALK_MS = 6 * 60 * 60 * 1000L
 
         /** Null when nothing is being recorded. */
