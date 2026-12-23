@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-23 (group delivery lines, D-377). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="group_delivery_sending">Wird gesendet</string>
+    <string name="group_delivery_no_one_else">Nicht gesendet: Sonst ist niemand in dieser Gruppe</string>
+    <string name="group_delivery_no_member_connected">Nicht gesendet: Noch ist kein Mitglied mit deinem Gerät verbunden</string>
+    <string name="group_delivery_delivered">Zugestellt</string>
+    <string name="group_delivery_not_delivered">Nicht zugestellt</string>
+    <string name="group_delivery_not_confirmed">Zustellung nicht bestätigt</string>
+    <string name="group_delivery_rest_not_confirmed">für die übrigen nicht bestätigt</string>
+    <string name="group_delivery_not_delivered_yet">Noch nicht zugestellt</string>
+    <plurals name="group_delivery_to_all">
+        <item quantity="one">An %d zugestellt</item>
+        <item quantity="other">An alle %d zugestellt</item>
+    </plurals>
+    <plurals name="group_delivery_of">
+        <item quantity="one">An %1$d von %2$d zugestellt</item>
+        <item quantity="other">An %1$d von %2$d zugestellt</item>
+    </plurals>
+    <plurals name="group_delivery_of_still_sending">
+        <item quantity="one">An %1$d von %2$d zugestellt, wird noch gesendet</item>
+        <item quantity="other">An %1$d von %2$d zugestellt, wird noch gesendet</item>
+    </plurals>
+    <plurals name="group_delivery_sending_to">
+        <item quantity="one">Wird an %d gesendet</item>
+        <item quantity="other">Wird an %d gesendet</item>
+    </plurals>
+    <plurals name="group_delivery_failed">
+        <item quantity="one">%d nicht zugestellt</item>
+        <item quantity="other">%d nicht zugestellt</item>
+    </plurals>
+    <plurals name="group_delivery_waiting">
+        <item quantity="one">%d wartet</item>
+        <item quantity="other">%d warten</item>
+    </plurals>
+    <plurals name="group_delivery_not_connected">
+        <item quantity="one">%d Mitglied noch nicht verbunden</item>
+        <item quantity="other">%d Mitglieder noch nicht verbunden</item>
+    </plurals>
+</resources>

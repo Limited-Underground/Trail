@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNREVIEWED: first-pass draft by Claude (AI), 2026-12-23 (group delivery lines, D-377). Needs a native speaker's review before release.
+     When reviewed, change this first word to REVIEWED and add the reviewer and date. -->
+<resources>
+    <string name="group_delivery_sending">Invio in corso</string>
+    <string name="group_delivery_no_one_else">Non inviato: non c’è nessun altro in questo gruppo</string>
+    <string name="group_delivery_no_member_connected">Non inviato: nessun membro è ancora connesso al tuo dispositivo</string>
+    <string name="group_delivery_delivered">Consegnato</string>
+    <string name="group_delivery_not_delivered">Non consegnato</string>
+    <string name="group_delivery_not_confirmed">Consegna non confermata</string>
+    <string name="group_delivery_rest_not_confirmed">non confermato per gli altri</string>
+    <string name="group_delivery_not_delivered_yet">Non ancora consegnato</string>
+    <plurals name="group_delivery_to_all">
+        <item quantity="one">Consegnato a %d</item>
+        <item quantity="many">Consegnato a tutti i %d</item>
+        <item quantity="other">Consegnato a tutti i %d</item>
+    </plurals>
+    <plurals name="group_delivery_of">
+        <item quantity="one">Consegnato a %1$d su %2$d</item>
+        <item quantity="many">Consegnato a %1$d su %2$d</item>
+        <item quantity="other">Consegnato a %1$d su %2$d</item>
+    </plurals>
+    <plurals name="group_delivery_of_still_sending">
+        <item quantity="one">Consegnato a %1$d su %2$d, invio in corso</item>
+        <item quantity="many">Consegnato a %1$d su %2$d, invio in corso</item>
+        <item quantity="other">Consegnato a %1$d su %2$d, invio in corso</item>
+    </plurals>
+    <plurals name="group_delivery_sending_to">
+        <item quantity="one">Invio a %d</item>
+        <item quantity="many">Invio a %d</item>
+        <item quantity="other">Invio a %d</item>
+    </plurals>
+    <plurals name="group_delivery_failed">
+        <item quantity="one">%d non consegnato</item>
+        <item quantity="many">%d non consegnati</item>
+        <item quantity="other">%d non consegnati</item>
+    </plurals>
+    <plurals name="group_delivery_waiting">
+        <item quantity="one">%d in attesa</item>
+        <item quantity="many">%d in attesa</item>
+        <item quantity="other">%d in attesa</item>
+    </plurals>
+    <plurals name="group_delivery_not_connected">
+        <item quantity="one">%d membro non ancora connesso</item>
+        <item quantity="many">%d membri non ancora connessi</item>
+        <item quantity="other">%d membri non ancora connessi</item>
+    </plurals>
+</resources>
