@@ -2,7 +2,7 @@
 
 How MeshTrail Server runs a group through its gateway board: the commands the server sends, the board's answers, and the events the board sends when a group changes. It adds to the development link dev-0 (Trail-Server `docs/contracts/gateway-link-dev.md`), which still defines the connection, `hello`, `ping`, `position`, `group_text`, `ack` and `error`. The board side is [the gateway build](GATEWAY_BUILD_PROFILE.md).
 
-**Status:** contract, 2026-12-23 (OT-0644). The board does not answer commands yet; OT-0645 builds it, in the gateway image only.
+**Status:** contract 2026-12-23 (OT-0644); the board side is built in the gateway image only (OT-0645), host-tested, not yet on a board. To try the commands without MeshTrail Server, use the [bench client](GATEWAY_BUILD_PROFILE.md#trying-the-commands-without-the-server).
 
 ## What stays on the board
 
@@ -18,7 +18,7 @@ The link is as open as dev-0: plain, LAN only, no sign-in. With commands, whoeve
   - `protocol`: `"dev-1"`.
   - `boot`: 8 lowercase hex characters, new each time the board starts.
 - A server that knows this contract answers `welcome` with `protocol: "dev-1"`. It sends commands only to a gateway whose `hello` said `dev-1`.
-- The gateway sends `event` messages only after a `welcome` that said `dev-1`.
+- The gateway sends `event` messages only after a `welcome` that said `dev-1`. Until the present link has had that `welcome`, it ignores commands: it does not run them and sends no result.
 - New commands and new optional fields can be added within dev-1. A gateway answers a command it does not have with `unsupported`; both sides ignore fields they do not know.
 
 ## Commands
@@ -97,7 +97,7 @@ Every command gets one result with its `id`, at most 2 KB. The server does not a
 | `not_admin` | The board does not administer this group. For `invite`, `remove`, `send` and `end`. | Do not offer it. |
 | `refused` | Not possible in the group's present state: an ended group, or removing the gateway. | Read `group.list` and show why. |
 | `full` | No place: 4 groups on the board, 6 members in the group, or no message records left. | Say so. |
-| `busy` | Someone is joining this group now, the last invite names an older roster and has not expired, or too many commands wait. | Try again with a new `id`, within 3 minutes. |
+| `busy` | Someone is joining this group now, the last invite names an older roster and has not expired, the group was created a moment ago and is not ready to send, or too many commands wait. | Try again with a new `id`, within 3 minutes. |
 | `unavailable` | The board cannot do it now (starting, or its identity is in use for a pairing). Nothing changed. | Try again with a new `id`. |
 | `uncertain` | The change may or may not have been saved. | Read `group.list` or `group.roster` before trying again. |
 
@@ -107,7 +107,7 @@ A message the gateway cannot read as a command with a valid `id` gets no result.
 
 - The gateway remembers the results of the last 8 commands that change something (`create`, `remove`, `send`, `end`, `forget`). The same `id` again gets the same result and is not run again.
 - No result after 10 s, or the link dropped: send the same command with the same `id`.
-- The memory ends when the board restarts, which the server sees as a new `boot`. A command without a result is then unknown. Read `group.list` (and `group.roster`) to see whether it took effect, and do not resend `group.create` or `group.send` blindly: it could make a second group or send the text twice.
+- The memory ends when the board restarts, which the server sees as a new `boot`. A command without a result is then unknown. Read `group.list` (and `group.roster`) to see whether it took effect, and do not resend `group.create` or `group.send` blindly: after a restart the board runs them again, which makes a second group or sends the text twice. Neither command shows whether a text went out, so let the person decide whether to send it again.
 - Commands run one at a time, in order. Up to 4 can wait; one more gets `busy`.
 
 ## Events
@@ -123,6 +123,37 @@ A message the gateway cannot read as a command with a valid `id` gets no result.
 | `group.ended` | The group ended | `group`, `version` |
 
 The server answers `ack` with the same `id`, as for a `group_text`; the gateway resends until it does. Events cover changes while the board runs. After every `welcome`, `group.list` and `group.roster` are the truth.
+
+## Asking to join (planned, not built)
+
+People nearby can find a group and ask to join it; its administrator compares a short code and approves or denies ([Groups nearby and request to join](../security/GROUPS_NEARBY_V1.md)). No gateway has this yet: it answers these commands with `unsupported` and sends none of these events.
+
+**Sign-in first.** The server must not offer any of these commands on a page that is open to everyone. It must not offer Approve until both this link and the admin page have sign-in. The gateway enforces its part: it answers `join.approve` with `unsupported` until the link is authenticated.
+
+| `command` | Fields | Result fields when `ok` is true |
+|---|---|---|
+| `group.discoverable` | `group`, `on` (`"true"` or `"false"`) | `group`, `on` |
+| `join.list` | none | `requests`: up to 3 of `{request, group, name, code, expiresIn, removedBefore}` |
+| `join.approve` | `request`, `name` (optional, 1 to 32 bytes: the name the group will see) | `request`, `group` |
+| `join.deny` | `request` | `request`, `group` |
+
+| `event` | When | Fields besides `id` |
+|---|---|---|
+| `join.requested` | A request is ready to show, with its code | `group`, `request`, `name`, `code`, `expiresIn`, `removedBefore` |
+| `join.ended` | A request left the list | `group`, `request`, `reason`: `joined`, `denied`, `expired`, `replaced` or `failed` |
+| `invite.ended` | An invite was taken back before its time | `group` |
+
+- **`request`** is a random 64-bit number as a decimal string. All requests are gone after a restart (a new `boot`). An Approve that arrives late then gets `not_found` and cannot let in someone else.
+- **`code`** is 4 characters, shown as `K7-42`. The administrator checks that the joining person's phone shows the same code. `removedBefore` is a boolean: this device was removed from the group earlier.
+- **`join.approve`** answers when the invite is on its way. The device is in the group at `member.joined`.
+  - `not_found`: the request has ended.
+  - `busy`: another join is running or approved on this gateway, in any group. The request stays in the list.
+  - `invalid`: the name is not usable or already taken. The request stays in the list.
+  - `full` and `not_admin`: as in [Results](#results).
+- **Trying again.** The gateway remembers the results of `group.discoverable`, `join.approve` and `join.deny`, failures included. After `busy` or `invalid`, send a new command with a new `id`; a corrected name is fine. The old `id` gets the old answer.
+- **QR invites.** Approving takes back an unused QR invite for the same group. The server stops showing that code when its own `join.approve` is `ok`, and at `invite.ended`, which also covers an Approve made on a phone. If someone has already scanned the invite and is joining, `join.approve` answers `busy` and the invite stays.
+- **Time left.** Events are resent unchanged until acknowledged, so `expiresIn` in a late event can be too high. Read `join.list` after every `welcome`, and whenever the exact time matters.
+- `group.list` and `group.roster` gain `discoverable` (boolean).
 
 ## The same code as a phone administrator
 
