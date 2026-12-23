@@ -1,5 +1,6 @@
 package io.github.nbjelanovic.otclient
 
+import io.github.nbjelanovic.otprotocol.CompanionFeature
 import io.github.nbjelanovic.otprotocol.CompanionGroupConfigurationCodec
 import io.github.nbjelanovic.otprotocol.CompanionGroupInvite
 import io.github.nbjelanovic.otprotocol.CompanionGroupJoinSide
@@ -72,6 +73,15 @@ internal class BleGroupRosterSession(
         private set
     val busy get() = intent != null
     val pendingExchange get() = pending?.exchange
+    /** OT-0632: the feature behind the request now out, should the board say it doesn't have it; null for the basics. */
+    internal val pendingFeature: CompanionFeature? get() = when (pending?.operation) {
+        CompanionGroupOperation.INVITE, CompanionGroupOperation.READ_INVITE, CompanionGroupOperation.JOIN,
+        CompanionGroupOperation.JOIN_PROGRESS -> CompanionFeature.QR_INVITE_JOIN
+        CompanionGroupOperation.LEAVE_GROUP -> CompanionFeature.MEMBER_LEAVE
+        CompanionGroupOperation.END_GROUP, CompanionGroupOperation.FORGET_GROUP -> CompanionFeature.END_FORGET_GROUP
+        CompanionGroupOperation.GROUP_DELIVERY -> CompanionFeature.GROUP_END_PROGRESS
+        else -> null
+    }
 
     /**
      * I-424 (2026-12-18 bench G4): after a Required join the Group tab reads the join's progress every 2 s and the

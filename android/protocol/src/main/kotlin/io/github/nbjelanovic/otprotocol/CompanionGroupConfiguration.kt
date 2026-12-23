@@ -35,7 +35,7 @@ enum class CompanionGroupOperation(val wire: Int) {
     /**
      * D-377 part 3: for each other member of a group, how many of its texts this board still expects (missing and
      * not answered "gone"). Group in; the Group Pairs layout out, each entry's last byte the count (0 to 255). Asked
-     * only of a device that reports [CompanionFeature.GROUP_COMING]: an older one does not answer it at all.
+     * only of a device that reports [CompanionFeature.GROUP_COMING]: an older one refuses the write (ATT 0x08).
      */
     GROUP_COMING(18),
 }

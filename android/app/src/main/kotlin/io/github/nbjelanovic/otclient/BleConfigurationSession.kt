@@ -382,6 +382,34 @@ internal class BleConfigurationSession(
         return true
     }
 
+    /**
+     * OT-0632 (firmware #644): the board refused the command now out with ATT 0x06: it lacks that kind or operation.
+     * The feature behind it is off for this connection (its controls say "Update your device to use this"), and the
+     * command ends as unanswered at once. True when a command of ours was out.
+     */
+    fun commandNotSupported(): Boolean {
+        if (closed || !isCurrent()) return false
+        val exchange = pendingExchange() ?: return false
+        if (compatibilityExchange == exchange) {
+            finishCompatibility(null)
+            return true
+        }
+        val feature = groupMessages?.takeIf { it.pendingExchange == exchange }?.pendingFeature
+            ?: groups?.takeIf { it.pendingExchange == exchange }?.pendingFeature
+            ?: direct?.takeIf { it.pendingExchange == exchange }?.pendingFeature
+            ?: when {
+                groupLocations?.pendingExchange == exchange -> CompanionFeature.GROUP_LOCATIONS
+                regionPending?.exchange == exchange -> CompanionFeature.REGION_CONFIGURATION
+                publicPending?.exchange == exchange -> CompanionFeature.PUBLIC_PROFILE_NAME
+                else -> null
+            }
+        val compatibility = state.compatibility
+        if (feature != null && compatibility != null && compatibility.verdict != V1CompatibilityVerdict.CHECKING)
+            update(state.copy(compatibility = compatibility.without(feature)))
+        lost(exchange)
+        return true
+    }
+
     fun unreadableCompatibility(exchange: UInt): Boolean {
         if (closed || !isCurrent() || exchange == 0u || pendingExchange() != exchange) return false
         val newer = V1DeviceCompatibility(V1CompatibilityVerdict.APP_UPDATE_NEEDED)

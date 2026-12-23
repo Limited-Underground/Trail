@@ -3974,6 +3974,58 @@ class BleCompanionRuntimeTest {
     }
 
     @Test
+    fun aCommandTheBoardDoesNotSupportTurnsItsFeatureOffAndKeepsTheLink() {
+        // OT-0632 (firmware #644): a board refuses a well-formed command it lacks with ATT 0x06. The app marks that
+        // feature off for this connection, ends the command at once, and keeps the link (no authorization loss).
+        val wire = GroupRosterResponseFixture
+        var clock: ConfigurationFixture? = null
+        val store = V1GroupChatStore { clock?.scheduler?.nowMillis ?: 0L }
+        val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = {}, groupStore = store)
+        clock = f
+        f.name(); f.clock()
+        val owner = assertNotNull(f.owner)
+        f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS)
+        f.respond(0x8f, wire.message(wire.DISCOVER))
+        for (offset in wire.rosterBytes().indices step 42) f.respond(0x8f, wire.rosterResult(0, offset))
+        for (slot in 1..3) f.respond(0x8f, wire.message(wire.READ_ROSTER, wire.MISSING))
+        assertEquals(wire.GROUP_ID, owner.state.groupRoster.groups.single().groupId)
+        fun op(command: ByteArray) = groupFrameCodec.decodeFrame(command, 5)?.payload?.getOrNull(5)?.toInt()
+        var answered = f.gatt.commands.size
+        repeat(20) {
+            if (op(f.gatt.commands.last()) == 18) return@repeat
+            if (f.gatt.commands.size > answered) {
+                val asked = checkNotNull(op(f.gatt.commands.last()))
+                answered = f.gatt.commands.size
+                f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, asked.toByte(), 5, 0))
+            }
+            if (op(f.gatt.commands.last()) != 18) f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS)
+        }
+        assertEquals(18, op(f.gatt.commands.last()), "Group Coming asked")
+        assertTrue(checkNotNull(f.readySession().configuration?.compatibility).has(
+            io.github.nbjelanovic.otprotocol.CompanionFeature.GROUP_COMING))
+        f.gatt.emit(BleGattEvent.CommandNotSupported)
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+        val found = checkNotNull(f.readySession().configuration?.compatibility)
+        assertFalse(found.has(io.github.nbjelanovic.otprotocol.CompanionFeature.GROUP_COMING))
+        assertTrue(found.has(io.github.nbjelanovic.otprotocol.CompanionFeature.GROUP_MESSAGES))
+        // Never asked again on this connection; the texts are still read.
+        repeat(8) {
+            if (f.gatt.commands.size > answered) {
+                val asked = checkNotNull(op(f.gatt.commands.last()))
+                answered = f.gatt.commands.size
+                f.respond(0x8f, byteArrayOf(0x4f, 0x54, 0x47, 0x43, 1, asked.toByte(), 5, 0))
+            }
+            f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS)
+        }
+        assertEquals(1, f.gatt.commands.count { op(it) == 18 })
+        assertTrue(f.gatt.commands.takeLast(3).any { op(it) == 11 })
+        // A refusal with nothing out changes nothing.
+        f.gatt.emit(BleGattEvent.CommandNotSupported)
+        assertIs<BleRuntimeState.Ready>(f.runtime.state)
+        owner.close()
+    }
+
+    @Test
     fun locationStaysOnReadsTheDeviceAndSendsThePhoneFixOnlyWhileTheDeviceHasNone() {
         // I-343 (D-286 to D-291): the device keeps sharing; the phone reads each group's state, runs its GPS only
         // while the device shares and has no fix of its own, and sends Share off even when the lane is busy.
