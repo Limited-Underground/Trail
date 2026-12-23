@@ -121,7 +121,9 @@ public:
     bool fingerprint(const roster::PublicKey& key, roster::Fingerprint& out) override {
         return crypto_hash_sha256(out.data(), key.data(), key.size()) == 0;
     }
+    bool hide_pairs{false};  // D-377 part 3 test: the kept pairs read as absent
     bool pair_at(std::size_t g, std::size_t p, std::uint64_t& group, persistence::GroupQrPairKeys::Entry& out) override {
+        if (hide_pairs) return false;
         return keys_.at(g, p, group, out);
     }
     bool mark_lanes_started(std::size_t g, std::size_t p, const roster::Digest& transaction) override {
@@ -314,6 +316,7 @@ struct World {
     unsigned delivered_frames{0};
     unsigned first_sent{0};  // frames the first board put on the air
     bool drop_to_second{false};
+    bool drop_to_first{false};
     // Out of range of each other: every board runs, nothing is heard.
     bool apart{false};
     // One poll on every board, then each frame goes to every other board.
@@ -324,7 +327,7 @@ struct World {
             for (auto& frame : boards[i]->air.take()) {
                 if (i == 0) ++first_sent;
                 for (std::size_t j = 0; j < boards.size(); ++j) {
-                    if (apart || i == j || (drop_to_second && j == 1)) continue;
+                    if (apart || i == j || (drop_to_second && j == 1) || (drop_to_first && j == 0)) continue;
                     if (boards[j]->messenger->on_receive(frame.data(), frame.size(), now)) ++delivered_frames;
                 }
             }
@@ -644,6 +647,124 @@ void test_kept_sent_texts_per_group_limit() {
     expect(inbox_has(b, "tenth") && inbox_has(b, "ninth") && inbox_has(b, "waiting 2") && inbox_has(b, "waiting 7"),
            "the kept ones arrive once the member is back");
     std::fprintf(stderr, "  kept sent texts per group limit: ok\n");
+}
+
+// D-377 part 3: a receiver that sees a gap asks for the missing number. A
+// text the sender still keeps goes again; one it no longer keeps is answered
+// "gone" and stops counting as coming.
+void test_gap_check_want_and_gone() {
+    Board a(18), b(28);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    a.keep_sent = true;
+    a.port->keep_sent = true;
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    expect(say(a, "one", w.now).status == Messenger::Status::ok, "first text");
+    w.run(40);
+    expect(inbox_has(b, "one"), "first text arrived");
+    // "two" waits for B; then A's pair with B reads as gone for a while
+    // (ended), which ends its recipients (failed), and comes back.
+    w.drop_to_second = true;
+    const auto two = say(a, "two", w.now);
+    w.run(300);
+    a.port->hide_pairs = true;
+    a.messenger->invalidate();
+    w.run(40);
+    a.port->hide_pairs = false;
+    a.messenger->invalidate();
+    w.run(40);
+    auto d = a.messenger->delivery(kGroup, two.number);
+    expect(d && d->failed == 1, "the old pair's recipient stopped counting");
+    // "three" goes on the pair: B sees "two" missing and asks for it; A
+    // still keeps it for the same member and sends it again.
+    w.drop_to_second = false;
+    expect(say(a, "three", w.now).status == Messenger::Status::ok, "third text");
+    w.run(300);
+    d = a.messenger->delivery(kGroup, two.number);
+    expect(inbox_has(b, "three") && inbox_has(b, "two") && d && d->delivered == 1 && d->failed == 0,
+           "the missing text was asked for and arrived");
+    expect(b.messenger->counters().wants_sent == 1 && a.messenger->counters().wants_received == 1 &&
+           a.messenger->counters().resent_on_want == 1, "one ask, one resend");
+    expect(b.messenger->coming(kGroup, a.key) == std::optional<std::uint32_t>{0}, "nothing more coming");
+    // "four" waits for B; A then loses it (its kept record goes, as an
+    // evicted or given-up text would) and restarts.
+    w.drop_to_second = true;
+    const auto four = say(a, "four", w.now);
+    w.run(300);
+    {
+        delivery::GroupKeptOutbox out{a.kv};
+        expect(out.load() == delivery::GroupKeptOutboxError::none, "outbox readable");
+        for (std::size_t i = 0; i < delivery::GroupKeptOutbox::kSlots; ++i)
+            if (out.used(i) && out.entry(i).number == four.number)
+                expect(out.erase(i) == delivery::GroupKeptOutboxError::none, "four forgotten");
+    }
+    a.save();
+    a.restart();
+    w.drop_to_second = false;
+    w.run(40);
+    expect(say(a, "five", w.now).status == Messenger::Status::ok, "fifth text");
+    w.run(300);
+    expect(inbox_has(b, "five") && !inbox_has(b, "four"), "five arrived, four never");
+    expect(b.messenger->counters().wants_sent == 2 && a.messenger->counters().gone_sent == 1 &&
+           b.messenger->counters().gone_received == 1, "asked once, answered gone");
+    expect(b.messenger->coming(kGroup, a.key) == std::optional<std::uint32_t>{0}, "a gone number is not coming");
+    // Answered "gone": never asked again, even after the ask interval.
+    w.run(static_cast<unsigned>(Messenger::kAskIntervalMs / 100) + 100);
+    expect(b.messenger->counters().wants_sent == 2, "no ask after gone");
+    std::fprintf(stderr, "  gap check want and gone: ok\n");
+}
+
+// D-377 part 3: an unanswered ask goes again only after kAskIntervalMs, and
+// only to a member heard within kSilentMs; the number counts as coming.
+void test_gap_check_ask_limits() {
+    Board a(19), b(29);
+    a.port->admin = true;
+    a.port->hold(make_roster(2, {a.key, b.key}));
+    a.keep_sent = true;
+    a.port->keep_sent = true;
+    pair_up(a, b, random_digest());
+    World w{{&a, &b}};
+    w.run(40);
+    // (A window starts at the first number seen: earlier ones never count.)
+    expect(say(a, "start", w.now).status == Messenger::Status::ok, "first text");
+    w.run(40);
+    w.drop_to_second = true;
+    const auto lost = say(a, "lost", w.now);
+    w.run(300);
+    {
+        delivery::GroupKeptOutbox out{a.kv};
+        expect(out.load() == delivery::GroupKeptOutboxError::none, "outbox readable");
+        for (std::size_t i = 0; i < delivery::GroupKeptOutbox::kSlots; ++i)
+            if (out.used(i) && out.entry(i).number == lost.number)
+                expect(out.erase(i) == delivery::GroupKeptOutboxError::none, "lost forgotten");
+    }
+    a.save();
+    a.restart();
+    w.drop_to_second = false;
+    w.run(40);
+    // From now on A hears nothing from B: B's asks go unanswered.
+    w.drop_to_first = true;
+    expect(say(a, "after", w.now).status == Messenger::Status::ok, "next text");
+    w.run(100);
+    expect(inbox_has(b, "after") && b.messenger->coming(kGroup, a.key) == std::optional<std::uint32_t>{1},
+           "one number is coming");
+    const auto asked = b.messenger->counters().wants_sent;
+    expect(asked == 1, "asked once");
+    // A keeps sending (its roster again, as to a member not answering): B
+    // hears it, but asks again only after the ask interval.
+    w.run(static_cast<unsigned>(Messenger::kAskIntervalMs / 100) - 600);
+    expect(b.messenger->counters().wants_sent == asked, "not again within the ask interval");
+    w.run(1200);
+    const auto again = b.messenger->counters().wants_sent;
+    expect(again == asked + 1, "asked again after the interval while A is heard");
+    // Out of range: once A has not been heard for kSilentMs, no more asks.
+    w.apart = true;
+    w.run(static_cast<unsigned>((Messenger::kSilentMs + 2 * Messenger::kAskIntervalMs) / 100));
+    expect(b.messenger->counters().wants_sent == again, "not asked while it cannot be heard");
+    expect(b.messenger->coming(kGroup, a.key) == std::optional<std::uint32_t>{1}, "still coming");
+    std::fprintf(stderr, "  gap check ask limits: ok\n");
 }
 
 // A newer roster on the admin is delivered before the next text.
@@ -1764,6 +1885,8 @@ int main() {
     test_kept_texts_full_refuses();
     test_kept_sent_texts_survive_a_restart();
     test_kept_sent_texts_per_group_limit();
+    test_gap_check_want_and_gone();
+    test_gap_check_ask_limits();
     test_roster_update_first();
     test_end_group_reaches_the_member();
     test_member_wipes_ended_group_keys_once_quiet();
@@ -1787,6 +1910,6 @@ int main() {
     test_member_leave_unseen_removal_then_readded();
     test_member_leave_removal_fails_then_works();
     test_member_leave_ends_on_own_rejoin();
-    std::printf("PASS 34 F8 member message groups\n");
+    std::printf("PASS 36 F8 member message groups\n");
     return 0;
 }

@@ -42,7 +42,8 @@ bool group_result_matches(const GroupConfigurationCommand& command, const GroupC
     // I-159: the same group (and member).
     if (command.operation == GroupConfigurationOperation::accept_member)
         return result.pairs.group_id == command.text.group_id && result.pairs.entries[0].member == command.text.member;
-    if (command.operation == GroupConfigurationOperation::group_pairs)
+    if (command.operation == GroupConfigurationOperation::group_pairs ||
+        command.operation == GroupConfigurationOperation::group_coming)
         return result.pairs.group_id == command.text.group_id;
     if (command.operation != GroupConfigurationOperation::read_roster) return true;
     const auto& read = command.read;

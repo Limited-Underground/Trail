@@ -62,6 +62,9 @@ public:
                                                     GroupContent content, const std::uint8_t* plaintext,
                                                     std::size_t size);
     [[nodiscard]] GroupReceiveGaps missing();
+    // D-377 part 3: the missing numbers, newest first; `count` how many.
+    [[nodiscard]] GroupReceiveStateError missing_numbers(std::array<std::uint32_t, kGroupInboxWindow>& out,
+                                                         std::size_t& count);
 
     // I-199: read only. For `count` groups (the board's live groups and the
     // one about to be made), how many histories are free (`free`) and how many

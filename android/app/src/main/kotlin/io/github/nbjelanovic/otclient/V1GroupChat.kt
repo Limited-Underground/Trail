@@ -29,15 +29,28 @@ class V1GroupChatMessage internal constructor(
     val conflict: Boolean = false,
     /** D-276: unanswered, but an acknowledgement for this group arrived later, so it no longer counts. */
     internal val pauseCleared: Boolean = false,
+    /**
+     * D-377 part 2: past [V1GroupChatRules.DELIVERY_WATCH_MS] with members still unconfirmed. The device keeps the
+     * text and sends it again when such a member is heard, so those members are waiting, not failed, until the
+     * device says failed (24 h of its running time) or no longer knows the text (evicted).
+     */
+    internal val waiting: Boolean = false,
 ) {
     internal val assistance: Boolean get() = incoming && text == V1QuickStatusComposer.label(CompanionQuickStatus.NEED_ASSISTANCE)
 
     internal fun with(delivery: CompanionGroupDelivery, final: Boolean) = V1GroupChatMessage(
         id, groupId, incoming, senderTag, text, atMillis, number, delivery, final, missingBefore, conflict, pauseCleared,
+        waiting,
     )
 
     internal fun pauseCleared() = V1GroupChatMessage(
         id, groupId, incoming, senderTag, text, atMillis, number, delivery, deliveryFinal, missingBefore, conflict, true,
+        waiting,
+    )
+
+    internal fun waiting() = V1GroupChatMessage(
+        id, groupId, incoming, senderTag, text, atMillis, number, delivery, deliveryFinal, missingBefore, conflict,
+        pauseCleared, true,
     )
 
     override fun toString() = "V1GroupChatMessage(id=$id, incoming=$incoming, text=redacted)"
@@ -102,6 +115,12 @@ internal object V1GroupChatRules {
     const val HISTORY_LIMIT = 200
     /** Delivery is asked again while a sent text is younger than this. */
     const val DELIVERY_WATCH_MS = 90_000L
+    /**
+     * D-377 part 2: after the watch, one waiting text is asked about at most this often, the one asked longest ago
+     * first. The device keeps at most 24, so each is asked again within about 4 minutes and the reads of new texts
+     * keep nearly all the questions.
+     */
+    const val DELIVERY_RECHECK_MS = 10_000L
 
     /** I-331: what the group chat says under its messages: the app's reason, or a short one after a Send turned away. */
     fun notice(state: V1GroupChatState, groupId: ULong, sendRefused: Boolean): String? =
@@ -147,6 +166,9 @@ internal object V1GroupChatRules {
             d.delivered + d.failed == d.total -> "Delivered to ${d.delivered} of ${d.total} · ${d.failed} not delivered"
             message.deliveryFinal && d.delivered == 0 -> "Delivery not confirmed"
             message.deliveryFinal -> "Delivered to ${d.delivered} of ${d.total} · not confirmed for the rest"
+            message.waiting -> (if (d.delivered > 0) "Delivered to ${d.delivered} of ${d.total}" else "Not delivered yet") +
+                (if (d.failed > 0) " · ${d.failed} not delivered" else "") +
+                " · ${d.total - d.delivered - d.failed} waiting"
             d.delivered > 0 -> "Delivered to ${d.delivered} of ${d.total}, still sending"
             else -> "Sending to ${d.total}"
         }
@@ -178,7 +200,8 @@ internal object V1GroupChatRules {
             d.total == 0 -> V1SendPause.Outcome.OPEN
             d.delivered > 0 -> V1SendPause.Outcome.ACKNOWLEDGED
             message.pauseCleared -> V1SendPause.Outcome.OPEN
-            message.deliveryFinal || d.failed >= d.total -> V1SendPause.Outcome.UNANSWERED
+            // D-276 is kept: no member's acknowledgement within the watch still pauses the group (part 2 waiting too).
+            message.deliveryFinal || message.waiting || d.failed >= d.total -> V1SendPause.Outcome.UNANSWERED
             else -> V1SendPause.Outcome.OPEN
         }
     }
@@ -228,6 +251,9 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
     internal fun connectionStarted() { unavailableAtMillis = null }
     var messages: List<V1GroupChatMessage> = emptyList()
         private set
+    /** D-377 part 2: when each waiting text was last asked about. */
+    private val deliveryAskedAt = HashMap<Long, Long>()
+    private var waitingAskedAt: Long? = null
     var boot: UInt? = null
         private set
     var lastSerial: UInt = 0u
@@ -324,7 +350,10 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
         val before = messages
         messages = messages.map { m ->
             if (m.incoming || m.groupId != groupId || m.number != number) m
-            else if (delivery == null) m.with(checkNotNull(m.delivery), final = true)
+            // D-377 part 2: "missing" = the device no longer keeps the text (evicted): the rest did not get it.
+            else if (delivery == null) checkNotNull(m.delivery).let { d ->
+                m.with(d.copy(failed = maxOf(d.failed, d.total - d.delivered)), final = true)
+            }
             else m.with(delivery.copy(noPair = m.delivery?.noPair ?: delivery.noPair),
                 final = delivery.delivered + delivery.failed >= delivery.total)
         }
@@ -341,9 +370,20 @@ class V1GroupChatStore internal constructor(private val nowMillis: () -> Long = 
     /** The oldest sent text whose counts may still change, if it is young enough to ask about. */
     fun pendingDelivery(): V1GroupChatMessage? {
         val now = nowMillis()
-        return messages.firstOrNull { !it.incoming && !it.deliveryFinal && it.delivery != null }
-            ?.also { if (now - it.atMillis > V1GroupChatRules.DELIVERY_WATCH_MS) delivery(null, it.groupId, it.number) }
-            ?.takeIf { now - it.atMillis <= V1GroupChatRules.DELIVERY_WATCH_MS }
+        // D-377 part 2: past the watch, the text is waiting (the device keeps it), not given up; it is asked about
+        // again, in turn, until the device says delivered, failed or missing.
+        messages = messages.map {
+            if (!it.incoming && !it.deliveryFinal && !it.waiting && it.delivery != null &&
+                now - it.atMillis > V1GroupChatRules.DELIVERY_WATCH_MS) it.waiting() else it
+        }
+        val open = messages.filter { !it.incoming && !it.deliveryFinal && it.delivery != null }
+        open.firstOrNull { !it.waiting }?.let { return it }
+        val last = waitingAskedAt
+        if (last != null && now - last >= 0 && now - last < V1GroupChatRules.DELIVERY_RECHECK_MS) return null
+        return open.minByOrNull { deliveryAskedAt[it.id] ?: Long.MIN_VALUE }?.also {
+            deliveryAskedAt[it.id] = now
+            waitingAskedAt = now
+        }
     }
 
     private fun add(message: V1GroupChatMessage) {

@@ -57,6 +57,13 @@ namespace group_member_wire {
 inline constexpr std::uint8_t kText = 3;
 inline constexpr std::uint8_t kPosition = 5;
 inline constexpr std::uint8_t kRosterPiece = 6;
+// D-377 part 3 (kind 7 is the leave): "want", a receiver asking the sender
+// for a number missing from its window; "gone", the sender's answer when it
+// no longer keeps that text. Both are the kind and the number (4 bytes); the
+// pair names the group and the two members.
+inline constexpr std::uint8_t kWant = 8;
+inline constexpr std::uint8_t kGone = 9;
+inline constexpr std::size_t kGapPlaintext = 1 + 4;
 inline constexpr std::size_t kRosterHeader = 1 + 4 + 2 + 2;
 inline constexpr std::size_t kRosterPieceBytes = GroupPairChannel::kPlaintextBytes - kRosterHeader;
 inline constexpr std::size_t kTextPlaintext = 1 + delivery::kGroupFrameHeaderBytes + delivery::kGroupBodyMaxBytes;
@@ -230,6 +237,12 @@ public:
     static constexpr std::uint64_t kPositionIntervalMs = location::v1::kShareIntervalMs;
     static constexpr std::uint64_t kSilentMs = 600000;
     static constexpr std::uint64_t kSilentCheckInMs = 1800000;
+    // D-377 part 3: the missing numbers asked for per member (newest first),
+    // each at most once per kAskIntervalMs and only from a member heard
+    // within kSilentMs; "gone" answers waiting to go per pair.
+    static constexpr std::size_t kAsks = 8;
+    static constexpr std::uint64_t kAskIntervalMs = 600000;
+    static constexpr std::size_t kGoneQueue = 4;
     // I-314: a member's pair keys of an ended group go once nothing has come
     // from the admin on that pair for this long after the end was seen (an
     // admin missing the member's ACK sends the roster again within kRetryMs,
@@ -273,6 +286,9 @@ public:
         // member is heard), texts given up (24 h) and evicted, and kept texts
         // read back after a restart.
         std::uint32_t text_waits{0}, texts_expired{0}, texts_evicted{0}, texts_restored{0};
+        // D-377 part 3: "want" asks sent and taken, texts sent again for one,
+        // and "gone" answers sent and taken.
+        std::uint32_t wants_sent{0}, wants_received{0}, resent_on_want{0}, gone_sent{0}, gone_received{0};
     };
     // A member's last received position (I-212).
     struct Pin {
@@ -305,6 +321,10 @@ public:
     [[nodiscard]] bool forget_inbound(std::uint64_t group);
     // D-377 part 2: Clear and Stop Trust drop the group's kept sent texts too.
     [[nodiscard]] bool forget_outbound(std::uint64_t group);
+    // D-377 part 3: how many numbers from `member` this board still expects
+    // in `group`: missing from its window and not answered "gone". Nothing
+    // when there is no pair with it or its history cannot be read.
+    [[nodiscard]] std::optional<std::uint32_t> coming(std::uint64_t group, const identity::roster::PublicKey& member);
     // I-212: the members of `group` whose position this board holds, in pair
     // order; `index` picks one. Only positions under this board's current
     // roster, with a location rule that is not off.
@@ -352,7 +372,7 @@ public:
     [[nodiscard]] bool launch_allowed();
 
 private:
-    enum class Flight : std::uint8_t { none, text, roster, position, leave };
+    enum class Flight : std::uint8_t { none, text, roster, position, leave, want, gone };
     struct Pair {
         bool used{false};
         bool introduced{false};  // I-159: a pair between two members
@@ -379,6 +399,19 @@ private:
         // held_heard; its texts wait until it is heard again.
         bool texts_held{false};
         std::uint64_t held_heard{0};
+        // D-377 part 3, receiving: whether a frame from it was heard (not
+        // only the pair seen), its missing numbers asked for, and whether its
+        // window changed since they were read.
+        bool heard{false};
+        struct Ask {
+            std::uint32_t number{0};
+            std::uint64_t asked_at{0};  // 0: not asked yet
+            bool gone{false};
+        };
+        std::array<Ask, kAsks> asks{};
+        bool gaps_dirty{true};
+        // Sending: numbers it asked for that this board no longer keeps.
+        std::array<std::uint32_t, kGoneQueue> gone_queue{};
         // I-158 review: a roster this silent member did not take waits until
         // this time (one try per kSilentCheckInMs; a frame heard from it ends
         // the wait), so an ended group's roster to a member that cleared it or
@@ -437,6 +470,12 @@ private:
     [[nodiscard]] bool admit_plain(std::size_t pair, protocol::v1::View plain);
     // D-377 (I-465): a text is checked, numbered and kept before its ACK.
     [[nodiscard]] bool take_text(std::size_t pair, protocol::v1::View plain);
+    // D-377 part 3.
+    [[nodiscard]] bool missing_numbers(const Pair& state, std::array<std::uint32_t, delivery::kGroupInboxWindow>& out,
+                                       std::size_t& count);
+    void check_gaps(std::size_t pair);
+    void take_want(std::size_t pair, std::uint32_t number);
+    [[nodiscard]] bool send_gap(std::size_t pair, Live& live, std::uint64_t now_ms);
     [[nodiscard]] delivery::GroupKeptInbox* kept_inbox();
     void delivered(std::size_t pair, protocol::v1::View plain);
     [[nodiscard]] bool provision_history(const Pair& state);

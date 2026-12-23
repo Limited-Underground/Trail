@@ -111,6 +111,15 @@ std::uint32_t GroupInbox::count_missing(const Window& window) {
     return static_cast<std::uint32_t>(span - popcount(window.seen & mask));
 }
 
+std::size_t GroupInbox::list_missing(const Window& window, std::uint32_t* out, std::size_t capacity) {
+    if (window.first == 0 || !out) return 0;
+    const std::uint32_t span = std::min(kGroupInboxWindow, window.highest - window.first + 1);
+    std::size_t n = 0;
+    for (std::uint32_t i = 0; i < span && n < capacity; ++i)
+        if (!(window.seen & (1U << i))) out[n++] = window.highest - i;
+    return n;
+}
+
 GroupReceiveResult GroupInbox::receive(const GroupMemberId& sender, const SenderStanding& standing,
                                       const GroupView& view, GroupContent content,
                                       const DecodedGroupFrame& frame) {

@@ -49,6 +49,11 @@ enum class GroupConfigurationOperation : std::uint8_t {
     // scope out once the request waits to go. The admin's roster N+1 then
     // reaches this board, which shows the group as removed.
     leave_group = 17,
+    // D-377 part 3: for each other member of a group, how many of its texts
+    // this board still expects (missing from its numbers and not answered
+    // "gone" by that member's board). Group in; the Group Pairs layout out,
+    // each entry's byte the count (at most 255) instead of the pair state.
+    group_coming = 18,
 };
 inline constexpr std::size_t kConfigurationGroupTextBytes = 80;
 inline constexpr std::size_t kConfigurationSenderAliasBytes = 8;
@@ -222,7 +227,8 @@ struct GroupConfigurationPairs {
     struct Entry {
         std::array<std::uint8_t, kConfigurationSenderAliasBytes> member{};  // first 8 bytes of its key
         GroupPairState state{GroupPairState::none};
-        bool operator==(const Entry& o) const { return member == o.member && state == o.state; }
+        std::uint8_t coming{0};  // Group Coming only (D-377 part 3)
+        bool operator==(const Entry& o) const { return member == o.member && state == o.state && coming == o.coming; }
     };
     std::array<Entry, kConfigurationGroupPairEntries> entries{};
     bool operator==(const GroupConfigurationPairs& o) const {
