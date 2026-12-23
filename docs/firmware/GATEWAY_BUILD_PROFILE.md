@@ -1,6 +1,6 @@
 # Gateway build profile (design note)
 
-**Status:** design only, 2026-12-22 (OT-0613). Owner decision D-374: Trail gets a "gateway" build profile, worked on in parallel with V1. V1 never waits for it. Asked for by Trail-Server (SRV-211; `Portfolio/requirements/SERVER-V1.md`, "What Trail must provide", items 1 to 8). Nothing here is built yet.
+**Status:** design note 2026-12-22 (OT-0613); first step built 2026-12-23 (OT-0631, see "Step 1: the dev-0 link" below). Owner decision D-374: Trail gets a "gateway" build profile, worked on in parallel with V1. V1 never waits for it. Asked for by Trail-Server (SRV-211; `Portfolio/requirements/SERVER-V1.md`, "What Trail must provide", items 1 to 8).
 
 ## Why a Trail profile, not a separate gateway
 
@@ -22,6 +22,26 @@ A gateway with its own SX1262 driver and framing would have to re-implement all 
 | Boards | Heltec V4.2, V4.3 | Heltec V4 first (V4.2 or V4.3, `OPENTRAIL_BOARD`). ThinkNode G3 only after a board layer is written for it and it has been on a bench, as the V4.3 was (#613). |
 
 It is a build profile of the Heltec V4 bench target, like `OPENTRAIL_V1_PRODUCTION` (A11 step 1), for example `OPENTRAIL_GATEWAY=ON`. It needs the radio runtime and refuses Bluetooth and every bench switch.
+
+## Step 1: the dev-0 link (built, not yet on a board)
+
+D-385 set the first link: Trail-Server's plain development link **dev-0**, JSON text frames over a WebSocket on the LAN (`ws://<server>/api/gateway/link`, port 80, no authentication; Trail-Server `docs/contracts/gateway-link-dev.md`). It carries decoded group texts and member positions only, so a real board can appear on the server's map. GWIP, with its own keys, replaces it later.
+
+What is built:
+- **Build flag** `OPENTRAIL_GATEWAY=ON` on the Heltec V4 bench target (V4.2 or V4.3). It turns on the radio runtime and Wi-Fi (`sdkconfig.gateway.defaults`, Wi-Fi and lwIP buffers in PSRAM where they can go). It refuses Link Test, the evaluations, the USB update path, V1 production and any release generation other than 0: a development build only.
+- **Settings outside the checkout.** The Wi-Fi network, the server address and the gateway name come from a local file named by `-DOPENTRAIL_GATEWAY_SETTINGS=<file>` (`main/gateway_settings.cmake` documents its lines). `gateway.settings.example` is a template with fake values. The build stops if the file is missing or inside the checkout, and `.gitignore` covers `gateway.settings`. The values go only into a generated header in the build folder. The image therefore holds the Wi-Fi password: it is a bench image, never published.
+- **Gateway images stay local.** A gateway `.bin` (and its build folder) holds the Wi-Fi password. It is never committed, never attached to an issue or pull request, never listed for backup and never copied to cloud storage. Keep it only in the local build folder and delete it after the bench session.
+- **Link code, host-tested** (`firmware/components/gateway`, `tests/host/gateway_link_dev0_tests.cpp`): the `hello`, `ping`, `position` and `group_text` JSON objects, reading the server's `welcome`, `ack` and `error`, the WebSocket opening request and frames (RFC 6455, client frames masked), and an outbox of 16 messages that resends anything not acknowledged after 10 s or after a reconnect. A newer position of a member replaces one still waiting. The server applies a repeated id once, so resending is safe.
+- **Its own label.** The board screen shows `GATEWAY <version>` instead of `FW <version>`. The boot log's `lu_ident` line ends in `profile=gateway`, and the build label defaults to `gateway-dev`. Nobody can take it for a phone build at the bench.
+- **Link task** (`main/gateway_link_runtime.cpp`): joins the network, opens the link, sends `hello`, then sends what is due and reads the answers. It reconnects after 5 s, backing off to 60 s, as the contract asks.
+- **What it forwards.** Each pass of the app task hands new group texts and positions to the outbox, in the phone's place: texts the board took (`next_inbound`), and each member's current position (`any_pin_at`), when it moves or once a minute. The board keeps a text until the server acknowledges it, as it keeps one until the phone collects it (D-377). A text's id is made of its group, its sender and the sender's message number, so it stays the same across a restart and the server never applies it twice. A text the contract cannot carry is skipped. Member names are "Member" and the first 4 bytes of the key in hex, until rosters carry names to this link.
+
+What step 1 does not do yet:
+- **Bluetooth stays on.** The board is set up and joins its group from its phone, as any board does, and keeps doing so with the gateway image. This leaves G-1 open on purpose. Turning Bluetooth off, the command queue below and the RAM measurement plan are the next steps.
+- No commands from the server (sending a group text, creating a group).
+- The gateway collects the texts it has forwarded, so a phone connected to a gateway board does not see them in its chat list.
+
+**Next gate:** a bench session with the owner: a Heltec V4 with the gateway image, set up and in a group with a second board, appears on TS-002's map with its position, and a group text from the second board shows on the server.
 
 ## The boundary: an internal queue at the companion-command level
 

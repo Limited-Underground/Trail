@@ -102,12 +102,27 @@ endif()
 if(OPENTRAIL_LORA_LINK_TEST AND OPENTRAIL_CONFIRMATION_EVALUATION)
     message(FATAL_ERROR "OPENTRAIL_LORA_LINK_TEST and OPENTRAIL_CONFIRMATION_EVALUATION are exclusive")
 endif()
+# Gateway build (D-374, D-385): Wi-Fi and the dev-0 link to Trail-Server.
+set(OPENTRAIL_GATEWAY_SOURCES)
+set(OPENTRAIL_GATEWAY_INCLUDES)
+set(OPENTRAIL_GATEWAY_REQUIRES)
+if(OPENTRAIL_GATEWAY)
+    include("${CMAKE_CURRENT_LIST_DIR}/gateway_settings.cmake")
+    opentrail_gateway_settings_header("${OPENTRAIL_GATEWAY_SETTINGS}" "${OPENTRAIL_COMPONENT_ROOT}/../.."
+        "${CMAKE_CURRENT_BINARY_DIR}/gateway_generated/gateway_settings.h")
+    list(APPEND OPENTRAIL_GATEWAY_SOURCES "gateway_link_runtime.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/gateway/src/gateway_link_dev0.cpp")
+    list(APPEND OPENTRAIL_GATEWAY_INCLUDES "${OPENTRAIL_COMPONENT_ROOT}/gateway/include"
+        "${CMAKE_CURRENT_BINARY_DIR}/gateway_generated")
+    list(APPEND OPENTRAIL_GATEWAY_REQUIRES esp_wifi esp_netif esp_event lwip)
+endif()
 
 idf_component_register(
     SRCS
         ${OPENTRAIL_CONFIRMATION_SOURCES}
         ${OPENTRAIL_LORA_SOURCES}
         ${OPENTRAIL_UPDATE_SOURCES}
+        ${OPENTRAIL_GATEWAY_SOURCES}
         "app_main.cpp"
         "companion_connection_diagnostics.cpp"
         "companion_boot_self_check.cpp"
@@ -187,6 +202,7 @@ idf_component_register(
         ${OPENTRAIL_CONFIRMATION_INCLUDES}
         ${OPENTRAIL_LORA_INCLUDES}
         ${OPENTRAIL_UPDATE_INCLUDES}
+        ${OPENTRAIL_GATEWAY_INCLUDES}
         "${OPENTRAIL_COMPONENT_ROOT}/ui/include"
         "${OPENTRAIL_COMPONENT_ROOT}/time/include"
         "."
@@ -213,7 +229,7 @@ idf_component_register(
         nvs_flash
         spi_flash
     PRIV_REQUIRES espressif__libsodium ${OPENTRAIL_CONFIRMATION_REQUIRES} ${OPENTRAIL_LORA_REQUIRES}
-        ${OPENTRAIL_UPDATE_REQUIRES}
+        ${OPENTRAIL_UPDATE_REQUIRES} ${OPENTRAIL_GATEWAY_REQUIRES}
 )
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
     OPENTRAIL_CONFIRMATION_EVALUATION=$<BOOL:${OPENTRAIL_CONFIRMATION_EVALUATION}>
@@ -222,6 +238,7 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
     OPENTRAIL_RADIO_RUNTIME=$<BOOL:${OPENTRAIL_RADIO_RUNTIME}>
     OPENTRAIL_V1_PRODUCTION=$<BOOL:${OPENTRAIL_V1_PRODUCTION}>
     OPENTRAIL_USB_UPDATE=$<BOOL:${OPENTRAIL_USB_UPDATE}>
+    OPENTRAIL_GATEWAY=$<BOOL:${OPENTRAIL_GATEWAY}>
     OPENTRAIL_LORA_F7_TEXT_TEST=$<BOOL:${OPENTRAIL_LORA_F7_TEXT_TEST}>
     OPENTRAIL_LORA_F7_PHONE_TEST=$<BOOL:${OPENTRAIL_LORA_F7_PHONE_TEST}>
     OPENTRAIL_LORA_F6_PHONE_TEST=$<BOOL:${OPENTRAIL_LORA_F6_PHONE_TEST}>

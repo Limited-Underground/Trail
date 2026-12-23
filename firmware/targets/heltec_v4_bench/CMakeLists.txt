@@ -33,11 +33,25 @@ if(OPENTRAIL_V1_PRODUCTION)
         message(FATAL_ERROR "MeshTrail V1 production rejects enabled bench switches: ${bench_switch_list}")
     endif()
 endif()
+# Gateway build (D-374, D-385): the radio runtime plus Wi-Fi and the plain
+# development link (dev-0) to Trail-Server on the LAN. A development build only
+# (release generation 0), never with Link Test, an evaluation, the USB update
+# path or V1 production. Its network and server come from a settings file
+# outside the checkout (OPENTRAIL_GATEWAY_SETTINGS), never from the repository.
+option(OPENTRAIL_GATEWAY "Build the gateway profile (Wi-Fi link to Trail-Server, dev-0)" OFF)
+if(OPENTRAIL_GATEWAY)
+    foreach(gateway_excluded IN ITEMS OPENTRAIL_V1_PRODUCTION OPENTRAIL_LORA_LINK_TEST
+            OPENTRAIL_CONFIRMATION_EVALUATION OPENTRAIL_USB_UPDATE OPENTRAIL_CONNECTION_DIAGNOSTICS)
+        if(${gateway_excluded})
+            message(FATAL_ERROR "The gateway build excludes ${gateway_excluded}")
+        endif()
+    endforeach()
+endif()
 # A11 step 1 (docs/firmware/PRODUCTION_SECURITY_PLAN.md): the radio and messaging
 # runtime (LoRa, board pairing, chats, groups, people nearby, location) is built
-# in Link Test builds and in V1 production builds. Only Link Test adds the
-# unauthenticated bench beacons and the bench-only switches above.
-if(OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_V1_PRODUCTION)
+# in Link Test builds, the gateway build and V1 production builds. Only Link
+# Test adds the unauthenticated bench beacons and the bench-only switches above.
+if(OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_V1_PRODUCTION OR OPENTRAIL_GATEWAY)
     set(OPENTRAIL_RADIO_RUNTIME ON CACHE INTERNAL "Radio and messaging runtime built (Link Test or V1 production)" FORCE)
 else()
     set(OPENTRAIL_RADIO_RUNTIME OFF CACHE INTERNAL "Radio and messaging runtime built (Link Test or V1 production)" FORCE)
@@ -87,6 +101,19 @@ if(OPENTRAIL_RADIO_RUNTIME)
 endif()
 if(OPENTRAIL_LORA_LINK_TEST AND NOT OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
     message(FATAL_ERROR "The LoRa link test is a development build only (release generation 0)")
+endif()
+if(OPENTRAIL_GATEWAY)
+    if(NOT OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
+        message(FATAL_ERROR "The gateway build is a development build only (release generation 0)")
+    endif()
+    if(NOT SDKCONFIG_DEFAULTS)
+        set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
+    endif()
+    list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.gateway.defaults")
+    # Its own build label, so it is never taken for a phone build.
+    if(NOT PROJECT_VER)
+        set(PROJECT_VER "gateway-dev")
+    endif()
 endif()
 # A V1 production build is a release: it carries a release generation of 1 or more.
 if(OPENTRAIL_V1_PRODUCTION AND OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
