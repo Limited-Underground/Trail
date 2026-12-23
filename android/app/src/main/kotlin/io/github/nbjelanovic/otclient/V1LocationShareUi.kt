@@ -54,6 +54,18 @@ internal enum class V1PhoneLocationStep { NONE, ALLOW_PRECISE, TURN_ON_GPS, ALLO
 
 /** The words and the next step for location that stays on (D-286 to D-291), kept apart from Compose for tests. */
 internal object V1LocationShareRules {
+    /**
+     * D-393 (I-500, requirement 6): a member of a group whose sharing is Required can't stop sharing and stay; the
+     * note to leave the group takes Stop sharing's place. D-395: the administrator (who shares from the start, D-360)
+     * is told to end the group instead. Null: Stop sharing shows.
+     */
+    @StringRes
+    fun groupStopNote(locationRule: Int, administrator: Boolean?): Int? = when {
+        locationRule != 2 -> null
+        administrator == true -> R.string.location_group_requires_sharing_admin
+        else -> R.string.location_group_requires_sharing
+    }
+
     @StringRes
     fun mine(status: V1LocationScopeStatus): Int = when (status.sharing) {
         V1MySharing.UNKNOWN -> R.string.location_mine_unknown
@@ -260,16 +272,17 @@ internal fun V1LocationStopOnly(share: V1LocationShare) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun V1LocationShareControls(share: V1LocationShare, connected: Boolean, chat: Boolean) {
+internal fun V1LocationShareControls(share: V1LocationShare, connected: Boolean, chat: Boolean,
+    @StringRes stopNote: Int? = null) {
     // I-440: sharing in a chat and in a group are separate device features.
     V1FeatureGate(if (chat) CompanionFeature.TIMED_LOCATION_SHARING else CompanionFeature.GROUP_LOCATIONS) {
-        V1LocationShareControlsShown(share, connected, chat)
+        V1LocationShareControlsShown(share, connected, chat, stopNote)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun V1LocationShareControlsShown(share: V1LocationShare, connected: Boolean, chat: Boolean) {
+private fun V1LocationShareControlsShown(share: V1LocationShare, connected: Boolean, chat: Boolean, @StringRes stopNote: Int?) {
     val context = LocalContext.current
     var access by remember { mutableStateOf(context.phoneLocationAccess()) }
     var explain by remember { mutableStateOf(false) }
@@ -288,7 +301,10 @@ private fun V1LocationShareControlsShown(share: V1LocationShare, connected: Bool
     LaunchedEffect(status) { access = context.phoneLocationAccess() }
     Text(stringResource(V1LocationShareRules.mine(status)))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (status.on) {
+        if (status.on && stopNote != null) {
+            // D-393: a Required group's member stops sharing only by leaving the group.
+            Text(stringResource(stopNote), style = MaterialTheme.typography.bodyMedium)
+        } else if (status.on) {
             TextButton(onClick = share::shareOff, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.location_stop_sharing))
             }

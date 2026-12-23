@@ -33,6 +33,8 @@
     <string name="location_mine_no_fix">Ваше місцезнаходження: передачу ввімкнено, очікування сигналу GPS</string>
     <string name="location_share_my_location">Поділитися місцезнаходженням</string>
     <string name="location_stop_sharing">Зупинити передачу</string>
+    <string name="location_group_requires_sharing">У цій групі передача обов’язкова. Щоб зупинити її, вийдіть із групи.</string>
+    <string name="location_group_requires_sharing_admin">У цій групі передача обов’язкова. Щоб зупинити її, завершіть групу.</string>
     <string name="location_stays_on_note">Передача залишається ввімкненою, доки ви її не вимкнете, — зокрема коли MeshTrail закрито і після перезапуску пристрою.</string>
     <string name="location_phone_sends">Ваш пристрій зараз не має сигналу GPS, тому цей телефон надсилає йому своє місцезнаходження.</string>
     <string name="location_allow_phone">Дозволити доступ до місцезнаходження</string>

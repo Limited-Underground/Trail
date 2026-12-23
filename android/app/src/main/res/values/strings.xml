@@ -36,6 +36,8 @@
     <string name="location_mine_no_fix">Your location: sharing is on, waiting for a GPS fix</string>
     <string name="location_share_my_location">Share my location</string>
     <string name="location_stop_sharing">Stop sharing</string>
+    <string name="location_group_requires_sharing">This group requires sharing. To stop, leave the group.</string>
+    <string name="location_group_requires_sharing_admin">This group requires sharing. To stop, end the group.</string>
     <string name="location_stays_on_note">Sharing stays on until you turn it off, also while MeshTrail is closed and after your device restarts.</string>
     <string name="location_phone_sends">Your device has no GPS fix right now, so this phone sends its position to your device.</string>
     <string name="location_allow_phone">Allow phone location</string>
