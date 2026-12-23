@@ -1016,8 +1016,10 @@ extern "C" void app_main() {
                 }
             }
             // F8 member messages: one frame at a time into an empty queue,
-            // never during first pairing or a QR join.
-            const bool group_may_send = pairing_size == 0 && tx_allowed && !g_board_pairing.active() &&
+            // never during a QR join, and during a pairing only while it has
+            // heard no other board (I-463: it only repeats its offer then).
+            const bool group_may_send = pairing_size == 0 && tx_allowed &&
+                (!g_board_pairing.active() || g_board_pairing.unanswered()) &&
                 !g_pairing_frame_queued && !g_group_join.active() && !g_join_frame_queued &&
                 g_lora.status().transmit_queue_depth == 0 &&
                 g_lora.status().state != opentrail::radio::RadioState::transmitting;
