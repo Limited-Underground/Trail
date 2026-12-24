@@ -108,6 +108,7 @@ GroupInfo group(std::uint64_t id) {
     g.members[1] = person(2, "Ana");
     g.members[1].connected = true;
     g.members[1].heard_ago_s = 42;
+    g.members[1].signal = Signal{-97, -37, 43};
     g.members[2] = person(3, "Bo");
     g.member_count = 3;
     return g;
@@ -203,7 +204,7 @@ void results() {
           R"({"type":"result","id":"c1","ok":true,"group":"5","name":"Tr\"x","rule":"required","state":"active","admin":true,"version":7,"members":[{"member":")" +
               std::string("01010101010101010101010101010101") + "01010101010101010101010101010101" +
               R"(","name":"Server","role":"admin"},{"member":")" + "02020202020202020202020202020202" +
-              "02020202020202020202020202020202" + R"(","name":"Ana","role":"member","connected":true,"heardAgo":42},{"member":")" +
+              "02020202020202020202020202020202" + R"(","name":"Ana","role":"member","connected":true,"heardAgo":42,"rssi":-97,"snr":-9.25,"signalAgo":43},{"member":")" +
               "03030303030303030303030303030303" + "03030303030303030303030303030303" +
               R"(","name":"Bo","role":"member","connected":false}]})");
     CHECK(run(desk, port, command("group.roster", R"(,"group":"6")")) == failed("refused"));
@@ -262,6 +263,7 @@ void largest() {
     for (std::size_t i = 0; i < kMembers; ++i) {
         g.members[i] = person(static_cast<std::uint8_t>(i), std::string(kNameBytes, '\\'));
         g.members[i].heard_ago_s = 4294967295U;
+        g.members[i].signal = Signal{-200, -159, 4294967295U};
     }
     for (std::uint64_t i = 0; i < kGroups; ++i) {
         g.group = 18446744073709551615ULL - i;
@@ -355,6 +357,43 @@ void not_built_yet() {
     CHECK(port.calls == 0);
 }
 
+void signals() {
+    SignalBook book;
+    CHECK(!book.find(key(1), 0));
+    book.note(key(1), -97, -37, 1000);
+    auto s = book.find(key(1), 6999);
+    CHECK(s && s->rssi_dbm == -97 && s->snr_quarter_db == -37 && s->ago_s == 5 && !book.find(key(2), 6999));
+    // The newest frame wins, also without an SNR; no value is carried over.
+    book.note(key(1), -100, std::nullopt, 7000);
+    s = book.find(key(1), 7000);
+    CHECK(s && s->rssi_dbm == -100 && !s->snr_quarter_db && s->ago_s == 0);
+    // Outside the contract: no RSSI keeps nothing new, a wrong SNR is left out.
+    book.note(key(1), 1, 0, 8000);
+    book.note(key(1), -201, 0, 8000);
+    CHECK(book.find(key(1), 8000)->rssi_dbm == -100);
+    book.note(key(1), 0, 161, 8000);
+    CHECK(book.find(key(1), 8000)->rssi_dbm == 0 && !book.find(key(1), 8000)->snr_quarter_db);
+    // Full: the one heard longest ago makes room.
+    for (std::uint8_t i = 2; i <= SignalBook::kPlaces + 1; ++i) book.note(key(i), -50, 4, 9000U + i);
+    CHECK(!book.find(key(1), 10000) && book.find(key(2), 10000) && book.find(key(SignalBook::kPlaces + 1), 10000));
+
+    // Whole, quarter, half and missing SNR as JSON; nothing at all without a signal.
+    CommandDesk desk;
+    Port port;
+    port.held = {group(5)};
+    const auto shown = [&](std::optional<Signal> signal) {
+        port.held[0].members[1].signal = signal;
+        const auto json = run(desk, port, command("group.roster", R"(,"group":"5")"));
+        const auto from = json.find("\"heardAgo\":42") + 13;
+        return json.substr(from, json.find('}', from) - from);
+    };
+    CHECK(shown(Signal{-80, 28, 1}) == R"(,"rssi":-80,"snr":7,"signalAgo":1)");
+    CHECK(shown(Signal{0, -1, 0}) == R"(,"rssi":0,"snr":-0.25,"signalAgo":0)");
+    CHECK(shown(Signal{-80, 26, 1}) == R"(,"rssi":-80,"snr":6.5,"signalAgo":1)");
+    CHECK(shown(Signal{-80, std::nullopt, 1}) == R"(,"rssi":-80,"signalAgo":1)");
+    CHECK(shown(std::nullopt).empty());
+}
+
 void events() {
     Port port;
     port.held = {group(5)};
@@ -411,7 +450,8 @@ int main() {
     new_boot();
     queue();
     not_built_yet();
+    signals();
     events();
     hello();
-    std::printf("gateway commands: 10 groups passed\n");
+    std::printf("gateway commands: 11 groups passed\n");
 }

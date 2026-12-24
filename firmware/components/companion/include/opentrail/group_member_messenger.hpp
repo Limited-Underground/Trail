@@ -358,6 +358,16 @@ public:
             if (p.used && p.heard && p.group == group && p.peer == member && p.heard_at > at) at = p.heard_at;
         return at;
     }
+    // Gateway build (I-514): the member whose frame on_receive(..., now_ms) has
+    // just taken as authentic; false when that frame was no member's.
+    [[nodiscard]] bool heard_from(std::uint64_t now_ms, identity::roster::PublicKey& member) const {
+        for (const auto& p : pairs_)
+            if (p.used && p.heard && p.heard_at == now_ms) {
+                member = p.peer;
+                return true;
+            }
+        return false;
+    }
     // D-337 (I-425), member board: ask the admin to take this board off the
     // group's roster. The request goes to the admin's pair (ahead of texts and
     // positions) until acknowledged; the admin's roster N+1 then reaches this

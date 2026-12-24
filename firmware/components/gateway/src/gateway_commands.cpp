@@ -389,6 +389,27 @@ std::size_t invite_code(char* out, std::size_t capacity, const std::uint8_t* inv
     return w.done();
 }
 
+void SignalBook::note(const MemberKey& member, std::int16_t rssi_dbm, std::optional<std::int16_t> snr_quarter_db,
+                      std::uint64_t now_ms) {
+    if (rssi_dbm < -200 || rssi_dbm > 0) return;
+    if (snr_quarter_db && (*snr_quarter_db < -160 || *snr_quarter_db > 160)) snr_quarter_db.reset();
+    Place* place = nullptr;
+    for (auto& p : places_)
+        if (p.used && p.member == member) place = &p;
+    if (!place)
+        for (auto& p : places_)
+            if (!place || (place->used && (!p.used || p.at < place->at))) place = &p;
+    *place = {true, member, rssi_dbm, snr_quarter_db, now_ms};
+}
+
+std::optional<Signal> SignalBook::find(const MemberKey& member, std::uint64_t now_ms) const {
+    for (const auto& p : places_)
+        if (p.used && p.member == member)
+            return Signal{p.rssi_dbm, p.snr_quarter_db,
+                          static_cast<std::uint32_t>(now_ms > p.at ? (now_ms - p.at) / 1000 : 0)};
+    return std::nullopt;
+}
+
 CommandQueue::Offer CommandQueue::offer(const Command& command, bool dev1) {
     if (!dev1) return Offer::ignored;
     if (count_ == kWaiting) return Offer::busy;
@@ -479,6 +500,15 @@ std::size_t CommandDesk::run(const Command& command, GroupPort& port, char* out,
             if (!m.self) {
                 bool_field(w, "connected", m.connected);
                 if (m.heard_ago_s) number_field(w, "heardAgo", *m.heard_ago_s);
+                if (m.signal) {
+                    w.raw(",\"rssi\":");
+                    w.quarters(m.signal->rssi_dbm * 4);
+                    if (m.signal->snr_quarter_db) {
+                        w.raw(",\"snr\":");
+                        w.quarters(*m.signal->snr_quarter_db);
+                    }
+                    number_field(w, "signalAgo", m.signal->ago_s);
+                }
             }
             w.ch('}');
         }

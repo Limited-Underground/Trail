@@ -42,6 +42,8 @@ public:
     [[nodiscard]] virtual bool connected(std::uint64_t group, const MemberKey& member) = 0;
     // Seconds since a frame or an answer came from it on this boot.
     [[nodiscard]] virtual std::optional<std::uint32_t> heard_ago_s(std::uint64_t group, const MemberKey& member) = 0;
+    // The signal of the last frame received from it, in any group.
+    [[nodiscard]] virtual std::optional<Signal> signal(const MemberKey& member) = 0;
 };
 
 class OwnerGroupPort final : public GroupPort {

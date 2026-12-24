@@ -80,17 +80,18 @@ Devices: the gateway board (Heltec V4.3, gateway image), a phone with its own bo
 | 5 | PC | `invite "Bench server"` | A QR code opens in the browser. It lives 3 minutes. |
 | 6 | Phone | Scan the QR code in the app and join, with sharing on. | Nothing to press on the gateway. The client shows `member.joined`. |
 | 7 | PC | `roster "Bench server"` | Two members. The phone's member becomes "connected" within a minute or so. |
-| 8 | PC | `send "Bench server" Hello from the gateway` | OK with a number. The text appears on the phone; nobody accepts anything (D-375). |
-| 9 | PC | `delivery "Bench server"` | Delivered to 1 of 1. |
-| 10 | PC | `again` after another `send` | The same number again, and the phone shows that text once. |
-| 11 | Phone | Send a group text. | It shows in the client and on the server. |
-| 12 | Phone | Move, or wait a minute, with a GPS fix. | The position shows in the client and on the server's map. |
-| 13 | PC | Leave the client alone for 3 minutes. | The link stays open (the board's 30 s ping). |
-| 14 | PC | `drop` | The board reconnects by itself in about 5 s. |
-| 15 | PC | `remove "Bench server" NAME` | OK, a new version, then `member.left`. The phone shows it is no longer in the group. |
-| 16 | PC, Phone | `invite` again (`busy` until the first invite is 3 minutes old), join again, then `end "Bench server"`. | The client shows `group.ended`; the phone shows the group ended. |
-| 17 | PC | `delivery "Bench server" 0`, then `forget "Bench server"` once it says 1 of 1. | `list` no longer shows the group. |
-| 18 | Gateway board | Read the serial log. | Every `internal_minimum` at least 16384, `spi_failed=0`, no panic. Note the longest `ms=`. |
+| 8 | PC, Phone | `roster` with the phone's board beside the gateway; carry it to another room, wait for a text or position from it, `roster` again. | A signal in dBm with its age. Weaker (further from 0) from the other room, and the age starts again. No signal is shown for the gateway itself. |
+| 9 | PC | `send "Bench server" Hello from the gateway` | OK with a number. The text appears on the phone; nobody accepts anything (D-375). |
+| 10 | PC | `delivery "Bench server"` | Delivered to 1 of 1. |
+| 11 | PC | `again` after another `send` | The same number again, and the phone shows that text once. |
+| 12 | Phone | Send a group text. | It shows in the client and on the server. |
+| 13 | Phone | Move, or wait a minute, with a GPS fix. | The position shows in the client and on the server's map. |
+| 14 | PC | Leave the client alone for 3 minutes. | The link stays open (the board's 30 s ping). |
+| 15 | PC | `drop` | The board reconnects by itself in about 5 s. |
+| 16 | PC | `remove "Bench server" NAME` | OK, a new version, then `member.left`. The phone shows it is no longer in the group. |
+| 17 | PC, Phone | `invite` again (`busy` until the first invite is 3 minutes old), join again, then `end "Bench server"`. | The client shows `group.ended`; the phone shows the group ended. |
+| 18 | PC | `delivery "Bench server" 0`, then `forget "Bench server"` once it says 1 of 1. | `list` no longer shows the group. |
+| 19 | Gateway board | Read the serial log. | Every `internal_minimum` at least 16384, `spi_failed=0`, no panic. Note the longest `ms=`. |
 
 ## The boundary: an internal queue at the companion-command level
 
