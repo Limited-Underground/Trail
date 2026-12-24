@@ -19,6 +19,7 @@
 
 #include <cstdint>
 
+#include "opentrail/group_invite_routes.hpp"
 #include "opentrail/group_qr_invite.hpp"
 #include "opentrail/group_qr_receipts.hpp"
 
@@ -73,7 +74,7 @@ public:
             const auto* pending = state_.pending_join();
             qr::Descriptor live{};
             return joiner == local_ && d.admin != local_ && pending != nullptr &&
-                   qr::verify_descriptor(*pending, crypto_, live) && same(live, d);
+                   qr::verify_descriptor(*pending, crypto_, live, qr::expected_route(d.route)) && same(live, d);
         }
         if (joiner == local_ || d.admin != local_) return false;
         const auto now = state_.now();
@@ -84,7 +85,8 @@ public:
             // (kJoinMs past the invite's end at most); its Session bounds it.
             if (invite.issued == nullptr || !invite.timing.deadline(end) ||
                 now < invite.timing.invitation_issued || (now >= end && now - end >= qr::kJoinMs)) continue;
-            if (qr::verify_descriptor(*invite.issued, crypto_, live) && same(live, d)) return true;
+            if (qr::verify_descriptor(*invite.issued, crypto_, live, qr::expected_route(invite.route())) &&
+                qr::expected_route(live.route) == qr::expected_route(d.route) && same(live, d)) return true;
         }
         return false;
     }

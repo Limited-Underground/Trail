@@ -159,7 +159,7 @@ People nearby can find a group and ask to join it; its administrator compares a 
   - `busy`: another join is running or approved on this gateway, in any group. The request stays in the list.
   - `invalid`: the name is not usable or already taken. The request stays in the list.
   - `full` and `not_admin`: as in [Results](#results).
-- **Trying again.** The gateway remembers the results of `group.discoverable`, `join.approve` and `join.deny`, failures included. After `busy` or `invalid`, send a new command with a new `id`; a corrected name is fine. The old `id` gets the old answer.
+- **Trying again.** The gateway remembers the results of `group.discoverable`, `join.approve` and `join.deny`, failures included. After `busy` or `invalid`, send a new command with a new `id`; a corrected name is fine. Do not reuse the old `id`: once a command has run, it gets the old answer. A command that could not be read, or found the queue full, was not run and is not remembered.
 - **QR invites.** Approving takes back an unused QR invite for the same group. The server stops showing that code when its own `join.approve` is `ok`, and at `invite.ended`, which also covers an Approve made on a phone. If someone has already scanned the invite and is joining, `join.approve` answers `busy` and the invite stays.
 - **Time left.** Events are resent unchanged until acknowledged, so `expiresIn` in a late event can be too high. Read `join.list` after every `welcome`, and whenever the exact time matters.
 - `group.list` and `group.roster` gain `discoverable` (boolean).

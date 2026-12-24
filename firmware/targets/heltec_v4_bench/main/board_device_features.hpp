@@ -10,8 +10,15 @@
 
 namespace opentrail::target::heltec_v4_bench {
 
+// Groups nearby and request to join (group operations 20 to 28) are not in V1:
+// bit 18 is kept for them in docs/protocol/COMPATIBILITY.md and advertised
+// only by a build with the switch.
+inline constexpr std::uint64_t kGroupsNearbyFeature = std::uint64_t{1} << 18;
+
 inline constexpr std::uint64_t kBoardDeviceFeatures =
-#if OPENTRAIL_RADIO_RUNTIME
+#if OPENTRAIL_GROUPS_NEARBY
+    companion::kRadioFeatures | kGroupsNearbyFeature;
+#elif OPENTRAIL_RADIO_RUNTIME
     companion::kRadioFeatures;
 #else
     companion::kStandaloneFeatures;

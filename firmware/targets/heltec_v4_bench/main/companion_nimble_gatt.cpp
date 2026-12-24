@@ -8,6 +8,9 @@
 #include "companion_nimble_runtime.hpp"
 #include "companion_configuration_lane.hpp"
 #include "companion_group_runtime.hpp"
+#if OPENTRAIL_GROUPS_NEARBY
+#include "board_group_nearby_runtime.hpp"
+#endif
 #if OPENTRAIL_RADIO_RUNTIME
 #include "board_direct_runtime.hpp"
 #endif
@@ -1438,6 +1441,10 @@ bool initialize_companion_configuration(DeviceNamePersistence& storage, Configur
         direct};
     dispatcher.set_compatibility(::opentrail::target::heltec_v4_bench::kBoardDeviceFeatures,
         ::opentrail::target::heltec_v4_bench::kBoardOldestAppStep);  // D-353, I-441
+#if OPENTRAIL_GROUPS_NEARBY
+    dispatcher.set_group_nearby(
+        ::opentrail::target::heltec_v4_bench::companion_group_nearby_backend(g_configuration_source));
+#endif
     g_configuration_dispatcher = &dispatcher;
     g_configuration_storage = &storage;
     g_configuration_region_storage = &region_storage;
