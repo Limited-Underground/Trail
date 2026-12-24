@@ -80,14 +80,17 @@ internal fun V1BoardGroupPanel(
     // Group names live on this phone until the device can keep them (D-229).
     val names = rememberV1GroupNames()
     var namesChanged by remember { mutableIntStateOf(0) }
-    val known = remember(groups, namesChanged) {
-        groups.associate { it.groupId to V1GroupNameEntry(names.name(it.groupId), names.administrator(it.groupId)) }
+    val known = remember(groups, state.administers, namesChanged) {
+        groups.associate {
+            it.groupId to V1GroupNameEntry(names.name(it.groupId), V1GroupNameRules.administrator(it.groupId, names, state))
+        }
     }
     // A page that holds its group while the device answers (the groups are empty then) reads the phone's record.
     fun nameOf(group: V1BoardGroupSummary) = group.name.let(V1GroupNameRules::clean)
         ?: (if (group.groupId in known) known[group.groupId]?.name else names.name(group.groupId)) ?: V1GroupNameRules.FALLBACK
     fun administratorOf(group: V1BoardGroupSummary) =
-        if (group.groupId in known) known[group.groupId]?.administrator else names.administrator(group.groupId)
+        if (group.groupId in known) known[group.groupId]?.administrator
+        else V1GroupNameRules.administrator(group.groupId, names, state)
     var newName by rememberSaveable { mutableStateOf("") }
     var pendingName by rememberSaveable { mutableStateOf<String?>(null) }
     // D-360: whoever creates a Required group agrees to share first, then shares from the start like every member.
@@ -226,7 +229,7 @@ internal fun V1BoardGroupPanel(
     val opened = listed ?: held[0]?.takeIf { currentRoster && state.busy }
     // A group that left the device (cleared, or the read no longer lists it) closes its pages; a member who left the
     // roster closes theirs; Group settings is only the administrator's, and only while the group is live.
-    LaunchedEffect(page, opened, currentRoster, state.busy) {
+    LaunchedEffect(page, opened, known, currentRoster, state.busy) {
         if (!currentRoster || state.busy) return@LaunchedEffect
         when {
             page.owner != null && opened == null -> open(V1GroupPage.List)
@@ -298,7 +301,7 @@ internal fun V1BoardGroupPanel(
                 joinNote()
                 if (canJoinCreate) V1BoardGroupJoin(canChange, heading = false) { request ->
                     // Never relabel a group this phone's device administers.
-                    if (names.administrator(request.invite.groupId) != true &&
+                    if (V1GroupNameRules.administrator(request.invite.groupId, names, state) != true &&
                         names.save(request.invite.groupId, request.invite.label, administrator = false)
                     ) namesChanged++
                     // Each join sets the choice afresh, so an earlier "Share and join" never carries over.

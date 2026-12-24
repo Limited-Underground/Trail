@@ -3999,6 +3999,42 @@ class BleCompanionRuntimeTest {
         owner.close()
     }
 
+    /** I-501: the group's administrator is asked of the board only without this phone's own record, and only with bit 17. */
+    @Test
+    fun onlyABoardWithTheFeatureIsAskedWhoAdministersAGroupThisPhoneHasNoRecordOf() {
+        val wire = GroupRosterResponseFixture
+        val feature = io.github.nbjelanovic.otprotocol.CompanionFeature.GROUP_ADMIN
+        fun run(known: Boolean, features: ULong): Pair<ConfigurationFixture, Int> {
+            var clock: ConfigurationFixture? = null
+            val f = ConfigurationFixture(profile = 5, withSessionOwner = true, groupChat = {},
+                groupStore = V1GroupChatStore { clock?.scheduler?.nowMillis ?: 0L },
+                answerCompatibility = false, groupAdministratorKnown = { known })
+            clock = f
+            f.compatible(io.github.nbjelanovic.otprotocol.CompanionCompatibilityReply(
+                io.github.nbjelanovic.otprotocol.CompanionCompatibilityStatus.OK, 1, 1, features))
+            f.name(); f.clock()
+            f.scheduler.advanceBy(GROUP_CHAT_POLL_MILLIS)
+            f.respond(0x8f, wire.message(wire.DISCOVER))
+            for (offset in wire.rosterBytes().indices step 42) f.respond(0x8f, wire.rosterResult(0, offset))
+            for (slot in 1..3) f.respond(0x8f, wire.message(wire.READ_ROSTER, wire.MISSING))
+            return f to f.gatt.commands.count {
+                groupFrameCodec.decodeFrame(it, 5)?.payload?.getOrNull(5) == wire.GROUP_ADMIN.toByte()
+            }
+        }
+        val all = io.github.nbjelanovic.otprotocol.CompanionFeature.ALL
+        val (asked, count) = run(known = false, features = all)
+        assertEquals(1, count)
+        asked.respond(0x8f, wire.message(wire.GROUP_ADMIN) + wire.groupIdBytes() + 1)
+        assertEquals(mapOf(wire.GROUP_ID to true), assertNotNull(asked.owner).state.groupRoster.administers)
+        asked.owner?.close()
+        for ((known, features) in listOf(true to all, false to (all and feature.mask.inv()))) {
+            val (f, none) = run(known, features)
+            assertEquals(0, none)
+            assertEquals(wire.GROUP_ID, assertNotNull(f.owner).state.groupRoster.groups.single().groupId)
+            f.owner?.close()
+        }
+    }
+
     @Test
     fun aCommandTheBoardDoesNotSupportTurnsItsFeatureOffAndKeepsTheLink() {
         // OT-0632 (firmware #644): a board refuses a well-formed command it lacks with ATT 0x06. The app marks that
@@ -5273,7 +5309,8 @@ class BleCompanionRuntimeTest {
         directStore: V1DirectChatStore = V1DirectChatStore(),
         groupStore: V1GroupChatStore = V1GroupChatStore(),
         phoneSource: V1PhoneFixSource? = null, onPhoneGpsWanted: (Boolean) -> Unit = {},
-        private val answerCompatibility: Boolean = true) {
+        private val answerCompatibility: Boolean = true,
+        groupAdministratorKnown: (ULong) -> Boolean = { true }) {
         val facade=TestBluetoothFacade(returningOwnerScanSupported=true,enforceOperationGate=true)
         val scheduler=TestRuntimeScheduler()
         var now=100L
@@ -5291,7 +5328,8 @@ class BleCompanionRuntimeTest {
                 proofCalls++;proofHook?.invoke()
                 if(!packetAdmission) null else proofTransform(BlePacketAuthority(query.lease,query.callbackGeneration,
                     query.nonce,query.peer,21u,22u,99u,100000L))
-            }, benchTextRecord=benchTextRecord, directChatStore=directStore, groupChatStore=groupStore).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) }
+            }, benchTextRecord=benchTextRecord, directChatStore=directStore, groupChatStore=groupStore,
+            groupAdministratorKnown=groupAdministratorKnown).also { runtime -> outboxStorage?.let { runtime.attachTextOutbox(it, onReceived) }
                 groupChat?.let { runtime.attachGroupChat(it) }
                 directChat?.let { runtime.attachDirectChat(it) }
                 phoneSource?.let { runtime.attachPhoneLocation(it, onPhoneGpsWanted) } }
