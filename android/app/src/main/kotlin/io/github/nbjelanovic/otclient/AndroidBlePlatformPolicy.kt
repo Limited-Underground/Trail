@@ -517,9 +517,9 @@ internal class AndroidBusyCommandRetry {
     private var firstRefusalAt: Long? = null
 
     /** The wait before the same command goes again, or null once it has been refused for too long. */
-    fun refused(now: Long): Long? {
+    fun refused(now: Long, giveUpMillis: Long = GIVE_UP_MILLIS): Long? {
         val first = firstRefusalAt ?: now.also { firstRefusalAt = it }
-        if (now >= first && now - first < GIVE_UP_MILLIS) return RETRY_MILLIS
+        if (now >= first && now - first < giveUpMillis) return RETRY_MILLIS
         firstRefusalAt = null
         return null
     }
@@ -531,6 +531,11 @@ internal class AndroidBusyCommandRetry {
         const val RETRY_MILLIS = 400L
         /** Longer than the 5 s a board may hold one request, plus the time it needs to let go of it. */
         const val GIVE_UP_MILLIS = 6_000L
+        /**
+         * The board takes the second page of its readings only within 5 s of the first and refuses it with 0x08 after
+         * that, which ends the link. It is first sent within 3 s ([PARAMETER_SECOND_PAGE_MILLIS]), so it stops in time.
+         */
+        const val SECOND_PAGE_GIVE_UP_MILLIS = 1_000L
 
         fun busy(status: Int, ownsCharacteristic: Boolean, deadlinePassed: Boolean): Boolean =
             status == ANDROID_GATT_BUSY_STATUS && ownsCharacteristic && !deadlinePassed

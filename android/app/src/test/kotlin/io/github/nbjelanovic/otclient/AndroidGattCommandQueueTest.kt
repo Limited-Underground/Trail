@@ -77,6 +77,31 @@ class AndroidGattCommandQueueTest {
         assertEquals(4, f.sent.size)
     }
 
+    // The board takes the second page of its readings only within 5 s of the first; later it answers 0x08.
+    @Test fun theSecondPageOfReadingsStopsRetryingBeforeTheBoardRefusesIt() {
+        val pages = io.github.nbjelanovic.otprotocol.CompanionDeviceParameterPages
+        fun frame(firstExchange: UInt) = checkNotNull(io.github.nbjelanovic.otprotocol.CompanionConfigurationCodec.encodeFrame(
+            io.github.nbjelanovic.otprotocol.CompanionConfigurationFrame(pages.REQUEST, 17u, 9u, pages.request(firstExchange),
+                io.github.nbjelanovic.otprotocol.CompanionPublicProfileCodec.PROFILE)))
+        val gate = Fixture().gate
+        val queue = AndroidGattCommandQueue(gate)
+        val write: (ByteArray) -> Boolean = { true }
+        assertTrue(queue.submit(frame(0u), write))
+        assertFalse(queue.inFlightSecondPage)
+        assertTrue(queue.acknowledge(write))
+        assertTrue(queue.submit(frame(8u), write))
+        assertTrue(queue.inFlightSecondPage)
+        assertTrue(queue.acknowledge(write))
+        val limit = AndroidBusyCommandRetry.SECOND_PAGE_GIVE_UP_MILLIS
+        val retry = AndroidBusyCommandRetry()
+        assertNotNull(retry.refused(0, limit))
+        assertNotNull(retry.refused(limit - 1, limit))
+        assertNull(retry.refused(limit, limit))
+        // The latest first write, the last retry and half a second on the way stay under the board's 5 s.
+        assertTrue(pages.DEADLINE_MILLIS - PARAMETER_SECOND_PAGE_MILLIS + limit + AndroidBusyCommandRetry.RETRY_MILLIS +
+            500 < pages.DEADLINE_MILLIS)
+    }
+
     @Test fun aClosedLinkOrARefusedWriteEndsTheRetry() {
         val closed = Fixture()
         assertTrue(closed.queue.submit(byteArrayOf(1), closed.write))
