@@ -303,6 +303,12 @@ def admitted_target_sources(cmake: str) -> list[str]:
             ordinary.count("${OPENTRAIL_GATEWAY_SOURCES}") == 1,
             "the gateway link sources must stay exact and gateway build only")
     ordinary = ordinary[:gateway_start] + ordinary[gateway_end:]
+    # D-396: the G3 image alone adds the identity made at its first start.
+    g3_start = ordinary.index('if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")')
+    g3_end = ordinary.index("endif()", g3_start) + len("endif()")
+    require(re.findall(pattern, ordinary[g3_start:g3_end]) == ["first_enrollment_identity.cpp"],
+            "the ThinkNode G3 sources must stay exact")
+    ordinary = ordinary[:g3_start] + ordinary[g3_end:]
     ordinary_tokens = re.findall(pattern, ordinary)
     require("if(OPENTRAIL_CONFIRMATION_EVALUATION)" in evaluation and
             set(evaluation_tokens) == expected_evaluation and len(evaluation_tokens) == 7,
@@ -499,6 +505,8 @@ def test_contract() -> None:
         # D-396: the ThinkNode G3 board layer (gateway build only): board kind,
         # its 8 MB table and its flash, PSRAM and console settings.
         "main/board_kind.hpp",
+        "main/first_enrollment_identity.cpp",
+        "main/first_enrollment_identity.hpp",
         "main/thinknode_g3_extram.lf",
         "partitions.thinknode-g3.csv",
         "sdkconfig.thinknode-g3.defaults",
@@ -4359,6 +4367,38 @@ def test_no_pairing_window_without_a_screen() -> None:
             "ble_hs_cfg.sm_mitm = 1;" in runtime, "pairing always needs the displayed code")
 
 
+def test_first_identity_only_without_a_screen() -> None:
+    # D-396: a board without a screen cannot pair, so its first start makes its
+    # identity. No other board and no phone build contains that code.
+    main = TARGET / "main"
+    text = lambda name: (main / name).read_text(encoding="utf-8").replace("\r\n", "\n")
+    runtime, cmake, first = text("companion_nimble_runtime.cpp"), text("CMakeLists.txt"), text("first_enrollment_identity.cpp")
+    guard = "#if OPENTRAIL_GATEWAY && OPENTRAIL_BOARD_THINKNODE_G3\n"
+    board = cmake[cmake.index('if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")'):]
+    require(cmake.count("first_enrollment_identity.cpp") == 1 and
+            "first_enrollment_identity.cpp" in board[:board.index("endif()")],
+            "only the G3 image compiles the first-start identity")
+    require(guard + '#include "first_enrollment_identity.hpp"\n#endif\n' in runtime and
+            runtime.count("ensure_first_enrollment_identity(") == 1, "one guarded call only")
+    configure = runtime[runtime.index("const auto owner_restored ="):runtime.index("bool register_protected_service()")]
+    call = configure.index("ensure_first_enrollment_identity(")
+    require("#endif" not in configure[configure.rindex(guard, 0, call):call] and
+            configure.index("return fail_security_configuration(9);") < call <
+            configure.index("load_retained_enrollment_identity()"),
+            "after the reset and owner checks, before the retained identity is loaded")
+    # An identity without a phone owner is accepted at the next start of a board
+    # without a screen, and only with no Bluetooth bond stored.
+    require("reset_marker, reset_user_domain, reset_bonds,\n        !board_has_display(kBuiltBoard)};" in runtime and
+            "if constexpr (board_has_display(kBuiltBoard)) return false;" in configure and
+            "bonds.verified_absent;" in configure and
+            "!(owner_unowned && server_run_board())" in configure, "every other board keeps the strict start check")
+    # Load first; create only on a blank board whose identity store was never used.
+    require(first.index("stored.load()") < first.index("EnrollmentIdentityNvsStorage::never_used()") <
+            first.index("random.state()") < first.index("identity.initialize()") and
+            first.count("initialize()") - first.count("// initialize()") == 1 and "erase" not in first,
+            "a stored, damaged or lost identity is never replaced")
+
+
 def test_v1_production_quiet_pairing_screens() -> None:
     # D-388 (2026-12-22): a V1 production board draws no enrollment review
     # pages and no pairing status row; the Bluetooth PAIR page stays. Review
@@ -4525,7 +4565,7 @@ def main() -> int:
              test_radio_hal_spi_never_allocates_per_transfer, test_v1_production_radio_runtime,
              test_v1_production_has_no_board_pair, test_v1_production_quiet_pairing_screens,
              test_v1_production_nvs_encryption, test_signed_usb_update_path,
-             test_no_pairing_window_without_a_screen)
+             test_no_pairing_window_without_a_screen, test_first_identity_only_without_a_screen)
     for test in tests:
         test()
         print(f"PASS: {test.__name__}")

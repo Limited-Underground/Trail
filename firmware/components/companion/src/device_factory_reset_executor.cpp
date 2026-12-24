@@ -21,8 +21,10 @@ bool access_failed(DeviceFactoryResetPortError error) {
 DeviceFactoryResetExecutor::DeviceFactoryResetExecutor(
     DeviceFactoryResetMarkerPort& marker,
     DeviceFactoryResetUserDomainPort& user_domain,
-    DeviceFactoryResetBondDomainPort& bond_domain)
-    : marker_(marker), user_domain_(user_domain), bond_domain_(bond_domain) {}
+    DeviceFactoryResetBondDomainPort& bond_domain,
+    bool user_data_without_bonds)
+    : marker_(marker), user_domain_(user_domain), bond_domain_(bond_domain),
+      user_data_without_bonds_(user_data_without_bonds) {}
 
 DeviceFactoryResetResult DeviceFactoryResetExecutor::reject(
     DeviceFactoryResetError error) {
@@ -118,7 +120,7 @@ DeviceFactoryResetResult DeviceFactoryResetExecutor::restore() {
         return enter_reconciliation(
             DeviceFactoryResetError::initial_state_unavailable);
     }
-    if (user.verified_absent != bonds.verified_absent) {
+    if (!coherent(user.verified_absent, bonds.verified_absent)) {
         return enter_reconciliation(
             DeviceFactoryResetError::initial_state_incoherent);
     }
@@ -162,7 +164,7 @@ DeviceFactoryResetResult DeviceFactoryResetExecutor::refresh_idle_ownership() {
     if (access_failed(user.error) || access_failed(bonds.error)) {
         return reject(DeviceFactoryResetError::initial_state_unavailable);
     }
-    if (user.verified_absent != bonds.verified_absent) {
+    if (!coherent(user.verified_absent, bonds.verified_absent)) {
         return reject(DeviceFactoryResetError::initial_state_incoherent);
     }
     phase_ = user.verified_absent ? DeviceFactoryResetPhase::idle_unowned
