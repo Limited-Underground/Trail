@@ -6,6 +6,7 @@ import io.github.nbjelanovic.otprotocol.CompanionDirectCommand
 import io.github.nbjelanovic.otprotocol.CompanionDirectConfigurationCodec
 import io.github.nbjelanovic.otprotocol.CompanionDirectDelivery
 import io.github.nbjelanovic.otprotocol.CompanionDirectOperation
+import io.github.nbjelanovic.otprotocol.CompanionDirectResult
 import io.github.nbjelanovic.otprotocol.CompanionDirectRole
 import io.github.nbjelanovic.otprotocol.CompanionDirectState
 import io.github.nbjelanovic.otprotocol.CompanionDirectStatus
@@ -307,6 +308,27 @@ class V1EndRemoveBlockTest {
         // The next text the person sends allows one again (D-381).
         assertTrue(h.session.submit(V1DirectAction.Send(binding, "I'm OK"))); h.answer(plainOf(CompanionDirectOperation.SEND))
         assertEquals(1, h.store.restartAllowed.size)
+    }
+
+    @Test
+    fun aTextToSomeoneWhoRemovedThisPhoneSaysItWillRetryAsWhenTheyAreAway() {
+        // D-406: the other person removed this phone. Their device does not take the text and nobody accepts the chat
+        // asked for, which is all this phone sees when they are away too. It cannot tell the two apart, so both say
+        // "Will retry" (it does go again, D-264), though here only a chat started again gets the text through.
+        val h = Harness()
+        h.session.connected(); h.drainReads(mapOf(0 to read(0, CompanionDirectState.READY, 3uL, scope)))
+        h.store.contacts.remember(peer, "Ana", MeshTrailContactSource.CODE)
+        assertTrue(h.session.submit(V1DirectAction.Send(binding, "one"))); h.answer(plainOf(CompanionDirectOperation.SEND))
+        val id = h.session.state().chats.single().messages.single().messageId
+        h.store.model.onResult(CompanionDirectResult.Delivery(0, 3uL, id, CompanionDirectDelivery.FAILED))
+        fun words() = h.session.state().chats.single().let { V1DirectChatRules.deliveryText(it.messages.single(), it.awaitingAccept) }
+        assertEquals("Failed sending. Will retry.", words())
+        // The ask is out, then ends unanswered; from then on nothing asks again by itself (D-381).
+        h.pollFor<CompanionDirectCommand.Again>(20); h.answer(plainOf(CompanionDirectOperation.AGAIN))
+        assertEquals("Failed sending. Retrying.", words())
+        h.pollFor<CompanionDirectCommand.ReadOutgoing>(20); h.answer(outgoing(CompanionOutgoingState.NO_ANSWER.wire))
+        assertTrue(h.store.restartAllowed.isEmpty())
+        assertEquals("Failed sending. Will retry.", words())
     }
 
     @Test

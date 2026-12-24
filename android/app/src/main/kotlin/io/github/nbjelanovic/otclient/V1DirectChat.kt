@@ -158,8 +158,13 @@ internal object V1DirectChatRules {
     const val SENDING = "Sending\u2026"
     /** It did not arrive and is being sent again now, or the chat is being started again for it. */
     const val FAILED_RETRYING = "Failed sending. Retrying."
-    /** It did not arrive and goes again by itself later (D-264). */
+    /**
+     * It did not arrive and goes again by itself later (D-264). Also when the other person removed this phone: this
+     * phone cannot tell that from being away, and there the text arrives only once the chat is started again.
+     */
     const val FAILED_WILL_RETRY = "Failed sending. Will retry."
+    /** Its 24 hours are over: nothing sends it again. */
+    const val FAILED = "Failed sending."
     /** The other phone has it. */
     const val DELIVERED = "Delivered"
 
@@ -176,7 +181,7 @@ internal object V1DirectChatRules {
         CompanionDirectDelivery.QUEUED -> if (message.missedAck) FAILED_RETRYING else SENDING
         CompanionDirectDelivery.COLLECTED -> DELIVERED
         CompanionDirectDelivery.FAILED, CompanionDirectDelivery.UNCONFIRMED -> when {
-            !message.retrying -> if (message.delivery == CompanionDirectDelivery.FAILED) "Not delivered" else "Delivery not confirmed"
+            !message.retrying -> FAILED
             // This phone's device was only busy: it is asked again within seconds, and nothing has failed yet (I-320).
             message.heldSinceMillis > 0L && !message.missedAck -> SENDING
             startingAgain -> FAILED_RETRYING

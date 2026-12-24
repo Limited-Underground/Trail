@@ -73,7 +73,7 @@ class V1DirectReceiptTest {
             m.messages(alice).map(V1DirectChatRules::deliveryText))
         now += 1
         val after = m.messages(alice)
-        assertEquals(listOf("Not delivered", "Delivery not confirmed", "Sending…"),
+        assertEquals(listOf("Failed sending.", "Failed sending.", "Sending…"),
             after.map(V1DirectChatRules::deliveryText))
         assertTrue(after.none { it.retrying })
         assertTrue(after.all { it.gaveUp })
@@ -154,7 +154,7 @@ class V1DirectReceiptTest {
         assertNull(m.resendDue(alice))
         val gone = m.messages(alice).single()
         assertTrue(gone.gaveUp)
-        assertEquals("Not delivered", V1DirectChatRules.deliveryText(gone))
+        assertEquals("Failed sending.", V1DirectChatRules.deliveryText(gone))
     }
 
     @Test
