@@ -423,6 +423,7 @@ def test_contract() -> None:
         "main/direct_trust_storage.cpp",
         "main/direct_trust_storage.hpp",
         # D-337: a member board's waiting group leave.
+        "main/group_ended_storage.hpp",
         "main/group_leave_storage.hpp",
         "main/companion_public_profile_storage.cpp",
         "main/companion_public_profile_storage.hpp",

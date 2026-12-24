@@ -1640,7 +1640,14 @@ void test_end_progress_survives_a_restart() {
     w.run(5);
     progress = a.messenger->end_progress(kGroup);
     expect(progress && progress->total == 1 && progress->delivered == 1, "still 1 of 1 after the restart");
+    // Clear erases the group's roster first, then its records. The member back
+    // in range afterwards must not bring the record back.
+    a.port->held = false;
     expect(a.messenger->forget_outbound(kGroup), "the group is forgotten");
+    w.drop_to_second = false;
+    w.run(80);
+    w.drop_to_second = true;
+    a.port->hold(ended);
     a.save();
     a.restart();
     w.run(5);

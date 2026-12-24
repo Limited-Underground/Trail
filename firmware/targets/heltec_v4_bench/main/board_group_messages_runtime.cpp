@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cstring>
 #include <new>
+#include <string_view>
 
 #include "companion_group_runtime.hpp"
+#include "group_ended_storage.hpp"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "nvs.h"
@@ -222,6 +224,9 @@ void BoardGroupMessagesRuntime::log_introduced(const Introducer::Counters& befor
              static_cast<unsigned>(after.storage_errors), stack);
 }
 
+// The factory reset erases this namespace by the target's own name for it.
+static_assert(std::string_view(targets::heltec_v4_bench::kGroupEndedNvsNamespace) == delivery::kGroupEndedNvsNamespace &&
+              std::string_view(targets::heltec_v4_bench::kGroupEndedNvsKey) == delivery::kGroupEndedNvsKey);
 // I-499: the write is committed with its own handle, so commit() has nothing left.
 BoardGroupMessagesRuntime::EndedStorage::Error BoardGroupMessagesRuntime::EndedStorage::read_blob(
     const char*, const char* space, const char* key, std::uint8_t* out, std::size_t capacity, std::size_t& size) {

@@ -1,10 +1,10 @@
 #include "heltec_v4_factory_reset_storage.hpp"
 #include "companion_public_profile_storage.hpp"
 #include "companion_location_sharing_storage.hpp"
+#include "group_ended_storage.hpp"
 #include "group_leave_storage.hpp"
 #include "group_nearby_storage.hpp"
 #include "direct_trust_storage.hpp"
-#include "opentrail/group_ended_progress.hpp"
 
 #include <array>
 #include <cstddef>
@@ -70,7 +70,7 @@ constexpr std::array<const char*, 13> kConfirmationResetNamespaces{
     "ot216_ia", "ot216_ib", "ot216_ta", "ot216_tb",
     "ot216_ra", "ot216_rb", "ot216_boot",
     kCompanionLocationSharingNvsNamespace, kDirectTrustNvsNamespace, kGroupLeaveNvsNamespace,
-    kGroupNearbyNvsNamespace, delivery::kGroupEndedNvsNamespace};
+    kGroupNearbyNvsNamespace, kGroupEndedNvsNamespace};
 
 KeyPresence find_key(nvs_handle_t handle, const char* key) {
     nvs_type_t type = NVS_TYPE_ANY;
