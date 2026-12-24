@@ -27,6 +27,9 @@
 #include "companion_v1_heltec_adapters.hpp"
 #include "heltec_startup_display.hpp"
 #include "heltec_enrollment_identity_owner.hpp"
+#if OPENTRAIL_GATEWAY && OPENTRAIL_BOARD_THINKNODE_G3
+#include "first_enrollment_identity.hpp"
+#endif
 #include "heltec_v4_factory_reset_storage.hpp"
 #include "esp_err.h"
 #include "esp_random.h"
@@ -676,14 +679,30 @@ public:
         const bool owner_unowned =
             owner_restored.phase ==
             CompanionV1BondOwnerPhase::closed_unowned;
-        if (owner_unowned !=
-            (reset_restored.phase ==
-             DeviceFactoryResetPhase::idle_unowned)) {
+        const bool board_blank =
+            reset_restored.phase == DeviceFactoryResetPhase::idle_unowned;
+        // D-396: a board without a screen never has a phone owner, yet keeps
+        // its identity and groups. No Bluetooth bond may exist beside them.
+        const auto server_run_board = [] {
+            if constexpr (board_has_display(kBuiltBoard)) return false;
+            const auto bonds = g_factory_reset_bonds->inspect_empty();
+            return bonds.error == DeviceFactoryResetPortError::none &&
+                   bonds.verified_absent;
+        };
+        if (owner_unowned != board_blank &&
+            !(owner_unowned && server_run_board())) {
             return fail_security_configuration(9);
         }
 #if !OPENTRAIL_CONFIRMATION_EVALUATION
         // Reset restoration is complete and the serialization lock is held.
         // No BLE host task exists yet. Optional identity faults do not disable BLE.
+#if OPENTRAIL_GATEWAY && OPENTRAIL_BOARD_THINKNODE_G3
+        // This board cannot pair, so its first start makes its identity.
+        if (g_setup_random != nullptr) {
+            (void)opentrail::targets::heltec_v4_bench::ensure_first_enrollment_identity(
+                *g_setup_random, board_blank);
+        }
+#endif
         (void)opentrail::targets::heltec_v4_bench::load_retained_enrollment_identity();
 #endif
         g_boot_unowned = owner_unowned;
@@ -1584,7 +1603,8 @@ CompanionBleRuntimeError start_companion_nimble_runtime(
     static opentrail::targets::heltec_v4_bench::
         HeltecV4FactoryResetNimbleBondStorage reset_bonds;
     static DeviceFactoryResetExecutor reset_executor{
-        reset_marker, reset_user_domain, reset_bonds};
+        reset_marker, reset_user_domain, reset_bonds,
+        !board_has_display(kBuiltBoard)};
     static CompanionFactoryResetActionAuthority reset_action_authority{
         reset_executor};
     static CompanionRequestCoordinator request_coordinator{
@@ -1832,6 +1852,15 @@ ui::SetupCode companion_nimble_unowned_setup_code() {
 std::uint8_t companion_nimble_security_failure_stage() {
     return g_security_configuration_failure_stage.load(
         std::memory_order_acquire);
+}
+
+const char* companion_first_identity_result() {
+#if OPENTRAIL_GATEWAY && OPENTRAIL_BOARD_THINKNODE_G3
+    using namespace opentrail::targets::heltec_v4_bench;
+    return first_identity_name(first_enrollment_identity_result());
+#else
+    return "not-run";
+#endif
 }
 
 std::uint8_t companion_nimble_security_failure_detail() {

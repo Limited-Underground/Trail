@@ -25,6 +25,10 @@ public:
     struct ReadStats { std::uint32_t cache_hits, nvs_reads; };
     ReadStats read_stats() const { return {cache_hits_, nvs_reads_}; }
     void reset_read_stats() { cache_hits_ = 0; nvs_reads_ = 0; }
+    // True only when no identity namespace was ever made in NVS and no reset is
+    // under way. NVS drops an entry it finds damaged, so an empty namespace may
+    // once have held an identity: that is not "never used". Reads only.
+    static bool never_used();
     // Terminal for the RAM copy: wipes it (the record holds the private seed) and
     // never fills it again. Called when the owning identity is retired, including
     // reset containment (review of I-068).

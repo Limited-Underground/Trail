@@ -71,6 +71,8 @@ internal const val PEOPLE_SEARCH_MILLIS = 12_000L
 internal enum class V1RestartStep {
     ASKED, ASK_TAKEN, ASK_REFUSED, ASK_NEEDS_CHAT, ASK_LOST, ANSWERED, NO_ANSWER, NO_REQUEST,
     START_READ, START_NOT_ASKED, START_BUSY, LINK_CHANGED, CONNECTED, NOT_CONNECTED,
+    /** I-511: the other device was heard in the chat before the restart got going, so the restart was dropped. */
+    CHAT_BACK,
 }
 
 internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
@@ -121,6 +123,11 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     /** I-373: the contact of a restart this phone runs by itself, while it runs. */
     val quietRestartKey: ByteArray? get() = againContact?.key?.takeIf { againQuiet && againActive }
 
+    /** I-511: the contact of a quiet restart that has not begun setting the chat up yet. */
+    val quietAskingKey: ByteArray? get() = againContact?.key?.takeIf { againQuiet && again is V1StartAgain.Asking }
+    /** I-511: hears that a quiet restart of the chat with this key ended, however it ended. */
+    internal var quietEnded: (ByteArray) -> Unit = {}
+
     internal fun log(value: V1RestartStep) { runCatching { step(value) } }
 
     fun state(contacts: List<MeshTrailContact>) = V1PeopleNearbyState(
@@ -156,6 +163,7 @@ internal class V1PeopleNearby(private val elapsedMillis: () -> Long) {
     fun againEnded(started: Boolean) {
         val name = again?.name ?: return
         log(if (started) V1RestartStep.CONNECTED else V1RestartStep.NOT_CONNECTED)
+        if (againQuiet) againContact?.let { quietEnded(it.key) }
         again = if (againQuiet) null else if (started) V1StartAgain.Started(name) else V1StartAgain.NotReached(name)
         againContact = null
         againOut = false
