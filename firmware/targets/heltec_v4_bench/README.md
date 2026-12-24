@@ -402,6 +402,8 @@ be signed with `espsecure sign-data --version 2` before they are written.
 Release flags such as log levels and the remaining
 security steps come later in
 [the production security plan](../../../docs/firmware/PRODUCTION_SECURITY_PLAN.md).
+The `OPENTRAIL_EFUSE_REHEARSAL` build (step 4) is in
+[Rehearsal with virtual eFuses](../../../docs/firmware/EFUSE_REHEARSAL.md).
 
 ## Heltec V4.2 and V4.3
 
