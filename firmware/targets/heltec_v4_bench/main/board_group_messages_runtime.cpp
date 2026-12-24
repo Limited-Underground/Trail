@@ -614,6 +614,7 @@ void BoardGroupMessagesRuntime::text_dropped(std::uint64_t group, std::uint32_t 
     switch (reason) {
     case TextDrop::pair_ended: why = "pair ended"; break;
     case TextDrop::left_group: why = "member left the group"; break;
+    case TextDrop::group_ended: why = "group ended"; break;
     case TextDrop::added_again: why = "member added again since"; break;
     case TextDrop::expired: why = "waited 24 h"; break;
     case TextDrop::expired_unreadable: why = "waited 24 h, pair records unreadable"; break;

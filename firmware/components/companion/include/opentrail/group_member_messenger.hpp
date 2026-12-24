@@ -108,6 +108,7 @@ public:
     enum class TextDrop : std::uint8_t {
         pair_ended,          // the pair with that member ended or was replaced
         left_group,          // the roster no longer lists that member
+        group_ended,         // the admin ended the group
         added_again,         // removed and added again after the text was written
         expired,             // waited kSentLifetimeMs
         expired_unreadable,  // the same, with the pair records unreadable at the end

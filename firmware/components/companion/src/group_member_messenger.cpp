@@ -1088,7 +1088,10 @@ void GroupMemberMessenger::take_want(std::size_t pair, std::uint32_t number) {
         for (std::size_t r = 0; r < sent->count; ++r)
             if (sent->positions[r] == pair)
                 same = std::equal(sent->peers[r].begin(), sent->peers[r].end(), state.peer.begin());
-        if (same) {
+        // I-518: not for a member removed since, nor in an ended group.
+        GroupMemberView view{};
+        const bool gone = cached_view(state.group, view) && (view.ended || !listed(view, state.peer));
+        if (same && !gone) {
             // Still kept for this member: it goes again (a failed recipient,
             // its pair since made again with the same member, counts again).
             sent->failed &= ~bit;
@@ -1331,19 +1334,17 @@ void GroupMemberMessenger::settle_sent() {
                 return std::equal(who.begin(), who.end(), key.begin());
             };
             const auto is_pair = [&](const Pair& p) { return p.used && p.group == s.group && is_member(p.peer); };
-            if (s.positions[r] < kQrPairs) {
-                // Its pair ended while the board was off or could not look.
-                if (local_readable_ && pairs_readable_ && !is_pair(pairs_[s.positions[r]]))
-                    drop_text(i, bit, GroupMessengerPort::TextDrop::pair_ended);
-                continue;
-            }
-            // Two members: no pair now means a rekey is under way, unless the
-            // signed roster says that member is gone.
+            // The signed roster says who is waited for. The admin keeps its QR
+            // pair with a member it removed, so the pair alone does not tell.
             GroupMemberView view{};
             if (cached_view(s.group, view)) {
                 const auto end = view.members.begin() + view.member_count;
                 const auto at = std::find_if(view.members.begin(), end, is_member);
-                if (at == end || view.ended) {
+                if (view.ended) {
+                    drop_text(i, bit, GroupMessengerPort::TextDrop::group_ended);
+                    continue;
+                }
+                if (at == end) {
                     drop_text(i, bit, GroupMessengerPort::TextDrop::left_group);
                     continue;
                 }
@@ -1352,6 +1353,13 @@ void GroupMemberMessenger::settle_sent() {
                     continue;
                 }
             }
+            if (s.positions[r] < kQrPairs) {
+                // Its pair ended while the board was off or could not look.
+                if (local_readable_ && pairs_readable_ && !is_pair(pairs_[s.positions[r]]))
+                    drop_text(i, bit, GroupMessengerPort::TextDrop::pair_ended);
+                continue;
+            }
+            // Two members: no pair now means a rekey is under way.
             const auto found = std::find_if(pairs_.begin() + kQrPairs, pairs_.end(), is_pair);
             if (found == pairs_.end()) continue;
             const auto position = static_cast<std::uint8_t>(found - pairs_.begin());
