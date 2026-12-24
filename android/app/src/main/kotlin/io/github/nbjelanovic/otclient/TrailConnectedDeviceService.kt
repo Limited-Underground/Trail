@@ -143,6 +143,7 @@ class TrailConnectedDeviceService : Service() {
             val confirmationClock = { android.os.SystemClock.elapsedRealtime() }
             val evaluationConfirmation = application is EvaluationGroupConfirmationOptIn
             val operationLog = MeshTrailOperationLogging.from(applicationContext)
+            val groupNames = AndroidV1GroupNames(applicationContext)
             val runtime = BleCompanionRuntime(
                 facade = facade,
                 scheduler = scheduler,
@@ -160,12 +161,13 @@ class TrailConnectedDeviceService : Service() {
                 directChatStore = V1DirectChatStore.process,
                 // D-309 (I-249): Device > Disconnect lasts until the person asks to connect.
                 stayDisconnected = AndroidStayDisconnectedChoice(applicationContext),
+                // I-501: without a record of its own the app asks the device whether it runs the group.
+                groupAdministratorKnown = { groupNames.administrator(it) != null },
             ).apply {
                 // Task 3 (D-221 Q-8): one notification per newly received message or status.
                 val notifications = AndroidV1MessageNotifications(applicationContext)
                 attachTextOutbox(AndroidV1TextOutboxStorage(applicationContext), notifications::show)
                 // Task 5: one notification per received group text, named with the phone's group names.
-                val groupNames = AndroidV1GroupNames(applicationContext)
                 attachGroupChat { message -> notifications.showGroup(message, boardGroupState(), groupNames) }
                 // Task 6: one notification per text received in a chat outside a group.
                 attachDirectChat { chat, message -> notifications.showDirect(chat, message) }

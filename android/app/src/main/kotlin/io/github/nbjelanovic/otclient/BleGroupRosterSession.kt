@@ -34,6 +34,8 @@ internal class BleGroupRosterSession(
     private val send: (UInt, ByteArray) -> Boolean,
     private val changed: () -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
+    /** I-501: the device can say whether it administers this group, and the phone has no record of its own. */
+    private val asksAdministrator: (ULong) -> Boolean = { false },
 ) {
     private data class Pending(val exchange: UInt, val operation: CompanionGroupOperation)
     private data class Readback(
@@ -64,6 +66,9 @@ internal class BleGroupRosterSession(
     private var issued: V1BoardGroupInvite? = null
     // I-159: groups whose members' pair states are still to be read.
     private val pairsQueue = ArrayDeque<ULong>()
+    // I-501: groups the device is still to be asked about (is it their administrator), after the pair states.
+    private val administratorQueue = ArrayDeque<ULong>()
+    private var administratorAsked: ULong? = null
     // I-425: groups whose Leave the device took on this connection, until a read shows them no longer live.
     private val leaving = mutableSetOf<ULong>()
     // I-432: the "accepted the invitation" note, until the device says how the join ended.
@@ -80,6 +85,7 @@ internal class BleGroupRosterSession(
         CompanionGroupOperation.LEAVE_GROUP -> CompanionFeature.MEMBER_LEAVE
         CompanionGroupOperation.END_GROUP, CompanionGroupOperation.FORGET_GROUP -> CompanionFeature.END_FORGET_GROUP
         CompanionGroupOperation.GROUP_DELIVERY -> CompanionFeature.GROUP_END_PROGRESS
+        CompanionGroupOperation.GROUP_ADMIN -> CompanionFeature.GROUP_ADMIN
         else -> null
     }
 
@@ -246,6 +252,10 @@ internal class BleGroupRosterSession(
             pairsRead(result)
             return true
         }
+        if (request.operation == CompanionGroupOperation.GROUP_ADMIN) {
+            administratorRead(result)
+            return true
+        }
         if (request.operation == CompanionGroupOperation.GROUP_DELIVERY) {
             endProgressRead(result)
             return true
@@ -272,11 +282,13 @@ internal class BleGroupRosterSession(
 
     fun lost(exchange: UInt) {
         if (pending?.exchange != exchange || !isCurrent()) return
-        if (pending?.operation == CompanionGroupOperation.GROUP_PAIRS) {
-            // A lost pair-state read changes nothing; the next refresh asks again.
+        if (pending?.operation == CompanionGroupOperation.GROUP_PAIRS ||
+            pending?.operation == CompanionGroupOperation.GROUP_ADMIN) {
+            // A lost pair-state or administrator read changes nothing; the next refresh asks again.
             pending = null
             intent = null
             pairsQueue.clear()
+            administratorQueue.clear()
             return
         }
         if (pending?.operation == CompanionGroupOperation.JOIN_PROGRESS ||
@@ -370,7 +382,7 @@ internal class BleGroupRosterSession(
     }
 
     private fun askPairs() {
-        val group = pairsQueue.removeFirstOrNull() ?: return
+        val group = pairsQueue.removeFirstOrNull() ?: return askAdministrator()
         val payload = CompanionGroupConfigurationCodec.groupPairs(group) ?: return askPairs()
         val exchange = allocate() ?: return pairsQueue.clear()
         val request = Pending(exchange, CompanionGroupOperation.GROUP_PAIRS)
@@ -402,6 +414,37 @@ internal class BleGroupRosterSession(
         if (waiting != null) pairsQueue.clear() else askPairs()
     }
 
+    /**
+     * I-501: without this phone's own record (app data cleared, a new phone) only the device knows whether it is the
+     * group's administrator. Read-only, like the pair states; no answer leaves it unknown until the next roster read.
+     */
+    private fun askAdministrator() {
+        val group = administratorQueue.removeFirstOrNull() ?: return
+        val payload = CompanionGroupConfigurationCodec.groupAdmin(group) ?: return askAdministrator()
+        val exchange = allocate() ?: return administratorQueue.clear()
+        val request = Pending(exchange, CompanionGroupOperation.GROUP_ADMIN)
+        intent = V1BoardGroupAction.PairStates
+        administratorAsked = group
+        pending = request
+        val written = try { send(exchange, payload) } catch (_: Exception) { false }
+        if (!written && pending === request) {
+            pending = null
+            intent = null
+            administratorQueue.clear()
+        }
+    }
+
+    private fun administratorRead(result: CompanionGroupResult?) {
+        intent = null
+        val answer = result?.takeIf { it.status == CompanionGroupStatus.OK }?.admin
+        if (answer != null && answer.groupId == administratorAsked) {
+            state = state.copy(administers = state.administers + (answer.groupId to answer.administrator))
+            changed()
+        }
+        // A tapped action goes first; the roster read after it asks about the remaining groups again.
+        if (waiting != null) administratorQueue.clear() else askAdministrator()
+    }
+
     /** #581 review: the kept action never goes; the notice says why. */
     fun dropWaiting(notice: String) {
         if (waiting == null) return
@@ -412,6 +455,7 @@ internal class BleGroupRosterSession(
 
     fun close() {
         pairsQueue.clear()
+        administratorQueue.clear()
         waiting = null
         clearTransaction()
         confirmed = emptyList()
@@ -576,6 +620,9 @@ internal class BleGroupRosterSession(
         val invite = issued.takeIf { intent is V1BoardGroupAction.Invite }
         val created = match?.groupId?.takeIf { intent is V1BoardGroupAction.Create }
         clearTransaction()
+        // I-501: what the device said stays while it holds the group. It administers a group it just created.
+        val administers = (state.administers + listOfNotNull(created?.let { it to true }))
+            .filterKeys { id -> confirmed.any { it.summary.groupId == id } }
         state = V1BoardGroupState(
             supported = true,
             available = true,
@@ -586,7 +633,10 @@ internal class BleGroupRosterSession(
             joinProgress = state.joinProgress,
             createdGroup = created,
             leaving = stillLeaving(),
+            administers = administers,
         )
+        administratorQueue.clear()
+        confirmed.map { it.summary.groupId }.filterTo(administratorQueue) { it !in administers && asksAdministrator(it) }
         changed()
         startPairs()
     }
@@ -644,7 +694,7 @@ internal class BleGroupRosterSession(
         }
         clearTransaction()
         confirmed = emptyList()
-        state = V1BoardGroupState(supported = true, notice = notice)
+        state = V1BoardGroupState(supported = true, notice = notice, administers = state.administers)
         changed()
     }
 
