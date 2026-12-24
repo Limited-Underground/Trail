@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A walked way from a start point up to a place marker. All of it is inside the middle circle (66 of 108) that no launcher cuts off. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M36,72C50,78 56,72 50,65C44,58 52,56 65,61" />
+    <path android:fillColor="#FFFFFF" android:pathData="M36,72m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0" />
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+        android:pathData="M65,61C58,51 53,46 53,39a12,12 0,1 1,24 0C77,46 72,51 65,61ZM65,34a5,5 0,1 0,0 10a5,5 0,1 0,0 -10Z" />
+</vector>

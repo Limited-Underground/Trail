@@ -31,6 +31,14 @@ enum class Family : std::uint8_t {
 };
 inline constexpr std::size_t kFamilyCount = 9;
 
+// For bench logs.
+[[nodiscard]] constexpr const char* name(Family family) {
+    constexpr const char* kNames[kFamilyCount] = {"unknown", "link_test", "discovery", "pairing", "qr_join",
+                                                  "qr_noise", "introduced_pairs", "f5_rekey", "pair_packet"};
+    const auto i = static_cast<std::size_t>(family);
+    return i < kFamilyCount ? kNames[i] : kNames[0];
+}
+
 struct FrameVersion {
     Family family{Family::unknown};
     std::uint8_t version{0};  // as on the air
@@ -78,6 +86,17 @@ inline constexpr std::uint8_t kPairPacketVersion = 1;
         if (frame[2] == static_cast<std::uint8_t>(m.a) && frame[3] == static_cast<std::uint8_t>(m.b))
             return {m.family, frame[4], m.spoken};
     return {};
+}
+
+// The frame's own type where its header has one in the clear, else 0: people
+// nearby and pairing in the low nibble, Packet-v1 at [3]. For bench logs.
+[[nodiscard]] inline std::uint8_t frame_type(const std::uint8_t* frame, std::size_t size) {
+    switch (classify(frame, size).family) {
+    case Family::discovery:
+    case Family::pairing: return static_cast<std::uint8_t>(frame[2] & 0x0f);
+    case Family::pair_packet: return frame[3];
+    default: return 0;
+    }
 }
 
 // Frames from newer partners, per family, for the board's log and the phone.

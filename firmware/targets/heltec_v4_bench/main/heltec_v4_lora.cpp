@@ -18,14 +18,32 @@ const Module::RfSwitchMode_t kFemModes[] = {
     {Module::MODE_TX, {1, 1, 1, 0, 0}},
     END_OF_MODE_TABLE,
 };
-constexpr int kDio1Pin = 14;
-constexpr int kNssPin = 8;
-constexpr int kBusyPin = 13;
+// G3: the LR1262 RF switch supply (VDD_SW) on in receive and transmit, off
+// in standby; DIO2 selects transmit or receive (RadioLib's begin() sets DIO2
+// as the RF switch).
+constexpr std::uint32_t kG3SwitchPins[Module::RFSWITCH_MAX_PINS] = {
+    static_cast<std::uint32_t>(kG3RfSwitchSupplyGpio), RADIOLIB_NC, RADIOLIB_NC, RADIOLIB_NC, RADIOLIB_NC};
+const Module::RfSwitchMode_t kG3SwitchModes[] = {
+    {Module::MODE_IDLE, {0, 0, 0, 0, 0}},
+    {Module::MODE_RX, {1, 0, 0, 0, 0}},
+    {Module::MODE_TX, {1, 0, 0, 0, 0}},
+    END_OF_MODE_TABLE,
+};
+constexpr bool kG3 = kBuiltBoard == HeltecBoard::thinknode_g3;
+constexpr RadioPins kPins = radio_pins(kBuiltBoard);
+constexpr int kDio1Pin = kPins.dio1;
+constexpr int kNssPin = kPins.nss;
+constexpr int kBusyPin = kPins.busy;
 constexpr std::int64_t kBusyTimeoutUs = 20'000;
 // V4.3: the same SX1262 wiring as V4.2 (the two schematics, PINMAP.md).
-static_assert(HV43_GPIO_LORA_NSS == kNssPin && HV43_GPIO_LORA_DIO1 == kDio1Pin &&
-              HV43_GPIO_LORA_BUSY == kBusyPin && HV43_GPIO_LORA_RST == 12 &&
-              HV43_GPIO_LORA_SCK == 9 && HV43_GPIO_LORA_MISO == 11 && HV43_GPIO_LORA_MOSI == 10);
+static_assert(HV43_GPIO_LORA_NSS == kHeltecRadioPins.nss && HV43_GPIO_LORA_DIO1 == kHeltecRadioPins.dio1 &&
+              HV43_GPIO_LORA_BUSY == kHeltecRadioPins.busy && HV43_GPIO_LORA_RST == kHeltecRadioPins.reset &&
+              HV43_GPIO_LORA_SCK == kHeltecRadioPins.sck && HV43_GPIO_LORA_MISO == kHeltecRadioPins.miso &&
+              HV43_GPIO_LORA_MOSI == kHeltecRadioPins.mosi);
+// G3: the RF switch supply is none of the radio's own pins.
+constexpr std::uint64_t kG3FrontEndMask = 1ULL << kG3RfSwitchSupplyGpio;
+static_assert(kG3RfSwitchSupplyGpio != kG3RadioPins.nss && kG3RfSwitchSupplyGpio != kG3RadioPins.dio1 &&
+              kG3RfSwitchSupplyGpio != kG3RadioPins.reset && kG3RfSwitchSupplyGpio != kG3RadioPins.busy);
 // V4.3 front-end outputs. GPIO46 (V4.2 CPS) is never one of them.
 constexpr std::uint64_t kV43FrontEndMask =
     (1ULL << HV43_GPIO_VFEM_CTRL) | (1ULL << HV43_GPIO_PA_CSD) | (1ULL << HV43_GPIO_PA_CTX);
@@ -64,6 +82,10 @@ constexpr unsigned kMaximumBackoffs = 3;
 void HeltecV4Lora::fem_off() {
     if constexpr (kBuiltBoard == HeltecBoard::v4_3) {
         front_end_.fault();
+        return;
+    }
+    if constexpr (kG3) {
+        (void)gpio_set_level(static_cast<gpio_num_t>(kG3RfSwitchSupplyGpio), 0);
         return;
     }
     for (const auto pin : {7, 2, 46}) {
@@ -138,12 +160,15 @@ bool HeltecV4Lora::start() {
         ESP_LOGE("lora_link", "radio refused: built for %s, board check %s",
                  board_name(kBuiltBoard),
                  !board_checked_ ? "not run"
+                 : kG3 ? (g3_memory_ ? "found G3 memory" : "found other memory (not a G3)")
                  : probed_board_ == heltec_v43::BoardIdentity::heltec_v43 ? "found heltec-v4.3"
                                                                           : "found not heltec-v4.3");
         return false;
     }
     gpio_config_t config{};
-    config.pin_bit_mask = kBuiltBoard == HeltecBoard::v4_3 ? kV43FrontEndMask : kV42FrontEndMask;
+    config.pin_bit_mask = kG3                                ? kG3FrontEndMask
+                          : kBuiltBoard == HeltecBoard::v4_3 ? kV43FrontEndMask
+                                                             : kV42FrontEndMask;
     config.mode = GPIO_MODE_OUTPUT;
     config.pull_up_en = GPIO_PULLUP_DISABLE;
     config.pull_down_en = GPIO_PULLDOWN_DISABLE;
@@ -158,6 +183,9 @@ bool HeltecV4Lora::start() {
         // RadioLib switch table: RadioLib's begin() sets DIO2 as the RF
         // switch (CPS), and this driver sequences Vfem, CSD and CTX itself.
         front_end_.hold();
+    } else if constexpr (kG3) {
+        fem_off();
+        module_.setRfSwitchTable(kG3SwitchPins, kG3SwitchModes);
     } else {
         fem_off();
         module_.setRfSwitchTable(kFemPins, kFemModes);
@@ -185,6 +213,10 @@ bool HeltecV4Lora::start() {
                  "(highest setting passed on board C, 2026-12-09; I-243)",
                  board_name(kBuiltBoard), static_cast<int>(profile.power_dbm),
                  static_cast<int>(kV43TestedCapDbm));
+    }
+    if constexpr (kG3) {
+        ESP_LOGI("lora_link", "board=%s radio=lr1262 tx_setpoint_dbm=%d",
+                 board_name(kBuiltBoard), static_cast<int>(profile.power_dbm));
     }
     running_ = true;
     last_error_ = radio::RadioError::none;
@@ -340,6 +372,7 @@ void HeltecV4Lora::service(std::uint64_t now_ms) {
     //    (review F5: a latched TX_DONE serviced late is a completion, not a
     //    fault). Only a missing completion past the limit is a device fault.
     if (transmitting_) {
+        next_noise_ms_ = now_ms + kNoiseMs;
         const bool dio1 = gpio_get_level(static_cast<gpio_num_t>(kDio1Pin)) != 0;
         const bool expired = now_ms - tx_started_ms_ >= kMaximumTransmitMs;
         if (!dio1 && !expired) return;
@@ -361,6 +394,20 @@ void HeltecV4Lora::service(std::uint64_t now_ms) {
         if (!take_received_frame(irq, now_ms)) return;
         if (!ok(radio_.finishReceive())) return;
         (void)arm_receive();
+        next_noise_ms_ = now_ms + kNoiseMs;
+        return;
+    }
+
+    // 3. Receiving with no packet waiting: read the channel's noise now and then
+    //    (bench builds). One short SPI read; the receiver keeps listening.
+    if (!measure_noise_) return;
+    if (!receiving_) {
+        next_noise_ms_ = now_ms + kNoiseMs;
+    } else if (now_ms >= next_noise_ms_) {
+        next_noise_ms_ = now_ms + kNoiseMs;
+        std::uint8_t raw = 0;
+        if (!ok(module_.SPIreadStream(RADIOLIB_SX126X_CMD_GET_RSSI_INST, &raw, 1))) return;
+        noise_.add(raw);
     }
 }
 

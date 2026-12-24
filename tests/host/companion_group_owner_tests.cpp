@@ -1729,6 +1729,32 @@ void pair_codec_round_trips() {
     pairs_with_count.pairs.entries[0].coming = 1;
     CHECK(encode_group_configuration_result(pairs_with_count, wire.data(), wire.size()).error !=
           ConfigurationCodecError::none);
+    // I-501: Group Admin, the group and one byte.
+    GroupConfigurationCommand admin_command{Operation::group_admin};
+    admin_command.text.group_id = 5;
+    encoded = encode_group_configuration_command(admin_command, wire.data(), wire.size());
+    CHECK(encoded.error == ConfigurationCodecError::none && encoded.encoded_bytes == 16);
+    decoded = decode_group_configuration_command(wire.data(), encoded.encoded_bytes);
+    CHECK(decoded.error == ConfigurationCodecError::none && decoded.value.operation == Operation::group_admin &&
+          decoded.value.text == admin_command.text);
+    GroupConfigurationResult role{Operation::group_admin, Status::ok};
+    role.pairs.group_id = 5;
+    for (const bool is_admin : {false, true}) {
+        role.pairs.admin = is_admin;
+        out = encode_group_configuration_result(role, wire.data(), wire.size());
+        CHECK(out.error == ConfigurationCodecError::none && out.encoded_bytes == 17 && wire[16] == (is_admin ? 1 : 0));
+        back = decode_group_configuration_result(wire.data(), out.encoded_bytes);
+        CHECK(back.error == ConfigurationCodecError::none && back.value.pairs == role.pairs);
+    }
+    wire[16] = 2;
+    CHECK(decode_group_configuration_result(wire.data(), 17).error != ConfigurationCodecError::none);
+    CHECK(decode_group_configuration_result(wire.data(), 16).error != ConfigurationCodecError::none);
+    role.pairs.count = 1;
+    CHECK(encode_group_configuration_result(role, wire.data(), wire.size()).error != ConfigurationCodecError::none);
+    auto pairs_with_admin = listed;
+    pairs_with_admin.pairs.admin = true;
+    CHECK(encode_group_configuration_result(pairs_with_admin, wire.data(), wire.size()).error !=
+          ConfigurationCodecError::none);
     // Pair fields on other results are refused.
     GroupConfigurationResult sent{Operation::send_group_text, Status::ok};
     sent.delivery = {5, 9, 2, 0, 0, 1};
@@ -1904,6 +1930,16 @@ void member_leave_and_removal() {
     const auto held = joiner.execute(joiner.owner, read_roster(0));
     CHECK(held.status == Status::ok && held.fragment.state == ReadState::active);
 
+    // I-501: each board says whether it administers the group.
+    GroupConfigurationCommand who{Operation::group_admin};
+    who.text.group_id = group;
+    const auto by_admin = admin.execute(admin.owner, who), by_member = joiner.execute(joiner.owner, who);
+    CHECK(by_admin.status == Status::ok && by_admin.pairs.group_id == group && by_admin.pairs.admin);
+    CHECK(by_member.status == Status::ok && by_member.pairs.group_id == group && !by_member.pairs.admin);
+    who.text.group_id = group + 1;
+    CHECK(admin.execute(admin.owner, who).status == Status::missing);
+    who.text.group_id = group;
+
     const GroupConfigurationCommand leave{Operation::leave_group, 0, held.scope};
     const auto asked = joiner.execute(joiner.owner, leave);
     CHECK(asked.status == Status::ok && asked.scope == held.scope);
@@ -1934,6 +1970,9 @@ void member_leave_and_removal() {
     // Roster 3 reaches the member: it shows the group removed.
     CHECK(joiner.owner.offer_member_roster(group, admin.platform.signer.key, bytes.data(), size));
     CHECK(joiner.execute(joiner.owner, read_roster(0)).fragment.state == ReadState::distrusted);
+    // I-501: also for a group no longer active.
+    const auto removed = joiner.execute(joiner.owner, who);
+    CHECK(removed.status == Status::ok && !removed.pairs.admin);
 }
 
 // I-158 (D-231): the admin ends the group; its board still hands the signed
