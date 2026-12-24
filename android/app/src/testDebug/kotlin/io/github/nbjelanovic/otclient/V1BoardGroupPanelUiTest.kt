@@ -195,6 +195,35 @@ class V1BoardGroupPanelUiTest {
         ui.runOnIdle { assertEquals(listOf<V1BoardGroupAction>(V1BoardGroupAction.StopTrust(group)), actions) }
     }
 
+    /** I-501: with this phone's record lost, the device's own answer decides between Group settings and Leave. */
+    @Test fun withoutThisPhonesRecordTheDeviceSaysWhoAdministersTheGroup() {
+        val group = sampleRoster().copy(name = "Crew")
+        val state = mutableStateOf(readState(group).copy(administers = mapOf(GROUP to true)))
+        show(state, mutableListOf())
+        openGroup("Crew")
+        ui.onNodeWithText("Leave group").assertDoesNotExist()
+        ui.onNodeWithText("Group settings").performClick()
+        ui.onNodeWithText(GROUP_END).performScrollTo().assertExists()
+        // The settings page stays open through a read; a device that says no closes it and offers Leave.
+        ui.runOnIdle { state.value = state.value.copy(administers = mapOf(GROUP to false)) }
+        ui.onNodeWithText("Leave group").performScrollTo().assertExists()
+        ui.onNodeWithText("Group settings").assertDoesNotExist()
+        // This phone's own record goes first.
+        assertEquals(true, V1GroupNameRules.administrator(GROUP, Names().also { it.save(GROUP, "Crew", true) }, state.value))
+    }
+
+    /** I-501: opening one's own invitation must not record this phone as a member of the group it administers. */
+    @Test fun ownInvitationNeverRecordsTheAdministratorAsAMember() {
+        val group = assertNotNullGroup(sampleInvite(0))
+        reviewState.value = reviewState.value.copy(administers = mapOf(group to true))
+        val (_, actions) = review(0)
+        ui.onNodeWithText("Join group").performClick()
+        ui.runOnIdle {
+            assertTrue(actions.any { it is V1BoardGroupAction.Join })
+            assertEquals(null, names.administrator(group))
+        }
+    }
+
     @Test fun administratorEndsTheGroupForEveryone() {
         // I-158 / D-231: the administrator's device ends the group for every member, after a confirmation.
         names.save(GROUP, "Crew", administrator = true)

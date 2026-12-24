@@ -41,6 +41,13 @@ internal object V1GroupNameRules {
      */
     fun shown(group: V1BoardGroupSummary?, groupId: ULong, store: V1GroupNameStore): String =
         group?.name?.let(::clean) ?: store.name(groupId) ?: FALLBACK
+
+    /**
+     * I-501: whether this phone's device administers the group: this phone's own record, else (app data cleared, a new
+     * phone) what the device said. Null while neither knows.
+     */
+    fun administrator(groupId: ULong, store: V1GroupNameStore, groups: V1BoardGroupState): Boolean? =
+        store.administrator(groupId) ?: groups.administers[groupId]
 }
 
 internal interface V1GroupNameStore {

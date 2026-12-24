@@ -40,6 +40,8 @@ internal class BleConfigurationSession(
     /** Task 6: chats outside a group, kept by the runtime across reconnects. */
     private val directChat: V1DirectChatStore? = null,
     private val onDirectReceived: (V1DirectChatEntry, V1DirectMessage) -> Unit = { _, _ -> },
+    /** I-501: this phone's own record says whether its device administers the group; the device is then not asked. */
+    private val groupAdministratorKnown: (ULong) -> Boolean = { true },
 ) {
     private val names = V1NameTransaction(V1NameAuthoritySource {
         V1NameAuthority(if(isCurrent()) V1NamePhase.READY else V1NamePhase.DISCONNECTED,context)
@@ -82,6 +84,11 @@ internal class BleConfigurationSession(
         allocate = allocate,
         send = { exchange, payload -> transmit(CompanionGroupConfigurationCodec.REQUEST_KIND, exchange, payload) },
         changed = { update(state.copy(busy = busy)) },
+        asksAdministrator = { group ->
+            val compatibility = state.compatibility
+            compatibility != null && compatibility.verdict != V1CompatibilityVerdict.CHECKING &&
+                compatibility.has(CompanionFeature.GROUP_ADMIN) && !groupAdministratorKnown(group)
+        },
         onCleared = { groupChat?.groupCleared(it) },
     ) else null
 

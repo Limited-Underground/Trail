@@ -26,6 +26,11 @@ data class V1BoardGroupState(
      * until the administrator's device takes it; its new roster then shows the group as removed here.
      */
     val leaving: Set<ULong> = emptySet(),
+    /**
+     * I-501: per group, whether this device is its administrator, as the device said. Asked only when this phone has
+     * no record of its own; [V1GroupNameRules.administrator] puts the two together.
+     */
+    val administers: Map<ULong, Boolean> = emptyMap(),
 )
 
 /**
