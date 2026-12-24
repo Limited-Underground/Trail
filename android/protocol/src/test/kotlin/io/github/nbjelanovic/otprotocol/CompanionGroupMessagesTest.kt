@@ -188,5 +188,28 @@ class CompanionGroupMessagesTest {
         assertEquals(0uL, CompanionFeature.BEFORE_VERSION_CHECK and CompanionFeature.GROUP_COMING.mask)
     }
 
+    /** I-501 Group Admin (19): the group in, the same group and one byte out (firmware #665). */
+    @Test
+    fun groupAdminSaysWhetherTheBoardIsTheAdministrator() {
+        val asked = assertNotNull(codec.groupAdmin(5uL))
+        assertContentEquals(hex("4f54474301130000" + "0500000000000000"), asked)
+        assertTrue(codec.validCommand(asked))
+        assertNull(codec.groupAdmin(0uL))
+        val yes = hex("4f54474301130000" + "0500000000000000" + "01")
+        assertEquals(CompanionGroupAdmin(5uL, true), assertNotNull(codec.decodeResult(yes)).admin)
+        assertEquals(CompanionGroupAdmin(5uL, false),
+            assertNotNull(codec.decodeResult(yes.copyOf().also { it[16] = 0 })).admin)
+        // Any other value or size, and group 0, are refused.
+        assertNull(codec.decodeResult(yes.copyOf().also { it[16] = 2 }))
+        assertNull(codec.decodeResult(yes.copyOf(16)))
+        assertNull(codec.decodeResult(yes + 0))
+        assertNull(codec.decodeResult(yes.copyOf().also { it[8] = 0 }))
+        // A board that doesn't hold the group.
+        val missing = assertNotNull(codec.decodeResult(hex("4f54474301130500")))
+        assertEquals(CompanionGroupStatus.MISSING, missing.status)
+        assertNull(missing.admin)
+        assertEquals(0uL, CompanionFeature.BEFORE_VERSION_CHECK and CompanionFeature.GROUP_ADMIN.mask)
+    }
+
     private fun hex(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 }

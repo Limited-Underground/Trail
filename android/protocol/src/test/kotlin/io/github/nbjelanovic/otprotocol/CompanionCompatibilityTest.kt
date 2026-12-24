@@ -12,10 +12,10 @@ class CompanionCompatibilityTest {
 
     @Test
     fun theAppSaysStepOneServesFromStepOneAndEveryV1Feature() {
-        assertEquals(0x1ffffuL, CompanionFeature.ALL)
+        assertEquals(0x3ffffuL, CompanionFeature.ALL)
         assertEquals(0x7fffuL, CompanionFeature.BEFORE_VERSION_CHECK)
         assertContentEquals(
-            hex("4f544356 01 000000 0100 0100 ffff010000000000"),
+            hex("4f544356 01 000000 0100 0100 ffff030000000000"),
             CompanionCompatibilityCodec.encodeRequest(),
         )
         assertEquals(CompanionCompatibilityCodec.APP, CompanionCompatibilityCodec.decodeRequest(CompanionCompatibilityCodec.encodeRequest()!!))
