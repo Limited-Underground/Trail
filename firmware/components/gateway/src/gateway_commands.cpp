@@ -580,6 +580,15 @@ std::size_t encode_event(char* out, std::size_t capacity, std::string_view id, c
     return w.done();
 }
 
+std::string_view RosterWatch::name_of(std::uint64_t group, const MemberKey& member) const {
+    for (const auto& known : known_) {
+        if (group == 0 || known.group != group) continue;
+        for (std::size_t i = 0; i < known.member_count; ++i)
+            if (known.members[i].key == member) return known.members[i].name_view();
+    }
+    return {};
+}
+
 bool RosterWatch::look(GroupPort& port, Sink& sink) {
     std::array<std::uint64_t, kGroups> groups{};
     std::size_t count = 0;
@@ -606,6 +615,10 @@ bool RosterWatch::look(GroupPort& port, Sink& sink) {
         const auto listed = [](const auto& members, std::size_t n, const MemberKey& key) {
             return std::any_of(members.begin(), members.begin() + n, [&](const MemberInfo& m) { return m.key == key; });
         };
+        // A member that stays may have a new name.
+        for (std::size_t m = 0; m < known->member_count; ++m)
+            for (std::size_t n = 0; n < info_.member_count; ++n)
+                if (info_.members[n].key == known->members[m].key) known->members[m] = info_.members[n];
         bool taken = true;
         // Each change is remembered as it is taken, so none goes twice.
         for (std::size_t m = 0; taken && m < known->member_count;) {

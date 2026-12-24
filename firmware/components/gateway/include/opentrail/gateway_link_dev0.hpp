@@ -51,8 +51,8 @@ inline constexpr std::uint64_t kPingAfterMs = 30000;
 // sender and the sender's message number, which together name one text.
 [[nodiscard]] std::size_t text_id(char* out, std::size_t capacity, std::uint64_t group, const MemberKey& sender,
                                   std::uint32_t number);
-// The name shown for a member until rosters carry names to this link:
-// "Member " and the first 4 bytes of its key in hex.
+// The name shown for a member without a roster name (I-522: with one, that is
+// sent): "Member " and the first 4 bytes of its key in hex.
 [[nodiscard]] std::size_t member_name(const MemberKey& member, char* out, std::size_t capacity);
 
 enum class ServerType : std::uint8_t { unknown, welcome, pong, ack, error, command };
