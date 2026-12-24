@@ -1424,6 +1424,22 @@ unsigned test_people_nearby_starts_keep_to_the_picked_key() {
         CHECK(guard.key_allowed(key_c) && !guard.reached_other_key(key_c) && !guard.settle(key_c));
         ++groups;
     }
+    {
+        // I-511: only a start again nobody has answered is given up, after
+        // kAgainUnansweredMs; a first chat waits for the person as before.
+        constexpr auto wait = d::DiscoveryPairingGuard::kAgainUnansweredMs;
+        d::DiscoveryPairingGuard guard;
+        auto start = start_for(key_b, 0x30);
+        guard.begin(start, 1000);
+        CHECK(!guard.gave_up(false, 1000 + 10 * wait));
+        start.again = true;
+        guard.begin(start, 1000);
+        CHECK(!guard.gave_up(false, 1000 + wait - 1) && !guard.gave_up(false, 0));
+        CHECK(guard.gave_up(false, 1000 + wait) && !guard.gave_up(true, 1000 + 10 * wait));
+        guard.begin(std::nullopt, 1000);
+        CHECK(!guard.gave_up(false, 1000 + 10 * wait));
+        ++groups;
+    }
     enum class Case { right, wrong, forged };
     std::vector<std::pair<Case, d::IdentityKey>> cases{{Case::right, key_b}};
     {
