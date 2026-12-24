@@ -85,12 +85,12 @@ Pairing a phone needs the random six-digit code the board shows on its screen (`
 | Group owner, storage, clock | Built at boot whether or not a phone connects; `ServerAuthority` stands in for the phone while a command runs | Ready |
 | Group name and rule | In the command | Ready |
 | Administrator's name in the roster | The board's public name, else `Admin` | Works as `Admin`; the gateway's own name would be clearer |
-| **Board identity** (the key that signs rosters and invites) | On other boards the start of the first pairing with another board or person creates it, which needs a phone. The G3 makes it at its first start (below) | Built, not run on a board. Without it `group.create` and `group.list` answer `unavailable` |
+| **Board identity** (the key that signs rosters and invites) | On other boards the paired phone's first question about groups, or the first pairing with another board or person, creates it; both need a phone. The G3 makes it at its first start (below) | Built, not run on a board. Without it `group.create` and `group.list` answer `unavailable` |
 | **Saved region** (US915) | Only a phone command saves it. Transmit is held until US915 is saved (decision 0104) | **Missing:** the board receives but never sends, so nobody can finish joining |
 
 ### Board identity at first start (OT-0660)
 
-Only the G3 image contains this. It runs once per start, after the factory-reset check and before the first server command, with the same creation code (`EnrollmentIdentityStore::initialize()`), random source and storage as a pairing.
+Only the G3 does this at its start; a board with a screen waits for its phone (OT-0663). It runs once per start, after the factory-reset check and before the first server command, with the same creation code (`EnrollmentIdentityStore::initialize()`), random source and storage as a pairing.
 
 | Found at start | What the board does | Serial line |
 |---|---|---|

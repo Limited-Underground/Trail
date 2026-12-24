@@ -54,7 +54,7 @@ esp_err_t nvs_entry_find_in_handle(nvs_handle_t h,nvs_type_t,nvs_iterator_t* it)
 esp_err_t nvs_entry_info(nvs_iterator_t it,nvs_entry_info_t* info){std::strcpy(info->key,it->at->first.c_str());info->type=it->at->second.type;return ESP_OK;}
 esp_err_t nvs_entry_next(nvs_iterator_t* it){++(*it)->at;if((*it)->at==disk[(*it)->name].end()){delete *it;*it=nullptr;return ESP_ERR_NVS_NOT_FOUND;}return ESP_OK;}
 void nvs_release_iterator(nvs_iterator_t it){delete it;}
-const esp_partition_t partition{0xf00000,0x100000,false};
+const esp_partition_t partition{0xf00000,0x100000,false,"ot_state"};
 const esp_partition_t* esp_partition_find_first(esp_partition_type_t t,esp_partition_subtype_t s,const char* n){assert(t==0x40&&s==0&&std::string(n)=="ot_state");return &partition;}
 esp_err_t esp_partition_read(const esp_partition_t*,std::size_t,void* out,std::size_t n){std::memset(out,raw_erased?0xff:0,n);return ESP_OK;}
 esp_err_t esp_partition_erase_range(const esp_partition_t*,std::size_t o,std::size_t n){assert(o==0&&n==0x100000);raw_erased=true;return ESP_OK;}

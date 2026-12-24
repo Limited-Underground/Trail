@@ -6,11 +6,27 @@
 #define nvs_open fixture_nvs_open
 #define nvs_set_blob fixture_nvs_set_blob
 #define nvs_commit fixture_nvs_commit
+#define ble_store_iterate fixture_ble_store_iterate
+#define ble_store_clear fixture_ble_store_clear
 #include "enrollment_identity_nvs_tests.cpp"
 #undef nvs_open
 #undef nvs_set_blob
 #undef nvs_commit
+#undef ble_store_iterate
+#undef ble_store_clear
 #include "first_enrollment_identity.hpp"
+#include "direct_trust_storage.hpp"
+#include "direct_nvs_storage.hpp"
+#include "pairing_nvs_storage.hpp"
+#include "nvs_flash.h"
+#include "opentrail/direct_conversation_owner.hpp"
+#include "opentrail/enrollment_commit_coordinator.hpp"
+#include "opentrail/group_kept_inbox.hpp"
+#include "opentrail/group_kept_outbox.hpp"
+#include "opentrail/group_message_numbers.hpp"
+#include "opentrail/group_receive_state.hpp"
+#include "opentrail/pairing_completion_journal.hpp"
+#include <memory>
 #include "heltec_enrollment_identity_owner.hpp"
 #include "opentrail/device_factory_reset_executor.hpp"
 
@@ -50,6 +66,55 @@ esp_err_t nvs_commit(nvs_handle_t handle) {
     return cut_here() ? ESP_FAIL : committed;
 }
 
+// The phone's Bluetooth bond, and the records in the ot_state partition.
+int bonds_stored = 0;
+int ble_store_iterate(int type, int (*callback)(int, ble_store_value*, void*), void* cookie) {
+    if (bonds_stored != 0) {
+        ble_store_value value{};
+        (void)callback(type, &value, cookie);
+    }
+    return 0;
+}
+int ble_store_clear() { bonds_stored = 0; return 0; }
+// ot_state's namespaces are "ot_state/<name>" on the fixture's disk. As in
+// ESP-IDF, the iterator finds entries; a namespace without one is not an entry.
+const std::string kStatePrefix = "ot_state/";
+constexpr char kState[] = "ot_state/ot_group_rost";
+bool state_space(const std::string& name) { return name.compare(0, kStatePrefix.size(), kStatePrefix) == 0; }
+int state_error = 0;
+esp_err_t nvs_entry_find(const char* label, const char* space, nvs_type_t, nvs_iterator_t* entry) {
+    assert(std::string(label) == "ot_state" && space == nullptr);
+    *entry = nullptr;
+    if (dead) return ESP_FAIL;
+    if (state_error != 0) return state_error;
+    for (auto& records : disk) {
+        if (!state_space(records.first) || records.second.empty()) continue;
+        *entry = new Iterator{records.first, records.second.begin()};
+        return ESP_OK;
+    }
+    return ESP_ERR_NVS_NOT_FOUND;
+}
+esp_err_t nvs_open_from_partition(const char* label, const char* name, int mode, nvs_handle_t* handle) {
+    assert(std::string(label) == "ot_state");
+    return fixture_nvs_open((kStatePrefix + name).c_str(), mode, handle);
+}
+esp_err_t nvs_get_stats(const char* label, nvs_stats_t* out) {
+    assert(std::string(label) == "ot_state");
+    *out = {};
+    for (const auto& records : disk) {
+        if (!state_space(records.first)) continue;
+        ++out->namespace_count;
+        out->used_entries += 1 + records.second.size();
+    }
+    out->total_entries = target::heltec_v4_bench::PairingNvsStorage::kTotalEntries;
+    out->free_entries = out->total_entries - out->used_entries;
+    out->available_entries = out->free_entries - 126;
+    return ESP_OK;
+}
+esp_err_t nvs_flash_init_partition_ptr(const esp_partition_t*) { return ESP_OK; }
+esp_err_t nvs_flash_deinit_partition(const char*) { return ESP_OK; }
+std::int64_t esp_timer_get_time() { static std::int64_t now = 0; return ++now; }
+
 using Owner = HeltecEnrollmentIdentityOwner;
 using Key = opentrail::identity::roster::PublicKey;
 
@@ -85,7 +150,26 @@ std::map<std::string, std::map<std::string, Bytes>> snapshot() {
     }
     return out;
 }
-void start() { reset(); cut_at = points = 0; dead = false; }
+void start() { reset(); cut_at = points = 0; dead = false; bonds_stored = state_error = 0; }
+
+// A board its phone has paired with: the owner record, the bond and a region.
+void start_owned() {
+    start();
+    disk["ot_v1_owner"]["owner"] = {Bytes(8, 0x31)};
+    disk["ot_region_v1"]["region"] = {Bytes(8, 0x32)};
+    bonds_stored = 1;
+}
+void owned_refused(FirstIdentity expected, bool held = false) {
+    Random random;
+    const auto before = snapshot();
+    const auto written = sets;
+    assert(ensure_owned_enrollment_identity(random, held) == expected);
+    assert(random.fills == 0 && sets == written && erases == 0 && snapshot() == before);
+}
+void owned_created() {
+    Random random;
+    assert(ensure_owned_enrollment_identity(random, false) == FirstIdentity::created && random.fills == 1);
+}
 
 // A refusal: this result, no random asked for, nothing written.
 void refused(FirstIdentity expected, bool blank = true) {
@@ -105,9 +189,299 @@ struct Boot {
     explicit Boot(bool server_run) : executor(marker, user, bonds, server_run) { bonds.set_store_access_ready(true); }
 };
 
+// The next start of a board with a screen: the strict check, with its phone.
+void starts_with_its_phone() {
+    Boot board(false);
+    const auto restored = board.executor.restore();
+    assert(restored.accepted() && restored.phase == companion::DeviceFactoryResetPhase::idle_old_state);
+    assert(bonds_stored == 1 && !disk["ot_v1_owner"].empty());
+}
+bool use_static(void* used, const std::array<std::uint8_t, 32>&) { *static_cast<bool*>(used) = true; return true; }
+
+// The chat owner's radio and pairing: nothing here may be asked to pair.
+class NoPairing final : public companion::DirectPairingPort, public companion::DirectPacketPort {
+public:
+    bool begin(const companion::SelectedEnrollmentRequest&, std::size_t) override { return false; }
+    std::optional<companion::DirectBinding> reviewed(const companion::SelectedEnrollmentRequest&) override { return {}; }
+    bool commit_local_vote(const companion::SelectedEnrollmentRequest&, const companion::DirectBinding&) override { return false; }
+    bool peer_committed(const companion::SelectedEnrollmentRequest&, const companion::DirectBinding&) override { return false; }
+    bool failed(const companion::SelectedEnrollmentRequest&) override { return true; }
+    void cancel(const companion::SelectedEnrollmentRequest&) override {}
+    bool retire_scope(std::size_t, const companion::DirectBinding&) override { return false; }
+    std::uint64_t ready_session(const companion::DirectBinding&) const override { return 0; }
+    bool claim(const companion::DirectIdentity&, std::uint64_t) override { return false; }
+    bool quiesce_and_retire(const companion::DirectIdentity&, std::uint64_t) override { return false; }
+};
+
+// One start of a board without an identity on its real ot_state storage: all
+// that its start, a connected phone and refused group and chat commands use.
+struct Session {
+    using Pairing = target::heltec_v4_bench::PairingNvsStorage;
+    using Direct = target::heltec_v4_bench::DirectNvsStorage;
+    using Group = target::heltec_v4_bench::GroupNvsStorage;
+    NoPairing ports;
+    std::unique_ptr<Pairing> pairing;
+    std::unique_ptr<Direct> direct;
+    std::vector<std::unique_ptr<Group>> stores;
+
+    Session() {
+        {
+            // BoardMessagingRuntime::begin(): no board pair, the mount goes back.
+            const auto probe = std::make_unique<Pairing>();
+            assert(probe->ready() && probe->board_pair_history_absent());
+        }
+        pairing = std::make_unique<Pairing>();
+        assert(pairing->ready() && target::heltec_v4_bench::register_pairing_storage(pairing.get()));
+        {
+            // What a pairing opens before it makes the identity.
+            PairingCompletionJournal votes(pairing->external(Pairing::Store::completion));
+            assert(votes.initialize() && votes.snapshot().phase == PairingCompletionPhase::none);
+            EnrollmentCommitCoordinator journal(pairing->external(Pairing::Store::journal));
+            assert(journal.initialize() && journal.state() == EnrollmentJournalState::empty);
+        }
+        direct = std::make_unique<Direct>();
+        assert(direct->ready());
+        {
+            companion::DirectConversationOwner chats(*direct, ports, ports);
+            companion::DirectIdentity stranger{};
+            stranger.fill(0x61);
+            assert(chats.load() && chats.finish_pending_retirements());
+            assert(chats.block_key(stranger) == companion::DirectResult::refused);
+            assert(chats.unblock(stranger) == companion::DirectResult::stale);
+        }
+        for (std::size_t slot = 0; slot < Direct::kScopeCount; ++slot) assert(direct->clear_scope(slot));
+        for (const auto store : {Group::Store::roster, Group::Store::catalog, Group::Store::join,
+                                 Group::Store::qr_receipts, Group::Store::qr_pair_keys, Group::Store::qr_lanes,
+                                 Group::Store::numbers, Group::Store::receive, Group::Store::pair_records,
+                                 Group::Store::pair_lanes, Group::Store::inbox, Group::Store::outbox}) {
+            stores.push_back(std::make_unique<Group>(store));
+            assert(stores.back()->ready());
+        }
+        identity::roster::GroupName group{};
+        group.group_id = 7;
+        group.admin.fill(0x31);
+        identity::roster::Fingerprint local{};
+        local.fill(0x41);
+        std::size_t free = 0, missing = 0;
+        assert(delivery::GroupMessageNumbers::census(*stores[6], local, &group, 1, free, missing) ==
+               delivery::GroupMessageNumberError::none);
+        assert(delivery::GroupReceiveState::census(*stores[7], local, &group, 1, free, missing) ==
+               delivery::GroupReceiveStateError::none);
+        delivery::GroupKeptInbox inbox(*stores[10]);
+        delivery::GroupKeptOutbox outbox(*stores[11]);
+        assert(inbox.load() == delivery::GroupKeptInboxError::none &&
+               outbox.load() == delivery::GroupKeptOutboxError::none);
+    }
+};
+
+// I-515: a new user's board. Several starts and an update pass before the phone
+// first asks about groups; nothing of that may look like an earlier identity.
+unsigned new_user_groups() {
+    unsigned groups = 0;
+    start_owned();
+    // Before the start check has passed there is nothing to ask.
+    owned_refused(FirstIdentity::unreadable);
+    assert(load_retained_enrollment_identity() == Owner::State::absent);
+    ++groups;
+    for (int starts = 0; starts < 3; ++starts) {
+        const Session session;
+        assert(sets == 0 && commits == 0 && erases == 0);
+        // The pairing storage makes its namespace at every start, no entry.
+        assert(disk.count("ot_state/ot_pair") == 1 && disk["ot_state/ot_pair"].empty());
+        starts_with_its_phone();
+    }
+    // A signed USB update keeps its generation in default NVS, not in ot_state.
+    disk["ot_update"]["floor"] = {Bytes(4, 2)};
+    {
+        const Session updated;
+        owned_created();
+        Key key{};
+        assert(read_retained_group_roster_key(key));
+        owned_refused(FirstIdentity::kept);
+        starts_with_its_phone();
+    }
+    { const Session next; owned_refused(FirstIdentity::kept); }
+    ++groups;
+    // The same board after one real record: an earlier identity was lost.
+    start_owned();
+    {
+        const Session session;
+        auto& votes = session.pairing->external(Session::Pairing::Store::completion);
+        const std::uint8_t byte = 0x7f;
+        assert(votes.write_slot(StorageDomain::protocol_state, 0, 0, {&byte, 1}) == StorageError::none &&
+               votes.sync_slot(StorageDomain::protocol_state, 0) == StorageError::none);
+        owned_refused(FirstIdentity::missing);
+    }
+    ++groups;
+    return groups;
+}
+
+// I-515: a board with a screen, when its owner's phone asks about groups.
+unsigned owned_board_groups() {
+    unsigned groups = 0;
+    Key key{}, again{};
+    start_owned();
+    // A group, an invite, a join on either side and people nearby all read the
+    // key this way. Background reads find none and never make one.
+    bool used = false;
+    {
+        const auto before = snapshot();
+        for (int i = 0; i < 100; ++i)
+            assert(!read_retained_group_roster_key(key) && !use_retained_group_join_static(use_static, &used));
+        assert(snapshot() == before && sets == 0 && !used);
+    }
+    ++groups;
+    // Held by a pairing or a chat: it cannot be read, which is not "none".
+    owned_refused(FirstIdentity::busy, true);
+    ++groups;
+    // The phone asks: made once, and at once usable to create and to join.
+    owned_created();
+    assert(read_retained_group_roster_key(key) && stored_key(again) && again == key);
+    assert(use_retained_group_join_static(use_static, &used) && used);
+    owned_refused(FirstIdentity::kept);
+    starts_with_its_phone();
+    ++groups;
+    // A later first pairing keeps it.
+    {
+        const auto made = *record();
+        EnrollmentIdentityNvsStorage storage;
+        Random random;
+        EnrollmentIdentityStore pairing(storage, random);
+        assert(pairing.initialize() && random.fills == 0 && *record() == made);
+    }
+    ++groups;
+    // An update of a board that has one, with and without groups: unchanged.
+    disk[kState]["roster"] = {Bytes(8, 1)};
+    disk[kDirectTrustNvsNamespace]["e00"] = {Bytes(8, 1)};
+    owned_refused(FirstIdentity::kept);
+    owned_refused(FirstIdentity::busy, true);
+    starts_with_its_phone();
+    assert(read_retained_group_roster_key(again) && again == key);
+    ++groups;
+
+    // Something stored belongs to an identity that is gone: never a new one.
+    start_owned();
+    disk[kState]["roster"] = {Bytes(8, 1)};
+    owned_refused(FirstIdentity::missing);
+    for (const char* contact : {"e00", "e31", "record_v1"}) {
+        start_owned();
+        disk[kDirectTrustNvsNamespace]["hdr"] = {Bytes(16, 1)};
+        disk[kDirectTrustNvsNamespace][contact] = {Bytes(8, 1)};
+        owned_refused(FirstIdentity::missing);
+    }
+    ++groups;
+    // The "contacts only" choice alone is not a contact.
+    start_owned();
+    disk[kDirectTrustNvsNamespace]["hdr"] = {Bytes(16, 1)};
+    owned_created();
+    ++groups;
+    // Any of the three storages unreadable, or a damaged record: nothing written.
+    for (int fault = 0; fault < 5; ++fault) {
+        start_owned();
+        disk[kDirectTrustNvsNamespace]["hdr"] = {Bytes(16, 1)};
+        switch (fault) {
+            case 0: state_error = ESP_FAIL; break;
+            case 1: error_namespace = kDirectTrustNvsNamespace; open_error = ESP_FAIL; break;
+            case 2: error_namespace = kEnrollmentIdentityStorageNamespace; open_error = ESP_FAIL; break;
+            case 3: iteration_error = ESP_FAIL; break;
+            case 4: disk[kEnrollmentIdentityStorageNamespace][kEnrollmentIdentityStorageKey] = {Bytes(64, 0x5a)}; break;
+        }
+        owned_refused(FirstIdentity::unreadable);
+    }
+    start_owned();
+    disk[kHeltecV4FactoryResetMarkerNamespace]["record_v1"] = {Bytes(16, 1)};
+    owned_refused(FirstIdentity::unreadable);
+    ++groups;
+    start_owned();
+    {
+        Random random;
+        random.ready = security::EntropyState::not_ready;
+        const auto before = snapshot();
+        assert(ensure_owned_enrollment_identity(random, false) == FirstIdentity::failed && snapshot() == before);
+    }
+    owned_created();
+    ++groups;
+
+    // Factory reset, a phone pairs again, and its first act is a group.
+    start_owned();
+    owned_created();
+    assert(stored_key(key));
+    {
+        Boot board(false);
+        assert(board.executor.restore().accepted() && board.executor.begin().accepted());
+        assert(board.executor.continue_cleanup().accepted());
+        Boot next(false);
+        assert(next.executor.restore().phase == companion::DeviceFactoryResetPhase::idle_unowned);
+    }
+    assert(record() == nullptr && !read_retained_group_roster_key(again));
+    disk["ot_v1_owner"]["owner"] = {Bytes(8, 0x41)};
+    bonds_stored = 1;
+    {
+        Random random;
+        random.fills = 7;  // other random bytes than the first time
+        assert(ensure_owned_enrollment_identity(random, false) == FirstIdentity::created);
+    }
+    assert(read_retained_group_roster_key(again) && again != key);
+    starts_with_its_phone();
+    ++groups;
+
+    // Power cut before and after every storage call of the first save. The
+    // board always starts and keeps its phone. Then it has the identity, makes
+    // it when the phone asks again, or keeps groups off until a factory reset.
+    unsigned created = 0, kept = 0, stopped = 0;
+    int cuts = 0;
+    for (;; ++cuts) {
+        start_owned();
+        Random random;
+        cut_at = cuts + 1;
+        (void)ensure_owned_enrollment_identity(random, false);
+        if (!dead) break;
+        cut_at = 0;
+        dead = false;
+        assert(handles.empty());
+        starts_with_its_phone();
+        const auto left = snapshot();
+        const auto seeds = random.fills;
+        const auto next = ensure_owned_enrollment_identity(random, false);
+        starts_with_its_phone();
+        if (next == FirstIdentity::created) {
+            assert(seeds == 0 && random.fills == 1);
+            ++created;
+        } else if (next == FirstIdentity::kept) {
+            assert(random.fills == seeds && snapshot() == left);
+            ++kept;
+        } else {
+            assert(next == FirstIdentity::unreadable && random.fills == seeds && snapshot() == left);
+            ++stopped;
+            // What the person can do: a factory reset, then pair the phone again.
+            Boot board(false);
+            assert(board.executor.restore().accepted() && board.executor.begin().accepted());
+            assert(board.executor.continue_cleanup().accepted());
+            Boot fresh(false);
+            assert(fresh.executor.restore().phase == companion::DeviceFactoryResetPhase::idle_unowned);
+            disk["ot_v1_owner"]["owner"] = {Bytes(8, 0x41)};
+            bonds_stored = 1;
+            erases = 0;
+            owned_created();
+        }
+    }
+    std::cerr << "owned cuts=" << cuts << " created=" << created << " kept=" << kept << " stopped=" << stopped << '\n';
+    // Made at the next question after cuts 1 to 3 (nothing written yet) and 5
+    // (before the commit, the value not on the disk yet).
+    assert(cuts == 18 && created == 4 && kept >= 1 && created + kept + stopped == 18U);
+    ++groups;
+    // A contained stack or a reset under way ends it for this start.
+    start_owned();
+    retire_retained_enrollment_identity();
+    owned_refused(FirstIdentity::unreadable);
+    ++groups;
+    return groups;
+}
+
 int main() {
     using Phase = companion::DeviceFactoryResetPhase;
-    unsigned groups = 0;
+    // First: a factory reset ends the ot_state storage for this process.
+    unsigned groups = new_user_groups();
     Key first{}, again{};
 
     // Never used: made once, read back, and usable by the retained owner.
@@ -278,6 +652,7 @@ int main() {
         refused(FirstIdentity::missing);
     }
     ++groups;
+    groups += owned_board_groups();
     assert(handles.empty());
     std::cout << "PASS " << groups << " first-start identity groups\n";
 }
