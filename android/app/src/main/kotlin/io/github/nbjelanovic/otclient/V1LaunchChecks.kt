@@ -157,8 +157,15 @@ internal object V1PhoneStores {
         store.elapsedMillis = SystemClock::elapsedRealtime
         store.contacts.attach(AndroidV1ContactStorage(app))
         store.model.attach(AndroidV1DirectChatStorage(app))
+        val groups = V1GroupChatStore.process.also { openGroups(it, app) }
         V1ContactPrefsStore.process(app)
-        return !store.contacts.readOnly && store.model.opened
+        return !store.contacts.readOnly && store.model.opened && groups.opened
+    }
+
+    /** I-504: the group conversations and their read marks. */
+    fun openGroups(store: V1GroupChatStore, context: Context) {
+        store.attach(AndroidV1GroupChatStorage(context), V1GroupChatReadMarks.seen)
+        V1GroupChatReadMarks.changed = store::save
     }
 }
 

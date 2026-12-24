@@ -42,6 +42,7 @@
     <string name="group_row_ended">Finalizado</string>
     <string name="group_row_removed">Eliminado de este dispositivo</string>
     <string name="group_row_leaving">Saliendo</string>
+    <string name="group_chat_not_kept">Es posible que los mensajes nuevos no se conserven al cerrar MeshTrail. Comprueba que este teléfono tenga espacio libre.</string>
     <plurals name="group_texts_coming">
         <item quantity="one">%1$d mensaje de %2$s aún en camino</item>
         <item quantity="other">%1$d mensajes de %2$s aún en camino</item>

@@ -614,28 +614,34 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     # collected yet) are kept across an app restart. They are message bodies too, so their
     # one private file follows the same rule as the outbox: authenticated ciphertext only,
     # under an app key of its own, never in a backup.
-    direct_chats_path = package / "AndroidV1DirectChatStorage.kt"
-    direct_chats = production_by_path[direct_chats_path]
+    # I-504: group chats are kept the same way. Both go through one class, which holds the only write.
+    sealed = production_by_path[package / "AndroidV1SealedFile.kt"]
     for required in (
-        'const val FILE_NAME = "v1-direct-chats.bin"',
-        'const val KEY_ALIAS = "v1-direct-chats"',
         'const val KEYSTORE = "AndroidKeyStore"',
         'const val TRANSFORMATION = "AES/GCM/NoPadding"',
+        "AtomicFile(context.noBackupFilesDir.resolve(fileName))",
         "cipher.init(Cipher.ENCRYPT_MODE, key)",
         "cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(",
         "val bytes = byteArrayOf(FILE_VERSION) + cipher.iv + cipher.doFinal(cleartext)",
         "val output = file.startWrite()",
         "readFile(file).contentEquals(bytes)",
     ):
-        assert required in direct_chats
-    assert re.findall(r"output\.write\(([^\n]+)\)", direct_chats) == ["bytes"]
-    assert direct_chats.count("file.startWrite()") == 1
+        assert required in sealed, required
+    assert re.findall(r"output\.write\(([^\n]+)\)", sealed) == ["bytes"]
+    assert sealed.count("file.startWrite()") == 1
     # #467 review: an unreadable file is moved aside to exactly one sibling before a new
     # save, as its raw bytes (ciphertext, never decrypted); nothing else is written there.
-    assert 'const val BAD_NAME = "v1-direct-chats.bin.bad"' in direct_chats
-    assert "AtomicFile(file.baseFile.resolveSibling(BAD_NAME))" in direct_chats
-    assert re.findall(r"aside\.write\(([^\n]+)\)", direct_chats) == ["raw"]
-    assert direct_chats.count("bad.startWrite()") == 1
+    assert 'private val badName = "$fileName.bad"' in sealed
+    assert "AtomicFile(file.baseFile.resolveSibling(badName))" in sealed
+    assert re.findall(r"aside\.write\(([^\n]+)\)", sealed) == ["raw"]
+    assert sealed.count("bad.startWrite()") == 1
+    # Each store names its own file and its own key, and writes nothing itself.
+    for kind, name in (("Direct", "v1-direct-chats"), ("Group", "v1-group-chats")):
+        store = production_by_path[package / f"AndroidV1{kind}ChatStorage.kt"]
+        assert (f'AndroidV1SealedFile(context, "{name}.bin", "{name}", '
+                f"V1{kind}ChatSnapshotCodec.MAX_BYTES)") in store
+        for forbidden in ("startWrite", ".write(", "AtomicFile", "java.io", "getSharedPreferences"):
+            assert forbidden not in store, forbidden
     # D-333 (owner, 2026-12-18; I-380): a Stop sharing that waits for the device survives an app or phone restart.
     # One private file, not backed up, holding only the waiting Stops: which other device (its public identity key)
     # or group, and the chat or group ID. Never a position, message or other location data.
@@ -680,10 +686,13 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
             assert forbidden_file_class.search(source) is None
         if path != support_path:
             assert "cacheDir" not in source
-        if path in (package / "AndroidV1InboxStorage.kt", outbox_path, contacts_path, direct_chats_path,
+        if path in (package / "AndroidV1InboxStorage.kt", outbox_path, contacts_path,
                     pending_stops_path, shared_people_path):
             assert source.count("noBackupFilesDir") == 1
             assert "AtomicFile(context.noBackupFilesDir.resolve(FILE_NAME))" in source
+        elif path == package / "AndroidV1SealedFile.kt":
+            # Its two owners name the file (checked above).
+            assert source.count("noBackupFilesDir") == 1
         elif path != history_owner_path:
             assert "noBackupFilesDir" not in source
     # Admit the actual private store and its bounded data, not occurrences of a
