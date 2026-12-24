@@ -352,7 +352,7 @@ class V1PeopleNearbyTest {
 
     @Test
     fun aStartAgainWaitsForAnAnswerOnlyUntilItComes() {
-        // D-328 (I-415): "Waiting for them to answer" lasts while the device's ask is out and unanswered. It ends when
+        // D-328 (I-415): "Not delivered yet" for a text on its way lasts while the device's ask is out and unanswered. It ends when
         // they answer (the chat sets up), or when the ask gets no answer (they were away), so it is never left showing.
         val contact = V1ContactMemory { 1L }.let { it.remember(key(1), "camp b", MeshTrailContactSource.NEARBY); it.all().single() }
         fun asked(): V1PeopleNearby = V1PeopleNearby { 50_000L }.also { people ->
@@ -370,7 +370,7 @@ class V1PeopleNearbyTest {
         val away = asked()
         away.onResult(CompanionDirectCommand.ReadOutgoing, read(CompanionOutgoingState.NO_ANSWER))
         assertNull(away.askingKey)
-        assertEquals("Waiting for them to answer", V1DirectChatRules.WAITING_FOR_ACCEPT)
+        assertEquals("Not delivered yet", V1DirectChatRules.NOT_DELIVERED_YET)
     }
 
     @Test

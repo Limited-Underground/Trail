@@ -155,17 +155,24 @@ internal object V1DirectChatRules {
     }
 
     /**
-     * D-328 (I-415): a text not yet at the other device while it is asked to start the chat again. True whether they
-     * removed this phone (they see a chat request to accept) or are only away, which this phone cannot tell apart.
+     * D-328 (I-415, I-525): a text not yet at the other device while it is asked to start the chat again. True whether
+     * they removed this phone (they see a chat request to accept) or are only away, which this phone cannot tell apart.
+     * It promises no later delivery: one who removed this phone may never accept.
      */
-    const val WAITING_FOR_ACCEPT = "Waiting for them to answer"
+    const val NOT_DELIVERED_YET = "Not delivered yet"
+    /** The other device may have the text, but nothing confirmed it. */
+    private const val NOT_CONFIRMED = "Delivery not confirmed"
 
     /** I-442 (D-264): this phone's device is off; what is written now is kept and goes once it is back. */
     const val SENDS_WHEN_BACK = "Your device isn't connected. Messages you send now go when it's back."
 
     fun deliveryText(message: V1DirectMessage, awaitingAccept: Boolean): String =
-        if (awaitingAccept && message.outgoing && message.delivery != CompanionDirectDelivery.DELIVERED &&
-            message.delivery != CompanionDirectDelivery.COLLECTED) WAITING_FOR_ACCEPT else deliveryText(message)
+        if (!awaitingAccept || !message.outgoing) deliveryText(message)
+        else when (message.delivery) {
+            CompanionDirectDelivery.DELIVERED, CompanionDirectDelivery.COLLECTED -> deliveryText(message)
+            CompanionDirectDelivery.UNCONFIRMED -> NOT_CONFIRMED
+            else -> NOT_DELIVERED_YET
+        }
 
     fun deliveryText(message: V1DirectMessage): String = when (message.delivery) {
         null -> "Sending"
@@ -174,7 +181,7 @@ internal object V1DirectChatRules {
         CompanionDirectDelivery.DELIVERED -> "Delivered to the device"
         CompanionDirectDelivery.COLLECTED -> "Delivered"
         CompanionDirectDelivery.FAILED -> if (message.retrying) "Not delivered yet. Trying again." else "Not delivered"
-        CompanionDirectDelivery.UNCONFIRMED -> if (message.retrying) "Not confirmed yet. Trying again." else "Delivery not confirmed"
+        CompanionDirectDelivery.UNCONFIRMED -> if (message.retrying) "Not confirmed yet. Trying again." else NOT_CONFIRMED
     }
 
     fun outcomeText(outcome: V1DirectOutcome): String = when (outcome) {
