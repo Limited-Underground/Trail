@@ -42,6 +42,7 @@
     <string name="group_row_ended">Завршена</string>
     <string name="group_row_removed">Уклоњена са овог уређаја</string>
     <string name="group_row_leaving">Излазак у току</string>
+    <string name="group_chat_not_kept">Нове поруке можда неће остати сачуване кад се MeshTrail затвори. Проверите да ли на овом телефону има слободног простора.</string>
     <plurals name="group_texts_coming">
         <item quantity="one">%1$d порука од %2$s још стиже</item>
         <item quantity="few">%1$d поруке од %2$s још стижу</item>

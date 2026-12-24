@@ -56,6 +56,21 @@ class V1GroupChatScreenTest {
     }
 
     @Test
+    fun aPhoneThatCannotSaveSaysNewMessagesMayNotBeKept() {
+        val note = "New messages may not be kept after MeshTrail closes. Check that this phone has free storage."
+        var chat by mutableStateOf(V1GroupChatState(available = true, notKept = true))
+        compose.setContent {
+            MaterialTheme {
+                V1GroupConversationScreen(entry, chat, onBack = {}, nowMillis = { 0L }, choices = statuses,
+                    templatesReadable = true, onCustomize = {}, draft = "", onDraftChange = {}, onSend = { true })
+            }
+        }
+        compose.onNodeWithText(note).assertExists()
+        chat = chat.copy(notKept = false)
+        compose.onNodeWithText(note).assertDoesNotExist()
+    }
+
+    @Test
     fun quickStatusesStayOnWhileATextIsOnItsWay() {
         // I-331 (D-276): a quick status, Need assistance included, always sends; one tapped while a text is on its
         // way waits its turn. Other choices and Send wait for the text.
