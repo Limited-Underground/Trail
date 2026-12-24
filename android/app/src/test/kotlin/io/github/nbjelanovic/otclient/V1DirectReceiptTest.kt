@@ -29,12 +29,14 @@ class V1DirectReceiptTest {
     private fun fields(t: CompanionDirectText) = listOf(t.slot, t.generation, t.messageId, t.text)
 
     @Test
-    fun deliveredToTheDeviceUntilCollectedThenDelivered() {
+    fun sendingUntilTheOtherPhoneHasItThenDelivered() {
         val m = model()
         val send = m.send(alice, "hi") as CompanionDirectCommand.Send
         m.sendAnswered(alice, send.text.messageId, CompanionDirectStatus.OK)
         m.onResult(delivery(send.text.messageId, CompanionDirectDelivery.DELIVERED))
-        assertEquals("Delivered to the device", V1DirectChatRules.deliveryText(m.messages(alice).single()))
+        // D-406: on the other device, not on their phone: still on its way, however long their phone is away.
+        assertEquals("Sending…", V1DirectChatRules.deliveryText(m.messages(alice).single()))
+        assertEquals("Sending…", V1DirectChatRules.deliveryText(m.messages(alice).single(), startingAgain = true))
         assertTrue(m.messages(alice).single().retrying)
         m.onResult(delivery(send.text.messageId, CompanionDirectDelivery.COLLECTED))
         val done = m.messages(alice).single()
@@ -51,7 +53,7 @@ class V1DirectReceiptTest {
     @Test
     fun aTextInAChatThatNeverComesBackStopsSayingTryingAgainAfterTheWindow() {
         // I-238 (review of #395): a text was given up only by resendDue, which runs only while the chat is Ready.
-        // With the other device off for good, it said "Not delivered yet. Trying again." for ever.
+        // With the other device off for good, it said it was trying again for ever.
         val m = model()
         // Three texts go out before any answer comes (so no send pause is in the way).
         val (failed, unconfirmed, reached) = listOf("one", "two", "three").map { text ->
@@ -67,11 +69,11 @@ class V1DirectReceiptTest {
         assertNull(m.resendDue(alice), "nothing is sent while the chat is not Ready")
 
         now += DIRECT_RESEND_WINDOW_MILLIS - 1
-        assertEquals(listOf("Not delivered yet. Trying again.", "Not confirmed yet. Trying again.", "Delivered to the device"),
+        assertEquals(listOf("Failed sending. Will retry.", "Failed sending. Will retry.", "Sending…"),
             m.messages(alice).map(V1DirectChatRules::deliveryText))
         now += 1
         val after = m.messages(alice)
-        assertEquals(listOf("Not delivered", "Delivery not confirmed", "Delivered to the device"),
+        assertEquals(listOf("Failed sending.", "Failed sending.", "Sending…"),
             after.map(V1DirectChatRules::deliveryText))
         assertTrue(after.none { it.retrying })
         assertTrue(after.all { it.gaveUp })
@@ -87,7 +89,7 @@ class V1DirectReceiptTest {
         m.sendAnswered(alice, id, CompanionDirectStatus.OK)
         m.send(alice, "no answer yet")
         now += DIRECT_RESEND_WINDOW_MILLIS
-        assertEquals(listOf("Sent to your device", "Sending"), m.messages(alice).map(V1DirectChatRules::deliveryText))
+        assertEquals(listOf("Sending…", "Sending…"), m.messages(alice).map(V1DirectChatRules::deliveryText))
         assertTrue(m.messages(alice).none { it.gaveUp })
     }
 
@@ -123,13 +125,14 @@ class V1DirectReceiptTest {
         m.sendAnswered(alice, send.text.messageId, CompanionDirectStatus.OK)
         m.onResult(CompanionDirectResult.Conversation(0, CompanionDirectState.READY, 9uL, alice))
         assertEquals(CompanionDirectDelivery.UNCONFIRMED, m.messages(alice).single().delivery)
-        assertEquals("Not confirmed yet. Trying again.", V1DirectChatRules.deliveryText(m.messages(alice).single()))
+        assertEquals("Failed sending. Will retry.", V1DirectChatRules.deliveryText(m.messages(alice).single()))
         now += DIRECT_RESEND_FIRST_MILLIS
         val again = m.resendDue(alice) as CompanionDirectCommand.Send
         assertEquals(9uL, again.text.generation)
         assertEquals(send.text.messageId, again.text.messageId)
         m.sendAnswered(alice, again.text.messageId, CompanionDirectStatus.OK)
         assertEquals(CompanionDirectDelivery.QUEUED, m.messages(alice).single().delivery)
+        assertEquals("Failed sending. Retrying.", V1DirectChatRules.deliveryText(m.messages(alice).single()))
         assertEquals(CompanionDirectCommand.PollDelivery(0, 9uL, send.text.messageId), m.pollDelivery(alice))
     }
 
@@ -138,7 +141,11 @@ class V1DirectReceiptTest {
         val m = model()
         val send = m.send(alice, "ping") as CompanionDirectCommand.Send
         m.sendAnswered(alice, send.text.messageId, CompanionDirectStatus.BUSY)
-        assertEquals("Not delivered yet. Trying again.", V1DirectChatRules.deliveryText(m.messages(alice).single()))
+        // Only this phone's device was busy: nothing has failed yet. After a minute of it, it has.
+        assertEquals("Sending…", V1DirectChatRules.deliveryText(m.messages(alice).single()))
+        now += DIRECT_NO_ANSWER_MILLIS
+        assertTrue(m.noteUnanswered(alice))
+        assertEquals("Failed sending. Will retry.", V1DirectChatRules.deliveryText(m.messages(alice).single()))
         now += DIRECT_RESEND_FIRST_MILLIS
         val again = m.resendDue(alice) as CompanionDirectCommand.Send
         m.sendAnswered(alice, again.text.messageId, CompanionDirectStatus.BUSY)
@@ -147,7 +154,7 @@ class V1DirectReceiptTest {
         assertNull(m.resendDue(alice))
         val gone = m.messages(alice).single()
         assertTrue(gone.gaveUp)
-        assertEquals("Not delivered", V1DirectChatRules.deliveryText(gone))
+        assertEquals("Failed sending.", V1DirectChatRules.deliveryText(gone))
     }
 
     @Test

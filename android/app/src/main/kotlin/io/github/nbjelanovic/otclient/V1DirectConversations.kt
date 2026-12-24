@@ -274,7 +274,7 @@ class V1DirectConversations(
     fun conversation(binding: CompanionDirectBinding) = slots.firstOrNull { it?.binding == binding }
     fun messages(binding: CompanionDirectBinding): List<V1DirectMessage> {
         // I-238: the resend window also ends for a chat that is not Ready (the other device stays off, the chat
-        // never reconnects), so its texts stop saying "Trying again" after 24 hours.
+        // never reconnects), so its texts stop saying "Will retry" after 24 hours.
         messages[binding]?.let { giveUpOld(it, elapsedMillis()) }
         return messages[binding].orEmpty().toList()
     }
@@ -519,7 +519,7 @@ class V1DirectConversations(
 
     /**
      * I-442 (2026-12-21 bench, A10 R7): a text written while this phone's own device is off. D-264: the phone keeps it
-     * ("Not delivered yet. Trying again.") and it goes by itself, with its id, once the chat is back ([resendDue]); like
+     * ("Failed sending. Will retry.") and it goes by itself, with its id, once the chat is back ([resendDue]); like
      * [notSent], nothing went on air, so it says nothing about the other device. Only on a chat that was Ready; while
      * the chat is paused only quick statuses are kept (Try again needs the device).
      */
@@ -709,7 +709,7 @@ class V1DirectConversations(
     /**
      * I-395 (2026-12-16 bench): a text this phone sent in the last [DIRECT_FRESH_SEND_MILLIS] that the other device
      * has not taken yet. While one is out the phone asks its device every second, so Delivered shows soon after it
-     * happens instead of after "Sent to your device" stayed for a while.
+     * happens instead of after "Sending…" stayed for a while.
      */
     fun freshSendOut(): Boolean {
         val now = elapsedMillis()
