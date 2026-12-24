@@ -149,6 +149,9 @@ struct Links final : MemberLinks {
     std::optional<std::uint32_t> heard_ago_s(std::uint64_t, const MemberKey& m) override {
         return m[0] == 50 ? std::optional<std::uint32_t>(4) : std::nullopt;
     }
+    std::optional<Signal> signal(const MemberKey& m) override {
+        return m[0] == 50 ? std::optional<Signal>(Signal{-90, 12, 4}) : std::nullopt;
+    }
 };
 
 struct Bench {
@@ -198,8 +201,9 @@ void create_and_read() {
     const auto ana = b.join(g, 50), bo = b.join(g, 51);
     CHECK(b.port.info(g, info) == Code::ok && info.version == 3 && info.member_count == 3);
     CHECK(info.members[1].key == ana && info.members[1].name_view() == "Ana50" && info.members[1].connected &&
-          info.members[1].heard_ago_s == 4U && !info.members[1].self && !info.members[1].admin);
-    CHECK(info.members[2].key == bo && !info.members[2].connected && !info.members[2].heard_ago_s);
+          info.members[1].heard_ago_s == 4U && info.members[1].signal && info.members[1].signal->rssi_dbm == -90 && !info.members[1].self && !info.members[1].admin);
+    CHECK(info.members[2].key == bo && !info.members[2].connected && !info.members[2].heard_ago_s &&
+          !info.members[2].signal && !info.members[0].signal);
     CHECK(b.port.info(999, info) == Code::not_found);
     std::uint64_t other = 0;
     CHECK(b.port.create("bad\nname", LocationRule::off, other) == Code::invalid);

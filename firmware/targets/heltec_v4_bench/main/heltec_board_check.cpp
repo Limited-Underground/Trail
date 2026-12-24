@@ -2,6 +2,10 @@
 
 #include "driver/gpio.h"
 #include "esp_rom_sys.h"
+#if OPENTRAIL_BOARD_THINKNODE_G3
+#include "esp_flash.h"
+#include "esp_psram.h"
+#endif
 #include "../../heltec_v43_radio_off/board/heltec_v43_radio_hold_esp.h"
 
 namespace opentrail::target::heltec_v4_bench {
@@ -59,10 +63,27 @@ void apply_board_radio_hold() {
     if constexpr (kBuiltBoard == HeltecBoard::v4_3) {
         hv43_radio_hold_apply(&HV43_ESP_GPIO_PORT, nullptr);
     }
+#if OPENTRAIL_BOARD_THINKNODE_G3
+    // RF switch supply off until the driver turns it on for receive.
+    (void)gpio_set_level(static_cast<gpio_num_t>(kG3RfSwitchSupplyGpio), 0);
+    (void)gpio_set_direction(static_cast<gpio_num_t>(kG3RfSwitchSupplyGpio), GPIO_MODE_OUTPUT);
+#endif
 }
 
 BoardCheck run_board_check() {
     BoardCheck check{};
+#if OPENTRAIL_BOARD_THINKNODE_G3
+    // No Heltec probe: GPIO2 and GPIO7 are unknown nets on the G3. A G3
+    // image on a Heltec V4 (16 MB flash, 2 MB quad PSRAM) finds other sizes.
+    std::uint32_t flash_bytes = 0;
+    if (esp_flash_get_physical_size(nullptr, &flash_bytes) != ESP_OK) flash_bytes = 0;
+    check.flash_bytes = flash_bytes;
+    check.psram_bytes = static_cast<std::uint32_t>(esp_psram_get_size());
+    check.g3_memory = g3_memory_matches(check.flash_bytes, check.psram_bytes);
+    check.identity = heltec_v43::BoardIdentity::unidentified;
+    check.radio_allowed = radio_allowed(kBuiltBoard, check.identity, check.g3_memory);
+    return check;
+#endif
     if constexpr (kBuiltBoard == HeltecBoard::v4_3) {
         V43ProbePort port;
         check.probe = heltec_v43::probe_board(port);

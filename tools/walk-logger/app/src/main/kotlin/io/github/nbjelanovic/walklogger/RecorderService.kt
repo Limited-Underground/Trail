@@ -106,7 +106,9 @@ class RecorderService : Service() {
             return
         }
         val now = System.currentTimeMillis()
-        val open = prefs.getString(OPEN_FILE, null)?.let { File(folder, it) }?.takeIf(File::exists)
+        // A file from an older version has other columns: leave it as it is and start a new one.
+        val open = prefs.getString(OPEN_FILE, null)?.let { File(folder, it) }
+            ?.takeIf { it.exists() && it.useLines { rows -> rows.firstOrNull() == WalkLog.HEADER } }
         val file = open ?: File(folder, "walk-${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss"))}.csv")
         val sensors = getSystemService(SensorManager::class.java)
         val pressure = sensors.getDefaultSensor(Sensor.TYPE_PRESSURE)

@@ -123,6 +123,12 @@ if(OPENTRAIL_GATEWAY)
         "${CMAKE_CURRENT_BINARY_DIR}/gateway_generated")
     list(APPEND OPENTRAIL_GATEWAY_REQUIRES esp_wifi esp_netif esp_event lwip)
 endif()
+# D-396: the G3 board check reads the PSRAM size; the app's statics go to PSRAM.
+set(OPENTRAIL_BOARD_LDFRAGMENTS)
+if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")
+    list(APPEND OPENTRAIL_GATEWAY_REQUIRES esp_psram)
+    list(APPEND OPENTRAIL_BOARD_LDFRAGMENTS "thinknode_g3_extram.lf")
+endif()
 
 idf_component_register(
     SRCS
@@ -237,6 +243,7 @@ idf_component_register(
         spi_flash
     PRIV_REQUIRES espressif__libsodium ${OPENTRAIL_CONFIRMATION_REQUIRES} ${OPENTRAIL_LORA_REQUIRES}
         ${OPENTRAIL_UPDATE_REQUIRES} ${OPENTRAIL_GATEWAY_REQUIRES}
+    LDFRAGMENTS ${OPENTRAIL_BOARD_LDFRAGMENTS}
 )
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
     OPENTRAIL_CONFIRMATION_EVALUATION=$<BOOL:${OPENTRAIL_CONFIRMATION_EVALUATION}>
@@ -252,8 +259,10 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
     OPENTRAIL_F12_CUT_TEST=$<AND:$<BOOL:${OPENTRAIL_LORA_LINK_TEST}>,$<BOOL:${OPENTRAIL_F12_CUT_TEST}>>
     OPENTRAIL_DIAGNOSTIC_SENSOR_DISPLAY=$<BOOL:${OPENTRAIL_DIAGNOSTIC_SENSOR_DISPLAY}>
     OPENTRAIL_RELEASE_GENERATION=${OPENTRAIL_RELEASE_GENERATION}UL
-    # D-371: the board layer (heltec_board_selection.hpp).
-    OPENTRAIL_BOARD_HELTEC_V43=$<BOOL:$<STREQUAL:${OPENTRAIL_BOARD},heltec_v4_3>>)
+    # D-371: the board layer (heltec_board_selection.hpp, board_kind.hpp).
+    OPENTRAIL_BOARD_HELTEC_V43=$<BOOL:$<STREQUAL:${OPENTRAIL_BOARD},heltec_v4_3>>
+    # D-396: the ThinkNode G3.
+    OPENTRAIL_BOARD_THINKNODE_G3=$<BOOL:$<STREQUAL:${OPENTRAIL_BOARD},thinknode_g3>>)
 if(OPENTRAIL_CONNECTION_DIAGNOSTICS)
     if(OPENTRAIL_CONFIRMATION_EVALUATION)
         message(FATAL_ERROR "Connection comparison uses the ordinary 4096-byte BLE profile")
@@ -275,6 +284,10 @@ if(OPENTRAIL_RADIO_RUNTIME)
     # Custom options are absent from IDF's early requirements pass.
     # Bind the selected radio targets in the actual component build.
     target_link_libraries(${COMPONENT_LIB} PRIVATE idf::jgromes__radiolib idf::esp_driver_spi)
+endif()
+if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")
+    # As for the radio: custom options are absent from IDF's early pass.
+    target_link_libraries(${COMPONENT_LIB} PRIVATE idf::esp_psram)
 endif()
 if(OPENTRAIL_USB_UPDATE)
     # As for the radio: custom options are absent from IDF's early pass.

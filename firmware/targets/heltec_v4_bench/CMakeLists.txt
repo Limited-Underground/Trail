@@ -154,10 +154,33 @@ endif()
 # layer differs (main/heltec_board_selection.hpp): heltec_v4_2 (GC1109 front
 # end, the default) or heltec_v4_3 (KCT8103L front end, SX1262 capped at
 # -5 dBm, radio-off hold from the second-stage bootloader).
-set(OPENTRAIL_BOARD "heltec_v4_2" CACHE STRING "Heltec board: heltec_v4_2 or heltec_v4_3")
-set_property(CACHE OPENTRAIL_BOARD PROPERTY STRINGS heltec_v4_2 heltec_v4_3)
-if(NOT OPENTRAIL_BOARD STREQUAL "heltec_v4_2" AND NOT OPENTRAIL_BOARD STREQUAL "heltec_v4_3")
-    message(FATAL_ERROR "OPENTRAIL_BOARD must be heltec_v4_2 or heltec_v4_3, not '${OPENTRAIL_BOARD}'")
+# D-396: thinknode_g3 (ELECROW ThinkNode G3: 8 MB flash, 8 MB octal PSRAM,
+# LR1262 radio, no screen, GNSS or battery input) for the gateway build only
+# (docs/firmware/THINKNODE_G3_TARGET.md).
+set(OPENTRAIL_BOARD "heltec_v4_2" CACHE STRING "Board: heltec_v4_2, heltec_v4_3 or thinknode_g3")
+set_property(CACHE OPENTRAIL_BOARD PROPERTY STRINGS heltec_v4_2 heltec_v4_3 thinknode_g3)
+if(NOT OPENTRAIL_BOARD STREQUAL "heltec_v4_2" AND NOT OPENTRAIL_BOARD STREQUAL "heltec_v4_3" AND
+   NOT OPENTRAIL_BOARD STREQUAL "thinknode_g3")
+    message(FATAL_ERROR "OPENTRAIL_BOARD must be heltec_v4_2, heltec_v4_3 or thinknode_g3, not '${OPENTRAIL_BOARD}'")
+endif()
+if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")
+    if(NOT OPENTRAIL_GATEWAY)
+        message(FATAL_ERROR "The ThinkNode G3 builds the gateway profile only (-DOPENTRAIL_GATEWAY=ON)")
+    endif()
+    foreach(g3_excluded IN ITEMS OPENTRAIL_V1_PRODUCTION OPENTRAIL_USB_UPDATE OPENTRAIL_CONFIRMATION_EVALUATION
+            OPENTRAIL_LORA_LINK_TEST OPENTRAIL_CONNECTION_DIAGNOSTICS)
+        if(${g3_excluded})
+            message(FATAL_ERROR "The ThinkNode G3 build excludes ${g3_excluded}")
+        endif()
+    endforeach()
+    if(NOT OPENTRAIL_RELEASE_GENERATION STREQUAL "0")
+        message(FATAL_ERROR "A ThinkNode G3 build is a development build only (release generation 0)")
+    endif()
+    # Last, so its flash, PSRAM, console and partition settings win.
+    if(NOT SDKCONFIG_DEFAULTS)
+        set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
+    endif()
+    list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.thinknode-g3.defaults")
 endif()
 if(OPENTRAIL_BOARD STREQUAL "heltec_v4_3")
     # Outside V1 production the V4.3 build is a development build for board C

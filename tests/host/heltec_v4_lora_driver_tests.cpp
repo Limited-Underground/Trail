@@ -4,10 +4,11 @@
 // RadioLib BUSY waits) is a build-graph property checked by the bench target
 // admission test, not here.
 //
-// D-371: built twice, once per board (OPENTRAIL_BOARD_HELTEC_V43 0 and 1). The
+// D-371: built once per board (OPENTRAIL_BOARD_HELTEC_V43 0 and 1). The
 // shared groups run on both; the board groups at the end check the board
 // selection, the board check, the transmit setting and, on V4.3, the KCT8103L
 // front-end sequence.
+// D-396: also built for the ThinkNode G3; every shared group runs there too.
 
 #include <array>
 #include <cstdlib>
@@ -33,8 +34,11 @@ namespace security = opentrail::security;
 
 namespace {
 constexpr bool kV43 = kBuiltBoard == HeltecBoard::v4_3;
+constexpr bool kG3 = kBuiltBoard == HeltecBoard::thinknode_g3;
 // What the board probe reports on the board this image is built for.
 constexpr BoardIdentity kOwnBoard = kV43 ? BoardIdentity::heltec_v43 : BoardIdentity::unidentified;
+// G3 builds: the memory check (8 MB flash, 8 MB PSRAM) found a G3.
+constexpr bool kOwnMemory = kG3;
 // V4.3: Vfem and CSD settle 1 ms each when the front end comes on.
 constexpr std::int64_t kStartSettleUs = kV43 ? 2'000 : 0;
 int failures = 0;
@@ -73,7 +77,7 @@ void begin(HeltecV4Lora& d) {
     g_allowed = true;
     g_random = {};
     d.set_transmit_permission(&permission, nullptr);
-    d.set_board_check(kOwnBoard);
+    d.set_board_check(kOwnBoard, kOwnMemory);
     EXPECT(d.start() && d.running() && mock::chip_mode == mock::Mode::rx);
 }
 void queue(HeltecV4Lora& d) {
@@ -243,6 +247,46 @@ void test_missing_cad_completion() {
     EXPECT(mock::count("cad_result") == 0 && d.counters().tx_prelaunch_dropped == 1);
 }
 
+// I-512: the channel's noise is read only while receiving with no packet
+// waiting, at most every kNoiseMs, and not right after a packet or a
+// transmission.
+void test_noise_readings() {
+    constexpr auto every = HeltecV4Lora::kNoiseMs;
+    mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+    mock::noise_raw = 0xBE;  // -95 dBm
+    d.service(500);
+    EXPECT(mock::count("noise") == 0);  // off unless a bench build asks
+    d.measure_noise(true);
+    d.service(1000);
+    d.service(1000 + every - 1);
+    EXPECT(mock::count("noise") == 1);
+    mock::noise_raw = 0x96;  // -75 dBm
+    d.service(1000 + every);
+    d.service(1000 + 2 * every);
+    const auto read = d.take_noise();
+    EXPECT(read.count == 3 && read.lowest_dbm == -95 && read.median_dbm == -75);
+    EXPECT(d.take_noise().count == 0);
+    // A waiting packet is taken instead, and the next reading waits.
+    mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
+    d.service(5000);
+    EXPECT(take(d) && mock::count("noise") == 3);
+    d.service(5000 + every - 1);
+    EXPECT(mock::count("noise") == 3);
+    // None during a transmission.
+    queue(d);
+    d.launch_queued(6000);
+    d.service(6000);
+    d.service(6000 + every);
+    EXPECT(mock::count("start_tx") == 1 && mock::count("noise") == 3);
+    mock::irq = RADIOLIB_SX126X_IRQ_TX_DONE;
+    d.service(6300);
+    mock::irq = 0;
+    d.service(6301);
+    EXPECT(mock::count("noise") == 3);
+    d.service(6300 + every);
+    EXPECT(mock::count("noise") == 4 && d.running());
+}
+
 // F3: RadioLib's rule; a header error is fatal only without a valid header.
 void test_header_rule() {
     mock::reset(); HeltecV4Lora d{g_random}; begin(d);
@@ -274,7 +318,7 @@ void test_permission_at_launch() {
     poll(d, 200);
     EXPECT(mock::count("start_tx") == 1);
     mock::reset(); HeltecV4Lora none{g_random};
-    none.set_board_check(kOwnBoard);
+    none.set_board_check(kOwnBoard, kOwnMemory);
     EXPECT(none.start());  // no permission set
     queue(none);
     poll(none, 100);
@@ -346,22 +390,23 @@ void test_discard_retires_only_unlaunched_queue_entry() {
 // A failed command latches a fault, lowers the front end and issues no further SPI.
 void test_command_failures() {
     for (const char* site : {"start_tx", "irq", "rx_length", "rx_data", "packet_status",
-                             "finish_rx", "standby", "finish_tx", "start_cad", "cad_result"}) {
+                             "finish_rx", "noise", "standby", "finish_tx", "start_cad", "cad_result"}) {
         mock::reset(); HeltecV4Lora d{g_random}; begin(d);
         const std::string s(site);
         if (s == "start_tx" || s == "standby" || s == "start_cad" || s == "cad_result") {
             queue(d);
         } else if (s == "finish_tx") {
             queue(d); poll(d, 50); mock::irq = RADIOLIB_SX126X_IRQ_TX_DONE;
-        } else {
+        } else if (s != "noise") {
             mock::irq = RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID;
         }
+        d.measure_noise(true);
         mock::fault = s;
         poll(d, 100);
         EXPECT(!d.running() && d.status().state == RadioState::fault);
         const bool prelaunch_fault = s == "standby" || s == "start_cad" || s == "cad_result";
         EXPECT(d.counters().tx_prelaunch_dropped == (prelaunch_fault ? 1U : 0U));
-        EXPECT(mock::gpio[7] == 0 && mock::gpio[2] == 0 && mock::gpio[46] == 0);
+        EXPECT(mock::gpio[7] == 0 && mock::gpio[2] == 0 && mock::gpio[46] == 0 && mock::gpio[45] == 0);
         const auto calls = mock::calls.size();
         poll(d, 200);
         EXPECT(mock::calls.size() == calls);
@@ -394,18 +439,43 @@ void test_board_selection() {
     EXPECT(!radio_allowed(HeltecBoard::v4_2, BoardIdentity::heltec_v43));
     EXPECT(std::strcmp(board_name(HeltecBoard::v4_3), "heltec-v4.3") == 0);
     EXPECT(std::strcmp(board_name(HeltecBoard::v4_2), "heltec-v4.2") == 0);
-    EXPECT(std::strcmp(board_name(kBuiltBoard), kV43 ? "heltec-v4.3" : "heltec-v4.2") == 0);
+    EXPECT(std::strcmp(board_name(kBuiltBoard), kG3 ? "thinknode-g3" : kV43 ? "heltec-v4.3" : "heltec-v4.2") == 0);
+
+    // D-396: the G3 transmits at 2 dBm only; its radio runs only on a board
+    // with the G3's memory, never by the probe.
+    using opentrail::target::heltec_v4_bench::g3_memory_matches;
+    for (int dbm = -12; dbm <= 24; ++dbm) EXPECT(tx_dbm_allowed(HeltecBoard::thinknode_g3, dbm) == (dbm == 2));
+    EXPECT(bench_tx_dbm(HeltecBoard::thinknode_g3) == 2);
+    EXPECT(std::strcmp(board_name(HeltecBoard::thinknode_g3), "thinknode-g3") == 0);
+    EXPECT(radio_allowed(HeltecBoard::thinknode_g3, BoardIdentity::unidentified, true));
+    EXPECT(!radio_allowed(HeltecBoard::thinknode_g3, BoardIdentity::unidentified, false));
+    EXPECT(!radio_allowed(HeltecBoard::thinknode_g3, BoardIdentity::heltec_v43, true));
+    constexpr std::uint32_t mb = 1024U * 1024U;
+    EXPECT(g3_memory_matches(8 * mb, 8 * mb));
+    EXPECT(!g3_memory_matches(16 * mb, 2 * mb));  // a Heltec V4
+    EXPECT(!g3_memory_matches(8 * mb, 0) && !g3_memory_matches(4 * mb, 8 * mb) && !g3_memory_matches(0, 0));
+    // The memory flag never changes a Heltec result.
+    EXPECT(radio_allowed(HeltecBoard::v4_2, BoardIdentity::unidentified, true));
+    EXPECT(!radio_allowed(HeltecBoard::v4_3, BoardIdentity::unidentified, true));
+    // ot_state: the same size on every board, below 8 MB on the G3.
+    using opentrail::target::heltec_v4_bench::state_partition;
+    EXPECT(state_partition(HeltecBoard::v4_2).address == 0xf00000 && state_partition(HeltecBoard::v4_3).address == 0xf00000);
+    EXPECT(state_partition(HeltecBoard::thinknode_g3).address == 0x700000);
+    EXPECT(state_partition(HeltecBoard::thinknode_g3).bytes == state_partition(HeltecBoard::v4_2).bytes);
 }
 
 // No board check, or a board check that found the other board: start() is
 // refused before any pin or SPI activity.
 void test_board_check_refusal() {
     constexpr BoardIdentity kOtherBoard = kV43 ? BoardIdentity::unidentified : BoardIdentity::heltec_v43;
-    for (int check = 0; check < 2; ++check) {
+    for (int check = 0; check < (kG3 ? 3 : 2); ++check) {
         mock::reset();
         HeltecV4Lora d{g_random};
         d.set_transmit_permission(&permission, nullptr);
-        if (check == 1) d.set_board_check(kOtherBoard);
+        if (check == 1) d.set_board_check(kOtherBoard, kOwnMemory);
+        // G3: the probe value it never sees, with the right memory, is refused
+        // above; here the right identity with other memory (a Heltec V4).
+        if (check == 2) d.set_board_check(kOwnBoard, false);
         EXPECT(!d.board_check_passed());
         EXPECT(!d.start() && !d.running());
         EXPECT(mock::calls.empty() && mock::gpio_writes.empty());
@@ -413,8 +483,28 @@ void test_board_check_refusal() {
     }
     mock::reset();
     HeltecV4Lora d{g_random};
-    d.set_board_check(kOwnBoard);
+    d.set_board_check(kOwnBoard, kOwnMemory);
     EXPECT(d.board_check_passed() && d.start() && d.running());
+}
+
+// ---------------------------------------------------------------------------
+// D-396: ThinkNode G3
+// ---------------------------------------------------------------------------
+
+// The G3 wiring reaches the HAL and RadioLib, the RF switch table switches
+// the LR1262 VDD_SW (GPIO45) on in receive and transmit and off in standby,
+// and no other pin is ever written (none of the Heltec front-end pins).
+void test_g3_pins_and_switch() {
+    mock::reset(); HeltecV4Lora d{g_random}; begin(d);
+    EXPECT((mock::hal_pins == std::array<int, 3>{42, 41, 40}));
+    EXPECT((mock::module_pins == std::array<std::uint32_t, 4>{39, 15, 21, 47}));
+    EXPECT(mock::count("table") == 1 && mock::table_first_pin == 45);
+    EXPECT((mock::table_first_levels == std::array<int, 3>{0, 1, 1}));
+    EXPECT(mock::begin_settings.tcxo_voltage == 1.8F);  // the September TCXO probe setting
+    for (const auto& w : mock::gpio_writes) EXPECT(w.pin == 45);
+    d.stop();
+    EXPECT(mock::gpio[45] == 0);
+    for (const auto& w : mock::gpio_writes) EXPECT(w.pin == 45);
 }
 
 // V4.2: the GC1109 table on GPIO 7, 2, 46, as before; GPIO 5 never written.
@@ -580,22 +670,28 @@ void test_front_end_rules() {
 }  // namespace
 
 int main() {
+    unsigned groups = 0;
     test_normal_tx_and_rx();
     test_rx_before_tx();
     test_busy_then_clear();
     test_always_busy();
     test_missing_cad_completion();
-    test_header_rule();
+    test_noise_readings();
     test_permission_at_launch();
     test_late_completion();
     test_discard_retires_only_unlaunched_queue_entry();
     test_command_failures();
+    groups += 10;
+    test_header_rule();
     test_active_bench_profile();
     test_board_selection();
     test_board_check_refusal();
     test_front_end_rules();
-    unsigned groups = 14;
-    if constexpr (kV43) {
+    groups += 5;
+    if constexpr (kG3) {
+        test_g3_pins_and_switch();
+        groups += 1;
+    } else if constexpr (kV43) {
         test_v43_start_sequence();
         test_v43_transmit_sequence();
         test_v43_standby_not_confirmed();

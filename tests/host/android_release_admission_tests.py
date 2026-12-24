@@ -566,7 +566,11 @@ def test_ot088_source_privacy_boundary_is_explicit() -> None:
     assert 'SEGMENT_BYTES = 32 * 1024' in history
     assert 'require(segmentBytes in 128..SEGMENT_BYTES)' in history
     assert 'ByteArray(segmentBytes + 1)' in history
-    assert re.findall(r'File\(directory, "([^"]+)"\)', history) == ["previous.log", "current.log"]
+    assert re.findall(r'File\(directory, "([^"]+)"\)', history) == [
+        "previous.log", "current.log", "readings-previous.log", "readings-current.log",
+    ]
+    # I-504: board readings have two smaller files of their own beside the events, in the same private folder.
+    assert 'READING_SEGMENT_BYTES = SEGMENT_BYTES / 2' in history
     assert 'shape.matches(value)' in history and 'checksum(row.substringBeforeLast' in history
     assert 'ArrayBlockingQueue(128)' in history_owner
     assert 'context.noBackupFilesDir.resolve("meshtrail-operation-log")' in history_owner
