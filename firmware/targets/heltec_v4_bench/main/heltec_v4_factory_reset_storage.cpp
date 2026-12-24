@@ -4,6 +4,7 @@
 #include "group_leave_storage.hpp"
 #include "group_nearby_storage.hpp"
 #include "direct_trust_storage.hpp"
+#include "opentrail/group_ended_progress.hpp"
 
 #include <array>
 #include <cstddef>
@@ -62,13 +63,14 @@ struct KeyPresence {
 // D-291: the location sharing choices (a Link Test image writes them) too.
 // D-295: the trusted devices and the contacts-only choice too.
 // D-337: a member board's waiting group leave too.
+// I-499: how far an ended group's roster went too.
 // The groups people nearby can find (a groups nearby image writes them) too.
-constexpr std::array<const char*, 12> kConfirmationResetNamespaces{
+constexpr std::array<const char*, 13> kConfirmationResetNamespaces{
     kCompanionPublicProfileNvsNamespace,
     "ot216_ia", "ot216_ib", "ot216_ta", "ot216_tb",
     "ot216_ra", "ot216_rb", "ot216_boot",
     kCompanionLocationSharingNvsNamespace, kDirectTrustNvsNamespace, kGroupLeaveNvsNamespace,
-    kGroupNearbyNvsNamespace};
+    kGroupNearbyNvsNamespace, delivery::kGroupEndedNvsNamespace};
 
 KeyPresence find_key(nvs_handle_t handle, const char* key) {
     nvs_type_t type = NVS_TYPE_ANY;

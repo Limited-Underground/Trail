@@ -114,10 +114,9 @@ inline constexpr std::size_t kGroupInboxEntries =
     delivery::GroupKeptInbox::kSlots * blob_entries(delivery::GroupKeptInbox::kRecordBytes) + 1;
 static_assert(kGroupInboxEntries == 129);
 // D-377 part 2: 24 sent texts kept until every recipient confirmed them (ot_group_out).
-// I-499: and one record of how far each ended group's roster went.
 inline constexpr std::size_t kGroupOutboxEntries =
-    (delivery::GroupKeptOutbox::kSlots + 1) * blob_entries(delivery::GroupKeptOutbox::kRecordBytes) + 1;
-static_assert(kGroupOutboxEntries == 226);
+    delivery::GroupKeptOutbox::kSlots * blob_entries(delivery::GroupKeptOutbox::kRecordBytes) + 1;
+static_assert(kGroupOutboxEntries == 217);
 inline constexpr std::size_t kMessagingEntries = kQrLaneNamespaceEntries + kGroupNumberEntries +
     kGroupReceiveEntries + kGroupInboxEntries + kGroupOutboxEntries;
 inline constexpr std::size_t kStagingEntries = 512;
@@ -128,14 +127,13 @@ inline constexpr std::size_t kPlanningEntries = kResidentEntries + kReceiptEntri
 static_assert(kPairingTupleCount == 899 && kPairingEntries == 4'495);
 // I-158: roster format 2 records (1,123 bytes) add 5 entries per group, 20 in all.
 static_assert(kJoinClaimEntries == 19 && kActiveEntries == 4'727);
-static_assert(kMessagingEntries == 1'006);
+static_assert(kMessagingEntries == 997);
 // I-159: introduced pair records in two namespaces (+1) and the QR pair keys
 // and lanes counted on their own (+985): +986.
 // #546 review: the pair key stage record: +26.
 static_assert(kQrPairEntries == 1'011);
 // D-377 (I-465): the kept received texts: +129. D-377 part 2: the kept sent texts: +217.
-// I-499: the ended groups' progress: +9.
-static_assert(kResidentEntries == 13'607 && kPlanningEntries == 14'479);
+static_assert(kResidentEntries == 13'598 && kPlanningEntries == 14'470);
 static_assert(kFormatSealEntries <= kStagingEntries && kPlanningEntries < kLimit);
 
 // used and available are validated native partition statistics. A replacement

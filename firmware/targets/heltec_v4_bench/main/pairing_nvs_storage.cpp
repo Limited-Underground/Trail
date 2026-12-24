@@ -125,12 +125,11 @@ constexpr std::size_t kPairLaneKeyBase = kPairRecordKeyBase + Catalog::kMaximumP
 constexpr std::size_t kStagedPairKeyIndex = kPairLaneKeyBase + Catalog::kMaximumPairs * QrLanes::kLanes;
 // D-377 (I-465): the kept received texts i00 to i15, after the stage record.
 constexpr std::size_t kInboxKeyBase = kStagedPairKeyIndex + 1;
-// D-377 part 2: the kept sent texts o00 to o23, after them, and the ended
-// groups' progress o24 (I-499).
+// D-377 part 2: the kept sent texts o00 to o23, after them.
 constexpr std::size_t kOutboxKeyBase = kInboxKeyBase + delivery::GroupKeptInbox::kSlots;
-constexpr std::size_t kGroupKeys = kOutboxKeyBase + delivery::GroupKeptOutbox::kSlots + 1;
+constexpr std::size_t kGroupKeys = kOutboxKeyBase + delivery::GroupKeptOutbox::kSlots;
 // I-199: 8 sender number records and 40 receive histories (were 4 and 20).
-static_assert(kQrLaneKeys == 80 && kGroupKeys == 281);
+static_assert(kQrLaneKeys == 80 && kGroupKeys == 280);
 std::array<bool, kGroupKeys> g_group_records{};
 std::size_t g_mount_users = 0;
 bool g_reset_retired = false;
@@ -386,7 +385,7 @@ std::size_t group_record_slot(std::size_t scope, const char* key) {
         const auto tens = static_cast<unsigned>(key[1] - '0'), ones = static_cast<unsigned>(key[2] - '0');
         if (tens > 9 || ones > 9) return kGroupKeys;
         const auto n = tens * 10 + ones;
-        return n <= delivery::GroupKeptOutbox::kSlots ? kOutboxKeyBase + n : kGroupKeys;
+        return n < delivery::GroupKeptOutbox::kSlots ? kOutboxKeyBase + n : kGroupKeys;
     }
     if (scope == kPairRecordScope || scope == kPairLaneScope) {
         // p<two digits> (GroupPairIndex slot), and l<lane> for a lane.

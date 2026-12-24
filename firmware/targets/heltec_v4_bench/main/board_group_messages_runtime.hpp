@@ -132,6 +132,15 @@ private:
         GroupNvsStorage records_{GroupNvsStorage::Store::pair_records};
         GroupNvsStorage lanes_{GroupNvsStorage::Store::pair_lanes};
     };
+    // I-499: the ended groups' progress, one blob in default NVS.
+    class EndedStorage final : public persistence::PersistentKvBackend {
+    public:
+        using Error = persistence::PersistentKvBackendError;
+        Error read_blob(const char*, const char*, const char*, std::uint8_t*, std::size_t, std::size_t&) override;
+        Error write_blob(const char*, const char*, const char*, const std::uint8_t*, std::size_t) override;
+        Error erase_key(const char*, const char*, const char*) override;
+        Error commit(const char*, const char*) override;
+    };
     bool begin();
     void log_introduced(const companion::GroupIntroducedPairs::Counters& before);
     // GroupMessengerPort and IntroducedPairsPort
@@ -153,6 +162,7 @@ private:
     persistence::PersistentKvBackend* inbox_storage() override { return &inbox_; }
     // D-377 part 2: sent texts kept until every recipient confirmed them.
     persistence::PersistentKvBackend* outbox_storage() override { return &outbox_; }
+    persistence::PersistentKvBackend* ended_storage() override { return &ended_; }
     location::v1::Share position(std::uint64_t group, std::uint64_t now_ms) override;
     bool introduced_at(std::size_t index, bool lanes, companion::GroupIntroducedPairs::Link& out) override;
     // D-337 (I-425): member Leave.
@@ -215,6 +225,7 @@ private:
     std::uint32_t boot_{0};
     // I-504: the last phone read logged, so an idle phone's repeated empty reads log once.
     std::uint32_t logged_read_after_{0xffffffffU};
+    EndedStorage ended_{};
     bool may_send_{false}, queued_{false}, closed_{false};
     bool pairs_readable_{true};  // I-518: as last logged
 };

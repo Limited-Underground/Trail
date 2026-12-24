@@ -273,6 +273,7 @@ public:
     // D-377 part 2: with keep_sent, sent texts are kept in storage.
     bool keep_sent{false};
     persistence::PersistentKvBackend* outbox_storage() override { return keep_sent ? &kv_ : nullptr; }
+    persistence::PersistentKvBackend* ended_storage() override { return keep_sent ? &kv_ : nullptr; }
     // I-212: the board's sharing lease, as the location owner reports it.
     // D-286: sharing_on with no frame is a kept choice with no fresh fix.
     std::optional<location::v1::Frame> sharing;
@@ -1583,6 +1584,37 @@ void test_end_group_reaches_the_member() {
     std::fprintf(stderr, "  end group reaches the member: ok\n");
 }
 
+// I-499: the record on its own: four groups, a roster version each, damage.
+void test_ended_progress_record() {
+    MemoryKv kv;
+    using Progress = delivery::GroupEndedProgress;
+    {
+        Progress p{kv};
+        expect(p.reached(7, 3) == 0 && !p.add(0, 3, 1) && !p.add(7, 0, 1) && !p.add(7, 3, 8), "empty; bad input refused");
+        expect(p.add(7, 3, 1) && p.add(7, 3, 4) && p.add(9, 2, 2), "stored");
+    }
+    Progress again{kv};
+    expect(again.reached(7, 3) == 0x12 && again.reached(9, 2) == 0x04 && again.reached(7, 4) == 0, "read back");
+    expect(again.forget(7) && again.reached(7, 3) == 0 && again.forget(7), "forgotten");
+    for (std::uint64_t g = 20; g < 24; ++g) expect(again.add(g, 1, 0), "a full record takes one more");
+    expect(Progress{kv}.reached(23, 1) == 1, "the newest is there");
+    std::array<std::uint8_t, Progress::kRecordBytes> bytes{};
+    std::size_t size = 0;
+    using persistence::PersistentKvBackendError;
+    expect(kv.read_blob(delivery::kGroupEndedNvsPartition, delivery::kGroupEndedNvsNamespace,
+                        delivery::kGroupEndedNvsKey, bytes.data(), bytes.size(), size) ==
+                   PersistentKvBackendError::none && size == bytes.size(), "one record");
+    bytes[6] ^= 1;
+    expect(kv.write_blob(delivery::kGroupEndedNvsPartition, delivery::kGroupEndedNvsNamespace,
+                         delivery::kGroupEndedNvsKey, bytes.data(), size) == PersistentKvBackendError::none &&
+               kv.commit(delivery::kGroupEndedNvsPartition, delivery::kGroupEndedNvsNamespace) ==
+                   PersistentKvBackendError::none, "damaged");
+    Progress damaged{kv};
+    expect(damaged.reached(23, 1) == 0 && damaged.add(23, 1, 0) && damaged.reached(23, 1) == 1,
+           "damage loses only the count");
+    std::fprintf(stderr, "  ended progress record: ok\n");
+}
+
 // I-499 (D-231): the admin's board restarts after its member took the ended
 // roster; the end progress still counts that member, although it is not heard
 // again. Forgetting the group clears it.
@@ -2072,6 +2104,7 @@ int main() {
     test_gap_check_ask_limits();
     test_roster_update_first();
     test_end_group_reaches_the_member();
+    test_ended_progress_record();
     test_end_progress_survives_a_restart();
     test_member_wipes_ended_group_keys_once_quiet();
     test_ended_roster_to_a_silent_member_slows_down();
@@ -2094,7 +2127,6 @@ int main() {
     test_member_leave_unseen_removal_then_readded();
     test_member_leave_removal_fails_then_works();
     test_member_leave_ends_on_own_rejoin();
-    std::printf("PASS 40 F8 member message groups
-");
+    std::printf("PASS 41 F8 member message groups\n");
     return 0;
 }

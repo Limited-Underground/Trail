@@ -13,8 +13,7 @@
 //
 // This store only holds the slots; the messenger decides which slot a text
 // takes and when it changes. Storage: namespace ot_group_out, keys o00 to o23,
-// one record each, and o24 for how far each ended group's roster went (I-499,
-// D-231: the end progress survives a restart). The caller serializes every call; nothing here is thread
+// one record each. The caller serializes every call; nothing here is thread
 // safe.
 
 #include <array>
@@ -82,26 +81,7 @@ public:
     [[nodiscard]] GroupKeptOutboxError erase(std::size_t index);
     [[nodiscard]] std::uint32_t dropped() const { return dropped_; }
 
-    // I-499: the members (bit = position in that signed roster) whose boards
-    // took the "group ended" roster of this version. 0 when none is recorded.
-    static constexpr std::size_t kEndedGroups = 4;
-    [[nodiscard]] std::uint8_t ended_reached(std::uint64_t group, std::uint32_t version) const;
-    // Records one more member; nothing is written when it is already there.
-    [[nodiscard]] GroupKeptOutboxError add_ended_reached(std::uint64_t group, std::uint32_t version,
-                                                         std::size_t member);
-    [[nodiscard]] GroupKeptOutboxError forget_ended(std::uint64_t group);
-
 private:
-    struct Ended {
-        std::uint64_t group{0};  // 0: free
-        std::uint32_t version{0};
-        std::uint8_t reached{0};
-    };
-    using EndedGroups = std::array<Ended, kEndedGroups>;
-    [[nodiscard]] GroupKeptOutboxError load_ended();
-    [[nodiscard]] GroupKeptOutboxError save_ended(const EndedGroups& next);
-
-    EndedGroups ended_{};
     persistence::PersistentKvBackend& backend_;
     std::array<Entry, kSlots> slots_{};
     std::array<bool, kSlots> used_{};

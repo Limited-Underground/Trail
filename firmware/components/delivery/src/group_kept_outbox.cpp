@@ -30,12 +30,6 @@ static_assert(kCrc + 4 == Outbox::kRecordBytes);
 
 using Record = std::array<std::uint8_t, Outbox::kRecordBytes>;
 
-// I-499: the ended groups' record. Same size as a text's, its own magic.
-constexpr const char* kEndedKey = "o24";
-constexpr std::array<std::uint8_t, 4> kEndedMagic{{'O', 'T', 'E', 1}};
-constexpr std::size_t kEndedBytes = 8 + 4 + 1;
-static_assert(4 + Outbox::kEndedGroups * kEndedBytes <= kCrc);
-
 void put_be(std::uint8_t* out, std::size_t size, std::uint64_t value) {
     for (std::size_t i = size; i > 0; --i) {
         out[i - 1] = static_cast<std::uint8_t>(value);
@@ -135,87 +129,8 @@ GroupKeptOutboxError GroupKeptOutbox::load() {
         slots_[i] = e;
         used_[i] = true;
     }
-    if (load_ended() != Error::none) return Error::storage_failure;
     loaded_ = true;
     return Error::none;
-}
-
-GroupKeptOutboxError GroupKeptOutbox::load_ended() {
-    ended_ = {};
-    Record record{};
-    std::size_t size = 0;
-    const auto read = backend_.read_blob(kPartition, kNamespace, kEndedKey, record.data(), record.size(), size);
-    if (read == KvError::not_found) return Error::none;
-    if (read != KvError::none) {
-        faulted_ = true;
-        return Error::storage_failure;
-    }
-    if (size != record.size() || !std::equal(kEndedMagic.begin(), kEndedMagic.end(), record.begin()) ||
-        get_be(record.data() + kCrc, 4) != crc32(record.data(), kCrc)) {
-        // Only the count is lost; the next member reached writes it anew.
-        ++dropped_;
-        return Error::none;
-    }
-    for (std::size_t i = 0; i < kEndedGroups; ++i) {
-        const auto* at = record.data() + 4 + i * kEndedBytes;
-        ended_[i] = {get_be(at, 8), static_cast<std::uint32_t>(get_be(at + 8, 4)), at[12]};
-    }
-    return Error::none;
-}
-
-GroupKeptOutboxError GroupKeptOutbox::save_ended(const EndedGroups& next) {
-    Record record{};
-    std::copy(kEndedMagic.begin(), kEndedMagic.end(), record.begin());
-    for (std::size_t i = 0; i < kEndedGroups; ++i) {
-        auto* at = record.data() + 4 + i * kEndedBytes;
-        put_be(at, 8, next[i].group);
-        put_be(at + 8, 4, next[i].version);
-        at[12] = next[i].reached;
-    }
-    put_be(record.data() + kCrc, 4, crc32(record.data(), kCrc));
-    Record check{};
-    std::size_t size = 0;
-    if (backend_.write_blob(kPartition, kNamespace, kEndedKey, record.data(), record.size()) != KvError::none ||
-        backend_.commit(kPartition, kNamespace) != KvError::none ||
-        backend_.read_blob(kPartition, kNamespace, kEndedKey, check.data(), check.size(), size) != KvError::none ||
-        size != check.size() || check != record) {
-        faulted_ = true;
-        return Error::storage_failure;
-    }
-    ended_ = next;
-    return Error::none;
-}
-
-std::uint8_t GroupKeptOutbox::ended_reached(std::uint64_t group, std::uint32_t version) const {
-    for (const auto& e : ended_)
-        if (group != 0 && e.group == group && e.version == version) return e.reached;
-    return 0;
-}
-
-GroupKeptOutboxError GroupKeptOutbox::add_ended_reached(std::uint64_t group, std::uint32_t version,
-                                                        std::size_t member) {
-    if (!loaded()) return Error::not_loaded;
-    if (group == 0 || version == 0 || member >= 8) return Error::invalid;
-    const auto bit = static_cast<std::uint8_t>(1U << member);
-    if ((ended_reached(group, version) & bit) != 0) return Error::none;
-    auto next = ended_;
-    // This group's place, else a free one, else the first: a board holds at
-    // most kEndedGroups groups, so a full record has one it no longer holds.
-    auto at = std::find_if(next.begin(), next.end(), [&](const Ended& e) { return e.group == group; });
-    if (at == next.end()) at = std::find_if(next.begin(), next.end(), [](const Ended& e) { return e.group == 0; });
-    if (at == next.end()) at = next.begin();
-    if (at->group != group || at->version != version) *at = {group, version, 0};
-    at->reached = static_cast<std::uint8_t>(at->reached | bit);
-    return save_ended(next);
-}
-
-GroupKeptOutboxError GroupKeptOutbox::forget_ended(std::uint64_t group) {
-    if (!loaded()) return Error::not_loaded;
-    auto next = ended_;
-    const auto at = std::find_if(next.begin(), next.end(), [&](const Ended& e) { return e.group == group; });
-    if (group == 0 || at == next.end()) return Error::none;
-    *at = {};
-    return save_ended(next);
 }
 
 GroupKeptOutboxError GroupKeptOutbox::save(std::size_t index, const Entry& entry) {
