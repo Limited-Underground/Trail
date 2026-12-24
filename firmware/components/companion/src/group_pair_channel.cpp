@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include <sodium/crypto_aead_chacha20poly1305.h>
 #include <sodium/crypto_kdf_hkdf_sha256.h>
 #include <sodium/utils.h>
 
@@ -58,25 +59,26 @@ void GroupPairChannel::closed(void* context, std::uint64_t) {
     if (context) static_cast<GroupPairChannel*>(context)->open_ = false;
 }
 
-bool GroupPairChannel::derive(Binding& out, const Key& split, bool from_local, Type purpose) {
-    const auto& sender = from_local ? keys_.local : keys_.peer;
-    const auto& recipient = from_local ? keys_.peer : keys_.local;
-    const bool from_admin = from_local == keys_.local_is_admin;
+bool GroupPairChannel::derive_keys(const Keys& keys, Binding& out, const Key& split, bool from_local,
+                                   Type purpose) {
+    const auto& sender = from_local ? keys.local : keys.peer;
+    const auto& recipient = from_local ? keys.peer : keys.local;
+    const bool from_admin = from_local == keys.local_is_admin;
     const std::uint8_t direction = from_admin ? kFromAdmin : kFromMember;
 
     std::array<unsigned char, kLongestLabel + 32 + 32 + 8 + 4 + 1 + 1> info{};
     std::size_t at = 0;
-    const char* label = keys_.introduced ? kIntroducedLabel : kLabel;
-    const std::size_t label_size = keys_.introduced ? sizeof(kIntroducedLabel) - 1 : sizeof(kLabel) - 1;
+    const char* label = keys.introduced ? kIntroducedLabel : kLabel;
+    const std::size_t label_size = keys.introduced ? sizeof(kIntroducedLabel) - 1 : sizeof(kLabel) - 1;
     std::memcpy(info.data(), label, label_size);
     at += label_size;
     std::memcpy(info.data() + at, sender.data(), 32);
     at += 32;
     std::memcpy(info.data() + at, recipient.data(), 32);
     at += 32;
-    put_be(info.data() + at, keys_.group, 8);
+    put_be(info.data() + at, keys.group, 8);
     at += 8;
-    put_be(info.data() + at, keys_.epoch, 4);
+    put_be(info.data() + at, keys.epoch, 4);
     at += 4;
     info[at++] = direction;
     info[at++] = static_cast<unsigned char>(purpose);
@@ -84,7 +86,7 @@ bool GroupPairChannel::derive(Binding& out, const Key& split, bool from_local, T
     std::array<unsigned char, 32> prk{};
     std::array<unsigned char, 52> material{};
     const bool ok =
-        crypto_kdf_hkdf_sha256_extract(prk.data(), keys_.transaction.data(), keys_.transaction.size(), split.data(),
+        crypto_kdf_hkdf_sha256_extract(prk.data(), keys.transaction.data(), keys.transaction.size(), split.data(),
                                        split.size()) == 0 &&
         crypto_kdf_hkdf_sha256_expand(material.data(), material.size(), reinterpret_cast<const char*>(info.data()),
                                       at, prk.data()) == 0;
@@ -98,20 +100,54 @@ bool GroupPairChannel::derive(Binding& out, const Key& split, bool from_local, T
         auto& c = out.context;
         c.sender = sender;
         c.recipient = recipient;
-        c.transcript = keys_.transaction;
+        c.transcript = keys.transaction;
         c.sender_alias = alias(sender);
         c.recipient_alias = alias(recipient);
-        c.group = keys_.group;
-        c.epoch = keys_.epoch;
+        c.group = keys.group;
+        c.epoch = keys.epoch;
         c.direction = direction;
-        out.lease_id = 1;
-        out.validity = &GroupPairChannel::valid;
-        out.validity_context = this;
-        out.close_owner = &GroupPairChannel::closed;
-        out.active = true;
     }
     sodium_memzero(prk.data(), prk.size());
     sodium_memzero(material.data(), material.size());
+    return ok;
+}
+
+bool GroupPairChannel::derive(Binding& out, const Key& split, bool from_local, Type purpose) {
+    if (!derive_keys(keys_, out, split, from_local, purpose)) return false;
+    out.lease_id = 1;
+    out.validity = &GroupPairChannel::valid;
+    out.validity_context = this;
+    out.close_owner = &GroupPairChannel::closed;
+    out.active = true;
+    return true;
+}
+
+bool GroupPairChannel::authentic(const Keys& keys, View frame) {
+    if (!frame.data || frame.size < protocol::v1::header_bytes) return false;
+    const auto type = static_cast<Type>(frame.data[3]);
+    if (type != Type::data && type != Type::ack) return false;
+    Binding binding{};
+    bool ok = derive_keys(keys, binding, keys.receive, false, type);
+    if (ok) {
+        // The same checks, in the same order, as the engine's receive().
+        const auto parsed = protocol::v1::decode_frame(frame, binding.context, kFrameMtu);
+        ok = parsed.error == protocol::v1::Error::none && parsed.header.type == type &&
+             parsed.header.fragment_count == 1;
+        std::array<unsigned char, protocol::v1::aad_bytes> aad{};
+        std::array<unsigned char, kFrameMtu> plain{};
+        unsigned long long size = 0;
+        if (ok) {
+            const auto nonce = security::compose_aead_nonce(
+                {binding.lease_domain, binding.domain, binding.prefix, parsed.header.counter});
+            ok = nonce.composed() &&
+                 protocol::v1::aad(parsed.header, binding.context, aad) == protocol::v1::Error::none &&
+                 crypto_aead_chacha20poly1305_ietf_decrypt(plain.data(), &size, nullptr, parsed.ciphertext.data,
+                                                           parsed.ciphertext.size + 16, aad.data(), aad.size(),
+                                                           nonce.bytes.data(), binding.key.data()) == 0;
+        }
+        sodium_memzero(plain.data(), plain.size());
+    }
+    sodium_memzero(binding.key.data(), binding.key.size());
     return ok;
 }
 
