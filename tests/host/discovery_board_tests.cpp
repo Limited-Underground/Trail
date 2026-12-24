@@ -1286,6 +1286,17 @@ void an_again_answer_still_goes_while_the_pairing_waits() {
 struct Live final : LiveChatPort {
     std::optional<IdentityKey> peer;
     std::optional<IdentityKey> live_peer(std::uint64_t) const override { return peer; }
+    // I-511: a chat that works while another one holds the radio.
+    std::optional<IdentityKey> waiting;
+    std::optional<IdentityKey> working_peer(std::size_t index, std::uint64_t) const override {
+        return index == 0 ? peer : index == 3 ? waiting : std::nullopt;
+    }
+    void asked_again(const IdentityKey& from, std::uint64_t) override {
+        ++asked;
+        asker = from;
+    }
+    unsigned asked{0};
+    IdentityKey asker{};
 };
 
 void a_working_chat_is_not_started_again() {
@@ -1357,6 +1368,78 @@ void a_working_chat_is_not_started_again() {
     const auto claimed_a = ana.discovery.claim_start(PairingRole::initiator, sa.discovery.code, t);
     CHECK(claimed_b && claimed_a && candidate_matches(*claimed_b, ana.identity) &&
           candidate_matches(*claimed_a, bob.identity));
+    ++groups;
+}
+
+// I-511 (range walk 2026-12-23): Bob's board answered Ana's request to start
+// their chat again and then dropped its own start, because the chat worked for
+// Bob. Ana's board paired with nobody for five minutes with its chat radio
+// closed, and texts stopped both ways.
+void a_restart_nobody_will_run_is_not_answered() {
+    scenario = "I-511 a restart of a chat that works for the other board";
+    Board ana(31, "Ana"), bob(32, "Bob"), carol(33, "Carol");
+    Keys ana_keys, bob_keys;
+    ContactHalf one{}, two{};
+    one.fill(0x71);
+    two.fill(0x72);
+    ContactSecret secret{};
+    CHECK(contact_secret(one, two, secret));
+    ana_keys.trusted.push_back(bob.identity);
+    ana_keys.secrets.emplace_back(bob.identity, secret);
+    bob_keys.trusted.push_back(ana.identity);
+    bob_keys.secrets.emplace_back(ana.identity, secret);
+    ana.discovery.set_policy(&ana_keys);
+    bob.discovery.set_policy(&bob_keys);
+    ana.discovery.set_phone_linked(true);
+    bob.discovery.set_phone_linked(true);
+    Live ana_live, bob_live;
+    ana.discovery.set_live_chat(&ana_live);
+    bob.discovery.set_live_chat(&bob_live);
+    Air air({&ana, &bob});
+    std::uint64_t t = 10000;
+
+    // The chat works for Bob only: no answer, so Ana has nothing to pair
+    // with; Bob's chat is told, to renew its keys.
+    bob_live.waiting = ana.identity;
+    CHECK(ana.phone(again_with(bob.identity), t).status == Status::ok);
+    air.run(t, t + 8000);
+    t += 8000;
+    CHECK(ana.simple(Op::start, t).status == Status::busy && bob.simple(Op::start, t).status == Status::busy);
+    CHECK(ana.discovery.start_counters(t).answers_taken == 0);
+    CHECK(bob_live.asked != 0 && bob_live.asker == ana.identity);
+
+    // The chat stops working for Bob too: the next copy is answered.
+    bob_live.waiting.reset();
+    air.run(t, t + 8000);
+    t += 8000;
+    CHECK(ana.simple(Op::start, t).status == Status::ok);
+    const auto first = bob.simple(Op::start, t);
+    CHECK(first.status == Status::ok);
+
+    // It comes back for Bob before his phone runs the start: the start goes,
+    // and copies of the request no longer bring its answer.
+    bob_live.peer = ana.identity;
+    CHECK(bob.simple(Op::start, t).status == Status::busy);
+    const auto taken = ana.discovery.start_counters(t).answers_taken;
+    const auto claimed = ana.discovery.claim_start(PairingRole::initiator, first.discovery.code, t);
+    CHECK(claimed.has_value());
+    air.run(t, t + 45000);
+    t += 45000;
+    CHECK(ana.discovery.start_counters(t).answers_taken == taken);
+    CHECK(ana.simple(Op::outgoing, t).discovery.state == 1);
+
+    // Ana's pairing heard nobody: its request ends, and nothing starts again.
+    if (claimed) ana.discovery.unanswered(*claimed, t);
+    CHECK(ana.simple(Op::outgoing, t).discovery.state == 3);
+    bob_live.peer.reset();
+    air.run(t, t + 20000);
+    t += 20000;
+    CHECK(ana.simple(Op::start, t).status == Status::busy && bob.simple(Op::start, t).status == Status::busy);
+
+    // A chat that works while another holds the radio is not started again.
+    ana_live.peer = carol.identity;
+    ana_live.waiting = bob.identity;
+    CHECK(ana.phone(again_with(bob.identity), t).status == Status::busy);
     ++groups;
 }
 
@@ -1534,6 +1617,7 @@ int main() {
     probe_outcomes_are_counted();
     a_settled_request_to_start_again_stops();
     a_working_chat_is_not_started_again();
+    a_restart_nobody_will_run_is_not_answered();
     a_removed_contacts_request_waits_for_the_person();
     a_replayed_removed_request_is_not_shown_again();
     std::cout << "PASS " << groups << " board discovery groups\n";

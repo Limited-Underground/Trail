@@ -42,6 +42,7 @@
     <string name="group_row_ended">Завершена</string>
     <string name="group_row_removed">Видалена з цього пристрою</string>
     <string name="group_row_leaving">Вихід із групи</string>
+    <string name="group_chat_not_kept">Нові повідомлення можуть не зберегтися після закриття MeshTrail. Перевірте, чи є на цьому телефоні вільне місце.</string>
     <plurals name="group_texts_coming">
         <item quantity="one">%1$d повідомлення від %2$s ще в дорозі</item>
         <item quantity="few">%1$d повідомлення від %2$s ще в дорозі</item>

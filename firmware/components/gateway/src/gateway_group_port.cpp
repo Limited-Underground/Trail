@@ -127,6 +127,7 @@ Code OwnerGroupPort::info(std::uint64_t group, GroupInfo& out) {
         if (to.self) continue;
         to.connected = links_.connected(group, to.key);
         to.heard_ago_s = links_.heard_ago_s(group, to.key);
+        to.signal = links_.signal(to.key);
     }
     return Code::ok;
 }

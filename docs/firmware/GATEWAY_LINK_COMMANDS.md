@@ -66,7 +66,7 @@ Notes for each:
 ### Members in `group.roster`
 
 ```json
-{"member":"<64 hex>","name":"Ana","role":"member","connected":true,"heardAgo":42}
+{"member":"<64 hex>","name":"Ana","role":"member","connected":true,"heardAgo":42,"rssi":-97,"snr":-9.25,"signalAgo":42}
 ```
 
 | Field | Meaning |
@@ -76,7 +76,16 @@ Notes for each:
 | `role` | `admin` or `member`. The gateway itself is the `admin` of a group it runs. |
 | `connected` | The gateway and this member have keys for each other. Left out for the gateway itself. |
 | `heardAgo` | Seconds since the gateway last heard this member. Left out when it has not since it started. |
-| `rssi`, `snr`, `battery`, `kind` | Reserved, all optional: signal of the last frame, battery percent, and device type. The first version leaves all four out: the board does not keep signal by member, and members do not send battery or device type to a group. |
+| `rssi` | Received signal strength in dBm, a whole number from -200 to 0: how strongly the gateway received the last frame from this member's board. The signal itself, without the noise around it (the radio's signal RSSI). Closer to 0 is stronger. |
+| `snr` | Signal-to-noise ratio of the same frame in dB, in steps of 0.25, from -40 to 40. Negative is normal: LoRa works below the noise. Left out if the radio gave none. |
+| `signalAgo` | Seconds since that frame. Always there with `rssi`, and never without it. |
+| `battery`, `kind` | Reserved, optional: battery percent and device type. Left out: members do not send them to a group. |
+
+About the signal:
+- It is one direction only, from the member to the gateway. How well the member hears the gateway is not known.
+- It comes from a frame received directly from the member's board and proven by its keys. No board passes on another board's group frames, so it is never a relay's signal.
+- It belongs to the board, not to the group: a member of two groups shows the same signal in both. `signalAgo` can therefore be less than `heardAgo`.
+- `rssi`, `snr` and `signalAgo` are left out until such a frame has come since the gateway started. An old signal stays, with its age: show the age, or treat it as out of date, for example after 10 minutes.
 
 Leave a field that is not there out of the screen, or show it as unknown. Do not show it as zero.
 
@@ -150,7 +159,7 @@ People nearby can find a group and ask to join it; its administrator compares a 
   - `busy`: another join is running or approved on this gateway, in any group. The request stays in the list.
   - `invalid`: the name is not usable or already taken. The request stays in the list.
   - `full` and `not_admin`: as in [Results](#results).
-- **Trying again.** The gateway remembers the results of `group.discoverable`, `join.approve` and `join.deny`, failures included. After `busy` or `invalid`, send a new command with a new `id`; a corrected name is fine. The old `id` gets the old answer.
+- **Trying again.** The gateway remembers the results of `group.discoverable`, `join.approve` and `join.deny`, failures included. After `busy` or `invalid`, send a new command with a new `id`; a corrected name is fine. Do not reuse the old `id`: once a command has run, it gets the old answer. A command that could not be read, or found the queue full, was not run and is not remembered.
 - **QR invites.** Approving takes back an unused QR invite for the same group. The server stops showing that code when its own `join.approve` is `ok`, and at `invite.ended`, which also covers an Approve made on a phone. If someone has already scanned the invite and is joining, `join.approve` answers `busy` and the invite stays.
 - **Time left.** Events are resent unchanged until acknowledged, so `expiresIn` in a late event can be too high. Read `join.list` after every `welcome`, and whenever the exact time matters.
 - `group.list` and `group.roster` gain `discoverable` (boolean).

@@ -341,8 +341,9 @@ def run(output, cached_component=None, part="all"):
                   # I-335/I-350: bench timing (late ACKs) and lost renewal frames.
                   # D-296: the contact secret halves, and Block sends nothing.
                   # I-191: the scope's verified record names another chat: not opened.
+                  # I-511: three boards, a chat between each two, after a range walk.
                   cases=("", "cut-restart", "cut-leave", "restart-end", "silent-peer", "peer-name",
-                         "late-ack", "renewal-loss", "silent-block", "scope-mismatch"),
+                         "late-ack", "renewal-loss", "silent-block", "scope-mismatch", "three-boards"),
                   defines=("-DOPENTRAIL_HOST_F5_NVS_FIXTURE=1",))
             # F8 member messages: pair links over the kept QR pair keys, the
             # messenger, roster delivery and the lanes (real libsodium).
@@ -550,6 +551,19 @@ def run(output, cached_component=None, part="all"):
                    *[ROOT / "firmware/components" / name / "include" for name in
                      ("companion", "identity", "radio", "protocol", "location", "time")]],
                   (), " actual retained identity owner groups", cases=("boot-and-sign", "roster-handoff", "roster-early-handoff"))
+            # D-396: the identity a board without a screen makes at its first start.
+            suite("first_enrollment_identity_tests", [*common, pairing_reset_stub,
+                  ROOT / "tests/host/first_enrollment_identity_tests.cpp",
+                  ROOT / "firmware/components/identity/src/group_roster.cpp",
+                  ROOT / "firmware/components/companion/src/device_factory_reset_executor.cpp",
+                  *[ROOT / "firmware/targets/heltec_v4_bench/main" / name for name in
+                    ("first_enrollment_identity.cpp", "heltec_enrollment_identity_owner.cpp",
+                     "heltec_group_roster_identity.cpp", "enrollment_identity_nvs_storage.cpp",
+                     "heltec_v4_factory_reset_storage.cpp")]],
+                  [*base, ROOT / "tests/host/fixtures/identity_nvs", ROOT / "firmware/targets/heltec_v4_bench/main",
+                   *[ROOT / "firmware/components" / name / "include" for name in
+                     ("companion", "identity", "radio", "protocol", "location", "time")]],
+                  (), " first-start identity groups")
             # I-397: the QR group join over the radio (Noise XK, admission,
             # confirmation, receipts, staged pair keys), real pinned libsodium
             # and its Ed25519 points, as f5_rekey_status_ci.py --suite qr-join.
@@ -577,19 +591,45 @@ def run(output, cached_component=None, part="all"):
             suite("group_nearby_tests", nearby_sources, nearby_includes, (), " groups nearby scenario groups",
                   defines=('-DGROUP_NEARBY_VECTORS="' + (ROOT / "tests/fixtures/group_nearby_v1.tsv").as_posix() + '"',))
 
-            def without_check(original, mutated, name):
-                obj, exe = mutated.with_suffix(".o"), mutated.with_suffix(".exe")
-                units = [obj if source == original else output / "group_nearby_tests" / f"unit-{i}.o"
-                         for i, source in enumerate(nearby_sources)]
-                for command in ([cxx, "-std=c++17", "-fno-exceptions", "-fno-rtti", *flags,
-                                 *includes([*shared_includes, *nearby_includes]), "-c", mutated, "-o", obj],
-                                [cxx, "-Wl,--gc-sections", *crypto_objects, *units, "-o", exe]):
-                    dependencies.subprocess.run([str(part) for part in command], env=env, check=True,
-                                                capture_output=True, timeout=180)
-                return exe
-            removed = group_nearby_mutants.run(output / "group_nearby_mutants", without_check, workers=4)
+            # Whole boards: the phone commands, the group owner and the join.
+            board_sources = [ROOT / "firmware/components" / name for name in (
+                "companion/src/group_nearby.cpp", "companion/src/group_nearby_crypto.cpp",
+                "companion/src/group_nearby_board.cpp", "companion/src/companion_group_nearby_configuration.cpp",
+                "companion/src/companion_group_owner.cpp", "companion/src/discovery_tokens.cpp",
+                "companion/src/discovery_owner.cpp", "companion/src/companion_configuration_codec.cpp",
+                "companion/src/companion_direct_configuration.cpp", "companion/src/companion_public_profile_codec.cpp",
+                "companion/src/companion_confirmation_codec.cpp", "companion/src/companion_device_name_codec.cpp",
+                "companion/src/companion_device_name_owner.cpp", "identity/src/group_qr_invite.cpp",
+                "identity/src/group_roster.cpp", "identity/src/group_pair.cpp", "identity/src/durable_group_roster.cpp",
+                "persistence/src/group_pair_index.cpp", "persistence/src/group_join_claims.cpp",
+                "persistence/src/configuration_store.cpp")] + [ROOT / "tests/host/group_nearby_board_tests.cpp"]
+            board_includes = [*base, *[ROOT / "firmware/components" / name / "include" for name in
+                                       ("companion", "identity", "protocol", "time", "radio", "location", "delivery")]]
+            board_defines = ("-DOPENTRAIL_GROUPS_NEARBY=1",)
+            suite("group_nearby_board_tests", board_sources, board_includes, (), " groups nearby board scenario groups",
+                  defines=board_defines)
+
+            def without_check(suite_name, sources, include_dirs, defines=()):
+                def build(original, mutated, name):
+                    obj, exe = mutated.with_suffix(".o"), mutated.with_suffix(".exe")
+                    units = [obj if source == original else output / suite_name / f"unit-{i}.o"
+                             for i, source in enumerate(sources)]
+                    for command in ([cxx, "-std=c++17", "-fno-exceptions", "-fno-rtti", *flags, *defines,
+                                     *includes([*shared_includes, *include_dirs]), "-c", mutated, "-o", obj],
+                                    [cxx, "-Wl,--gc-sections", *crypto_objects, *units, "-o", exe]):
+                        dependencies.subprocess.run([str(part) for part in command], env=env, check=True,
+                                                    capture_output=True, timeout=180)
+                    return exe
+                return build
+            removed = group_nearby_mutants.run(
+                output / "group_nearby_mutants", without_check("group_nearby_tests", nearby_sources, nearby_includes),
+                workers=4, env=env)
+            removed.update(group_nearby_mutants.run(
+                output / "group_nearby_board_mutants",
+                without_check("group_nearby_board_tests", board_sources, board_includes, board_defines),
+                workers=4, mutants=group_nearby_mutants.BOARD_MUTANTS, env=env))
             result["suites"]["group_nearby_mutants"] = {"cases": removed}
-            print(f"PASS {len(removed)} removed security checks each fail the groups nearby suite", flush=True)
+            print(f"PASS {len(removed)} removed security checks each fail the groups nearby suites", flush=True)
             crypto_objects.pop()
             suite("enrollment_possession_proof_tests", [*common, ROOT / "tests/host/enrollment_possession_proof_tests.cpp"],
                   base, (), " enrollment possession:")

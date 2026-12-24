@@ -2920,57 +2920,59 @@ void radio_bench_air(bool renewal) {
 // that chat's stores for B's chat with A, the record reads fine but names the
 // other chat, so the radio does not open it, holds no identity and sends
 // nothing. B's own stores open it.
+// Two boards paired with each other (memory stores), as the I-191 and I-511 tests use them.
+struct Chat {
+    Board x, y;
+    Side sx, sy;
+    QueuedRadio qx, qy;
+    EndlessRandom rx, ry;
+    BoardRadioPort px, py;
+    DirectConversationRadio radio_x, radio_y;
+    AuthenticatedPairing fx, fy;
+    RadioPairing pairing_x, pairing_y;
+    MemoryCatalog cx, cy;
+    Owner owner_x, owner_y;
+    std::optional<DirectBinding> binding_x, binding_y;
+    Chat(unsigned x_seed, unsigned y_seed, unsigned entropy)
+        : x(InvitationRole::initiator, x_seed, 100, true), y(InvitationRole::responder, y_seed, 50100, true),
+          sx(x, 31), sy(y, 131), rx(entropy), ry(entropy + 1), px(sx, qx, nullptr, nullptr),
+          py(sy, qy, nullptr, nullptr), radio_x(px, qx, rx), radio_y(py, qy, ry), fx(sx, nullptr),
+          fy(sy, nullptr), pairing_x(fx, nullptr), pairing_y(fy, nullptr), owner_x(cx, pairing_x, radio_x),
+          owner_y(cy, pairing_y, radio_y) {
+        radio_x.bind(owner_x);
+        radio_y.bind(owner_y);
+        pairing_x.bind(radio_x);
+        pairing_y.bind(radio_y);
+        begin(owner_x, x);
+        begin(owner_y, y);
+        const auto ticket_x = owner_x.request(), ticket_y = owner_y.request();
+        Limits limits{};
+        limits.direct_completion = true;
+        const auto result = pairing_adapter_test::drive(x, y, -1, -1, f5_test::pairing_code,
+            pairing_adapter_test::TailFault::none, limits, false, [&](std::uint64_t) {
+                if (binding_x) return;
+                const auto review_x = pairing_x.reviewed(ticket_x), review_y = pairing_y.reviewed(ticket_y);
+                if (!review_x || !review_y) return;
+                CHECK(owner_x.accept(x.authority.value, ticket_x) == DirectResult::ok);
+                CHECK(owner_y.accept(y.authority.value, ticket_y) == DirectResult::ok);
+                binding_x = review_x;
+                binding_y = review_y;
+            });
+        CHECK(result.a == Outcome::paired && result.b == Outcome::paired && binding_x && binding_y);
+        CHECK(owner_x.finish(x.authority.value, ticket_x) == DirectResult::ok);
+        CHECK(owner_y.finish(y.authority.value, ticket_y) == DirectResult::ok);
+        for (auto* board : {&x, &y}) {
+            board->adapter.reset();
+            (void)board->session->close();
+            board->session.reset();
+        }
+    }
+};
+
 void radio_scope_names_another_chat() {
     namespace se = opentrail::security_evaluation;
     f5_test::active_case = "I-191: chats A-B and C-B, same identity on B";
     fake::reset();
-    struct Chat {
-        Board x, y;
-        Side sx, sy;
-        QueuedRadio qx, qy;
-        EndlessRandom rx, ry;
-        BoardRadioPort px, py;
-        DirectConversationRadio radio_x, radio_y;
-        AuthenticatedPairing fx, fy;
-        RadioPairing pairing_x, pairing_y;
-        MemoryCatalog cx, cy;
-        Owner owner_x, owner_y;
-        std::optional<DirectBinding> binding_x, binding_y;
-        Chat(unsigned x_seed, unsigned y_seed, unsigned entropy)
-            : x(InvitationRole::initiator, x_seed, 100, true), y(InvitationRole::responder, y_seed, 50100, true),
-              sx(x, 31), sy(y, 131), rx(entropy), ry(entropy + 1), px(sx, qx, nullptr, nullptr),
-              py(sy, qy, nullptr, nullptr), radio_x(px, qx, rx), radio_y(py, qy, ry), fx(sx, nullptr),
-              fy(sy, nullptr), pairing_x(fx, nullptr), pairing_y(fy, nullptr), owner_x(cx, pairing_x, radio_x),
-              owner_y(cy, pairing_y, radio_y) {
-            radio_x.bind(owner_x);
-            radio_y.bind(owner_y);
-            pairing_x.bind(radio_x);
-            pairing_y.bind(radio_y);
-            begin(owner_x, x);
-            begin(owner_y, y);
-            const auto ticket_x = owner_x.request(), ticket_y = owner_y.request();
-            Limits limits{};
-            limits.direct_completion = true;
-            const auto result = pairing_adapter_test::drive(x, y, -1, -1, f5_test::pairing_code,
-                pairing_adapter_test::TailFault::none, limits, false, [&](std::uint64_t) {
-                    if (binding_x) return;
-                    const auto review_x = pairing_x.reviewed(ticket_x), review_y = pairing_y.reviewed(ticket_y);
-                    if (!review_x || !review_y) return;
-                    CHECK(owner_x.accept(x.authority.value, ticket_x) == DirectResult::ok);
-                    CHECK(owner_y.accept(y.authority.value, ticket_y) == DirectResult::ok);
-                    binding_x = review_x;
-                    binding_y = review_y;
-                });
-            CHECK(result.a == Outcome::paired && result.b == Outcome::paired && binding_x && binding_y);
-            CHECK(owner_x.finish(x.authority.value, ticket_x) == DirectResult::ok);
-            CHECK(owner_y.finish(y.authority.value, ticket_y) == DirectResult::ok);
-            for (auto* board : {&x, &y}) {
-                board->adapter.reset();
-                (void)board->session->close();
-                board->session.reset();
-            }
-        }
-    };
     auto ab = std::make_unique<Chat>(1, 81, 1);
     auto cb = std::make_unique<Chat>(5, 81, 11);
     CHECK(ab->binding_y && cb->binding_y && ab->binding_y->scope != cb->binding_y->scope);
@@ -3004,6 +3006,250 @@ void radio_scope_names_another_chat() {
     CHECK(b.radio_y.live_slot() == std::optional<std::size_t>{slot} && b.radio_y.holds_identity() && b.py.held);
     b.radio_y.service(false, true);
     CHECK(!b.radio_y.live_slot() && !b.py.held);
+}
+
+// I-511 (range walk 2026-12-23): three boards, a chat between each two. A
+// board's one radio serves one chat at a time over its own records of each.
+class HubPort final : public DirectRadioPort {
+public:
+    HubPort(QueuedRadio& queue, std::array<BoardRadioPort*, 2> ports, std::array<DirectIdentity, 2> scopes)
+        : queue_(queue), ports_(ports), scopes_(scopes) {}
+    std::uint64_t now_ms() override { return now; }
+    bool scope_stores(std::size_t slot, DirectScopeStores& out) override {
+        return slot < ports_.size() && (last_ = slot, ports_[slot]->scope_stores(0, out));
+    }
+    persistence::PersistentStorage* acquire_identity() override {
+        ++opens;
+        held_ = last_;
+        return ports_[held_]->acquire_identity();
+    }
+    void release_identity() override { ports_[held_]->release_identity(); }
+    bool claim_lanes(const DirectIdentity& scope, std::uint64_t generation) override {
+        ++claims;
+        auto* port = of(scope);
+        return port != nullptr && port->claim_lanes(scope, generation);
+    }
+    DirectTextStoragePort::Lanes lanes(const DirectIdentity& scope, std::uint64_t generation) override {
+        auto* port = of(scope);
+        return port ? port->lanes(scope, generation) : DirectTextStoragePort::Lanes{};
+    }
+    bool retire_lanes(const DirectIdentity& scope, std::uint64_t generation) override {
+        auto* port = of(scope);
+        return port != nullptr && port->retire_lanes(scope, generation);
+    }
+    bool lanes_absent(const DirectIdentity& scope) override {
+        auto* port = of(scope);
+        return port != nullptr && port->lanes_absent(scope);
+    }
+    void discard_queued() override { queue_.queued.reset(); }
+    std::uint64_t now{200000};
+    unsigned claims{0}, opens{0};
+private:
+    BoardRadioPort* of(const DirectIdentity& scope) {
+        for (std::size_t i = 0; i < scopes_.size(); ++i) if (scopes_[i] == scope) return ports_[i];
+        return nullptr;
+    }
+    QueuedRadio& queue_;
+    std::array<BoardRadioPort*, 2> ports_;
+    std::array<DirectIdentity, 2> scopes_;
+    std::size_t last_{0}, held_{0};
+};
+
+// Puts chats that are already paired into one board's catalog.
+class PairedChats final : public DirectPairingPort {
+public:
+    bool begin(const Ticket&, std::size_t) override { return true; }
+    std::optional<DirectBinding> reviewed(const Ticket&) override { return binding; }
+    bool commit_local_vote(const Ticket&, const DirectBinding&) override { return true; }
+    bool peer_committed(const Ticket&, const DirectBinding&) override { return true; }
+    bool failed(const Ticket&) override { return false; }
+    void cancel(const Ticket&) override {}
+    bool retire_scope(std::size_t, const DirectBinding&) override { return true; }
+    std::uint64_t ready_session(const DirectBinding& b) const override { return radio ? radio->ready_session(b) : 0; }
+    std::optional<DirectBinding> binding;
+    DirectConversationRadio* radio{nullptr};
+};
+
+struct Hub {
+    QueuedRadio queue;
+    HubPort port;
+    EndlessRandom random;
+    DirectConversationRadio radio;
+    PairedChats pairing;
+    MemoryCatalog catalog;
+    Owner owner;
+    std::array<DirectBinding, 2> chats;
+    // The phone: each text goes again until the other board has it.
+    struct Text { std::size_t slot; std::uint32_t id; std::uint64_t asked_ms; bool done; std::uint64_t done_ms; };
+    std::vector<Text> texts;
+    std::uint64_t next_phone_ms{0};
+
+    Hub(Board& authority, std::array<BoardRadioPort*, 2> ports, std::array<DirectBinding, 2> bindings, unsigned seed)
+        : port(queue, ports, {bindings[0].scope, bindings[1].scope}), random(static_cast<std::uint8_t>(seed)),
+          radio(port, queue, random), owner(catalog, pairing, radio), chats(bindings) {
+        pairing.radio = &radio;
+        radio.bind(owner);
+        CHECK(owner.load());
+        const auto& now = authority.authority.value;
+        for (std::uint32_t i = 0; i < 2; ++i) {
+            pairing.binding = bindings[i];
+            CHECK(owner.begin(now, 8, 9 + i, 10 + i, CompanionEnrollmentRole::initiator, f5_test::pairing_code) ==
+                  DirectResult::ok);
+            const auto ticket = owner.request();
+            CHECK(owner.accept(now, ticket) == DirectResult::ok);
+            CHECK(owner.finish(now, ticket) == DirectResult::ok);
+            CHECK(owner.scope_slot(bindings[i]) == std::optional<std::size_t>{i});
+        }
+        owner.set_paced(true);
+        const std::uint8_t name[] = {'H', static_cast<std::uint8_t>('0' + seed % 10)};
+        CHECK(radio.set_own_name(name, sizeof name));
+    }
+    void text(std::size_t slot, std::uint32_t id) { texts.push_back({slot, id, port.now, false, 0}); }
+    bool all_done() const {
+        return std::all_of(texts.begin(), texts.end(), [](const Text& t) { return t.done; });
+    }
+    void phone() {
+        if (port.now < next_phone_ms) return;
+        next_phone_ms = port.now + 1000;
+        for (std::size_t slot = 0; slot < 2; ++slot) {
+            // One text of each chat at a time, oldest first, as the app sends.
+            const auto next = std::find_if(texts.begin(), texts.end(),
+                                           [&](const Text& t) { return t.slot == slot && !t.done; });
+            const auto grant = owner.traffic_grant(chats[slot]);
+            const auto gen = grant ? grant->generation : owner.held_generation(chats[slot]);
+            if (gen == 0) continue;
+            // The other phone's texts are read, and each is said collected.
+            DirectReceivedText in{};
+            for (std::uint32_t after = 0; radio.received(slot, gen, after, in) == DirectResult::ok;) {
+                after = in.message_id;
+                (void)radio.collected(slot, gen, in.sender_id);
+            }
+            if (next == texts.end()) continue;
+            DirectConfigurationDelivery phase{};
+            const auto known = radio.delivery(slot, gen, next->id, phase);
+            if (known == DirectResult::ok && (phase == DirectConfigurationDelivery::delivered ||
+                                              phase == DirectConfigurationDelivery::collected)) {
+                next->done = true;
+                next->done_ms = port.now;
+            } else if (known != DirectResult::ok || phase == DirectConfigurationDelivery::failed) {
+                const Packet bytes{'t', static_cast<std::uint8_t>(next->id)};
+                (void)radio.send(slot, gen, next->id, bytes.data(), bytes.size());
+            }
+        }
+    }
+};
+
+struct Trio {
+    std::array<Hub*, 3> hubs;
+    std::array<bool, 3> in_range{true, true, true};
+    unsigned loss_percent{0};
+    std::uint32_t noise{12345};
+    struct InFlight { std::uint64_t due; std::size_t from; Packet frame; };
+    std::vector<InFlight> flying{};
+    bool lost() {
+        noise = noise * 1103515245U + 12345U;
+        return (noise >> 16) % 100 < loss_percent;
+    }
+    void tick() {
+        for (auto* h : hubs) h->port.now += 200;
+        const auto now = hubs[0]->port.now;
+        for (std::size_t i = 0; i < flying.size();) {
+            if (flying[i].due > now) { ++i; continue; }
+            const auto in = flying[i];
+            flying.erase(flying.begin() + static_cast<std::ptrdiff_t>(i));
+            for (std::size_t to = 0; to < 3; ++to)
+                if (to != in.from && in_range[to] && in_range[in.from] && !lost())
+                    (void)hubs[to]->radio.on_receive(in.frame.data(), in.frame.size());
+        }
+        for (std::size_t i = 0; i < 3; ++i) {
+            auto& h = *hubs[i];
+            h.radio.service(true, !h.queue.queued);
+            h.phone();
+            if (!h.queue.queued) continue;
+            const auto frame = *h.queue.queued;
+            const bool go = h.radio.launch_allowed();
+            h.queue.queued.reset();
+            if (!go) h.radio.launch_dropped();
+            h.radio.queue_drained();
+            if (go) flying.push_back({now + 400, i, frame});
+        }
+    }
+    void run(std::uint64_t ms) { for (std::uint64_t t = 0; t < ms; t += 200) tick(); }
+    // Until every phone's texts are delivered: how long it took.
+    std::uint64_t until_delivered(std::uint64_t limit_ms) {
+        std::uint64_t spent = 0;
+        const auto done = [&] { return std::all_of(hubs.begin(), hubs.end(), [](Hub* h) { return h->all_done(); }); };
+        for (; spent < limit_ms && !done(); spent += 200) tick();
+        return done() ? spent : limit_ms + 1;
+    }
+    unsigned claims() const { return hubs[0]->port.claims + hubs[1]->port.claims + hubs[2]->port.claims; }
+};
+
+void radio_three_boards_after_a_walk() {
+    f5_test::active_case = "I-511: three boards, a chat between each two";
+    fake::reset();
+    auto ab = std::make_unique<Chat>(1, 81, 1);
+    auto cb = std::make_unique<Chat>(5, 81, 11);
+    auto ca = std::make_unique<Chat>(5, 1, 21);
+    auto a = std::make_unique<Hub>(ab->x, std::array{&ab->px, &ca->py}, std::array{*ab->binding_x, *ca->binding_y}, 41);
+    auto b = std::make_unique<Hub>(ab->y, std::array{&ab->py, &cb->py}, std::array{*ab->binding_y, *cb->binding_y}, 42);
+    auto c = std::make_unique<Hub>(cb->x, std::array{&cb->px, &ca->px}, std::array{*cb->binding_x, *ca->binding_x}, 43);
+    Trio air{{a.get(), b.get(), c.get()}};
+    constexpr std::uint64_t kUsableMs = 120000;
+    const auto report = [&](const char* what, std::uint64_t ms) {
+        std::fprintf(stderr, "I-511 %s: %llu ms, lane claims so far %u\n", what,
+                     static_cast<unsigned long long>(ms), air.claims());
+    };
+
+    f5_test::active_case = "I-511: every chat's text arrives though each board serves one chat at a time";
+    a->text(0, 1); a->text(1, 2); b->text(0, 3); b->text(1, 4); c->text(0, 5); c->text(1, 6);
+    auto took = air.until_delivered(600000);
+    report("six chats' first texts", took);
+    CHECK(took <= 300000);
+
+    f5_test::active_case = "I-511: board A out of range for minutes, then a clean radio";
+    air.in_range[0] = false;
+    for (std::uint32_t i = 0; i < 4; ++i) a->text(0, 10 + i);
+    b->text(0, 20);
+    air.run(6 * 60000);
+    CHECK(!a->all_done() && !b->all_done());
+    air.in_range[0] = true;
+    took = air.until_delivered(600000);
+    report("texts after the walk", took);
+    CHECK(took <= kUsableMs);
+
+    f5_test::active_case = "I-511: texts right after the recovery, from both sides, the others busy";
+    a->text(0, 30); b->text(0, 31); b->text(1, 32); c->text(1, 33);
+    took = air.until_delivered(600000);
+    report("texts right after", took);
+    CHECK(took <= 180000);
+
+    f5_test::active_case = "I-511: a third of the frames lost for minutes, both sides sending";
+    air.loss_percent = 33;
+    for (std::uint32_t i = 0; i < 3; ++i) { a->text(0, 40 + i); b->text(0, 50 + i); }
+    air.run(5 * 60000);
+    air.loss_percent = 0;
+    took = air.until_delivered(600000);
+    report("after the lossy minutes", took);
+    CHECK(took <= kUsableMs);
+
+    f5_test::active_case = "I-511: with nothing to send, no chat takes the radio from another";
+    air.run(3 * 60000);
+    const auto settled = air.claims();
+    air.run(10 * 60000);
+    report("ten idle minutes", 600000);
+    CHECK(air.claims() == settled);
+
+    f5_test::active_case = "I-511: a START that names no chat here closes nothing";
+    Packet stranger(140, 0x5a);
+    std::memcpy(stranger.data(), "OTF5", 4);
+    stranger[4] = opentrail::protocol::air::kF5RekeyVersion;
+    stranger[5] = 1;
+    for (int i = 0; i < 8; ++i) stranger[8 + i] = static_cast<std::uint8_t>(kPurpose >> (56 - 8 * i));
+    const auto opens = a->port.opens;
+    const auto live = a->radio.live_slot();
+    (void)a->radio.on_receive(stranger.data(), stranger.size());
+    CHECK(a->port.opens == opens && a->radio.live_slot() == live && live);
 }
 
 }  // namespace direct_text_test
@@ -3250,6 +3496,12 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "scope-mismatch") == 0) {
         direct_text_test::radio_scope_names_another_chat();
         std::cout << "PASS 1 direct protected text groups (scope-mismatch)\n";
+        return 0;
+    }
+    // I-511: three boards sharing their radios after a range walk.
+    if (argc == 2 && std::strcmp(argv[1], "three-boards") == 0) {
+        direct_text_test::radio_three_boards_after_a_walk();
+        std::cout << "PASS 1 direct protected text groups (three-boards)\n";
         return 0;
     }
     if (argc == 2 && std::strcmp(argv[1], "peer-name") == 0) {

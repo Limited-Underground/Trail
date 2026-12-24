@@ -11,6 +11,9 @@ option(OPENTRAIL_LORA_F6_PHONE_TEST "Exercise bounded phone-to-phone quick statu
 # F12 B12 bench image: hold after every send counter and receive floor write so the
 # operator can cut the power at that exact point. Link Test only; never a product build.
 option(OPENTRAIL_F12_CUT_TEST "Hold after each counter or receive-floor write for the F12 power-cut bench" OFF)
+# Groups nearby and request to join (docs/security/GROUPS_NEARBY_V1.md): not in
+# V1. Off in every normal build and refused in V1 production until it is benched.
+option(OPENTRAIL_GROUPS_NEARBY "Build groups nearby with request to join" OFF)
 # Board-pinned qualification builds keep their existing release-generation path.
 # A V1 tester build must use a qualified product radio and security composition.
 option(OPENTRAIL_V1_PRODUCTION "Request a MeshTrail V1 tester build" OFF)
@@ -23,7 +26,8 @@ if(OPENTRAIL_V1_PRODUCTION)
             OPENTRAIL_LORA_F7_TEXT_TEST
             OPENTRAIL_LORA_F7_PHONE_TEST
             OPENTRAIL_LORA_F6_PHONE_TEST
-            OPENTRAIL_F12_CUT_TEST)
+            OPENTRAIL_F12_CUT_TEST
+            OPENTRAIL_GROUPS_NEARBY)
         if(${bench_switch})
             list(APPEND enabled_bench_switches "${bench_switch}")
         endif()
@@ -55,6 +59,10 @@ if(OPENTRAIL_LORA_LINK_TEST OR OPENTRAIL_V1_PRODUCTION OR OPENTRAIL_GATEWAY)
     set(OPENTRAIL_RADIO_RUNTIME ON CACHE INTERNAL "Radio and messaging runtime built (Link Test or V1 production)" FORCE)
 else()
     set(OPENTRAIL_RADIO_RUNTIME OFF CACHE INTERNAL "Radio and messaging runtime built (Link Test or V1 production)" FORCE)
+endif()
+
+if(OPENTRAIL_GROUPS_NEARBY AND NOT OPENTRAIL_RADIO_RUNTIME)
+    message(FATAL_ERROR "Groups nearby requires the radio runtime (Link Test or the gateway build)")
 endif()
 
 if(NOT OPENTRAIL_CONNECTION_DIAGNOSTICS AND NOT OPENTRAIL_DIAGNOSTIC_SENSOR_DISPLAY)
@@ -140,6 +148,15 @@ if(OPENTRAIL_V1_PRODUCTION)
         set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
     endif()
     list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.v1-production.defaults")
+endif()
+# A11 step 4 (docs/firmware/EFUSE_REHEARSAL.md): the production image with secure
+# boot and flash encryption on VIRTUAL eFuses, for an open bench board.
+option(OPENTRAIL_EFUSE_REHEARSAL "Build the V1 production image with virtual eFuses (A11 step 4)" OFF)
+if(OPENTRAIL_EFUSE_REHEARSAL)
+    if(NOT OPENTRAIL_V1_PRODUCTION)
+        message(FATAL_ERROR "The eFuse rehearsal is a V1 production build (OPENTRAIL_V1_PRODUCTION=ON)")
+    endif()
+    list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.efuse-rehearsal.defaults")
 endif()
 # D-371: the board this image is for. The application is the same; the board
 # layer differs (main/heltec_board_selection.hpp): heltec_v4_2 (GC1109 front
@@ -268,9 +285,30 @@ if(NOT CONFIG_ESP_MAIN_TASK_STACK_SIZE MATCHES "^[0-9]+$" OR
     message(FATAL_ERROR "Group commands require at least 16384 main task stack bytes; "
         "build with a fresh sdkconfig (-DSDKCONFIG=<build dir>/sdkconfig)")
 endif()
+# A11 step 4: never build an image that burns real eFuses for secure boot or
+# flash encryption. The rehearsal needs both virtual options; every other build
+# must have none of these settings.
+if(OPENTRAIL_EFUSE_REHEARSAL)
+    if(NOT CONFIG_EFUSE_VIRTUAL OR NOT CONFIG_EFUSE_VIRTUAL_KEEP_IN_FLASH)
+        message(FATAL_ERROR "The eFuse rehearsal needs CONFIG_EFUSE_VIRTUAL and CONFIG_EFUSE_VIRTUAL_KEEP_IN_FLASH: "
+            "without both, the first boot burns real eFuses; build with a fresh sdkconfig (-DSDKCONFIG=<build dir>/sdkconfig)")
+    endif()
+    if(NOT CONFIG_SECURE_BOOT_V2_ENABLED OR NOT CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME OR
+       NOT CONFIG_SECURE_SIGNED_ON_UPDATE OR NOT CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE OR
+       CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES OR NOT CONFIG_SECURE_FLASH_ENC_ENABLED OR
+       NOT CONFIG_SECURE_FLASH_ENCRYPTION_AES256 OR NOT CONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT)
+        message(FATAL_ERROR "The eFuse rehearsal needs secure boot v2 (RSA, unsigned build output), rollback and "
+            "AES-256 flash encryption in development mode; build with a fresh sdkconfig (-DSDKCONFIG=<build dir>/sdkconfig)")
+    endif()
+elseif(CONFIG_SECURE_BOOT OR CONFIG_SECURE_FLASH_ENC_ENABLED OR CONFIG_EFUSE_VIRTUAL)
+    message(FATAL_ERROR "Secure boot, flash encryption and virtual eFuses belong to the eFuse rehearsal build only "
+        "(OPENTRAIL_EFUSE_REHEARSAL); build with a fresh sdkconfig (-DSDKCONFIG=<build dir>/sdkconfig)")
+endif()
 # A11 step 3: the update path needs rollback and signed-app checks in its
-# image; no other build carries them (they change the bootloader).
-if(OPENTRAIL_USB_UPDATE)
+# image; no other build carries them (they change the bootloader). In the
+# rehearsal, hardware secure boot takes the signed-app part (checked above).
+if(OPENTRAIL_EFUSE_REHEARSAL)
+elseif(OPENTRAIL_USB_UPDATE)
     if(NOT CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE OR NOT CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT OR
        NOT CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME OR NOT CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT OR
        CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES)

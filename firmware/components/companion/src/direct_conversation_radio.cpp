@@ -165,6 +165,9 @@ bool DirectConversationRadio::open(std::size_t slot, const DirectBinding& bindin
     attempts_ = 0;
     next_offer_ms_ = 0;
     next_start_ms_ = 0;
+    rekey_scopes_[slot] = RekeyScope{binding, rekey_->packet_owner()};
+    since_ms_ = port_.now_ms();
+    keys_ready_ = false;
     return true;
 }
 
@@ -233,7 +236,10 @@ void DirectConversationRadio::close_live() {
 }
 
 void DirectConversationRadio::rest_live(std::uint64_t now) {
-    if (live_) rest_until_[live_->slot] = now + kSlotRestMs;
+    if (live_) {
+        rest_until_[live_->slot] = now + kSlotRestMs;
+        heard_[live_->slot].reset();  // I-511: it does not work now
+    }
     close_live();
 }
 
@@ -250,6 +256,10 @@ void DirectConversationRadio::release_slot(std::size_t slot, const DirectBinding
     for (auto& receipt : receipts_)
         if (receipt.used && receipt.slot == slot) receipt = {};
     if (slot < peer_names_.size()) peer_names_[slot] = {};
+    if (slot < heard_.size()) {
+        heard_[slot].reset();
+        waiting_next_ms_[slot] = 0;
+    }
 }
 
 void DirectConversationRadio::close() {
@@ -277,13 +287,26 @@ bool DirectConversationRadio::busy() const {
 }
 
 // A peer's START for another accepted conversation. The live one gives way only
-// when idle, at most every kSwitchMs. Only a conversation whose own verified
-// rekey scope matches the frame takes it; the rekey checks the signature.
+// when may_switch allows it, at most every kSwitchMs. Only a conversation whose
+// own verified rekey scope matches the frame takes it; the rekey checks the
+// signature. I-511: a START that names no accepted chat closes nothing, and
+// the chat it names is opened directly. Only a chat not opened since the board
+// started is opened to learn its scope.
 void DirectConversationRadio::route_start(const std::uint8_t* frame, std::uint64_t now) {
     security_evaluation::InvitationKey wanted{};
     std::memcpy(wanted.data(), frame + 28, wanted.size());
     if (rekey_ && rekey_->packet_owner() == wanted) return;
-    if (live_ && busy()) return;
+    std::optional<std::size_t> named;
+    bool unknown = false;
+    for (std::size_t slot = 0; slot < DirectConversationOwner::kConversations; ++slot) {
+        const auto entry = owner_->entry(slot);
+        if (entry.state != DirectEntryState::accepted) continue;
+        const auto& known = rekey_scopes_[slot];
+        if (!known || !(known->binding == entry.binding)) unknown = true;
+        else if (known->scope == wanted) named = slot;
+    }
+    if (!named && !unknown) return;
+    if (live_ && !may_switch(now)) return;
     if (now < next_switch_ms_) return;
     next_switch_ms_ = now + kSwitchMs;
     const auto previous = live_ ? std::optional<std::size_t>{live_->slot} : std::nullopt;
@@ -291,13 +314,64 @@ void DirectConversationRadio::route_start(const std::uint8_t* frame, std::uint64
     step_begin();  // I-418: the open's parts are timed from here, outside a pass
     for (std::size_t slot = 0; slot < DirectConversationOwner::kConversations; ++slot) {
         const auto entry = owner_->entry(slot);
-        if (entry.state != DirectEntryState::accepted) continue;
+        if (entry.state != DirectEntryState::accepted || (named && slot != *named)) continue;
+        const auto& known = rekey_scopes_[slot];
+        if (!named && known && known->binding == entry.binding) continue;
         if (!open(slot, entry.binding)) continue;
         if (rekey_->packet_owner() == wanted) return;
         close_live();
     }
-    // Nothing matched: carry on with the previous conversation on the next pick.
+    // It does not open: carry on with the previous conversation on the next pick.
     if (previous) next_pick_ = *previous;
+}
+
+bool DirectConversationRadio::may_switch(std::uint64_t now) const {
+    if (!live_) return true;
+    // A START nobody has answered gives way; an answered handshake, a text, a
+    // receipt or a name in flight does not.
+    if (busy() && !only_unanswered_start()) return false;
+    // New keys whose lanes are still being saved, one step per pass.
+    if (keys_ready_ && !text_) return false;
+    return !text_ || now < since_ms_ || now - since_ms_ >= kChatDwellMs;
+}
+
+std::optional<std::size_t> DirectConversationRadio::waiting_slot(std::uint64_t now) const {
+    if (!live_) return std::nullopt;
+    const auto waits = [&](std::size_t slot, const DirectBinding& binding) {
+        if (slot == live_->slot || slot >= waiting_next_ms_.size() || now < waiting_next_ms_[slot] ||
+            now < rest_until_[slot]) return false;
+        const auto entry = owner_->entry(slot);
+        return entry.state == DirectEntryState::accepted && entry.binding == binding;
+    };
+    const Held* text = nullptr;
+    for (const auto& h : held_)
+        if (h.used && waits(h.slot, h.binding) && (text == nullptr || h.order < text->order)) text = &h;
+    if (text != nullptr) return text->slot;
+    const Receipt* next = nullptr;
+    for (const auto& r : receipts_)
+        if (r.used && r.attempts < kReceiptAttempts && waits(r.slot, r.binding) &&
+            (next == nullptr || r.order < next->order)) next = &r;
+    if (next != nullptr) return next->slot;
+    for (std::size_t slot = 0; slot < DirectConversationOwner::kConversations; ++slot) {
+        const auto binding = owner_->entry(slot).binding;
+        if (waits(slot, binding) && owner_->held_generation(binding) == 0) return slot;
+    }
+    return std::nullopt;
+}
+
+void DirectConversationRadio::note_heard(std::uint64_t now) {
+    heard_ms_ = now;  // I-411: the other board answers on this chat's keys
+    if (!live_) return;
+    heard_[live_->slot] = Heard{live_->binding.peer, now};
+    waiting_next_ms_[live_->slot] = 0;
+}
+
+void DirectConversationRadio::asked_again(const DirectIdentity& peer, std::uint64_t now) {
+    if (!live_ || !(live_->binding.peer == peer) || !text_ || !rekey_ || renew_ || rekey_->candidate_active() ||
+        now < next_asked_ms_) return;
+    next_asked_ms_ = now + kStartRetryMs;
+    renew_ = true;
+    next_start_ms_ = std::min(next_start_ms_, now);
 }
 
 // ---- radio ----
@@ -454,6 +528,7 @@ void DirectConversationRadio::ensure_text(std::uint64_t now) {
         return;
     }
     text_generation_ = grant->generation;
+    since_ms_ = now;
 }
 
 void DirectConversationRadio::take_inbound(std::uint64_t now) {
@@ -847,6 +922,18 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
         if (entry.state != DirectEntryState::accepted || !(entry.binding == live_->binding)) close_live();
     }
     drop_stale_held();
+    // I-511 (range walk 2026-12-23): texts for one chat waited without end
+    // while an idle chat with someone else held the radio: the other board
+    // still held keys it thought good and so sent no START.
+    if (live_ && now >= since_ms_ && now - since_ms_ >= kChatDwellMs && may_switch(now)) {
+        if (const auto waiting = waiting_slot(now)) {
+            const bool keyed = owner_->held_generation(owner_->entry(*waiting).binding) != 0;
+            waiting_next_ms_[*waiting] = now + (keyed ? kWaitingRetryMs : kFirstKeysRetryMs);
+            next_switch_ms_ = now + kSwitchMs;
+            close_live();
+            next_pick_ = *waiting;
+        }
+    }
     step_end(Step::owner);
     const bool opening = !live_;
     if (opening) pick(now);
@@ -886,6 +973,7 @@ void DirectConversationRadio::service(bool allowed, bool may_send) {
     }
 
     const bool ready = rekey_->ready();
+    keys_ready_ = ready;
     if (ready) {
         if (!renew_) attempts_ = 0;
         ensure_text(now);
@@ -997,7 +1085,7 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
             return true;
         }
         if (accepted) {
-            heard_ms_ = now;  // I-411: the other board answers on this chat's keys
+            note_heard(now);
             answer(response);
         }
         return accepted || offer_frame(frame, size);
@@ -1008,7 +1096,7 @@ bool DirectConversationRadio::on_receive(const std::uint8_t* frame, std::size_t 
     // or ACK; a replayed duplicate does not count): no renewal is needed.
     if (ingress != DirectTextSession::Ingress::refused && ingress != DirectTextSession::Ingress::duplicate) {
         renew_ = false;
-        heard_ms_ = now;  // I-411
+        note_heard(now);
     }
     switch (ingress) {
     case DirectTextSession::Ingress::delivered:

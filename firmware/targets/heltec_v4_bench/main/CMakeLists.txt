@@ -33,6 +33,11 @@ if(OPENTRAIL_USB_UPDATE)
     list(APPEND OPENTRAIL_UPDATE_INCLUDES "${OPENTRAIL_COMPONENT_ROOT}/update/include")
     list(APPEND OPENTRAIL_UPDATE_REQUIRES app_update esp_driver_usb_serial_jtag)
 endif()
+# A11 step 4: with virtual eFuses the chip's HMAC unit cannot see the NVS key,
+# so the rehearsal computes the same HMAC in software (never in another build).
+if(OPENTRAIL_EFUSE_REHEARSAL)
+    list(APPEND OPENTRAIL_UPDATE_SOURCES "efuse_rehearsal_hmac.cpp")
+endif()
 # A11 step 1: the radio runtime is built in Link Test and V1 production builds.
 if(OPENTRAIL_RADIO_RUNTIME)
     set(OPENTRAIL_RADIOLIB_HAL "${CMAKE_CURRENT_LIST_DIR}/../../heltec_v4_radio_diag/main")
@@ -93,6 +98,14 @@ if(OPENTRAIL_RADIO_RUNTIME)
         "${OPENTRAIL_COMPONENT_ROOT}/location/include")
     list(APPEND OPENTRAIL_LORA_REQUIRES jgromes__radiolib esp_driver_spi)
 endif()
+# Groups nearby with request to join: only with its switch.
+if(OPENTRAIL_RADIO_RUNTIME AND OPENTRAIL_GROUPS_NEARBY)
+    list(APPEND OPENTRAIL_LORA_SOURCES "board_group_nearby_runtime.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby_crypto.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby_board.cpp"
+        "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_group_nearby_configuration.cpp")
+endif()
 # F12 B12 power-cut hold: a Link Test bench image only (the top-level CMakeLists
 # refuses it without Link Test and in a V1 production build).
 if(OPENTRAIL_LORA_LINK_TEST AND OPENTRAIL_F12_CUT_TEST)
@@ -121,6 +134,7 @@ endif()
 # D-396: the G3 board check reads the PSRAM size; the app's statics go to PSRAM.
 set(OPENTRAIL_BOARD_LDFRAGMENTS)
 if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")
+    list(APPEND OPENTRAIL_GATEWAY_SOURCES "first_enrollment_identity.cpp")
     list(APPEND OPENTRAIL_GATEWAY_REQUIRES esp_psram)
     list(APPEND OPENTRAIL_BOARD_LDFRAGMENTS "thinknode_g3_extram.lf")
 endif()
@@ -248,6 +262,7 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
     OPENTRAIL_V1_PRODUCTION=$<BOOL:${OPENTRAIL_V1_PRODUCTION}>
     OPENTRAIL_USB_UPDATE=$<BOOL:${OPENTRAIL_USB_UPDATE}>
     OPENTRAIL_GATEWAY=$<BOOL:${OPENTRAIL_GATEWAY}>
+    OPENTRAIL_GROUPS_NEARBY=$<BOOL:${OPENTRAIL_GROUPS_NEARBY}>
     OPENTRAIL_LORA_F7_TEXT_TEST=$<BOOL:${OPENTRAIL_LORA_F7_TEXT_TEST}>
     OPENTRAIL_LORA_F7_PHONE_TEST=$<BOOL:${OPENTRAIL_LORA_F7_PHONE_TEST}>
     OPENTRAIL_LORA_F6_PHONE_TEST=$<BOOL:${OPENTRAIL_LORA_F6_PHONE_TEST}>
@@ -290,5 +305,8 @@ if(OPENTRAIL_USB_UPDATE)
     # The generation descriptor sits in .rodata_custom_desc, which the linker
     # script does not KEEP: name it so it is never collected.
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-u lu_generation_descriptor")
+endif()
+if(OPENTRAIL_EFUSE_REHEARSAL)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_hmac_calculate" "-u __wrap_esp_hmac_calculate")
 endif()
 target_compile_features(${COMPONENT_LIB} PRIVATE cxx_std_17)

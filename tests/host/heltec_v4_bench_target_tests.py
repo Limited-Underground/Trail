@@ -149,27 +149,45 @@ def without_lora_link_test(source: str) -> str:
     # A11 step 1: the radio runtime blocks are guarded by OPENTRAIL_RADIO_RUNTIME
     # (Link Test or V1 production) under the same exact-block rule.
     # D-374: the gateway build (radio runtime plus the dev-0 link) the same way.
+    # OT-0658: groups nearby the same way, and as the only block allowed inside
+    # another one: exactly its guard, itself without a branch or a deeper block.
+    nested_guard = "#if OPENTRAIL_GROUPS_NEARBY"
     flags = ("OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_RADIO_RUNTIME", "OPENTRAIL_LORA_F7_PHONE_TEST",
-             "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_GATEWAY")
+             "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_GATEWAY", "OPENTRAIL_GROUPS_NEARBY")
     guards = {f"#if {flag}" for flag in flags}
     guards.add("#if OPENTRAIL_LORA_F7_PHONE_TEST || OPENTRAIL_LORA_F6_PHONE_TEST")
-    kept, inside = [], False
+    kept, inside, nested = [], False, False
     for line in source.splitlines(keepends=True):
         directive = line.strip()
         if not inside:
             if directive in guards:
-                inside = True
+                inside, opened = True, directive
                 continue
             require(all(flag not in line for flag in flags),
                     "LoRa link test flag used outside an exact opt-in block")
             kept.append(line)
             continue
+        if directive == nested_guard and not nested and opened != nested_guard:
+            nested = True
+            continue
         require(not directive.startswith(("#if", "#else", "#elif")),
                 "LoRa link test blocks must not nest or branch")
+        if nested and directive.startswith("#endif"):
+            nested = False
+            continue
         if directive.startswith("#endif"):
             inside = False
     require(not inside, "LoRa link test block not closed")
     return "".join(kept)
+
+
+def without_groups_nearby(source: str) -> str:
+    # OT-0658: what every build without groups nearby compiles. The exact-text
+    # checks of the V1 radio paths apply to this.
+    guard = r"^[ ]*#if OPENTRAIL_GROUPS_NEARBY[ ]*\n(?:(?![ ]*#(?:if|el)).*\n)*?[ ]*#endif\b.*\n"
+    kept = re.sub(guard, "", source, flags=re.MULTILINE)
+    require("OPENTRAIL_GROUPS_NEARBY" not in kept, "groups nearby must stand in exact blocks of its own")
+    return kept
 
 
 def test_lora_link_test_filter() -> None:
@@ -181,7 +199,15 @@ def test_lora_link_test_filter() -> None:
     combined = phone.replace("OPENTRAIL_LORA_F7_PHONE_TEST",
                              "OPENTRAIL_LORA_F7_PHONE_TEST || OPENTRAIL_LORA_F6_PHONE_TEST")
     require(without_lora_link_test(combined) == "a\nb\n", "exact shared phone test block must be removed")
+    nested = "a\n#if OPENTRAIL_RADIO_RUNTIME\nx\n#if OPENTRAIL_GROUPS_NEARBY\ny\n#endif\nz\n#endif\nb\n"
+    require(without_lora_link_test(nested) == "a\nb\n", "the exact groups nearby block may stand inside another block")
+    require(without_groups_nearby(nested) == nested.replace("#if OPENTRAIL_GROUPS_NEARBY\ny\n#endif\n", ""),
+            "exactly the groups nearby block must be removed")
     for bypass in (
+        nested.replace("GROUPS_NEARBY", "GROUPS_NEARBY || 1"),
+        nested.replace("\ny\n", "\ny\n#else\nw\n"),
+        nested.replace("\ny\n", "\n#if 1\ny\n#endif\n"),
+        nested.replace("\ny\n", "\n#if OPENTRAIL_GROUPS_NEARBY\ny\n#endif\n"),
         combined.replace("OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_LORA_F6_PHONE_TEST || 1"),
         "#if OPENTRAIL_LORA_LINK_TEST\nx\n#else\nRadioLib y;\n#endif\n",
         "#if OPENTRAIL_LORA_LINK_TEST || 1\nSX126 z;\n#endif\n",
@@ -284,6 +310,17 @@ def admitted_target_sources(cmake: str) -> list[str]:
             len(lora_tokens) == 43 and ordinary.count("${OPENTRAIL_LORA_SOURCES}") == 1,
             "LoRa link test sources must remain exact and opt-in")
     ordinary = ordinary[:lora_start] + ordinary[lora_end:]
+    # Groups nearby (OT-0658) adds exactly its sources, only with its switch.
+    nearby_start = ordinary.index("if(OPENTRAIL_RADIO_RUNTIME AND OPENTRAIL_GROUPS_NEARBY)")
+    nearby_end = ordinary.index("endif()", nearby_start) + len("endif()")
+    require(set(re.findall(pattern, ordinary[nearby_start:nearby_end])) ==
+            {"board_group_nearby_runtime.cpp", "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby.cpp",
+             "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby_crypto.cpp",
+             "${OPENTRAIL_COMPONENT_ROOT}/companion/src/group_nearby_board.cpp",
+             "${OPENTRAIL_COMPONENT_ROOT}/companion/src/companion_group_nearby_configuration.cpp"} and
+            "list(APPEND OPENTRAIL_LORA_SOURCES" in ordinary[nearby_start:nearby_end],
+            "the groups nearby sources must stay exact and behind their switch")
+    ordinary = ordinary[:nearby_start] + ordinary[nearby_end:]
     # F12 B12: the power-cut hold adds exactly two sources, only to a Link Test image.
     cut_start = ordinary.index("if(OPENTRAIL_LORA_LINK_TEST AND OPENTRAIL_F12_CUT_TEST)")
     cut_end = ordinary.index("endif()", cut_start) + len("endif()")
@@ -303,6 +340,18 @@ def admitted_target_sources(cmake: str) -> list[str]:
             ordinary.count("${OPENTRAIL_GATEWAY_SOURCES}") == 1,
             "the gateway link sources must stay exact and gateway build only")
     ordinary = ordinary[:gateway_start] + ordinary[gateway_end:]
+    # A11 step 4: the virtual-eFuse rehearsal adds exactly the software HMAC.
+    rehearsal_start = ordinary.index("if(OPENTRAIL_EFUSE_REHEARSAL)")
+    rehearsal_end = ordinary.index("endif()", rehearsal_start) + len("endif()")
+    require(re.findall(pattern, ordinary[rehearsal_start:rehearsal_end]) == ["efuse_rehearsal_hmac.cpp"],
+            "the rehearsal HMAC must stay exact and rehearsal only")
+    ordinary = ordinary[:rehearsal_start] + ordinary[rehearsal_end:]
+    # D-396: the G3 image alone adds the identity made at its first start.
+    g3_start = ordinary.index('if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")')
+    g3_end = ordinary.index("endif()", g3_start) + len("endif()")
+    require(re.findall(pattern, ordinary[g3_start:g3_end]) == ["first_enrollment_identity.cpp"],
+            "the ThinkNode G3 sources must stay exact")
+    ordinary = ordinary[:g3_start] + ordinary[g3_end:]
     ordinary_tokens = re.findall(pattern, ordinary)
     require("if(OPENTRAIL_CONFIRMATION_EVALUATION)" in evaluation and
             set(evaluation_tokens) == expected_evaluation and len(evaluation_tokens) == 7,
@@ -490,15 +539,25 @@ def test_contract() -> None:
         "main/heltec_board_check.hpp",
         # D-383: no board pair in V1 production firmware.
         "main/board_pair_policy.hpp",
+        # Groups nearby with request to join (OT-0658), only with its switch.
+        "main/board_group_nearby_runtime.cpp",
+        "main/board_group_nearby_runtime.hpp",
+        "main/group_nearby_storage.hpp",
         # D-374, D-385: the gateway build (Wi-Fi and the dev-0 link to Trail-Server).
         "main/gateway_link_runtime.cpp",
         "main/gateway_link_runtime.hpp",
         "main/gateway_settings.cmake",
         "sdkconfig.gateway.defaults",
+        # A11 step 4: the virtual-eFuse rehearsal of the first production boot.
+        "sdkconfig.efuse-rehearsal.defaults",
+        "partitions.efuse-rehearsal.csv",
+        "main/efuse_rehearsal_hmac.cpp",
         "gateway.settings.example",
         # D-396: the ThinkNode G3 board layer (gateway build only): board kind,
         # its 8 MB table and its flash, PSRAM and console settings.
         "main/board_kind.hpp",
+        "main/first_enrollment_identity.cpp",
+        "main/first_enrollment_identity.hpp",
         "main/thinknode_g3_extram.lf",
         "partitions.thinknode-g3.csv",
         "sdkconfig.thinknode-g3.defaults",
@@ -3975,7 +4034,7 @@ def test_pairing_queued_launch_behavior():
 
 
 def test_f5_messaging_runtime_surface() -> None:
-    app = SOURCE.read_text(encoding="utf-8")
+    app = without_groups_nearby(SOURCE.read_text(encoding="utf-8"))
     owner = (TARGET / "main/board_messaging_runtime.cpp").read_text(encoding="utf-8")
     storage = (TARGET / "main/pairing_nvs_storage.hpp").read_text(encoding="utf-8")
     gate = app[app.index("bool lora_transmit_permitted("):app.index("#endif", app.index("bool lora_transmit_permitted("))]
@@ -4257,6 +4316,55 @@ def test_radio_hal_spi_never_allocates_per_transfer() -> None:
             "the heartbeat must log internal and DMA heap and SPI failures (I-347)")
 
 
+def test_groups_nearby_switch() -> None:
+    # OT-0658: groups nearby is not in V1. Off by default, refused in a V1
+    # production build, and every use in the target is behind the switch.
+    cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
+    component = MAIN_CMAKE.read_text(encoding="utf-8")
+    require(bool(re.search(r'option\(OPENTRAIL_GROUPS_NEARBY "[^"]+" OFF\)', cmake)),
+            "groups nearby must be a default-off build switch")
+    require("if(OPENTRAIL_GROUPS_NEARBY AND NOT OPENTRAIL_RADIO_RUNTIME)" in cmake and
+            "OPENTRAIL_GROUPS_NEARBY=$<BOOL:${OPENTRAIL_GROUPS_NEARBY}>" in component,
+            "groups nearby needs the radio runtime and one define for the whole target")
+    guard = re.compile(r"#\s*(if|ifdef|ifndef|else|elif|endif)\b(.*)")
+    for name in ("app_main.cpp", "board_group_join_runtime.cpp", "companion_group_runtime.cpp",
+                 "companion_nimble_gatt.cpp", "board_device_features.hpp"):
+        stack: list[bool] = []
+        for line in (TARGET / "main" / name).read_text(encoding="utf-8").splitlines():
+            directive = guard.match(line.strip())
+            if directive is None:
+                require(any(stack) or line.strip().startswith("//") or
+                        re.search(r"board_group_nearby_runtime|group_nearby_|companion_group_nearby", line) is None,
+                        f"{name}: groups nearby code outside its switch: {line.strip()}")
+            elif directive[1] in {"if", "ifdef", "ifndef"}:
+                stack.append(directive[1] == "if" and directive[2].strip() == "OPENTRAIL_GROUPS_NEARBY")
+            elif directive[1] == "endif":
+                stack.pop()
+            else:
+                stack[-1] = False
+    direct = [(TARGET / "main" / name).read_text(encoding="utf-8")
+              for name in ("board_direct_runtime.cpp", "board_direct_runtime.hpp")]
+    require(all("direct_conversation_owner()" not in without_groups_nearby(text) for text in direct),
+            "the direct chats' owner is handed out only to groups nearby")
+    # An approval is one join: used up when the join ends, whatever its result,
+    # on both boards; and no other approval while a roster N+1 is unsettled.
+    join = (TARGET / "main/board_group_join_runtime.cpp").read_text(encoding="utf-8")
+    ended = join[join.index("if ((linger_until_ != 0 && now_ms >= linger_until_) || idle_admin) {"):]
+    ended = ended[:ended.index("parts.conversation.reset();")]
+    require("phase != Phase::committed && conversation.side() == qr::Side::admin &&\n"
+            "                route_of(conversation) == qr::Route::approved" in ended and
+            ended.count("group->revoke_qr_join_invite(d)") == 2 and "group->join_ended(*last_opened_)" in ended and
+            "parts_->recovery->pending()" in join,
+            "an ended join uses up its approval")
+    # Factory reset erases the kept choice in every build, also one that no
+    # longer has the feature.
+    reset = (TARGET / "main/heltec_v4_factory_reset_storage.cpp").read_text(encoding="utf-8")
+    storage = (TARGET / "main/group_nearby_storage.hpp").read_text(encoding="utf-8")
+    require("kGroupNearbyNvsNamespace" in reset and "OPENTRAIL_GROUPS_NEARBY" not in reset and
+            'kGroupNearbyNvsNamespace[] = "ot_grpnear_v1"' in storage,
+            "factory reset must erase the discoverable choice in every build")
+
+
 def test_v1_production_radio_runtime() -> None:
     # A11 step 1 (D-372): OPENTRAIL_V1_PRODUCTION builds the radio, chats,
     # groups and pairing without Link Test; the #301 guard still refuses every
@@ -4270,7 +4378,7 @@ def test_v1_production_radio_runtime() -> None:
     require(switches is not None and set(switches[1].split()) == {
         "OPENTRAIL_CONNECTION_DIAGNOSTICS", "OPENTRAIL_CONFIRMATION_EVALUATION",
         "OPENTRAIL_LORA_LINK_TEST", "OPENTRAIL_LORA_F7_TEXT_TEST", "OPENTRAIL_LORA_F7_PHONE_TEST",
-        "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_F12_CUT_TEST"},
+        "OPENTRAIL_LORA_F6_PHONE_TEST", "OPENTRAIL_F12_CUT_TEST", "OPENTRAIL_GROUPS_NEARBY"},
             "V1 production must refuse every bench switch")
     require('MeshTrail V1 production rejects enabled bench switches' in cmake,
             "the refusal must name the enabled bench switches")
@@ -4357,6 +4465,38 @@ def test_no_pairing_window_without_a_screen() -> None:
             "a board without a screen never opens the pairing window")
     require("sm_io_cap = BLE_HS_IO_DISPLAY_ONLY;" in runtime and runtime.count("sm_io_cap") == 1 and
             "ble_hs_cfg.sm_mitm = 1;" in runtime, "pairing always needs the displayed code")
+
+
+def test_first_identity_only_without_a_screen() -> None:
+    # D-396: a board without a screen cannot pair, so its first start makes its
+    # identity. No other board and no phone build contains that code.
+    main = TARGET / "main"
+    text = lambda name: (main / name).read_text(encoding="utf-8").replace("\r\n", "\n")
+    runtime, cmake, first = text("companion_nimble_runtime.cpp"), text("CMakeLists.txt"), text("first_enrollment_identity.cpp")
+    guard = "#if OPENTRAIL_GATEWAY && OPENTRAIL_BOARD_THINKNODE_G3\n"
+    board = cmake[cmake.index('if(OPENTRAIL_BOARD STREQUAL "thinknode_g3")'):]
+    require(cmake.count("first_enrollment_identity.cpp") == 1 and
+            "first_enrollment_identity.cpp" in board[:board.index("endif()")],
+            "only the G3 image compiles the first-start identity")
+    require(guard + '#include "first_enrollment_identity.hpp"\n#endif\n' in runtime and
+            runtime.count("ensure_first_enrollment_identity(") == 1, "one guarded call only")
+    configure = runtime[runtime.index("const auto owner_restored ="):runtime.index("bool register_protected_service()")]
+    call = configure.index("ensure_first_enrollment_identity(")
+    require("#endif" not in configure[configure.rindex(guard, 0, call):call] and
+            configure.index("return fail_security_configuration(9);") < call <
+            configure.index("load_retained_enrollment_identity()"),
+            "after the reset and owner checks, before the retained identity is loaded")
+    # An identity without a phone owner is accepted at the next start of a board
+    # without a screen, and only with no Bluetooth bond stored.
+    require("reset_marker, reset_user_domain, reset_bonds,\n        !board_has_display(kBuiltBoard)};" in runtime and
+            "if constexpr (board_has_display(kBuiltBoard)) return false;" in configure and
+            "bonds.verified_absent;" in configure and
+            "!(owner_unowned && server_run_board())" in configure, "every other board keeps the strict start check")
+    # Load first; create only on a blank board whose identity store was never used.
+    require(first.index("stored.load()") < first.index("EnrollmentIdentityNvsStorage::never_used()") <
+            first.index("random.state()") < first.index("identity.initialize()") and
+            first.count("initialize()") - first.count("// initialize()") == 1 and "erase" not in first,
+            "a stored, damaged or lost identity is never replaced")
 
 
 def test_v1_production_quiet_pairing_screens() -> None:
@@ -4499,8 +4639,57 @@ def test_signed_usb_update_path() -> None:
             "the application starts the update path, reports the self-check both ways and ticks the trial")
 
 
+def test_efuse_rehearsal_build() -> None:
+    # A11 step 4 (docs/firmware/EFUSE_REHEARSAL.md): secure boot and flash
+    # encryption are built only with both virtual eFuse options, so no build of
+    # this target can burn real eFuses for them.
+    cmake = (TARGET / "CMakeLists.txt").read_text(encoding="utf-8")
+    main_cmake = MAIN_CMAKE.read_text(encoding="utf-8")
+    defaults = (TARGET / "sdkconfig.efuse-rehearsal.defaults").read_text(encoding="utf-8")
+    settings = {line.strip() for line in defaults.splitlines() if line.strip() and not line.startswith("#")}
+    require({"CONFIG_EFUSE_VIRTUAL=y", "CONFIG_EFUSE_VIRTUAL_KEEP_IN_FLASH=y",
+             'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.efuse-rehearsal.csv"',
+             "CONFIG_PARTITION_TABLE_OFFSET=0x10000",
+             "CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=n"} <= settings,
+            "the rehearsal keeps virtual eFuses in flash and builds unsigned output")
+    for path in sorted(TARGET.glob("sdkconfig*.defaults")):
+        if path.name == "sdkconfig.efuse-rehearsal.defaults":
+            continue
+        text = path.read_text(encoding="utf-8")
+        for setting in ("CONFIG_SECURE_BOOT=y", "CONFIG_SECURE_FLASH_ENC_ENABLED=y", "CONFIG_EFUSE_VIRTUAL=y"):
+            require(setting not in text, f"{path.name} must not carry {setting}")
+    require("option(OPENTRAIL_EFUSE_REHEARSAL " in cmake and
+            cmake.count("sdkconfig.efuse-rehearsal.defaults") == 1 and
+            'message(FATAL_ERROR "The eFuse rehearsal is a V1 production build' in cmake,
+            "the rehearsal is an explicit V1 production option")
+    guard = cmake[cmake.index("if(OPENTRAIL_EFUSE_REHEARSAL)\n    if(NOT CONFIG_EFUSE_VIRTUAL OR"):]
+    guard = guard[:guard.index("\nendif()\n")]
+    require("if(NOT CONFIG_EFUSE_VIRTUAL OR NOT CONFIG_EFUSE_VIRTUAL_KEEP_IN_FLASH)\n        message(FATAL_ERROR" in guard and
+            "elseif(CONFIG_SECURE_BOOT OR CONFIG_SECURE_FLASH_ENC_ENABLED OR CONFIG_EFUSE_VIRTUAL)\n    message(FATAL_ERROR" in guard,
+            "configure refuses a rehearsal without either virtual option, and these settings in every other build")
+
+    def rows(name: str) -> list[str]:
+        return [line for line in (TARGET / name).read_text(encoding="utf-8").splitlines()
+                if line and not line.startswith("#")]
+    rehearsal = rows("partitions.efuse-rehearsal.csv")
+    # The larger bootloader moves the table to 0x10000 and the rows up to factory
+    # after it; the update slots and ot_state stay where every board has them.
+    require(rehearsal[:4] == ["otadata,data,ota,0x11000,0x2000,", "efuse_em,data,efuse,0x13000,0x2000,",
+                              "nvs,data,nvs,0x15000,0x3000,", "factory,app,factory,0x20000,0x4e0000,"] and
+            rehearsal[4:] == rows("partitions.csv")[3:] and len(rehearsal) == 7,
+            "the rehearsal table moves only otadata, nvs and factory, and adds efuse_em")
+    require('if(OPENTRAIL_EFUSE_REHEARSAL)\n    list(APPEND OPENTRAIL_UPDATE_SOURCES "efuse_rehearsal_hmac.cpp")' in main_cmake and
+            main_cmake.count("efuse_rehearsal_hmac.cpp") == 1 and
+            'if(OPENTRAIL_EFUSE_REHEARSAL)\n    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_hmac_calculate"' in main_cmake,
+            "only the rehearsal replaces the HMAC unit")
+    hmac = (TARGET / "main" / "efuse_rehearsal_hmac.cpp").read_text(encoding="utf-8")
+    require("#if !defined(CONFIG_EFUSE_VIRTUAL) || !defined(CONFIG_EFUSE_VIRTUAL_KEEP_IN_FLASH)\n#error" in hmac and
+            "sodium_memzero(key.data(), key.size());" in hmac and "ESP_LOG" not in hmac,
+            "the software HMAC compiles with virtual eFuses only, wipes the key and logs nothing")
+
+
 def main() -> int:
-    tests = (test_contract, test_lora_link_test_filter, test_executed_oled_startup_flash_plan,
+    tests = (test_contract, test_groups_nearby_switch, test_lora_link_test_filter, test_executed_oled_startup_flash_plan,
              test_physical_flash_plan, test_recovery_partition_layout,
              test_protected_storage_candidate_plan,
              test_authorization_nvs_backend_surface,
@@ -4525,7 +4714,8 @@ def main() -> int:
              test_radio_hal_spi_never_allocates_per_transfer, test_v1_production_radio_runtime,
              test_v1_production_has_no_board_pair, test_v1_production_quiet_pairing_screens,
              test_v1_production_nvs_encryption, test_signed_usb_update_path,
-             test_no_pairing_window_without_a_screen)
+             test_efuse_rehearsal_build,
+             test_no_pairing_window_without_a_screen, test_first_identity_only_without_a_screen)
     for test in tests:
         test()
         print(f"PASS: {test.__name__}")

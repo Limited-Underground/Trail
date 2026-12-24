@@ -544,6 +544,8 @@ class BleCompanionRuntime(
     private val directChatStore: V1DirectChatStore = V1DirectChatStore(),
     /** D-309 (I-249): kept across app and phone restarts; the service passes the app's private store. */
     private val stayDisconnected: StayDisconnectedChoice = NoSavedStayDisconnected,
+    /** I-501: whether this phone has its own record of who administers a group; the service passes the app's store. */
+    private val groupAdministratorKnown: (ULong) -> Boolean = { true },
 ) : AutoCloseable {
     private val benchTextPins = F7BenchPins.decode(benchTextRecord)
     private val benchQuickStatus = benchTextPins?.quickStatus == true
@@ -679,7 +681,7 @@ class BleCompanionRuntime(
         return if (state is BleRuntimeState.Ready && session != null) session.groupChatState()
         else V1GroupChatState(groupChatStore.available, groupChatStore.messages,
             notice = groupChatStore.notice, noticeGroup = groupChatStore.noticeGroup,
-            notices = groupChatStore.noticesByGroup)
+            notices = groupChatStore.noticesByGroup, notKept = groupChatStore.notKept)
     }
 
     /** Turns chats outside a group on for the connections that follow (task 6). */
@@ -3195,6 +3197,7 @@ class BleCompanionRuntime(
             onGroupReceived = { message -> onGroupChatReceived(message) },
             directChat = directChatStore.takeIf { directChatEnabled },
             onDirectReceived = { chat, message -> onDirectChatReceived(chat, message) },
+            groupAdministratorKnown = groupAdministratorKnown,
             sendImmediateLocation = { bytes ->
                 info.minorVersion == CompanionPublicProfileCodec.PROFILE &&
                     gattLease?.writeImmediateCommandWithResponse(bytes) == true

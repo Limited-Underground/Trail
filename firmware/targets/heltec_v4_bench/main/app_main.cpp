@@ -45,6 +45,9 @@
 #include "board_pairing_runtime.hpp"
 #include "board_messaging_runtime.hpp"
 #include "board_group_join_runtime.hpp"
+#if OPENTRAIL_GROUPS_NEARBY
+#include "board_group_nearby_runtime.hpp"
+#endif
 #include "board_direct_runtime.hpp"
 #include "opentrail/discovery_frame.hpp"
 #include "board_group_messages_runtime.hpp"
@@ -198,6 +201,9 @@ opentrail::target::heltec_v4_bench::BoardGroupJoinRuntime g_group_join{
 bool g_join_frame_queued = false;
 // D-271 checkpoint 2 people-nearby frame in the radio's queue (I-287).
 bool g_discovery_frame_queued = false;
+#if OPENTRAIL_GROUPS_NEARBY
+bool g_group_nearby_frame_queued = false;
+#endif
 // F8 member messages over the QR-joined pairs (Link Test only, like the join).
 opentrail::target::heltec_v4_bench::BoardGroupMessagesRuntime g_group_messages{
     g_lora, g_board_pairing_random};
@@ -253,6 +259,9 @@ bool lora_transmit_permitted(void*) {
     // still shares with that group (D-286: stop wins at launch).
     if (g_join_frame_queued) return true;
     if (g_group_messages.frame_queued()) return g_group_messages.launch_allowed();
+#if OPENTRAIL_GROUPS_NEARBY
+    if (g_group_nearby_frame_queued) return opentrail::target::heltec_v4_bench::group_nearby_launch_allowed();
+#endif
     // A people-nearby frame: only while its owner still wants it. A reply that
     // waited out a CAD back-off must not go after Discoverable off (I-287).
     if (g_discovery_frame_queued) return opentrail::target::heltec_v4_bench::direct_discovery_launch_allowed(
@@ -693,6 +702,9 @@ extern "C" void app_main() {
     // F9: a conversation's pairing runs in the board pairing runtime (D-232).
     opentrail::target::heltec_v4_bench::attach_direct_runtime(g_board_pairing, g_board_messaging, g_lora,
                                                               g_board_pairing_random);
+#if OPENTRAIL_GROUPS_NEARBY
+    opentrail::target::heltec_v4_bench::attach_group_nearby(g_board_pairing_random);
+#endif
     opentrail::target::heltec_v4_bench::register_group_message_handler(&group_message_command, nullptr);
     // I-199: Create and Join first ask whether the message records have room.
     opentrail::target::heltec_v4_bench::register_group_records_room_handler(
@@ -723,6 +735,9 @@ extern "C" void app_main() {
                  static_cast<unsigned long>(board_check.flash_bytes),
                  static_cast<unsigned long>(board_check.psram_bytes), board_check.g3_memory ? "g3" : "not-g3");
         ESP_LOGI(kLogTag, "no screen for a pairing PIN: Bluetooth pairing stays closed");
+        // kept, created, unreadable, missing or failed; never the key itself.
+        ESP_LOGI(kLogTag, "board identity: %s",
+                 opentrail::target::heltec_v4_bench::companion_first_identity_result());
     }
     g_lora.set_board_check(board_check.identity, board_check.g3_memory);
     g_lora.measure_noise(kLinkTestBeacons);
@@ -885,6 +900,9 @@ extern "C" void app_main() {
         // whatever the radio is doing, so a disconnect or another phone session
         // is seen at once (and on every other use too).
         opentrail::target::heltec_v4_bench::direct_discovery_tick(elapsed_ms);
+#if OPENTRAIL_GROUPS_NEARBY
+        opentrail::target::heltec_v4_bench::group_nearby_tick(elapsed_ms);
+#endif
         if (g_lora.running()) {
             const auto before = g_lora.counters();
             g_lora.service(elapsed_ms);
@@ -964,6 +982,11 @@ extern "C" void app_main() {
                                  static_cast<unsigned>(newer.family), static_cast<unsigned>(newer.version),
                                  static_cast<unsigned long>(g_air_newer.total));
                     }
+#if OPENTRAIL_GROUPS_NEARBY
+                } else if (opentrail::target::heltec_v4_bench::group_nearby_on_frame(
+                               rx.data(), got.received_bytes, elapsed_ms)) {
+                    // Groups nearby or a request to join, consumed.
+#endif
                 } else if (opentrail::target::heltec_v4_bench::direct_discovery_on_frame(
                                rx.data(), got.received_bytes, elapsed_ms)) {
                     // D-271 checkpoint 2: a people-nearby frame ('O' 'D'), consumed.
@@ -1008,6 +1031,9 @@ extern "C" void app_main() {
                 g_pairing_frame_queued = false;
                 g_join_frame_queued = false;
                 g_discovery_frame_queued = false;
+#if OPENTRAIL_GROUPS_NEARBY
+                g_group_nearby_frame_queued = false;
+#endif
                 g_group_messages.queue_drained();
                 direct.queue_drained();
             }
@@ -1113,6 +1139,26 @@ extern "C" void app_main() {
                              static_cast<unsigned>(accepted));
                 }
             }
+#if OPENTRAIL_GROUPS_NEARBY
+            // Groups nearby: as people nearby and after it, never during a pairing.
+            if (pairing_size == 0 && tx_allowed && !g_board_pairing.active() && !g_board_messaging.owns_radio() &&
+                !g_pairing_frame_queued && !g_group_join.active() && !g_join_frame_queued &&
+                !g_group_messages.frame_queued() && !g_group_messages.has_work() &&
+                !direct.frame_queued() && direct_idle && !discovery_sent &&
+                g_lora.status().transmit_queue_depth == 0 &&
+                g_lora.status().state != opentrail::radio::RadioState::transmitting) {
+                std::uint8_t nearby_out[opentrail::target::heltec_v4_bench::kGroupNearbyFrameBytes]{};
+                std::size_t nearby_size = 0;
+                if (opentrail::target::heltec_v4_bench::group_nearby_next_frame(elapsed_ms, nearby_out, nearby_size)) {
+                    const bool accepted = g_lora.send({nearby_out, nearby_size}, elapsed_ms).accepted();
+                    discovery_sent = accepted;
+                    if (accepted) g_group_nearby_frame_queued = true;
+                    ESP_LOGI(kLogTag, "groups_nearby tx type=%u bytes=%u accepted=%u",
+                             static_cast<unsigned>(nearby_out[2] & 0x0f), static_cast<unsigned>(nearby_size),
+                             static_cast<unsigned>(accepted));
+                }
+            }
+#endif
             if (pairing_size == 0 && tx_allowed && !g_board_pairing.active() && !g_board_messaging.owns_radio() &&
                 !g_group_join.active() && !g_join_frame_queued && !g_group_messages.frame_queued() &&
                 !g_group_messages.has_work() && !direct.frame_queued() && direct_idle && !discovery_sent &&
@@ -1149,6 +1195,11 @@ extern "C" void app_main() {
             pairing_phase == PairingPhase::paired ? PairingLine::paired_here :
             pairing_phase == PairingPhase::failed ? PairingLine::failed : PairingLine::none);
         sections.mark(LoopSections::nearby);
+#endif
+#if OPENTRAIL_GATEWAY
+        // I-514: the signal of the frame a group member sent in this pass, if any.
+        opentrail::target::heltec_v4_bench::note_gateway_signal(
+            elapsed_ms, g_group_messages, g_lora.last_packet_status());
 #endif
         g_gnss.service(elapsed_ms);
         opentrail::target::heltec_v4_bench::publish_companion_gnss_observation(

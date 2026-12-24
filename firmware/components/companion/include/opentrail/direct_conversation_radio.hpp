@@ -133,6 +133,18 @@ public:
     static constexpr unsigned kAttemptsBeforeRotate = 2;
     // A peer's START for another conversation switches at most this often.
     static constexpr std::uint64_t kSwitchMs = 5000;
+    // I-511 (range walk 2026-12-23): one chat holds the radio at a time, and
+    // with three boards in range each chat's START took it from the other,
+    // sometimes while the new keys were still being saved. A chat whose keys
+    // just became ready keeps the radio this long, so its name, contact
+    // secret, receipts and waiting texts go before another chat takes it.
+    static constexpr std::uint64_t kChatDwellMs = 15000;
+    // I-511: a chat with texts or receipts waiting takes the radio from an
+    // idle one; one that then hears nothing is tried again this much later.
+    static constexpr std::uint64_t kWaitingRetryMs = 60000;
+    // I-511: a chat that never had keys cannot take a text yet; it gets the
+    // radio from an idle one too, at most this often.
+    static constexpr std::uint64_t kFirstKeysRetryMs = 600000;
     // The text session's own deadline. After it, the keys are renewed.
     static constexpr std::uint64_t kTextLifetimeMs = 6ULL * 60 * 60 * 1000;
     // Requirement 7 and D-288: this board's position goes at once when sharing
@@ -282,6 +294,19 @@ public:
         if (!live_ || !heard_ms_ || now < *heard_ms_ || now - *heard_ms_ >= kLiveChatHeardMs) return std::nullopt;
         return live_->binding.peer;
     }
+    // I-511: the other device of the chat in this slot while that chat works,
+    // also when another chat holds the radio now: it was heard on its keys
+    // within kLiveChatHeardMs and has not failed since.
+    [[nodiscard]] std::optional<DirectIdentity> working_peer(std::size_t slot, std::uint64_t now) const {
+        if (slot >= heard_.size() || !heard_[slot]) return std::nullopt;
+        const auto& heard = *heard_[slot];
+        if (now < heard.at_ms || now - heard.at_ms >= kLiveChatHeardMs) return std::nullopt;
+        return heard.peer;
+    }
+    // I-511: this device, whose chat works here, asked to start it again: it
+    // may not hear this board on these keys, so they are renewed beside the
+    // live ones (I-320), at most once every kStartRetryMs.
+    void asked_again(const DirectIdentity& peer, std::uint64_t now);
     [[nodiscard]] std::optional<std::size_t> live_slot() const {
         return live_ ? std::optional<std::size_t>{live_->slot} : std::nullopt;
     }
@@ -424,6 +449,11 @@ private:
     void rest_live(std::uint64_t now);
     void pick(std::uint64_t now);
     void route_start(const std::uint8_t* frame, std::uint64_t now);
+    // I-511: the live chat may leave the radio to another one now.
+    bool may_switch(std::uint64_t now) const;
+    // I-511: another chat whose texts, receipts or first keys wait for the radio.
+    std::optional<std::size_t> waiting_slot(std::uint64_t now) const;
+    void note_heard(std::uint64_t now);
     bool busy() const;
     void offer(const Rekey::Frame& frame);
     // The rekey's answer to a frame from the other board (I-350: a repeat of
@@ -457,6 +487,23 @@ private:
     std::optional<Live> live_;
     // I-411: when the live chat's other board was last heard on its keys.
     std::optional<std::uint64_t> heard_ms_;
+    // I-511: the same for every chat, kept while another holds the radio.
+    struct Heard {
+        DirectIdentity peer{};
+        std::uint64_t at_ms{};
+    };
+    std::array<std::optional<Heard>, DirectConversationOwner::kConversations> heard_{};
+    // I-511: the rekey scope each chat's STARTs name, learned when it opens
+    // (it is computed from the chat's records, not kept in the catalog).
+    struct RekeyScope {
+        DirectBinding binding{};
+        DirectIdentity scope{};
+    };
+    std::array<std::optional<RekeyScope>, DirectConversationOwner::kConversations> rekey_scopes_{};
+    // I-511: when the live chat got the radio, then when its text session began.
+    std::uint64_t since_ms_{0}, next_asked_ms_{0};
+    bool keys_ready_{false};  // as the last pass saw them
+    std::array<std::uint64_t, DirectConversationOwner::kConversations> waiting_next_ms_{};
     std::optional<security_evaluation::F5PairingTrustView> trust_;
     // I-396: step timing (see take_step_times).
     void step_begin() {

@@ -52,6 +52,13 @@ enum class Code : std::uint8_t {
     ok, unsupported, invalid, not_found, not_admin, refused, full, busy, unavailable, uncertain
 };
 
+// How strongly the gateway received a member's own frame.
+struct Signal {
+    std::int16_t rssi_dbm{0};
+    std::optional<std::int16_t> snr_quarter_db;
+    std::uint32_t ago_s{0};
+};
+
 struct MemberInfo {
     MemberKey key{};
     std::array<char, kNameBytes> name{};
@@ -60,6 +67,7 @@ struct MemberInfo {
     bool self{false};
     bool connected{false};
     std::optional<std::uint32_t> heard_ago_s;
+    std::optional<Signal> signal;
     [[nodiscard]] std::string_view name_view() const { return {name.data(), name_size}; }
 };
 enum class GroupState : std::uint8_t { active, ended, left };
@@ -147,6 +155,29 @@ public:
 private:
     std::array<Command, kWaiting> waiting_{};
     std::size_t count_{0};
+};
+
+// The last signal of each member's board, by member key: it is the same board
+// in every group. In memory only, so empty after a restart.
+class SignalBook {
+public:
+    static constexpr std::size_t kPlaces = kGroups * (kMembers - 1);
+    // A frame the member's keys proved to be its own, as the radio received it.
+    // Kept only with an RSSI in the contract's range (-200 to 0 dBm); an SNR out
+    // of range (-40 to 40 dB) is left out. The oldest makes room when full.
+    void note(const MemberKey& member, std::int16_t rssi_dbm, std::optional<std::int16_t> snr_quarter_db,
+              std::uint64_t now_ms);
+    [[nodiscard]] std::optional<Signal> find(const MemberKey& member, std::uint64_t now_ms) const;
+
+private:
+    struct Place {
+        bool used{false};
+        MemberKey member{};
+        std::int16_t rssi_dbm{0};
+        std::optional<std::int16_t> snr_quarter_db;
+        std::uint64_t at{0};
+    };
+    std::array<Place, kPlaces> places_{};
 };
 
 enum class EventKind : std::uint8_t { joined, left, ended };

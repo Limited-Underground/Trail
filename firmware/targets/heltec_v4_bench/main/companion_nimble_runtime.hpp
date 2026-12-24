@@ -92,6 +92,9 @@ void companion_nimble_request_bluetooth_name(const ui::BluetoothDeviceName& name
 // Privacy-safe startup diagnostic. Zero means that secure configuration has
 // not failed; nonzero values identify only a bounded configuration stage.
 [[nodiscard]] std::uint8_t companion_nimble_security_failure_stage();
+// D-396: what the first start of a board without a screen did about its
+// identity, for the log; "not-run" on every other board.
+[[nodiscard]] const char* companion_first_identity_result();
 [[nodiscard]] std::uint8_t companion_nimble_security_failure_detail();
 
 // Application-owner diagnostic only. False leaves bytes unchanged and means
