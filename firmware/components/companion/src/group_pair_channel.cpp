@@ -129,7 +129,8 @@ bool GroupPairChannel::authentic(const Keys& keys, View frame) {
     Binding binding{};
     bool ok = derive_keys(keys, binding, keys.receive, false, type);
     if (ok) {
-        // The same checks, in the same order, as the engine's receive().
+        // The same checks, in the same order, as Node::receive() in
+        // packet_v1_selected_core.hpp, up to the decryption: change both.
         const auto parsed = protocol::v1::decode_frame(frame, binding.context, kFrameMtu);
         ok = parsed.error == protocol::v1::Error::none && parsed.header.type == type &&
              parsed.header.fragment_count == 1;
